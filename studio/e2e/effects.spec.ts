@@ -121,6 +121,36 @@ test("a trial is selected in the panels, the table and the inspector alike", asy
   await expect(selected(page)).toHaveAttribute("data-trial", "5");
 });
 
+test("a second click on a trial, or Escape, leaves none selected", async ({ page }) => {
+  await open(page, made());
+  const circles = page.locator('.matrix [data-kind="selected"]');
+  const [across, up] = [((5 * 7) % 40) / 40, Math.round(30 * (((5 * 11) % 40) / 40)) / 30];
+  const click = () => clickAt(page, "The size and The layers", across, up);
+  await click();
+  await expect(selected(page)).toHaveAttribute("data-trial", "5");
+  await click();
+  await expect(selected(page)).toHaveCount(0);
+  await expect(circles).toHaveCount(0);
+  await expect(page.getByText("Select a trial in the figure or the table")).toBeVisible();
+  // and in the other figures
+  await page.getByRole("tab", { name: "Scatter" }).click();
+  await expect(selected(page)).toHaveCount(0);
+  await tab(page).click();
+  // Escape closes the reading first, also from a button in it
+  await click();
+  await clickAt(page, "The thickness and The material", 0.32, 0.02);
+  const reading = page.locator(".reading");
+  await reading
+    .getByRole("button", { name: /^Select trial/ })
+    .first()
+    .click();
+  await page.keyboard.press("Escape");
+  await expect(reading).toHaveCount(0);
+  await expect(circles).toHaveCount(10);
+  await page.keyboard.press("Escape");
+  await expect(circles).toHaveCount(0);
+});
+
 test("a click on an average says what it is, and selects a trial only if asked", async ({
   page,
 }) => {

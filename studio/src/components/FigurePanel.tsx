@@ -55,7 +55,7 @@ interface Props {
   theme: Theme;
   selected: TrialRef | null;
   hovered: TrialRef | null;
-  onSelect: (ref: TrialRef) => void;
+  onSelect: (ref: TrialRef | null) => void;
   onHover: (ref: TrialRef | null) => void;
 }
 

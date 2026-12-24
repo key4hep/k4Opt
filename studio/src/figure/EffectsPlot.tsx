@@ -10,7 +10,7 @@ import {
 } from "react";
 import { Icon } from "../components/Icon";
 import { Mark as Shape } from "../components/Outcome";
-import type { Results, TrialRef } from "../results/read";
+import { type Results, type TrialRef, toggled } from "../results/read";
 import { factsOf, type Kept } from "./draw";
 import {
   type Box,
@@ -50,7 +50,7 @@ interface Props {
   label: string;
   selected: TrialRef | null;
   hovered: TrialRef | null;
-  onSelect: (ref: TrialRef) => void;
+  onSelect: (ref: TrialRef | null) => void;
   onHover: (ref: TrialRef | null) => void;
   onReady: (actions: PlotActions | null) => void;
 }
@@ -59,8 +59,9 @@ type Pointed = { x: number; y: number } & ({ mark: Mark } | { reading: Reading }
 
 const FREE = { width: 240, height: 84 }; // pixels the key needs beside the curves
 
-/** The panels of an objective. A click on a trial selects it; one on an average says what it is and
- * which trials are near, and selects none. A panel fills the figure with its button, until Escape. */
+/** The panels of an objective. A click on a trial selects it, or lets go of it; one on an average says
+ * what it is and which trials are near, and selects none. A panel fills the figure with its button,
+ * until Escape. */
 export function EffectsPlot(props: Props) {
   const { results, matrix, kept, theme, label, selected, hovered } = props;
   const { onSelect, onHover } = props;
@@ -146,20 +147,21 @@ export function EffectsPlot(props: Props) {
   };
   const pick = (event: PointerEvent, place: Places["boxes"][number]) => {
     const { mark, cell } = find(event, place);
-    if (mark) onSelect([results.id, mark.trial.number]);
+    if (mark) onSelect(toggled(selected, [results.id, mark.trial.number]));
     else setCell(cell);
   };
   const leave = () => {
     setPointed(null);
     onHover(null);
   };
+  // first the panel, then the reading; with neither, the key is left to the page
+  const putAway = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || (!reading && filled === null)) return;
+    event.stopPropagation();
+    if (filled !== null) fill(null);
+    else setCell(null);
+  };
   const press = (event: KeyboardEvent, panel: Panel) => {
-    if (event.key === "Escape" && (reading || filled !== null)) {
-      event.stopPropagation();
-      if (filled !== null) fill(null);
-      else setCell(null);
-      return;
-    }
     const step = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[
       event.key
     ];
@@ -197,7 +199,7 @@ export function EffectsPlot(props: Props) {
   return (
     <>
       {/* biome-ignore lint/a11y/useSemanticElements: no set of fields */}
-      <div className="plot effects" ref={node} role="group" aria-label={label}>
+      <div className="plot effects" ref={node} role="group" aria-label={label} onKeyDown={putAway}>
         <div
           className="matrix"
           data-many={matrix.panels.length > 1}
@@ -302,7 +304,12 @@ export function EffectsPlot(props: Props) {
           )}
         </div>
       </div>
-      {!hasRoom && <div className="beside below">{beside}</div>}
+      {!hasRoom && (
+        // biome-ignore lint/a11y/noStaticElementInteractions: a key of the page, not of this part
+        <div className="beside below" onKeyDown={putAway}>
+          {beside}
+        </div>
+      )}
     </>
   );
 }

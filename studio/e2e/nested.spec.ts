@@ -140,7 +140,15 @@ test("the trials 0 of two inner studies are two trials, each with its own values
   await row(page, 0).click();
   await isAt(page, [0], 0);
   await expect(measured(page, "Cells hit")).toHaveText(cellsHit([0], 0));
-  await points(page).nth(1).click({ force: true }); // the marks: the front first, then trial 0
+  await row(page, 1).click();
+  const mark = points(page).nth(1); // the marks: the front first, then trial 0
+  // Plotly's click is on what it last found under the pointer, which it looks for as that moves
+  await expect(async () => {
+    await page.mouse.move(700, 20);
+    await mark.hover({ force: true });
+    await expect(row(page, 0)).toHaveAttribute("data-hovered", "true", { timeout: 300 });
+  }).toPass();
+  await mark.click({ force: true });
   await shows(page, [0], 0);
 
   await up(page).click();
@@ -222,7 +230,6 @@ test("each level is found as it was left, also with its trial filtered out", asy
   await page.getByRole("tab", { name: "Parallel coordinates" }).click();
   await keep(page, "Cells hit", "25", "");
   await expect(matches(page)).toHaveText("1 of 2 trials match");
-  await row(page, 0).click();
   await expect(inspector(page)).toContainText("Does not match the filter.");
   await up(page).click();
   await asLeft();
@@ -528,7 +535,6 @@ test("a search that was interrupted or found nothing says so", async ({ page }) 
   second.inner.trials = [];
   second.inner.outcomes = {};
   await openFile(page, stopped);
-  await row(page, 0).click();
   await expect(inspector(page)).toContainText("No settings are recorded as tried for this trial.");
   await expect(explore(page)).toHaveCount(0);
 
@@ -645,4 +651,27 @@ test("the map and its heading are of the whole study, also from within the setti
   await views.getByRole("button", { name: "Results" }).click();
   await expect(crumbs(page)).toContainText("Trial 1"); // where the reader was
   await isAt(page, [1], 0);
+});
+
+test("a study left with no trial selected has none on the way back", async ({ page }) => {
+  await publish(page);
+  await page.goto(`${address([], 1)}&view=results`);
+  await explore(page).click();
+  const chosen = page.locator("tr[aria-selected=true]");
+  await expect(chosen).toHaveCount(1);
+  const number = Number(await chosen.getAttribute("data-trial"));
+  await row(page, number).click();
+  await expect(chosen).toHaveCount(0);
+  expect(page.url()).not.toContain("trial=");
+  await up(page).click();
+  await expect(row(page, 1)).toHaveAttribute("aria-selected", "true");
+  await explore(page).click();
+  await expect(up(page)).toBeVisible();
+  await expect(chosen).toHaveCount(0);
+  // the arrow keys go on from the row that was left
+  await row(page, 0).click();
+  await page.keyboard.press("Enter");
+  await expect(chosen).toHaveCount(0);
+  await page.keyboard.press("ArrowDown");
+  await expect(row(page, 1)).toHaveAttribute("aria-selected", "true");
 });

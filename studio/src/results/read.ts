@@ -526,6 +526,11 @@ export function trialOf(results: Results, ref: TrialRef | null): Trial | null {
   return results.trials.find((trial) => trial.number === ref[1]) ?? null;
 }
 
+/** What is selected after a click on the trial `ref`: none if it was selected already. */
+export function toggled(selected: TrialRef | null, ref: TrialRef): TrialRef | null {
+  return selected?.[0] === ref[0] && selected[1] === ref[1] ? null : ref;
+}
+
 /** `value` as the identity of a trial, as a point of a figure holds it in its `customdata`. */
 export function trialRef(value: unknown): TrialRef | null {
   if (!Array.isArray(value) || value.length !== 2) return null;

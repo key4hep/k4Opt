@@ -20,7 +20,7 @@ interface Props {
   opening: number;
   theme: Theme;
   selected: TrialRef | null;
-  onSelect: (ref: TrialRef) => void;
+  onSelect: (ref: TrialRef | null) => void;
   /** Go to another study of the file, at one of its trials: without one, where the reader was. */
   onGo: (study: string, trial: number | null) => void;
   /** The heading: the name of the study, and the choice of another. */
@@ -56,6 +56,7 @@ export function StudyView(props: Props) {
   const map = useMemo(() => mapOf(top), [top]);
   // a study whose map is refused still shows its results
   const shown = "model" in map ? props.view : "results";
+  useDeselection(shown === "results" && selected !== null, onSelect);
   const [drawnFor, setDrawnFor] = useState<number | null>(null);
   if (shown === "results" && drawnFor !== opening) setDrawnFor(opening);
   const hasResults = shown === "results" || drawnFor === opening;
@@ -117,6 +118,21 @@ export function StudyView(props: Props) {
       )}
     </main>
   );
+}
+
+/** Escape lets go of the selected trial, unless something else on the page has a use for the key. */
+function useDeselection(isOn: boolean, onSelect: Props["onSelect"]) {
+  useEffect(() => {
+    if (!isOn) return;
+    const press = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const isField = event.target instanceof Element && event.target.matches("input, select");
+      // an open menu is closed by the browser, after this
+      if (!isField && !document.querySelector(":popover-open")) onSelect(null);
+    };
+    window.addEventListener("keydown", press);
+    return () => window.removeEventListener("keydown", press);
+  }, [isOn, onSelect]);
 }
 
 /** Keep the keyboard on the page when a change of level takes away the control that had it: on the way

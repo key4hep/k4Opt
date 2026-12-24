@@ -16,7 +16,7 @@ interface Props {
   above: Trial | null;
   sorting: Sorting;
   onSort: (sorting: Sorting) => void;
-  onSelect: (ref: TrialRef) => void;
+  onSelect: (ref: TrialRef | null) => void;
   onHover: (ref: TrialRef | null) => void;
   onGo: (study: string, trial: number | null) => void;
 }
@@ -127,7 +127,10 @@ export function TrialTable(props: Props) {
   }, []);
 
   const move = (event: KeyboardEvent) => {
-    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1 }[event.key];
+    // with none selected, from the row that has the keyboard
+    const held = (event.target as Element).closest("[data-trial]")?.getAttribute("data-trial");
+    const here = at < 0 ? rows.findIndex((trial) => String(trial.number) === held) : at;
+    const to = { ArrowDown: here + 1, ArrowUp: here - 1, Home: 0, End: rows.length - 1 }[event.key];
     const next = to === undefined ? undefined : rows[Math.max(0, Math.min(to, rows.length - 1))];
     if (next === undefined) return;
     event.preventDefault();
@@ -266,7 +269,7 @@ interface RowProps {
   reachable: boolean;
   tag: string | null;
   excluded: boolean;
-  onSelect: (ref: TrialRef) => void;
+  onSelect: (ref: TrialRef | null) => void;
   onHover: (ref: TrialRef | null) => void;
   onGo: Props["onGo"];
 }
@@ -275,6 +278,7 @@ interface RowProps {
 const TrialRow = memo(function TrialRow(props: RowProps) {
   const { study, trial, columns, selected, hovered, index, reachable, tag, excluded } = props;
   const { onSelect, onHover, onGo } = props;
+  const pick = () => onSelect(selected ? null : [study, trial.number]);
   return (
     <tr
       data-trial={trial.number}
@@ -283,8 +287,8 @@ const TrialRow = memo(function TrialRow(props: RowProps) {
       data-excluded={excluded}
       aria-selected={selected}
       tabIndex={reachable ? 0 : -1}
-      onClick={() => onSelect([study, trial.number])}
-      onKeyDown={(event) => event.key === "Enter" && onSelect([study, trial.number])}
+      onClick={pick}
+      onKeyDown={(event) => event.key === "Enter" && event.target === event.currentTarget && pick()}
       onMouseEnter={() => onHover([study, trial.number])}
     >
       {columns.map((column) => (

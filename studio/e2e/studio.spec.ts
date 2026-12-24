@@ -140,8 +140,14 @@ test("sorting moves the rows and never the selection", async ({ page }) => {
   await page.getByRole("button", { name: "Fired cells" }).click();
   await expect(page.locator("tbody tr").first()).toHaveAttribute("data-trial", "1");
   await shows(page, EXAMPLE, 0);
+  await page.locator("tbody tr").first().click();
+  await shows(page, EXAMPLE, 1);
+  await points(page).first().hover({ force: true });
+  await expect(row(page, 0)).toHaveAttribute("data-hovered", "true");
   await points(page).first().click({ force: true });
   await shows(page, EXAMPLE, 0); // the point's own trial, not the first row
+  await points(page).first().click({ force: true });
+  await expect(page.locator("tr[aria-selected=true]")).toHaveCount(0);
   await page.locator("tbody tr").first().click();
   await shows(page, EXAMPLE, 1);
   const { outline, marks } = await places(page);
@@ -333,7 +339,7 @@ test("a published study is chosen by name, and the address names what is shown",
   await shows(page, "synthetic", 0);
   await expect(page.getByText("Published", { exact: true })).toBeVisible();
   for (const { number } of expected.synthetic.trials) {
-    await row(page, number).click();
+    if (number !== 0) await row(page, number).click(); // a click on the selected one lets go of it
     await shows(page, "synthetic", number);
   }
   expect(page.url()).toContain(address(synthetic, 7).slice(1));
@@ -1268,6 +1274,7 @@ test("the names of a choice are kept one by one on their axis", async ({ page })
 
 test("a line pointed at names its trial, and a click selects it", async ({ page }) => {
   await openLines(page, GRID);
+  await row(page, 0).click();
   await keep(page, "Trial", "3", "3"); // one line is strong, and found first
   await page.getByLabel("Show excluded trials").uncheck();
   const { objectives } = read("../tests/fixtures/grid.json").trials[3].assessment;
@@ -1299,6 +1306,8 @@ test("a line pointed at names its trial, and a click selects it", async ({ page 
     inspector(page).getByRole("heading", { name: "Trial 3", exact: true }),
   ).toBeVisible();
   await expect(page.locator(".lines [data-kind=selected]")).toHaveAttribute("data-trial", "3");
+  await page.mouse.click(...(await place()));
+  await expect(page.locator(".lines [data-kind=selected]")).toHaveCount(0);
 });
 
 test("of many axes the objectives are there at first, and a cut on one put away still counts", async ({

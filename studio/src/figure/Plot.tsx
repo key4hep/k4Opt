@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { type TrialRef, trialRef } from "../results/read";
+import { type TrialRef, toggled, trialRef } from "../results/read";
 import type { Figure } from "./draw";
 import {
   imageDataOf,
@@ -39,7 +39,7 @@ interface Props {
   label: string;
   selected: TrialRef | null;
   hovered: TrialRef | null;
-  onSelect: (ref: TrialRef) => void;
+  onSelect: (ref: TrialRef | null) => void;
   onHover: (ref: TrialRef | null) => void;
   /** What the controls do once Plotly has drawn the figure; `null` once it is gone. */
   onReady: (actions: PlotActions | null) => void;
@@ -84,7 +84,7 @@ export function Plot(props: Props) {
     const element = plot as unknown as import("plotly.js-basic-dist-min").PlotElement;
     element.on("plotly_click", (event) => {
       const ref = trialRef(event.points[0]?.customdata);
-      if (ref) latest.current.onSelect(ref);
+      if (ref) latest.current.onSelect(toggled(latest.current.selected, ref));
     });
     element.on("plotly_hover", (event) =>
       latest.current.onHover(trialRef(event.points[0]?.customdata)),

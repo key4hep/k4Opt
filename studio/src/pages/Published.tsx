@@ -180,7 +180,7 @@ export function Published() {
   // while another study is on its way the address may name it already: the one still shown takes no
   // selection, which would name it there again (and the page shows it as taking none)
   const choose = useCallback(
-    (ref: TrialRef) => {
+    (ref: TrialRef | null) => {
       if (isBusy) return;
       select(ref);
       nameShown();

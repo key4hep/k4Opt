@@ -33,8 +33,8 @@ interface Shown<About> extends Opened<About> {
 /** How asking for a study went; `overtaken` when another was asked for since. */
 type Outcome = "opened" | "failed" | "overtaken";
 
-/** `shown` at the study `id`, with `trial` selected; without one, the trial selected there last, or
- * the first to show. No other takes the place of one that is not there. */
+/** `shown` at the study `id`, with `trial` selected; without one, what was selected there last, be it
+ * none, or at first the first to show. No other takes the place of one that is not there. */
 function arrive<About>(
   shown: Opened<About> & Pick<Shown<About>, "trials" | "view">,
   id: string,
@@ -45,7 +45,7 @@ function arrive<About>(
     throw new ReadError(
       `the study holds no inner study ${id}; open it from the list, and explore one of its trials`,
     );
-  const wanted = trial ?? shown.trials.get(id) ?? firstOf(level);
+  const wanted = trial ?? (shown.trials.has(id) ? (shown.trials.get(id) ?? null) : firstOf(level));
   const isThere = level.results.trials.some((each) => each.number === wanted);
   return {
     shown: { ...shown, level, trials: new Map(shown.trials).set(id, isThere ? wanted : null) },
@@ -146,11 +146,15 @@ export function useOpening<About>() {
     },
     [giveUp, put],
   );
-  /** Select a trial of the study shown: one of another study, told late, is none of its trials. */
+  /** Select a trial of the study shown, or `null` for none: one of another study, told late, is none of
+   * its trials. */
   const select = useCallback(
-    ([id, trial]: TrialRef) => {
+    (ref: TrialRef | null) => {
       const at = latest.current;
-      if (at?.level.results.id === id) put({ ...at, trials: new Map(at.trials).set(id, trial) });
+      if (at === null) return;
+      const { id } = at.level.results;
+      if (ref === null || ref[0] === id)
+        put({ ...at, trials: new Map(at.trials).set(id, ref?.[1] ?? null) });
     },
     [put],
   );

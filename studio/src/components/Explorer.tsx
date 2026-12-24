@@ -39,7 +39,7 @@ interface Props {
   onShown: (view: View) => void;
   averages: Averages;
   selected: TrialRef | null;
-  onSelect: (ref: TrialRef) => void;
+  onSelect: (ref: TrialRef | null) => void;
   onGo: (study: string, trial: number | null) => void;
   inspector: boolean;
   onInspector: () => void;

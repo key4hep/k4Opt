@@ -9,7 +9,7 @@ import {
 } from "react";
 import { type Cut, type Filter, withCut } from "../filter";
 import { exact, type Scalar } from "../results/format";
-import type { Results, TrialRef } from "../results/read";
+import { type Results, type TrialRef, toggled } from "../results/read";
 import { factsOf, type Kept, type Quantity } from "./draw";
 import { pageColors, type Theme } from "./figure";
 import type { PlotActions } from "./Plot";
@@ -47,7 +47,7 @@ interface Props {
   selected: TrialRef | null;
   hovered: TrialRef | null;
   onFilter: (filter: Filter) => void;
-  onSelect: (ref: TrialRef) => void;
+  onSelect: (ref: TrialRef | null) => void;
   onHover: (ref: TrialRef | null) => void;
   onReady: (actions: PlotActions | null) => void;
 }
@@ -124,7 +124,7 @@ export function ParallelPlot(props: Props) {
   };
   const pick = (event: PointerEvent, isCut: boolean) => {
     const line = find(event, isCut);
-    if (line) onSelect([results.id, line.trial.number]);
+    if (line) onSelect(toggled(selected, [results.id, line.trial.number]));
     return line !== null;
   };
   const leave = () => {
