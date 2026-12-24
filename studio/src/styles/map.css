@@ -1,25 +1,26 @@
-/* The Study view: a map of the study on a canvas, the details of what is selected, a talk through
-   it (presentation), and on a phone the same cards one below the other. */
+/* The Study view: a map of the study on a canvas, the details of what is selected, and on a phone the
+   same cards one below the other. */
 
 .map {
-  --map-canvas: #f4f5f8;
-  --map-dot: #d3d8e1;
+  --map-canvas: #f5f7fb;
+  --map-dot: #d9dfe9;
   --map-card: #ffffff;
-  --map-card-2: #f6f7fa;
-  --map-edge: #e3e6ec;
-  --map-wire: #a4aebd;
-  --map-hot: #2f6bff;
-  --map-text: #0f131a;
-  --map-muted: #5f6979;
-  --level-0: #2f6bff;
-  --level-1: #e2531c;
-  --level-2: #9a3df0;
-  --level-3: #0f8f80;
+  --map-card-2: #f4f6fa;
+  --map-edge: #dbe1ea;
+  --map-wire: #8b9ab3;
+  --map-hot: #2460d8;
+  --map-text: #131a26;
+  --map-muted: #586579;
+  --level-0: #2b66dd;
+  --level-1: #d2571c;
+  --level-2: #8747cf;
+  --level-3: #0f8577;
   --level-none: #8793a5;
-  --violet: #6e56f8;
-  --teal: #0f9f8f;
-  --map-shadow: 0 1px 2px #10182810, 0 6px 20px -6px #1018281f;
-  --map-shadow-up: 0 2px 4px #10182812, 0 18px 40px -12px #10182838;
+  --sample: #6554d9;
+  --evaluator: #0c8577;
+  --decides: #33415c;
+  --map-shadow: 0 1px 2px #1018280f;
+  --map-shadow-up: 0 2px 4px #10182812, 0 8px 20px -8px #10182826;
   --frame: #ffffff8c;
   --glass: #ffffffd9;
 
@@ -37,16 +38,17 @@
   --map-card-2: #1b2029;
   --map-edge: #262d38;
   --map-wire: #566273;
-  --map-hot: #7fa8ff;
+  --map-hot: #8ab0ff;
   --map-text: #f0f3f7;
   --map-muted: #8f9bab;
-  --level-0: #6c9bff;
-  --level-1: #ff8552;
-  --level-2: #c48aff;
-  --level-3: #3bd0bd;
+  --level-0: #719fff;
+  --level-1: #f58a57;
+  --level-2: #bd8ff2;
+  --level-3: #4cc4b3;
   --level-none: #7b8797;
-  --violet: #a08fff;
-  --teal: #3bd0bd;
+  --sample: #a497ff;
+  --evaluator: #4cc4b3;
+  --decides: #b9c6dd;
   --map-shadow: 0 1px 0 #ffffff0a inset, 0 8px 24px -8px #000000b3;
   --map-shadow-up: 0 1px 0 #ffffff14 inset, 0 22px 48px -14px #000000e6;
   --frame: #11151b99;
@@ -77,6 +79,10 @@
     var(--map-canvas);
   overflow: hidden;
 }
+/* the library paints a dark canvas gray of its own */
+.canvas .react-flow {
+  --xy-background-color: transparent;
+}
 .canvas .react-flow__attribution {
   right: 8px;
   bottom: 2px;
@@ -100,10 +106,6 @@
 }
 .node {
   animation: rise 0.42s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
-  transition: opacity 0.45s;
-}
-.node[data-aside="true"] {
-  opacity: 0.2;
 }
 @keyframes rise {
   from {
@@ -151,7 +153,7 @@
 .map .card {
   width: 100%;
   height: 100%;
-  border-radius: 16px;
+  border-radius: 8px;
   background: var(--map-card);
   box-shadow:
     0 0 0 1px var(--map-edge),
@@ -169,7 +171,6 @@
   box-shadow:
     0 0 0 1px var(--map-wire),
     var(--map-shadow-up);
-  transform: translateY(-2px);
 }
 .map button.card[aria-pressed="true"] {
   box-shadow:
@@ -207,9 +208,9 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
   background: color-mix(in srgb, var(--c) 13%, transparent);
   color: var(--c);
 }
@@ -225,20 +226,24 @@
 }
 .rail {
   position: relative;
-  height: 6px;
-  margin: 0 5px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--level-0) 22%, var(--map-card-2));
+  height: 2px;
+  margin: 6px 4px;
+  background: var(--map-edge);
 }
 .rail i {
   position: absolute;
   top: 50%;
-  width: 11px;
-  height: 11px;
-  margin: -5.5px;
+  width: 6px;
+  height: 6px;
+  margin: -3px;
   border-radius: 50%;
   background: var(--level-0);
-  box-shadow: 0 0 0 2px var(--map-card);
+}
+.rail[data-many="true"] i {
+  width: 4px;
+  height: 4px;
+  margin: -2px;
+  opacity: 0.4;
 }
 .track footer,
 .reached footer {
@@ -249,9 +254,7 @@
   font-size: 11.5px;
 }
 .track em {
-  color: var(--map-text);
   font-style: normal;
-  font-weight: 600;
 }
 .map .values {
   display: flex;
@@ -283,7 +286,7 @@
   justify-content: center;
 }
 
-/* The geometry: a plain panel where the file holds no picture of the detector */
+/* The geometry: a plain panel where Studio has no picture of the detector */
 .map button.card.geometry {
   overflow: hidden;
   padding: 0;
@@ -305,6 +308,17 @@
   color: var(--map-muted);
   font-size: 11.5px;
   font-weight: 560;
+}
+.geometry .picture[data-real] {
+  height: 172px;
+  background: var(--map-card-2);
+}
+.geometry .picture img {
+  width: 152px;
+  height: 152px;
+}
+:root[data-theme="dark"] .geometry .picture img {
+  filter: brightness(0.88);
 }
 .geometry .text {
   display: flex;
@@ -376,12 +390,8 @@
   height: 28px;
   padding: 0 5px;
   border-radius: 9px;
-  background: linear-gradient(
-    145deg,
-    var(--violet),
-    color-mix(in srgb, var(--violet) 55%, var(--level-0))
-  );
-  color: #ffffff;
+  background: color-mix(in srgb, var(--sample) 14%, transparent);
+  color: var(--sample);
   font-size: 13px;
   font-weight: 660;
 }
@@ -501,7 +511,7 @@
   flex-direction: column;
   gap: 1px;
   padding: 9px 11px;
-  border-radius: 12px;
+  border-radius: 6px;
   background: var(--map-card-2);
   box-shadow: inset 0 0 0 1px var(--map-edge);
 }
@@ -509,7 +519,7 @@
   display: flex;
   gap: 7px;
   align-items: center;
-  color: var(--violet);
+  color: var(--sample);
 }
 .tile b {
   display: block;
@@ -531,13 +541,19 @@
   align-self: flex-start;
   margin-top: auto;
 }
+.map .tile small {
+  display: flex;
+}
+.pipeline .name > * {
+  flex: none;
+}
 .tags {
   display: inline-flex;
   gap: 3px;
 }
 .tags u {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--c);
 }
@@ -550,15 +566,32 @@
   box-shadow: inset 0 0 0 2.5px var(--map-text);
 }
 
+.map .uses [data-level] {
+  color: var(--c);
+}
+
 /* Evaluators */
+.canvas button.card.evaluator small,
+.map .uses span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.map .part.evaluator .uses {
+  display: flex;
+  gap: 0.3em;
+}
+.map .uses span {
+  min-width: 0;
+}
 .map .part.evaluator {
-  --c: var(--teal);
+  --c: var(--evaluator);
   display: flex;
   flex-direction: row;
   gap: 9px;
   align-items: center;
   padding: 0 9px;
-  border-radius: 12px;
+  border-radius: 6px;
 }
 .map .evaluator b {
   display: block;
@@ -581,11 +614,11 @@
   opacity: 0.8;
 }
 .at .evaluator {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--teal) 35%, var(--map-edge));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--evaluator) 35%, var(--map-edge));
 }
 .map button.card.evaluator {
-  padding: 0 13px;
-  border-radius: 16px;
+  padding: 0 9px;
+  border-radius: 8px;
 }
 .line {
   position: relative;
@@ -613,23 +646,19 @@
   height: 10px;
   margin-left: -8px;
   border-radius: 50%;
-  background: var(--violet);
+  background: var(--sample);
   box-shadow: 0 0 0 3px var(--map-card);
 }
 .line .evaluates {
-  background: var(--teal);
+  background: var(--evaluator);
 }
 .line:hover {
-  background: color-mix(in srgb, var(--violet) 9%, transparent);
+  background: color-mix(in srgb, var(--sample) 9%, transparent);
 }
 
 /* What decides: objectives, constraints, and the choice of a pass */
 .map .outcome {
-  --c: var(--map-text);
-}
-.map .outcome header .icon {
-  background: var(--map-text);
-  color: var(--map-card);
+  --c: var(--decides);
 }
 .map .outcome b,
 .map .choice b {
@@ -643,6 +672,9 @@
 }
 .reached circle {
   fill: var(--level-0);
+}
+.reached[data-many="true"] g:not([data-best="true"]) circle {
+  opacity: 0.45;
 }
 .reached g path {
   stroke: var(--level-0);
@@ -665,15 +697,17 @@
 }
 .reached [data-best="true"] circle {
   fill: var(--map-card);
-  stroke: var(--level-0);
-  stroke-width: 2.5;
+  stroke: var(--map-text);
+  stroke-width: 1.8;
 }
 .reached [data-best="true"] path {
-  stroke: var(--level-0);
+  stroke: var(--map-text);
   opacity: 0.6;
 }
 .reached footer {
   gap: 6px;
+  margin-right: -4px;
+  font-size: 11px;
 }
 .reached footer span {
   overflow: hidden;
@@ -683,9 +717,9 @@
 .reached footer span:last-child {
   flex: none;
 }
-.reached footer b {
+.map .reached footer b {
   color: var(--map-text);
-  font-size: 12.5px;
+  font-size: 12px;
 }
 .map button.card.choice {
   background: linear-gradient(
@@ -743,7 +777,7 @@
 .frame {
   position: absolute;
   inset: 0;
-  border-radius: 24px;
+  border-radius: 10px;
   background: var(--frame);
   box-shadow: 0 0 0 1px var(--map-edge);
   pointer-events: none;
@@ -790,9 +824,9 @@
 .loop {
   position: absolute;
   inset: 0;
-  border: 2px solid color-mix(in srgb, var(--c) 42%, transparent);
-  border-radius: 34px;
-  background: color-mix(in srgb, var(--c) 3.5%, transparent);
+  border: 1.5px solid color-mix(in srgb, var(--c) 42%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--c) 2.5%, transparent);
   pointer-events: none;
 }
 /* a click between its cards is one on the canvas */
@@ -840,6 +874,9 @@
   font-weight: 620;
 }
 /* the way back is part of the frame, not one of the wires */
+.wire.again .base {
+  stroke-dasharray: 5 4;
+}
 .wire.again .base,
 .wire.again .tip {
   stroke: color-mix(in srgb, var(--c) 42%, var(--map-canvas));
@@ -849,62 +886,12 @@
   stroke: color-mix(in srgb, var(--c) 3.5%, var(--map-canvas));
   stroke-width: 12px;
   paint-order: stroke;
+  stroke-linejoin: round;
   font-size: 13px;
   font-weight: 620;
   text-anchor: middle;
 }
 
-/* What the study is for */
-.goal {
-  display: flex;
-  grid-area: 1 / 1;
-  flex-wrap: wrap;
-  gap: 2px 16px;
-  align-items: baseline;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--map-edge);
-  background: var(--map-card);
-}
-/* however long its names are, it leaves the map its room: all of it is in its tooltip */
-.goal > * {
-  display: -webkit-box;
-  overflow: hidden;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-.stack .goal > * {
-  -webkit-line-clamp: 6;
-}
-@media (max-height: 560px) {
-  .map > .goal {
-    padding: 7px 16px;
-  }
-  .map > .goal > * {
-    -webkit-line-clamp: 1;
-  }
-}
-.map .goal h2 {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 660;
-  letter-spacing: -0.016em;
-  line-height: 1.25;
-}
-.map .goal p {
-  margin: 0;
-  color: var(--map-muted);
-  font-size: 14px;
-}
-.map[data-goal="true"] {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-}
-/* what is placed absolutely in it stands within the row below the goal */
-.map[data-goal="true"] > :not(.goal) {
-  grid-area: 2 / 1;
-}
 .map .number {
   display: grid;
   flex: none;
@@ -932,7 +919,7 @@
   align-items: center;
   box-sizing: border-box;
   padding: 0 14px 0 20px;
-  border-radius: 20px;
+  border-radius: 8px;
   background: var(--map-card);
   box-shadow:
     0 0 0 1px var(--map-edge),
@@ -1006,26 +993,11 @@
 }
 .wire .base {
   stroke: var(--c);
-  stroke-width: 1.9;
-}
-.wire[data-kind="sets"] .base {
-  stroke-dasharray: 5 5;
-}
-.wire[data-kind="measures"] .base {
-  stroke-width: 4.6;
-}
-.wire .core {
-  stroke: var(--map-canvas);
-  stroke-width: 1.7;
-}
-.wire circle {
-  fill: var(--map-card);
-  stroke: var(--c);
-  stroke-width: 1.9;
+  stroke-width: 1.5;
 }
 .wire .tip {
   stroke: var(--c);
-  stroke-width: 2;
+  stroke-width: 1.6;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -1033,10 +1005,7 @@
   --o: 0.14;
 }
 .wire[data-state="on"] .base {
-  stroke-width: 2.6;
-}
-.wire[data-state="on"][data-kind="measures"] .base {
-  stroke-width: 5.6;
+  stroke-width: 2.2;
 }
 .wire .run {
   animation: run 0.55s cubic-bezier(0.4, 0, 0.2, 1) forwards;
@@ -1044,10 +1013,6 @@
   stroke-dasharray: 1 1;
   stroke-linecap: round;
   stroke-width: 2.8;
-}
-.wire[data-kind="sets"] .run,
-.wire[data-kind="measures"] .run {
-  display: none;
 }
 @keyframes run {
   from {
@@ -1067,7 +1032,7 @@
   left: 50%;
   align-items: center;
   padding: 4px;
-  border-radius: 13px;
+  border-radius: 9px;
   background: var(--glass);
   box-shadow:
     0 0 0 1px var(--map-edge),
@@ -1147,10 +1112,7 @@
   border-top: 2px solid var(--map-wire);
 }
 .map .legend [data-kind="sets"] {
-  border-top-style: dashed;
-}
-.map .legend [data-kind="measures"] {
-  border-top: 5px double var(--map-wire);
+  border-top-color: var(--level-0);
 }
 
 /* The details of what is selected, on a pane of glass */
@@ -1163,7 +1125,7 @@
   width: 336px;
   overflow: auto;
   padding: 16px 18px 28px;
-  border-radius: 20px;
+  border-radius: 10px;
   background: var(--glass);
   box-shadow:
     0 0 0 1px var(--map-edge),
@@ -1300,90 +1262,6 @@
   white-space: nowrap;
 }
 
-/* A talk through the study: the canvas full screen, a caption under it */
-.map[data-present="true"] {
-  display: flex;
-  flex-direction: column;
-}
-.map[data-present="true"] .canvas {
-  position: relative;
-  flex: 1;
-  inset: auto;
-}
-.caption {
-  display: flex;
-  gap: 30px;
-  align-items: flex-end;
-  min-height: 132px;
-  padding: 16px 46px 30px;
-  background: var(--map-canvas);
-}
-/* however long what it says, the map keeps its room and the controls stay in reach */
-.caption > div {
-  flex: 1;
-  min-width: 0;
-}
-.caption > div > * {
-  display: -webkit-box;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-.caption > ol,
-.caption > .button {
-  flex: none;
-}
-/* where the page is not on the full screen, its footer stays below */
-.map:not(:fullscreen) > .caption {
-  padding-bottom: calc(var(--footer) + 14px);
-}
-@media (max-height: 560px) {
-  .map .caption {
-    min-height: 0;
-    padding: 8px 24px 12px;
-  }
-  .map:not(:fullscreen) > .caption {
-    padding-bottom: calc(var(--footer) + 6px);
-  }
-  .caption > div > * {
-    -webkit-line-clamp: 1;
-  }
-}
-.map .caption h2 {
-  font-size: clamp(28px, 3.2vw, 50px);
-  font-weight: 670;
-  letter-spacing: -0.025em;
-  line-height: 1.08;
-}
-.map .caption p {
-  margin-top: 8px;
-  color: var(--map-muted);
-  font-size: clamp(16px, 1.5vw, 23px);
-}
-.caption ol {
-  display: flex;
-  gap: 8px;
-  margin: 0 0 8px auto;
-  padding: 0;
-  list-style: none;
-}
-.caption li button {
-  width: 30px;
-  height: 5px;
-  padding: 0;
-  border: 0;
-  border-radius: 5px;
-  background: var(--map-edge);
-  cursor: pointer;
-}
-.caption [aria-current="true"] button {
-  background: var(--map-text);
-}
-.caption .button {
-  margin-bottom: 0;
-}
-
 /* On a phone: one card below the other */
 .stack {
   display: flex;
@@ -1412,18 +1290,9 @@
   gap: 10px;
   margin: 14px -6px 0;
   padding: 14px 10px 16px;
-  border-radius: 22px;
+  border-radius: 10px;
   background: var(--frame);
   box-shadow: 0 0 0 1px var(--map-edge);
-}
-.stack .goal {
-  margin: 0 2px;
-  padding: 2px 0 4px;
-  border: 0;
-  background: none;
-}
-.map .stack .goal h2 {
-  font-size: 18px;
 }
 .stack .round {
   display: flex;
@@ -1432,7 +1301,7 @@
   margin: 8px -8px 0;
   padding: 14px 12px 12px;
   border: 2px solid color-mix(in srgb, var(--c) 42%, transparent);
-  border-radius: 26px;
+  border-radius: 14px;
   background: color-mix(in srgb, var(--c) 3.5%, transparent);
 }
 .stack .round .round {
@@ -1503,7 +1372,7 @@
   padding: 9px 11px;
 }
 .stack .flat .evaluator {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--teal) 35%, var(--map-edge));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--evaluator) 35%, var(--map-edge));
 }
 .stack .reached svg {
   width: 100%;

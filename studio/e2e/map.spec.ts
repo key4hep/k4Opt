@@ -101,7 +101,6 @@ test("the passes of a nested study are folded, opened, traced and gone through",
   const tools = map(page).locator(".tools");
   for (const pass of ["Step 1: Optimize the cluster size", "Step 3: Measure"])
     await expect(tools.getByRole("button", { name: pass })).toBeVisible();
-  await expect(map(page).getByRole("heading", { name: /^Find the barrel radius/ })).toBeVisible();
   for (const loop of ["For each barrel radius", "For each hit threshold"])
     await expect(map(page).getByRole("heading", { name: loop })).toBeVisible();
   // a click between the cards of a loop is one on the canvas: it lets go of what is selected
@@ -189,9 +188,6 @@ test("nothing of a private file leaves the page from its map, full screen or fol
     .getByRole("button", { name: /^(Collapse all|Open all)$/ })
     .click();
   await page.mouse.wheel(0, 300);
-  await map(page).locator(".tools").getByRole("button", { name: "Present" }).click();
-  await page.keyboard.press("ArrowRight");
-  await page.keyboard.press("Escape");
   await page.waitForTimeout(500);
   expect(requests).toEqual([]);
   expect(page.url()).toMatch(/local\.html$/);
@@ -201,10 +197,6 @@ test("nothing of a private file leaves the page from its map, full screen or fol
 test("however long the names of a study, its map and its controls keep their room", async ({
   page,
 }) => {
-  // a browser that keeps the page as it is, as one does that declines full screen
-  await page.addInitScript(() => {
-    Element.prototype.requestFullscreen = () => Promise.reject(new Error("declined"));
-  });
   const study = read("../tests/fixtures/nested.json");
   const { parameters } = study.study.problem.definition;
   parameters.radius.title = "An inner radius with a name as long as anyone would write ".repeat(5);
@@ -229,11 +221,6 @@ test("however long the names of a study, its map and its controls keep their roo
     await openFile(page, study);
     const canvas = map(page).locator(".canvas");
     expect((await canvas.boundingBox())?.height).toBeGreaterThan(least);
-    const goal = map(page).locator(".goal");
-    expect(await holds(goal)).toBe(true);
-    // cut where it is shown, whole for who asks
-    await expect(goal.getByRole("heading")).toHaveAttribute("title", /^Find the .*identifier/);
-
     const toggle = map(page)
       .locator(".tools")
       .getByRole("button", { name: /^(Collapse all|Open all)$/ });
@@ -263,15 +250,6 @@ test("however long the names of a study, its map and its controls keep their roo
         }),
       );
     expect(wide).toEqual([]);
-
-    await map(page).getByRole("button", { name: "Present" }).click();
-    const steps = map(page).locator(".caption li button");
-    for (let k = 0; k < (await steps.count()); k++) {
-      await steps.nth(k).click();
-      expect((await canvas.boundingBox())?.height).toBeGreaterThan(least);
-      await expect(map(page).getByRole("button", { name: "Leave" })).toBeInViewport({ ratio: 1 });
-    }
-    await map(page).getByRole("button", { name: "Leave" }).click();
   }
 });
 
@@ -320,8 +298,7 @@ test("a phone shows the same cards one below the other", async ({ page }) => {
   const stack = map(page).locator(".stack");
   await expect(stack).toBeVisible();
   await expect(stack.locator("section")).toHaveCount(3);
-  // the goal goes out of the way with the cards, and each loop holds what it repeats
-  await expect(stack.getByRole("heading", { name: /^Find the barrel radius/ })).toBeVisible();
+  // each loop holds what it repeats
   const outer = stack.locator(".round", { hasText: "For each barrel radius" }).first();
   await expect(outer.locator("section")).toHaveCount(3);
   await expect(outer.locator(".round").locator("section")).toHaveCount(2);
@@ -372,28 +349,6 @@ test("a study whose map is refused names its results in the address, and Results
   const steps = await page.evaluate(() => history.length);
   await views(page).getByRole("button", { name: "Results" }).click();
   expect(await page.evaluate(() => history.length)).toBe(steps);
-});
-
-test("a talk opens the pass it speaks of, and ends when the results are shown", async ({
-  page,
-}) => {
-  // a browser that keeps the page as it is, as one does that declines full screen
-  await page.addInitScript(() => {
-    Element.prototype.requestFullscreen = () => Promise.reject(new Error("declined"));
-  });
-  await openFile(page, file("../tests/fixtures/nested.json").toString(), "nested.json");
-  const tools = map(page).locator(".tools");
-  const toggle = tools.getByRole("button", { name: /^(Collapse all|Open all)$/ });
-  if ((await toggle.textContent()) === "Collapse all") await toggle.click();
-  await expect(map(page).locator(".frame.folded")).toHaveCount(3);
-  await tools.getByRole("button", { name: "Present" }).click();
-  await page.keyboard.press("ArrowRight");
-  await page.keyboard.press("ArrowRight"); // the first pass
-  await expect(map(page).locator(".frame.folded")).toHaveCount(2);
-  await views(page).getByRole("button", { name: "Results" }).click();
-  await views(page).getByRole("button", { name: "Study" }).click();
-  await expect(map(page).locator(".caption")).toHaveCount(0);
-  await expect(map(page).locator(".tools")).toBeVisible();
 });
 
 test("the keyboard enters the map where the selection is drawn, else at the geometry", async ({

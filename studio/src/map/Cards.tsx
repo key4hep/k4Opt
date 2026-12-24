@@ -4,7 +4,17 @@
 
 import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { number } from "../results/format";
-import { type Folds, hasHistogram, hasPlot, pipeOf, runWidth, stageNamesOf } from "./layout";
+import { pictureOf } from "./detectors";
+import {
+  alsoReads,
+  type Folds,
+  hasHistogram,
+  hasPlot,
+  isWired,
+  pipeOf,
+  runWidth,
+  stageNamesOf,
+} from "./layout";
 import {
   alongOf,
   bestOf,
@@ -89,6 +99,10 @@ function brief(value: number): string {
   return String(+value.toPrecision(size >= 100 ? 3 : 2));
 }
 
+/** `title` with what follows its `·`, such as `10 GeV γ`, kept on one line. */
+const whole = (title: string) =>
+  title.replace(/ · (.*)$/, (_, sample) => `\u00a0· ${sample.replaceAll(" ", "\u00a0")}`);
+
 /** A part of the map that can be selected: it stands for `ids`. */
 function Part(props: {
   k: string;
@@ -143,6 +157,9 @@ function Fold({ isOpen, label, onClick }: { isOpen: boolean; label: string; onCl
   );
 }
 
+/** From how many marks on they are drawn smaller and lighter, so that where they crowd shows. */
+const MANY = 30;
+
 /** The values a parameter can take, and those its trials tried. */
 function Track({ param }: { param: Param }) {
   const { model } = useLive();
@@ -157,7 +174,7 @@ function Track({ param }: { param: Param }) {
     const [low, high] = param.bounds ?? (param.range.map(Number) as [number, number]);
     return (
       <div className="track">
-        <div className="rail">
+        <div className="rail" data-many={tried.length > MANY}>
           {tried.map((value, i) => (
             <i
               // biome-ignore lint/suspicious/noArrayIndexKey: two trials may try one value
@@ -238,11 +255,12 @@ export function ValueCard({ value }: { value: Value }) {
   );
 }
 
-/** The geometry: built anew for every candidate. Without a picture of the detector in the file, a
- * plain one: never a drawing that could pass for this detector. */
+/** The geometry: built anew for every candidate. A detector without a picture gets a plain panel:
+ * never a drawing that could pass for it. */
 export function GeometryCard() {
   const { model } = useLive();
   const { geometry } = model;
+  const picture = pictureOf(geometry.file);
   const varies =
     geometry.varies.length > 1
       ? `${geometry.varies.length} constants vary`
@@ -256,10 +274,16 @@ export function GeometryCard() {
       className="card geometry"
       label={`Geometry ${geometry.title}`}
     >
-      <div className="picture" aria-hidden="true">
-        <MapIcon name="geometry" size={34} />
-        <span>DD4hep geometry</span>
-      </div>
+      {picture === undefined ? (
+        <div className="picture" aria-hidden="true">
+          <MapIcon name="geometry" size={34} />
+          <span>DD4hep geometry</span>
+        </div>
+      ) : (
+        <div className="picture" data-real="true">
+          <img src={picture} alt={`${geometry.title} across the beam`} draggable={false} />
+        </div>
+      )}
       <div className="text">
         <b>{geometry.title}</b>
         <small>{varies}</small>
@@ -292,7 +316,9 @@ export function PipelineCard({ strip }: { strip: Strip }) {
           .filter((e) => e.kind === "sets" && ids.includes(e.target))
           .map((e) => e.parameter ?? ""),
       ),
-    ].flatMap((name) => model.params.find((p) => p.name === name) ?? []);
+    ]
+      .flatMap((name) => model.params.find((p) => p.name === name) ?? [])
+      .filter((param) => !isWired(model, strip, param));
   const name = g.isMany ? `${strip.members.length} samples` : strip.title;
   const events = eventsOf(strip.events);
   const showsEvents = events !== null && !(g.isMany && g.isFolded && names.length < 2);
@@ -501,6 +527,7 @@ export function EvaluatorPart({
 }) {
   const { model } = useLive();
   const says = evaluatorSays(model, evaluator);
+  const uses = alsoReads(model, evaluator);
   return (
     <Part
       k={evaluator.key}
@@ -514,6 +541,17 @@ export function EvaluatorPart({
       <div>
         <b>{evaluator.title}</b>
         <small>{says}</small>
+        {uses.length > 0 && (
+          <small className="uses">
+            uses{" "}
+            {uses.map((param, i) => (
+              <span key={param.name} data-level={param.level} title={param.title}>
+                {param.title}
+                {i < uses.length - 1 && ", "}
+              </span>
+            ))}
+          </small>
+        )}
       </div>
     </Part>
   );
@@ -547,7 +585,7 @@ function Reached({ end }: { end: End }) {
   const line = points.filter((p) => p.isValid).sort((p, q) => p.x - q.x);
   const word = end.isUp ? "highest" : "lowest";
   return (
-    <div className="reached">
+    <div className="reached" data-many={points.length > MANY}>
       <svg
         viewBox={`0 0 ${W} ${H}`}
         width={W}
@@ -558,10 +596,14 @@ function Reached({ end }: { end: End }) {
         {along && line.length > 1 && (
           <path d={`M${line.map((p) => `${xOf(p.x)} ${yOf(p.y)}`).join("L")}`} className="joined" />
         )}
-        {points.map((p) => (
+        {[...points.filter((p) => p !== best), ...(best ? [best] : [])].map((p) => (
           <g key={p.n} data-best={p === best} data-valid={p.isValid}>
             {p.u > 0 && <path d={`M${xOf(p.x)} ${yOf(p.y - p.u)}V${yOf(p.y + p.u)}`} />}
-            <circle cx={xOf(p.x)} cy={yOf(p.y)} r={p === best ? 4.5 : 3} />
+            <circle
+              cx={xOf(p.x)}
+              cy={yOf(p.y)}
+              r={p === best ? 3.5 : points.length > MANY ? 1.5 : 2.4}
+            />
           </g>
         ))}
       </svg>
@@ -648,7 +690,7 @@ export function EndCard({ end }: { end: End }) {
           <MapIcon name={end.kind === "constraint" ? "limit" : end.isUp ? "up" : "down"} />
         </span>
         <div>
-          <b>{end.title}</b>
+          <b>{whole(end.title)}</b>
           <small>
             {end.kind === "constraint"
               ? `must be ${end.bound}`

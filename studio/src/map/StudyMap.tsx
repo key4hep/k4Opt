@@ -46,9 +46,7 @@ import {
   idsOfStrip,
   type Model,
   type Pass,
-  type Step,
   type Strip,
-  stepsOf,
   thingsOf,
   traceOf,
 } from "./model";
@@ -72,15 +70,13 @@ function useMatch(query: MediaQueryList): boolean {
 
 interface Props {
   model: Model;
-  /** What the study is called, for the first step of a talk. */
-  title: string;
   theme: Theme;
   /** Whether the view is on screen: a hidden one keeps its place and is not fitted again. */
   isShown: boolean;
 }
 
 /** The map of a study, and the details of what is selected on it. */
-export function StudyMap({ model, title, theme, isShown }: Props) {
+export function StudyMap({ model, theme, isShown }: Props) {
   const isPhone = useMatch(phone);
   const [selected, setSelected] = useState<string | null>(null);
   const [way, setWay] = useState<Way>("both");
@@ -91,58 +87,15 @@ export function StudyMap({ model, title, theme, isShown }: Props) {
     setSelected(key);
     setWay("both");
   }, []);
-  const area = useRef<HTMLElement>(null);
-  const [step, setStep] = useState<number | null>(null);
-  const steps = useMemo(() => stepsOf(model, title), [model, title]);
-  const present = () => {
-    select(null);
-    setStep(0);
-    void area.current?.requestFullscreen?.().catch(() => {});
-  };
-  const leave = useCallback(() => {
-    setStep(null);
-    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
-  }, []);
-  useEffect(() => {
-    if (step === null) return;
-    const left = () => {
-      if (!document.fullscreenElement) setStep(null);
-    };
-    const key = (event: globalThis.KeyboardEvent) => {
-      const forward = ["ArrowRight", " ", "PageDown"].includes(event.key);
-      const back = ["ArrowLeft", "PageUp"].includes(event.key);
-      if (!forward && !back && event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.key === "Escape") leave();
-      else setStep((s) => Math.max(0, Math.min((s ?? 0) + (forward ? 1 : -1), steps.length - 1)));
-    };
-    window.addEventListener("keydown", key, true);
-    document.addEventListener("fullscreenchange", left);
-    return () => {
-      window.removeEventListener("keydown", key, true);
-      document.removeEventListener("fullscreenchange", left);
-    };
-  }, [step, steps, leave]);
-  // a talk ends when the map is put away
-  useEffect(() => {
-    if (!isShown && step !== null) leave();
-  }, [isShown, step, leave]);
-  const at = step === null ? null : (steps[Math.min(step, steps.length - 1)] ?? null);
-
   return (
     // Escape lets go of what is selected in it
     <section
       className="map"
       aria-label="Map of the study"
-      data-present={at !== null}
-      data-goal={model.goal !== null && !isPhone && at === null}
-      ref={area}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && at === null) select(null);
+        if (event.key === "Escape") select(null);
       }}
     >
-      {!isPhone && at === null && <Goal model={model} />}
       {isPhone ? (
         <Stack model={model} lit={lit} selected={selected} onSelect={select} />
       ) : (
@@ -154,12 +107,10 @@ export function StudyMap({ model, title, theme, isShown }: Props) {
             onSelect={select}
             theme={theme}
             isShown={isShown}
-            step={at}
-            onPresent={present}
           />
         </ReactFlowProvider>
       )}
-      {thing && at === null && (
+      {thing && (
         <Details
           model={model}
           thing={thing}
@@ -168,24 +119,6 @@ export function StudyMap({ model, title, theme, isShown }: Props) {
           way={way}
           onWay={setWay}
         />
-      )}
-      {at && step !== null && (
-        <div className="caption">
-          <div>
-            <h2 title={at.caption}>{at.caption}</h2>
-            <p title={at.text}>{at.text}</p>
-          </div>
-          <ol>
-            {steps.map((s, i) => (
-              <li key={s.id} aria-current={i === step}>
-                <button type="button" aria-label={s.caption} onClick={() => setStep(i)} />
-              </li>
-            ))}
-          </ol>
-          <button type="button" className="button quiet" onClick={leave}>
-            Leave
-          </button>
-        </div>
       )}
     </section>
   );
@@ -213,18 +146,6 @@ function useFolds(initial: () => Folds) {
     [],
   );
   return [folds, setFolds, fold] as const;
-}
-
-/** What the study is for, and how it goes about it. */
-function Goal({ model }: { model: Model }) {
-  return (
-    model.goal && (
-      <header className="goal">
-        <h2 title={model.goal.ask}>{model.goal.ask}</h2>
-        <p title={model.goal.how}>{model.goal.how}</p>
-      </header>
-    )
-  );
 }
 
 /** On a phone: the same cards, one below the other in the order they are read. */
@@ -314,10 +235,7 @@ function Stack({ model, lit, selected, onSelect }: Selection) {
   };
   return (
     <LiveContext.Provider value={live}>
-      <div className="stack">
-        <Goal model={model} />
-        {round(0)}
-      </div>
+      <div className="stack">{round(0)}</div>
     </LiveContext.Provider>
   );
 }
@@ -387,8 +305,8 @@ function FlatPipeline({ strip }: { strip: Strip }) {
 }
 
 /** One card of the canvas. */
-function CardNode({ data }: NodeProps<Node<{ box: Box; aside: boolean }>>) {
-  const { box, aside } = data;
+function CardNode({ data }: NodeProps<Node<{ box: Box }>>) {
+  const { box } = data;
   let inside: ReactNode;
   switch (box.kind) {
     case "param":
@@ -424,7 +342,6 @@ function CardNode({ data }: NodeProps<Node<{ box: Box; aside: boolean }>>) {
     <div
       className="node"
       data-kind={box.kind}
-      data-aside={aside}
       style={{ width: box.w, height: box.h, animationDelay: `${delay}ms` }}
     >
       {inside}
@@ -482,9 +399,7 @@ function wiresOf(deck: Deck, lit: ReadonlySet<string> | null, near: ReadonlySet<
               style={{ "--c": color } as CSSProperties}
             >
               <path d={w.d} className="base" />
-              {w.kind === "measures" && <path d={w.d} className="core" />}
               {isOn && <path d={w.d} className="run" pathLength={1} />}
-              <circle cx={w.start[0]} cy={w.start[1]} r={3.5} />
               <path
                 d="M-8 -4.5L0 0L-8 4.5"
                 className="tip"
@@ -521,11 +436,9 @@ interface Frame {
 interface CanvasProps extends Selection {
   theme: Theme;
   isShown: boolean;
-  step: Step | null;
-  onPresent: () => void;
 }
 
-function Canvas({ model, lit, selected, onSelect, theme, isShown, step, onPresent }: CanvasProps) {
+function Canvas({ model, lit, selected, onSelect, theme, isShown }: CanvasProps) {
   const flow = useReactFlow();
   const frame = useRef<HTMLDivElement>(null);
   const [folds, setFolds, toggle] = useFolds(() => NO_FOLDS);
@@ -549,8 +462,8 @@ function Canvas({ model, lit, selected, onSelect, theme, isShown, step, onPresen
     (b: Frame, ms: number, most = 1.3, right = 0) => {
       const r = frame.current?.getBoundingClientRect();
       if (!r || r.width === 0) return;
-      const top = step ? 40 : 56;
-      const bottom = step ? 120 : 76;
+      const top = 56;
+      const bottom = 76;
       const W = r.width - 56 - right;
       const H = r.height - top - bottom;
       const z = Math.max(0.3, Math.min(most, W / b.w, H / b.h));
@@ -563,7 +476,7 @@ function Canvas({ model, lit, selected, onSelect, theme, isShown, step, onPresen
         { duration: duration(ms) },
       );
     },
-    [flow, step],
+    [flow],
   );
   const whole = useCallback(
     (d: Deck, ms: number) => show({ x: d.x, y: d.y - 10, w: d.w - d.x, h: d.h - d.y + 10 }, ms),
@@ -650,32 +563,11 @@ function Canvas({ model, lit, selected, onSelect, theme, isShown, step, onPresen
     if (b) show(b, 520, 1.5);
   };
 
-  // a talk through the study moves from part to part
-  useEffect(() => {
-    if (!deck || !step || !isReady) return;
-    const level = step.level;
-    if (level !== undefined && folds.passes.has(level)) {
-      // a pass spoken of is opened: the layout that follows shows it
-      setFolds((f) => ({ ...f, passes: new Set([...f.passes].filter((l) => l !== level)) }));
-      return;
-    }
-    const shown = deck.boxes.filter((b) => step.keys.includes(b.key));
-    if (!shown.length) {
-      whole(deck, 700);
-      return;
-    }
-    const x = Math.min(...shown.map((b) => b.x));
-    const y = Math.min(...shown.map((b) => b.y));
-    const w = Math.max(...shown.map((b) => b.x + b.w)) - x;
-    const h = Math.max(...shown.map((b) => b.y + b.h)) - y;
-    show({ x, y, w, h }, 700, 1.8);
-  }, [step, deck, show, whole, isReady, folds, setFolds]);
-
   // what is traced from a selection is brought beside the details, and put back after
   const before = useRef<{ x: number; y: number; zoom: number } | null>(null);
   const followed = useRef<string | null>(null);
   useEffect(() => {
-    if (!deck || step || !isReady || !isShown) return;
+    if (!deck || !isReady || !isShown) return;
     const r = frame.current?.getBoundingClientRect();
     if (!r) return;
     if (!selected || !lit) {
@@ -709,7 +601,7 @@ function Canvas({ model, lit, selected, onSelect, theme, isShown, step, onPresen
     const over = own ? own.right - r.left - (free - 24) : 0;
     if (over > 0) void flow.setViewport({ ...v, x: v.x - over }, { duration: duration(380) });
     else before.current = null;
-  }, [selected, lit, deck, step, flow, show, isReady, isShown]);
+  }, [selected, lit, deck, flow, show, isReady, isShown]);
 
   const near = useMemo(() => {
     if (!hovered || lit || !deck) return null;
@@ -831,13 +723,13 @@ function Canvas({ model, lit, selected, onSelect, theme, isShown, step, onPresen
         id: box.key,
         type: "card",
         position: { x: box.x, y: box.y },
-        data: { box, aside: step?.level !== undefined && box.level !== step.level },
+        data: { box },
         width: box.w,
         height: box.h,
         zIndex: ["loop", "pass", "folded"].includes(box.kind) ? 0 : 2,
       })),
     ] as Node[];
-  }, [deck, lit, near, step]);
+  }, [deck, lit, near]);
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: the arrow keys move between its parts
@@ -870,83 +762,71 @@ function Canvas({ model, lit, selected, onSelect, theme, isShown, step, onPresen
           />
         </LiveContext.Provider>
       )}
-      {!step && (
-        <div className="tools">
-          {model.passes.length > 1 && (
-            <>
-              <nav aria-label="Parts of the study">
-                <button type="button" aria-pressed={at === "all"} onClick={() => go("all")}>
-                  Whole study
-                </button>
-                {model.passes.map((pass) => (
-                  <button
-                    type="button"
-                    key={pass.level}
-                    data-level={pass.level}
-                    title={pass.title}
-                    aria-label={`Step ${pass.index}: ${pass.title}`}
-                    aria-pressed={at === pass.level}
-                    onClick={() => go(pass.level)}
-                  >
-                    <span className="number">{pass.index}</span>
-                  </button>
-                ))}
-              </nav>
-              <hr />
-            </>
-          )}
-          <button
-            type="button"
-            aria-label="Zoom out"
-            onClick={() => void flow.zoomOut({ duration: 160 })}
-          >
-            −
-          </button>
-          <button
-            type="button"
-            className="zoom"
-            title="Show the whole study"
-            onClick={() => go("all")}
-          >
-            {Math.round(zoom * 100)} %
-          </button>
-          <button
-            type="button"
-            aria-label="Zoom in"
-            onClick={() => void flow.zoomIn({ duration: 160 })}
-          >
-            +
-          </button>
-          <hr />
-          {(pipes.length > 0 || passes.length > 0) && (
-            <>
-              <button type="button" onClick={() => all(isAnyOpen)}>
-                {isAnyOpen ? "Collapse all" : "Open all"}
+      <div className="tools">
+        {model.passes.length > 1 && (
+          <>
+            <nav aria-label="Parts of the study">
+              <button type="button" aria-pressed={at === "all"} onClick={() => go("all")}>
+                Whole study
               </button>
-              <hr />
-            </>
-          )}
-          <button type="button" onClick={onPresent}>
-            Present
-          </button>
-        </div>
-      )}
-      {!step && (
-        <div className="legend">
-          <span>
-            <i data-kind="sets" />
-            sets
-          </span>
-          <span>
-            <i />
-            is read by
-          </span>
-          <span>
-            <i data-kind="measures" />
-            measures
-          </span>
-        </div>
-      )}
+              {model.passes.map((pass) => (
+                <button
+                  type="button"
+                  key={pass.level}
+                  data-level={pass.level}
+                  title={pass.title}
+                  aria-label={`Step ${pass.index}: ${pass.title}`}
+                  aria-pressed={at === pass.level}
+                  onClick={() => go(pass.level)}
+                >
+                  <span className="number">{pass.index}</span>
+                </button>
+              ))}
+            </nav>
+            <hr />
+          </>
+        )}
+        <button
+          type="button"
+          aria-label="Zoom out"
+          onClick={() => void flow.zoomOut({ duration: 160 })}
+        >
+          −
+        </button>
+        <button
+          type="button"
+          className="zoom"
+          title="Show the whole study"
+          onClick={() => go("all")}
+        >
+          {Math.round(zoom * 100)} %
+        </button>
+        <button
+          type="button"
+          aria-label="Zoom in"
+          onClick={() => void flow.zoomIn({ duration: 160 })}
+        >
+          +
+        </button>
+        {(pipes.length > 0 || passes.length > 0) && (
+          <>
+            <hr />
+            <button type="button" onClick={() => all(isAnyOpen)}>
+              {isAnyOpen ? "Collapse all" : "Open all"}
+            </button>
+          </>
+        )}
+      </div>
+      <div className="legend">
+        <span>
+          <i data-kind="sets" />
+          parameter sets
+        </span>
+        <span>
+          <i />
+          is used by
+        </span>
+      </div>
     </div>
   );
 }

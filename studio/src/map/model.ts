@@ -168,8 +168,6 @@ export interface Model {
   passes: Pass[];
   /** The loops around the passes, from the outermost; none in a study of one level. */
   loops: Loop[];
-  /** What the study is for, and how it goes about it, in words; `null` where nothing is judged. */
-  goal: { ask: string; how: string } | null;
   /** What each evaluator measures, by its name. */
   metrics: Map<string, { stage: string; metric: string; unit: string }[]>;
   /** The class that implements each evaluator. */
@@ -654,26 +652,6 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
     // on a wire, which has no room for long names
     next: perDesign(level).length > 48 ? "next" : `next ${perDesign(level)}`,
   }));
-  const goal = () => {
-    const ends = passes.at(-1)?.ends ?? [];
-    const judged = ends.filter((e) => e.kind === "objective");
-    const [only] = judged;
-    if (only === undefined || titlesOf(0).length === 0) return null;
-    const wanted =
-      judged.length === 1
-        ? `the ${only.isUp ? "highest" : "lowest"} ${lower(only.title)}`
-        : judged.length > 3
-          ? `the best trade-off between ${judged.length} objectives`
-          : `the best trade-off between ${listed(judged.map((e) => `${lower(e.title)} (${e.isUp ? "high" : "low"})`))}`;
-    const limits = ends
-      .filter((e) => e.kind === "constraint")
-      .map((e) => `${lower(e.title)} ${e.bound}`);
-    return {
-      ask: `Find the ${perDesign(0)} with ${wanted}${limits.length ? `, keeping ${limits.length > 2 ? `${limits.length} constraints` : listed(limits)}` : ""}`,
-      // what the study sets out to do: how far it came, its trials say
-      how: `Try ${tries(0)}${titlesOf(0).length > 2 ? ` of ${titlesOf(0).length} parameters` : ""}${depth > 0 ? `, and for each, search for the best ${bestBelow(0)}` : ""}.`,
-    };
-  };
   const geometry = definition.geometry;
   const geometryFields = typeof geometry === "string" ? null : fields(geometry, "the geometry");
   const file =
@@ -687,7 +665,6 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
     outer: params.filter((p) => (p.level ?? 0) === 0),
     passes,
     loops,
-    goal: goal(),
     metrics,
     classes,
     geometry: {
@@ -969,56 +946,6 @@ export function alongOf(model: Model): Param | undefined {
   if (only === undefined || searched.length > 1) return undefined;
   const values = model.tried.map((t) => t.candidate.get(only.name));
   return values.every((v) => v === undefined || typeof v === "number") ? only : undefined;
-}
-
-/** A step of a talk through the study: the whole, what varies, each pass, and what decides. */
-export interface Step {
-  /** Which step it is, unlike any other of the talk. */
-  id: string;
-  caption: string;
-  text: string;
-  keys: string[];
-  level?: number;
-}
-
-export function stepsOf(model: Model, title: string): Step[] {
-  const last = model.passes.at(-1);
-  const isNested = model.passes.length > 1;
-  return [
-    {
-      id: "whole",
-      caption: title,
-      text: model.goal?.ask ?? "The whole study",
-      keys: [],
-    },
-    {
-      id: "varies",
-      caption: "What varies",
-      text: model.outer.map((p) => p.title).join(", "),
-      keys: [...model.outer.map((p) => p.key), "geometry"],
-    },
-    ...model.passes.map((pass) => ({
-      id: `pass ${pass.level}`,
-      caption: pass.title,
-      text: pass.why,
-      keys: isNested
-        ? [`pass/${pass.level}`]
-        : [...pass.strips.map((s) => s.key), ...pass.evaluators.map((e) => e.key)],
-      level: isNested ? pass.level : undefined,
-    })),
-    {
-      id: "decides",
-      caption: "What decides",
-      text: (last?.ends ?? [])
-        .map((e) =>
-          e.kind === "constraint"
-            ? `${e.title} ${e.bound}`
-            : `${e.isUp ? "higher" : "lower"} ${e.title}`,
-        )
-        .join(" · "),
-      keys: (last?.ends ?? []).map((e) => e.key),
-    },
-  ];
 }
 
 /** A part the details lead to, and how. */
