@@ -27,8 +27,9 @@ export function pointOf(
   return null;
 }
 
-/** `data` and the mark of `selected`, also if it is one of those `excluded`, on top, outlined. It is no larger than the mark under
- * it, so that the axes, whose range depends on every mark, stay where they are. */
+/** `data` and the mark of `selected`, also if it is one of those `excluded`, on top, outlined. It is no
+ * larger than the mark under it, so that the axes, whose range depends on every mark, stay where they
+ * are. */
 export function withSelection(
   data: Attributes[],
   selected: TrialRef | null,
@@ -58,7 +59,10 @@ export function withSelection(
         color: isOpen ? outline : shaded,
         line: { width: 3, color: outline },
       },
-      hoverinfo: "skip", // the mark under it answers
+      // it answers for the trial, also where other marks are at the same place
+      customdata: at(trace.customdata),
+      ...(Array.isArray(trace.hovertext) && { hovertext: at(trace.hovertext) }),
+      hoverinfo: "text",
       showlegend: false,
     },
   ];

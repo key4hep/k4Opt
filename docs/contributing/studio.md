@@ -56,7 +56,8 @@ them once, with the same reader, and finds them by their ids (`src/results/level
   file as well, as the sizes of the panels are. The
   figure, the inspector and the table are made anew for each level, so that nothing late gets from one to another.
 - On the published page, a change of level is an entry of the browser's history, and a selection replaces the
-  entry. Neither reads the snapshot again. On the page for private files neither touches the address.
+  entry. An entry left with no trial selected says so in its state, not in the address, so that a link passed on
+  opens with the usual one. Neither reads the snapshot again. On the page for private files neither touches the address.
 
 ## Parameter effects
 

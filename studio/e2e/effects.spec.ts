@@ -121,6 +121,36 @@ test("a trial is selected in the panels, the table and the inspector alike", asy
   await expect(selected(page)).toHaveAttribute("data-trial", "5");
 });
 
+test("a second click on a trial, or Escape, leaves none selected", async ({ page }) => {
+  await open(page, made());
+  const circles = page.locator('.matrix [data-kind="selected"]');
+  const [across, up] = [((5 * 7) % 40) / 40, Math.round(30 * (((5 * 11) % 40) / 40)) / 30];
+  const click = () => clickAt(page, "The size and The layers", across, up);
+  await click();
+  await expect(selected(page)).toHaveAttribute("data-trial", "5");
+  await click();
+  await expect(selected(page)).toHaveCount(0);
+  await expect(circles).toHaveCount(0);
+  await expect(page.getByText("Select a trial in the figure or the table")).toBeVisible();
+  // and in the other figures
+  await page.getByRole("tab", { name: "Scatter" }).click();
+  await expect(selected(page)).toHaveCount(0);
+  await tab(page).click();
+  // Escape closes the reading first, also from a button in it
+  await click();
+  await clickAt(page, "The thickness and The material", 0.32, 0.02);
+  const reading = page.locator(".reading");
+  await reading
+    .getByRole("button", { name: /^Select trial/ })
+    .first()
+    .click();
+  await page.keyboard.press("Escape");
+  await expect(reading).toHaveCount(0);
+  await expect(circles).toHaveCount(10);
+  await page.keyboard.press("Escape");
+  await expect(circles).toHaveCount(0);
+});
+
 test("a click on an average says what it is, and selects a trial only if asked", async ({
   page,
 }) => {
@@ -464,4 +494,101 @@ test.describe("published averages", () => {
     await expect(status(page)).toHaveText(/Exact averages/); // as the study before was left
     expect(effects()).toBe(2);
   });
+});
+
+test("Escape closes the panel and the reading first, wherever the keyboard is", async ({
+  page,
+}) => {
+  await open(page, made());
+  const circle = page.locator('.matrix [data-kind="selected"][data-trial="3"]');
+  const reading = page.locator(".reading");
+  await clickAt(page, "The thickness and The material", 0.32, 0.02);
+  await expect(reading).toBeVisible();
+  await page.getByRole("button", { name: "Enlarge The thickness and The material" }).click();
+  await expect(page.locator(".panel")).toHaveCount(1);
+  await page.locator('tr[data-trial="3"]').click();
+  await expect(circle).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".panel")).toHaveCount(10);
+  await expect(reading).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(reading).toHaveCount(0);
+  await expect(circle).toHaveCount(10);
+  await expect(page.locator('tr[data-trial="3"]')).toBeFocused(); // the keyboard stays there
+  await page.keyboard.press("Escape");
+  await expect(circle).toHaveCount(0);
+});
+
+/** Keep the trials from number `from` on, and hide the others. */
+async function keepFrom(page: Page, from: number) {
+  await page.getByRole("button", { name: "Cut", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "Cut" });
+  await editor.getByLabel("Keep trials by").selectOption({ label: "Trial" });
+  await editor.getByLabel(/^From/).fill(String(from));
+  await editor.getByRole("button", { name: "Apply" }).click();
+  await page.getByLabel("Show excluded trials").uncheck();
+}
+
+for (const name of ["The size and The layers", "The thickness and The material"])
+  test(`a hidden trial is let go of by a click on its circle, also among others: ${name}`, async ({
+    page,
+  }) => {
+    await open(page, made());
+    await page.locator('tr[data-trial="5"]').click();
+    await keepFrom(page, 6); // of which some are at the same place, or near
+    const circles = page.locator('.matrix [data-kind="selected"]');
+    await expect(circles).toHaveCount(10);
+    const names = await page
+      .locator(".panel")
+      .evaluateAll((all) => all.map((each) => each.getAttribute("aria-label")));
+    const circle = circles.nth(names.indexOf(name)).locator("circle").last();
+    const box = await circle.boundingBox();
+    if (!box) throw new Error("no circle");
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.mouse.move(x, y);
+    await expect(page.getByRole("tooltip")).toContainText("trial 5:");
+    await page.mouse.click(x, y);
+    await expect(circles).toHaveCount(0);
+    // nothing of it stays, though the pointer does
+    await expect(page.locator('.matrix [data-kind="hovered"]')).toHaveCount(0);
+    await expect(page.getByRole("tooltip")).toHaveCount(0);
+  });
+
+test("the scatter plot lets go of the selected one of several trials at one place", async ({
+  page,
+}) => {
+  await load(page, made());
+  for (const [axis, name] of [
+    ["Horizontal axis", "The thickness"],
+    ["Vertical axis", "The material"],
+  ] as const) {
+    const choice = page.getByLabel(axis);
+    const value = await choice
+      .locator("option", { hasText: name })
+      .first()
+      .evaluate((option: HTMLOptionElement) => option.value);
+    await choice.selectOption(value);
+  }
+  const outline = page.locator(".plot .traceselected .point");
+  const label = page.locator(".hoverlayer .hovertext");
+  const letGo = async (number: number) => {
+    await page.locator(`tr[data-trial="${number}"]`).click();
+    if ((await selected(page).count()) === 0)
+      await page.locator(`tr[data-trial="${number}"]`).click();
+    return async () => {
+      await expect(async () => {
+        await page.mouse.move(700, 20);
+        await outline.hover({ force: true });
+        await expect(label).toContainText(`trial ${number}:`, { timeout: 300 });
+      }).toPass();
+      await outline.click({ force: true });
+      await expect(selected(page)).toHaveCount(0);
+      await expect(outline).toHaveCount(0);
+    };
+  };
+  for (const number of [5, 8]) await (await letGo(number))();
+  const click = await letGo(5);
+  await keepFrom(page, 6);
+  await click();
+  await expect(label.filter({ hasText: "trial 5:" })).toHaveCount(0);
 });

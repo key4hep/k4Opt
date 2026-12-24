@@ -10,8 +10,9 @@ import {
 } from "react";
 import { Icon } from "../components/Icon";
 import { Mark as Shape } from "../components/Outcome";
-import type { Results, TrialRef } from "../results/read";
-import { factsOf, type Kept } from "./draw";
+import { type Results, type TrialRef, toggled } from "../results/read";
+import { useEscape } from "../useEscape";
+import { factsOf, isSeen, type Kept } from "./draw";
 import {
   type Box,
   type Cell,
@@ -50,7 +51,7 @@ interface Props {
   label: string;
   selected: TrialRef | null;
   hovered: TrialRef | null;
-  onSelect: (ref: TrialRef) => void;
+  onSelect: (ref: TrialRef | null) => void;
   onHover: (ref: TrialRef | null) => void;
   onReady: (actions: PlotActions | null) => void;
 }
@@ -59,8 +60,9 @@ type Pointed = { x: number; y: number } & ({ mark: Mark } | { reading: Reading }
 
 const FREE = { width: 240, height: 84 }; // pixels the key needs beside the curves
 
-/** The panels of an objective. A click on a trial selects it; one on an average says what it is and
- * which trials are near, and selects none. A panel fills the figure with its button, until Escape. */
+/** The panels of an objective. A click on a trial selects it, or lets go of it; one on an average says
+ * what it is and which trials are near, and selects none. A panel fills the figure with its button,
+ * until Escape. */
 export function EffectsPlot(props: Props) {
   const { results, matrix, kept, theme, label, selected, hovered } = props;
   const { onSelect, onHover } = props;
@@ -113,7 +115,8 @@ export function EffectsPlot(props: Props) {
   }, []);
 
   const fill = (key: string | null) => {
-    opener.current = key === null ? filled : null;
+    const isHere = node.current?.contains(document.activeElement) ?? false;
+    opener.current = key === null && isHere ? filled : null;
     setFilling(key);
     setPointed(null);
     onHover(null);
@@ -132,7 +135,7 @@ export function EffectsPlot(props: Props) {
       place.box.x + event.clientX - box.left,
       place.box.y + event.clientY - box.top,
     ];
-    const mark = markAt(matrix, place, point, kept);
+    const mark = markAt(matrix, place, point, kept, selected?.[1]);
     return { mark, cell: mark ? null : cellAt(matrix, place, point) };
   };
   const point = (event: PointerEvent, place: Places["boxes"][number]) => {
@@ -146,7 +149,7 @@ export function EffectsPlot(props: Props) {
   };
   const pick = (event: PointerEvent, place: Places["boxes"][number]) => {
     const { mark, cell } = find(event, place);
-    if (mark) onSelect([results.id, mark.trial.number]);
+    if (mark) onSelect(toggled(selected, [results.id, mark.trial.number]));
     else setCell(cell);
   };
   const leave = () => {
@@ -154,12 +157,6 @@ export function EffectsPlot(props: Props) {
     onHover(null);
   };
   const press = (event: KeyboardEvent, panel: Panel) => {
-    if (event.key === "Escape" && (reading || filled !== null)) {
-      event.stopPropagation();
-      if (filled !== null) fill(null);
-      else setCell(null);
-      return;
-    }
     const step = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[
       event.key
     ];
@@ -173,6 +170,15 @@ export function EffectsPlot(props: Props) {
   const of = (ref: TrialRef | null) =>
     ref?.[0] === results.id ? matrix.marks.find((m) => m.trial.number === ref[1]) : undefined;
   const reading = cell && readingOf(matrix, cell);
+  // first the panel, then the reading; with neither, the key is left to the page
+  useEscape(
+    "document",
+    node,
+    filled !== null ? () => fill(null) : reading ? () => setCell(null) : null,
+  );
+  const isPointed =
+    pointed !== null &&
+    (!("mark" in pointed) || isSeen(kept, pointed.mark.trial.number, selected?.[1]));
   const beside = (
     <>
       <Key matrix={matrix} at={at} kept={kept} />
@@ -278,7 +284,7 @@ export function EffectsPlot(props: Props) {
               {beside}
             </div>
           )}
-          {pointed && (
+          {pointed && isPointed && (
             <Facts x={pointed.x} y={pointed.y}>
               {"mark" in pointed
                 ? factsOf(results, pointed.mark.trial).map((fact, row) => (

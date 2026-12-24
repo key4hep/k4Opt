@@ -285,6 +285,19 @@ describe("a line", () => {
     expect(found(y(one), { ...kept, showsExcluded: false })).toBeNull();
     const between = { ...parallel, lines: [one, { ...other, places: one.places }] };
     expect(nearest(between, at, [middle, y(one)], kept)?.trial.number).toBe(4);
+    // the selected one, faint or hidden, where they run together, and otherwise the nearer
+    for (const showsExcluded of [true, false])
+      for (const lines of [between.lines, [...between.lines].reverse()]) {
+        const together = { ...parallel, lines };
+        const only = { matching: new Set([4]), showsExcluded };
+        expect(nearest(together, at, [middle, y(one)], only, 0)?.trial.number).toBe(0);
+        expect(nearest(together, at, [middle, y(one)], only, 4)?.trial.number).toBe(4);
+      }
+    const near = { ...other, places: one.places.map((place) => Number(place) - 0.02) };
+    const beside = { ...parallel, lines: [one, near] };
+    const only = { matching: new Set([4]), showsExcluded: false };
+    expect(nearest(beside, at, [middle, y(one)], only, 0)?.trial.number).toBe(0);
+    expect(nearest(beside, at, [middle, y(near)], only, 0)?.trial.number).toBe(4);
   });
 
   it("is met as easily where it is steep, and not where it is not", () => {

@@ -9,7 +9,16 @@
 import { type Average, type Band, type Effect, keyOf, type Support } from "../results/effects";
 import { number, parameterText, type Scalar } from "../results/format";
 import type { Parameter, Results, Trial } from "../results/read";
-import { FAINT, GROUPS, type Group, groupOf, type Kept, type Quantity, reachOf } from "./draw";
+import {
+  FAINT,
+  GROUPS,
+  type Group,
+  groupOf,
+  isSeen,
+  type Kept,
+  type Quantity,
+  reachOf,
+} from "./draw";
 import { clean, mixedAt, roundStep, shadeAt, textsOf } from "./parallel";
 import { titleLines } from "./parallelImage";
 import { contoursOf, cellAt as indexAt, type Point, type Surface, valuesAt } from "./smooth";
@@ -395,25 +404,29 @@ export function pointOf(
 
 const REACH = 9; // pixels
 
-/** The trial at a point of a panel, one that is kept first. */
+/** The trial at a point of a panel: the nearest of those kept and the one `selected`, which is outlined
+ * and comes first where several are at one place. The others only where none of these is. */
 export function markAt(
   matrix: Matrix,
   { panel, box }: Places["boxes"][number],
   [x, y]: [number, number],
   kept: Kept | null,
+  selected?: number,
 ): Mark | null {
   const found: { mark: Mark | null; far: number }[] = [0, 1].map(() => ({
     mark: null,
     far: REACH,
   }));
   for (const mark of matrix.marks) {
-    const matches = kept === null || kept.matching.has(mark.trial.number);
-    if (!matches && !kept?.showsExcluded) continue;
+    const { number } = mark.trial;
+    if (!isSeen(kept, number, selected)) continue;
+    const isFirst = kept === null || kept.matching.has(number) || number === selected;
     const at = pointOf(matrix, panel, box, mark);
-    const best = found[matches ? 0 : 1];
+    const best = found[isFirst ? 0 : 1];
     if (!at || !best) continue;
     const far = Math.hypot(at[0] - x, at[1] - y);
-    if (far <= best.far) Object.assign(best, { mark, far });
+    const isTaken = best.mark !== null && best.mark.trial.number === selected; // at the same place
+    if (far < best.far || (far === best.far && !isTaken)) Object.assign(best, { mark, far });
   }
   return found[0]?.mark ?? found[1]?.mark ?? null;
 }

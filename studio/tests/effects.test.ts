@@ -240,6 +240,22 @@ describe("the panels", () => {
           showsExcluded: true,
         }),
       ).toBe(kept);
+    // the selected one, also hidden, and otherwise the nearer
+    const only = { matching: new Set([999]), showsExcluded: false };
+    const { number } = mark.trial;
+    for (const marks of [
+      [mark, kept],
+      [kept, mark],
+    ]) {
+      expect(markAt({ ...matrix, marks }, place, point, only, number)).toBe(mark);
+      expect(markAt({ ...matrix, marks }, place, point, only, 999)).toBe(kept);
+    }
+    const places = mark.places.map((at) => at !== null && at + 6 / place.box.width);
+    const near = { ...kept, places } as typeof kept;
+    const beside = { ...matrix, marks: [mark, near] };
+    const there = pointOf(matrix, place.panel, place.box, near) ?? [0, 0];
+    expect(markAt(beside, place, point, only, number)).toBe(mark);
+    expect(markAt(beside, place, there, only, number)).toBe(near);
   });
 
   it("go from average to average, and stop at the last", () => {

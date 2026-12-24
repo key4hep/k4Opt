@@ -9,8 +9,8 @@ import {
 } from "react";
 import { type Cut, type Filter, withCut } from "../filter";
 import { exact, type Scalar } from "../results/format";
-import type { Results, TrialRef } from "../results/read";
-import { factsOf, type Kept, type Quantity } from "./draw";
+import { type Results, type TrialRef, toggled } from "../results/read";
+import { factsOf, isSeen, type Kept, type Quantity } from "./draw";
 import { pageColors, type Theme } from "./figure";
 import type { PlotActions } from "./Plot";
 import {
@@ -47,7 +47,7 @@ interface Props {
   selected: TrialRef | null;
   hovered: TrialRef | null;
   onFilter: (filter: Filter) => void;
-  onSelect: (ref: TrialRef) => void;
+  onSelect: (ref: TrialRef | null) => void;
   onHover: (ref: TrialRef | null) => void;
   onReady: (actions: PlotActions | null) => void;
 }
@@ -112,7 +112,7 @@ export function ParallelPlot(props: Props) {
   const find = (event: PointerEvent, isCut: boolean) => {
     const box = (inner.current ?? event.currentTarget).getBoundingClientRect();
     const point: [number, number] = [event.clientX - box.left, event.clientY - box.top];
-    const line = nearest(parallel, at, point, kept);
+    const line = nearest(parallel, at, point, kept, selected?.[1]);
     return line && isCut && !isMarkAt(line, at, point) ? null : line;
   };
   const point = (event: PointerEvent, isCut: boolean) => {
@@ -124,7 +124,7 @@ export function ParallelPlot(props: Props) {
   };
   const pick = (event: PointerEvent, isCut: boolean) => {
     const line = find(event, isCut);
-    if (line) onSelect([results.id, line.trial.number]);
+    if (line) onSelect(toggled(selected, [results.id, line.trial.number]));
     return line !== null;
   };
   const leave = () => {
@@ -166,7 +166,7 @@ export function ParallelPlot(props: Props) {
             onPick={pick}
           />
         ))}
-        {pointed && (
+        {pointed && isSeen(kept, pointed.line.trial.number, selected?.[1]) && (
           <Facts x={pointed.x} y={pointed.y}>
             {factsOf(results, pointed.line.trial).map((fact, row) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: two lines may read alike

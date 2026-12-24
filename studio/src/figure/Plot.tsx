@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { type TrialRef, trialRef } from "../results/read";
+import { type TrialRef, toggled, trialRef } from "../results/read";
 import type { Figure } from "./draw";
 import {
   imageDataOf,
@@ -39,7 +39,7 @@ interface Props {
   label: string;
   selected: TrialRef | null;
   hovered: TrialRef | null;
-  onSelect: (ref: TrialRef) => void;
+  onSelect: (ref: TrialRef | null) => void;
   onHover: (ref: TrialRef | null) => void;
   /** What the controls do once Plotly has drawn the figure; `null` once it is gone. */
   onReady: (actions: PlotActions | null) => void;
@@ -83,8 +83,19 @@ export function Plot(props: Props) {
     if (plotly === null || plot === null) return;
     const element = plot as unknown as import("plotly.js-basic-dist-min").PlotElement;
     element.on("plotly_click", (event) => {
-      const ref = trialRef(event.points[0]?.customdata);
-      if (ref) latest.current.onSelect(ref);
+      const { selected } = latest.current;
+      const ref = isOnSelected(plot, event.event)
+        ? selected
+        : trialRef(event.points[0]?.customdata);
+      if (ref) latest.current.onSelect(toggled(latest.current.selected, ref));
+    });
+    element.on("plotly_beforehover", (event) => {
+      if (event.type === "mouseout" || !isOnSelected(plot, event)) return true;
+      const { figure, selected, hovered } = latest.current;
+      // the mark on top (withSelection): asked for so, Plotly tells nobody
+      plotly.Fx.hover(plot, [{ curveNumber: figure.data.length, pointNumber: 0 }]);
+      if (hovered?.[1] !== selected?.[1]) latest.current.onHover(selected);
+      return false;
     });
     element.on("plotly_hover", (event) =>
       latest.current.onHover(trialRef(event.points[0]?.customdata)),
@@ -129,13 +140,35 @@ export function Plot(props: Props) {
   // a trial pointed at in the table is pointed at here
   useEffect(() => {
     if (plotly === null || node.current === null) return;
-    const point = pointOf(figure.data, hovered);
+    // the selected one by the mark on top, which the pointer finds as well
+    const [outline] = withSelection(figure.data, selected, "", figure.excluded).slice(
+      figure.data.length,
+    );
+    const isOutlined = outline !== undefined && pointOf([outline], hovered) !== null;
+    const point = isOutlined
+      ? { curveNumber: figure.data.length, pointNumber: 0 }
+      : pointOf(figure.data, hovered);
     if (point) plotly.Fx.hover(node.current, [point]);
     else plotly.Fx.unhover(node.current);
-  }, [plotly, figure, hovered]);
+  }, [plotly, figure, selected, hovered]);
 
   if (problem) return <p className="notice">The plot could not be loaded. Reload the page.</p>;
   return <div className="plot" ref={node} role="img" aria-label={label} />;
+}
+
+/** Whether the pointer is on the outline of the selected trial, and no other mark is nearer. Plotly
+ * would take the smallest of several marks at one place. */
+function isOnSelected(plot: HTMLElement, { clientX, clientY }: MouseEvent): boolean {
+  const outline = plot.querySelector(".traceselected .point");
+  if (!outline) return false;
+  const farFrom = (mark: Element) => {
+    const { x, y, width, height } = mark.getBoundingClientRect();
+    return Math.hypot(x + width / 2 - clientX, y + height / 2 - clientY);
+  };
+  const far = farFrom(outline);
+  if (far > outline.getBoundingClientRect().width / 2) return false;
+  const others = plot.querySelectorAll(".trace:not(.traceselected, [class*='-room']) .point");
+  return [...others].every((mark) => farFrom(mark) > far - 0.5); // half a pixel: the same place
 }
 
 /** Whether a line has `room` in an image, in letters of `size`. */

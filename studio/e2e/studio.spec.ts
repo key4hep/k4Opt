@@ -140,8 +140,14 @@ test("sorting moves the rows and never the selection", async ({ page }) => {
   await page.getByRole("button", { name: "Fired cells" }).click();
   await expect(page.locator("tbody tr").first()).toHaveAttribute("data-trial", "1");
   await shows(page, EXAMPLE, 0);
+  await page.locator("tbody tr").first().click();
+  await shows(page, EXAMPLE, 1);
+  await points(page).first().hover({ force: true });
+  await expect(row(page, 0)).toHaveAttribute("data-hovered", "true");
   await points(page).first().click({ force: true });
   await shows(page, EXAMPLE, 0); // the point's own trial, not the first row
+  await points(page).first().click({ force: true });
+  await expect(page.locator("tr[aria-selected=true]")).toHaveCount(0);
   await page.locator("tbody tr").first().click();
   await shows(page, EXAMPLE, 1);
   const { outline, marks } = await places(page);
@@ -333,7 +339,7 @@ test("a published study is chosen by name, and the address names what is shown",
   await shows(page, "synthetic", 0);
   await expect(page.getByText("Published", { exact: true })).toBeVisible();
   for (const { number } of expected.synthetic.trials) {
-    await row(page, number).click();
+    if (number !== 0) await row(page, number).click(); // a click on the selected one lets go of it
     await shows(page, "synthetic", number);
   }
   expect(page.url()).toContain(address(synthetic, 7).slice(1));
@@ -1266,30 +1272,35 @@ test("the names of a choice are kept one by one on their axis", async ({ page })
   await expect(matches(page)).toHaveText("All 8 trials");
 });
 
-test("a line pointed at names its trial, and a click selects it", async ({ page }) => {
-  await openLines(page, GRID);
-  await keep(page, "Trial", "3", "3"); // one line is strong, and found first
-  await page.getByLabel("Show excluded trials").uncheck();
+/** Halfway between two axes, on the line of trial 3 of the grid. */
+async function onLine(page: Page) {
   const { objectives } = read("../tests/fixtures/grid.json").trials[3].assessment;
   const middle = (objectives[0].value / 0.6 + objectives[1].value / 4e8) / 2;
-  /** Halfway between two axes, on the line. */
-  const place = async () => {
-    const [left, right] = [
-      await axis(page, "π⁰ photons resolved").locator(".stem").boundingBox(),
-      await axis(page, "Readout channels").locator(".stem").boundingBox(),
-    ];
-    if (!left || !right) throw new Error("no axes");
-    return [(left.x + right.x) / 2, left.y + left.height * (1 - middle)] as const;
-  };
-  // the table is shorter now, and the figure higher, a moment later
-  await expect(async () => {
+  const [left, right] = [
+    await axis(page, "π⁰ photons resolved").locator(".stem").boundingBox(),
+    await axis(page, "Readout channels").locator(".stem").boundingBox(),
+  ];
+  if (!left || !right) throw new Error("no axes");
+  return [(left.x + right.x) / 2, left.y + left.height * (1 - middle)] as const;
+}
+/** Point there. After a cut the table is shorter, and the figure higher, a moment later. */
+const pointAtLine = (page: Page) =>
+  expect(async () => {
     await page.mouse.move(700, 20);
-    await page.mouse.move(...(await place()));
+    await page.mouse.move(...(await onLine(page)));
     await expect(page.getByRole("tooltip")).toContainText(
       "trial 3: feasible, on the Pareto front",
       { timeout: 300 },
     );
   }).toPass();
+
+test("a line pointed at names its trial, and a click selects it", async ({ page }) => {
+  await openLines(page, GRID);
+  await row(page, 0).click();
+  await keep(page, "Trial", "3", "3"); // one line is strong, and found first
+  await page.getByLabel("Show excluded trials").uncheck();
+  const place = () => onLine(page);
+  await pointAtLine(page);
   await expect(row(page, 3)).toHaveAttribute("data-hovered", "true");
   await row(page, 3).hover();
   await expect(page.getByRole("tooltip")).toHaveCount(0);
@@ -1299,6 +1310,8 @@ test("a line pointed at names its trial, and a click selects it", async ({ page 
     inspector(page).getByRole("heading", { name: "Trial 3", exact: true }),
   ).toBeVisible();
   await expect(page.locator(".lines [data-kind=selected]")).toHaveAttribute("data-trial", "3");
+  await page.mouse.click(...(await place()));
+  await expect(page.locator(".lines [data-kind=selected]")).toHaveCount(0);
 });
 
 test("of many axes the objectives are there at first, and a cut on one put away still counts", async ({
@@ -1556,4 +1569,78 @@ test("a long name beside an axis leaves the one before it free", async ({ page }
   expect(names.length).toBeGreaterThan(4);
   for (const name of names)
     expect((await name.boundingBox())?.x).toBeGreaterThanOrEqual((box?.x ?? 0) + (box?.width ?? 0));
+});
+
+test("the selected trial is let go of by a click also where the filter hides it", async ({
+  page,
+}) => {
+  const chosen = page.locator("tr[aria-selected=true]");
+  await choose(page, "trade");
+  await row(page, 1).click();
+  await keep(page, "Trial", "2", "");
+  await page.getByLabel("Show excluded trials").uncheck();
+  await expect(inspector(page)).toContainText("Does not match the filter.");
+  const circle = page.locator(".plot .traceselected .point");
+  await expect(circle).toHaveCount(1);
+  await expect(async () => {
+    await page.mouse.move(700, 20);
+    await circle.hover({ force: true });
+    await expect(page.locator(".hoverlayer .hovertext")).toContainText("trial 1", { timeout: 300 });
+  }).toPass();
+  await circle.click({ force: true });
+  await expect(circle).toHaveCount(0);
+  await expect(inspector(page)).toContainText("Select a trial");
+  expect(page.url()).not.toContain("trial=");
+
+  await openLines(page, GRID);
+  await row(page, 3).click();
+  if ((await chosen.count()) === 0) await row(page, 3).click(); // it was the one selected at first
+  await keep(page, "Trial", "100000", "");
+  await page.getByLabel("Show excluded trials").uncheck();
+  const line = page.locator(".lines [data-kind=selected]");
+  await expect(line).toHaveAttribute("data-trial", "3");
+  await pointAtLine(page);
+  await page.mouse.click(...(await onLine(page)));
+  await expect(line).toHaveCount(0);
+  await expect(page.locator(".lines [data-kind=hovered]")).toHaveCount(0);
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+});
+
+test("the selected one of several marks at one place answers, whatever their sizes", async ({
+  page,
+}) => {
+  await open(page, GRID);
+  for (const [axis, name] of [
+    ["Horizontal axis", "ECAL cell size"],
+    ["Vertical axis", "Readout channels"],
+  ] as const) {
+    const choice = page.getByLabel(axis);
+    const option = choice.locator("option", { hasText: name });
+    await choice.selectOption(await option.evaluate((each: HTMLOptionElement) => each.value));
+  }
+  const chosen = page.locator("tr[aria-selected=true]");
+  const outline = page.locator(".plot .traceselected .point");
+  const label = page.locator(".hoverlayer .hovertext");
+  // on the front, with a larger mark, and not
+  for (const number of [3, 6, 4, 7]) {
+    if ((await row(page, number).getAttribute("aria-selected")) === "false")
+      await row(page, number).click();
+    await expect(row(page, number)).toHaveAttribute("aria-selected", "true");
+    await expect(async () => {
+      await page.mouse.move(700, 20);
+      await outline.hover({ force: true });
+      await expect(label).toContainText(`trial ${number}:`, { timeout: 300 });
+    }).toPass();
+    await expect(row(page, number)).toHaveAttribute("data-hovered", "true");
+    await outline.click({ force: true });
+    await expect(chosen).toHaveCount(0);
+  }
+  // with none selected, a click there selects one of them again
+  const place = (await places(page)).marks[0];
+  if (!place) throw new Error("no mark");
+  await page.mouse.move(700, 20);
+  await page.mouse.move(place[0] ?? 0, place[1] ?? 0);
+  await expect(label).toContainText("trial");
+  await page.mouse.click(place[0] ?? 0, place[1] ?? 0);
+  await expect(chosen).toHaveCount(1);
 });

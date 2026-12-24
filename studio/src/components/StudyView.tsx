@@ -6,6 +6,7 @@ import type { Averages } from "../results/effects";
 import { type Level, wayTo } from "../results/levels";
 import { type Results, shortName, type TrialRef } from "../results/read";
 import { narrow } from "../theme";
+import { useEscape } from "../useEscape";
 import type { View as Shown } from "../useOpening";
 import { type Asked, Explorer, viewAsked } from "./Explorer";
 import type { View } from "./FigurePanel";
@@ -20,7 +21,7 @@ interface Props {
   opening: number;
   theme: Theme;
   selected: TrialRef | null;
-  onSelect: (ref: TrialRef) => void;
+  onSelect: (ref: TrialRef | null) => void;
   /** Go to another study of the file, at one of its trials: without one, where the reader was. */
   onGo: (study: string, trial: number | null) => void;
   /** The heading: the name of the study, and the choice of another. */
@@ -56,6 +57,8 @@ export function StudyView(props: Props) {
   const map = useMemo(() => mapOf(top), [top]);
   // a study whose map is refused still shows its results
   const shown = "model" in map ? props.view : "results";
+  const isSelected = shown === "results" && selected !== null;
+  useEscape("window", main, isSelected ? () => onSelect(null) : null);
   const [drawnFor, setDrawnFor] = useState<number | null>(null);
   if (shown === "results" && drawnFor !== opening) setDrawnFor(opening);
   const hasResults = shown === "results" || drawnFor === opening;

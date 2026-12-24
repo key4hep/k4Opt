@@ -1,5 +1,12 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
-import { type Choice, firstAxes, type Kept, type Quantity, quantitiesOf } from "../figure/draw";
+import {
+  type Choice,
+  firstAxes,
+  isSeen,
+  type Kept,
+  type Quantity,
+  quantitiesOf,
+} from "../figure/draw";
 import { inputsOf } from "../figure/effects";
 import type { Theme } from "../figure/figure";
 import { axesOf, hasLines, shadeOf } from "../figure/parallel";
@@ -39,7 +46,7 @@ interface Props {
   onShown: (view: View) => void;
   averages: Averages;
   selected: TrialRef | null;
-  onSelect: (ref: TrialRef) => void;
+  onSelect: (ref: TrialRef | null) => void;
   onGo: (study: string, trial: number | null) => void;
   inspector: boolean;
   onInspector: () => void;
@@ -137,7 +144,9 @@ function Trials(props: TrialsProps) {
   }, [results, quantities, filter]);
   // a range that is drawn moves the lines at once, and the table as soon as there is time
   const listed = useDeferredValue(kept);
-  const shared = { results, selected, hovered, onSelect, onHover: setHovered };
+  // a trial that is hidden once it is let go of is pointed at no more, though the pointer is still there
+  const pointed = hovered && isSeen(kept, hovered[1], selected?.[1]) ? hovered : null;
+  const shared = { results, selected, hovered: pointed, onSelect, onHover: setHovered };
   const trial = trialOf(results, selected);
   return (
     <>

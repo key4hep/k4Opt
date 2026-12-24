@@ -18,7 +18,14 @@ import { type Averages, refused } from "../results/effects";
 import { ReadError, shortName, type TrialRef } from "../results/read";
 import { useTheme } from "../theme";
 import { useDroppedFile } from "../useDroppedFile";
-import { type Opened, placeOf, selectedOf, useOpening, type View } from "../useOpening";
+import {
+  type Opened,
+  placeOf,
+  selectedOf,
+  useOpening,
+  type View,
+  type Wanted,
+} from "../useOpening";
 
 const LOCAL = "local.html";
 
@@ -62,6 +69,11 @@ function useAverages(
   return held.averages.state === "there" ? { ...held.averages, newer } : held.averages;
 }
 
+/** What an entry of the history says beside its address, where the reader left no trial selected: the
+ * address alone, as a link is passed on, leaves open which one is. */
+const NONE = { selected: "none" };
+const saysNone = () => history.state?.selected === NONE.selected;
+
 /** The published studies. The address names the one shown, the inner study of it the reader is in, and
  * the selected trial, so that it can be passed on: the snapshot in it keeps showing what it showed,
  * whatever is published later. */
@@ -82,12 +94,21 @@ export function Published() {
     return linkTo({ ...at.about, ...placeOf(at), effects, view: at.view });
   }, [now]);
 
+  /** What the entry of the history says of what is on screen. */
+  const stateShown = useCallback(() => {
+    const at = now();
+    return at !== null && selectedOf(at) === null ? NONE : null;
+  }, [now]);
+
   /** Make the address name the study and trial on screen, if it names others: whichever request failed, the
    * address and what is shown agree. */
   const nameShown = useCallback(() => {
     const [link, named] = [linkShown(), readLink(location.search)];
-    if (link !== null && (!named || linkTo(named) !== link)) history.replaceState(null, "", link);
-  }, [linkShown]);
+    const state = stateShown();
+    if (link === null) return;
+    if (!named || linkTo(named) !== link || saysNone() !== (state !== null))
+      history.replaceState(state, "", link);
+  }, [linkShown, stateShown]);
 
   /** Show a study chosen on the page, and name it in the address once it is there: as the one before
    * it is shown, by its map or its results, and the first by its map. */
@@ -125,6 +146,7 @@ export function Published() {
         setProblem("the address names no study as Studio names one");
       } else {
         const { id, snapshot } = link;
+        const trial: Wanted = link.trial ?? (saysNone() ? "none" : null);
         const current = known.find((e) => e.id === id && e.snapshot === snapshot);
         const about = {
           id,
@@ -139,10 +161,13 @@ export function Published() {
         const shown = now()?.about;
         if (shown?.id === id && shown.snapshot === snapshot) {
           // it is here already: another study or trial of it, or other averages
-          if (!go(link.inner ?? id, link.trial, link.view, about)) close();
+          if (!go(link.inner ?? id, trial, link.view, about)) close();
           return;
         }
-        const went = await open((signal) => fetchStudy(link, current?.sha256, signal), about, link);
+        const went = await open((signal) => fetchStudy(link, current?.sha256, signal), about, {
+          ...link,
+          trial,
+        });
         if (went === "failed") close();
       }
     },
@@ -180,7 +205,7 @@ export function Published() {
   // while another study is on its way the address may name it already: the one still shown takes no
   // selection, which would name it there again (and the page shows it as taking none)
   const choose = useCallback(
-    (ref: TrialRef) => {
+    (ref: TrialRef | null) => {
       if (isBusy) return;
       select(ref);
       nameShown();
@@ -197,9 +222,9 @@ export function Published() {
       if (at && above?.level === at.level) select([at.level.results.id, above.trial.number]);
       const named = readLink(location.search); // it may be that of another study, on its way
       if (named?.id === at?.about.id && named?.snapshot === at?.about.snapshot) nameShown();
-      if (go(id, trial)) history.pushState(null, "", linkShown());
+      if (go(id, trial)) history.pushState(stateShown(), "", linkShown());
     },
-    [now, select, nameShown, go, linkShown],
+    [now, select, nameShown, go, linkShown, stateShown],
   );
   /** Show the map of the study or its results: a step of its own for Back and Forward. */
   const switchTo = useCallback(
@@ -208,9 +233,9 @@ export function Published() {
       if (isBusy || at === null || at.view === view) return;
       nameShown();
       see(view);
-      history.pushState(null, "", linkShown());
+      history.pushState(stateShown(), "", linkShown());
     },
-    [now, isBusy, nameShown, see, linkShown],
+    [now, isBusy, nameShown, see, linkShown, stateShown],
   );
   /** The figure shown, which the address names if it is of averages. */
   const seeFigure = useCallback(
