@@ -152,7 +152,7 @@ function useFolds(initial: () => Folds) {
 function Stack({ model, lit, selected, onSelect }: Selection) {
   const [folds, , fold] = useFolds(() => NO_FOLDS);
   const live = useMemo<Live>(
-    () => ({ model, lit, selected, onSelect, folds, fold, hover: () => {} }),
+    () => ({ model, lit, selected, onSelect, folds, fold, hover: () => {}, hasArrows: false }),
     [model, lit, selected, onSelect, folds, fold],
   );
   const step = (pass: Pass) => {
@@ -630,6 +630,7 @@ function Canvas({ model, lit, selected, onSelect, theme, isShown }: CanvasProps)
         folds,
         fold,
         hover: setHovered,
+        hasArrows: true,
         // the Tab key enters at the selection where it is drawn, else at the geometry
         onlyTab: selected !== null && partsOf(deck, folds).has(selected) ? selected : "geometry",
       },

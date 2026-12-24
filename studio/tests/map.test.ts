@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { pictureOf } from "../src/map/detectors";
-import { alsoReads, type Box, firstFolds, layDeck, NO_FOLDS } from "../src/map/layout";
+import { arrowEnds, type Box, firstFolds, layDeck, NO_FOLDS, setBeside } from "../src/map/layout";
 import {
   alongOf,
   bestOf,
@@ -675,12 +675,14 @@ describe("a parameter beside the geometry", () => {
     const set = model.map.edges
       .filter((e) => e.kind === "sets" && e.parameter === "radius")
       .map((e) => e.target);
-    const evaluators = model.passes
-      .flatMap((p) => [...p.evaluators, ...p.strips.flatMap((s) => s.evaluators)])
-      .filter((e) => e.ids.some((id) => set.includes(id)));
-    expect(evaluators.length).toBeGreaterThan(0);
-    for (const evaluator of evaluators)
-      expect(alsoReads(model, evaluator).map((p) => p.name)).toContain("radius");
+    let count = 0;
+    for (const pass of model.passes)
+      for (const evaluator of [...pass.evaluators, ...pass.strips.flatMap((s) => s.evaluators)])
+        if (evaluator.ids.some((id) => set.includes(id))) {
+          count += 1;
+          expect(setBeside(model, pass, evaluator).map((p) => p.name)).toContain("radius");
+        }
+    expect(count).toBeGreaterThan(0);
   });
 
   it("leaves to the right past the geometry if it sets nothing of it", () => {
@@ -696,6 +698,119 @@ describe("a parameter beside the geometry", () => {
       expect(wire.start[0]).toBe(radius.x + radius.w);
       expect(wire.end[0]).toBeGreaterThan(geometry.x + geometry.w);
     }
+  });
+});
+
+describe("what a parameter sets", () => {
+  /** What the map says that `name` sets, by an arrow, a dot or a name on a card. */
+  const shown = (model: Model, name: string) => {
+    const deck = layDeck(model, NO_FOLDS);
+    const param = model.params.find((p) => p.name === name);
+    if (!param) throw new Error("no parameter");
+    const insideOf = (id: string) => model.map.nodes.get(id)?.inside ?? id;
+    const found = new Map<string, string>();
+    for (const pass of model.passes)
+      for (const part of [
+        ...pass.strips.flatMap((s) => [...s.stages, ...s.evaluators]),
+        ...pass.evaluators,
+      ]) {
+        const isMarked = setBeside(model, pass, part).includes(param);
+        const isPointed = arrowEnds(model, pass, param).includes(part.key);
+        if (isPointed)
+          expect(
+            deck.wires.some(
+              (w) => w.kind === "sets" && w.pairs.some(([, b]) => part.ids.includes(insideOf(b))),
+            ),
+          ).toBe(true);
+        // where no arrows are drawn, it says so itself
+        expect(setBeside(model, pass, part, false).includes(param)).toBe(isMarked || isPointed);
+        if (isMarked || isPointed) found.set(part.key, isMarked ? "marked" : "arrow");
+      }
+    return Object.fromEntries(found);
+  };
+  const set = (data: Any, parameter: string, target: string, source = `parameter:${parameter}`) =>
+    data.map.edges.push({ kind: "sets", source, target, what: "x", parameter });
+
+  it("is said once of every task, in every study", () => {
+    for (const data of [nestedStudy, quickstart, grid, synthetic]) {
+      const model = modelOf(data);
+      for (const param of model.params) {
+        const tasks = model.map.edges
+          .filter((e) => e.kind === "sets" && e.parameter === param.name)
+          .map((e) => e.target)
+          .filter((id) => !id.endsWith("/geometry"))
+          .map((id) => model.map.nodes.get(id)?.inside ?? id);
+        const parts = model.passes
+          .flatMap((p) => [
+            ...p.evaluators,
+            ...p.strips.flatMap((s) => [...s.stages, ...s.evaluators]),
+          ])
+          .filter((part) => part.ids.some((id) => tasks.includes(id)));
+        expect(Object.keys(shown(model, param.name)).sort()).toEqual(
+          parts.map((p) => p.key).sort(),
+        );
+      }
+    }
+  });
+
+  it("is said of an evaluator also where the parameter is fixed", () => {
+    const data: Any = structuredClone(grid);
+    const { optimization } = data.study;
+    delete optimization.parameters.ecal_cell_size;
+    optimization.fixed = { ...optimization.fixed, ecal_cell_size: 5 };
+    data.map.levels[0].searches = ["ecal_mip_threshold"];
+    data.map.nodes.find((n: Any) => n.name === "ecal_cell_size").level = null;
+    const model = modelOf(data);
+    expect(model.params.find((p) => p.name === "ecal_cell_size")?.level).toBeNull();
+    expect(shown(model, "ecal_cell_size")).toEqual({ "0/readout": "marked" });
+  });
+
+  it("is said of an evaluator beside the stage the arrow goes to", () => {
+    const data: Any = structuredClone(grid);
+    set(data, "ecal_mip_threshold", "0/readout");
+    set(data, "ecal_mip_threshold", "0/pi0_50gev/pi0");
+    expect(shown(modelOf(data), "ecal_mip_threshold")).toEqual({
+      "0/pi0_50gev/reconstruction": "arrow",
+      "0/pi0_50gev/pi0": "marked",
+      "0/readout": "marked",
+    });
+  });
+
+  it("is said of every stage of a sample: the arrow goes to one", () => {
+    const data: Any = structuredClone(grid);
+    set(data, "ecal_mip_threshold", "0/pi0_50gev/simulation");
+    expect(shown(modelOf(data), "ecal_mip_threshold")).toEqual({
+      "0/pi0_50gev/simulation": "arrow",
+      "0/pi0_50gev/reconstruction": "marked",
+    });
+  });
+
+  it("is said of a stage of an inner step that a parameter of the geometry sets", () => {
+    const data: Any = structuredClone(nestedStudy);
+    set(data, "radius", "2/gamma/simulation");
+    expect(shown(modelOf(data), "radius")["2/gamma/simulation"]).toBe("marked");
+  });
+
+  it("is said of the stage a particle gun runs in, in every sample", () => {
+    const data: Any = structuredClone(grid);
+    set(data, "ecal_mip_threshold", "0/pi0_50gev/generation");
+    expect(shown(modelOf(data), "ecal_mip_threshold")["0/pi0_50gev/simulation"]).toBe("arrow");
+  });
+
+  it("gives an evaluator the room to name it", () => {
+    const data: Any = structuredClone(grid);
+    const strip = (d: Any) =>
+      layDeck(modelOf(d), NO_FOLDS).boxes.find((b) => b.kind === "pipeline");
+    const before = strip(data)?.h ?? 0;
+    for (const name of ["b", "c"]) {
+      const node = data.map.nodes.find((n: Any) => n.id === "0/pi0_50gev/pi0");
+      data.map.nodes.push({ ...node, id: `0/pi0_50gev/${name}`, name });
+      data.study.problem.definition.evaluators[name] = data.study.problem.definition.evaluators.pi0;
+    }
+    const three = strip(data)?.h ?? 0;
+    expect(three).toBeGreaterThan(before);
+    set(data, "ecal_cell_size", "0/pi0_50gev/b");
+    expect(strip(data)?.h).toBeGreaterThan(three);
   });
 });
 

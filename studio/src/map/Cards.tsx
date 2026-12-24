@@ -6,13 +6,12 @@ import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { number } from "../results/format";
 import { pictureOf } from "./detectors";
 import {
-  alsoReads,
   type Folds,
   hasHistogram,
   hasPlot,
-  isWired,
   pipeOf,
   runWidth,
+  setBeside,
   stageNamesOf,
 } from "./layout";
 import {
@@ -28,6 +27,7 @@ import {
   type Model,
   type Param,
   type Pass,
+  type Stage,
   type Strip,
   some,
   type Value,
@@ -43,6 +43,8 @@ export interface Live {
   folds: Folds;
   fold: (kind: keyof Folds, key: string | number) => void;
   hover: (key: string | null) => void;
+  /** Whether arrows join the cards: not on a phone, where each says alone what sets it. */
+  hasArrows: boolean;
   /** The one part the Tab key stops at, from which the arrow keys go on; each, where none. */
   onlyTab?: string;
 }
@@ -280,7 +282,7 @@ export function GeometryCard() {
           <span>DD4hep geometry</span>
         </div>
       ) : (
-        <div className="picture" data-real="true">
+        <div className="picture" data-real="true" title="Reference geometry · nominal dimensions">
           <img src={picture} alt={`${geometry.title} across the beam`} draggable={false} />
         </div>
       )}
@@ -307,18 +309,10 @@ export function PipelineCard({ strip }: { strip: Strip }) {
   const { model, folds, fold, lit } = useLive();
   const names = useMemo(() => stageNamesOf(model), [model]);
   const width = useMemo(() => runWidth(model), [model]);
-  const g = pipeOf(strip, names, folds, width);
+  const g = pipeOf(model, strip, names, folds, width);
   const all = idsOfStrip(strip);
-  const setBy = (ids: string[]) =>
-    [
-      ...new Set(
-        model.map.edges
-          .filter((e) => e.kind === "sets" && ids.includes(e.target))
-          .map((e) => e.parameter ?? ""),
-      ),
-    ]
-      .flatMap((name) => model.params.find((p) => p.name === name) ?? [])
-      .filter((param) => !isWired(model, strip, param));
+  const pass = model.passes.find((p) => p.strips.includes(strip));
+  const setBy = (stage: Stage) => (pass ? setBeside(model, pass, stage) : []);
   const name = g.isMany ? `${strip.members.length} samples` : strip.title;
   const events = eventsOf(strip.events);
   const showsEvents = events !== null && !(g.isMany && g.isFolded && names.length < 2);
@@ -411,7 +405,7 @@ export function PipelineCard({ strip }: { strip: Strip }) {
                 const from = strip.stages.find((s) => s.title === evaluator.reads) ?? lastStage;
                 const x0 = g.tileX(from.title) + 148;
                 const y0 = g.top + g.body / 2;
-                const y1 = g.evaluatorY(i) + 24;
+                const y1 = g.evaluatorY(i) + g.evaluatorH / 2;
                 const d =
                   from === lastStage
                     ? `M${x0} ${y0}C${x0 + 14} ${y0} ${g.evaluatorX - 14} ${y1} ${g.evaluatorX} ${y1}`
@@ -446,9 +440,9 @@ export function PipelineCard({ strip }: { strip: Strip }) {
                 </span>
                 <small>
                   {stage.by}
-                  {setBy(stage.ids).length > 0 && (
+                  {setBy(stage).length > 0 && (
                     <i className="tags">
-                      {setBy(stage.ids).map((param) => (
+                      {setBy(stage).map((param) => (
                         <u
                           key={param.name}
                           data-level={param.level ?? 0}
@@ -466,7 +460,7 @@ export function PipelineCard({ strip }: { strip: Strip }) {
             <div
               key={evaluator.key}
               className="at"
-              style={{ left: g.evaluatorX, top: g.evaluatorY(i), width: 200, height: 48 }}
+              style={{ left: g.evaluatorX, top: g.evaluatorY(i), width: 200, height: g.evaluatorH }}
             >
               <EvaluatorPart evaluator={evaluator} />
             </div>
@@ -525,9 +519,12 @@ export function EvaluatorPart({
   evaluator: Evaluator;
   className?: string;
 }) {
-  const { model } = useLive();
+  const { model, hasArrows } = useLive();
   const says = evaluatorSays(model, evaluator);
-  const uses = alsoReads(model, evaluator);
+  const pass = model.passes.find((p) =>
+    [...p.evaluators, ...p.strips.flatMap((s) => s.evaluators)].includes(evaluator),
+  );
+  const uses = pass ? setBeside(model, pass, evaluator, hasArrows) : [];
   return (
     <Part
       k={evaluator.key}
@@ -545,7 +542,7 @@ export function EvaluatorPart({
           <small className="uses">
             uses{" "}
             {uses.map((param, i) => (
-              <span key={param.name} data-level={param.level} title={param.title}>
+              <span key={param.name} data-level={param.level ?? 0} title={param.title}>
                 {param.title}
                 {i < uses.length - 1 && ", "}
               </span>
