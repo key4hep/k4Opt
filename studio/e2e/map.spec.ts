@@ -60,9 +60,12 @@ test("the name of a sample stands above its steps, also after the list of studie
     .first();
   await expect(step).toBeVisible();
   const name = map(page).locator(".pipeline header").first();
-  const [above, below] = [await name.boundingBox(), await step.boundingBox()];
-  expect((above?.y ?? 0) + (above?.height ?? 0)).toBeLessThanOrEqual((below?.y ?? 0) + 1);
-  expect(Math.abs((above?.x ?? 0) - (below?.x ?? 0))).toBeLessThanOrEqual(24);
+  await expect(async () => {
+    // again while the cards still rise into place: the two are measured one after the other
+    const [above, below] = [await name.boundingBox(), await step.boundingBox()];
+    expect((above?.y ?? 0) + (above?.height ?? 0)).toBeLessThanOrEqual((below?.y ?? 0) + 1);
+    expect(Math.abs((above?.x ?? 0) - (below?.x ?? 0))).toBeLessThanOrEqual(24);
+  }).toPass({ timeout: 5000 });
 });
 
 test("a study opens on its map, and its results are a click away, and back", async ({ page }) => {
