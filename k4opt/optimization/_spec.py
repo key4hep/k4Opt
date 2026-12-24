@@ -187,6 +187,26 @@ def finite_size(kind: str, domain: Domain) -> int | None:
 
 
 @dataclass(frozen=True, slots=True)
+class About:
+    """What the authors of a study say of it, for a person who looks for it or reads it: a
+    ``title``, a ``description`` of a few sentences, the ``topics`` it belongs to and, if they
+    name themselves, its ``authors`` (never guessed). None of it changes what the study is: two
+    studies that differ only in these are one."""
+
+    title: str
+    description: str
+    topics: tuple[str, ...]
+    authors: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, object]:
+        """As ``study.json`` records it: the authors only if there are any."""
+        data: dict[str, object] = {"title": self.title, "description": self.description}
+        if self.authors:
+            data["authors"] = list(self.authors)
+        return data | {"topics": list(self.topics)}
+
+
+@dataclass(frozen=True, slots=True)
 class StudySpec:
     """A study of ``problem``: its ``optimization`` (the top :class:`Level`), the ``objectives``
     and ``constraints`` its candidates are judged by, and the value of every
@@ -194,7 +214,8 @@ class StudySpec:
     problem's defaults of the others); ``name`` its name, if it has one; and the ``statistics``
     every candidate is evaluated with, how many events of each sample and the seed of their
     random numbers (:class:`~k4opt.problem.Statistics`), which are the study's, never the
-    problem's. Every parameter is searched by one level or in ``fixed``.
+    problem's. Every parameter is searched by one level or in ``fixed``. ``about`` is what its
+    authors say of it (:class:`About`), which every study file does.
 
     A study that searches nothing (no ``optimization:`` in its file, :attr:`optimizes` false)
     evaluates one candidate (``k4opt evaluate``): ``fixed`` holds then only what it fixes, and the
@@ -213,6 +234,7 @@ class StudySpec:
     fixed: Mapping[str, Scalar] = field(default_factory=lambda: FrozenMap({}))
     name: str | None = None
     statistics: Statistics = field(default_factory=Statistics)
+    about: About | None = None
     problem_path: Path | None = None
     problem_root: Path | None = None
     root: Path | None = None

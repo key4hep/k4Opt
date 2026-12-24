@@ -10,13 +10,17 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 pytest.importorskip("optuna")
 
 from k4opt.optimization import OptimizationError, StudyResults, load_results
 from k4opt.optimization._identity import digest
 from k4opt.optimization._study import PORTABLE, portable
+from k4opt.revision import Origin
+from tests.support.common import git, requires_git
 from tests.support.evaluators import trade_off
+from tests.support.problems import ABOUT
 from tests.support.studies import optimize_problem
 from tests.unit.optimization.conftest import left_running
 
@@ -55,6 +59,33 @@ def test_the_json_form_names_no_location_and_keeps_the_identity(
     assert data["study"]["strategy"] == document["strategy"]  # it names no location
     assert all("path" not in entry["source"] for entry in data["study"]["implementations"].values())
     assert all(set(trial["record"] or {}) <= {"id", "sha256"} for trial in data["trials"])
+
+
+@requires_git
+def test_what_a_study_is_about_and_where_it_comes_from_leave_with_it(
+    tmp_path: Path, mixed_problem: Path
+) -> None:
+    document = yaml.safe_load(mixed_problem.read_text())
+    mixed_problem.write_text(yaml.safe_dump(document | {"about": {"authors": ["Ada Example"]}}))
+    run(mixed_problem, tmp_path / "first", 1)  # writes the study and the problem
+    folder, stem = mixed_problem.parent, mixed_problem.stem
+    study, problem = f"{stem}.study.yaml", f"{stem}.problem.yaml"
+    git(folder, "init", "--quiet")
+    git(folder, "add", study, problem)
+    git(folder, "commit", "--quiet", "--message", "files")
+    git(folder, "remote", "add", "origin", "https://ada:s3cret@github.com/key4hep/k4OptHub.git")
+    run(mixed_problem, tmp_path / "s", 1)
+    text = load_results(tmp_path / "s").to_json()
+    assert "s3cret" not in text and str(tmp_path) not in text
+    back = StudyResults.from_dict(json.loads(text))
+    assert back.about is not None
+    assert back.about.to_dict() == ABOUT | {"authors": ["Ada Example"]}
+    commit = git(folder, "rev-parse", "HEAD").strip()
+    origin = Origin("https://github.com/key4hep/k4OptHub", commit, ".")
+    assert dict(back.origins) == {"study": origin, "problem": origin}
+    before = load_results(tmp_path / "first")  # made before there was a repository
+    assert dict(before.origins) == {"study": None, "problem": None}
+    assert before.document["identity"] == back.document["identity"]  # neither is part of it
 
 
 def test_a_study_reads_back_from_its_json_form_as_it_is(

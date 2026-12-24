@@ -39,6 +39,7 @@ from k4opt.software.source import build_id
 from k4opt.software.stack import Release
 from tests.support.evaluators import PFO_ENERGY
 from tests.support.geometry import CLD_COMPACT
+from tests.support.problems import ABOUT
 from tests.support.restore import restore
 from tests.support.studies import evaluation_study
 
@@ -141,6 +142,7 @@ def study_file(problem_file: Path) -> Path:
     reconstructed energy minimized."""
     document = {
         "schema_version": "k4opt.study/v1alpha1",
+        **ABOUT,
         "problem": problem_file.name,
         "seed": 42,
         "events": {"pi0": EVENTS},

@@ -39,7 +39,7 @@ def _base(checked: str = "2026-11-12T10:00:00+00:00") -> PublishedRequirement:
         identified="x86_64-el9-gcc16-opt, 900 packages",
         used_by=("pi0/simulation", "pi0/reconstruction"),
         notes=("a nightly: a later build overwrites its slot, and this one is then gone",),
-        facts={},
+        facts={"release": "devkey-head", "heads": {"k4geo": "1a2b3c4"}},
         ran=FrozenMap({"original": "on-cvmfs"}),
     )
 
@@ -60,6 +60,18 @@ def _sheet(*requirements: PublishedRequirement, **changes: object) -> SoftwareSh
         "artifacts": (),
     }
     return SoftwareSheet(**(values | changes))
+
+
+def test_a_release_is_sourced_by_its_date_and_an_unknown_stack_is_only_named() -> None:
+    release = replace(
+        _base(), label="Key4hep release 2026-04-08", facts=FrozenMap({"release": "2026-04-08"})
+    )
+    assert rerun_steps(_sheet(release))[0] == (
+        "Source Key4hep release 2026-04-08: "
+        "source /cvmfs/sw.hsf.org/key4hep/setup.sh -r 2026-04-08."
+    )
+    unknown = replace(_base(), label="unrecognized stack", facts=FrozenMap({}))
+    assert rerun_steps(_sheet(unknown))[0] == "Source the stack."
 
 
 def test_the_steps_of_a_rerun_say_where_each_thing_is() -> None:

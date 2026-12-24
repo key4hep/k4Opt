@@ -2,6 +2,10 @@
 # grid, 12 points, the study's every point since it gives no trials of its own.
 
 schema_version: k4opt.study/v1alpha1
+title: Cell size and Pandora's hit threshold on a grid
+description: Every combination of four cell sizes and three thresholds.
+topics: [particle flow]
+
 problem: problems/cld-pi0.yaml
 
 # what every candidate is evaluated with: the evaluation seed, from which each stage's

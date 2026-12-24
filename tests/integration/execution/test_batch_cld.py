@@ -49,6 +49,7 @@ def study(tmp_path_factory: pytest.TempPathFactory) -> Path:
     path = root / "studies" / "test-batch.yaml"
     path.write_text(
         "schema_version: k4opt.study/v1alpha1\n"
+        "title: ECAL cells\ndescription: For a test.\ntopics: [tests]\n"
         "problem: problems/cld-ecal-granularity.yaml\n"
         f"seed: 42\nevents: {{{SAMPLE}: {EVENTS}}}\n"
         "optimization:\n"

@@ -3,6 +3,9 @@
 A study file names its problem and says what to optimize of it, and how::
 
     schema_version: k4opt.study/v1alpha1
+    title: ECAL cell size at its best threshold    # what people see; authors: is optional
+    description: Are finer cells still worth their channels?
+    topics: [calorimetry]
     problem: problems/cld-pi0.yaml        # relative to the workspace root, or absolute
     fixed: {physics_list: QGSP_BERT}      # optional; what no level searches takes its default
     seed: 42                              # every stage's seed derives from it
@@ -51,9 +54,9 @@ from typing import Any
 
 from k4opt.errors import ConfigError
 from k4opt.evaluation import Scalar
-from k4opt.fields import Fields
+from k4opt.fields import Fields, join, show
 from k4opt.frozen import Json, freeze, same_json
-from k4opt.optimization._spec import GRID, OPTUNA, Level, StrategySpec, StudySpec
+from k4opt.optimization._spec import GRID, OPTUNA, About, Level, StrategySpec, StudySpec
 from k4opt.optimization._strategy import STRATEGIES, check_level_record
 from k4opt.optimization.errors import StudyConfigError
 from k4opt.problem import (
@@ -76,10 +79,22 @@ SCHEMA_VERSION = "k4opt.study/v1alpha1"
 _SCHEMA_FAMILY = "k4opt.study/"
 _FIELDS = Fields(StudyConfigError)
 _fail = _FIELDS.fail
-_TOP = ("schema_version", "name", "problem", "fixed", "seed", "events", "optimization")
+_ABOUT = ("title", "description", "authors", "topics")
+_TOP = (
+    "schema_version",
+    "name",
+    *_ABOUT,
+    "problem",
+    "fixed",
+    "seed",
+    "events",
+    "optimization",
+)
 _TOP_LEVEL = ("parameters", "objectives", "constraints", "strategy", "trials", "inner")
 _INNER = ("parameters", "objective", "trials", "inner", "strategy")
 _STRATEGY = ("name", "implementation", "seed", "settings")
+# in characters: what a list of studies can show, and a study can still say
+_LONGEST = {"title": 200, "description": 1000, "authors": 100, "topics": 50}
 
 
 def is_study(path: str | os.PathLike[str]) -> bool:
@@ -156,6 +171,71 @@ def recorded_study(
     return study
 
 
+def recorded_about(recorded: object) -> About | None:
+    """What ``study.json`` records that the authors of its study say of it (``about``), checked as
+    a study file's is; ``None`` if it records nothing. Raises :class:`StudyConfigError`."""
+    if recorded is None:
+        return None
+    about = _about(_FIELDS.mapping(recorded, "about", _ABOUT), "about")
+    if not same_json(about.to_dict(), recorded):
+        raise _fail("about", "it is not as k4opt records it")
+    return about
+
+
+def _about(m: Mapping[str, Any], path: str) -> About:
+    """What the keys :data:`_ABOUT` of ``m`` say of the study; all but ``authors`` are required."""
+    missing = [key for key in _ABOUT if key not in m and key != "authors"]
+    if missing:
+        raise _fail(
+            path,
+            f"missing {', '.join(missing)}: every study says what it is about, for those who look "
+            "for it (title: one line; description: one to three sentences; topics: a list of "
+            "keywords)",
+        )
+    title = _FIELDS.title(m, path)
+    assert title is not None
+    # one paragraph, however its lines are broken in the file
+    where = join(path, "description")
+    description = " ".join(_FIELDS.text(m["description"], where).split())
+    topics, authors = (_names(m, key, join(path, key)) for key in ("topics", "authors"))
+    if not topics:
+        raise _fail(join(path, "topics"), "must name at least one topic")
+    for index, author in enumerate(authors):
+        if "@" in author:
+            raise _fail(
+                f"{join(path, 'authors')}[{index}]",
+                f"is a name, without an e-mail address, which would be published: {show(author)}",
+            )
+    return About(
+        _short(title.strip(), "title", join(path, "title")),
+        _short(description, "description", where),
+        topics,
+        authors,
+    )
+
+
+def _names(m: Mapping[str, Any], key: str, path: str) -> tuple[str, ...]:
+    """The list of names ``m`` holds as ``key``, each one line and there once."""
+    if m.get(key) is None:  # an empty authors: is none
+        return ()
+    found: list[str] = []
+    for index, item in enumerate(_FIELDS.sequence(m[key], path)):
+        where = f"{path}[{index}]"
+        name = _FIELDS.text(item, where).strip()
+        if name.splitlines() != [name]:
+            raise _fail(where, f"must be one line, got {show(name)}")
+        if name.casefold() in (other.casefold() for other in found):
+            raise _fail(where, f"{show(name)} is there twice")
+        found.append(_short(name, key, where))
+    return tuple(found)
+
+
+def _short(text: str, key: str, path: str) -> str:
+    if len(text) > _LONGEST[key]:
+        raise _fail(path, f"is {len(text)} characters long; at most {_LONGEST[key]} are shown")
+    return text
+
+
 def _with(study: StudySpec, **changes: Any) -> StudySpec:
     return replace(study, **changes)
 
@@ -167,6 +247,7 @@ def _parse(data: object, root: Path, source: Path | None) -> StudySpec:
     name = _FIELDS.optional_text(top, "name", "")
     if name is None and source is not None:
         name = source.stem
+    about = _about(top, "")
     problem_path, problem_root, spec = _problem(top["problem"], root)
     # an empty fixed: is none; false, 0 or [] are no mapping, and refused as such
     fixed = _fixed(spec, {} if top.get("fixed") is None else top["fixed"], "fixed")
@@ -192,6 +273,7 @@ def _parse(data: object, root: Path, source: Path | None) -> StudySpec:
         held,
         name,
         statistics,
+        about,
         problem_path=problem_path,
         problem_root=problem_root,
         root=root,

@@ -19,6 +19,7 @@ from k4opt.optimization._outline import render_outline
 from k4opt.problem import read_problem
 from tests.support.evaluators import EXAMPLES, TRADE_OFF
 from tests.support.geometry import MINI_GEO
+from tests.support.problems import ABOUT
 from tests.support.studies import study_beside, write_study
 from tests.unit.optimization.conftest import problem_document
 
@@ -355,6 +356,7 @@ def held(tmp_path: Path, fixed: dict[str, Any], searched: dict[str, Any]) -> str
     objectives = yaml.safe_load(NESTED.read_text())["optimization"]["objectives"]
     document = {
         "schema_version": "k4opt.study/v1alpha1",
+        **ABOUT,
         "problem": str(PROBLEM),
         "fixed": fixed,
         "seed": 42,

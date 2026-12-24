@@ -4,6 +4,10 @@
 #   k4opt optimize examples/workspace/studies/cld-ecal-cell-size-scan.yaml --workers 4 --output runs/cell-size-scan
 
 schema_version: k4opt.study/v1alpha1
+title: ECAL cell size in four steps
+description: Angular residual and fired cells of 10 GeV photons, for cells of 2.5 to 20 mm.
+topics: [calorimetry]
+
 problem: problems/cld-ecal-granularity.yaml
 seed: 42
 events: {gamma_10gev: 1000}

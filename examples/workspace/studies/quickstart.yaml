@@ -4,6 +4,10 @@
 #   k4opt optimize examples/workspace/studies/quickstart.yaml --workers 2 --output runs/quickstart
 
 schema_version: k4opt.study/v1alpha1
+title: Two ECAL cell sizes in a few minutes
+description: The whole workflow with 50 photons for each cell size. Not a measurement.
+topics: [calorimetry]
+
 problem: problems/cld-ecal-granularity.yaml
 seed: 1
 events: {gamma_10gev: 50}

@@ -4,6 +4,12 @@
 #   k4opt optimize examples/workspace/studies/cld-ecal-pi0-reco.yaml --workers 8 --output runs/cld-ecal-pi0-reco
 
 schema_version: k4opt.study/v1alpha1
+title: ECAL cell size needed to resolve the photons of a π⁰
+description: >-
+  With full reconstruction: how often are both photons of a 50 GeV π⁰ found, and how many readout
+  channels does it take?
+topics: [calorimetry, particle flow]
+
 problem: problems/cld-ecal-pi0-reco.yaml
 
 # what every candidate is evaluated with: the evaluation seed, from which each stage's

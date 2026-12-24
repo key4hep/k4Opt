@@ -3,6 +3,7 @@
 The geometry records the git checkout its files come from, an evaluator's source the checkout
 that tracks its file, and a run the k4opt code that made it. Git only labels a revision:
 uncommitted edits show as ``dirty``, and a file that no checkout tracks has no revision at all.
+A study records the repository its files are of, so that a reader finds them (:class:`Origin`).
 k4opt's own code is identified by its content, :func:`code_fingerprint`, which does not depend on
 git or on where the package is installed.
 """
@@ -13,7 +14,11 @@ import functools
 import hashlib
 import json
 import os
+import re
 import subprocess
+import urllib.parse
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -80,6 +85,101 @@ def tracked_revision(path: Path) -> GitInfo | None:
     if _git(["ls-files", "--error-unmatch", "--", path.name], path.parent) is None:
         return None
     return detect_git(path.parent)
+
+
+@dataclass(frozen=True, slots=True)
+class Origin:
+    """The commit of a git repository some files are of: the web address of the ``repository``
+    (:func:`web_address`, ``None`` if it has no public one), the ``commit``, the ``folder`` of the
+    repository the names of the files are relative to (``.``: its top) and the names of those that
+    are not as the commit has them (``changed``). It does not say whether the commit was
+    pushed."""
+
+    repository: str | None
+    commit: str
+    folder: str
+    changed: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Json]:
+        return {
+            "repository": self.repository,
+            "commit": self.commit,
+            "folder": self.folder,
+            "changed": self.changed,
+        }
+
+    @classmethod
+    def from_dict(cls, data: object) -> Origin:
+        """The origin :meth:`to_dict` wrote, checked, as a reader may follow its address; raises
+        :class:`ValueError`."""
+        keys = {"repository", "commit", "folder", "changed"}
+        if not isinstance(data, Mapping) or set(data) != keys:
+            raise ValueError(f"an origin is an object of {sorted(keys)}, got {data!r}")
+        repository, commit, folder = data["repository"], data["commit"], data["folder"]
+        if repository is not None and (
+            not isinstance(repository, str) or web_address(repository) != repository
+        ):
+            raise ValueError(f"an origin's repository is a web address, got {repository!r}")
+        if not isinstance(commit, str) or not _COMMIT.fullmatch(commit):
+            raise ValueError(f"an origin's commit is one of git, got {commit!r}")
+        changed = data["changed"]
+        if not isinstance(folder, str) or not isinstance(changed, (list, tuple)):
+            raise ValueError(f"an origin names a folder and a list of files, got {data!r}")
+        if not all(isinstance(name, str) for name in changed):
+            raise ValueError(f"an origin's changed files are names, got {changed!r}")
+        return cls(repository, commit, folder, tuple(changed))
+
+
+_COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+_SCP = re.compile(r"(?:[^@/:]+@)?([^/:]+):(?!//)(.+)")  # git@github.com:key4hep/k4Opt.git
+
+
+def web_address(remote: str) -> str | None:
+    """The web address of the repository a git ``remote`` names, made of its host and path alone, so
+    that no user, password, token or port gets into it; ``None`` for a path or a host without a
+    domain."""
+    if match := _SCP.fullmatch(remote):
+        host, path = match[1], match[2]
+    else:
+        try:
+            parts = urllib.parse.urlsplit(remote)
+            host, path = parts.hostname or "", parts.path
+        except ValueError:
+            return None
+        if parts.scheme not in ("https", "http", "ssh", "git", "git+ssh", "ssh+git"):
+            return None
+    path = path.strip("/").removesuffix(".git")
+    if not re.fullmatch(r"[\w-]+(\.[\w-]+)+", host, re.ASCII) or not re.fullmatch(
+        r"[\w.~+-]+(/[\w.~+-]+)*", path, re.ASCII
+    ):
+        return None
+    return f"https://{host.lower()}/{path}"
+
+
+def origin_of(folder: Path, files: Mapping[str, str]) -> Origin | None:
+    """The commit the ``files`` are of, each by its name relative to ``folder`` and with its path.
+    ``None`` outside a git checkout, and if the commit does not have the first of them: then it is
+    not where they come from. Only these files are looked at, not the rest of the checkout."""
+    top = git_toplevel(folder)
+    commit = None if top is None else _git(["rev-parse", "HEAD"], folder)
+    if top is None or commit is None:
+        return None
+    names = {os.path.relpath(os.path.realpath(path), top): name for name, path in files.items()}
+    known = _git(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", *names], top)
+    changes = _git(["diff", "--name-only", "--no-renames", "-z", "HEAD", "--", *names], top)
+    if known is None or changes is None or next(iter(names)) not in known.split("\0"):
+        return None
+    same = set(known.split("\0")) - set(changes.split("\0"))
+    changed = tuple(name for path, name in names.items() if path not in same)
+    remotes = (_git(["remote"], top) or "").split()
+    chosen = "origin" if "origin" in remotes else remotes[0] if len(remotes) == 1 else None
+    remote = _git(["remote", "get-url", chosen], top) if chosen else None
+    return Origin(
+        web_address(remote.strip()) if remote else None,
+        commit.strip(),
+        os.path.relpath(os.path.realpath(folder), top),
+        changed,
+    )
 
 
 def source_digest(directory: Path) -> str:

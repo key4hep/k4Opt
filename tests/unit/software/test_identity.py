@@ -12,7 +12,14 @@ from typing import Any
 import pytest
 
 from k4opt.software import IGNORED, Build, Software, SoftwareError, System
-from tests.support.software import PLATFORM, lcg_view, manifest, republish
+from tests.support.software import (
+    PLATFORM,
+    RELEASE_PLATFORM,
+    lcg_view,
+    manifest,
+    release_setup,
+    republish,
+)
 
 
 def software(stack: Path | str | None = None, **variables: str) -> Software:
@@ -70,6 +77,24 @@ def test_latest_is_the_weekday_it_points_to(tmp_path: Path) -> None:
 def test_a_build_is_the_same_wherever_it_is(tmp_path: Path) -> None:
     here, there = lcg_view(tmp_path / "a"), lcg_view(tmp_path / "b")
     assert software(here).id == software(there).id
+
+
+def test_a_stable_release_is_identified_by_its_date_and_its_setup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup = release_setup(tmp_path / "releases", monkeypatch)
+    build = Build.of(str(setup))
+    # its own date, not the one its installation is named by
+    assert (build.kind, build.release, build.platform) == (
+        "release",
+        "2026-04-08",
+        RELEASE_PLATFORM,
+    )
+    assert (build.label, build.built) == ("release 2026-04-08", None)
+    assert Build.from_dict(build.to_dict()) == build
+    elsewhere = tmp_path / "setup.sh"  # the same file outside the releases is none
+    elsewhere.write_bytes(setup.read_bytes())
+    assert Build.of(str(elsewhere)).kind == "unrecognized"
 
 
 def test_any_other_stack_is_identified_by_the_content_of_its_setup(tmp_path: Path) -> None:

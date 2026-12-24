@@ -4,6 +4,11 @@
 #   k4opt optimize examples/workspace/studies/cld-ecal-pi0-rejection.yaml --workers 8 --output runs/cld-ecal-pi0-rejection
 
 schema_version: k4opt.study/v1alpha1
+title: Telling a π⁰ from a single photon
+description: >-
+  How often is a 50 GeV π⁰ told from a photon, and how many readout channels does it take?
+topics: [calorimetry, particle identification]
+
 problem: problems/cld-ecal-pi0-rejection.yaml
 
 # what every candidate is evaluated with: the evaluation seed, from which each stage's

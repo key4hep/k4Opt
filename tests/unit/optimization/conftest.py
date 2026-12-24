@@ -50,6 +50,7 @@ def problem_document(
     objectives: list[tuple[str, ...]] | None = None,
     constraints: list[dict[str, Any]] | None = None,
     parameter: dict[str, Any] | None = None,
+    about: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """A problem measured by ``test.trade_off`` unless it says otherwise. An objective is
     ``(stage, metric, direction)``, or ``(evaluator, stage, metric, direction)`` for a problem
@@ -77,6 +78,8 @@ def problem_document(
     }
     if constraints:
         document["constraints"] = constraints
+    if about:  # what the study's authors say of it (:func:`tests.support.studies.split`)
+        document["about"] = about
     return document
 
 

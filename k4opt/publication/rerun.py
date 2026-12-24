@@ -3,6 +3,7 @@ what they need that is not published."""
 
 from __future__ import annotations
 
+from k4opt.execution.profiles import RELEASES
 from k4opt.publication.sheet import PublishedRequirement, SoftwareSheet
 
 _HOW_OPTIONS = {  # how a build's CMake options are had
@@ -35,8 +36,7 @@ def rerun_missing(sheet: SoftwareSheet) -> list[str]:
 
 def rerun_steps(sheet: SoftwareSheet) -> list[str]:
     """What a rerun takes, in order, from what the sheet says; never more than it knows."""
-    base = _requirement(sheet, "base")
-    steps = [f"Source the nightly: {base.label}." if base is not None else "Source the stack."]
+    steps = [_source(_requirement(sheet, "base"))]
     k4opt = _requirement(sheet, "k4opt")
     if k4opt is not None and k4opt.facts.get("commit"):
         at = f"Use k4opt at commit {str(k4opt.facts['commit'])[:12]}"
@@ -79,6 +79,16 @@ def rerun_steps(sheet: SoftwareSheet) -> list[str]:
             steps.append(f"Obtain {r.label} ({_how_to_get(r)}).")
     steps.append("Evaluate the candidate with k4opt evaluate and its parameters.")
     return steps
+
+
+def _source(base: PublishedRequirement | None) -> str:
+    """How the stack is set up: a release by its date, a nightly by what it says of itself."""
+    release = None if base is None else base.facts.get("release")
+    if base is None or release is None:
+        return "Source the stack."
+    if base.facts.get("heads") is None:  # which only a nightly has
+        return f"Source {base.label}: source {RELEASES} -r {release}."
+    return f"Source the nightly: {base.label}."
 
 
 def _requirement(sheet: SoftwareSheet, wanted: str) -> PublishedRequirement | None:

@@ -2,7 +2,8 @@
 
 A Key4hep nightly is a slot that a later build overwrites, so a path says nothing of what is in it:
 :class:`Build` reads what the stack says of itself. An LCG view is identified by when it was
-generated and the SHA-256 of its ``setup.sh`` and of both manifests of its release. Anything else
+generated and the SHA-256 of its ``setup.sh`` and of both manifests of its release. A stable release
+of Key4hep is one build, identified by its date and the SHA-256 of its ``setup.sh``. Anything else
 is *unrecognized*, and identified by the content of the file ``KEY4HEP_STACK`` names, or by that
 text if there is no such file. No location enters a build, so ``latest`` and the weekday it points
 to are one build.
@@ -34,7 +35,7 @@ from k4opt.program import TERMINAL
 from k4opt.software.errors import SoftwareError
 from k4opt.software.overlays import SITE, Local, Seen, identified, site_identified, sites
 
-type Kind = Literal["lcg", "unrecognized"]
+type Kind = Literal["lcg", "release", "unrecognized"]
 
 IGNORED = (
     *TERMINAL,  # neither ddsim, k4run nor a worker process is given them
@@ -119,7 +120,9 @@ grid proxy, a token), besides those whose name names one
 (:func:`~k4opt.credentials.names_credential`): each machine has its own, which says nothing of
 what a program computes. Never compared, digested, recorded or written anywhere."""
 
-_KINDS = ("lcg", "unrecognized")
+_KINDS = ("lcg", "release", "unrecognized")
+RELEASE_BUILDS = Path("/cvmfs/sw.hsf.org/key4hep/releases")
+"""Where the stable releases of Key4hep are, each as ``<date>/<platform>/key4hep-stack/<id>``."""
 _NAMES = frozenset(name for name in IGNORED if not name.endswith("*"))
 _PREFIXES = tuple(name[:-1] for name in IGNORED if name.endswith("*"))
 _GENERATED = re.compile(rb"^#\s*Generated:[ \t]*(.+?)[ \t\r]*$", re.MULTILINE)
@@ -204,8 +207,9 @@ def _text(value: object, where: str) -> str | None:
 class Build:
     """One build of the stack, whichever place holds it.
 
-    ``kind`` says how it was recognized: ``lcg`` or ``unrecognized``. ``release`` and
-    ``platform`` are what its place says (``devkey-head``, ``x86_64-el9-gcc16-opt``), ``built``
+    ``kind`` says how it was recognized: ``lcg`` (a nightly), ``release`` (a stable release of
+    Key4hep) or ``unrecognized``. ``release`` and ``platform`` are what its place says
+    (``devkey-head`` or ``2026-04-08``, ``x86_64-el9-gcc16-opt``), ``built``
     the time an LCG view says it was generated, as it writes it, and ``digests`` the SHA-256 of
     each file that identifies it, by role, ``None`` for one that cannot be read.
     """
@@ -230,13 +234,16 @@ class Build:
         except OSError:
             return cls("unrecognized", None, None, None, {"text": _sha256(stack.encode())})
         unrecognized = cls("unrecognized", None, None, None, {"setup": _sha256(setup)})
-        return _lcg(path, setup) or unrecognized
+        return _lcg(path, setup) or _release(path, setup) or unrecognized
 
     @property
     def label(self) -> str:
-        """The build for a person: ``LCG devkey-head, built Sat Nov 7 04:17:32 2026``."""
+        """The build for a person: ``LCG devkey-head, built Sat Nov 7 04:17:32 2026``, ``release
+        2026-04-08``."""
         if self.kind == "lcg":
             return f"LCG {self.release}, built {' '.join((self.built or '').split())}"
+        if self.kind == "release":
+            return f"release {self.release}"
         return "unrecognized stack"
 
     def to_dict(self) -> dict[str, object]:
@@ -290,6 +297,25 @@ def _lcg(path: Path, setup: bytes) -> Build | None:
             "LCG_contrib": _digest(manifests / f"LCG_contrib_{name}.txt"),
         },
     )
+
+
+def _release(path: Path, setup: bytes) -> Build | None:
+    """The build of the stable release whose ``setup.sh`` is at ``path``, below
+    :data:`RELEASE_BUILDS` as ``<date>/<platform>/key4hep-stack/<id>/setup.sh``; ``None`` for
+    anything else."""
+    if not path.is_relative_to(RELEASE_BUILDS):
+        return None
+    match path.relative_to(RELEASE_BUILDS).parts:
+        case (date, name, "key4hep-stack", _, "setup.sh"):
+            return Build("release", date, name, None, {"setup": _sha256(setup)})
+    return None
+
+
+def release_setups(build: Build) -> list[Path]:
+    """Every ``setup.sh`` the release ``build`` names has for its platform now, one unless it was
+    installed again; empty if there is none, or CernVM-FS is not there."""
+    stack = RELEASE_BUILDS / str(build.release) / str(build.platform) / "key4hep-stack"
+    return sorted(stack.glob("*/setup.sh"))
 
 
 @dataclass(frozen=True, slots=True)

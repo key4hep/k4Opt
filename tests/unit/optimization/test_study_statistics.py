@@ -31,6 +31,7 @@ from k4opt.problem.statistics import stage_seed
 from tests.support import simulation
 from tests.support.common import tree_digest
 from tests.support.evaluators import cell_count
+from tests.support.problems import ABOUT
 from tests.support.studies import (
     budget,
     evaluation_study,
@@ -100,6 +101,7 @@ def definition(output: Path, number: int = 0) -> dict[str, Any]:
 def study_document(**changes: Any) -> dict[str, Any]:
     return {
         "schema_version": "k4opt.study/v1alpha1",
+        **ABOUT,
         "problem": "plain.yaml",
         "seed": 42,
         "events": {"gamma": 2},

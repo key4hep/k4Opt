@@ -16,6 +16,7 @@ import pytest
 import yaml
 
 from k4opt.optimization import (
+    About,
     Level,
     OptimizationError,
     StrategySpec,
@@ -24,12 +25,12 @@ from k4opt.optimization import (
     load_study,
     parse_study,
 )
-from k4opt.optimization._config import recorded_study
+from k4opt.optimization._config import recorded_about, recorded_study
 from k4opt.optimization._scope import StudyScope
 from k4opt.optimization._strategy import resolve
 from k4opt.problem import Criteria, Domain, Objective, read_problem
 from k4opt.problem.models import essential
-from tests.support.problems import EVENTS, SEED, document, optimization
+from tests.support.problems import ABOUT, EVENTS, SEED, document, optimization
 
 THRESHOLD = {
     "type": "continuous",
@@ -57,6 +58,7 @@ def nested() -> dict[str, Any]:
     study's one objective."""
     return {
         "schema_version": SCHEMA,
+        **ABOUT,
         "problem": "problem.yaml",
         **EVALUATED,
         "optimization": optimization() | {"inner": {"parameters": {"threshold": CUT}, "trials": 5}},
@@ -68,6 +70,7 @@ def flat(**optimized: Any) -> dict[str, Any]:
     searched = {"ecal_cell_size": CELLS, "threshold": CUT}
     return {
         "schema_version": SCHEMA,
+        **ABOUT,
         "problem": "problem.yaml",
         **EVALUATED,
         "optimization": optimization() | {"parameters": searched} | optimized,
@@ -497,7 +500,7 @@ def test_a_study_composed_of_files_says_where_a_wrong_value_is(
     optimized = yaml.safe_dump({"optimization": nested["optimization"]}, sort_keys=False)
     study_file = tmp_path / "tuned.yaml"
     study_file.write_text(
-        f"schema_version: {SCHEMA}\nproblem: problem.yaml\nseed: {SEED}\n"
+        f"schema_version: {SCHEMA}\n{yaml.safe_dump(ABOUT)}problem: problem.yaml\nseed: {SEED}\n"
         f"events: {{gamma: {EVENTS}}}\n{optimized}"
         "  inner: !include levels/inner.yaml\n",
         encoding="utf-8",
@@ -688,3 +691,62 @@ def test_constraints_are_a_list(parse: Any, value: object) -> None:
         parse(flat(constraints=value))
     for empty in (None, []):
         assert parse(flat(constraints=empty)).constraints == ()
+
+
+# --- what its authors say of a study --------------------------------------------------------------
+
+
+def test_a_study_says_what_it_is_about_and_may_name_who_made_it(parse: Any) -> None:
+    said = {
+        "title": "Cells and thresholds",
+        "description": "Are finer cells worth it\nonce the threshold is tuned?\n",
+        "topics": ["calorimetry", "cost"],
+    }
+    description = "Are finer cells worth it once the threshold is tuned?"
+    about = parse(flat() | said).about
+    assert about == About("Cells and thresholds", description, ("calorimetry", "cost"))
+    assert about.to_dict() == said | {"description": description}  # it names no one
+    named = parse(flat() | said | {"authors": ["Ada Example", "Ben Example"]}).about
+    assert named.authors == ("Ada Example", "Ben Example")
+    assert recorded_about(named.to_dict()) == named
+    assert recorded_about(None) is None
+
+
+@pytest.mark.parametrize("key", ["title", "description", "topics"])
+def test_no_study_goes_without_saying_what_it_is_about(parse: Any, key: str) -> None:
+    study = flat()
+    del study[key]
+    reject(parse, study, f"missing {key}: every study says what it is about")
+    reject(parse, flat() | {key: None}, f"{key}: must")
+
+
+@pytest.mark.parametrize(
+    ("said", "message"),
+    [
+        ({"title": ""}, "title: must be a non-empty string"),
+        ({"title": "a\nb"}, "title: must be one line"),
+        ({"title": "x" * 201}, "title: is 201 characters long; at most 200"),
+        ({"description": " "}, "description: must be a non-empty string"),
+        ({"description": "x " * 600}, "description: is 1199 characters long; at most 1000"),
+        ({"topics": []}, "topics: must name at least one topic"),
+        ({"topics": "cost"}, "topics: must be a list, got str"),
+        ({"topics": ["cost", "Cost"]}, "topics[1]: 'Cost' is there twice"),
+        ({"topics": [["cost"]]}, "topics[0]: must be a non-empty string, got list"),
+        ({"authors": ["Ada Example", ""]}, "authors[1]: must be a non-empty string"),
+        ({"authors": ["Ada <ada@example.org>"]}, "authors[0]: is a name, without an e-mail"),
+        ({"author": "Ada Example"}, "unknown key(s) ['author']"),
+    ],
+)
+def test_what_a_study_may_not_say_of_itself(
+    parse: Any, said: dict[str, object], message: str
+) -> None:
+    reject(parse, flat() | said, message)
+
+
+@pytest.mark.parametrize(
+    "recorded",
+    [[], {}, ABOUT | {"title": " A"}, ABOUT | {"authors": []}, ABOUT | {"contact": "x"}],
+)
+def test_a_record_of_what_a_study_says_is_as_k4opt_writes_it(recorded: object) -> None:
+    with pytest.raises(StudyConfigError, match="about"):
+        recorded_about(recorded)

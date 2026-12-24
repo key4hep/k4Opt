@@ -10,6 +10,10 @@
 # (condor_q shows none of them left), then give the same command with --resume.
 
 schema_version: k4opt.study/v1alpha1
+title: Does a study run on HTCondor from here?
+description: Three cell sizes with 50 photons each, to try every step of a batch run. Not a measurement.
+topics: [batch system]
+
 problem: problems/cld-ecal-granularity.yaml
 
 seed: 42

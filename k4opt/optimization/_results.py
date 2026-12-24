@@ -22,10 +22,10 @@ from typing import Any, NoReturn
 from k4opt.errors import is_io_failure
 from k4opt.evaluation import Declaration, EvaluationContractError, Measurement, Scalar, Status
 from k4opt.frozen import FrozenMap, Json, freeze, same_json, thaw
-from k4opt.optimization._config import recorded_study
+from k4opt.optimization._config import recorded_about, recorded_study
 from k4opt.optimization._identity import digest
 from k4opt.optimization._scope import StudyScope
-from k4opt.optimization._spec import StudySpec, compared_levels
+from k4opt.optimization._spec import About, StudySpec, compared_levels
 from k4opt.optimization._strategy import level_differences, node_differences
 from k4opt.optimization._study import (
     STUDY_NAME,
@@ -33,6 +33,7 @@ from k4opt.optimization._study import (
     check_record,
     looked,
     portable,
+    recorded_origins,
     trial_directory,
 )
 from k4opt.optimization.errors import OptimizationError, RecordUnavailable, StudyConfigError
@@ -66,6 +67,7 @@ from k4opt.record.results import (
     settle,
     valid_measurements,
 )
+from k4opt.revision import Origin
 from k4opt.software import Build, SoftwareError
 
 RESULTS_FORMAT = "k4opt.study-results/1"
@@ -266,6 +268,18 @@ class StudyResults:
         return Build.from_dict(software["build"]).label
 
     @property
+    def about(self) -> About | None:
+        """What its authors say of the study: its title, description, topics and authors; ``None``
+        for a study that records none."""
+        return recorded_about(self.document.get("about"))
+
+    @property
+    def origins(self) -> Mapping[str, Origin | None]:
+        """The commit the files of the ``study`` and of its ``problem`` are of, ``None`` for files
+        no git repository has."""
+        return FrozenMap(recorded_origins(self.document))
+
+    @property
     def scope(self) -> StudyScope:
         """What the study searches and how its trials are judged (its parameters, but those it
         fixes, and the criteria of its level), as ``study.json`` records it; a flat study of
@@ -419,6 +433,11 @@ def recorded_scope(document: Mapping[str, Any]) -> StudyScope:
         raise OptimizationError(
             f"{STUDY_NAME}: its problem is no problem k4opt reads: {exc}"
         ) from None
+    try:
+        recorded_about(document.get("about"))
+        recorded_origins(document)
+    except StudyConfigError as exc:
+        raise OptimizationError(f"{STUDY_NAME}: {exc}") from None
     named = [document.get("id"), document.get("created"), document.get("name")]
     if not all(isinstance(value, str) for value in named):
         raise OptimizationError(f"{STUDY_NAME} lacks the study's id, its creation time or its name")

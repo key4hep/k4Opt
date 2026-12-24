@@ -14,6 +14,13 @@
 # Then make it yours. Each "Idea" below is a next step: remove the "# " in front of its code.
 
 schema_version: k4opt.study/v1alpha1
+
+# What others see when you publish the study: write your own as you change it.
+title: How large should the cells of an electromagnetic calorimeter be?
+description: Smaller cells measure better where a photon went, but there are more to read out.
+topics: [calorimetry]
+# authors: [Your Name]
+
 problem: problems/example.yaml
 
 # 50 photons show that everything works, but the uncertainties are large.

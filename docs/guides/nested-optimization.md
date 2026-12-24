@@ -60,6 +60,10 @@ the same problem and events:
 
 ```yaml title="examples/workspace/studies/check-trial-5.yaml"
 schema_version: k4opt.study/v1alpha1
+title: Trial 5 of the nested study, checked on 2000 events
+description: Does it hold on events the study never used?
+topics: [particle flow]
+
 problem: problems/cld-pi0.yaml
 fixed: {ecal_cell_size: 4.2, ecal_mip_threshold: 2.0}   # the values study trial printed
 seed: 42                                                 # the study's seed

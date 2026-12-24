@@ -5,15 +5,20 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+import pytest
+
 import k4opt
 from k4opt import geometry
 from k4opt.revision import (
     GitInfo,
+    Origin,
     code_fingerprint,
     code_identity,
     code_unchanged,
+    origin_of,
     source_digest,
     tracked_revision,
+    web_address,
 )
 from tests.support.common import git, git_checkout, requires_git, write_tree
 
@@ -79,3 +84,93 @@ def test_a_file_no_checkout_tracks_has_no_revision(tmp_path: Path) -> None:
     outside.mkdir()
     shutil.copy(tmp_path / "repo" / "tracked.py", outside)
     assert tracked_revision(outside / "tracked.py") is None
+
+
+@pytest.mark.parametrize(
+    ("remote", "address"),
+    [
+        ("git@github.com:key4hep/k4OptHub.git", "https://github.com/key4hep/k4OptHub"),
+        ("https://github.com/key4hep/k4OptHub", "https://github.com/key4hep/k4OptHub"),
+        ("https://ada:s3cret@github.com/key4hep/a.git", "https://github.com/key4hep/a"),
+        ("https://github.com/key4hep/a?token=x#y", "https://github.com/key4hep/a"),
+        ("ssh://git@gitlab.cern.ch:7999/fcc/det/a.git", "https://gitlab.cern.ch/fcc/det/a"),
+        ("/afs/cern.ch/user/a/ada/study.git", None),
+        ("../study.git", None),
+        ("file:///home/ada/study.git", None),
+        ("ada@pc42:study.git", None),
+        ("https://localhost/study", None),
+        ("https://[broken/study", None),
+        ("https://github.com/", None),
+        ("javascript:alert(1)", None),
+    ],
+)
+def test_a_remote_becomes_a_web_address_of_host_and_path_alone(
+    remote: str, address: str | None
+) -> None:
+    assert web_address(remote) == address
+
+
+def files_of(folder: Path, *names: str) -> dict[str, str]:
+    return {name: str(folder / name) for name in names}
+
+
+@requires_git
+def test_files_come_from_the_commit_and_the_folder_they_are_in(tmp_path: Path) -> None:
+    files = {"work/studies/a.yaml": "a: 1\n", "work/problems/a.yaml": "", "README": ""}
+    commit = git_checkout(tmp_path, files)
+    git(tmp_path, "remote", "add", "upstream", "git@github.com:key4hep/k4OptHub.git")
+    work, names = tmp_path / "work", ("studies/a.yaml", "problems/a.yaml")
+    origin = origin_of(work, files_of(work, *names))
+    assert origin == Origin("https://github.com/key4hep/k4OptHub", commit, "work", ())
+    assert Origin.from_dict(origin.to_dict()) == origin
+    (tmp_path / "README").write_text("edited\n")  # none of the files asked for
+    assert origin_of(work, files_of(work, *names)) == origin
+    (work / "studies" / "a.yaml").write_text("a: 2\n")
+    git(tmp_path, "add", "work/studies/a.yaml")  # staged is not committed
+    (work / "new.yaml").write_text("")
+    edited = origin_of(work, files_of(work, *names, "new.yaml"))
+    assert edited is not None and edited.changed == ("studies/a.yaml", "new.yaml")
+
+
+@requires_git
+def test_the_remote_called_origin_is_the_one_of_several(tmp_path: Path) -> None:
+    git_checkout(tmp_path, {"a.yaml": ""})
+    git(tmp_path, "remote", "add", "fork", "https://github.com/ada/a")
+    git(tmp_path, "remote", "add", "other", "https://github.com/ben/a")
+    origin = origin_of(tmp_path, files_of(tmp_path, "a.yaml"))
+    assert origin is not None and (origin.repository, origin.folder) == (None, ".")
+    git(tmp_path, "remote", "add", "origin", "https://github.com/key4hep/a")
+    origin = origin_of(tmp_path, files_of(tmp_path, "a.yaml"))
+    assert origin is not None and origin.repository == "https://github.com/key4hep/a"
+
+
+@requires_git
+def test_a_file_its_checkout_does_not_have_comes_from_no_commit(tmp_path: Path) -> None:
+    git_checkout(tmp_path / "repo", {"a.yaml": "", ".gitignore": "runs\n"})
+    write_tree(tmp_path / "repo", {"new.yaml": "", "runs/b.yaml": ""})
+    for name in ("new.yaml", "runs/b.yaml"):
+        assert origin_of(tmp_path / "repo", files_of(tmp_path / "repo", name)) is None
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "outside" / "a.yaml").write_text("")
+    assert origin_of(tmp_path / "outside", files_of(tmp_path / "outside", "a.yaml")) is None
+    git(tmp_path, "init", "--quiet", "empty")  # a repository without a commit
+    (tmp_path / "empty" / "a.yaml").write_text("")
+    assert origin_of(tmp_path / "empty", files_of(tmp_path / "empty", "a.yaml")) is None
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"repository": "javascript:alert(1)"},
+        {"repository": "https://ada:s3cret@github.com/a/b"},
+        {"commit": "main"},
+        {"folder": None},
+        {"changed": "a.yaml"},
+        {"changed": [1]},
+        {"path": "/home/ada"},
+    ],
+)
+def test_an_origin_that_is_none_is_refused(change: dict[str, object]) -> None:
+    whole = Origin("https://github.com/a/b", "a" * 40, ".").to_dict()
+    with pytest.raises(ValueError, match="an origin"):
+        Origin.from_dict(whole | change)

@@ -34,7 +34,7 @@ from typing import Any, Literal, cast
 
 from k4opt.frozen import Json, thaw
 from k4opt.software.errors import SoftwareError
-from k4opt.software.identity import Build
+from k4opt.software.identity import RELEASE_BUILDS, Build, release_setups
 from k4opt.software.keep import (
     DIRECTORY,
     INPUTS,
@@ -659,6 +659,26 @@ def _base(
     except Exception:  # a kept file of another k4opt: say so, do not stop
         check = Check(at, "not-checked", "what the study kept of its build cannot be read")
         return Requirement("base", "base", "stack", "not readable", checks=(check,))
+    if build.kind == "release":
+        setups = release_setups(build)
+        held = next((path for path in setups if Build.of(str(path)) == build), None)
+        if held is not None:
+            check = Check(at, "available", f"{held} holds this build")
+        elif setups:
+            check = Check(at, "gone", f"{setups[0].parent.parent} holds another build")
+        else:
+            check = Check(at, "gone", f"{RELEASE_BUILDS} has no release {build.release}")
+        return Requirement(
+            "base",
+            "base",
+            f"Key4hep {build.label}",
+            str(build.platform),
+            tuple(stages),
+            tuple(trials),
+            source={"release": build.release},
+            ran={"original": "on-cvmfs"},
+            checks=(check,),
+        )
     if not isinstance(release, Mapping):
         check = Check(at, "not-checked", "an unrecognized stack: k4opt cannot say where it is")
         return Requirement(

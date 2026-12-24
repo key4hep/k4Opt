@@ -86,6 +86,12 @@ EVENTS = 3
 """How many events of each sample the tests evaluate a candidate on, unless one says; read when a
 helper is called, so that the tests of a directory may give their own (a fixture patching it)."""
 
+ABOUT: dict[str, Any] = {
+    "title": "A study of the tests",
+    "description": "What does it ask?",
+    "topics": ["tests"],
+}
+"""What every study file says of itself, for one a test writes."""
 SEED = 42
 """The evaluation seed of the tests, unless one says."""
 

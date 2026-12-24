@@ -29,7 +29,7 @@ from k4opt.software.readiness import (
     requirements,
 )
 from tests.support.checkouts import build, checkout, elf, git, variables
-from tests.support.software import lcg_view, republish
+from tests.support.software import RELEASE_PLATFORM, lcg_view, release_setup, republish
 
 IDENTITY: dict[str, Any] = {
     "inputs": {},
@@ -85,6 +85,24 @@ def test_an_official_build_alone_is_all_available_on_the_day_it_was_checked(
     assert base.kind == "base" and base.available and base.used_by == ("pi0/reconstruction",)
     assert base.ran == {"original": "on-cvmfs"}
     assert "Reproduced" not in readiness.status
+
+
+def test_a_stable_release_is_available_as_long_as_it_is_installed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup = release_setup(tmp_path / "releases", monkeypatch)
+    study_on(tmp_path / "study", setup)
+
+    def base() -> Requirement:
+        return requirements(tmp_path / "study", IDENTITY, [summary()]).requirements[0]
+
+    found = base()
+    assert (found.label, found.identified) == ("Key4hep release 2026-04-08", RELEASE_PLATFORM)
+    assert found.available and found.checks[0].how == f"{setup} holds this build"
+    setup.write_text("export A=2\n")
+    assert not base().available and "another build" in base().checks[0].how
+    shutil.rmtree(tmp_path / "releases")
+    assert base().checks[0].how.endswith("has no release 2026-04-08")
 
 
 def test_a_rotated_slot_blocks_a_rerun(tmp_path: Path, stack: Path) -> None:

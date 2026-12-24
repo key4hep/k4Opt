@@ -435,6 +435,16 @@ def test_every_idea_is_one_tested_here(root: Path) -> None:
     assert sorted(re.findall(r"Idea (\d)", text)) == ["1", "2", "3", "4", "5"]
 
 
+def test_the_study_names_its_author_once_there_is_one(root: Path) -> None:
+    path = root / "studies" / "example.yaml"
+    about = load_study(path).about
+    assert about is not None and about.authors == ()  # no placeholder is ever published
+    uncomment(path, "authors: [Your Name]")
+    check_usable(root)
+    about = load_study(path).about
+    assert about is not None and about.authors == ("Your Name",)
+
+
 def test_idea_1_a_constraint(root: Path) -> None:
     uncomment(root / "studies" / "example.yaml", "constraints:", 2)
     check_usable(root)
