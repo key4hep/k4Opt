@@ -102,7 +102,7 @@ def test_a_stable_release_is_available_as_long_as_it_is_installed(
     setup.write_text("export A=2\n")
     assert not base().available and "another build" in base().checks[0].how
     shutil.rmtree(tmp_path / "releases")
-    assert base().checks[0].how.endswith("has no release 2026-04-08")
+    assert base().checks[0].how.endswith(f"has no release 2026-04-08 for {RELEASE_PLATFORM}")
 
 
 def test_a_rotated_slot_blocks_a_rerun(tmp_path: Path, stack: Path) -> None:
