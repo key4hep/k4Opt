@@ -210,15 +210,47 @@ def _run_files(files: Sequence[Path], directory: Path | None) -> list[str]:
     ]
 
 
-_SET_KEY = """\
-# the keys of map properties the stage sets; a key the job does not set would be ignored
+_SET_KEY = r"""# the keys of map properties the stage sets; one the job does not is ignored
+import re
 from collections.abc import MutableMapping
 from difflib import get_close_matches
 
 from Gaudi.Configuration import allConfigurables
 
+try:  # the types the components declare
+    from GaudiConfig2._db import _DB as declared
+except ImportError:
+    declared = {}
 
-def _set(component, name, key, values):
+
+def _type(settings, name):
+    # what the map holds, as its C++ type says: a list or one value, and of what
+    try:
+        kind = declared[settings.getType()]["properties"][name][0]
+    except (AttributeError, KeyError):
+        return None
+    held = re.match(r"[\w:]*[mM]ap<\s*std::string\s*,\s*(std::vector<)?\s*([\w: ]+?)\s*[,>]", kind)
+    return held and (held[1] is not None, held[2])
+
+
+def _as(kind, value):
+    # the value as the type holds it exactly, None if it cannot
+    number = isinstance(value, (int, float)) and not isinstance(value, bool)
+    if kind == "std::string":
+        return str(value) if number or isinstance(value, str) else None
+    if kind == "bool":
+        return value if isinstance(value, bool) else None
+    if not number:
+        return None
+    if kind in ("float", "double"):
+        return float(value) if float(value) == value else None
+    if re.fullmatch(r"(unsigned|long|int|short|std::size_t|std::u?int\d+_t| )+", kind):
+        natural = "unsigned" in kind or kind.startswith(("std::u", "std::size_t"))
+        return int(value) if int(value) == value and (value >= 0 or not natural) else None
+    return None
+
+
+def _set(component, name, key, value):
     if component not in allConfigurables:
         close = get_close_matches(component, list(allConfigurables), 3)
         raise SystemExit(f"k4opt: the job has no component {component}; close: {close}")
@@ -232,12 +264,22 @@ def _set(component, name, key, values):
         close = get_close_matches(key, list(held), 3)
         raise SystemExit(f"k4opt: {component}.{name} has no key {key}; close: {close}")
     old = held[key]
-    if not isinstance(old, (list, tuple)) or not all(isinstance(item, str) for item in old):
+    texts = isinstance(old, (list, tuple)) and all(isinstance(item, str) for item in old)
+    found = _type(settings, name) or ((True, "std::string") if texts else None)
+    if found is None:
         raise SystemExit(
-            f"k4opt: {component}.{name}[{key}] holds {old!r}; only a key that holds a list of "
-            "texts, as those of a Marlin processor do, can be set"
+            f"k4opt: {component}.{name}[{key}] holds {old!r}, and Gaudi does not say of which "
+            "type: k4opt cannot set it"
         )
-    held[key] = values
+    many, kind = found
+    values = value if isinstance(value, list) else [value]
+    made = [_as(kind, item) for item in values]
+    if None in made or (isinstance(value, list) and not many):
+        what = f"a list of {kind}" if many else f"one {kind}"
+        flag = kind == "std::string" and any(isinstance(item, bool) for item in values)
+        hint = " (write a boolean as the text the job reads, 'true')" if flag else ""
+        raise SystemExit(f"k4opt: {component}.{name}[{key}] takes {what}, not {value!r}{hint}")
+    held[key] = made if many else made[0]
 
 
 """
@@ -247,8 +289,8 @@ def _key_options(options: Mapping[str, Json]) -> str:
     """What k4opt's options file adds to set the keys of map properties ``options`` names."""
     keys = map_keys(options)
     calls = [
-        f"_set({name.rpartition('.')[0]!r}, {name.rpartition('.')[2]!r}, {key!r}, {list(values)!r})"
-        for (name, key), values in keys.items()
+        f"_set({name.rpartition('.')[0]!r}, {name.rpartition('.')[2]!r}, {key!r}, {value!r})"
+        for (name, key), value in keys.items()
     ]
     return "".join([_SET_KEY, *(f"{call}\n" for call in calls)]) if calls else ""
 

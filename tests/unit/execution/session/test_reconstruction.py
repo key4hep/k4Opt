@@ -501,7 +501,7 @@ def test_a_parameter_reaches_a_key_of_a_map_and_the_record_says_what_it_varied(
         assert record["samples"]["gamma"]["stages"]["simulation"]["varies"] == [RADIUS]
         assert not any("Cut" in argument for argument in stage["argv"])
         written = (tmp_path / name / stage["logs"]["options"]).read_text()
-        assert f"_set('Pandora', 'Parameters', 'Cut', [{str(cut)!r}])" in written
+        assert f"_set('Pandora', 'Parameters', 'Cut', {cut!r})" in written
         assert properties((tmp_path / name / stage["logs"]["joboptions"]).read_text())[
             "Pandora.Parameters"
         ] == {"Cut": [str(cut)]}

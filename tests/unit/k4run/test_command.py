@@ -248,8 +248,8 @@ def test_a_key_of_a_map_is_no_argument_of_the_job_and_is_set_as_texts() -> None:
     check_options(options)
     assert job_arguments(options) == ("--cms=91",)
     assert map_keys(options) == {
-        ("MyDDMarlinPandora_10ns.Parameters", "ECalMipThreshold"): ("2.0",),
-        ("Alg.Parameters", "Layers"): ("41", "100"),
+        ("MyDDMarlinPandora_10ns.Parameters", "ECalMipThreshold"): 2.0,
+        ("Alg.Parameters", "Layers"): [41, 100],
     }
 
 
@@ -266,7 +266,7 @@ def test_a_parameter_sets_a_key_of_a_map_as_its_value() -> None:
         ("Alg.Parameters[]", 1, "no k4run argument name"),
         ("IOSvc.Input[x]", 1, "k4opt sets this argument itself"),
         (PANDORA, [], "an empty list sets nothing"),
-        (PANDORA, True, "the text the job's map holds"),
+        (PANDORA, [1, None], "must be a number, a text"),
         (PANDORA, None, "must be a number, a text"),
         (PANDORA, {"a": 1}, "must be a number, a text"),
     ],
