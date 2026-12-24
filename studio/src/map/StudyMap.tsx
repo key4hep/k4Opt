@@ -25,6 +25,7 @@ import {
 import type { Theme } from "../figure/figure";
 import {
   EndCard,
+  EndsCard,
   EvaluatorPart,
   FoldedPass,
   GeometryCard,
@@ -43,7 +44,9 @@ import {
 import { Details, type Way } from "./Details";
 import {
   type Box,
+  canFold,
   type Deck,
+  decidersOf,
   type Folds,
   firstFolds,
   idsOfBox,
@@ -205,9 +208,13 @@ function Stack({ model, lit, selected, onSelect }: Selection) {
               <EvaluatorPart key={evaluator.key} evaluator={evaluator} className="card" />
             ))}
             <h3>Decide</h3>
-            {pass.ends.map((end) => (
-              <EndCard key={end.key} end={end} />
-            ))}
+            {decidersOf(pass, folds).map((item) =>
+              "ends" in item ? (
+                <EndsCard key={item.key} group={item} />
+              ) : (
+                <EndCard key={item.key} end={item} />
+              ),
+            )}
           </>
         )}
       </section>
@@ -341,6 +348,9 @@ function CardNode({ data }: NodeProps<Node<{ box: Box }>>) {
     case "end":
       inside = <EndCard end={box.end} />;
       break;
+    case "ends":
+      inside = <EndsCard group={box.group} />;
+      break;
     case "pass":
       inside = <PassFrame pass={box.pass} />;
       break;
@@ -373,12 +383,13 @@ function HeadNode({ data }: NodeProps<Node<{ text: string }>>) {
 
 const NODE_TYPES = { card: CardNode, wires: WiresNode, head: HeadNode };
 
-/** The keys of the parts drawn on the canvas: its cards, and the stages, evaluators and samples
- * of the pipelines that are open. */
+/** The keys of the parts drawn on the canvas: its cards, the stages, evaluators and samples of the
+ * pipelines that are open, and the objectives that share a card. */
 function partsOf(deck: Deck, folds: Folds): Set<string> {
   const keys = new Set<string>();
   for (const box of deck.boxes) {
     keys.add(box.key);
+    if (box.kind === "ends") for (const end of box.group.ends) keys.add(end.key);
     if (box.kind !== "pipeline" || folds.pipes.has(box.key)) continue;
     for (const part of [...box.strip.stages, ...box.strip.evaluators]) keys.add(part.key);
     if (box.strip.members.length > 1)
@@ -548,12 +559,22 @@ function Canvas({ model, lit, selected, onSelect, theme, isShown }: CanvasProps)
   const pipes = model.passes.flatMap((pass) => pass.strips.map((strip) => strip.key));
   // the one pass of a study that is not nested has no frame to fold
   const passes = model.passes.length > 1 ? model.passes.map((pass) => pass.level) : [];
+  const ends = model.passes.flatMap((pass) =>
+    [...pass.ends, ...pass.groups].filter((item) => canFold(model, item)).map((item) => item.key),
+  );
+  // of what decides, only the cards that are drawn: those of alike samples share one
+  const shown = model.passes.flatMap((pass) =>
+    decidersOf(pass, folds).flatMap((item) => (canFold(model, item) ? [item.key] : [])),
+  );
   const isAnyOpen =
-    pipes.some((k) => !folds.pipes.has(k)) || passes.some((level) => !folds.passes.has(level));
+    pipes.some((k) => !folds.pipes.has(k)) ||
+    shown.some((k) => !folds.ends.has(k)) ||
+    passes.some((level) => !folds.passes.has(level));
   const all = (close: boolean) => {
     const next = {
       pipes: new Set(close ? pipes : []),
       passes: new Set(close ? passes : []),
+      ends: new Set(close ? ends : []),
       stacks: new Set<string>(),
     };
     setFolds(next);
@@ -823,7 +844,7 @@ function Canvas({ model, lit, selected, onSelect, theme, isShown }: CanvasProps)
         >
           +
         </button>
-        {(pipes.length > 0 || passes.length > 0) && (
+        {(pipes.length > 0 || passes.length > 0 || ends.length > 0) && (
           <>
             <hr />
             <button type="button" onClick={() => all(isAnyOpen)}>

@@ -96,6 +96,10 @@ export interface End {
   title: string;
   /** The label of the metric, as the trials record it: `[sample/]evaluator/stage/metric`. */
   label: string;
+  /** The sample it is measured on, if of one. */
+  sample: string | null;
+  /** All its definition says but the sample: the same for two that ask the same of two samples. */
+  asks: string;
   isUp: boolean;
   unit: string;
   /** Of a constraint: `≤ 60`. */
@@ -107,6 +111,21 @@ export interface End {
    * (of any trial above that), as recorded. */
   chosen: Map<string, unknown[]>;
   direction: string;
+}
+
+/** Objectives, or constraints, that ask the same of samples shown as one: they share a card while
+ * those samples do. Each decides on its own all the same. */
+export interface EndGroup {
+  key: string;
+  ids: string[];
+  kind: "objective" | "constraint";
+  /** What they are called without their sample. */
+  title: string;
+  /** The key of the pipeline of their samples. */
+  strip: string;
+  ends: End[];
+  /** What the sample of each is called, in the order of `ends`. */
+  names: string[];
 }
 
 export interface Pass {
@@ -121,6 +140,8 @@ export interface Pass {
   /** Evaluators of no sample: of the geometry alone, or combining others. */
   evaluators: Evaluator[];
   ends: End[];
+  /** Those of `ends` that ask the same of alike samples, two or more each. */
+  groups: EndGroup[];
   /** Every node at its level. */
   ids: string[];
 }
@@ -215,6 +236,10 @@ export function lower(title: string): string {
     ? title.charAt(0).toLowerCase() + title.slice(1)
     : title;
 }
+
+/** `title` with what follows its `·`, such as `10 GeV γ`, kept on one line. */
+export const whole = (title: string) =>
+  title.replace(/ · (.*)$/, (_, sample) => `\u00a0· ${sample.replaceAll(" ", "\u00a0")}`);
 
 /** `a`, `a and b`, `a, b and c`. */
 export function listed(words: string[]): string {
@@ -442,6 +467,12 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
       called.get(labelOf(held)) ??
       (typeof held.title === "string" ? held.title : String(held.metric));
     const unit = unitOfMetric(held);
+    const { sample, ...rest } = held;
+    const about = {
+      label: labelOf(held),
+      sample: typeof sample === "string" ? sample : null,
+      asks: JSON.stringify([node.kind, Object.entries(rest).sort(([a], [b]) => (a < b ? -1 : 1))]),
+    };
     if (node.kind === "choice") {
       const constraints = list(optimization[0]?.constraints ?? [], "the constraints").map((c) =>
         fields(c, "a constraint"),
@@ -451,7 +482,7 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
         ids: [node.id],
         kind: "choice",
         title,
-        label: labelOf(held),
+        ...about,
         isUp: node.direction === "maximize",
         unit,
         bound: "",
@@ -468,7 +499,7 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
       ids: [node.id],
       kind: node.kind === "constraint" ? "constraint" : "objective",
       title,
-      label: labelOf(held),
+      ...about,
       isUp: held.direction === "maximize",
       unit,
       bound: node.kind === "constraint" ? boundOf(held) : "",
@@ -564,6 +595,36 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
     };
   };
 
+  /** Those of `ends` that ask the same of samples `strips` shows as one. */
+  const groupsOf = (strips: Strip[], ends: End[]): EndGroup[] =>
+    strips.flatMap((strip) => {
+      const alike = new Map<string, End[]>();
+      for (const member of strip.members)
+        for (const end of ends)
+          if (end.sample === member) alike.set(end.asks, [...(alike.get(end.asks) ?? []), end]);
+      return [...alike.values()].flatMap((own): EndGroup[] => {
+        const [first] = own;
+        if (first === undefined || own.length < 2 || first.kind === "choice") return [];
+        const names = own.map((end) => calledSamples.get(end.sample ?? "") ?? end.sample ?? "");
+        // called as each is, up to its sample; by the whole label where the results have to
+        const suffix = ` · ${names[0]}`;
+        const isTitled = own.every((end, i) => end.title.endsWith(` · ${names[i]}`));
+        return [
+          {
+            key: `${first.key}/alike`,
+            ids: own.flatMap((end) => end.ids),
+            kind: first.kind,
+            title: isTitled
+              ? first.title.slice(0, -suffix.length)
+              : first.label.slice(`${first.sample}/`.length),
+            strip: strip.key,
+            ends: own,
+            names,
+          },
+        ];
+      });
+    });
+
   const pass = (level: number): Pass => {
     const here = [...nodes.values()].filter((n) => n.level === level && n.kind !== "parameter");
     const withTasks = Object.keys(samples).filter((s) => here.some((n) => n.sample === s));
@@ -626,6 +687,7 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
         .filter((n) => n.kind === "evaluator" && !n.sample)
         .map((n) => evaluator([n.id])),
       ends,
+      groups: groupsOf(strips, ends),
       ids: here.map((n) => n.id),
     };
   };
@@ -741,6 +803,7 @@ export interface Thing {
   strip?: Strip;
   evaluator?: Evaluator;
   end?: End;
+  group?: EndGroup;
 }
 
 /** Every task of `strip`, of all its samples. */
@@ -840,6 +903,8 @@ export function thingsOf(model: Model): Map<string, Thing> {
       });
     for (const end of pass.ends)
       put({ key: end.key, ids: end.ids, kind: end.kind, title: end.title, pass, end });
+    for (const group of pass.groups)
+      put({ key: group.key, ids: group.ids, kind: group.kind, title: group.title, pass, group });
   }
   return things;
 }

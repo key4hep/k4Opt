@@ -69,8 +69,9 @@ one, in order from the top: its best settings are found first, then what the stu
 - A colored arrow leads from a parameter to what it sets, a gray one from a result to what uses it. Each
   parameter has one arrow to a step: what else it sets there shows it too, an evaluator by name (*uses Cell size*)
   and a stage by a colored dot.
-- The arrow beside a sample or a step folds it. **Show each** draws alike samples one by one, and **Collapse
-  all** folds everything. Moving the map or folding something keeps the rest in place.
+- Samples that run through the same steps share a card, and so do their objectives: a row for each sample, with its
+  own best trial. They remain separate objectives. **Show each** draws samples and objectives one by one.
+- The arrow on a sample, a step or an objective folds it, and **Collapse all** folds everything. Moving the map or folding something keeps the rest in place.
 - What you select on the map and in the results stays apart: switching between **Study** and **Results** leaves
   both as they were.
 

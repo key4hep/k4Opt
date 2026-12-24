@@ -204,6 +204,11 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
+/* room for a g or y in the last line, which the clamp would cut */
+.map .card header b {
+  margin-bottom: -2px;
+  padding-bottom: 2px;
+}
 .map .icon {
   display: grid;
   flex: none;
@@ -344,10 +349,12 @@
   position: relative;
   transition: opacity 0.2s;
 }
-.pipeline[data-dim="true"] {
+.pipeline[data-dim="true"],
+.alike[data-dim="true"] {
   opacity: 0.3;
 }
-.pipeline .part[data-dim="true"] {
+.pipeline .part[data-dim="true"],
+.alike .part[data-dim="true"] {
   opacity: 0.3;
 }
 .map .pipeline[data-many="true"] {
@@ -630,14 +637,21 @@
   position: absolute;
   top: 5px;
   left: 8px;
+  overflow: hidden;
   font-size: 12px;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .map .line small {
-  display: inline;
-  font-weight: 500;
+  position: absolute;
+  top: 5px;
+  padding: 0 6px;
+  background: var(--map-card);
+  transform: translateX(-50%);
+  white-space: nowrap;
 }
 .map .line[aria-pressed="true"] small {
+  background: none;
   color: inherit;
 }
 .line i {
@@ -658,6 +672,92 @@
 }
 
 /* What decides: objectives, constraints, and the choice of a pass */
+.map .alike {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  transition: opacity 0.2s;
+}
+.alike .name {
+  display: flex;
+  flex: 1;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+  margin: 6px 0 6px 8px;
+  padding: 6px;
+  border-radius: 6px;
+}
+.alike .name > div {
+  min-width: 0;
+}
+.alike .one {
+  box-sizing: border-box;
+  flex: none;
+  height: var(--h);
+  padding: 3px 6px;
+  border-top: 1px solid var(--map-edge);
+}
+.alike .one .part {
+  width: 100%;
+  height: 100%;
+  padding: 4px 6px;
+  border-radius: 6px;
+}
+.alike .part:hover {
+  background: var(--map-card-2);
+}
+.alike .part[aria-pressed="true"] {
+  background: var(--map-card-2);
+  box-shadow: inset 0 0 0 2.5px var(--map-text);
+}
+.map .alike .one b {
+  display: block;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.map .alike .one footer {
+  margin: 0;
+}
+.map .alike .one footer span b {
+  display: inline;
+}
+.map .alike > header {
+  gap: 2px;
+  padding-right: 8px;
+}
+.map .alike .name small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.foldable {
+  position: relative;
+  height: 100%;
+}
+.map .foldable > .fold {
+  position: absolute;
+  top: 12px;
+  right: 8px;
+}
+.foldable > .part[data-dim="true"] + .fold {
+  opacity: 0.22;
+}
+.foldable .card header {
+  padding-right: 24px;
+}
+.alike > footer {
+  display: flex;
+  justify-content: space-between;
+  margin-top: auto;
+  padding: 7px 12px 9px;
+  border-top: 1px solid var(--map-edge);
+  color: var(--map-muted);
+  font-size: 11px;
+}
 .map .outcome {
   --c: var(--decides);
 }
@@ -1380,6 +1480,12 @@
 }
 .stack .flat .evaluator {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--evaluator) 35%, var(--map-edge));
+}
+.stack .alike .one {
+  height: auto;
+}
+.stack .alike .reached {
+  margin-top: 0;
 }
 .stack .reached svg {
   width: 100%;

@@ -389,3 +389,66 @@ test("the keyboard enters the map where the selection is drawn, else at the geom
     "geometry",
   );
 });
+
+test("what decides is folded to its heading by its arrow, and with everything else", async ({
+  page,
+}) => {
+  await page.goto(`./?study=${quickstart.id}&snapshot=${quickstart.snapshot}`);
+  const reached = map(page).locator(".reached");
+  await expect(reached.first()).toBeVisible();
+  const all = await reached.count();
+  const fold = map(page).locator(".foldable > .fold").first();
+  await fold.click();
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await expect(reached).toHaveCount(all - 1);
+  await expect(details(page)).toHaveCount(0); // folding selects nothing
+  await map(page).getByRole("button", { name: "Collapse all" }).click();
+  await expect(reached).toHaveCount(0);
+  await map(page).getByRole("button", { name: "Open all" }).click();
+  await expect(reached).toHaveCount(all);
+});
+
+test("alike samples shown each have their names and events clear of their dots, and a card each of what decides", async ({
+  page,
+}) => {
+  const study = read("../tests/fixtures/quickstart.json");
+  const { samples } = study.study.problem.definition;
+  const { objectives } = study.study.optimization;
+  const [first = ""] = Object.keys(samples);
+  // a second sample like the first in everything but its title and events
+  const copy = (value: unknown) => JSON.parse(JSON.stringify(value).replaceAll(first, "twin"));
+  const own = study.map.nodes.filter((n: { sample?: string }) => n.sample === first);
+  const ids = new Set(own.map((n: { id: string }) => n.id));
+  samples.twin = { ...samples[first], title: "A second sample with a long name" };
+  for (const node of own.map(copy)) {
+    if (node.events) node.events = 123456;
+    if (node.kind === "objective") {
+      const { [node.defined[2]]: objective } = objectives;
+      node.defined = ["optimization", "objectives", objectives.push(copy(objective)) - 1];
+    }
+    study.map.nodes.push(node);
+  }
+  study.map.edges.push(
+    ...study.map.edges
+      .filter((e: { source: string; target: string }) => ids.has(e.source) || ids.has(e.target))
+      .map(copy),
+  );
+  study.map.alike = [[first, "twin"]];
+  await openFile(page, study);
+  const shared = map(page).locator(".card.alike");
+  await expect(shared).not.toHaveCount(0);
+  await map(page).getByRole("button", { name: "Show each" }).click();
+  await expect(shared).toHaveCount(0);
+  const lines = map(page).locator(".line");
+  await expect(lines).toHaveCount(2);
+  await expect(lines.nth(1)).toContainText("123,456 events");
+  const covered = await lines.evaluateAll((all) =>
+    all.flatMap((line) => {
+      const parts = [...line.children].map((e) => e.getBoundingClientRect());
+      return parts.flatMap((a, i) =>
+        parts.slice(i + 1).filter((b) => a.left < b.right && b.left < a.right),
+      );
+    }),
+  );
+  expect(covered).toEqual([]);
+});

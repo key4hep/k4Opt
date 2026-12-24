@@ -2,14 +2,16 @@
 // an objective, a constraint or a choice, and the frame of a pass. Each part that stands for nodes of
 // the map can be selected; what is not traced from the selection recedes.
 
-import { createContext, type ReactNode, useContext, useMemo } from "react";
+import { type CSSProperties, createContext, type ReactNode, useContext, useMemo } from "react";
 import { number } from "../results/format";
 import { pictureOf } from "./detectors";
 import {
+  canFold,
   type Folds,
   hasHistogram,
   hasPlot,
   pipeOf,
+  rowHeight,
   runWidth,
   setBeside,
   stageNamesOf,
@@ -18,6 +20,7 @@ import {
   alongOf,
   bestOf,
   type End,
+  type EndGroup,
   type Evaluator,
   eventsOf,
   idsOfMember,
@@ -30,7 +33,9 @@ import {
   type Stage,
   type Strip,
   some,
+  type Tried,
   type Value,
+  whole,
 } from "./model";
 
 /** What every card needs to know of the map as it is now. */
@@ -100,10 +105,6 @@ function brief(value: number): string {
   if (size >= 1e4) return `${+(value / 1e3).toPrecision(3)} k`;
   return String(+value.toPrecision(size >= 100 ? 3 : 2));
 }
-
-/** `title` with what follows its `·`, such as `10 GeV γ`, kept on one line. */
-const whole = (title: string) =>
-  title.replace(/ · (.*)$/, (_, sample) => `\u00a0· ${sample.replaceAll(" ", "\u00a0")}`);
 
 /** A part of the map that can be selected: it stands for `ids`. */
 function Part(props: {
@@ -317,6 +318,8 @@ export function PipelineCard({ strip }: { strip: Strip }) {
   const events = eventsOf(strip.events);
   const showsEvents = events !== null && !(g.isMany && g.isFolded && names.length < 2);
   const lastStage = strip.stages.at(-1);
+  // where the first dot of a sample's row stands
+  const firstX = g.tileX(strip.stages[0]?.title ?? names[0] ?? "") + 74;
   return (
     <div
       className="card pipeline"
@@ -478,12 +481,15 @@ export function PipelineCard({ strip }: { strip: Strip }) {
                   className="line"
                   label={`Sample ${strip.labels[i]} ${strip.unit}, ${eventsOf([strip.events[i] ?? null]) ?? "no events"}`}
                 >
-                  <b>
+                  <b style={{ maxWidth: firstX - 21 }}>
                     {strip.labels[i]} {strip.unit}
-                    {eventsOf(strip.events)?.includes(" to ") && (
-                      <small> · {eventsOf([strip.events[i] ?? null])}</small>
-                    )}
                   </b>
+                  {events?.includes(" to ") && (
+                    // on the line from its first dot to the next, a column further
+                    <small style={{ left: firstX + (148 + 24) / 2 }}>
+                      {eventsOf([strip.events[i] ?? null])}
+                    </small>
+                  )}
                   {strip.stages.map((stage) => (
                     <i key={stage.key} style={{ left: g.tileX(stage.title) + 74 }} />
                   ))}
@@ -562,13 +568,15 @@ export function EvaluatorPart({
 }
 
 /** What the trials reached, against the parameter they differ in, or side by side where several
- * vary; the best ringed. */
-function Reached({ end }: { end: End }) {
+ * vary; the best ringed. In a card several share (`group`), a row under the name of its sample. */
+function Reached({ end, group }: { end: End; group?: { ends: End[]; name: string } }) {
   const { model } = useLive();
   const along = alongOf(model);
+  const xAt = (trial: Tried, i: number) =>
+    along === undefined ? i : trial.candidate.get(along.name);
   const points = model.tried.flatMap((trial, i) => {
     const got = trial.objectives.get(end.label);
-    const at = along === undefined ? i : trial.candidate.get(along.name);
+    const at = xAt(trial, i);
     if (got === undefined || typeof at !== "number") return [];
     const isValid = trial.outcome === "feasible";
     return [{ n: trial.number, x: at, y: got.value, u: got.uncertainty ?? 0, isValid }];
@@ -576,11 +584,19 @@ function Reached({ end }: { end: End }) {
   const [first] = points;
   if (first === undefined) return null;
   const W = 216;
-  const H = 62;
+  const H = group ? 44 : 62;
   const low = Math.min(...points.map((p) => p.y - p.u));
   const high = Math.max(...points.map((p) => p.y + p.u));
-  const left = Math.min(...points.map((p) => p.x));
-  const right = Math.max(...points.map((p) => p.x));
+  // the rows of one card share their axis: a trial stands at the same place in each
+  const xs = group
+    ? model.tried.flatMap((trial, i) => {
+        const at = xAt(trial, i);
+        const isShown = group.ends.some((e) => trial.objectives.has(e.label));
+        return isShown && typeof at === "number" ? [at] : [];
+      })
+    : points.map((p) => p.x);
+  const left = Math.min(...xs);
+  const right = Math.max(...xs);
   const xOf = (v: number) => 8 + ((v - left) / (right - left || 1)) * (W - 16);
   const yOf = (v: number) => H - 7 - ((v - low) / (high - low || 1)) * (H - 14);
   // the best of the valid trials alone: one that breaks a constraint is drawn open, never ringed
@@ -588,8 +604,21 @@ function Reached({ end }: { end: End }) {
   const best = points.find((p) => p.n === found?.number) ?? null;
   const line = points.filter((p) => p.isValid).sort((p, q) => p.x - q.x);
   const word = end.isUp ? "highest" : "lowest";
+  const says = found ? (
+    <span title="of the trials that meet every constraint">
+      {word} <b>{number(found.value, null, found.uncertainty)}</b>
+    </span>
+  ) : (
+    <span>no valid trial</span>
+  );
   return (
     <div className="reached" data-many={points.length > MANY}>
+      {group && (
+        <footer>
+          <b title={group.name}>{group.name}</b>
+          {says}
+        </footer>
+      )}
       <svg
         viewBox={`0 0 ${W} ${H}`}
         width={W}
@@ -611,22 +640,23 @@ function Reached({ end }: { end: End }) {
           </g>
         ))}
       </svg>
-      <footer>
-        {found ? (
-          <span title="of the trials that meet every constraint">
-            {word} <b>{number(found.value, null, found.uncertainty)}</b>
-          </span>
-        ) : (
-          <span>no valid trial</span>
-        )}
-        <span>
-          {points.length < model.tried.length
-            ? `${points.length} of ${some(model.tried.length, "trial")}`
-            : some(points.length, "trial")}
-        </span>
-      </footer>
+      {!group && (
+        <footer>
+          {says}
+          <span>{trialsOf(model, [end])}</span>
+        </footer>
+      )}
     </div>
   );
+}
+
+/** How many trials measured `ends`: `256 trials`, or `200 to 250 of 256 trials`. */
+function trialsOf(model: Model, ends: End[]): string {
+  const counts = ends.map((e) => model.tried.filter((t) => t.objectives.has(e.label)).length);
+  const [low, high] = [Math.min(...counts), Math.max(...counts)];
+  const all = some(model.tried.length, "trial");
+  if (low === model.tried.length) return all;
+  return `${low === high ? low : `${low} to ${high}`} of ${all}`;
 }
 
 /** How often each value was the one chosen, by the choice of this pass: once for every trial of the
@@ -653,11 +683,37 @@ function Chosen({ end }: { end: End }) {
   );
 }
 
+/** The heading of an objective or constraint, called `title`: what is wanted of it, and in what unit
+ * or, where a folded card stands for several, of how many `samples`. */
+function EndHead({ end, title, samples = 0 }: { end: End; title: string; samples?: number }) {
+  const unit = end.unit ? `, in ${end.unit}` : "";
+  return (
+    <>
+      <span className="icon">
+        <MapIcon name={end.kind === "constraint" ? "limit" : end.isUp ? "up" : "down"} />
+      </span>
+      <div>
+        <b>{title}</b>
+        <small>
+          {end.kind === "constraint"
+            ? `must be ${end.bound}`
+            : `${end.direction}${samples ? "" : unit}`}
+          {samples > 0 && ` · ${some(samples, "sample")}`}
+        </small>
+      </div>
+    </>
+  );
+}
+
+/** An objective, a constraint or a choice; one that shows what the trials reached or chose can be
+ * folded to its heading. */
 export function EndCard({ end }: { end: End }) {
-  const { model } = useLive();
+  const { model, folds, fold } = useLive();
   const word = end.isUp ? "highest" : "lowest";
-  if (end.kind === "choice")
-    return (
+  const isFoldable = canFold(model, end);
+  const isFolded = isFoldable && folds.ends.has(end.key);
+  const card =
+    end.kind === "choice" ? (
       <Part
         k={end.key}
         ids={end.ids}
@@ -679,31 +735,81 @@ export function EndCard({ end }: { end: End }) {
             with {constraint}
           </small>
         ))}
-        <Chosen end={end} />
+        {!isFolded && <Chosen end={end} />}
+      </Part>
+    ) : (
+      <Part
+        k={end.key}
+        ids={end.ids}
+        className={`card outcome ${end.kind}`}
+        label={`${end.kind} ${end.title}`}
+      >
+        <header>
+          <EndHead end={end} title={whole(end.title)} />
+        </header>
+        {hasPlot(model, end) && !isFolded && <Reached end={end} />}
       </Part>
     );
+  if (!isFoldable) return card;
   return (
-    <Part
-      k={end.key}
-      ids={end.ids}
-      className={`card outcome ${end.kind}`}
-      label={`${end.kind} ${end.title}`}
+    <div className="foldable">
+      {card}
+      <Fold
+        isOpen={!isFolded}
+        label={`${isFolded ? "Open" : "Collapse"} ${end.title}`}
+        onClick={() => fold("ends", end.key)}
+      />
+    </div>
+  );
+}
+
+/** Objectives, or constraints, that ask the same of alike samples: a row each, a part of its own. */
+export function EndsCard({ group }: { group: EndGroup }) {
+  const { model, lit, folds, fold } = useLive();
+  const [first] = group.ends;
+  if (first === undefined) return null;
+  const isFolded = folds.ends.has(group.key);
+  const rows = isFolded ? [] : group.ends;
+  const count = some(group.ends.length, group.kind);
+  return (
+    <div
+      className="card outcome alike"
+      data-dim={lit !== null && !group.ids.some((id) => lit.has(id))}
     >
       <header>
-        <span className="icon">
-          <MapIcon name={end.kind === "constraint" ? "limit" : end.isUp ? "up" : "down"} />
-        </span>
-        <div>
-          <b>{whole(end.title)}</b>
-          <small>
-            {end.kind === "constraint"
-              ? `must be ${end.bound}`
-              : `${end.direction}${end.unit ? `, in ${end.unit}` : ""}`}
-          </small>
-        </div>
+        <Part k={group.key} ids={group.ids} className="name" label={`${count}: ${group.title}`}>
+          <EndHead end={first} title={group.title} samples={isFolded ? group.ends.length : 0} />
+        </Part>
+        <Fold
+          isOpen={!isFolded}
+          label={`${isFolded ? "Open" : "Collapse"} ${group.title}`}
+          onClick={() => fold("ends", group.key)}
+        />
       </header>
-      {hasPlot(model, end) && <Reached end={end} />}
-    </Part>
+      {rows.map((end, i) => (
+        <div
+          key={end.key}
+          className="one"
+          style={{ "--h": `${rowHeight(model, end)}px` } as CSSProperties}
+        >
+          <Part k={end.key} ids={end.ids} label={`${end.kind} ${end.title}`}>
+            {hasPlot(model, end) ? (
+              <Reached end={end} group={{ ends: group.ends, name: group.names[i] ?? "" }} />
+            ) : (
+              <b>{group.names[i]}</b>
+            )}
+          </Part>
+        </div>
+      ))}
+      {!isFolded && (
+        <footer>
+          <span>{count}</span>
+          {group.ends.some((end) => hasPlot(model, end)) && (
+            <span>{trialsOf(model, group.ends)}</span>
+          )}
+        </footer>
+      )}
+    </div>
   );
 }
 
