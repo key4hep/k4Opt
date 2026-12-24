@@ -265,8 +265,8 @@ export function find(studies: Indexed[], query: string, chosen: Chosen, sort: So
 }
 export type Counts = ReturnType<typeof find>["counts"];
 
-/** How the studies are shown. */
-export const VIEWS = { list: "List", cards: "Cards", table: "Table" } as const;
+/** How the studies are shown: as the first of these, unless the reader chooses another. */
+export const VIEWS = { table: "Table", cards: "Cards", list: "List" } as const;
 export type View = keyof typeof VIEWS;
 
 /** What the reader asks of the list. */
@@ -293,7 +293,7 @@ export function readAsked(search: string): Asked {
       ]),
     ),
     sort: sort !== null && Object.hasOwn(SORTS, sort) ? (sort as Sort) : null,
-    as: as !== null && Object.hasOwn(VIEWS, as) ? (as as View) : "list",
+    as: as !== null && Object.hasOwn(VIEWS, as) ? (as as View) : "table",
   };
 }
 
@@ -304,6 +304,6 @@ export function writeAsked({ query, chosen, sort, as }: Asked): string {
   for (const facet of FACET_NAMES)
     for (const value of chosen[facet] ?? []) held.append(facet, value);
   if (sort !== null && sort !== "best") held.set("sort", sort);
-  if (as !== "list") held.set("as", as);
+  if (as !== "table") held.set("as", as);
   return held.size > 0 ? `?${held}` : "";
 }

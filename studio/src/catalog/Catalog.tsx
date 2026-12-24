@@ -47,7 +47,7 @@ interface Props {
   onNear: () => void;
 }
 
-/** The published studies: searched, filtered and sorted, as a list, cards or a table. */
+/** The published studies: searched, filtered and sorted, as a table, cards or a list. */
 export function Catalog({ studies, search, onSearch, onPlace, onOpen, onNear }: Props) {
   const asked = useMemo(() => readAsked(search), [search]);
   const order = orderOf(asked);
