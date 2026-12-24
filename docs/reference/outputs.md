@@ -109,6 +109,6 @@ PUBLICATION/
 `catalog.json` (`k4opt.catalog/1`) holds what a list of studies shows and searches. For each study:
 its title, description, authors and topics, the detector, the Key4hep build, its samples,
 parameters, objectives and constraints, the strategy of each level, its problem, evaluators and
-shared files, and how its trials ended.
+shared files, how its trials ended, and a small plot of its results (`preview`).
 
 See [Share and reproduce](../guides/share-and-reproduce.md).
