@@ -17,6 +17,7 @@ from k4opt.optimization import StudyResults, effects
 from k4opt.publication import Catalog, PublicationError, publish, write
 from k4opt.publication.averages import averaged, effects_file
 from k4opt.publication.catalog import CATALOG_NAME
+from k4opt.publication.exposure import public_snapshot
 
 GRID = Path(__file__).resolve().parents[3] / "studio" / "tests" / "fixtures" / "grid.json"
 
@@ -27,7 +28,7 @@ def results() -> StudyResults:
 
 
 def made(results: StudyResults, root: Path) -> dict[str, object] | None:
-    snapshot = hashlib.sha256(results.to_json().encode()).hexdigest()
+    snapshot = public_snapshot(results).sha256
     return averaged(results, root, snapshot, io.StringIO())
 
 
@@ -41,7 +42,7 @@ def test_the_averages_are_a_file_the_catalog_names(tmp_path: Path, results: Stud
     assert (held["format"], held["snapshot"]) == ("k4opt.effects/1", entry.snapshot.sha256)
     assert held["studies"][0]["objectives"][0]["status"] == "exact"
     # the snapshot is the study alone, whatever is made of it
-    assert (tmp_path / entry.snapshot.path).read_text() == results.to_json()
+    assert (tmp_path / entry.snapshot.path).read_text() == public_snapshot(results).text
     assert Catalog.from_json((tmp_path / CATALOG_NAME).read_bytes()).studies == (entry,)
 
 
@@ -104,16 +105,9 @@ def test_a_state_published_already_is_not_read_again_to_refuse_an_earlier_one(
     write.check_target(results, tmp_path, entry.snapshot.sha256)
 
 
-def test_a_catalog_from_before_the_averages_is_read(tmp_path: Path, results: StudyResults) -> None:
-    entry = publish(results, tmp_path)
-    data = json.loads((tmp_path / CATALOG_NAME).read_text())
-    assert data["studies"][0].pop("effects") is None
-    assert Catalog.from_json(json.dumps(data)).studies == (entry,)
-
-
 @pytest.mark.parametrize(
     "changed",
-    [{"path": "studies/../x.json"}, {"sha256": "0"}, {"bytes": 2**40}, {"more": 1}],
+    [{"path": "studies/../x.json"}, {"sha256": "../x"}, {"bytes": 2**40}, {"bytes": True}],
 )
 def test_an_entry_names_no_other_file(
     tmp_path: Path, results: StudyResults, changed: dict[str, Any]

@@ -171,6 +171,12 @@ def recorded_study(
     return study
 
 
+def about_of(data: Mapping[str, Any]) -> About:
+    """What a study file says of its study in the keys of ``data`` that are for it (its others are
+    not looked at). Raises :class:`StudyConfigError`."""
+    return _about({key: data[key] for key in _ABOUT if key in data}, "")
+
+
 def recorded_about(recorded: object) -> About | None:
     """What ``study.json`` records that the authors of its study say of it (``about``), checked as
     a study file's is; ``None`` if it records nothing. Raises :class:`StudyConfigError`."""

@@ -65,7 +65,7 @@ function published(data: { study: { id: string } }, name: string, made: object) 
     entry: {
       id,
       name,
-      geometry: "CLD_o2_v09.xml",
+      detector: { concept: "CLD", model: "CLD_o2_v09" },
       trials: 40,
       published: "2026-12-01T12:00:00+00:00",
       snapshot: { sha256: snapshot },
@@ -358,7 +358,7 @@ test.describe("published averages", () => {
     const entry = {
       id,
       name: "made-up",
-      geometry: "CLD_o2_v09.xml",
+      detector: { concept: "CLD", model: "CLD_o2_v09" },
       trials: 40,
       published: "2026-12-01T12:00:00+00:00",
       snapshot: { sha256: snapshot },

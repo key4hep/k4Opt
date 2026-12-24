@@ -23,6 +23,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -95,8 +96,9 @@ class Publication:
         """The study ``entry`` names, read from its snapshot and checked: its bytes are exactly
         those the entry names, it reads back as the JSON form of a study
         (:meth:`~k4opt.optimization.StudyResults.from_dict`), and it is the study the entry
-        describes. Raises :class:`PublicationUnavailableError` if it cannot be read just now or
-        arrives short, and :class:`PublicationError` if it is missing or does not hold up."""
+        describes. What its authors say of it is what the entry says. Raises
+        :class:`PublicationUnavailableError` if it cannot be read just now or arrives short, and
+        :class:`PublicationError` if it is missing or does not hold up."""
         where = f"{self.location}: {entry.snapshot.path}"
         data = self._checked(entry.snapshot, entry.snapshot.path)
         try:
@@ -104,7 +106,7 @@ class Publication:
         except OptimizationError as exc:
             raise PublicationError(f"{where}: {exc}") from None
         entry.check(results)
-        return results
+        return replace(results, corrected=entry.about)
 
     def software(self, entry: CatalogEntry) -> SoftwareSheet | None:
         """The software sheet ``entry`` names, read and checked; ``None`` if it has none (a study

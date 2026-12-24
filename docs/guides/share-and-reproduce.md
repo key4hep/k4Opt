@@ -25,6 +25,9 @@ k4opt publish runs/cell-size-scan --output published/
 ```
 
 ```text
+title       ECAL cell size in four steps
+            Angular residual and fired cells of 10 GeV photons, for cells of 2.5 to 20 mm.
+topics      calorimetry
 code        nothing local to publish
 scan        nothing found
 to          published/
@@ -38,6 +41,23 @@ out; a path you wrote into the study, for example in the options of a stage, is 
 If the study used local code or files (your own evaluator, a modified reconstruction, a local
 build), `publish` lists them and asks before including them, and scans them for anything that
 looks like a secret. `--yes` approves the listed code; `--exclude NAME` leaves something out.
+
+### Correct the title or description
+
+Others find the study by its title, description, topics and authors. To change them after the
+run, edit the study file and publish again:
+
+```bash
+k4opt publish runs/cell-size-scan --output published/ --about studies/cell-size-scan.yaml
+```
+
+The correction is kept in the study directory as `about.json`, and every later `publish` and
+`study export` uses it. The results and the date of the study stay the same, and nothing you publish
+holds the earlier text. If you corrected the study from another copy of its directory, `publish`
+asks for `--about` rather than bring the earlier text back. A study that was run before these keys
+existed needs `--about` the first time it is published.
+
+### Where it goes
 
 A publication is a plain directory: serve it as static files (for example from a WebEOS site),
 or copy it. Others read it with [`open_publication`](../reference/python-api.md#problems-and-records),

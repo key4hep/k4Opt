@@ -25,9 +25,10 @@ import optuna
 
 from k4opt.evaluation import load_evaluator
 from k4opt.execution import ProvenanceError
-from k4opt.optimization import OptimizationError, _trials, load_results
+from k4opt.optimization import About, OptimizationError, _trials, load_results
 from k4opt.optimization._ledger import LEDGER_NAME, LedgerWriter
 from k4opt.optimization._study import check_record
+from k4opt.optimization.about import correct
 from k4opt.usercode import source_of
 from tests.support import simulation
 from tests.support.common import git, git_checkout, requires_git, tree_digest
@@ -262,9 +263,20 @@ def test_a_study_that_only_says_something_else_of_itself_resumes(
     _edit(problem, lambda d: d.update(about={"title": "First"}))
     run(problem, output, 1, seed=1)
     _edit(problem, lambda d: d.update(about={"title": "Second", "authors": ["Ada Example"]}))
-    assert len(run(problem, output, 1, resume=True).trials) == 2
+    said: list[str] = []
+    assert len(run(problem, output, 1, resume=True, warn=said.append).trials) == 2
     about = load_results(output).about
     assert about is not None and (about.title, about.authors) == ("First", ())  # as it was made
+    notices = [message for message in said if "--about" in message]
+    assert notices == [
+        "the title, authors in the study file changed; to use what it says now, publish the study "
+        f"with --about {problem.with_name(f'{problem.stem}.study.yaml')}"
+    ]
+    # what was corrected is what counts from then on: nothing is left to say
+    correct(output, About("Second", "What does it ask?", ("tests",), ("Ada Example",)))
+    said.clear()
+    run(problem, output, 1, resume=True, warn=said.append)
+    assert not [message for message in said if "--about" in message]
 
 
 def test_a_study_resumes_only_with_the_files_its_geometry_reads_outside_its_root(

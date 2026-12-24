@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import shlex
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal, TypeGuard, cast
@@ -28,6 +29,7 @@ from k4opt.execution import Activity, EvaluationSession, Implementations
 from k4opt.execution.batch import LAUNCH_NAME, SCHEDULERS_NAME, Batch
 from k4opt.frozen import Json, same_json, thaw
 from k4opt.jsonio import replace
+from k4opt.optimization._config import recorded_about
 from k4opt.optimization._custom import Custom, load_strategy, resolved
 from k4opt.optimization._custom import revision_warnings as custom_revision_warnings
 from k4opt.optimization._evaluate import terminate_as_interrupt
@@ -57,6 +59,7 @@ from k4opt.optimization._strategy import (
 from k4opt.optimization._study import LOCK_NAME, STUDY_NAME, new_document, read_study, write_study
 from k4opt.optimization._tree import Tree
 from k4opt.optimization._trials import Progress, Warn
+from k4opt.optimization.about import corrected
 from k4opt.optimization.errors import OptimizationError
 from k4opt.program import Observation
 from k4opt.terminal import shorten
@@ -238,6 +241,21 @@ def optimize(
         )
 
 
+def _said_otherwise(directory: Path, document: Mapping[str, Any], study: StudySpec) -> str | None:
+    """What to tell the author who resumes the study in ``directory`` with a file that says
+    something else of it: that is published only when asked for; ``None`` if it says the same."""
+    now, before = study.about, corrected(directory) or recorded_about(document.get("about"))
+    if now is None or now == before:
+        return None
+    keys = ("title", "description", "topics", "authors")
+    changed = [key for key in keys if getattr(now, key) != getattr(before, key, ())]
+    file = study.sources[0].path if study.sources else "FILE"
+    return (
+        f"the {', '.join(changed)} in the study file changed; to use what it says now, publish "
+        f"the study with --about {shlex.quote(str(file))}"
+    )
+
+
 def _customs(study: StudySpec) -> dict[int, Custom]:
     """The strategy of one's own of each level that states one (or inherits it), by level:
     loaded once for each class the study names, and made with the level's settings, a file
@@ -337,6 +355,8 @@ def _run_study(
         if resume:
             check_resume(document, identity, scope, warn, customs)
             recorded_scope(document)  # it holds together, and names its study and strategy
+            if (notice := _said_otherwise(directory, document, study)) is not None:
+                warn(notice)
         else:
             # again, now that no one else can start here; what a start that came to nothing
             # left of where its jobs were is no study

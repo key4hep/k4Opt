@@ -442,6 +442,14 @@
     ]
    },
    "points": 12
+  },
+  "about": {
+   "title": "Cell size and Pandora's hit threshold on a grid",
+   "description": "Every combination of four cell sizes and three thresholds, for photons from a π⁰.",
+   "topics": [
+    "calorimetry",
+    "particle flow"
+   ]
   }
  },
  "map": {

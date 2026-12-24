@@ -1,6 +1,6 @@
 """Command-line interface of the publication component: ``k4opt publish``.
 
-    k4opt publish DIR --output PUBLICATION [--yes] [--include-inputs NAME ...]
+    k4opt publish DIR --output PUBLICATION [--about FILE] [--yes] [--include-inputs NAME ...]
                       [--include NAME ...] [--exclude NAME ...] [--include-large] [--no-effects]
 
 A thin wrapper over :func:`k4opt.optimization.load_results`, :func:`k4opt.publication.offer` and
@@ -8,7 +8,8 @@ A thin wrapper over :func:`k4opt.optimization.load_results`, :func:`k4opt.public
 (:mod:`k4opt.cli`). It lists what would be published, asks about the code and then, separately,
 about the inputs, and publishes exactly what was approved. It exits 0 once the study's snapshot is
 in the publication's catalog, also when it was already, and 1 when the study cannot be read or
-published, a secret was found, or there is no one to ask; the study directory is only read.
+published, a secret was found, or there is no one to ask. The study directory is only read, but
+that ``--about`` keeps the title, description, topics and authors it takes from a file in it.
 """
 
 from __future__ import annotations
@@ -16,14 +17,20 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import TextIO
 
-from k4opt.optimization import StudyResults, load_results
+from k4opt.optimization import (
+    About,
+    StudyResults,
+    load_about,
+    load_results,
+)
 from k4opt.publication import BUDGET, Offer, Piece, PublicationError, offer, publish
 from k4opt.publication.averages import averaged
 from k4opt.publication.exposure import said_of_path, said_of_withheld
-from k4opt.publication.write import check_target
+from k4opt.publication.write import check_target, said
 from k4opt.terminal import Style, color, is_tty, printable
 
 _LABEL = 12  # the column of what a line says, after its label
@@ -53,6 +60,12 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         required=True,
         metavar="PUBLICATION",
         help="the publication directory, made if it does not exist; not inside the study",
+    )
+    parser.add_argument(
+        "--about",
+        metavar="FILE",
+        help="use the title, description, topics and authors in this file, usually the study's "
+        "own after an edit, now and whenever the study is published or exported again",
     )
     parser.add_argument(
         "--yes",
@@ -96,6 +109,10 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
 
 def cmd_publish(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     results = load_results(args.study)
+    correction = None if args.about is None else load_about(args.about)
+    if correction is not None:
+        results = replace(results, corrected=correction)
+    about = said(results)
     for warning in results.warnings:
         print(f"k4opt: warning: {printable(warning)}", file=err)
 
@@ -110,7 +127,7 @@ def cmd_publish(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         exclude=args.exclude,
         include_large=args.include_large,
     )
-    _about(results, out, style)
+    _about(results, about, out, style)
     _list(found, args.output, out, style)
     if any(finding.snapshot for finding in found.findings):
         print(
@@ -126,13 +143,15 @@ def cmd_publish(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     release = found.release(code=code, inputs=inputs)
     effects = None
     if not args.no_effects:
-        check_target(results, args.output, found.snapshot)
+        check_target(results, args.output, found.snapshot, correction)
         try:
             effects = averaged(results, Path(args.output).expanduser(), found.snapshot, err)
         except KeyboardInterrupt:
             print("k4opt: interrupted; nothing was published (--no-effects skips this)", file=err)
             return 1
-    entry = publish(results, args.output, warn=warn, release=release, effects=effects)
+    entry = publish(
+        results, args.output, warn=warn, release=release, effects=effects, about=correction
+    )
     owners = {piece.owner or piece.name for piece in release.pieces if piece.group == "code"}
     sent = sum(piece.group == "inputs" for piece in release.pieces)
     large = sum(piece in found.large for piece in release.pieces)
@@ -223,15 +242,13 @@ def _used(piece: Piece) -> str:
     return f"read by {', '.join(piece.stages)}" if piece.stages else ""
 
 
-def _about(results: StudyResults, out: TextIO, style: Style) -> None:
+def _about(results: StudyResults, about: About, out: TextIO, style: Style) -> None:
     """What the publication says of the study, by whom, and which repository it names."""
-    about = results.about
-    _line(out, style, "title", style.bold(printable(about.title if about else results.name)))
-    if about is not None:
-        _line(out, style, "", printable(about.description))
-        _line(out, style, "topics", printable(", ".join(about.topics)))
-        if about.authors:
-            _line(out, style, "authors", printable(", ".join(about.authors)))
+    _line(out, style, "title", style.bold(printable(about.title)))
+    _line(out, style, "", printable(about.description))
+    _line(out, style, "topics", printable(", ".join(about.topics)))
+    if about.authors:
+        _line(out, style, "authors", printable(", ".join(about.authors)))
     changed: dict[str, dict[str, None]] = {}  # the files of each place, the study's first
     for origin in results.origins.values():
         if origin is not None:

@@ -9,13 +9,14 @@ DIR/
 ├── study.json       what the study was made with: problem, evaluators, software, strategy (written once)
 ├── trials.jsonl     the ledger: every trial, in order, and how it ended
 ├── software/        what a rerun on other machines needs to know about the software
+├── about.json       the title, description, topics and authors, once you correct them with `publish --about`
 ├── strategy/        the saved state of a custom strategy that checkpoints
 ├── trial-000000/    one candidate, laid out as below
 ├── trial-000001/
 └── inner/           the studies of nested levels, one per trial of the level above
 ```
 
-Nothing in a study directory is rewritten or deleted. A study is read back with `k4opt study`,
+Nothing in a study directory is rewritten or deleted, except `about.json`. A study is read back with `k4opt study`,
 which needs neither the problem files nor the Key4hep stack.
 
 ## Candidate directory
@@ -99,10 +100,15 @@ without a map is not read: export the study again.
 PUBLICATION/
 ├── catalog.json                       every published study
 └── studies/<id>/
-    ├── snapshots/<hash>.json          the study's JSON export, without `effects`
+    ├── snapshots/<hash>.json          the study's JSON export, without `about` and `effects`
     ├── effects/<hash>.json            its parameter effects
     ├── software/<hash>.json           what it ran on
     └── artifacts/<hash>               files it chose to include
 ```
+
+`catalog.json` (`k4opt.catalog/1`) holds what a list of studies shows and searches. For each study:
+its title, description, authors and topics, the detector, the Key4hep build, its samples,
+parameters, objectives and constraints, the strategy of each level, its problem, evaluators and
+shared files, and how its trials ended.
 
 See [Share and reproduce](../guides/share-and-reproduce.md).
