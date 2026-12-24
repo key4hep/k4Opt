@@ -6,6 +6,7 @@ import {
   FACET_NAMES,
   find,
   indexed,
+  isMeant,
   orderOf,
   readAsked,
   reasons,
@@ -143,6 +144,22 @@ describe("a search", () => {
     expect(reasons(pairs, "")).toEqual([]);
     const said = indexed(made("Cells", { topics: ["tracking"] }));
     expect(reasons(said, "tracking")).toEqual([{ kind: "Topic", called: "tracking" }]);
+    const beams = indexed(made("Cells", { topics: ["e+ beams"], description: "Of photons." }));
+    for (const query of ["e+", "positron"])
+      expect(reasons(beams, query)).toEqual([{ kind: "Topic", called: "e+ beams" }]);
+    for (const query of ["photon", "e-"]) expect(reasons(beams, query)).toEqual([]);
+  });
+
+  it("means the same particles among the choices of a filter", () => {
+    const samples = ["e-", "e+", "pi-", "pi+", "pi0", "gamma", "ZH → μμ + X at 240 GeV"];
+    const meant = (query: string) => samples.filter((value) => isMeant("sample", value, query));
+    for (const query of ["e+", "e⁺", "positron"]) expect(meant(query)).toEqual(["e+"]);
+    expect(meant("pi+")).toEqual(["pi+"]);
+    expect(meant("pion")).toEqual(["pi-", "pi+", "pi0"]);
+    expect(meant("photon")).toEqual(["gamma"]);
+    expect(meant("240 zh")).toEqual(["ZH → μμ + X at 240 GeV"]);
+    expect(meant(" ")).toEqual(samples);
+    expect(isMeant("parameter", "ECAL cell size", "cell si")).toBe(true);
   });
 });
 

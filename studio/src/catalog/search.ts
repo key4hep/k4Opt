@@ -69,7 +69,9 @@ export interface Indexed {
   shown: string;
   /** What it is built of, which its card does not say. */
   blocks: { kind: string; called: string; text: string }[];
+  /** The particles it is found by, and those of them its card names. */
   particles: Set<string>;
+  shownParticles: Set<string>;
   values: Record<Facet, string[]>;
 }
 
@@ -115,6 +117,10 @@ export function indexed(entry: Entry): Indexed {
   const texts = [entry.title, entry.description, ...entry.authors];
   const titles = [...parameters.map((p) => p.title), ...objectives.map((o) => o.title)];
   const first = plain([entry.title, detector.concept ?? "", detector.model].join(" "));
+  const shownParticles = [
+    ...samples.flatMap((s) => (s.particle === null ? [] : [s.particle])),
+    ...[...texts, ...titles, ...samplesOf(entry)].flatMap(particlesIn),
+  ];
   return {
     entry,
     first,
@@ -124,10 +130,8 @@ export function indexed(entry: Entry): Indexed {
       called,
       text: withWords(`${called} ${also}`),
     })),
-    particles: new Set([
-      ...samples.flatMap((s) => (s.particle === null ? [] : [s.particle])),
-      ...[...texts, ...entry.topics, ...titles, ...samplesOf(entry)].flatMap(particlesIn),
-    ]),
+    particles: new Set([...shownParticles, ...entry.topics.flatMap(particlesIn)]),
+    shownParticles: new Set(shownParticles),
     values: Object.fromEntries(
       FACET_NAMES.map((facet) => [facet, [...FACETS[facet].of(entry)]]),
     ) as Record<Facet, string[]>,
@@ -171,15 +175,30 @@ function score(study: Indexed, words: Word[]): number {
   return total;
 }
 
+/** Whether a reader who looks for `query` among the choices of a facet means `value`: a particle as
+ * a search for studies means it, so that `e+` is no `e-`. */
+export function isMeant(facet: Facet, value: string, query: string): boolean {
+  const text = plain(`${shownAs(facet, value)} ${value}`);
+  const named = particlesIn(value);
+  return wordsOf(query).every(
+    ({ word, particles, isCharged }) =>
+      particles.some((p) => named.includes(p)) || (!isCharged && text.includes(word.trim())),
+  );
+}
+
 /** What a study is built of that a search found it by, where its card does not say it. */
 export function reasons(study: Indexed, query: string): { kind: string; called: string }[] {
   const found = new Map<string, { kind: string; called: string }>();
-  for (const { word, particles } of wordsOf(query)) {
-    if (word === "" || particles.some((p) => study.particles.has(p))) continue;
-    if (begins(study.shown, word) || within(study.shown, word)) continue;
+  for (const { word, particles, isCharged } of wordsOf(query)) {
+    if (particles.some((p) => study.shownParticles.has(p))) continue;
+    const isRead = word !== "" && !isCharged; // `e+` is no word that begins with e
+    if (isRead && (begins(study.shown, word) || within(study.shown, word))) continue;
     const by =
-      study.blocks.find((b) => begins(b.text, word)) ??
-      study.blocks.find((b) => within(b.text, word));
+      study.blocks.find((b) => particlesIn(b.called).some((p) => particles.includes(p))) ??
+      (isRead
+        ? (study.blocks.find((b) => begins(b.text, word)) ??
+          study.blocks.find((b) => within(b.text, word)))
+        : undefined);
     if (by) found.set(`${by.kind} ${by.called}`, { kind: by.kind, called: by.called });
   }
   return [...found.values()].slice(0, 2);
