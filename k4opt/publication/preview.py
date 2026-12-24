@@ -105,7 +105,9 @@ def preview(results: StudyResults) -> dict[str, object] | None:
         "axes": [axis.to_dict() for axis in axes],
         "points": [{of: _written(found) for of, found in each.items()} for each in drawn],
         # from its end, so that it reaches the best trial, and has no place twice
-        "line": _written(_kept(line[::-1], 128, {})[::-1]) if kind == "progress" else None,
+        "line": _written(_kept(_kept(line[::-1], 128, {}), _STEPS, {})[::-1])
+        if kind == "progress"
+        else None,
         "front": len(front),
         "outside": outside,
     }

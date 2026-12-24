@@ -229,11 +229,13 @@ def test_the_line_ends_at_the_best_trial_however_close_the_one_before(sign: int)
     assert at(found["line"])[-1][0] == 1.0  # the last trial
 
 
-def test_the_line_has_no_place_twice() -> None:
-    rows: list[Row] = [("feasible", float(n), [-v]) for n, v in enumerate((0.0, 1 - 1e-9, 1.0))]
-    rows[1:1] = [("infeasible", 9.0, [0.0])] * 9000  # the last two are neighbors
+@pytest.mark.parametrize("edge", [1.0, 100.5 / 128])  # the end, and between two places it keeps
+def test_the_line_has_no_place_twice(edge: float) -> None:
+    values = sorted({0.0, edge - 1e-6, min(edge + 1e-6, 1.0), 1.0})
+    rows: list[Row] = [("feasible", float(n), [-v]) for n, v in enumerate(values)]
+    rows[1:1] = [("infeasible", 9.0, [0.0])] * 20_000  # the others are neighbors
     line = at(drawn(made(rows, several=True))["line"])
-    assert len(line) == len(set(line)) == 2
+    assert len(line) == len(set(line)) == len(values) - 1
 
 
 def test_the_front_is_drawn_as_finely_among_many_trials() -> None:
