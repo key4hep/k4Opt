@@ -2,7 +2,7 @@ import { Icon } from "../components/Icon";
 import { day } from "../results/format";
 import { Detector, hrefOf, Why } from "./Card";
 import { MiniPlot } from "./MiniPlot";
-import type { Indexed, Sort } from "./search";
+import { type Indexed, isDescribed, type Sort } from "./search";
 import { buildOf, byOf, few, listed, optimized, samplesOf, tuned, varied } from "./words";
 
 /** The columns, and the order a click on the name of one gives. */
@@ -74,6 +74,11 @@ function Line({ study, query }: { study: Indexed; query: string }) {
           {entry.title}
         </a>
         <span>{byOf(entry)}</span>
+        {isDescribed(study, query) && (
+          <p className="table-about" title={entry.description}>
+            {entry.description}
+          </p>
+        )}
         <Why study={study} query={query} />
       </td>
       <td data-of="varies">

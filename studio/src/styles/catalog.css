@@ -696,6 +696,13 @@ button.rest {
 .study-table .why {
   margin-top: 1px;
 }
+.table-about {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-top: 3px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
 .study-table th button {
   display: inline-flex;
   gap: 3px;

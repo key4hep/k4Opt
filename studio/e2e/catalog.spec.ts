@@ -504,3 +504,17 @@ test("the list fits a phone", async ({ page }) => {
     .evaluateAll((cells) => cells.filter((cell) => cell.scrollHeight > cell.clientHeight).length);
   expect(cut).toBe(0);
 });
+
+test("cards and the table show a description only where the search found it there", async ({
+  page,
+}) => {
+  await publish(page, { ...catalog, studies: many(1).studies.slice(2) });
+  for (const as of ["cards", "table"]) {
+    await page.goto(`./?as=${as}&q=${encodeURIComponent("made up")}`);
+    await expect(listed(page)).toHaveCount(1);
+    await expect(page.getByText("Made up.", { exact: true })).toBeVisible();
+    await page.goto(`./?as=${as}&q=${encodeURIComponent("Study 1")}`);
+    await expect(listed(page)).toHaveCount(1);
+    await expect(page.getByText("Made up.", { exact: true })).toHaveCount(0);
+  }
+});
