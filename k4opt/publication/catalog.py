@@ -30,6 +30,8 @@ from typing import Any, NoReturn, cast
 from k4opt.frozen import Json, freeze, thaw
 from k4opt.optimization import OUTCOMES, About, StudyResults
 from k4opt.publication.errors import PublicationError
+from k4opt.publication.preview import FORM as PREVIEW
+from k4opt.publication.preview import preview
 from k4opt.software import Build
 
 CATALOG_NAME = "catalog.json"
@@ -71,12 +73,14 @@ FORM: Mapping[str, Any] = {
     "problem": (str, None),
     "evaluators": [{"binding": str, "name": str, "class": str}],
     "files": [str],
+    "preview": (PREVIEW, None),
     "snapshot": _FILE,
     "software": (_FILE, None),
     "effects": (_FILE, None),
 }
 """The form of an entry, each key there: a type, ``(form, None)`` for what may be ``null``,
-``[form]`` for a list, ``{key: form}`` for an object. A number is a count, never negative."""
+``[form]`` for a list, ``{key: form}`` for an object. An ``int`` is a count, never negative, a
+``float`` any number, an ``object`` any value of a parameter."""
 
 
 def snapshot_path(study: str, sha256: str) -> str:
@@ -137,7 +141,9 @@ class CatalogEntry:
       ``grid`` or ``custom``, and then the ``class``) and how many trials it runs, below the top
       for each candidate of the level above;
     * ``problem``, ``evaluators`` and ``files`` are what it is built of: the name of its problem,
-      the evaluators by binding, and the files it and its problem include.
+      the evaluators by binding, and the files it and its problem include;
+    * ``preview`` is a small plot of its results (:func:`k4opt.publication.preview.preview`),
+      ``None`` if it has none yet.
 
     ``software`` is its software sheet (:class:`~k4opt.publication.SoftwareSheet`), ``None`` for a
     study published from its JSON form, which has no directory to read what it ran on from;
@@ -164,6 +170,7 @@ class CatalogEntry:
     problem: str | None
     evaluators: tuple[Mapping[str, Json], ...]
     files: tuple[str, ...]
+    preview: Mapping[str, Json] | None
     snapshot: Snapshot
     software: Snapshot | None = None
     effects: Snapshot | None = None
@@ -172,11 +179,6 @@ class CatalogEntry:
     def finished(self) -> int:
         """How many of its trials had ended when it was published: all but the running ones."""
         return self.trials - self.outcomes["running"]
-
-    @property
-    def about(self) -> About:
-        """What its authors say of it."""
-        return About(self.title, self.description, self.topics, self.authors)
 
     @classmethod
     def of(
@@ -212,12 +214,16 @@ class CatalogEntry:
 
     def check(self, results: StudyResults) -> None:
         """Refuse ``results`` read from this entry's snapshot if it is not the study the entry
-        describes, as the entry describes it (what its authors say of it aside)."""
-        found = CatalogEntry.of(
-            results, self.about, self.snapshot, self.published, self.software, self.effects
-        )
-        if found != self:
-            differ = [key for key in FORM if getattr(found, key) != getattr(self, key)]
+        names, with as many trials that ended as it says. What k4opt derives of it for a reader is
+        not compared: another version may word or draw it otherwise."""
+        found = {
+            "id": results.id,
+            "name": results.name,
+            "created": results.created,
+            "outcomes": results.outcomes,
+        }
+        differ = [key for key, value in found.items() if getattr(self, key) != value]
+        if differ:
             raise PublicationError(
                 f"{self.snapshot.path} is not the study its catalog entry describes: its "
                 f"{', '.join(differ)} differ"
@@ -316,6 +322,7 @@ def _derived(results: StudyResults) -> dict[str, object]:
             for binding, made in _objects(results.document, "implementations")
         ],
         "files": _included(results.document),
+        "preview": preview(results),
     }
 
 
@@ -463,5 +470,11 @@ def _check(value: object, form: Any, where: str) -> None:
     elif form is int:
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
             _refuse(where, f"is {value!r}, not a count")
+    elif form is float:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            _refuse(where, f"is {value!r}, not a number")
+    elif form is object:
+        if value is None or isinstance(value, (list, dict)):
+            _refuse(where, f"is {value!r}, not a value")
     elif not isinstance(value, form):
         _refuse(where, f"is {value!r}, not text")

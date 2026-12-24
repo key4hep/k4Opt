@@ -79,6 +79,41 @@
     }
    ],
    "files": [],
+   "preview": {
+    "kind": "front",
+    "axes": [
+     {
+      "title": "Angular residual",
+      "unit": "mrad",
+      "direction": "minimize",
+      "ends": [
+       0.9504594229470124,
+       1.3923874445788944
+      ],
+      "choices": null
+     },
+     {
+      "title": "Fired cells",
+      "unit": "1",
+      "direction": "minimize",
+      "ends": [
+       154.8780487804878,
+       333.219512195122
+      ],
+      "choices": null
+     }
+    ],
+    "points": [
+     {
+      "front": "AA____AA",
+      "feasible": "",
+      "infeasible": ""
+     }
+    ],
+    "line": null,
+    "front": 2,
+    "outside": 0
+   },
    "snapshot": {
     "sha256": "71ed533421482a728c6c6a6392806fc2add5826e065abd1ac5e935c771e0bb48",
     "bytes": 17119
@@ -163,6 +198,41 @@
     }
    ],
    "files": [],
+   "preview": {
+    "kind": "front",
+    "axes": [
+     {
+      "title": "a",
+      "unit": "mm",
+      "direction": "minimize",
+      "ends": [
+       250,
+       400
+      ],
+      "choices": null
+     },
+     {
+      "title": "b",
+      "unit": "1/mm",
+      "direction": "minimize",
+      "ends": [
+       0.002857142857142857,
+       0.004
+      ],
+      "choices": null
+     }
+    ],
+    "points": [
+     {
+      "front": "VVaqqqAAAA__",
+      "feasible": "__j_",
+      "infeasible": ""
+     }
+    ],
+    "line": null,
+    "front": 3,
+    "outside": 2
+   },
    "snapshot": {
     "sha256": "48513e0bded601ef6cd797e7bf7e2e4d6d0fe318b5ceed231da3b7702d543000",
     "bytes": 27894
