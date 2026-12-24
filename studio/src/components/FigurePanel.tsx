@@ -10,6 +10,7 @@ import {
   type Kept,
   NAMES,
   type Quantity,
+  triedAxes,
 } from "../figure/draw";
 import { EffectsPlot } from "../figure/EffectsPlot";
 import { chosenOf, flatOf, inputsOf, matrixOf } from "../figure/effects";
@@ -66,7 +67,7 @@ export function FigurePanel(props: Props) {
   const { selected, hovered, onSelect, onHover } = props;
   const shared = { selected, hovered, onSelect, onHover };
   const { views, averages } = props;
-  const { view, x, y, color, axes, shade, filter } = chosen;
+  const { view, x, y, color, axes, shade, tried, filter } = chosen;
   const isChoice = views.length > 1;
   const panel = useRef<HTMLElement>(null);
   const [dragmode, setDragmode] = useState<"zoom" | "pan">("zoom");
@@ -83,12 +84,12 @@ export function FigurePanel(props: Props) {
   const drawn = useMemo((): Figure | DrawError | null => {
     if (view !== "scatter") return null;
     try {
-      return draw(results, quantities, { x, y, color }, pageColors(), kept);
+      return draw(results, quantities, { x, y, color }, pageColors(), kept, tried);
     } catch (error) {
       if (error instanceof DrawError) return error;
       throw error;
     }
-  }, [view, results, quantities, x, y, color, kept, theme]);
+  }, [view, results, quantities, x, y, color, kept, tried, theme]);
   const parallel = useMemo(
     () => (view === "parallel" ? parallelOf(results, quantities, axes, shade) : null),
     [view, results, quantities, axes, shade],
@@ -175,6 +176,19 @@ export function FigurePanel(props: Props) {
           />
         ) : (
           <Axes quantities={quantities} axes={axes} onChange={(axes) => onChange({ axes })} />
+        )}
+        {view === "scatter" && results.scope.isNested && (
+          <button
+            type="button"
+            className="button quiet small"
+            aria-pressed={tried}
+            title="Draw every setting tried for each trial"
+            onClick={() =>
+              onChange({ tried: !tried, ...(!tried && triedAxes(results, quantities, { x, y })) })
+            }
+          >
+            Settings tried
+          </button>
         )}
         <Groups
           results={results}

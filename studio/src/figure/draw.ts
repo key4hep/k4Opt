@@ -67,6 +67,46 @@ export function isSeen(kept: Kept | null, number: number, selected?: number): bo
   return kept === null || kept.showsExcluded || kept.matching.has(number) || number === selected;
 }
 
+/** One of the settings tried for a trial, by the study of the level below. */
+interface Tried {
+  /** The trial it was tried for. */
+  above: Trial;
+  trial: Trial;
+}
+
+/** What was tried for each of `trials` and came to a result. */
+const triedFor = (trials: Trial[]): Tried[] =>
+  trials.flatMap((above) =>
+    (above.inner?.trials ?? [])
+      .filter((trial) => ["front", "feasible", "infeasible"].includes(groupOf(trial)))
+      .map((trial) => ({ above, trial })),
+  );
+
+/** Which of the two has the `quantity` of a setting tried: its number is that of the trial above. */
+const holderOf = (quantity: Quantity, { above, trial }: Tried): Trial =>
+  quantity.kind === "trial" ? above : trial;
+
+/** The axes that show the settings tried for each trial: `chosen`, if they have values on them, or else
+ * what they were chosen by, or the first parameter tuned, against the first one the study searches. */
+export function triedAxes(
+  results: Results,
+  quantities: Quantity[],
+  chosen: { x: string; y: string },
+): { x: string; y: string } {
+  const tried = triedFor(results.trials);
+  const has = (key: string) => {
+    const quantity = quantities.find((q) => q.key === key);
+    return quantity && tried.some((each) => quantity.value(holderOf(quantity, each)) !== null);
+  };
+  if (tried.length === 0 || (has(chosen.x) && has(chosen.y))) return chosen;
+  const named = (role: string) => {
+    const found = results.parameters.find((p) => p.role === role);
+    return found && `parameter:${found.name}`;
+  };
+  const y = quantities.find((q) => q.kind === "objective" && has(q.key))?.key ?? named("tuned");
+  return { x: named("searched") ?? chosen.x, y: y ?? chosen.y };
+}
+
 /** The opacity of a trial left out: `_FAINT` in k4opt/visualization/trials.py. */
 export const FAINT = 0.18;
 
@@ -177,14 +217,15 @@ export function titleOf(quantity: Quantity, unit: string | null): string {
 
 /** The trials of `results` as `choice` asks, in the colors `color` gives by name. Those not `kept`
  * are faint and without error bars, as `highlight` does in Python, or not to be seen; either way they
- * count for the axes and the colors, whose scales stay where they are. Throws a `DrawError` for what
- * cannot be drawn. */
+ * count for the axes and the colors, whose scales stay where they are. With `showsTried`, the settings
+ * tried for each trial are small marks below them. Throws a `DrawError` for what cannot be drawn. */
 export function draw(
   results: Results,
   quantities: Quantity[],
   choice: Choice,
   color: (name: string) => string,
   kept: Kept | null = null,
+  showsTried = false,
 ): Figure {
   const find = (key: string) => {
     const found = quantities.find((q) => q.key === key);
@@ -202,7 +243,10 @@ export function draw(
   const objectives = quantities.filter((q) => q.kind === "objective");
   const isWhole =
     objectives.length === 2 && x.kind === "objective" && y.kind === "objective" && x !== y;
-  const data: Attributes[] = [];
+  const tried = (showsTried ? triedFor(results.trials) : []).filter((each) =>
+    [x, y].every((q) => q.value(holderOf(q, each)) !== null),
+  );
+  const data = tracesOfTried(results, tried, [x, y, shade], color, matches);
   if (isWhole && front.length > 1 && front.every(isShown)) {
     // the study's own front, whichever of its trials are kept: never that of those left
     // from one trial of the front to the next, along x first: what the front bounds, in the
@@ -290,19 +334,77 @@ export function draw(
       });
   }
   data.push(...room);
-  const shaded = drawable.filter((trial) => ["front", "feasible"].includes(groupOf(trial)));
+  const isShaded = (trial: Trial) => ["front", "feasible"].includes(groupOf(trial));
+  const shaded = [
+    ...drawable.filter(isShaded),
+    ...(shade ? tried.filter((each) => isShaded(each.trial)).map((t) => holderOf(shade, t)) : []),
+  ];
+  const on = (q: Quantity) => [...drawable, ...tried.map((each) => holderOf(q, each))];
   return {
     data,
     excluded: unseen,
-    axes: { x: scaleOf(x, drawable), y: scaleOf(y, drawable) },
+    axes: { x: scaleOf(x, on(x)), y: scaleOf(y, on(y)) },
     titles: {
-      x: titleOf(x, unitOf(x, drawable)),
-      y: titleOf(y, unitOf(y, drawable)),
+      x: titleOf(x, unitOf(x, on(x))),
+      y: titleOf(y, unitOf(y, on(y))),
       color: shade && titleOf(shade, unitOf(shade, shaded)),
     },
     shades: shade && reachOf(shade, shaded),
-    notes: notesOf(results, drawable, matches, front.length > 0 && !isWhole, objectives.length),
+    notes: [
+      ...notesOf(results, drawable, matches, front.length > 0 && !isWhole, objectives.length),
+      ...(showsTried
+        ? [
+            tried.length > 0
+              ? "Small marks: the settings tried for each trial, on the events they were chosen by"
+              : "No setting tried has values on these axes",
+          ]
+        : []),
+    ],
   };
+}
+
+/** The settings `tried`, as small marks: those of the trials that match, and the others unseen, so
+ * that the axes stay as wide. They answer for no trial of the study. */
+function tracesOfTried(
+  results: Results,
+  tried: Tried[],
+  [x, y, shade]: [Quantity, Quantity, Quantity | null],
+  color: (name: string) => string,
+  matches: (trial: Trial) => boolean,
+): Attributes[] {
+  const traces: Attributes[] = [];
+  for (const group of ["feasible", "infeasible"] as const) {
+    const of = tried.filter(
+      ({ trial }) => (groupOf(trial) === "infeasible") === (group === "infeasible"),
+    );
+    const by = group === "feasible" ? shade : null;
+    for (const isMatching of [true, false]) {
+      const shown = of.filter(({ above }) => matches(above) === isMatching);
+      if (shown.length === 0) continue;
+      traces.push({
+        type: "scatter",
+        mode: "markers",
+        uid: `tried-${group}${isMatching ? "" : "-room"}`,
+        name: group === "feasible" ? "settings tried" : "settings tried, infeasible",
+        x: shown.map((each) => placed(x, holderOf(x, each))),
+        y: shown.map((each) => placed(y, holderOf(y, each))),
+        opacity: isMatching ? (by ? 0.85 : 0.6) : 0,
+        marker: {
+          symbol: GROUPS[group].symbol,
+          size: 6,
+          color: by
+            ? shown.map((each) => by.value(holderOf(by, each)))
+            : color(GROUPS[group].color),
+          ...(by && { coloraxis: "coloraxis" }),
+          line: { width: group === "infeasible" ? 1.5 : 0, color: color(GROUPS[group].color) },
+        },
+        ...(isMatching
+          ? { hovertext: shown.map((each) => hoverOfTried(results, each)), hoverinfo: "text" }
+          : { hoverinfo: "skip", showlegend: false }),
+      });
+    }
+  }
+  return traces;
 }
 
 /** The lowest and the highest value `trials` recorded of `quantity`. */
@@ -413,6 +515,13 @@ function hoverOf(results: Results, trial: Trial): string {
   const text = said.get(trial) ?? wordsOf(results, trial);
   said.set(trial, text);
   return text;
+}
+
+/** The same of a setting tried, and for which trial. */
+function hoverOfTried(results: Results, { above, trial }: Tried): string {
+  const [state, ...lines] = factsOf(above.inner ?? results, trial).map(escaped);
+  const name = `<b>setting ${trial.number}, tried for trial ${above.number}</b>: ${state}`;
+  return [name, ...lines].join("<br>");
 }
 
 function wordsOf(results: Results, trial: Trial): string {

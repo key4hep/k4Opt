@@ -708,3 +708,27 @@ test("Back, Forward and a reload find an entry with no trial selected as it was"
   await page.goForward();
   await shows(page, [0], 1);
 });
+
+test("the settings tried for each trial are drawn behind the trials when asked for", async ({
+  page,
+}) => {
+  await openFile(page, study);
+  const figure = page.getByRole("region", { name: "Figure" });
+  const button = figure.getByRole("button", { name: "Settings tried" });
+  const before = await points(page).count();
+  await expect(button).toHaveAttribute("aria-pressed", "false");
+  await button.click();
+  await expect(button).toHaveAttribute("aria-pressed", "true");
+  // the axes they have values on: what they were chosen by, against what the study searches
+  await expect(figure.getByLabel("Vertical axis")).toHaveValue(/^objective:.*mean_hit_cells$/);
+  await expect(figure.getByLabel("Horizontal axis")).toHaveValue("parameter:radius");
+  await expect.poll(() => points(page).count()).toBeGreaterThan(before);
+  await expect(figure.getByText(/^Small marks: the settings tried/)).toBeVisible();
+  await button.click();
+  await expect(figure.getByText(/^Small marks/)).toHaveCount(0);
+  // a study that tunes nothing for its trials has no such button
+  await explore(page).click();
+  await explore(page).click();
+  await expect(crumbs(page)).toBeVisible();
+  await expect(button).toHaveCount(0);
+});

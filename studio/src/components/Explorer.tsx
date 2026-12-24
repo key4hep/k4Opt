@@ -29,6 +29,8 @@ export interface Exploration extends Choice {
   /** The objective whose averages are shown, and by which parameters: the first ones until chosen. */
   effectOn: string | null;
   inputs: string[] | null;
+  /** Whether the settings tried for each trial are drawn too. */
+  tried: boolean;
   filter: Filter;
   sorting: Sorting;
 }
@@ -78,6 +80,7 @@ export function Explorer({ view, onView, asked, onShown, ...props }: Props) {
     shade: shadeOf(quantities),
     effectOn: null,
     inputs: null,
+    tried: false,
     filter: EVERYTHING,
     sorting: { key: "number", descending: false },
   };
