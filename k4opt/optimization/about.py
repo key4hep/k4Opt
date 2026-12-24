@@ -11,16 +11,22 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from k4opt import jsonio
 from k4opt.errors import ConfigError
+from k4opt.frozen import FrozenMap, freeze
 from k4opt.optimization._config import about_of, recorded_about
 from k4opt.optimization._spec import About
 from k4opt.optimization._study import looked
 from k4opt.optimization.errors import OptimizationError, StudyConfigError
 from k4opt.workspace import find_root
 from k4opt.yamlio import compose
+
+if TYPE_CHECKING:
+    from k4opt.optimization._results import StudyResults
 
 ABOUT_NAME = "about.json"
 
@@ -58,6 +64,16 @@ def corrected(directory: Path) -> About | None:
     if about is None:
         raise OptimizationError(f"{path} says nothing of the study: remove it, or write it again")
     return about
+
+
+def described(results: StudyResults) -> StudyResults:
+    """``results`` that hold what their authors say of the study now (:attr:`StudyResults.about`)
+    as what it was started with, so that their JSON form, which holds no correction, says it."""
+    if results.corrected is None:
+        return results
+    about = freeze(results.corrected.to_dict(), "about", OptimizationError)
+    document = FrozenMap({**results.document, "about": about})
+    return replace(results, document=document, corrected=None)
 
 
 def correct(directory: Path, about: About) -> None:

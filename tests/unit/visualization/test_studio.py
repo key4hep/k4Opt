@@ -15,12 +15,13 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from k4opt.optimization import StudyResults, TrialResult
+from k4opt.optimization import About, StudyResults, TrialResult
 from k4opt.optimization.effects import plan
 from k4opt.publication import CATALOG_NAME, publish
 from k4opt.visualization import (
@@ -33,6 +34,20 @@ from k4opt.visualization import (
 from k4opt.visualization.text import choice, duration, number, when
 
 TESTS = Path(__file__).resolve().parents[3] / "studio" / "tests"
+
+# what the catalog says of the fixtures, which are published snapshots: these do not say it
+SAID = {
+    "quickstart": About(
+        "Two ECAL cell sizes in a few minutes",
+        "The whole workflow with 50 photons for each cell size. Not a measurement.",
+        ("calorimetry",),
+    ),
+    "synthetic": About(
+        "Barrel radius against its inverse",
+        "A made-up trade-off on a small geometry, with trials that end in every way.",
+        ("test data",),
+    ),
+}
 
 # numbers whose wording is easily got wrong: ties (rounded to even), exponents, prefixes, limits
 NUMBERS: list[tuple[object, str | None, float | None]] = [
@@ -233,8 +248,8 @@ def averages(results: StudyResults) -> dict[str, object]:
 
 def catalog(studies: dict[str, StudyResults], directory: Path) -> dict[str, object]:
     """The catalog ``k4opt publish`` writes of ``studies``, published a day after each other."""
-    for results in studies.values():
-        publish(results, directory)
+    for name, results in studies.items():
+        publish(replace(results, corrected=SAID[name]), directory)
     data: dict[str, Any] = json.loads((directory / CATALOG_NAME).read_text(encoding="utf-8"))
     days = {results.id: day for day, results in enumerate(studies.values(), start=1)}
     data["studies"].sort(key=lambda entry: days[entry["id"]])
