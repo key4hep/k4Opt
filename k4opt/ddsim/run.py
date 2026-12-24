@@ -71,6 +71,7 @@ def simulate(
     seed: int | None,
     particle_gun: Json = None,
     input_file: Path | None = None,
+    first_event: int | None = None,
     options: Mapping[str, Json],
     timeout: float | None = None,
     started: Callable[[int], None] | None = None,
@@ -111,6 +112,7 @@ def simulate(
         seed=seed,
         particle_gun=particle_gun,
         input_file=input_file,
+        first_event=first_event,
         options=options,
     )
     problem = program.timeout_problem(timeout)

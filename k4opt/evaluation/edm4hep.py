@@ -73,6 +73,18 @@ def count_events(path: Path) -> int:
         return len(_frames(path))
 
 
+def ends_empty(path: Path, last: int = 1) -> bool:
+    """Whether one of the ``last`` events of the EDM4hep file ``path`` has a collection of
+    simulated particles (``MCParticles``) that holds none."""
+    name = "MCParticles"
+    with _unreadable(path):
+        frames = _frames(path)
+        return any(
+            name in frame.getAvailableCollections() and len(frame.get(name)) == 0
+            for frame in (frames[i] for i in range(max(0, len(frames) - last), len(frames)))
+        )
+
+
 def _full_type(value_type: str) -> str:
     """``SimCalorimeterHit`` as podio names it, ``edm4hep::SimCalorimeterHit``."""
     return value_type if "::" in value_type else f"edm4hep::{value_type}"

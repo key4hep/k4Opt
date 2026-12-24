@@ -439,16 +439,12 @@ def test_what_a_study_may_not_say(parse: Any, nested: dict[str, Any], case: str)
     reject(parse, nested, message)
 
 
-def test_levels_need_events_made_from_seeds(
+def test_levels_may_read_a_generation_file(
     parse: Any, problem: dict[str, Any], nested: dict[str, Any]
 ) -> None:
+    # each level on others of its events: whether it holds them is looked at before a run
     problem["samples"]["gamma"]["generation"] = {"file": "zh.hepmc"}
-    reject(
-        parse,
-        nested,
-        "optimization.inner: the best trial of each inner study is evaluated again on new "
-        "events, but samples.gamma reads its generation from a file",
-    )
+    assert parse(nested).depth == 1
 
 
 def test_several_objectives_need_an_inner_objective(parse: Any, nested: dict[str, Any]) -> None:

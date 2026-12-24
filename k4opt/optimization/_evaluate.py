@@ -33,6 +33,7 @@ from k4opt.execution import (
 )
 from k4opt.execution.batch import Batch
 from k4opt.geometry import Parameter as GeometryParameter
+from k4opt.optimization._events import check_generated
 from k4opt.optimization._lock import Lock
 from k4opt.optimization._spec import StudySpec
 from k4opt.optimization.errors import OptimizationError
@@ -180,6 +181,7 @@ def preview(
     ``k4opt evaluate --dry-run``. ``warn`` is called with each of the session's warnings. Raises
     :class:`~k4opt.evaluation.CandidateRejected` if an evaluator's ``check`` rejects it."""
     candidate = candidate_of(study, values)
+    check_generated(study, replicate, inputs or ())
     # nothing runs: nothing to observe
     with _open(study, implementations, inputs, "inline", "none") as session:
         complete = with_defaults(session.spec, candidate, session.defaults, session.unsettled)
@@ -226,6 +228,7 @@ def evaluate(
     and SIGTERM included). One short job first checks where the jobs run (``status`` is told
     what is waited for), once the candidate and the output were found to be right."""
     candidate = candidate_of(study, values)
+    check_generated(study, replicate, inputs or ())
     with contextlib.ExitStack() as stack:
         # first: SIGTERM stops it as Ctrl-C does, whatever it runs on, so that what it took is
         # given back (the claim of its output, its jobs, the worker processes of this machine)

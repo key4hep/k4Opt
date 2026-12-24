@@ -366,7 +366,7 @@ def _task(
         )
     assert id.sample is not None  # a stage is of a sample
     written = spec.samples[id.sample].stages[id.name]
-    stage = realize(written, id.sample, study.statistics, replicate)
+    stage = realize(written, spec.samples[id.sample], study.statistics, replicate)
     inside = None
     if stage.executor is not None:  # a stage another runs does its work there (the gun, in ddsim)
         runner = executors(stage.type)[stage.executor].inside

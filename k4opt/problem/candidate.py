@@ -356,12 +356,11 @@ def check_fixed(spec: ProblemSpec, fixed: Mapping[str, Scalar]) -> None:
 
 def check_replicate(spec: ProblemSpec, replicate: object, supplied: Collection[str] = ()) -> int:
     """``replicate`` as a replicate of the candidates of ``spec``: an integer from 0 to
-    :data:`~k4opt.problem.statistics.REPLICATES` - 1, and above 0 only if every sample makes its
-    events itself from random numbers k4opt seeds (:func:`~k4opt.problem.statistics.fixed_events`):
-    its generation fired by the particle gun inside ddsim, no stage given as a file, and no stage
-    a caller ``supplied`` (``k4opt evaluate --input``: its labels, ``gamma/simulation``). A new
-    seed of events read from a file is not new events. The one rule of a live evaluation and of
-    a record read back. Raises :class:`CandidateError`."""
+    :data:`~k4opt.problem.statistics.REPLICATES` - 1, and above 0 only if every sample
+    simulates its events itself (:func:`~k4opt.problem.statistics.fixed_events`): those of the
+    particle gun, or others of its generation file, no simulation given as a file, and no stage a
+    caller ``supplied`` (``k4opt evaluate --input``: its labels, ``gamma/simulation``). The one
+    rule of a live evaluation and of a record read back. Raises :class:`CandidateError`."""
     if (
         isinstance(replicate, bool)
         or not isinstance(replicate, int)
@@ -442,7 +441,7 @@ def configure(
             stages={
                 stage_name: realize(
                     _set(stage, options.get((name, stage_name)), edits.get((name, stage_name))),
-                    name,
+                    sample,
                     statistics,
                     replicate,
                 )

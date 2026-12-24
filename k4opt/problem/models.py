@@ -368,7 +368,7 @@ class Reference:
         return {"sample": self.sample, "stage": self.stage}
 
 
-STAGE_KEYS = ("executor", "file", "events", "seed", "timeout", "edits")
+STAGE_KEYS = ("executor", "file", "events", "first_event", "seed", "timeout", "edits")
 """The keys of a stage that are k4opt's own, not options of its executor: an option of that name
 would hide the stage's own value in its definition (:meth:`Stage.to_dict`), and so is no option."""
 
@@ -380,7 +380,9 @@ class Stage:
     ``type`` says what the stage does (``generation``, ``simulation``); the entry is named after
     it. A stage that runs has its executor's ``options``: the particle gun's keys for ``gun``,
     ddsim options for ``ddsim``, the job's options and arguments for ``k4run``. ``events`` (how
-    many ddsim simulates) and ``seed`` (of ddsim's or the job's random numbers), and ``edits``
+    many ddsim simulates), ``first_event`` (the event of a generation file it starts at, ``None``
+    for the first one: a replicate reads others) and ``seed`` (of ddsim's or the job's random
+    numbers), and ``edits``
     (what one candidate writes into the files of the directory such a stage runs a private copy
     of, :class:`~k4opt.xmlio.Edit`, in the order of the parameters' destinations), are only a
     candidate's stage's (:func:`~k4opt.problem.candidate.configure`, from a study's
@@ -400,6 +402,7 @@ class Stage:
     options: Mapping[str, Json] = field(default_factory=lambda: FrozenMap({}))
     timeout: Number | None = None
     edits: tuple[Edit, ...] = ()
+    first_event: int | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "edits", tuple(self.edits))
@@ -422,6 +425,8 @@ class Stage:
         data: dict[str, object] = {"executor": self.executor}
         if self.events is not None:
             data["events"] = self.events
+        if self.first_event is not None:
+            data["first_event"] = self.first_event
         if self.seed is not None:
             data["seed"] = self.seed
         if self.timeout is not None:

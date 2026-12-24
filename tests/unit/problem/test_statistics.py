@@ -150,7 +150,7 @@ def test_replicates_are_refused_where_another_seed_makes_no_new_events() -> None
     assert fixed_events(spec()) is None  # the gun inside ddsim: new events from every seed
     hepmc = measured(document())
     hepmc["samples"]["gamma"]["generation"] = {"file": "zh.hepmc"}
-    assert "reads its generation from a file" in str(fixed_events(spec(hepmc)))
+    assert fixed_events(spec(hepmc)) is None  # others of the file
     simulated = measured(document())
     simulated["samples"]["gamma"] = {"simulation": {"file": "s.root"}}
     assert "reads its simulation from a file" in str(fixed_events(spec(simulated)))

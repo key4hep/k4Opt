@@ -271,7 +271,7 @@ def test_options_are_written_the_way_ddsim_reads_them(
         ({"enableDetailed": True}, "full option name"),
         ({"steeringFile": "steer.py"}, "executes it as Python"),
         ({"steering": "steer.py"}, "executes it as Python"),  # ddsim accepts the prefix
-        ({"skipNEvents": 3}, "changes which events are simulated"),
+        ({"skipNEvents": 3}, "k4opt chooses the events"),
         ({"ui.commandsConfigure": "/control/execute /abs/y.mac"}, "/control/execute is not"),
         ({"ui.commands": "/run/verbose 1; /control/shell rm x"}, "/control/shell is not"),
         ({"ui.commandsPostRun": "/control/loop m.mac i 0 3 1"}, "/control/loop is not"),

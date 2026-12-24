@@ -37,8 +37,9 @@ k4opt optimize examples/workspace/studies/cld-pi0-nested.yaml --workers 16 --out
 The best of several trials on the same events looks better than it is: it is partly selected for
 its fluctuations. k4opt therefore evaluates the selected inner candidate once more, **on
 statistically independent events** (the same samples, generated with a new random seed), and reports
-that to the outer level. Every sample must make its own events for this,
-so a sample read from an event file is refused in nested studies.
+that to the outer level. For a sample read from a generation file (HepMC), these are the next events of the file,
+so it must hold `events` for each level: twice as many for a study with one inner level. A sample whose
+simulation is given as a file is refused in nested studies.
 
 The outer level still picks its best among its candidates, which is optimistic in turn.
 

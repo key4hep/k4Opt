@@ -120,19 +120,31 @@ def test_a_problem_that_makes_no_events_from_a_seed_has_no_replicate() -> None:
         check_replicate(spec, 1)
 
 
-def test_a_sample_that_reads_its_events_from_a_file_has_no_replicate(
-    tmp_path: Path, problem_file: Path
-) -> None:
-    # generated elsewhere (HepMC): another seed of ddsim's showers the same collisions again
+def from_file(tmp_path: Path, problem_file: Path) -> None:
+    """Have the sample of the problem read its events from a file generated elsewhere."""
     doc = yaml.safe_load(problem_file.read_text())
     events = tmp_path / "zh.hepmc"
     events.write_text("HepMC::Version 3\n")
     doc["samples"]["gamma"]["generation"] = {"file": str(events)}
     problem_file.write_text(yaml.safe_dump(doc))
+
+
+def test_the_replicates_of_a_generation_file_read_events_of_their_own(
+    tmp_path: Path, problem_file: Path
+) -> None:
+    from_file(tmp_path, problem_file)
     spec = load_problem(problem_file)
-    assert check_replicate(spec, 0) == 0
-    with pytest.raises(CandidateError, match=r"samples\.gamma reads its generation from a file"):
-        check_replicate(spec, 1)
+    given = statistics(spec)
+    count = given.events["gamma"]
+    made = [
+        configure(spec, {RADIUS: 450.0}, given, replicate).samples["gamma"].stages["simulation"]
+        for replicate in range(3)
+    ]
+    assert [stage.first_event for stage in made] == [None, count, 2 * count]
+    assert [stage.events for stage in made] == [count] * 3
+    assert len({stage.seed for stage in made}) == 3
+    assert "first_event" not in made[0].to_dict()  # as every other simulation from the start
+    assert made[1].to_dict()["first_event"] == count
 
 
 # --- a replicate evaluated and recorded ---------------------------------------------------------
@@ -264,3 +276,24 @@ def test_a_source_that_waits_with_nothing_under_way_is_an_error(
     ):
         list(evaluations)
     assert fake.calls == []
+
+
+def test_a_replicate_of_a_generation_file_runs_records_and_reads_back(
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    from_file(tmp_path, problem_file)
+    with EvaluationSession.open(problem_file, [cell_count()]) as session:
+        given = statistics(session.spec)
+        for name, replicate in (("a", 0), ("b", 1)):
+            session.evaluate({RADIUS: 450.0}, tmp_path / name, given, replicate=replicate)
+        spec = session.spec
+    skipped = [[a for a in argv if a.startswith("--skipNEvents")] for argv, _ in fake.calls]
+    assert skipped == [[], [f"--skipNEvents={given.events['gamma']}"]]
+    made, other = simulated(summary(tmp_path / "a")), simulated(summary(tmp_path / "b"))
+    assert made["signature"]["sha256"] != other["signature"]["sha256"]
+    record = summary(tmp_path / "b")
+    CheckedRecord.from_summary(spec, record)
+    # a record that claims other events than its replicate's is refused
+    simulated(record)["definition"]["first_event"] = 0
+    with pytest.raises(RecordError):
+        CheckedRecord.from_summary(spec, record)
