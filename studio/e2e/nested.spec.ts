@@ -32,7 +32,8 @@ const address = (path: number[], trial?: number, snapshot = SNAPSHOT) =>
  * asked for. */
 async function publish(page: Page, bytes = file("../tests/fixtures/nested.json")) {
   const sha256 = snapshotOf(bytes);
-  const entry = { ...quickstart, id: TOP, name: study.study.name, snapshot: { sha256 } };
+  const { title } = study.study.about;
+  const entry = { ...quickstart, id: TOP, name: study.study.name, title, snapshot: { sha256 } };
   const published = { ...quickstart, published: "2026-12-01T12:00:00+00:00" };
   const catalog = {
     ...read("../tests/catalog.json"),
@@ -326,7 +327,7 @@ test("a link without a trial starts at the one selected, and Back finds the tria
   await publish(page);
   await page.goto(address([0]));
   await shows(page, [0], 1);
-  await page.goto("./"); // the one published last, on its map
+  await page.goto(`./?study=${TOP}`); // on its map
   await toResults(page);
   await shows(page, [], 1); // on the front
   await isAt(page, [], 1); // its results name the trial they show
@@ -361,10 +362,11 @@ test("a link to what is not there shows nothing in its place", async ({ page }) 
     await page.goto(link);
     await expect(alert).toContainText(said);
     await expect(page.locator("main.study")).toHaveCount(0);
-    await expect(page.locator(".start .studies button")).toHaveCount(2);
+    await expect(page.locator(".start")).toBeVisible();
   }
-  await page.locator(".start .studies button").first().click();
-  await toResults(page, false); // the alert of the last link is still there
+  await page.getByRole("link", { name: "All studies" }).click();
+  await page.getByRole("link", { name: study.study.about.title }).click();
+  await toResults(page);
   await shows(page, [], 1);
   await expect(alert).toHaveCount(0);
   problems.length = 0; // the browser's own words on the 404
@@ -390,8 +392,8 @@ test("Back and Forward while another study is on its way show what the address n
   await explore(page).click();
   await shows(page, [1], 0);
   await page.locator(".chooser").click();
-  await page.locator(".menu").getByRole("button", { name: "quickstart" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("quickstart");
+  await page.locator(".menu").getByRole("link", { name: quickstart.title }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(quickstart.title);
   let release = () => {};
   const held = new Promise<void>((resolve) => {
     release = resolve;
@@ -408,7 +410,7 @@ test("Back and Forward while another study is on its way show what the address n
   await expect(page.getByRole("status")).toHaveCount(0);
   release();
   await page.waitForTimeout(300);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("quickstart");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(quickstart.title);
   expect(page.url()).toContain(quickstart.id);
   expect(asked).toEqual([]);
 
@@ -416,7 +418,7 @@ test("Back and Forward while another study is on its way show what the address n
     history.back(); // twice at once
     history.back();
   });
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("nested");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(study.study.about.title);
   await expect.poll(() => new URL(page.url()).searchParams.get("inner")).toBeNull();
   await shows(page, [], 1);
 });
@@ -569,8 +571,8 @@ test("the settings tried are a click away in the table, for any trial", async ({
   await isAt(page, [], 0);
 
   await page.locator(".chooser").click(); // of a study that tunes nothing, none of it is said
-  await page.locator(".menu").getByRole("button", { name: "quickstart" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("quickstart");
+  await page.locator(".menu").getByRole("link", { name: quickstart.title }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(quickstart.title);
   await expect(page.locator("tr[data-trial]")).toHaveCount(2);
   await expect(page.getByText(/settings/i)).toHaveCount(0);
 });
@@ -582,7 +584,7 @@ test("the settings opened while another study is on its way are those of the tri
   await page.goto(address([], 1));
   await page.route(`**/${quickstart.id}/**`, () => {}); // never answered
   await page.locator(".chooser").click();
-  await page.locator(".menu").getByRole("button", { name: "quickstart" }).click();
+  await page.locator(".menu").getByRole("link", { name: quickstart.title }).click();
   await expect(page.getByRole("status")).toContainText("Loading the study");
   await page.getByRole("button", { name: /tried for trial 0$/ }).press("Enter");
   await shows(page, [0], 1);

@@ -1,0 +1,236 @@
+import { describe, expect, it } from "vitest";
+import { type Entry, readEntry } from "../src/catalog/entry";
+import { positions } from "../src/catalog/preview";
+import {
+  type Chosen,
+  FACET_NAMES,
+  find,
+  indexed,
+  orderOf,
+  readAsked,
+  reasons,
+  writeAsked,
+} from "../src/catalog/search";
+import { few, limitOf, listed, spoken, toneOf } from "../src/catalog/words";
+import catalog from "./catalog.json";
+
+const quickstart = readEntry(catalog.studies[0]);
+
+/** A study like the quickstart, but for what `differs`. */
+function made(title: string, differs: Partial<Entry> = {}): Entry {
+  const n = title.length.toString(16).padStart(8, "0");
+  return {
+    ...quickstart,
+    name: `s-${n}`,
+    id: `${n}${ID_END}`,
+    title,
+    description: "",
+    topics: [],
+    ...differs,
+  };
+}
+const ID_END = "-99ce-40cc-8321-865439728624";
+const gun = (particle: string, title: string) => [{ name: `${particle}_10gev`, title, particle }];
+const measured = (title: string, label = title) => ({
+  label,
+  title,
+  direction: "minimize" as const,
+  level: 0,
+});
+
+const RECONSTRUCTED = made("Photon pairs", {
+  name: "cld-pi0-00000000",
+  id: `00000000${ID_END}`,
+  authors: ["Chloé Müller"],
+  samples: gun("pi0", "50 GeV π⁰"),
+  objectives: [measured("Pairs resolved", "pi0_50gev/pi0/reconstruction/pi0.resolved")],
+  evaluators: [{ binding: "pi0", name: "pfo.pi0", class: "PfoPi0" }],
+  parameters: [
+    { name: "ecal_cell_size", title: "ECAL cell size", level: 0 },
+    { name: "mip_threshold", title: "Hit threshold", level: 1 },
+  ],
+  levels: [
+    { strategy: "grid", class: null },
+    { strategy: "optuna", class: null },
+  ],
+  trials: 8,
+});
+const PLATES = made("Inclined plates", {
+  description: "How does the photon energy resolution depend on them?",
+  detector: { concept: "ALLEGRO", model: "ALLEGRO_o1_v04" },
+  key4hep: { kind: "release", date: "2026-04-08", label: "key4hep 2026-04-08" },
+  parameters: [{ name: "plate_inclination", title: "Plate inclination", level: 0 }],
+  objectives: [measured("Energy resolution")],
+  levels: [{ strategy: "optuna", class: null }],
+  trials: 40,
+});
+const MUONS = made("Drift cells", {
+  detector: { concept: "IDEA", model: "IDEA_o1_v04" },
+  samples: gun("mu-", "10 GeV μ⁻"),
+  levels: [{ strategy: "custom", class: "CompassSearch" }],
+  problem: "drift",
+  parameters: [{ name: "radius", title: "Tube radius", level: 0 }],
+  objectives: [measured("Position resolution")],
+  evaluators: [{ binding: "hits", name: "HitCount", class: "HitCount" }],
+  trials: 24,
+});
+const ELECTRONS = made("Two beams", { samples: gun("e-", "10 GeV e⁻"), trials: 3 });
+const POSITRONS = made("Two beams again", { samples: gun("e+", "10 GeV e⁺"), trials: 5 });
+const HIGGS = made("Recoil", {
+  samples: [{ name: "zh", title: "ZH → μμ + X at 240 GeV", particle: null }],
+  files: ["samples/zh.yaml"],
+  trials: 6,
+});
+const ALL = [RECONSTRUCTED, PLATES, MUONS, ELECTRONS, POSITRONS, HIGGS].map(indexed);
+const titles = (query: string, chosen: Chosen = {}) =>
+  find(ALL, query, chosen, "newest").found.map(({ entry }) => entry.title);
+
+describe("a search", () => {
+  it.each([
+    ["ALLEGRO", ["Inclined plates"]],
+    ["photon resolution", ["Inclined plates"]],
+    ["pi0 reconstruction", ["Photon pairs"]],
+    ["ALLEGRO Bayesian", ["Inclined plates"]],
+    ["o1_v04 idea", ["Drift cells"]],
+    ["2026-04-08", ["Inclined plates"]],
+    ["mip_threshold", ["Photon pairs"]], // of a level below
+    ["muller", ["Photon pairs"]],
+    ["pfo.pi0", ["Photon pairs"]],
+    ["PfoPi0", ["Photon pairs"]],
+    ["hit count", ["Drift cells"]],
+    ["compass", ["Drift cells"]],
+    ["cld-pi0", ["Photon pairs"]],
+    ["samples/zh.yaml", ["Recoil"]],
+    ["ZH 240", ["Recoil"]],
+    ["nothing at all", []],
+  ])("for %s", (query, found) => expect(titles(query)).toEqual(found));
+
+  it("keeps the charge of a particle, however it is written", () => {
+    for (const query of ["e+", "e⁺", "positron"])
+      expect(titles(query)).toEqual(["Two beams again"]);
+    for (const query of ["e-", "e⁻", "electron"]) expect(titles(query)).toEqual(["Two beams"]);
+    for (const query of ["mu-", "μ⁻", "µ-"]) expect(titles(query)).toEqual(["Drift cells"]);
+    expect(titles("mu+")).toEqual([]);
+    expect(titles("π0")).toEqual(["Photon pairs"]);
+  });
+
+  it("puts a match in the title or the detector first, unless an order is chosen", () => {
+    const [text, title] = [
+      made("Cells", { description: "Of any radius" }),
+      made("Radius of a tube", { published: "2020-01-01T00:00:00+00:00" }),
+    ].map(indexed) as [ReturnType<typeof indexed>, ReturnType<typeof indexed>];
+    expect(find([text, title], "radius", {}, "best").found).toEqual([title, text]);
+    expect(find([text, title], "radius", {}, "newest").found).toEqual([text, title]);
+  });
+
+  it("says which building block it found, where the card does not", () => {
+    const [pairs] = ALL;
+    if (!pairs) throw new Error("no study");
+    expect(reasons(pairs, "pfo.pi0")).toEqual([{ kind: "Evaluator", called: "pfo.pi0" }]);
+    expect(reasons(pairs, "threshold")).toEqual([]); // the card says it
+    expect(reasons(pairs, "")).toEqual([]);
+  });
+});
+
+describe("the filters", () => {
+  it("take any of the choices of one, and each of several", () => {
+    expect(titles("", { detector: ["ALLEGRO", "IDEA_o1_v04"] })).toHaveLength(2);
+    expect(titles("", { detector: ["ALLEGRO", "IDEA"], strategy: ["Optuna"] })).toEqual([
+      "Inclined plates",
+    ]);
+    expect(titles("", { parameter: ["Hit threshold"], nested: ["Nested"] })).toEqual([
+      "Photon pairs",
+    ]);
+    expect(titles("", { sample: ["pi0"] })).toEqual(["Photon pairs"]);
+  });
+
+  it("count the studies each choice would leave", () => {
+    for (const query of ["", "beams"])
+      for (const chosen of [{}, { detector: ["CLD"] }, { detector: ["CLD"], sample: ["e-"] }]) {
+        const { counts } = find(ALL, query, chosen, "newest");
+        for (const facet of FACET_NAMES)
+          for (const [value, n] of counts(facet))
+            expect([facet, value, n]).toEqual([
+              facet,
+              value,
+              titles(query, { ...chosen, [facet]: [value] }).length,
+            ]);
+      }
+  });
+
+  it("keep a choice no study has, so that it can be let go of", () => {
+    const { found, counts } = find(ALL, "", { topic: ["old"] }, "newest");
+    expect(found).toEqual([]);
+    expect(counts("topic").get("old")).toBe(0);
+  });
+});
+
+it("sorts by name with numbers as numbers, and by trials", () => {
+  const some = [made("Cell 10"), made("Cell 9", { trials: 1 })].map(indexed);
+  const order = (sort: "name" | "trials") =>
+    find(some, "", {}, sort).found.map(({ entry }) => entry.title);
+  expect(order("name")).toEqual(["Cell 9", "Cell 10"]);
+  expect(order("trials")).toEqual(["Cell 10", "Cell 9"]);
+});
+
+describe("the address of a list", () => {
+  it("says what is asked, and reads back", () => {
+    const asked = {
+      query: "σ(E) & e+",
+      chosen: { detector: ["CLD", "IDEA"], sample: ["Z → qq, at 91 GeV"] },
+      sort: "trials" as const,
+    };
+    expect(readAsked(writeAsked(asked))).toEqual(asked);
+    expect(writeAsked({ query: "", chosen: { detector: [] }, sort: null })).toBe("");
+  });
+
+  it("leaves out what Studio does not know", () => {
+    expect(readAsked("?color=red&sort=size&detector=CLD&detector=CLD")).toEqual({
+      query: "",
+      chosen: { detector: ["CLD"] },
+      sort: null,
+    });
+  });
+
+  it("orders by the best match only while searching", () => {
+    expect(orderOf({ query: "x", chosen: {}, sort: null })).toBe("best");
+    expect(orderOf({ query: " ", chosen: {}, sort: null })).toBe("newest");
+    expect(orderOf({ query: "x", chosen: {}, sort: "name" })).toBe("name");
+  });
+});
+
+describe("what a card says", () => {
+  it("shortens a long list, but never to one more", () => {
+    expect(few(["a", "b", "c"], 2)).toBe("a · b · c");
+    expect(few(["a", "b", "c", "d"], 2)).toBe("a · b · 2\u00a0more");
+    expect(listed(["a", "b", "c"])).toBe("a, b and c");
+    expect(listed(["a", "b", "c", "d", "e"])).toBe("a, b, c and 2\u00a0more");
+  });
+
+  it("words a limit with its unit", () => {
+    const limit = { label: "x", title: "Channels", min: null, max: 2e6, unit: null };
+    expect(limitOf(limit)).toBe("Channels ≤ 2 M");
+    expect(limitOf({ ...limit, min: 1, max: 2, unit: "mm" })).toBe("Channels ≥ 1 mm and ≤ 2 mm");
+  });
+
+  it("tells the plot to who does not see it", () => {
+    expect(spoken(quickstart)).toBe(
+      "Angular residual and Fired cells: 2 trials, 2 on the Pareto front",
+    );
+    expect(spoken({ ...quickstart, preview: null })).toBe("No results yet");
+  });
+
+  it("gives the detectors of k4geo tones that differ, and none without a concept", () => {
+    const tones = ["CLD", "IDEA", "ALLEGRO", "ILD_FCCee"].map(toneOf);
+    expect(new Set(tones).size).toBe(4);
+    expect(toneOf(null)).toBeUndefined();
+  });
+});
+
+it("reads the marks of a plot, each by two digits for an axis", () => {
+  expect(positions("AA____AA", 2)).toEqual([
+    [0, 1],
+    [1, 0],
+  ]);
+  expect(positions("", 2)).toEqual([]);
+});

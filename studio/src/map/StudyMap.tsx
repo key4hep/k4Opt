@@ -10,6 +10,7 @@ import {
   useReactFlow,
 } from "@xyflow/react";
 import "@xyflow/react/dist/base.css";
+import "../styles/map.css";
 import {
   type CSSProperties,
   type KeyboardEvent,

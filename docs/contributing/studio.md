@@ -19,12 +19,28 @@ The browser enforces this: each page has a content security policy of its own, w
 build (`studio/vite.config.ts`). So a private file is never opened on the first page, which leads to the
 second.
 
-A published study is shown only if its bytes have the checksum the catalog names. The address names the study,
-its snapshot and the selected trial, so a link keeps showing what it showed:
+A published study is shown only if its bytes have the checksum the catalog names. `?study=ID` opens its latest
+results. With the snapshot, a link keeps showing what it showed:
 `?study=ID&snapshot=DIGITS&inner=ID&trial=N&effects=DIGITS&view=study`. `inner` is there for a trial of an inner
 study alone, and names the study that holds it. `effects` is there while the parameter effects are shown, and
 names the averages. `view` is there only where it differs from what the link shows by itself: the map without a
 trial, `inner` or `effects`, the results with one.
+
+## The list of studies
+
+Without `study`, the address is that of the list, and says what is searched, filtered and sorted:
+`?q=pi0&detector=CLD&detector=IDEA&sort=trials`. All of it happens in the browser (`src/catalog/`):
+
+- **The catalog says everything.** The list reads no snapshot. A study's title, description, topics and authors,
+  what it varies and what it is built of are in its entry, and so is its small plot. k4opt decides what is plotted
+  and which trials are best (`k4opt/publication/preview.py`).
+- **Nothing is listed by hand.** The choices of a filter are the values the studies have. A detector's color follows
+  from the name of its concept.
+- **Search** needs every word, each at the start of a word of the study, or within one if it is longer than two
+  letters. Particles are found by symbol, name or Geant4 name, and a charge is never ignored (`particles.ts`).
+- **Back** returns to the same place: typing and filtering replace the entry of the browser's history, which also
+  holds how far the reader scrolled.
+- The list loads neither Plotly nor React Flow. They come with the first study.
 
 ## The map of a study
 

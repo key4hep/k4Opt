@@ -27,9 +27,11 @@ export function useMenu(): {
     const resized = new ResizeObserver(place);
     resized.observe(panel.current, { box: "border-box" });
     window.addEventListener("resize", place);
+    window.addEventListener("scroll", place); // that of the page, not of a part of it
     return () => {
       resized.disconnect();
       window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place);
     };
   }, [place]);
   useEffect(() => {

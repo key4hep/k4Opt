@@ -52,9 +52,18 @@ provenance.
 Click a trial in the figure or the table to select it. Click it again, press Escape, or click the × beside its name to select none: the
 figure then has no circle or highlighted line.
 
-**Published studies.** Choose one by its name. It opens on its map. The address names the study, what you
-are looking at and the selected trial: copy it to show them to someone else. A link to a trial opens its
-results.
+**Find a study.** The first page lists the published studies, each with a small plot of its results. An arrow
+beside an objective says which way is better, and blue marks the best trials.
+
+- **Search** for a detector, particle, parameter, evaluator, problem, file or author. Several words narrow the
+  search. `e+` finds positrons alone.
+- **Filter** with the buttons below. Choices of one filter add up, different filters narrow. The number beside a
+  choice is how many studies it leaves.
+- The address holds the search and the filters: copy it to share the list.
+
+**Open a study.** It opens on its map. The address names the study, what you are looking at and the selected
+trial: copy it to show them to someone else. A link to a trial opens its results. **Studies** leads back to the
+list as you left it, and the title opens a search for another study.
 
 **What a study does.** The line above the map says what the study is for. The map reads from left to right: what
 varies, the geometry built from it, what runs for each sample, what measures it, and what decides. In a

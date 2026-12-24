@@ -106,7 +106,10 @@ export function when(iso: string): string {
   return `${moment.getUTCDate()} ${month} ${moment.getUTCFullYear()}, ${hours}:${minutes} UTC`;
 }
 
+/** The day `iso` is on, as `when` has it. */
+export const day = (iso: string) => when(iso).split(",")[0] ?? iso;
+
 /** `1 trial`, `2 trials`. */
-export function count(n: number, word: string): string {
-  return `${n} ${word}${n === 1 ? "" : "s"}`;
+export function count(n: number, word: string, words = `${word}s`): string {
+  return `${n} ${n === 1 ? word : words}`;
 }
