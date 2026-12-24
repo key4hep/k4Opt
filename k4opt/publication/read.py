@@ -30,7 +30,6 @@ from typing import Any, Protocol
 from k4opt import __version__
 from k4opt.errors import is_dir, realpath
 from k4opt.optimization import OptimizationError, StudyResults
-from k4opt.optimization.about import described
 from k4opt.publication.catalog import (
     CATALOG_NAME,
     MAX_CATALOG_BYTES,
@@ -107,7 +106,7 @@ class Publication:
         except OptimizationError as exc:
             raise PublicationError(f"{where}: {exc}") from None
         entry.check(results)
-        return described(replace(results, corrected=entry.about))
+        return replace(results, corrected=entry.about)
 
     def software(self, entry: CatalogEntry) -> SoftwareSheet | None:
         """The software sheet ``entry`` names, read and checked; ``None`` if it has none (a study

@@ -25,7 +25,6 @@ from k4opt.jsonio import compact, publish
 from k4opt.optimization._results import StudyResults
 from k4opt.optimization._scope import limit_names
 from k4opt.optimization._study import trial_directory
-from k4opt.optimization.about import described
 from k4opt.optimization.errors import OptimizationError
 from k4opt.record import SUMMARY_NAME
 
@@ -162,7 +161,7 @@ def to_csv(results: StudyResults) -> str:
 
 def room_for_effects(results: StudyResults) -> int:
     """How many bytes of averages the JSON export of ``results`` has room for; below 1, none."""
-    return LARGEST - len(described(results).to_json().encode()) - 2**10
+    return LARGEST - len(results.to_json().encode()) - 2**10
 
 
 def with_effects(text: str, effects: Mapping[str, object]) -> str:
@@ -200,7 +199,7 @@ def export(
     """Write the ``form`` (``csv`` or ``json``) export of ``results`` to ``out``, or to the new
     file ``output``: published whole (:func:`k4opt.jsonio.publish`), never over an existing file
     and never into the study directory. The JSON holds the ``effects`` given."""
-    text = described(results).to_json() if form == "json" else to_csv(results)
+    text = results.to_json() if form == "json" else to_csv(results)
     if form == "json" and effects is not None:
         text = with_effects(text, effects)
     if output is None:

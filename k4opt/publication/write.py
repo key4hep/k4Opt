@@ -9,7 +9,9 @@ written whole and never over another file, the files its author approved
 before or after, and every file a catalog names is complete before it is named. The new catalog is
 made and checked as a reader reads it (its size too) before anything is written, and its
 replacement is the commit: a publication that fails before it leaves no file of its own, and none
-that a catalog names is ever removed. The study directory is only read.
+that a catalog names is ever removed. The study directory is only
+read, but for a correction of what the authors say of the study, which is kept there under the same
+lock.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from pathlib import Path
 from k4opt import jsonio
 from k4opt.errors import make_dirs, realpath
 from k4opt.optimization import About, OptimizationError, StudyResults
+from k4opt.optimization.about import correct, corrected
 from k4opt.publication.artifacts import Release, bundled, offer, public_form, still_public
 from k4opt.publication.averages import effects_file, fewer_than_published
 from k4opt.publication.catalog import (
@@ -53,6 +56,7 @@ def publish(
     warn: Callable[[str], None] | None = None,
     release: Release | None = None,
     effects: Mapping[str, object] | None = None,
+    about: About | None = None,
 ) -> CatalogEntry:
     """Publish ``results`` in the publication directory ``root``; its catalog entry.
 
@@ -68,6 +72,9 @@ def publish(
     rerun needs again and adds no snapshot: its software sheet says when it was last checked, and
     its entry what its authors say of it now (:attr:`~k4opt.optimization.StudyResults.about`), with
     the date it had.
+    ``about`` corrects what they say, now and from now on: once it is published, it is kept in the
+    study directory, if ``results`` have one. Without it, no correction made since ``results`` were
+    read is taken back (:class:`PublicationError`).
     ``effects`` are the averages of its parameters (:mod:`k4opt.optimization.effects`), published
     beside the snapshot; without them, those published of the same snapshot stay, as they do if
     ``effects`` lack some of them because a model failed or none could be fitted. If they cannot be
@@ -83,7 +90,9 @@ def publish(
     to that state.
     """
     directory = _directory(results, root)
-    about = said(results)
+    if about is not None:
+        results = replace(results, corrected=about)
+    says = said(results)
     public = public_snapshot(results)
     data = public.data
     if len(data) > MAX_SNAPSHOT_BYTES:  # a reader refuses it: none is written
@@ -122,6 +131,8 @@ def publish(
     with _locked(directory):
         catalog = _read_catalog(directory)
         current = catalog.study(results.id)
+        if about is None:
+            _refuse_corrected(directory, current, results)
         same = current is not None and current.snapshot == snapshot
         if current is not None and not same:
             # before anything is written: a refused publication leaves nothing to read
@@ -144,7 +155,7 @@ def publish(
             made, averages = current.published, current.effects
         else:
             made, averages = datetime.now(UTC).isoformat(timespec="seconds"), None
-        entry = CatalogEntry.of(results, about, snapshot, made, software, averages)
+        entry = CatalogEntry.of(results, says, snapshot, made, software, averages)
         written: list[Path] = []
         try:  # all of it or nothing: a file of a failed publication is never left to be read
             text = None
@@ -169,9 +180,8 @@ def publish(
                 _write_once(directory / artifact.path, content, written)
             if sheet is not None:
                 _write_once(directory / sheet[0].path, sheet[1], written)
-            if text is None:  # the state and software it holds already
-                return entry
-            _replace_catalog(directory, text)
+            if text is not None:  # else the state and software it holds already
+                _replace_catalog(directory, text)
         except BaseException:
             # the catalog is the commit: once it names the files, they stay, whatever comes after
             # (an interruption as the call returns); only those of a catalog not written go
@@ -179,6 +189,14 @@ def publish(
                 for made_now in written:
                     made_now.unlink(missing_ok=True)
             raise
+        if about is not None and results.directory is not None:
+            try:  # only now: a correction that was not published is not kept
+                correct(results.directory, about)
+            except OptimizationError as exc:
+                raise PublicationError(
+                    f"{exc}; it is published, but say --about again when you publish this study "
+                    "next"
+                ) from None
     return entry
 
 
@@ -199,14 +217,39 @@ def said(results: StudyResults) -> About:
     return about
 
 
-def check_target(results: StudyResults, root: str | os.PathLike[str], snapshot: str) -> None:
+def check_target(
+    results: StudyResults,
+    root: str | os.PathLike[str],
+    snapshot: str,
+    about: About | None = None,
+) -> None:
     """Raise :class:`PublicationError` if :func:`publish` would refuse the directory ``root``, the
     catalog in it, or ``results``, whose snapshot has the SHA-256 ``snapshot``, as an earlier state
-    than it holds, before anything slow is made for them."""
+    than it holds, or for a correction they lack, before anything slow is made for them."""
     directory = _directory(results, root)
     current = _read_catalog(directory).study(results.id)
+    if about is None:
+        _refuse_corrected(directory, current, results)
     if current is not None and current.snapshot.sha256 != snapshot:
         _refuse_earlier(directory, current, results)
+
+
+def _refuse_corrected(directory: Path, current: CatalogEntry | None, results: StudyResults) -> None:
+    """Raise :class:`PublicationError` if the authors of ``results`` corrected what they say of the
+    study after it was read: the study directory says so, or, for a study read from its JSON form,
+    the entry of the catalog of ``directory`` (``current``)."""
+    if results.directory is not None:
+        if corrected(results.directory) != results.corrected:
+            raise PublicationError(
+                f"what the authors say of study {results.name} was corrected since it was read; "
+                "nothing was published: publish it again"
+            )
+    elif current is not None and current.about != results.about:
+        raise PublicationError(
+            f"{directory / CATALOG_NAME} says something else of study {results.name} than what "
+            "you publish, which may be older; nothing was published: say what holds with "
+            "--about FILE"
+        )
 
 
 def _refuse_earlier(directory: Path, current: CatalogEntry, results: StudyResults) -> None:

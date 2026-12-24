@@ -23,12 +23,10 @@ from typing import TextIO
 
 from k4opt.optimization import (
     About,
-    OptimizationError,
     StudyResults,
     load_about,
     load_results,
 )
-from k4opt.optimization.about import correct
 from k4opt.publication import BUDGET, Offer, Piece, PublicationError, offer, publish
 from k4opt.publication.averages import averaged
 from k4opt.publication.exposure import said_of_path, said_of_withheld
@@ -111,8 +109,9 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
 
 def cmd_publish(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     results = load_results(args.study)
-    if args.about is not None:
-        results = replace(results, corrected=load_about(args.about))
+    correction = None if args.about is None else load_about(args.about)
+    if correction is not None:
+        results = replace(results, corrected=correction)
     about = said(results)
     for warning in results.warnings:
         print(f"k4opt: warning: {printable(warning)}", file=err)
@@ -144,13 +143,15 @@ def cmd_publish(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     release = found.release(code=code, inputs=inputs)
     effects = None
     if not args.no_effects:
-        check_target(results, args.output, found.snapshot)
+        check_target(results, args.output, found.snapshot, correction)
         try:
             effects = averaged(results, Path(args.output).expanduser(), found.snapshot, err)
         except KeyboardInterrupt:
             print("k4opt: interrupted; nothing was published (--no-effects skips this)", file=err)
             return 1
-    entry = publish(results, args.output, warn=warn, release=release, effects=effects)
+    entry = publish(
+        results, args.output, warn=warn, release=release, effects=effects, about=correction
+    )
     owners = {piece.owner or piece.name for piece in release.pieces if piece.group == "code"}
     sent = sum(piece.group == "inputs" for piece in release.pieces)
     large = sum(piece in found.large for piece in release.pieces)
@@ -171,12 +172,6 @@ def cmd_publish(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             f"{args.output}/{entry.snapshot.path}"
         ),
     )
-    if args.about is not None and results.directory is not None:
-        try:  # only now: a correction that was not published is not kept
-            correct(results.directory, about)
-        except OptimizationError as exc:
-            warn(f"{exc}; it is published, but say --about again when you publish this study next")
-            return 1
     return 0
 
 
