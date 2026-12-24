@@ -131,16 +131,17 @@ class Origin:
 
 
 _COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-_SCP = re.compile(r"(?:[^@/:]+@)?([^/:]+):(?!//)(.+)")  # git@github.com:key4hep/k4Opt.git
+_SCP = re.compile(r"(?:([^@/:]+)@)?([^/:]+):(?!//)(.+)")  # git@github.com:key4hep/k4Opt.git
 
 
 def web_address(remote: str) -> str | None:
     """The web address of the repository a git ``remote`` names, made of its host and path alone, so
     that no user, password, token or port gets into it; ``None`` for a path, a host without a
-    domain, and a directory of a machine reached by SSH, which would name its user."""
+    domain, and a directory of a machine reached by SSH, which would name its user: whoever hosts
+    repositories has everyone log in there as ``git``."""
     if match := _SCP.fullmatch(remote):
-        host, path = match[1], match[2]
-        if path.startswith("/"):
+        login, host, path = match.groups()
+        if login != "git" or path.startswith("/"):
             return None
     else:
         try:
@@ -149,6 +150,8 @@ def web_address(remote: str) -> str | None:
         except ValueError:
             return None
         if parts.scheme not in ("https", "http", "ssh", "git", "git+ssh", "ssh+git"):
+            return None
+        if "ssh" in parts.scheme and parts.username != "git":
             return None
     return _address(host, path.strip("/").removesuffix(".git"))
 
@@ -191,7 +194,8 @@ def origin_of(folder: Path, files: Mapping[str, str]) -> Origin | None:
         return None
     asked = sorted({path for steps in paths.values() for path in steps})
     known = _git(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", *asked], top)
-    changes = _git(["diff", "--name-only", "--no-renames", "-z", "HEAD", "--", *asked], top)
+    diff = ["--literal-pathspecs", "diff", "--name-only", "--no-renames", "-z"]
+    changes = _git([*diff, "HEAD", "--", *asked], top)
     if known is None or changes is None:
         return None
     held = set(known.split("\0"))
