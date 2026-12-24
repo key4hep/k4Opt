@@ -87,6 +87,8 @@ interface Props {
 export function Study({ studies, theme, onTheme, list, onList }: Props) {
   const { shown, now, problem, setProblem, isBusy, open, go, see, select, close } =
     useOpening<About>();
+  const hasFailed = useRef(false); // also once its message is put away
+  if (problem !== null) hasFailed.current = true;
   const [wantedFor, setWantedFor] = useState<number | null>(null); // the opening that shows averages
   const isWanted = useRef(false); // whether they are shown, also between two drawings of the page
 
@@ -318,7 +320,7 @@ export function Study({ studies, theme, onTheme, list, onList }: Props) {
         />
       )}
       {!shown && isBusy && <p className="loading">Loading…</p>}
-      {!shown && problem !== null && (
+      {!shown && !isBusy && hasFailed.current && (
         <main className="start">
           <h1>This study cannot be shown</h1>
           <p>The link may be incomplete, or the study is no longer published.</p>

@@ -58,7 +58,7 @@ beside an objective says which way is better, and blue marks the best trials.
 - **Search** for a detector, particle, parameter, evaluator, problem, file or author. Several words narrow the
   search. `e+` finds positrons alone.
 - **Filter** with the buttons below. Choices of one filter add up, different filters narrow. The number beside a
-  choice is how many studies it leaves.
+  choice is how many of the studies found have it.
 - The address holds the search and the filters: copy it to share the list.
 
 **Open a study.** It opens on its map. The address names the study, what you are looking at and the selected

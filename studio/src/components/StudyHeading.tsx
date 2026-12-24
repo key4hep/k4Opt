@@ -1,9 +1,10 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { Detector, hrefOf } from "../catalog/Card";
 import type { Entry } from "../catalog/entry";
 import { find, type Indexed } from "../catalog/search";
 import { follow, isPlain } from "../links";
 import { count, day } from "../results/format";
+import { useMenu } from "../useMenu";
 import { Icon } from "./Icon";
 
 /** How many studies the menu lists at most: the search finds the others. */
@@ -22,8 +23,7 @@ interface Props {
 
 /** The name of the study shown, after the way back to the list; it opens a search for another one. */
 export function StudyHeading({ title, studies, current, onChoose, list, onList }: Props) {
-  const button = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
+  const { panel, open } = useMenu();
   const [isOpen, setOpen] = useState(false);
   return (
     <>
@@ -35,10 +35,14 @@ export function StudyHeading({ title, studies, current, onChoose, list, onList }
       </nav>
       <h1>
         <button
-          ref={button}
           type="button"
           className="chooser"
-          popoverTarget="studies"
+          aria-expanded={isOpen}
+          onClick={(event) => {
+            open(event.currentTarget);
+            // now, so that the field in it is there for the first key
+            setOpen(panel.current?.matches(":popover-open") ?? false);
+          }}
           title="Find another study"
         >
           <span>{title}</span>
@@ -46,19 +50,11 @@ export function StudyHeading({ title, studies, current, onChoose, list, onList }
         </button>
       </h1>
       <div
-        ref={menu}
-        id="studies"
+        ref={panel}
         popover="auto"
         className="sheet menu"
         role="dialog"
         aria-label="Find another study"
-        onBeforeToggle={(event) => {
-          if (event.newState === "open") setOpen(true); // the field is there for the first key
-          const box = button.current?.getBoundingClientRect();
-          if (!box) return;
-          event.currentTarget.style.top = `${box.bottom + 6}px`;
-          event.currentTarget.style.left = `${Math.max(12, box.left)}px`;
-        }}
         onToggle={(event) => event.newState === "closed" && setOpen(false)}
       >
         {isOpen && (
@@ -66,7 +62,7 @@ export function StudyHeading({ title, studies, current, onChoose, list, onList }
             studies={studies}
             current={current}
             onChoose={(entry) => {
-              menu.current?.hidePopover();
+              panel.current?.hidePopover();
               onChoose(entry);
             }}
           />
@@ -83,8 +79,8 @@ function Found({ studies, current, onChoose }: Pick<Props, "studies" | "current"
   return (
     <>
       <input
-        // the browser puts the keyboard there as the menu opens; React's autoFocus comes too early for it
-        ref={(field) => field?.setAttribute("autofocus", "")}
+        // biome-ignore lint/a11y/noAutofocus: the menu is opened to type in it
+        autoFocus
         type="search"
         className="narrow shown"
         placeholder="Find another study"

@@ -14,7 +14,7 @@ export function useMenu(): {
   const place = useCallback(() => {
     const box = opener.current?.getBoundingClientRect();
     const element = panel.current;
-    if (!box || !element) return;
+    if (!box || !element?.matches(":popover-open")) return;
     const { width, height } = element.getBoundingClientRect();
     const lowest = window.innerHeight - height - 12;
     const above = box.top - height - 6;

@@ -42,11 +42,11 @@ export function Card({ study, query }: { study: Indexed; query: string }) {
       className="card"
       href={hrefOf(entry)}
       data-study={entry.id}
-      aria-labelledby={`${entry.id} title`}
+      aria-labelledby={`title-${entry.id}`}
     >
       <MiniPlot entry={entry} />
       <div className="card-words">
-        <h2 id={`${entry.id} title`}>{entry.title}</h2>
+        <h2 id={`title-${entry.id}`}>{entry.title}</h2>
         <p className="card-about">{entry.description}</p>
         <p className="card-varies" title={varies.join(", ")}>
           <span>Varies</span> {few(varies, 3)}

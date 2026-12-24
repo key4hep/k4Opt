@@ -14,7 +14,7 @@ export const FACETS = {
     called: "Detector",
     all: "detectors",
     of: ({ detector: { concept, model } }: Entry) =>
-      concept === null ? [model] : [concept, model],
+      concept === null ? [model] : distinct([concept, model]),
   },
   // a particle gun by its particle, whatever its energy; any other sample by its title
   sample: {
@@ -110,8 +110,9 @@ export function indexed(entry: Entry): Indexed {
     ...constraints.map((c): [string, string, string] => ["Constraint", limitOf(c), c.label]),
     ...objectives.map((o): [string, string, string] => ["Objective", o.title, o.label]),
     ["Key4hep", buildOf(entry), entry.key4hep.label],
+    ...entry.topics.map((topic): [string, string] => ["Topic", topic]),
   ];
-  const texts = [entry.title, entry.description, ...entry.authors, ...entry.topics];
+  const texts = [entry.title, entry.description, ...entry.authors];
   const titles = [...parameters.map((p) => p.title), ...objectives.map((o) => o.title)];
   const first = plain([entry.title, detector.concept ?? "", detector.model].join(" "));
   return {
@@ -125,7 +126,7 @@ export function indexed(entry: Entry): Indexed {
     })),
     particles: new Set([
       ...samples.flatMap((s) => (s.particle === null ? [] : [s.particle])),
-      ...[...texts, ...titles, ...samplesOf(entry)].flatMap(particlesIn),
+      ...[...texts, ...entry.topics, ...titles, ...samplesOf(entry)].flatMap(particlesIn),
     ]),
     values: Object.fromEntries(
       FACET_NAMES.map((facet) => [facet, [...FACETS[facet].of(entry)]]),
@@ -158,9 +159,9 @@ const within = (text: string, word: string) => word.length > 3 && text.includes(
 function score(study: Indexed, words: Word[]): number {
   let total = 1;
   for (const { word, particles, isCharged } of words) {
-    if (particles.some((p) => study.particles.has(p))) total += 2;
+    if (word !== "" && !isCharged && begins(study.first, word)) total += 4;
+    else if (particles.some((p) => study.particles.has(p))) total += 2;
     else if (isCharged || word === "") return 0;
-    else if (begins(study.first, word)) total += 4;
     else if (begins(study.shown, word) || study.blocks.some((b) => begins(b.text, word)))
       total += 1;
     else if (within(study.shown, word) || study.blocks.some((b) => within(b.text, word)))
@@ -188,8 +189,8 @@ const { compare } = new Intl.Collator("en", { numeric: true, sensitivity: "base"
 const newest = (a: Entry, b: Entry) =>
   b.published.localeCompare(a.published) || compare(a.title, b.title) || compare(a.id, b.id);
 
-/** The studies that match, in order; and of each choice of a facet how many it would leave, whatever is
- * chosen of that facet now. */
+/** The studies that match, in order; and of each choice of a facet how many have it and match
+ * all else that is asked, whatever is chosen of that facet now. */
 export function find(studies: Indexed[], query: string, chosen: Chosen, sort: Sort) {
   const words = wordsOf(query);
   const matching = studies

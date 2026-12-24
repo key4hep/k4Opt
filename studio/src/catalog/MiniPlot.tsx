@@ -47,7 +47,8 @@ function Plane({ entry, preview: { kind, axes, points, line } }: Props) {
     stairs = positions(marks.front, 2).sort((a, b) => way * ((a[0] ?? 0) - (b[0] ?? 0)));
   } else if (line !== null) {
     stairs = positions(line, 2);
-    stairs.push([1, stairs.at(-1)?.[1] ?? 0]); // it holds to the last trial
+    const [x, y] = stairs.at(-1) ?? [];
+    if (x !== undefined && y !== undefined && x < 1) stairs.push([1, y]); // it holds to the last trial
   }
   const isConstant = y.ends !== null && y.ends[0] === y.ends[1];
   return (
@@ -184,9 +185,11 @@ interface MarkProps {
 function Mark({ of, x, y, size, isBehind }: MarkProps) {
   if (of === "infeasible")
     return (
-      <svg x={x} y={y} overflow="visible" aria-hidden="true">
-        <path className="cross" d="M-2.6-2.6 2.6 2.6M-2.6 2.6 2.6-2.6" />
-      </svg>
+      <path
+        className="cross"
+        d="M-2.6-2.6 2.6 2.6M-2.6 2.6 2.6-2.6"
+        style={{ transform: `translate(${x}, ${y})` }}
+      />
     );
   const style = { cx: x, cy: y, r: `${(of === "front" ? 3.6 : 2.6) * size}px` };
   return <circle className={of} data-behind={isBehind} style={style} />;
@@ -207,11 +210,13 @@ function Stairs({ points, isBold }: { points: number[][]; isBold: boolean }) {
 
 /** An end of an axis, to three digits, as it tells the scale and not a result; a count of a few thousand
  * in whole. */
-function end({ ends }: Axis, which: 0 | 1): string {
+function end({ ends, unit }: Axis, which: 0 | 1): string {
   if (ends === null) return "";
   const value = ends[which];
   const isCount = Number.isInteger(value) && Math.abs(value) < 1e4;
-  return number(isCount ? value : Number(value.toPrecision(3)));
+  const text = number(isCount ? value : Number(value.toPrecision(3)), unit);
+  const shown = shownUnit(unit); // it stands beside the name of the axis
+  return shown === null ? text : text.slice(0, -shown.length - 1);
 }
 
 function Named({ axis }: { axis: Axis }) {
