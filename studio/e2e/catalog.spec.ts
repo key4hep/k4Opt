@@ -64,7 +64,7 @@ async function publish(page: Page, listed: object = catalog) {
 
 const listed = (page: Page) => page.locator("[data-study]");
 const rowOf = (page: Page, title: string) =>
-  listed(page).filter({ has: page.getByRole("heading", { name: title, exact: true }) });
+  listed(page).and(page.getByRole("link", { name: title, exact: true }));
 const search = (page: Page) => page.getByRole("combobox", { name: "Search the studies" });
 const count = (page: Page) => page.getByRole("status");
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });
@@ -77,10 +77,10 @@ test("the homepage lists the studies, the last published first, and loads no fig
   page,
 }) => {
   await page.goto("./");
-  await expect(listed(page).getByRole("heading")).toHaveText([synthetic.title, quickstart.title]);
+  await expect(listed(page)).toHaveText([synthetic.title, quickstart.title]);
   await expect(count(page)).toHaveText("2 studies");
-  const row = rowOf(page, quickstart.title);
-  await expect(row).toContainText("VariesECAL cell size");
+  const row = page.getByRole("row").filter({ has: rowOf(page, quickstart.title) });
+  await expect(row).toContainText("ECAL cell size");
   await expect(row).toContainText("CLD_o2_v09");
   await expect(row.getByRole("img")).toHaveAccessibleName(
     "Angular residual and Fired cells: 2 trials, 2 on the Pareto front",
@@ -181,7 +181,7 @@ test("search and filters narrow the list, and the address says how", async ({ pa
   expect(new URL(page.url()).search).toBe("");
 });
 
-test("the same studies are shown as a list, cards and a table", async ({ page }) => {
+test("the same studies are shown as a table, cards and a list", async ({ page }) => {
   await publish(page, many(30));
   await page.goto("./?detector=IDEA&sort=name");
   const as = (name: string) =>
@@ -195,16 +195,23 @@ test("the same studies are shown as a list, cards and a table", async ({ page })
   await expect(count(page)).toHaveText("10 of 32 studies");
   const all = await titles();
   expect(all).toEqual([1, 4, 7, 10, 13, 16, 19, 22, 25, 28].map((n) => `Study ${n}`));
-  await expect(page.locator(".study-row")).toHaveCount(10);
-  await expect(page.locator(".study-row").first()).toContainText("Evaluatorscalo.photon");
+  await expect(page.locator("tbody tr")).toHaveCount(10);
+  await expect(page.getByRole("group", { name: "Show the studies as" })).toHaveText(
+    "TableCardsList",
+  );
   await as("Cards").click();
   await expect(page.locator(".study-card")).toHaveCount(10);
   await expect(page.locator(".study-card").first()).toContainText("VariesECAL cell size");
   expect(await titles()).toEqual(all);
+  await as("List").click();
+  await expect(page.locator(".study-row")).toHaveCount(10);
+  await expect(page.locator(".study-row").first()).toContainText("Evaluatorscalo.photon");
+  expect(await titles()).toEqual(all);
+  expect(new URL(page.url()).search).toBe("?detector=IDEA&sort=name&as=list");
   await as("Table").click();
   await expect(page.locator("tbody tr")).toHaveCount(10);
   expect(await titles()).toEqual(all);
-  expect(new URL(page.url()).search).toBe("?detector=IDEA&sort=name&as=table");
+  expect(new URL(page.url()).search).toBe("?detector=IDEA&sort=name");
 
   // the head of a column sorts as the menu does
   const head = (name: string) => page.getByRole("columnheader", { name });
@@ -224,8 +231,6 @@ test("the same studies are shown as a list, cards and a table", async ({ page })
   // but only from within the row: what lies beside the table leads nowhere
   await heading(page).click();
   await expect(count(page)).toHaveText("10 of 32 studies");
-  await as("List").click();
-  await expect(page.locator(".study-row")).toHaveCount(10);
   expect(new URL(page.url()).search).toBe("?detector=IDEA&sort=trials");
   problems.length = 0; // the browser's own words on the 404
 });
@@ -348,7 +353,7 @@ test("every kind of plot is drawn, and a study without results says so", async (
     outcomes: { ...quickstart.outcomes, feasible: 3, infeasible: 1 },
   }));
   await publish(page, { ...catalog, studies });
-  await page.goto("./");
+  await page.goto("./?as=list");
   await expect(count(page)).toHaveText("5 studies");
   await expect(rowOf(page, "nothing")).toContainText("No results yet");
   await page.getByRole("button", { name: "Cards" }).click();
@@ -490,13 +495,13 @@ test("the list fits a phone", async ({ page }) => {
   const box = await page.locator(".offers:popover-open").boundingBox();
   expect(box?.x).toBeGreaterThanOrEqual(0);
   expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
-  for (const as of ["cards", "table"]) {
+  for (const as of ["cards", "list"]) {
     await page.goto(`./?as=${as}`);
     await expect(page.locator("[data-study]")).toHaveCount(24);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   }
   // no cell of the last row is cut either
-  await page.goto("./?as=table&detector=IDEA");
+  await page.goto("./?detector=IDEA");
   const last = page.locator("tbody tr").last();
   await expect(last).toBeVisible();
   const cut = await last

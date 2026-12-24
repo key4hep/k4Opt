@@ -60,8 +60,8 @@ beside an objective says which way is better, and blue marks the best trials.
   to open it.
 - **Filter** with the buttons below. Choices of one filter add up, different filters narrow. The number beside a
   choice is how many of the studies found have it.
-- **List**, **Cards** and **Table** show the same studies: List says most about each, Cards show more at a time,
-  Table compares them.
+- **Table**, **Cards** and **List** show the same studies: Table compares them, Cards show larger plots, List says
+  most about each.
 - The address holds the search, the filters and the view: copy it to share the list.
 
 **Open a study.** It opens on its map. The address names the study, what you are looking at and the selected

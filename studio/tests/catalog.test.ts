@@ -283,10 +283,10 @@ describe("the address of a list", () => {
       query: "σ(E) & e+",
       chosen: { detector: ["CLD", "IDEA"], sample: ["Z → qq, at 91 GeV"] },
       sort: "trials" as const,
-      as: "table" as const,
+      as: "list" as const,
     };
     expect(readAsked(writeAsked(asked))).toEqual(asked);
-    expect(writeAsked({ query: "", chosen: { detector: [] }, sort: null, as: "list" })).toBe("");
+    expect(writeAsked({ query: "", chosen: { detector: [] }, sort: null, as: "table" })).toBe("");
   });
 
   it("leaves out what Studio does not know", () => {
@@ -294,7 +294,7 @@ describe("the address of a list", () => {
       query: "",
       chosen: { detector: ["CLD"] },
       sort: null,
-      as: "list",
+      as: "table",
     });
   });
 
