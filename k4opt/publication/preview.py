@@ -19,9 +19,10 @@ An axis ranges over the feasible trials, or over all that were measured if none 
 infeasible trial beyond it is not drawn but counted (``outside``); a feasible one never is, however
 far off. Trials without a value (failed, still running) are in the counts of the entry only.
 
-Positions are written in steps of 1/4095 of an axis, two characters each (:func:`_written`), so
-that a preview takes some 7 kB at most (:data:`LARGEST`). Where marks would lie on one another, one
-is kept: the most important (front, then feasible, then infeasible), and the first of equals.
+Positions are written in steps of 1/4095 of an axis, two characters each (:func:`_written`), and
+those of the marks take at most :data:`LARGEST` however many trials there are; the names of the axes
+and choices come on top, as the study writes them. Where marks would lie on one another, one is
+kept: the most important (front, then feasible, then infeasible), and the first of equals.
 """
 
 from __future__ import annotations
@@ -103,8 +104,8 @@ def preview(results: StudyResults) -> dict[str, object] | None:
         "kind": kind,
         "axes": [axis.to_dict() for axis in axes],
         "points": [{of: _written(found) for of, found in each.items()} for each in drawn],
-        # its last point is the best trial, whose mark it reaches
-        "line": _written([*_kept(line[:-1], 128, {}), *line[-1:]]) if kind == "progress" else None,
+        # from its end, so that it reaches the best trial, and has no place twice
+        "line": _written(_kept(line[::-1], 128, {})[::-1]) if kind == "progress" else None,
         "front": len(front),
         "outside": outside,
     }

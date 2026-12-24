@@ -6,12 +6,14 @@ from __future__ import annotations
 import json
 import os
 import pickle
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from k4opt.software import IGNORED, Build, Software, SoftwareError, System
+from k4opt.software.identity import release_setups
 from tests.support.software import (
     PLATFORM,
     RELEASE_PLATFORM,
@@ -95,6 +97,17 @@ def test_a_stable_release_is_identified_by_its_date_and_its_setup(
     elsewhere = tmp_path / "setup.sh"  # the same file outside the releases is none
     elsewhere.write_bytes(setup.read_bytes())
     assert Build.of(str(elsewhere)).kind == "unrecognized"
+
+
+def test_a_release_is_looked_for_among_the_releases_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup = release_setup(tmp_path / "releases", monkeypatch)
+    release = Build.of(str(setup))
+    assert release_setups(release) == [setup]
+    for elsewhere in ("..", "../releases/2026-04-08", str(setup.parents[3]), "*", "", None):
+        assert release_setups(replace(release, release=elsewhere)) == []
+    assert release_setups(replace(release, platform="*")) == []
 
 
 def test_any_other_stack_is_identified_by_the_content_of_its_setup(tmp_path: Path) -> None:

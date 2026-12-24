@@ -105,6 +105,11 @@ def test_a_file_no_checkout_tracks_has_no_revision(tmp_path: Path) -> None:
         ("ada@lxplus.cern.ch:~ada/study.git", None),
         ("ada@lxplus.cern.ch:/afs/cern.ch/user/a/ada/study.git", None),
         ("ssh://ada@lxplus.cern.ch/~ada/study.git", None),
+        ("ssh://ada@lxplus.cern.ch/afs/cern.ch/user/a/ada/study.git", None),
+        ("ssh://ada@example.org/home/ada/study.git", None),
+        ("ssh://lxplus.cern.ch/afs/cern.ch/user/a/ada/study.git", None),
+        ("ada@lxplus.cern.ch:study.git", None),
+        ("ssh://git@github.com/key4hep/a.git", "https://github.com/key4hep/a"),
         ("http://127.0.0.1/study", None),
         ("https://github.com/org/../study", None),
     ],
@@ -135,6 +140,16 @@ def test_files_come_from_the_commit_and_the_folder_they_are_in(tmp_path: Path) -
     (work / "new.yaml").write_text("")
     edited = origin_of(work, files_of(work, *names, "new.yaml"))
     assert edited is not None and edited.changed == ("studies/a.yaml", "new.yaml")
+
+
+@requires_git
+def test_a_name_git_takes_for_a_pattern_is_a_name(tmp_path: Path) -> None:
+    names = ("ecal[5mm].yaml", ":top.yaml", "a*b.yaml")
+    git_checkout(tmp_path, dict.fromkeys(names, ""))
+    for name in names:
+        (tmp_path / name).write_text("edited\n")
+    origin = origin_of(tmp_path, files_of(tmp_path, *names))
+    assert origin is not None and origin.changed == names
 
 
 @requires_git

@@ -229,6 +229,13 @@ def test_the_line_ends_at_the_best_trial_however_close_the_one_before(sign: int)
     assert at(found["line"])[-1][0] == 1.0  # the last trial
 
 
+def test_the_line_has_no_place_twice() -> None:
+    rows: list[Row] = [("feasible", float(n), [-v]) for n, v in enumerate((0.0, 1 - 1e-9, 1.0))]
+    rows[1:1] = [("infeasible", 9.0, [0.0])] * 9000  # the last two are neighbors
+    line = at(drawn(made(rows, several=True))["line"])
+    assert len(line) == len(set(line)) == 2
+
+
 def test_the_front_is_drawn_as_finely_among_many_trials() -> None:
     front: list[Row] = [("feasible", 1.0, [n / 250, (50 - n) / 250]) for n in range(50)]
     others: list[Row] = [
