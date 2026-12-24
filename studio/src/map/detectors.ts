@@ -1,6 +1,6 @@
-// The detectors Studio has a picture of: a cut across the beam, made of the geometry in k4geo by
-// studio/detectors/draw.py. They are part of the page's code: a study from the reader's disk asks no
-// server for its detector.
+// The detectors Studio has a picture of: a cut across the beam, drawn from the geometry in
+// k4geo. They are part of the page's code: a study from the reader's disk asks no server for its
+// detector.
 const pictures = import.meta.glob<string>("./detectors/*.png", {
   eager: true,
   import: "default",
