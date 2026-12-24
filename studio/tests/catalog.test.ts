@@ -150,6 +150,7 @@ describe("a search", () => {
     expect(isDescribed(plates, "depend")).toBe(true);
     expect(isDescribed(plates, "plates")).toBe(false);
     expect(isDescribed(plates, "")).toBe(false);
+    expect(isDescribed(plates, "e+")).toBe(false); // no word that begins with e
   });
 
   it("says which building block it found, where the card does not", () => {
@@ -190,6 +191,11 @@ describe("the suggestions", () => {
   it("offer every value of what is named itself", () => {
     expect(offered("evaluator")).toContain("evaluator pfo.pi0 1");
     expect(offered("evaluator pfo")).toEqual(["evaluator pfo.pi0 1"]);
+    expect(offered("evaluators")).toEqual(offered("evaluator"));
+    expect(offered("sample e+")).toEqual(["sample e+ 1"]);
+    // whichever words name them, those of a facet stand together
+    const facets = offered("cld pi").map((each) => each.split(" ")[0]);
+    expect(facets.filter((facet, i) => facet !== facets[i - 1])).toEqual([...new Set(facets)]);
   });
 
   it("go on from the words before, and leave out what would find nothing or is chosen", () => {

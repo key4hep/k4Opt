@@ -221,6 +221,9 @@ test("the same studies are shown as a list, cards and a table", async ({ page })
   expect(new URL(page.url()).search).toBe(`?study=${idOf(22)}`);
   await page.goBack();
   await expect(page.getByRole("link", { name: "Study 22" })).toBeFocused();
+  // but only from within the row: what lies beside the table leads nowhere
+  await heading(page).click();
+  await expect(count(page)).toHaveText("10 of 32 studies");
   await as("List").click();
   await expect(page.locator(".study-row")).toHaveCount(10);
   expect(new URL(page.url()).search).toBe("?detector=IDEA&sort=trials");
@@ -269,6 +272,27 @@ test("the search suggests values to filter by, and studies to open", async ({ pa
   await expect(count(page)).toHaveText("1 of 32 studies");
   await expect(rowOf(page, "Study 13")).toBeFocused();
   problems.length = 0; // the browser's own words on the 404
+});
+
+test("asking for what is shown already leaves the reader where they are", async ({ page }) => {
+  await publish(page, many(60));
+  for (const [as, name] of [
+    ["list", "List"],
+    ["table", "Published"], // the newest are first already
+  ] as const) {
+    await page.goto(`./?as=${as}`);
+    await expect(listed(page)).toHaveCount(24);
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await expect.poll(() => listed(page).count()).toBeGreaterThan(24);
+    const n = await listed(page).count();
+    const y = await scrolled(page);
+    await page
+      .getByRole("button", { name, exact: true })
+      .evaluate((button: HTMLElement) => button.click());
+    await page.waitForTimeout(100);
+    expect(await scrolled(page)).toBe(y);
+    expect(await listed(page).count()).toBeGreaterThanOrEqual(n);
+  }
 });
 
 test("a filter with nothing to choose between is not there", async ({ page }) => {
@@ -327,6 +351,9 @@ test("every kind of plot is drawn, and a study without results says so", async (
   await page.goto("./");
   await expect(count(page)).toHaveText("5 studies");
   await expect(rowOf(page, "nothing")).toContainText("No results yet");
+  await page.getByRole("button", { name: "Cards" }).click();
+  await expect(rowOf(page, "nothing")).toContainText("Trials4");
+  await page.getByRole("button", { name: "List", exact: true }).click();
   await expect(rowOf(page, "progress").locator(".stair")).toHaveCount(1); // it ends at the last trial
   await expect(rowOf(page, "progress")).toContainText("50000"); // with its unit, and no prefix
   await expect(rowOf(page, "choices")).toContainText("Pb");
@@ -468,4 +495,12 @@ test("the list fits a phone", async ({ page }) => {
     await expect(page.locator("[data-study]")).toHaveCount(24);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   }
+  // no cell of the last row is cut either
+  await page.goto("./?as=table&detector=IDEA");
+  const last = page.locator("tbody tr").last();
+  await expect(last).toBeVisible();
+  const cut = await last
+    .locator("td")
+    .evaluateAll((cells) => cells.filter((cell) => cell.scrollHeight > cell.clientHeight).length);
+  expect(cut).toBe(0);
 });

@@ -109,7 +109,7 @@ export function SearchField({ studies, asked, onAsk, onOpen, onNear }: Props) {
           aria-autocomplete="list"
           aria-expanded={isShown}
           aria-controls={id}
-          aria-activedescendant={at === -1 ? undefined : `${id} ${at}`}
+          aria-activedescendant={at === -1 ? undefined : `${id}-${at}`}
           onFocus={() => setOpen(true)}
           onClick={() => setOpen(true)}
           onBlur={close}
@@ -137,7 +137,7 @@ export function SearchField({ studies, asked, onAsk, onOpen, onNear }: Props) {
           // biome-ignore lint/a11y/useKeyWithClickEvents: the field takes the keys
           <div
             key={option.key}
-            id={`${id} ${i}`}
+            id={`${id}-${i}`}
             role="option"
             tabIndex={-1}
             aria-selected={i === at}

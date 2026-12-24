@@ -22,7 +22,8 @@ export interface Value {
   concept: string | null;
 }
 
-/** A value to filter by, how many studies that leaves, and what remains of the search. */
+/** A value to filter by, how many of the studies that match all else have it, and what remains of the
+ * search. */
 export interface Offered extends Value {
   n: number;
   rest: string;
@@ -57,13 +58,14 @@ export function valuesOf(studies: Indexed[]): Value[] {
  * counts as well: `evaluator` finds every evaluator. */
 function rankOf({ facet, value, text }: Value, words: string[]): number | null {
   const [only = ""] = words;
-  if (words.length === 1 && facet === "sample" && particlesOf(only).includes(value)) return 0;
-  if (words.some((word) => isCharged(word) && particlesOf(word).length > 0)) return null;
-  const called = plain(FACETS[facet].called);
+  const isIt = (word: string) => facet === "sample" && particlesOf(word).includes(value);
+  if (words.length === 1 && isIt(only)) return 0;
+  const called = plain(`${FACETS[facet].called} ${FACETS[facet].all}`);
   let rank = plain(shownAs(facet, value)) === plain(words.join(" ")) ? 0 : 1;
   for (const each of words) {
+    if (isIt(each)) continue;
     const word = plain(each).trimEnd();
-    if (word === "") return null;
+    if (word === "" || (isCharged(each) && particlesOf(each).length > 0)) return null;
     if (text.includes(word)) continue;
     if (word.length <= 3 || !called.includes(word)) return null; // the space before it counts
     rank = 2;
@@ -107,7 +109,9 @@ export function suggest(
     if (ranked.length > 0)
       offered.push(...offer(studies, ranked, words.slice(0, from).join(" "), chosen));
   }
-  return { offered: offered.slice(0, MOST), titled };
+  const facets = [...new Set(offered.map(({ facet }) => facet))];
+  const together = facets.flatMap((facet) => offered.filter((each) => each.facet === facet));
+  return { offered: together.slice(0, MOST), titled };
 }
 
 /** The best of the values that leave a study, those of a facet together: the facets in this order, or

@@ -89,6 +89,9 @@ export function Catalog({ studies, search, onSearch, onPlace, onOpen, onNear }: 
   }, [onPlace, place]);
 
   const ask = (next: typeof asked) => {
+    const isSame =
+      writeAsked({ ...next, sort: orderOf(next) }) === writeAsked({ ...asked, sort: order });
+    if (isSame) return; // such as the view that is shown already
     onSearch(writeAsked(next));
     if (next.as !== asked.as) return; // the same studies
     setDrawn(STEP);
@@ -99,7 +102,12 @@ export function Catalog({ studies, search, onSearch, onPlace, onOpen, onNear }: 
     onOpen(entry);
   };
   const open = (event: MouseEvent) => {
-    const link = (event.target as Element).closest<HTMLElement>("[data-study]");
+    const target = event.target as Element;
+    const inRow = target.closest("tr")?.querySelector<HTMLElement>("[data-study]");
+    // a row of the table leads where its title does, but not at the end of marking a text in it
+    const link =
+      target.closest<HTMLElement>("[data-study]") ??
+      (getSelection()?.isCollapsed === false ? null : inRow);
     const study = studies.find(({ entry }) => entry.id === link?.dataset.study);
     if (!study || !isPlain(event)) return;
     follow(event, () => openStudy(study.entry));

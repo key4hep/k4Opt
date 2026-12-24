@@ -270,6 +270,7 @@ export function Outcome({ entry, isNamed = false }: { entry: Entry; isNamed?: bo
   const of = isNamed || infeasible > 0 ? String(trials) : count(trials, "trial"); // where it is tight
   return (
     <span className="mini-key">
+      {preview === null && <span>{isNamed ? trials : count(trials, "trial")}</span>}
       {front > 0 && (
         <span>
           <svg viewBox="-5 -5 10 10" aria-hidden="true">
@@ -282,7 +283,7 @@ export function Outcome({ entry, isNamed = false }: { entry: Entry; isNamed?: bo
               : `best of ${of}`}
         </span>
       )}
-      {infeasible > 0 && (
+      {preview !== null && infeasible > 0 && (
         <span>
           <svg viewBox="-5 -5 10 10" aria-hidden="true">
             <path className="cross" d="M-2.8-2.8 2.8 2.8M-2.8 2.8 2.8-2.8" />

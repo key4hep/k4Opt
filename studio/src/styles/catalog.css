@@ -531,6 +531,9 @@ button.rest {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.card dd > span:not(.mini-key) {
+  color: var(--muted);
+}
 .card-foot {
   display: flex;
   gap: 12px;
@@ -653,10 +656,20 @@ button.rest {
   border-top: 0;
 }
 .study-table tbody tr {
-  position: relative;
+  cursor: pointer; /* it leads where its title does */
 }
-.study-table tbody tr:hover {
+.study-table tbody tr:hover > td {
   background: var(--page);
+}
+.study-table tbody tr:last-child > :first-child {
+  border-bottom-left-radius: 10px;
+}
+.study-table tbody tr:last-child > :last-child {
+  border-bottom-right-radius: 10px;
+}
+.study-table tbody tr:has(a:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .study-table tr > :first-child {
   padding-left: 18px;
@@ -679,16 +692,6 @@ button.rest {
 }
 .study-table a:focus-visible {
   outline: none;
-}
-.study-table a::after {
-  position: absolute;
-  inset: 0; /* the row leads where its title does */
-  content: "";
-}
-.study-table a:focus-visible::after {
-  border-radius: var(--radius);
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
 }
 .study-table .why {
   margin-top: 1px;
@@ -1086,8 +1089,9 @@ button.rest {
   .study-table tbody tr:not(:first-child) {
     border-top: 1px solid var(--border);
   }
-  .study-table tbody td[data-of] {
+  .study-table tbody tr > td[data-of] {
     width: auto;
+    height: auto;
     padding: 0;
     border: 0;
   }
@@ -1101,6 +1105,7 @@ button.rest {
     min-height: 40px;
   }
   .order select,
+  .toolbar .views button,
   .active button {
     min-height: 36px;
   }

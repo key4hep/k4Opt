@@ -175,7 +175,11 @@ function score(study: Indexed, words: Word[]): number {
 export function isDescribed({ entry, first }: Indexed, query: string): boolean {
   const text = plain(entry.description);
   return wordsOf(query).some(
-    ({ word }) => word !== "" && !begins(first, word) && (begins(text, word) || within(text, word)),
+    ({ word, particles }) =>
+      word !== "" &&
+      particles.length === 0 &&
+      !begins(first, word) &&
+      (begins(text, word) || within(text, word)),
   );
 }
 
