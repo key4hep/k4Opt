@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { count, duration, exact, number, parameterText, type Scalar } from "../results/format";
 import { type Level, roleOf, tuning } from "../results/levels";
 import {
@@ -26,7 +26,7 @@ interface Props {
   isExcluded: boolean;
   isOpen: boolean;
   onToggle: () => void;
-  onSelect: (ref: TrialRef) => void;
+  onSelect: (ref: TrialRef | null) => void;
   onGo: (study: string, trial: number | null) => void;
 }
 
@@ -34,16 +34,33 @@ interface Props {
  * the way to the study that tuned the trial. */
 export function Inspector(props: Props) {
   const { level, trial, isExcluded, isOpen, onToggle, onSelect, onGo } = props;
+  const toggle = useRef<HTMLButtonElement>(null);
+  const deselect = () => {
+    onSelect(null);
+    toggle.current?.focus(); // the button pressed goes with the trial
+  };
   const isEmpty = level.results.trials.length === 0;
   return (
     <aside className="inspector" aria-label="Selected trial">
       <div className="heading">
         {trial && <h2>Trial {trial.number}</h2>}
+        {trial && (
+          <button
+            type="button"
+            className="button square quiet deselect"
+            onClick={deselect}
+            aria-label="Deselect trial"
+            title="Deselect trial (Esc)"
+          >
+            <Icon name="close" />
+          </button>
+        )}
         {trial && <Outcome trial={trial} />}
         {!isOpen && trial && <Explore trial={trial} onGo={onGo} />}
         <button
           type="button"
           className="button square quiet"
+          ref={toggle}
           onClick={onToggle}
           aria-expanded={isOpen}
           aria-label="Trial details"
