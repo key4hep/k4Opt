@@ -59,14 +59,10 @@ export function withSelection(
         color: isOpen ? outline : shaded,
         line: { width: 3, color: outline },
       },
-      // the mark under it answers, or itself where there is none
-      ...(point.curveNumber < data.length
-        ? { hoverinfo: "skip" }
-        : {
-            customdata: at(trace.customdata),
-            hovertext: at(trace.hovertext),
-            hoverinfo: "text",
-          }),
+      // it answers for the trial, also where other marks are at the same place
+      customdata: at(trace.customdata),
+      ...(Array.isArray(trace.hovertext) && { hovertext: at(trace.hovertext) }),
+      hoverinfo: "text",
       showlegend: false,
     },
   ];

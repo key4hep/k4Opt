@@ -12,7 +12,7 @@ import { Icon } from "../components/Icon";
 import { Mark as Shape } from "../components/Outcome";
 import { type Results, type TrialRef, toggled } from "../results/read";
 import { useEscape } from "../useEscape";
-import { factsOf, type Kept } from "./draw";
+import { factsOf, isSeen, type Kept } from "./draw";
 import {
   type Box,
   type Cell,
@@ -176,6 +176,9 @@ export function EffectsPlot(props: Props) {
     node,
     filled !== null ? () => fill(null) : reading ? () => setCell(null) : null,
   );
+  const isPointed =
+    pointed !== null &&
+    (!("mark" in pointed) || isSeen(kept, pointed.mark.trial.number, selected?.[1]));
   const beside = (
     <>
       <Key matrix={matrix} at={at} kept={kept} />
@@ -281,7 +284,7 @@ export function EffectsPlot(props: Props) {
               {beside}
             </div>
           )}
-          {pointed && (
+          {pointed && isPointed && (
             <Facts x={pointed.x} y={pointed.y}>
               {"mark" in pointed
                 ? factsOf(results, pointed.mark.trial).map((fact, row) => (

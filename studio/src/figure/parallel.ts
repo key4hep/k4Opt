@@ -14,6 +14,7 @@ import {
   GROUPS,
   type Group,
   groupOf,
+  isSeen,
   type Kept,
   missingOf,
   type Quantity,
@@ -327,8 +328,8 @@ function farFrom([x, y]: Point, [fromX, fromY]: Point, [toX, toY]: Point): numbe
   return Math.hypot(x - fromX - at * across, y - fromY - at * up);
 }
 
-/** The line nearest to a point, of those kept first: the others are found only where none of
- * them is, and hidden ones not at all but for the one `selected`, whose line is drawn. */
+/** The line nearest to a point, of those kept and the one `selected`, which is outlined and comes first
+ * where several run together. The others are found only where none of these is. */
 export function nearest(
   { lines }: Parallel,
   at: Places,
@@ -350,9 +351,10 @@ export function nearest(
     far: Number.POSITIVE_INFINITY,
   }));
   for (const line of lines) {
-    const matches = kept === null || kept.matching.has(line.trial.number);
-    if (!matches && !kept.showsExcluded && line.trial.number !== selected) continue;
-    const best = found[matches ? 0 : 1];
+    const { number } = line.trial;
+    if (!isSeen(kept, number, selected)) continue;
+    const isSelected = number === selected;
+    const best = found[kept === null || kept.matching.has(number) || isSelected ? 0 : 1];
     const [a, b] = [line.places[left] ?? null, line.places[right] ?? null];
     let far: number;
     if (a !== null && b !== null && to > from) {
@@ -370,7 +372,8 @@ export function nearest(
       );
       if (far > (isAlone ? BESIDE : NEAR)) continue;
     }
-    if (best && far < best.far) Object.assign(best, { line, far });
+    if (best && (far < best.far || (far === best.far && isSelected)))
+      Object.assign(best, { line, far });
   }
   return found[0]?.line ?? found[1]?.line ?? null;
 }

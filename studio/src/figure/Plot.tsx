@@ -129,8 +129,14 @@ export function Plot(props: Props) {
   // a trial pointed at in the table is pointed at here
   useEffect(() => {
     if (plotly === null || node.current === null) return;
-    // the selected one has its own mark where the filter hides it
-    const point = pointOf(withSelection(figure.data, selected, "", figure.excluded), hovered);
+    // the selected one by the mark on top, which the pointer finds as well
+    const [outline] = withSelection(figure.data, selected, "", figure.excluded).slice(
+      figure.data.length,
+    );
+    const isOutlined = outline !== undefined && pointOf([outline], hovered) !== null;
+    const point = isOutlined
+      ? { curveNumber: figure.data.length, pointNumber: 0 }
+      : pointOf(figure.data, hovered);
     if (point) plotly.Fx.hover(node.current, [point]);
     else plotly.Fx.unhover(node.current);
   }, [plotly, figure, selected, hovered]);

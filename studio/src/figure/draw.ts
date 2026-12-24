@@ -61,6 +61,12 @@ export interface Kept {
   showsExcluded: boolean;
 }
 
+/** Whether the trial `number` is to be seen in a figure: also the one `selected` that the filter hides,
+ * which stays outlined. */
+export function isSeen(kept: Kept | null, number: number, selected?: number): boolean {
+  return kept === null || kept.showsExcluded || kept.matching.has(number) || number === selected;
+}
+
 /** The opacity of a trial left out: `_FAINT` in k4opt/visualization/trials.py. */
 export const FAINT = 0.18;
 

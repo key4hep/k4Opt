@@ -1272,31 +1272,35 @@ test("the names of a choice are kept one by one on their axis", async ({ page })
   await expect(matches(page)).toHaveText("All 8 trials");
 });
 
-test("a line pointed at names its trial, and a click selects it", async ({ page }) => {
-  await openLines(page, GRID);
-  await row(page, 0).click();
-  await keep(page, "Trial", "3", "3"); // one line is strong, and found first
-  await page.getByLabel("Show excluded trials").uncheck();
+/** Halfway between two axes, on the line of trial 3 of the grid. */
+async function onLine(page: Page) {
   const { objectives } = read("../tests/fixtures/grid.json").trials[3].assessment;
   const middle = (objectives[0].value / 0.6 + objectives[1].value / 4e8) / 2;
-  /** Halfway between two axes, on the line. */
-  const place = async () => {
-    const [left, right] = [
-      await axis(page, "π⁰ photons resolved").locator(".stem").boundingBox(),
-      await axis(page, "Readout channels").locator(".stem").boundingBox(),
-    ];
-    if (!left || !right) throw new Error("no axes");
-    return [(left.x + right.x) / 2, left.y + left.height * (1 - middle)] as const;
-  };
-  // the table is shorter now, and the figure higher, a moment later
-  await expect(async () => {
+  const [left, right] = [
+    await axis(page, "π⁰ photons resolved").locator(".stem").boundingBox(),
+    await axis(page, "Readout channels").locator(".stem").boundingBox(),
+  ];
+  if (!left || !right) throw new Error("no axes");
+  return [(left.x + right.x) / 2, left.y + left.height * (1 - middle)] as const;
+}
+/** Point there. After a cut the table is shorter, and the figure higher, a moment later. */
+const pointAtLine = (page: Page) =>
+  expect(async () => {
     await page.mouse.move(700, 20);
-    await page.mouse.move(...(await place()));
+    await page.mouse.move(...(await onLine(page)));
     await expect(page.getByRole("tooltip")).toContainText(
       "trial 3: feasible, on the Pareto front",
       { timeout: 300 },
     );
   }).toPass();
+
+test("a line pointed at names its trial, and a click selects it", async ({ page }) => {
+  await openLines(page, GRID);
+  await row(page, 0).click();
+  await keep(page, "Trial", "3", "3"); // one line is strong, and found first
+  await page.getByLabel("Show excluded trials").uncheck();
+  const place = () => onLine(page);
+  await pointAtLine(page);
   await expect(row(page, 3)).toHaveAttribute("data-hovered", "true");
   await row(page, 3).hover();
   await expect(page.getByRole("tooltip")).toHaveCount(0);
@@ -1595,13 +1599,9 @@ test("the selected trial is let go of by a click also where the filter hides it"
   await page.getByLabel("Show excluded trials").uncheck();
   const line = page.locator(".lines [data-kind=selected]");
   await expect(line).toHaveAttribute("data-trial", "3");
-  const { objectives } = read("../tests/fixtures/grid.json").trials[3].assessment;
-  const [left, right] = [
-    await axis(page, "π⁰ photons resolved").locator(".stem").boundingBox(),
-    await axis(page, "Readout channels").locator(".stem").boundingBox(),
-  ];
-  if (!left || !right) throw new Error("no axes");
-  const middle = (objectives[0].value / 0.6 + objectives[1].value / 4e8) / 2;
-  await page.mouse.click((left.x + right.x) / 2, left.y + left.height * (1 - middle));
+  await pointAtLine(page);
+  await page.mouse.click(...(await onLine(page)));
   await expect(line).toHaveCount(0);
+  await expect(page.locator(".lines [data-kind=hovered]")).toHaveCount(0);
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
 });

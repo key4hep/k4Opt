@@ -10,7 +10,7 @@ import {
 import { type Cut, type Filter, withCut } from "../filter";
 import { exact, type Scalar } from "../results/format";
 import { type Results, type TrialRef, toggled } from "../results/read";
-import { factsOf, type Kept, type Quantity } from "./draw";
+import { factsOf, isSeen, type Kept, type Quantity } from "./draw";
 import { pageColors, type Theme } from "./figure";
 import type { PlotActions } from "./Plot";
 import {
@@ -166,7 +166,7 @@ export function ParallelPlot(props: Props) {
             onPick={pick}
           />
         ))}
-        {pointed && (
+        {pointed && isSeen(kept, pointed.line.trial.number, selected?.[1]) && (
           <Facts x={pointed.x} y={pointed.y}>
             {factsOf(results, pointed.line.trial).map((fact, row) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: two lines may read alike
