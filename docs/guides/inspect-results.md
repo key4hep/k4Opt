@@ -49,7 +49,7 @@ what it does, as a map. **Results** shows its trials on any two of its objective
 them you can sort, and for the selected trial its values with their uncertainties, its constraints, timing and
 provenance.
 
-Click a trial in the figure or the table to select it. Click it again, or press Escape, to select none: the
+Click a trial in the figure or the table to select it. Click it again, press Escape, or click the × beside its name to select none: the
 figure then has no circle or highlighted line.
 
 **Published studies.** Choose one by its name. It opens on its map. The address names the study, what you

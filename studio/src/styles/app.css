@@ -1279,6 +1279,9 @@ tr:focus-visible {
   scroll-padding-bottom: var(--footer);
   scrollbar-width: thin;
 }
+.inspector .deselect {
+  margin-left: -8px; /* it belongs to the name before it */
+}
 .inspector section {
   margin-top: 16px;
 }
@@ -1327,7 +1330,8 @@ tr:focus-visible {
 main.study[data-inspector="false"] .inspector {
   padding: 14px 8px;
 }
-main.study[data-inspector="false"] .inspector .heading > :not(button) {
+main.study[data-inspector="false"] .inspector .heading > :not(button),
+main.study[data-inspector="false"] .inspector .heading > .deselect {
   display: none;
 }
 /* below the button that opens the details, as an icon */
@@ -1610,7 +1614,7 @@ code {
   main.study[data-inspector="false"] .inspector .heading > :not(button) {
     display: revert;
   }
-  main.study[data-inspector="false"] .inspector .heading > .outcome {
+  main.study[data-inspector="false"] .inspector .heading > :is(.outcome, .deselect) {
     display: inline-flex;
   }
   main.study[data-inspector="false"] .explore {

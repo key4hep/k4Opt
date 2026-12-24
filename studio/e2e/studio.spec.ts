@@ -1644,3 +1644,28 @@ test("the selected one of several marks at one place answers, whatever their siz
   await page.mouse.click(place[0] ?? 0, place[1] ?? 0);
   await expect(chosen).toHaveCount(1);
 });
+
+test("the button beside the trial's name selects none, also in a narrow window", async ({
+  page,
+}) => {
+  const chosen = page.locator("tr[aria-selected=true]");
+  const deselect = inspector(page).getByRole("button", { name: "Deselect trial" });
+  const details = page.getByRole("button", { name: "Trial details" });
+  await deselect.focus();
+  await page.keyboard.press("Enter");
+  await expect(chosen).toHaveCount(0);
+  await expect(page.locator(".plot .traceselected")).toHaveCount(0);
+  await expect(deselect).toHaveCount(0);
+  await expect(details).toBeFocused();
+  await expect(inspector(page)).toContainText("Select a trial");
+  expect(page.url()).not.toContain("trial=");
+
+  await row(page, 1).click();
+  await expect(deselect).toBeVisible();
+  await details.click(); // closed, there is no name for it to be beside
+  await expect(deselect).toBeHidden();
+  await page.setViewportSize({ width: 390, height: 800 }); // where there is
+  await expect(inspector(page).getByRole("heading", { name: "Trial 1" })).toBeVisible();
+  await deselect.click();
+  await expect(chosen).toHaveCount(0);
+});
