@@ -408,33 +408,50 @@ test("what decides is folded to its heading by its arrow, and with everything el
   await expect(reached).toHaveCount(all);
 });
 
-test("alike samples shown each have their names and events clear of their dots, and a card each of what decides", async ({
-  page,
-}) => {
+/** The quickstart with a second sample like its first in everything but its title and events, and a
+ * constraint on each. */
+function twinned() {
   const study = read("../tests/fixtures/quickstart.json");
   const { samples } = study.study.problem.definition;
-  const { objectives } = study.study.optimization;
+  const { optimization } = study.study;
   const [first = ""] = Object.keys(samples);
-  // a second sample like the first in everything but its title and events
+  const { nodes, edges } = study.map;
+  const measured = nodes.find((n: { kind: string }) => n.kind === "objective");
+  const { direction: _, ...asked } = optimization.objectives[measured.defined[2]];
+  const limit = { min: -123456.789, max: 123456.789 };
+  optimization.constraints = [{ ...asked, title: "A limit with a long name of its own", ...limit }];
+  const id = measured.id.replace("objective:", "constraint:");
+  const element = measured.element.replace("objective:", "constraint:");
+  const defined = ["optimization", "constraints", 0];
+  nodes.push({ ...measured, id, element, kind: "constraint", defined });
+  const into = edges.find((e: { target: string }) => e.target === measured.id);
+  edges.push({ ...into, target: id });
+
   const copy = (value: unknown) => JSON.parse(JSON.stringify(value).replaceAll(first, "twin"));
-  const own = study.map.nodes.filter((n: { sample?: string }) => n.sample === first);
+  const own = nodes.filter((n: { sample?: string }) => n.sample === first);
   const ids = new Set(own.map((n: { id: string }) => n.id));
   samples.twin = { ...samples[first], title: "A second sample with a long name" };
   for (const node of own.map(copy)) {
     if (node.events) node.events = 123456;
-    if (node.kind === "objective") {
-      const { [node.defined[2]]: objective } = objectives;
-      node.defined = ["optimization", "objectives", objectives.push(copy(objective)) - 1];
+    if (node.kind === "objective" || node.kind === "constraint") {
+      const all = optimization[`${node.kind}s`];
+      node.defined = ["optimization", `${node.kind}s`, all.push(copy(all[node.defined[2]])) - 1];
     }
-    study.map.nodes.push(node);
+    nodes.push(node);
   }
-  study.map.edges.push(
-    ...study.map.edges
+  edges.push(
+    ...edges
       .filter((e: { source: string; target: string }) => ids.has(e.source) || ids.has(e.target))
       .map(copy),
   );
   study.map.alike = [[first, "twin"]];
-  await openFile(page, study);
+  return study;
+}
+
+test("alike samples shown each have their names and events clear of their dots, and a card each of what decides", async ({
+  page,
+}) => {
+  await openFile(page, twinned());
   const shared = map(page).locator(".card.alike");
   await expect(shared).not.toHaveCount(0);
   await map(page).getByRole("button", { name: "Show each" }).click();
@@ -452,3 +469,43 @@ test("alike samples shown each have their names and events clear of their dots, 
   );
   expect(covered).toEqual([]);
 });
+
+test("a shared card holds its rows and its arrow, open or folded, however long its limit", async ({
+  page,
+}) => {
+  await openFile(page, twinned());
+  const shared = map(page).locator(".card.alike");
+  await expect(shared.filter({ hasText: "2 constraints" })).toHaveCount(1);
+  const outside = () =>
+    shared.evaluateAll((cards) =>
+      cards.flatMap((card) => {
+        const box = card.getBoundingClientRect();
+        return [...card.querySelectorAll("header, .fold, .one, footer")]
+          .map((e) => ({ is: e.className || e.tagName, at: e.getBoundingClientRect() }))
+          .filter(({ at }) => at.right > box.right + 1 || at.bottom > box.bottom + 1)
+          .map(({ is }) => is);
+      }),
+    );
+  expect(await outside()).toEqual([]);
+  for (const fold of await shared.locator(".fold").all()) await fold.click();
+  await expect(shared.locator(".one")).toHaveCount(0);
+  expect(await outside()).toEqual([]);
+});
+
+for (const [how, name] of [
+  ["its card", /^Collapse (?!all)/],
+  ["everything", "Collapse all"],
+] as const)
+  test(`the keyboard still enters the map after ${how} is folded over the selection`, async ({
+    page,
+  }) => {
+    await openFile(page, twinned());
+    const shared = map(page).locator(".card.alike").first();
+    const row = shared.locator(".one [data-key]").first();
+    const entry = map(page).locator('[data-key][tabindex="0"]');
+    await row.click();
+    await expect(entry).toHaveAttribute("data-key", (await row.getAttribute("data-key")) ?? "");
+    await (how === "its card" ? shared : map(page)).getByRole("button", { name }).click();
+    await expect(row).toHaveCount(0);
+    await expect(entry).toHaveAttribute("data-key", "geometry");
+  });

@@ -595,7 +595,7 @@ describe("objectives of samples alike", () => {
 
 describe("what decides on alike samples", () => {
   /** A study of two alike samples, each with the same objective and the same constraint. */
-  const paired = (change: (optimization: Any) => void = () => {}) => {
+  const paired = (change: (optimization: Any, data: Any) => void = () => {}) => {
     const data = twin();
     const { optimization } = data.study;
     data.study.problem.definition.samples.gamma2.title = "50 GeV γ";
@@ -608,7 +608,7 @@ describe("what decides on alike samples", () => {
         if (node.kind === kind && node.sample === "gamma2")
           node.defined = ["optimization", `${kind}s`, list.length - 1];
     }
-    change(optimization);
+    change(optimization, data);
     return modelOf(data);
   };
   const top = (model: Model) => {
@@ -653,6 +653,21 @@ describe("what decides on alike samples", () => {
     });
     expect(top(limits).groups.map((g) => g.kind)).toEqual(["objective"]);
     expect(modelOf(nestedStudy).passes.flatMap((p) => p.groups)).toEqual([]);
+  });
+
+  it("has a best trial for each sample", () => {
+    const model = paired((_, data) => {
+      // what the second sample reached is the opposite of the first
+      for (const { assessment } of data.trials) {
+        const own = assessment?.objectives.find((o: Any) => o.sample === "gamma");
+        if (own) assessment.objectives.push({ ...own, sample: "gamma2", value: -own.value });
+      }
+    });
+    const group = top(model).groups.find((g) => g.kind === "objective");
+    const [a, b] = (group?.ends ?? []).map((end) => bestOf(model, end));
+    expect(a).not.toBeNull();
+    expect(b).not.toBeNull();
+    expect(a?.number).not.toBe(b?.number);
   });
 
   it("gets one arrow, that stands for each of them", () => {
@@ -1093,6 +1108,15 @@ describe("what the trials reached", () => {
     const named: Any = structuredClone(quickstart);
     for (const trial of named.trials) trial.candidate.ecal_cell_size = `cell ${trial.number}`;
     expect(alongOf(modelOf(named))).toBeUndefined();
+  });
+
+  it("is drawn side by side where a trial that measured something does not say its value", () => {
+    const partial: Any = structuredClone(quickstart);
+    delete partial.trials[0].candidate.ecal_cell_size;
+    expect(alongOf(modelOf(partial))).toBeUndefined();
+    // one that measured nothing is drawn nowhere, whatever it says
+    partial.trials[0].assessment = null;
+    expect(alongOf(modelOf(partial))?.name).toBe("ecal_cell_size");
   });
 });
 

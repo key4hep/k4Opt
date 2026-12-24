@@ -471,7 +471,7 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
     const about = {
       label: labelOf(held),
       sample: typeof sample === "string" ? sample : null,
-      asks: JSON.stringify([node.kind, Object.entries(rest).sort(([a], [b]) => (a < b ? -1 : 1))]),
+      asks: canonical([node.kind, rest]),
     };
     if (node.kind === "choice") {
       const constraints = list(optimization[0]?.constraints ?? [], "the constraints").map((c) =>
@@ -1004,13 +1004,14 @@ export function traceOf(
 }
 
 /** The one parameter the trials of the top study differ in, as a number, to draw what they reached
- * along: none where several vary, or where it is a name or true or false. */
+ * along: none where several vary, where it is a name or true or false, or where a trial that
+ * measured something does not say it, which would then be left out. */
 export function alongOf(model: Model): Param | undefined {
   const searched = model.outer.filter((p) => p.level === 0);
   const [only] = searched;
   if (only === undefined || searched.length > 1) return undefined;
-  const values = model.tried.map((t) => t.candidate.get(only.name));
-  return values.every((v) => v === undefined || typeof v === "number") ? only : undefined;
+  const measured = model.tried.filter((t) => t.objectives.size > 0);
+  return measured.every((t) => typeof t.candidate.get(only.name) === "number") ? only : undefined;
 }
 
 /** A part the details lead to, and how. */

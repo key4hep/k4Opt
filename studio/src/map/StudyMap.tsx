@@ -384,12 +384,13 @@ function HeadNode({ data }: NodeProps<Node<{ text: string }>>) {
 const NODE_TYPES = { card: CardNode, wires: WiresNode, head: HeadNode };
 
 /** The keys of the parts drawn on the canvas: its cards, the stages, evaluators and samples of the
- * pipelines that are open, and the objectives that share a card. */
+ * pipelines that are open, and the objectives and constraints of the open cards several share. */
 function partsOf(deck: Deck, folds: Folds): Set<string> {
   const keys = new Set<string>();
   for (const box of deck.boxes) {
     keys.add(box.key);
-    if (box.kind === "ends") for (const end of box.group.ends) keys.add(end.key);
+    if (box.kind === "ends" && !folds.ends.has(box.key))
+      for (const end of box.group.ends) keys.add(end.key);
     if (box.kind !== "pipeline" || folds.pipes.has(box.key)) continue;
     for (const part of [...box.strip.stages, ...box.strip.evaluators]) keys.add(part.key);
     if (box.strip.members.length > 1)
