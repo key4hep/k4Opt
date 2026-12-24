@@ -11,22 +11,16 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Mapping
-from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from k4opt import jsonio
 from k4opt.errors import ConfigError
-from k4opt.frozen import FrozenMap, freeze
 from k4opt.optimization._config import about_of, recorded_about
 from k4opt.optimization._spec import About
 from k4opt.optimization._study import looked
 from k4opt.optimization.errors import OptimizationError, StudyConfigError
 from k4opt.workspace import find_root
 from k4opt.yamlio import compose
-
-if TYPE_CHECKING:
-    from k4opt.optimization._results import StudyResults
 
 ABOUT_NAME = "about.json"
 
@@ -59,21 +53,21 @@ def corrected(directory: Path) -> About | None:
         return None
     try:
         about = recorded_about(json.loads(path.read_text(encoding="utf-8")))
+        if about is None:
+            raise ValueError("it says nothing of the study")
     except (OSError, ValueError, StudyConfigError) as exc:
-        raise OptimizationError(f"cannot read {path}: {exc}") from None
-    if about is None:
-        raise OptimizationError(f"{path} says nothing of the study: remove it, or write it again")
+        raise OptimizationError(
+            f"cannot read {path}: {exc}; if it is damaged, remove it and publish the study with "
+            "--about FILE"
+        ) from None
     return about
 
 
-def described(results: StudyResults) -> StudyResults:
-    """``results`` that hold what their authors say of the study now (:attr:`StudyResults.about`)
-    as what it was started with, so that their JSON form, which holds no correction, says it."""
-    if results.corrected is None:
-        return results
-    about = freeze(results.corrected.to_dict(), "about", OptimizationError)
-    document = FrozenMap({**results.document, "about": about})
-    return replace(results, document=document, corrected=None)
+def checked(about: About) -> About:
+    """``about`` as a study file could say it; raises :class:`StudyConfigError` otherwise."""
+    found = recorded_about(about.to_dict())
+    assert found is not None
+    return found
 
 
 def correct(directory: Path, about: About) -> None:

@@ -7,7 +7,7 @@ import { buildOf, byOf, few, optimized, samplesOf } from "./words";
 /** A study across the page: what it asks at more length, and what it is made of. */
 export function Row({ study, query }: { study: Indexed; query: string }) {
   const { entry } = study;
-  const id = `${entry.id} title`;
+  const id = `title-${entry.id}`;
   const facts = [
     ["Varies", <Varied key="varies" entry={entry} most={4} />],
     ["Optimizes", few(optimized(entry), 4)],

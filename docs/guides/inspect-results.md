@@ -59,7 +59,7 @@ beside an objective says which way is better, and blue marks the best trials.
   search. `e+` finds positrons alone. Suggestions appear as you type: choose a value to filter by it, or a study
   to open it.
 - **Filter** with the buttons below. Choices of one filter add up, different filters narrow. The number beside a
-  choice is how many studies it leaves.
+  choice is how many of the studies found have it.
 - **List**, **Cards** and **Table** show the same studies: List says most about each, Cards show more at a time,
   Table compares them.
 - The address holds the search, the filters and the view: copy it to share the list.

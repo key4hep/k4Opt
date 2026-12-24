@@ -667,7 +667,7 @@ def _base(
         elif setups:
             check = Check(at, "gone", f"{setups[0].parent.parent} holds another build")
         else:
-            check = Check(at, "gone", f"{RELEASE_BUILDS} has no release {build.release}")
+            check = Check(at, "gone", f"{RELEASE_BUILDS} has no {build.label} for {build.platform}")
         return Requirement(
             "base",
             "base",

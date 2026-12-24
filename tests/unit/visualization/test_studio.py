@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -249,7 +248,7 @@ def averages(results: StudyResults) -> dict[str, object]:
 def catalog(studies: dict[str, StudyResults], directory: Path) -> dict[str, object]:
     """The catalog ``k4opt publish`` writes of ``studies``, published a day after each other."""
     for name, results in studies.items():
-        publish(replace(results, corrected=SAID[name]), directory)
+        publish(results, directory, about=SAID[name])
     data: dict[str, Any] = json.loads((directory / CATALOG_NAME).read_text(encoding="utf-8"))
     days = {results.id: day for day, results in enumerate(studies.values(), start=1)}
     data["studies"].sort(key=lambda entry: days[entry["id"]])

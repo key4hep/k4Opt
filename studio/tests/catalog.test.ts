@@ -124,6 +124,18 @@ describe("a search", () => {
     expect(titles("π0")).toEqual(["Photon pairs"]);
   });
 
+  it("does not take a family of particles for each of them, nor a full stop for a part of one", () => {
+    const pions = [
+      made("Charged pions", { samples: gun("pi-", "10 GeV π⁻") }),
+      made("Beams", { description: "Of e⁻ and e+." }),
+    ].map(indexed);
+    const named = (query: string) =>
+      find(pions, query, {}, "name").found.map(({ entry }) => entry.title);
+    for (const query of ["pion", "pions", "pi-"]) expect(named(query)).toEqual(["Charged pions"]);
+    for (const query of ["pi+", "pi0"]) expect(named(query)).toEqual([]);
+    for (const query of ["e+", "e-"]) expect(named(query)).toEqual(["Beams"]);
+  });
+
   it("puts a match in the title or the detector first, unless an order is chosen", () => {
     const [text, title] = [
       made("Cells", { description: "Of any radius" }),
@@ -146,6 +158,8 @@ describe("a search", () => {
     expect(reasons(pairs, "pfo.pi0")).toEqual([{ kind: "Evaluator", called: "pfo.pi0" }]);
     expect(reasons(pairs, "threshold")).toEqual([]); // the card says it
     expect(reasons(pairs, "")).toEqual([]);
+    const said = indexed(made("Cells", { topics: ["tracking"] }));
+    expect(reasons(said, "tracking")).toEqual([{ kind: "Topic", called: "tracking" }]);
   });
 });
 

@@ -86,6 +86,7 @@ test("the homepage lists the studies, the last published first, and loads no fig
     "Angular residual and Fired cells: 2 trials, 2 on the Pareto front",
   );
   await expect(row.locator("circle.front")).toHaveCount(3); // two trials, and the key
+  await expect(page.getByRole("link", { name: quickstart.title, exact: true })).toHaveCount(1);
   await page.waitForLoadState("networkidle");
   // only the page itself, a font and the catalog: what draws a study comes with a study
   expect(asked.filter((url) => /Study|plotly|useOpening|snapshots/.test(url))).toEqual([]);
@@ -283,6 +284,68 @@ test("a filter with nothing to choose between is not there", async ({ page }) =>
   await expect(filter(page, "Building blocks")).toHaveCount(0);
 });
 
+test("every kind of plot is drawn, and a study without results says so", async ({ page }) => {
+  const axis = (title: string, ends: number[] | null, more: object = {}) => ({
+    title,
+    ends,
+    unit: null,
+    direction: null,
+    choices: null,
+    ...more,
+  });
+  const goal = axis("Loss", [15000, 50000], { unit: "um", direction: "minimize" });
+  const marks = { front: "AA", feasible: "gAgA", infeasible: "gA" };
+  const plane = { front: "__AA", feasible: "AAgA", infeasible: "gAgA" };
+  const none = { line: null, front: 1, outside: 0 };
+  const previews = {
+    dots: { ...none, kind: "dots", axes: [goal], points: [marks] },
+    progress: {
+      ...none,
+      kind: "progress",
+      axes: [axis("Trial", [0, 4]), goal],
+      points: [plane],
+      line: "AAgA__AA",
+    },
+    choices: {
+      ...none,
+      kind: "parameter",
+      axes: [axis("Absorber", null, { choices: ["W", "Pb"] }), goal],
+      points: [plane],
+    },
+    strips: { ...none, kind: "strips", axes: [goal, axis("Cost", [1, 2])], points: [marks, marks] },
+    nothing: null,
+  };
+  const studies = Object.entries(previews).map(([title, preview], i) => ({
+    ...quickstart,
+    id: idOf(i + 1),
+    title,
+    preview,
+    trials: 4,
+    outcomes: { ...quickstart.outcomes, feasible: 3, infeasible: 1 },
+  }));
+  await publish(page, { ...catalog, studies });
+  await page.goto("./");
+  await expect(count(page)).toHaveText("5 studies");
+  await expect(rowOf(page, "nothing")).toContainText("No results yet");
+  await expect(rowOf(page, "progress").locator(".stair")).toHaveCount(1); // it ends at the last trial
+  await expect(rowOf(page, "progress")).toContainText("50000"); // with its unit, and no prefix
+  await expect(rowOf(page, "choices")).toContainText("Pb");
+  // each mark stands where its trial does: the infeasible one on top of the two alike below it
+  const centers = await rowOf(page, "dots")
+    .locator(".mini-area :is(circle.feasible, .cross)")
+    .evaluateAll((all) =>
+      all.map((mark) => {
+        const { left, width, top, height } = mark.getBoundingClientRect();
+        return [Math.round(left + width / 2), Math.round(top + height / 2)];
+      }),
+    );
+  expect(centers).toHaveLength(3);
+  expect(new Set(centers.map(([x]) => x)).size).toBe(1);
+  const [first = 0, second = 0, cross = 0] = centers.map(([, y]) => y);
+  expect(first - second).toBe(11);
+  expect(second - cross).toBe(11);
+});
+
 test("a choice of an old link that no study has can be let go of", async ({ page }) => {
   await page.goto("./?topic=gone");
   await expect(count(page)).toHaveText("0 of 2 studies");
@@ -350,6 +413,18 @@ test("a catalog without a study says so", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "No study is published yet" })).toBeVisible();
 });
 
+test("a link to no study leads to all studies, also once its message is put away", async ({
+  page,
+}) => {
+  await page.goto(`./?study=${idOf(9)}`);
+  await expect(heading(page)).toHaveText("This study cannot be shown");
+  await page.getByRole("alert").getByRole("button").click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.getByRole("link", { name: "All studies" }).click();
+  await expect(count(page)).toHaveText("2 studies");
+  problems.length = 0; // the browser's own words on the 404
+});
+
 test("a part of Studio that does not arrive is asked for by loading the page again", async ({
   page,
 }) => {
@@ -362,6 +437,16 @@ test("a part of Studio that does not arrive is asked for by loading the page aga
   await page.getByRole("button", { name: "Reload" }).click();
   await expect(heading(page)).toHaveText(synthetic.title);
   problems.length = 0; // the browser's own words on the 404
+});
+
+test("the choice of another study fits a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await publish(page, { ...catalog, studies: [{ ...quickstart, title: "Cells" }, synthetic] });
+  await page.goto(`./?study=${quickstart.id}`);
+  await page.locator(".chooser").click();
+  const box = await page.locator(".menu").boundingBox();
+  expect(box?.x).toBeGreaterThanOrEqual(0);
+  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
 });
 
 test("the list fits a phone", async ({ page }) => {

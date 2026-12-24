@@ -66,9 +66,13 @@ export const namesOf = (particle: string) =>
 /** Whether `word` says a charge, which is meant as it is written: `e+` is no `e-`. */
 export const isCharged = (word: string) => /[+-]$/.test(spelled(word));
 
-/** The particles a text names by their symbols or names: `Photons and π⁰`. */
+/** The particles a text names by their symbols or names: `Photons and π⁰`. One that names a family,
+ * such as `pions`, does not say which of them it means. */
 export function particlesIn(text: string): string[] {
-  return text.split(/[\s,;:/()]+/).flatMap(particlesOf);
+  return text
+    .split(/[\s,;:/()]+/)
+    .map((word) => particlesOf(word.replace(/[.?!"']+$/, "")))
+    .flatMap((particles) => (particles.length === 1 ? particles : []));
 }
 
 /** What a particle is called: its symbol, or its name where it has none here. */

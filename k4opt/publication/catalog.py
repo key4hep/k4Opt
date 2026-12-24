@@ -29,7 +29,8 @@ from pathlib import PurePosixPath
 from typing import Any, NoReturn, cast
 
 from k4opt.frozen import Json, freeze, thaw
-from k4opt.optimization import OUTCOMES, About, StudyResults
+from k4opt.optimization import OUTCOMES, About, StudyConfigError, StudyResults
+from k4opt.optimization.about import checked
 from k4opt.publication.errors import PublicationError
 from k4opt.publication.preview import FORM as PREVIEW
 from k4opt.publication.preview import preview
@@ -279,7 +280,12 @@ class CatalogEntry:
         entry = freeze({k: v for k, v in data.items() if k not in files}, where, PublicationError)
         assert isinstance(entry, Mapping)
         held: dict[str, Any] = {**entry, **files}
-        return cls(**held)
+        made = cls(**held)
+        try:
+            checked(made.about)
+        except StudyConfigError as exc:
+            _refuse(where, f"is of no study: {exc}")
+        return made
 
 
 def _derived(results: StudyResults) -> dict[str, object]:
@@ -354,7 +360,7 @@ def _derived(results: StudyResults) -> dict[str, object]:
 def _detector(geometry: str) -> dict[str, object]:
     """The detector of the compact file ``geometry``, by where k4geo keeps one."""
     match PurePosixPath(geometry).parts:
-        case (*_, concept, "compact", model, _):
+        case (*_, concept, "compact", model, _) if concept not in ("/", "..") and model != "..":
             return {"concept": concept, "model": model}
     return {"concept": None, "model": PurePosixPath(geometry).stem}
 

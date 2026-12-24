@@ -72,6 +72,9 @@ def test_a_release_is_sourced_by_its_date_and_an_unknown_stack_is_only_named() -
     )
     unknown = replace(_base(), label="unrecognized stack", facts=FrozenMap({}))
     assert rerun_steps(_sheet(unknown))[0] == "Source the stack."
+    # what someone else published is not put into a command unread
+    odd = replace(_base(), facts=FrozenMap({"release": "2026; rm -r ~"}))
+    assert rerun_steps(_sheet(odd))[0] == "Source the stack."
 
 
 def test_the_steps_of_a_rerun_say_where_each_thing_is() -> None:

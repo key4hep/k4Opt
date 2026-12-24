@@ -7,6 +7,7 @@ import dataclasses
 import io
 import json
 import os
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -20,12 +21,14 @@ from k4opt.credentials import KEYED, secrets_in
 from k4opt.evaluation import Measurement
 from k4opt.frozen import freeze, thaw
 from k4opt.optimization import (
+    About,
     OptimizationError,
     StudyResults,
     TrialResult,
     load_about,
     load_results,
 )
+from k4opt.optimization.about import correct
 from k4opt.publication import (
     CATALOG_NAME,
     Catalog,
@@ -37,6 +40,7 @@ from k4opt.publication import (
 )
 from k4opt.publication.catalog import _detector, _included, _key4hep
 from k4opt.publication.exposure import WITHHELD, _snapshot_found, exposed, public_snapshot
+from k4opt.publication.write import check_target
 from k4opt.record.results import recorded_message
 from k4opt.software import Build
 from tests.support.common import tree_digest
@@ -464,7 +468,7 @@ def test_a_secret_in_what_a_study_says_of_itself_blocks_publishing_it(tmp_path: 
         publish(results, tmp_path / "pub")
     said = said_in(tmp_path / "said.yaml", "Corrected")
     # corrected, it is published: nothing published holds what the study was started with
-    publish(dataclasses.replace(results, corrected=load_about(said)), tmp_path / "pub")
+    publish(results, tmp_path / "pub", about=load_about(said))
     files = [path for path in (tmp_path / "pub").rglob("*") if path.is_file()]
     assert len(files) > 1 and not [path for path in files if token.encode() in path.read_bytes()]
 
@@ -942,6 +946,8 @@ def test_the_catalog_says_what_a_study_is_built_of(
         ("compact/det_v1/det_v1.xml", (None, "det_v1")),
         ("geometry/Sandwich.v2.xml", (None, "Sandwich.v2")),
         ("Calo.xml", (None, "Calo")),
+        ("/compact/det_v1/det_v1.xml", (None, "det_v1")),
+        ("../compact/det_v1/det_v1.xml", (None, "det_v1")),
     ],
 )
 def test_a_detector_is_named_by_where_its_geometry_lies(
@@ -983,7 +989,8 @@ def test_the_files_a_study_shares_are_named_but_not_its_own() -> None:
 
 def said_in(path: Path, title: str) -> str:
     """A file that says ``title`` of a study, as its author would edit it."""
-    path.write_text(yaml.safe_dump(ABOUT | {"title": title, "authors": ["Ada Example"]}))
+    says = {"title": title, "description": "Said anew.", "authors": ["Ada Example"]}
+    path.write_text(yaml.safe_dump(ABOUT | says))
     return str(path)
 
 
@@ -1028,7 +1035,8 @@ def test_a_correction_is_kept_with_the_study_and_never_lost(
     assert (second["snapshot"], second["published"]) == (first["snapshot"], first["published"])
     assert (study / "study.json").read_bytes() == document
     for path in pub.rglob("*.json"):
-        assert ABOUT["title"] not in path.read_text() and ABOUT["description"] not in str(path)
+        assert ABOUT["title"] not in (text := path.read_text())
+        assert ABOUT["description"] not in text
     optimize_problem(tmp_path / "s.yaml", [trade_off()], study, more=2, resume=True)
     third = run()  # not said again
     assert third["title"] == "Corrected" and third["snapshot"] != first["snapshot"]
@@ -1046,6 +1054,36 @@ def test_a_correction_is_kept_with_the_study_and_never_lost(
     assert exported.about is not None and exported.about.title == "Corrected"
     elsewhere = tmp_path / "elsewhere"
     assert run(root=elsewhere)["title"] == "Corrected"
+
+
+def test_a_correction_made_while_a_study_is_published_is_not_taken_back(tmp_path: Path) -> None:
+    study, pub = mixed_study(tmp_path / "s", trials=2), tmp_path / "pub"
+    first = About("First", "What?", ("tests",), ("Ada Example", "Ben Example"))
+    publish(load_results(study), pub, about=first)
+    early = load_results(study)  # one who publishes reads the study, and makes its averages
+    export = StudyResults.from_dict(json.loads(early.to_json()))
+    second = dataclasses.replace(first, authors=("Ada Example",))
+    publish(load_results(study), pub, about=second)  # meanwhile, another corrects it
+    for results in (early, export):
+        with pytest.raises(PublicationError, match="nothing was published"):
+            publish(results, pub)
+        with pytest.raises(PublicationError, match="nothing was published"):
+            check_target(results, pub, "0" * 64)
+        assert entry_of(pub)["authors"] == ["Ada Example"]
+    publish(load_results(study), pub)
+    publish(export, pub, about=second)  # said, it is what holds
+    assert entry_of(pub)["authors"] == ["Ada Example"]
+
+
+def test_a_study_says_what_was_corrected_wherever_it_is_written(tmp_path: Path) -> None:
+    study = mixed_study(tmp_path / "s", trials=2)
+    about = About("Corrected", "What?", ("tests",))
+    correct(study, about)
+    results = load_results(study)
+    assert StudyResults.from_dict(results.to_dict()).about == results.about == about
+    assert ABOUT["title"] not in results.to_json()
+    recorded = results.document["about"]
+    assert isinstance(recorded, Mapping) and recorded["title"] == ABOUT["title"]
 
 
 def test_a_study_that_says_nothing_is_published_once_it_does(tmp_path: Path) -> None:

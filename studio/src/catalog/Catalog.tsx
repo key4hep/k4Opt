@@ -180,6 +180,7 @@ function More({ onMore }: { onMore: () => void }) {
     });
     seen.observe(button.current);
     return () => seen.disconnect();
+    // anew each time: it tells only of a change, and after a step the button may still be near
   });
   return (
     <button ref={button} type="button" className="button more-studies" onClick={onMore}>

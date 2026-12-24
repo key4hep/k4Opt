@@ -93,7 +93,7 @@ export function Published() {
         onList={() => go(list.current.search, list.current.state)}
       />
     );
-  const isLost = isStudy && page === "failed";
+  const isLost = isStudy && page === "failed" && !isOut;
   return (
     <PublishedPage
       theme={theme}

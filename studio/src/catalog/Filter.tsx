@@ -28,7 +28,7 @@ interface Props {
   onToggle: (facet: Facet, value: string) => void;
 }
 
-/** A menu of what to filter the studies by, each choice with the number of studies it would leave. */
+/** A menu of what to filter the studies by, each choice with the number of studies that have it. */
 export function Filter(props: Props) {
   const { name, facets, chosen } = props;
   const { panel, open } = useMenu();
@@ -70,6 +70,15 @@ function Choices({ name, facets, studies, chosen, counts, onToggle }: Props) {
   const isLong = all.reduce((n, [, choices]) => n + choices.length, 0) > LONG;
   const asked = plain(query).trim();
   const most = facets.length > 1 ? SHOWN_OF_SEVERAL : SHOWN;
+  const found = all
+    .map(([facet, choices]) => ({
+      facet,
+      choices,
+      matching: choices.filter(([value]) =>
+        [shownAs(facet, value), value].some((text) => plain(text).includes(asked)),
+      ),
+    }))
+    .filter(({ matching }) => matching.length > 0);
   return (
     <>
       {isLong && (
@@ -82,14 +91,7 @@ function Choices({ name, facets, studies, chosen, counts, onToggle }: Props) {
           onChange={(event) => setQuery(event.target.value)}
         />
       )}
-      {all.map(([facet, choices]) => {
-        const matching = choices.filter(
-          ([value]) =>
-            asked === "" ||
-            plain(shownAs(facet, value)).includes(asked) ||
-            plain(value).includes(asked),
-        );
-        if (matching.length === 0) return null;
+      {found.map(({ facet, choices, matching }) => {
         const groups = groupsOf(
           facet,
           matching,
@@ -139,8 +141,8 @@ function Choices({ name, facets, studies, chosen, counts, onToggle }: Props) {
           </section>
         );
       })}
-      {all.every(([, choices]) => choices.length === 0) && (
-        <p className="none">Nothing to choose</p>
+      {found.length === 0 && (
+        <p className="none">{asked === "" ? "Nothing to choose" : "Nothing matches"}</p>
       )}
     </>
   );
@@ -191,7 +193,7 @@ function groupsOf(
         of: tops.flatMap((top) => [
           top,
           ...common
-            .filter(({ value }) => concepts.get(value) === top.value)
+            .filter(({ value }) => value !== top.value && concepts.get(value) === top.value)
             .sort((a, b) => a.value.localeCompare(b.value, "en", { numeric: true }))
             .map((each) => ({ ...each, isInner: true })),
         ]),
