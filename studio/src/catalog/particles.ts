@@ -59,6 +59,10 @@ export function particlesOf(word: string): string[] {
   return named.get(spelled(word)) ?? [];
 }
 
+/** The names a particle is found by, also those it shares with others: `pion` for each of three. */
+export const namesOf = (particle: string) =>
+  [...named].flatMap(([word, particles]) => (particles.includes(particle) ? [word] : []));
+
 /** Whether `word` says a charge, which is meant as it is written: `e+` is no `e-`. */
 export const isCharged = (word: string) => /[+-]$/.test(spelled(word));
 

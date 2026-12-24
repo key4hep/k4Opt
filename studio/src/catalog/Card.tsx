@@ -1,7 +1,7 @@
 import { day } from "../results/format";
 import type { Entry } from "./entry";
-import { MiniPlot } from "./MiniPlot";
-import { type Indexed, reasons } from "./search";
+import { MiniPlot, Outcome } from "./MiniPlot";
+import { type Indexed, isDescribed, reasons } from "./search";
 import { byOf, few, listed, samplesOf, toneOf, tuned, varied } from "./words";
 
 /** The address of a study: its latest results. */
@@ -48,7 +48,8 @@ export function Varied({ entry, most }: { entry: Entry; most: number }) {
   );
 }
 
-/** A study in a few lines: what it found, what it asks, what it varies, on what and by whom. */
+/** A study in a few lines, each at the same place on every card: its question, its results, what it
+ * varies and on what, and by whom. */
 export function Card({ study, query }: { study: Indexed; query: string }) {
   const { entry } = study;
   const samples = samplesOf(entry);
@@ -59,22 +60,35 @@ export function Card({ study, query }: { study: Indexed; query: string }) {
       data-study={entry.id}
       aria-labelledby={`${entry.id} title`}
     >
-      <MiniPlot entry={entry} />
-      <div className="card-words">
+      <div className="card-head">
         <h2 id={`${entry.id} title`}>{entry.title}</h2>
-        <p className="card-about">{entry.description}</p>
-        <p className="card-varies" title={varied(entry).join(", ")}>
-          <span>Varies</span> <Varied entry={entry} most={3} />
-        </p>
+        {isDescribed(study, query) && <p>{entry.description}</p>}
         <Why study={study} query={query} />
       </div>
-      <div className="card-facts">
+      <MiniPlot entry={entry} />
+      <dl>
+        <div>
+          <dt>Varies</dt>
+          <dd title={varied(entry).join(", ")}>
+            <Varied entry={entry} most={2} />
+          </dd>
+        </div>
+        <div>
+          <dt>{samples.length > 1 ? "Samples" : "Sample"}</dt>
+          <dd title={samples.join(", ")}>{few(samples, 2)}</dd>
+        </div>
+        <div>
+          <dt>Trials</dt>
+          <dd>
+            <Outcome entry={entry} isNamed />
+          </dd>
+        </div>
+      </dl>
+      <div className="card-foot">
         <Detector entry={entry} />
-        <span title={samples.join(", ")}>{few(samples, samples.length > 2 ? 1 : 2)}</span>
-      </div>
-      <div className="card-facts">
-        <span title={entry.authors.join(", ")}>{byOf(entry)}</span>
-        <time dateTime={entry.published}>{day(entry.published)}</time>
+        <span title={entry.authors.join(", ")}>
+          {[byOf(entry), day(entry.published)].filter(Boolean).join(" · ")}
+        </span>
       </div>
     </a>
   );

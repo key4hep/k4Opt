@@ -85,7 +85,7 @@ export function plain(text: string): string {
 }
 
 /** A technical name, also by its words: `ecal.channels`, `EcalChannels`. */
-const withWords = (name: string) =>
+export const withWords = (name: string) =>
   plain(`${name} ${name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[._/-]+/g, " ")}`);
 
 export function indexed(entry: Entry): Indexed {
@@ -170,6 +170,14 @@ function score(study: Indexed, words: Word[]): number {
   return total;
 }
 
+/** Whether a search found a study by its description, and not by its title or detector. */
+export function isDescribed({ entry, first }: Indexed, query: string): boolean {
+  const text = plain(entry.description);
+  return wordsOf(query).some(
+    ({ word }) => word !== "" && !begins(first, word) && (begins(text, word) || within(text, word)),
+  );
+}
+
 /** What a study is built of that a search found it by, where its card does not say it. */
 export function reasons(study: Indexed, query: string): { kind: string; called: string }[] {
   const found = new Map<string, { kind: string; called: string }>();
@@ -228,7 +236,7 @@ export function find(studies: Indexed[], query: string, chosen: Chosen, sort: So
 export type Counts = ReturnType<typeof find>["counts"];
 
 /** How the studies are shown. */
-export const VIEWS = { cards: "Cards", list: "List", table: "Table" } as const;
+export const VIEWS = { list: "List", cards: "Cards", table: "Table" } as const;
 export type View = keyof typeof VIEWS;
 
 /** What the reader asks of the list. */
@@ -255,7 +263,7 @@ export function readAsked(search: string): Asked {
       ]),
     ),
     sort: sort !== null && Object.hasOwn(SORTS, sort) ? (sort as Sort) : null,
-    as: as !== null && Object.hasOwn(VIEWS, as) ? (as as View) : "cards",
+    as: as !== null && Object.hasOwn(VIEWS, as) ? (as as View) : "list",
   };
 }
 
@@ -266,6 +274,6 @@ export function writeAsked({ query, chosen, sort, as }: Asked): string {
   for (const facet of FACET_NAMES)
     for (const value of chosen[facet] ?? []) held.append(facet, value);
   if (sort !== null && sort !== "best") held.set("sort", sort);
-  if (as !== "cards") held.set("as", as);
+  if (as !== "list") held.set("as", as);
   return held.size > 0 ? `?${held}` : "";
 }

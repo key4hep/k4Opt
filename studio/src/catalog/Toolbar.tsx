@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Icon } from "../components/Icon";
 import { count } from "../results/format";
+import type { Entry } from "./entry";
 import { Filter } from "./Filter";
+import { SearchField } from "./SearchField";
 import {
   type Asked,
   type Counts,
@@ -36,24 +38,13 @@ interface Props {
   counts: Counts;
   /** How many studies match. */
   found: number;
+  onOpen: (entry: Entry) => void;
+  onNear: () => void;
 }
 
 /** What the list of studies is searched, filtered and sorted by. */
-export function Toolbar({ studies, asked, onAsk, counts, found }: Props) {
+export function Toolbar({ studies, asked, onAsk, counts, found, onOpen, onNear }: Props) {
   const { query, chosen } = asked;
-  const field = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    const press = (event: KeyboardEvent) => {
-      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
-      if (event.target instanceof Element && event.target.closest("input, select, textarea"))
-        return;
-      event.preventDefault();
-      field.current?.focus();
-      field.current?.select();
-    };
-    window.addEventListener("keydown", press);
-    return () => window.removeEventListener("keydown", press);
-  }, []);
   const toggle = (facet: Facet, value: string) => {
     const held = chosen[facet] ?? [];
     const next = held.includes(value) ? held.filter((v) => v !== value) : [...held, value];
@@ -71,25 +62,13 @@ export function Toolbar({ studies, asked, onAsk, counts, found }: Props) {
     <search className="toolbar">
       <div className="toolbar-top">
         <h1>Detector studies</h1>
-        <label className="search">
-          <Icon name="search" />
-          <span className="hidden">Search the studies</span>
-          <input
-            ref={field}
-            type="search"
-            className="shown"
-            value={query}
-            placeholder="Search detector, sample, evaluator, author …"
-            onChange={(event) => onAsk({ ...asked, query: event.target.value })}
-            onKeyDown={(event) => {
-              if (event.key !== "Escape") return;
-              event.preventDefault(); // some browsers clear the field themselves
-              if (query === "") field.current?.blur();
-              else onAsk({ ...asked, query: "" });
-            }}
-          />
-          <kbd title="Press / to search">/</kbd>
-        </label>
+        <SearchField
+          studies={studies}
+          asked={asked}
+          onAsk={onAsk}
+          onOpen={onOpen}
+          onNear={onNear}
+        />
       </div>
       <div className="toolbar-row">
         <div className="filters">

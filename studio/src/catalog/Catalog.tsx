@@ -47,7 +47,7 @@ interface Props {
   onNear: () => void;
 }
 
-/** The published studies: searched, filtered and sorted, as cards, a list or a table. */
+/** The published studies: searched, filtered and sorted, as a list, cards or a table. */
 export function Catalog({ studies, search, onSearch, onPlace, onOpen, onNear }: Props) {
   const asked = useMemo(() => readAsked(search), [search]);
   const order = orderOf(asked);
@@ -94,19 +94,28 @@ export function Catalog({ studies, search, onSearch, onPlace, onOpen, onNear }: 
     setDrawn(STEP);
     window.scrollTo(0, 0);
   };
+  const openStudy = (entry: Entry) => {
+    onPlace(place(entry.id));
+    onOpen(entry);
+  };
   const open = (event: MouseEvent) => {
     const link = (event.target as Element).closest<HTMLElement>("[data-study]");
     const study = studies.find(({ entry }) => entry.id === link?.dataset.study);
     if (!study || !isPlain(event)) return;
-    follow(event, () => {
-      onPlace(place(study.entry.id));
-      onOpen(study.entry);
-    });
+    follow(event, () => openStudy(study.entry));
   };
   const shown = found.slice(0, drawn);
   return (
     <main className="catalog">
-      <Toolbar studies={studies} asked={asked} onAsk={ask} counts={counts} found={found.length} />
+      <Toolbar
+        studies={studies}
+        asked={asked}
+        onAsk={ask}
+        counts={counts}
+        found={found.length}
+        onOpen={openStudy}
+        onNear={onNear}
+      />
       {found.length === 0 ? (
         <Nothing
           isEmpty={studies.length === 0}
@@ -124,13 +133,13 @@ export function Catalog({ studies, search, onSearch, onPlace, onOpen, onNear }: 
               onSort={(sort) => ask({ ...asked, sort })}
             />
           ) : (
-            <ul className={asked.as === "list" ? "rows" : "cards"}>
+            <ul className={asked.as === "cards" ? "cards" : "rows"}>
               {shown.map((study) => (
                 <li key={study.entry.id}>
-                  {asked.as === "list" ? (
-                    <Row study={study} query={asked.query} />
-                  ) : (
+                  {asked.as === "cards" ? (
                     <Card study={study} query={asked.query} />
+                  ) : (
+                    <Row study={study} query={asked.query} />
                   )}
                 </li>
               ))}

@@ -56,10 +56,12 @@ figure then has no circle or highlighted line.
 beside an objective says which way is better, and blue marks the best trials.
 
 - **Search** for a detector, particle, parameter, evaluator, problem, file or author. Several words narrow the
-  search. `e+` finds positrons alone.
+  search. `e+` finds positrons alone. Suggestions appear as you type: choose a value to filter by it, or a study
+  to open it.
 - **Filter** with the buttons below. Choices of one filter add up, different filters narrow. The number beside a
   choice is how many studies it leaves.
-- **Cards**, **List** and **Table** show the same studies: List says more about each, Table compares them.
+- **List**, **Cards** and **Table** show the same studies: List says most about each, Cards show more at a time,
+  Table compares them.
 - The address holds the search, the filters and the view: copy it to share the list.
 
 **Open a study.** It opens on its map. The address names the study, what you are looking at and the selected

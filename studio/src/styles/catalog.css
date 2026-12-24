@@ -36,20 +36,23 @@ input[type="search"]::-webkit-search-cancel-button {
   white-space: nowrap;
 }
 .search {
-  display: flex;
+  position: relative;
   flex: 1;
+  max-width: 640px;
+  margin-left: auto;
+}
+.search > label {
+  display: flex;
   gap: 10px;
   align-items: center;
-  max-width: 640px;
   height: 40px;
-  margin-left: auto;
   padding: 0 8px 0 13px;
   border: 1px solid var(--border-strong);
   border-radius: 9px;
   background: var(--surface);
   color: var(--muted);
 }
-.search:focus-within {
+.search:focus-within > label {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-wash);
 }
@@ -77,6 +80,43 @@ kbd {
 }
 .search:focus-within kbd {
   visibility: hidden;
+}
+.suggestions {
+  position: absolute;
+  z-index: 3; /* over the studies, below the header */
+  top: calc(100% + 6px);
+  right: 0;
+  left: 0;
+  width: auto;
+  max-height: min(480px, 60dvh);
+  padding: 6px;
+  overflow-y: auto;
+  font-size: 13px;
+}
+.suggestions > div {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: var(--radius);
+  line-height: 1.35;
+  cursor: pointer;
+}
+.suggestions > div[data-first="true"]:not(:first-child) {
+  margin-top: 6px;
+}
+.suggestions > div[data-first="false"] .kind {
+  opacity: 0; /* the one above says it, but not to a screen reader */
+}
+.suggestions > [aria-selected="true"] {
+  background: var(--sunken);
+}
+.suggestions .kind,
+.suggestions .n {
+  color: var(--muted);
+  font-size: 12px;
 }
 .toolbar-row {
   display: flex;
@@ -354,24 +394,28 @@ button.rest {
   background: oklch(0.66 calc(0.14 * var(--c)) var(--h));
 }
 
-/* A study */
+/* A study: the parts of the cards beside each other are lined up */
 .cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(390px, 1fr));
-  gap: 18px;
+  gap: 0 20px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.cards > li {
-  display: flex;
+.cards > li,
+.card {
+  display: grid;
+  grid-row: span 4;
+  grid-template-rows: subgrid;
   min-width: 0;
 }
+.cards > li {
+  margin-bottom: 20px;
+}
 .card {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 18px 20px 14px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--surface);
@@ -394,18 +438,8 @@ button.rest {
 .card:focus-visible {
   outline-offset: 2px;
 }
-.card > .mini {
-  flex: none;
-  height: 222px;
-  padding: 14px 18px 11px;
-}
-.card-words {
-  flex: 1;
-  padding: 12px 18px;
-  border-top: 1px solid var(--border);
-}
 .card h2,
-.card-about {
+.card-head > p:not(.why) {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
@@ -414,21 +448,16 @@ button.rest {
   overflow-wrap: anywhere;
 }
 .card h2 {
-  font-size: 15px;
+  font-size: 16px;
   font-variant-numeric: normal;
-  letter-spacing: -0.008em;
-  line-height: 21px;
+  letter-spacing: -0.011em;
+  line-height: 22px;
 }
-.card-about {
+.card-head > p:not(.why) {
   margin-top: 4px;
   color: var(--muted);
   line-height: 19px;
 }
-.card-varies {
-  margin-top: 8px;
-  line-height: 19px;
-}
-.card-varies span,
 .why > span > span {
   color: var(--muted);
 }
@@ -441,22 +470,80 @@ button.rest {
   line-height: 18px;
   overflow-wrap: anywhere;
 }
-.card-facts {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  justify-content: space-between;
-  margin: 0 18px;
-  font-size: 12px;
-  white-space: nowrap;
+.card .mini {
+  height: 176px;
+  margin: 16px 0 14px;
 }
-.card-facts > span:not(.detector) {
+.card .mini-key {
+  color: var(--text);
+  font-size: inherit;
+}
+.card .mini .mini-key {
+  display: none; /* the facts below say it */
+}
+/* an objective on a line: its name, then its trials */
+.card .mini[data-kind="strips"] {
+  gap: 6px;
+}
+.card .mini[data-kind="strips"] > .mini-top {
+  display: none;
+}
+.card .mini-strip {
+  display: grid;
+  grid-template-columns: 178px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  padding: 0;
+}
+.card .mini-strip .mini-foot {
+  display: block;
+  grid-column: 1;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.card-facts:last-child {
-  padding: 4px 0 14px;
+.card .mini-strip svg {
+  height: 100%;
+  max-height: 34px;
+}
+.card .mini-strip .mini-name + span {
+  display: none;
+}
+.card dl {
+  display: grid;
+  gap: 5px;
+  align-content: start;
+  margin: 0;
+  padding-top: 13px;
+  border-top: 1px solid var(--border);
+}
+.card dl > div {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  gap: 12px;
+  line-height: 19px;
+}
+.card dt {
   color: var(--muted);
+}
+.card dd {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.card-foot {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.card-foot > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Studies one below the other, with more words */
@@ -780,7 +867,7 @@ button.rest {
 .mini .faint {
   stroke: var(--border);
 }
-.mini circle.front {
+:is(.mini, .mini-key) circle.front {
   fill: var(--front);
   stroke: var(--surface);
 }
@@ -791,7 +878,7 @@ button.rest {
 .mini circle.feasible[data-behind="true"] {
   fill-opacity: 0.45;
 }
-.mini .cross {
+:is(.mini, .mini-key) .cross {
   fill: none;
   stroke: var(--infeasible);
   stroke-opacity: 0.75;
@@ -943,6 +1030,9 @@ button.rest {
     width: 100%;
     margin: 0;
   }
+  .suggestions .on {
+    display: none;
+  }
   .search input {
     font-size: 16px; /* a phone zooms in on smaller ones */
   }
@@ -965,7 +1055,10 @@ button.rest {
   }
   .cards {
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
-    gap: 14px;
+    gap: 0 14px;
+  }
+  .cards > li {
+    margin-bottom: 14px;
   }
   .study-row {
     grid-template: none / minmax(0, 1fr);
@@ -1003,7 +1096,8 @@ button.rest {
   }
 }
 @media (pointer: coarse) {
-  .offer {
+  .offer,
+  .suggestions > div {
     min-height: 40px;
   }
   .order select,

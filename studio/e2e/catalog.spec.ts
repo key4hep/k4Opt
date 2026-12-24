@@ -62,10 +62,10 @@ async function publish(page: Page, listed: object = catalog) {
   });
 }
 
-const cards = (page: Page) => page.locator(".card");
-const cardOf = (page: Page, title: string) =>
-  cards(page).filter({ has: page.getByRole("heading", { name: title, exact: true }) });
-const search = (page: Page) => page.getByRole("searchbox", { name: "Search the studies" });
+const listed = (page: Page) => page.locator("[data-study]");
+const rowOf = (page: Page, title: string) =>
+  listed(page).filter({ has: page.getByRole("heading", { name: title, exact: true }) });
+const search = (page: Page) => page.getByRole("combobox", { name: "Search the studies" });
 const count = (page: Page) => page.getByRole("status");
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });
 const filter = (page: Page, name: string) => page.locator(".filter", { hasText: name });
@@ -77,15 +77,15 @@ test("the homepage lists the studies, the last published first, and loads no fig
   page,
 }) => {
   await page.goto("./");
-  await expect(cards(page).getByRole("heading")).toHaveText([synthetic.title, quickstart.title]);
+  await expect(listed(page).getByRole("heading")).toHaveText([synthetic.title, quickstart.title]);
   await expect(count(page)).toHaveText("2 studies");
-  const card = cardOf(page, quickstart.title);
-  await expect(card).toContainText("Varies ECAL cell size");
-  await expect(card).toContainText("CLD_o2_v09");
-  await expect(card.getByRole("img")).toHaveAccessibleName(
+  const row = rowOf(page, quickstart.title);
+  await expect(row).toContainText("VariesECAL cell size");
+  await expect(row).toContainText("CLD_o2_v09");
+  await expect(row.getByRole("img")).toHaveAccessibleName(
     "Angular residual and Fired cells: 2 trials, 2 on the Pareto front",
   );
-  await expect(card.locator("circle.front")).toHaveCount(3); // two trials, and the key
+  await expect(row.locator("circle.front")).toHaveCount(3); // two trials, and the key
   await page.waitForLoadState("networkidle");
   // only the page itself, a font and the catalog: what draws a study comes with a study
   expect(asked.filter((url) => /Study|plotly|useOpening|snapshots/.test(url))).toEqual([]);
@@ -94,15 +94,15 @@ test("the homepage lists the studies, the last published first, and loads no fig
 test("a study is opened, and Back returns to the list as it was", async ({ page }) => {
   await publish(page, many(100));
   await page.goto("./?detector=CLD&sort=trials");
-  await expect(cards(page).first()).toContainText("Study 99");
-  await expect(cards(page)).toHaveCount(24);
-  await page.evaluate(() => window.scrollTo(0, 3000));
-  await expect.poll(() => cards(page).count()).toBeGreaterThan(24);
-  const card = cardOf(page, "Study 71");
-  await card.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await expect(listed(page).first()).toContainText("Study 99");
+  await expect(listed(page)).toHaveCount(24);
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await expect.poll(() => listed(page).count()).toBeGreaterThan(24);
+  const row = rowOf(page, "Study 71");
+  await row.evaluate((element) => element.scrollIntoView({ block: "center" }));
   const y = await scrolled(page);
   // of the made-up ones no snapshot is there: the address names it all the same
-  await card.click();
+  await row.click();
   await expect(heading(page)).toHaveText("This study cannot be shown");
   expect(new URL(page.url()).search).toBe(`?study=${idOf(71)}`);
   problems.length = 0; // the browser's own words on the 404
@@ -110,15 +110,15 @@ test("a study is opened, and Back returns to the list as it was", async ({ page 
   await page.goBack();
   await expect(count(page)).toHaveText("67 of 102 studies");
   await expect.poll(() => scrolled(page)).toBe(y);
-  await expect(cardOf(page, "Study 71")).toBeFocused();
+  await expect(rowOf(page, "Study 71")).toBeFocused();
   expect(new URL(page.url()).search).toBe("?detector=CLD&sort=trials");
   await page.waitForTimeout(150); // it is noted once the page stands still
   await page.reload();
-  await expect(cardOf(page, "Study 71")).toBeInViewport();
+  await expect(rowOf(page, "Study 71")).toBeInViewport();
   await expect.poll(() => scrolled(page)).toBe(y);
 
   // the link above a study leads there, too
-  await cardOf(page, "Study 71").click();
+  await rowOf(page, "Study 71").click();
   await page.getByRole("link", { name: "All studies" }).click();
   await expect(count(page)).toHaveText("67 of 102 studies");
   await expect.poll(() => scrolled(page)).toBe(y);
@@ -135,14 +135,14 @@ test("the way back from a study of a direct link leads to all studies", async ({
   await page.goBack();
   await expect(heading(page)).toHaveText(quickstart.title);
   await page.goForward();
-  await expect(cards(page)).toHaveCount(2);
+  await expect(listed(page)).toHaveCount(2);
 });
 
 test("a click with a key held opens the study elsewhere", async ({ page, context }) => {
   await page.goto("./");
   const [other] = await Promise.all([
     context.waitForEvent("page"),
-    cards(page)
+    listed(page)
       .first()
       .click({ modifiers: ["ControlOrMeta"] }),
   ]);
@@ -180,7 +180,7 @@ test("search and filters narrow the list, and the address says how", async ({ pa
   expect(new URL(page.url()).search).toBe("");
 });
 
-test("the same studies are shown as cards, a list and a table", async ({ page }) => {
+test("the same studies are shown as a list, cards and a table", async ({ page }) => {
   await publish(page, many(30));
   await page.goto("./?detector=IDEA&sort=name");
   const as = (name: string) =>
@@ -192,15 +192,17 @@ test("the same studies are shown as cards, a list and a table", async ({ page })
         links.map((link) => link.querySelector("h2")?.textContent ?? link.textContent),
       );
   await expect(count(page)).toHaveText("10 of 32 studies");
-  const listed = await titles();
-  expect(listed).toEqual([1, 4, 7, 10, 13, 16, 19, 22, 25, 28].map((n) => `Study ${n}`));
-  await as("List").click();
+  const all = await titles();
+  expect(all).toEqual([1, 4, 7, 10, 13, 16, 19, 22, 25, 28].map((n) => `Study ${n}`));
   await expect(page.locator(".study-row")).toHaveCount(10);
   await expect(page.locator(".study-row").first()).toContainText("Evaluatorscalo.photon");
-  expect(await titles()).toEqual(listed);
+  await as("Cards").click();
+  await expect(page.locator(".card")).toHaveCount(10);
+  await expect(page.locator(".card").first()).toContainText("VariesECAL cell size");
+  expect(await titles()).toEqual(all);
   await as("Table").click();
   await expect(page.locator("tbody tr")).toHaveCount(10);
-  expect(await titles()).toEqual(listed);
+  expect(await titles()).toEqual(all);
   expect(new URL(page.url()).search).toBe("?detector=IDEA&sort=name&as=table");
 
   // the head of a column sorts as the menu does
@@ -209,7 +211,7 @@ test("the same studies are shown as cards, a list and a table", async ({ page })
   await head("Trials").getByRole("button").click();
   await expect(head("Trials")).toHaveAttribute("aria-sort", "descending");
   await expect(page.getByLabel("Order")).toHaveValue("trials");
-  expect(await titles()).toEqual([...listed].reverse());
+  expect(await titles()).toEqual([...all].reverse());
 
   // a row leads to its study wherever it is clicked, and Back to the table
   const cell = await page.locator("tbody tr").nth(2).locator("[data-of=samples]").boundingBox();
@@ -218,8 +220,53 @@ test("the same studies are shown as cards, a list and a table", async ({ page })
   expect(new URL(page.url()).search).toBe(`?study=${idOf(22)}`);
   await page.goBack();
   await expect(page.getByRole("link", { name: "Study 22" })).toBeFocused();
-  await as("Cards").click();
-  await expect(cards(page)).toHaveCount(10);
+  await as("List").click();
+  await expect(page.locator(".study-row")).toHaveCount(10);
+  expect(new URL(page.url()).search).toBe("?detector=IDEA&sort=trials");
+  problems.length = 0; // the browser's own words on the 404
+});
+
+test("the search suggests values to filter by, and studies to open", async ({ page }) => {
+  await publish(page, many(30));
+  await page.goto("./");
+  const suggested = page.getByRole("option");
+  const list = page.getByRole("listbox", { name: "Suggestions" });
+  await expect(list).toBeHidden();
+  await search(page).click();
+  await expect(list).toBeVisible();
+  await expect(suggested.first()).toHaveAccessibleName(/^Detector CLD \d+ studies$/);
+
+  // the keys choose, and what is typed before the last words stays
+  await page.keyboard.type("made ide");
+  await expect(suggested.first()).toHaveAccessibleName("Detector IDEA 10 studies");
+  await page.keyboard.press("ArrowDown");
+  await expect(suggested.first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Enter");
+  await expect(list).toBeHidden();
+  await expect(search(page)).toBeFocused();
+  await expect(search(page)).toHaveValue("made");
+  await expect(count(page)).toHaveText("10 of 32 studies");
+  expect(new URL(page.url()).search).toBe("?q=made&detector=IDEA");
+
+  // Escape closes them, then clears, then leaves
+  await page.keyboard.type(" cal");
+  await expect(list).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(list).toBeHidden();
+  await expect(search(page)).toHaveValue("made cal");
+  await page.keyboard.press("Escape");
+  await expect(search(page)).toHaveValue("");
+  await page.keyboard.press("Escape");
+  await expect(search(page)).not.toBeFocused();
+
+  // a study is opened, and Back returns to the list
+  await search(page).fill("study 13");
+  await page.getByRole("option", { name: "Study Study 13" }).click();
+  await expect(heading(page)).toHaveText("This study cannot be shown");
+  expect(new URL(page.url()).search).toBe(`?study=${idOf(13)}`);
+  await page.goBack();
+  await expect(count(page)).toHaveText("1 of 32 studies");
+  await expect(rowOf(page, "Study 13")).toBeFocused();
   problems.length = 0; // the browser's own words on the 404
 });
 
@@ -245,7 +292,7 @@ test("a choice of an old link that no study has can be let go of", async ({ page
 
 test("the keyboard alone finds and opens a study, and another from there", async ({ page }) => {
   await page.goto("./");
-  await expect(cards(page)).toHaveCount(2);
+  await expect(listed(page)).toHaveCount(2);
   await page.keyboard.press("/");
   await expect(search(page)).toBeFocused();
   await page.keyboard.type("nothing/like it");
@@ -266,7 +313,7 @@ test("the keyboard alone finds and opens a study, and another from there", async
   await page.keyboard.press("Escape");
   await expect(filter(page, "Detector")).toBeFocused();
 
-  await cardOf(page, quickstart.title).focus();
+  await rowOf(page, quickstart.title).focus();
   await page.keyboard.press("Enter");
   await expect(heading(page)).toHaveText(quickstart.title);
   await page.locator(".chooser").press("Enter");
@@ -307,9 +354,9 @@ test("a part of Studio that does not arrive is asked for by loading the page aga
   page,
 }) => {
   await page.goto("./");
-  await expect(cards(page)).toHaveCount(2);
+  await expect(listed(page)).toHaveCount(2);
   await page.route("**/assets/Study-*.js", (route) => route.fulfill({ status: 404 }));
-  await cards(page).first().click();
+  await listed(page).first().click();
   await expect(heading(page)).toHaveText("Studio has to be loaded again");
   await page.unroute("**/assets/Study-*.js");
   await page.getByRole("button", { name: "Reload" }).click();
@@ -321,13 +368,17 @@ test("the list fits a phone", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await publish(page, many(30));
   await page.goto("./");
-  await expect(cards(page)).toHaveCount(24);
+  await expect(listed(page)).toHaveCount(24);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await search(page).click();
+  await expect(page.getByRole("listbox", { name: "Suggestions" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await page.keyboard.press("Escape");
   await filter(page, "Detector").click();
   const box = await page.locator(".offers:popover-open").boundingBox();
   expect(box?.x).toBeGreaterThanOrEqual(0);
   expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
-  for (const as of ["list", "table"]) {
+  for (const as of ["cards", "table"]) {
     await page.goto(`./?as=${as}`);
     await expect(page.locator("[data-study]")).toHaveCount(24);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);

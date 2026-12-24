@@ -248,39 +248,45 @@ function Foot({ axis }: { axis: Axis }) {
   );
 }
 
-/** What is plotted, and how the trials ended, which is the key to the marks as well. */
-function Top({ said, entry }: { said: ReactNode; entry: Entry }) {
+/** What is plotted, and how the trials ended. */
+const Top = ({ said, entry }: { said: ReactNode; entry: Entry }) => (
+  <div className="mini-top">
+    {typeof said === "string" ? <span className="mini-name">{said}</span> : said}
+    <Outcome entry={entry} />
+  </div>
+);
+
+/** How the trials ended, which is the key to the marks as well; `isNamed` where a label says that it
+ * is trials. */
+export function Outcome({ entry, isNamed = false }: { entry: Entry; isNamed?: boolean }) {
   const { trials, infeasible, preview } = entry;
   const { front = 0, outside = 0, kind, axes = [] } = preview ?? {};
   const isFront = kind === "front" || (kind === "strips" && axes.length > 1);
-  const of = infeasible > 0 ? String(trials) : count(trials, "trial"); // where it is tight
+  const of = isNamed || infeasible > 0 ? String(trials) : count(trials, "trial"); // where it is tight
   return (
-    <div className="mini-top">
-      {typeof said === "string" ? <span className="mini-name">{said}</span> : said}
-      <span className="mini-key">
-        {front > 0 && (
-          <span>
-            <svg viewBox="-5 -5 10 10" aria-hidden="true">
-              <circle className="front" r="3.8" />
-            </svg>
-            {isFront
-              ? `${front} of ${of} on the front`
-              : front > 1
-                ? `${front} of ${of} equally good`
-                : `best of ${of}`}
-          </span>
-        )}
-        {infeasible > 0 && (
-          <span>
-            <svg viewBox="-5 -5 10 10" aria-hidden="true">
-              <path className="cross" d="M-2.8-2.8 2.8 2.8M-2.8 2.8 2.8-2.8" />
-            </svg>
-            {front === 0
-              ? `no feasible trial of ${trials}`
-              : `${infeasible} infeasible${outside > 0 ? `, ${outside} outside` : ""}`}
-          </span>
-        )}
-      </span>
-    </div>
+    <span className="mini-key">
+      {front > 0 && (
+        <span>
+          <svg viewBox="-5 -5 10 10" aria-hidden="true">
+            <circle className="front" r="3.8" />
+          </svg>
+          {isFront
+            ? `${front} of ${of} on the front`
+            : front > 1
+              ? `${front} of ${of} equally good`
+              : `best of ${of}`}
+        </span>
+      )}
+      {infeasible > 0 && (
+        <span>
+          <svg viewBox="-5 -5 10 10" aria-hidden="true">
+            <path className="cross" d="M-2.8-2.8 2.8 2.8M-2.8 2.8 2.8-2.8" />
+          </svg>
+          {front === 0
+            ? `no feasible trial of ${trials}`
+            : `${infeasible} infeasible${outside > 0 ? `, ${outside} outside` : ""}`}
+        </span>
+      )}
+    </span>
   );
 }

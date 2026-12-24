@@ -6,11 +6,13 @@ import {
   FACET_NAMES,
   find,
   indexed,
+  isDescribed,
   orderOf,
   readAsked,
   reasons,
   writeAsked,
 } from "../src/catalog/search";
+import { suggest, valuesOf } from "../src/catalog/suggest";
 import {
   few,
   limitOf,
@@ -131,12 +133,63 @@ describe("a search", () => {
     expect(find([text, title], "radius", {}, "newest").found).toEqual([text, title]);
   });
 
+  it("says whether it found a study by its description", () => {
+    const plates = indexed(PLATES);
+    expect(isDescribed(plates, "depend")).toBe(true);
+    expect(isDescribed(plates, "plates")).toBe(false);
+    expect(isDescribed(plates, "")).toBe(false);
+  });
+
   it("says which building block it found, where the card does not", () => {
     const [pairs] = ALL;
     if (!pairs) throw new Error("no study");
     expect(reasons(pairs, "pfo.pi0")).toEqual([{ kind: "Evaluator", called: "pfo.pi0" }]);
     expect(reasons(pairs, "threshold")).toEqual([]); // the card says it
     expect(reasons(pairs, "")).toEqual([]);
+  });
+});
+
+describe("the suggestions", () => {
+  const offered = (query: string, chosen: Chosen = {}) =>
+    suggest(ALL, valuesOf(ALL), query, chosen).offered.map(
+      ({ facet, value, n, rest }) => `${facet} ${value} ${n}${rest && ` after ${rest}`}`,
+    );
+
+  it("start with the detectors, samples, evaluators and parameters most studies have", () => {
+    const all = offered("");
+    expect(all[0]).toBe("detector CLD 4");
+    expect(all).toContain("evaluator HitCount 1");
+    expect(new Set(all.map((each) => each.split(" ")[0]))).toEqual(
+      new Set(["detector", "sample", "evaluator", "parameter"]),
+    );
+    expect(all.join()).not.toContain("ALLEGRO_o1_v04"); // its concept stands for it
+  });
+
+  it("find a value by any of its words, a particle by its names", () => {
+    expect(offered("incl")).toEqual(["parameter Plate inclination 1"]);
+    expect(offered("count")).toEqual(["evaluator HitCount 1"]);
+    expect(offered("pion")).toEqual(["sample pi0 1"]);
+    expect(offered("e+")).toEqual(["sample e+ 1"]);
+    expect(offered("nothing like it")).toEqual([]);
+  });
+
+  it("offer every value of what is named itself", () => {
+    expect(offered("evaluator")).toContain("evaluator pfo.pi0 1");
+    expect(offered("evaluator pfo")).toEqual(["evaluator pfo.pi0 1"]);
+  });
+
+  it("go on from the words before, and leave out what would find nothing or is chosen", () => {
+    expect(offered("drift IDE")).toContain("detector IDEA 1 after drift");
+    expect(offered("drift ALLEG")).toEqual([]);
+    expect(offered("IDEA", { detector: ["IDEA"] })).toEqual(["detector IDEA_o1_v04 1"]);
+    expect(offered("IDEA", { sample: ["pi0"] })).toEqual([]);
+  });
+
+  it("name the studies with these words in their titles", () => {
+    const titled = (query: string) =>
+      suggest(ALL, valuesOf(ALL), query, {}).titled.map(({ entry }) => entry.title);
+    expect(titled("two bea")).toEqual(["Two beams again", "Two beams"].sort());
+    expect(titled("IDEA")).toEqual([]);
   });
 });
 
@@ -190,7 +243,7 @@ describe("the address of a list", () => {
       as: "table" as const,
     };
     expect(readAsked(writeAsked(asked))).toEqual(asked);
-    expect(writeAsked({ query: "", chosen: { detector: [] }, sort: null, as: "cards" })).toBe("");
+    expect(writeAsked({ query: "", chosen: { detector: [] }, sort: null, as: "list" })).toBe("");
   });
 
   it("leaves out what Studio does not know", () => {
@@ -198,7 +251,7 @@ describe("the address of a list", () => {
       query: "",
       chosen: { detector: ["CLD"] },
       sort: null,
-      as: "cards",
+      as: "list",
     });
   });
 
