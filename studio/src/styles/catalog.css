@@ -404,7 +404,7 @@ button.rest {
   list-style: none;
 }
 .cards > li,
-.card {
+.study-card {
   display: grid;
   grid-row: span 4;
   grid-template-rows: subgrid;
@@ -413,7 +413,7 @@ button.rest {
 .cards > li {
   margin-bottom: 20px;
 }
-.card {
+.study-card {
   grid-template-columns: minmax(0, 1fr);
   padding: 18px 20px 14px;
   border: 1px solid var(--border);
@@ -426,19 +426,19 @@ button.rest {
     border-color 0.12s,
     box-shadow 0.12s;
 }
-.card:hover {
+.study-card:hover {
   border-color: var(--border-strong);
   box-shadow:
     0 1px 2px #1018280a,
     0 10px 24px -14px #10182833;
 }
-.card:hover h2 {
+.study-card:hover h2 {
   color: var(--accent);
 }
-.card:focus-visible {
+.study-card:focus-visible {
   outline-offset: 2px;
 }
-.card h2,
+.study-card h2,
 .card-head > p:not(.why) {
   display: -webkit-box;
   overflow: hidden;
@@ -447,7 +447,7 @@ button.rest {
   text-wrap: pretty;
   overflow-wrap: anywhere;
 }
-.card h2 {
+.study-card h2 {
   font-size: 16px;
   font-variant-numeric: normal;
   letter-spacing: -0.011em;
@@ -470,45 +470,45 @@ button.rest {
   line-height: 18px;
   overflow-wrap: anywhere;
 }
-.card .mini {
+.study-card .mini {
   height: 176px;
   margin: 16px 0 14px;
 }
-.card .mini-key {
+.study-card .mini-key {
   color: var(--text);
   font-size: inherit;
 }
-.card .mini .mini-key {
+.study-card .mini .mini-key {
   display: none; /* the facts below say it */
 }
 /* an objective on a line: its name, then its trials */
-.card .mini[data-kind="strips"] {
+.study-card .mini[data-kind="strips"] {
   gap: 6px;
 }
-.card .mini[data-kind="strips"] > .mini-top {
+.study-card .mini[data-kind="strips"] > .mini-top {
   display: none;
 }
-.card .mini-strip {
+.study-card .mini-strip {
   display: grid;
   grid-template-columns: 178px minmax(0, 1fr);
   gap: 10px;
   align-items: center;
   padding: 0;
 }
-.card .mini-strip .mini-foot {
+.study-card .mini-strip .mini-foot {
   display: block;
   grid-column: 1;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.card .mini-strip svg {
+.study-card .mini-strip svg {
   height: 100%;
   max-height: 34px;
 }
-.card .mini-strip .mini-name + span {
+.study-card .mini-strip .mini-name + span {
   display: none;
 }
-.card dl {
+.study-card dl {
   display: grid;
   gap: 5px;
   align-content: start;
@@ -516,22 +516,22 @@ button.rest {
   padding-top: 13px;
   border-top: 1px solid var(--border);
 }
-.card dl > div {
+.study-card dl > div {
   display: grid;
   grid-template-columns: 58px minmax(0, 1fr);
   gap: 12px;
   line-height: 19px;
 }
-.card dt {
+.study-card dt {
   color: var(--muted);
 }
-.card dd {
+.study-card dd {
   margin: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.card dd > span:not(.mini-key) {
+.study-card dd > span:not(.mini-key) {
   color: var(--muted);
 }
 .card-foot {

@@ -50,6 +50,21 @@ async function openFile(page: Page, content: string | object, name = "study.json
   });
 }
 
+test("the name of a sample stands above its steps, also after the list of studies", async ({
+  page,
+}) => {
+  await page.goto("./?as=cards"); // whose cards have styles of their own
+  await page.locator(`[data-study="${quickstart.id}"]`).click();
+  const step = map(page)
+    .getByRole("button", { name: /simulation/ })
+    .first();
+  await expect(step).toBeVisible();
+  const name = map(page).locator(".pipeline header").first();
+  const [above, below] = [await name.boundingBox(), await step.boundingBox()];
+  expect((above?.y ?? 0) + (above?.height ?? 0)).toBeLessThanOrEqual((below?.y ?? 0) + 1);
+  expect(Math.abs((above?.x ?? 0) - (below?.x ?? 0))).toBeLessThanOrEqual(24);
+});
+
 test("a study opens on its map, and its results are a click away, and back", async ({ page }) => {
   await page.goto(`./?study=${quickstart.id}&snapshot=${quickstart.snapshot}`);
   await expect(views(page).getByRole("button", { name: "Study" })).toHaveAttribute(

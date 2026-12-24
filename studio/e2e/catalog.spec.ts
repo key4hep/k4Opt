@@ -198,8 +198,8 @@ test("the same studies are shown as a list, cards and a table", async ({ page })
   await expect(page.locator(".study-row")).toHaveCount(10);
   await expect(page.locator(".study-row").first()).toContainText("Evaluatorscalo.photon");
   await as("Cards").click();
-  await expect(page.locator(".card")).toHaveCount(10);
-  await expect(page.locator(".card").first()).toContainText("VariesECAL cell size");
+  await expect(page.locator(".study-card")).toHaveCount(10);
+  await expect(page.locator(".study-card").first()).toContainText("VariesECAL cell size");
   expect(await titles()).toEqual(all);
   await as("Table").click();
   await expect(page.locator("tbody tr")).toHaveCount(10);
