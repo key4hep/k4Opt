@@ -859,6 +859,84 @@ describe("what a parameter sets", () => {
     }
   });
 
+  it("is pointed at past the evaluators above it in a sample, not across them", () => {
+    const targets = ["0/pi0_50gev/low", "0/pi0_50gev/middle", "0/pi0_50gev/pi0"];
+    // a parameter for each, two for the lowest; also in a sample of one stage, whose card is narrow
+    for (const stages of [2, 1]) {
+      const data: Any = structuredClone(grid);
+      const { evaluators, parameters } = data.study.problem.definition;
+      const { nodes, edges } = data.map;
+      const like = nodes.find((n: Any) => n.id === "0/pi0_50gev/pi0");
+      for (const name of ["middle", "low"]) {
+        evaluators[name] = evaluators.pi0;
+        const id = `0/pi0_50gev/${name}`;
+        const defined = ["problem", "evaluators", name];
+        nodes.push({ ...like, id, element: `evaluator:${name}@pi0_50gev`, defined, name });
+        for (const edge of edges.filter((e: Any) => e.target === like.id))
+          edges.push({ ...edge, target: id });
+      }
+      const param = nodes.find((n: Any) => n.name === "ecal_mip_threshold");
+      [...targets, "0/pi0_50gev/low"].forEach((target, k) => {
+        const name = `cut_${k}`;
+        parameters[name] = { title: name, type: "continuous" };
+        data.study.optimization.parameters[name] = { values: [1, 2] };
+        data.map.levels[0].searches.push(name);
+        const id = `parameter:${name}`;
+        nodes.push({ ...param, id, element: id, defined: ["problem", "parameters", name], name });
+        set(data, name, target);
+      });
+      if (stages === 1) {
+        const gone = "0/pi0_50gev/reconstruction";
+        const threshold = edges.find((e: Any) => e.parameter === "ecal_mip_threshold");
+        threshold.target = "0/pi0_50gev/pi0";
+        data.map.nodes = nodes.filter((n: Any) => n.id !== gone);
+        data.map.edges = edges.filter((e: Any) => e.source !== gone && e.target !== gone);
+      }
+      const model = modelOf(data);
+      const deck = layDeck(model, NO_FOLDS);
+      const box = deck.boxes.find((b) => b.kind === "pipeline");
+      if (box?.kind !== "pipeline") throw new Error("no sample");
+      const g = pipeOf(model, box.strip, stageNamesOf(model), NO_FOLDS, runWidth(model));
+      expect(box.strip.stages).toHaveLength(stages);
+      expect(box.strip.evaluators).toHaveLength(3);
+      const wires = deck.wires.filter((w) => w.pairs.some(([a]) => a.startsWith("parameter:cut_")));
+      expect(wires).toHaveLength(4);
+      for (const wire of wires) {
+        const numbers = (wire.d.match(/-?[\d.]+(e-?\d+)?/g) ?? []).map(Number);
+        const isShort = /V[^A-Z]+$/.test(wire.d); // straight down: M x y V y
+        const points: [number, number][] = isShort
+          ? [
+              [numbers[0] ?? 0, numbers[1] ?? 0],
+              [numbers[0] ?? 0, numbers[2] ?? 0],
+            ]
+          : numbers.flatMap((x, i) => (i % 2 ? [] : [[x, numbers[i + 1] ?? 0]]));
+        box.strip.evaluators.forEach((evaluator, i) => {
+          const [left, top] = [box.x + g.evaluatorX, box.y + g.evaluatorY(i)];
+          const [right, bottom] = [left + 200, top + g.evaluatorH];
+          points.slice(1).forEach(([x1, y1], k) => {
+            const [x0, y0] = points[k] ?? [0, 0];
+            const isApart =
+              Math.max(x0, x1) <= left ||
+              Math.min(x0, x1) >= right ||
+              Math.max(y0, y1) <= top ||
+              Math.min(y0, y1) >= bottom;
+            expect(isApart, `${wire.key} across ${evaluator.key}`).toBe(true);
+          });
+          // its arrow ends on the edge of the one it sets
+          const [x, y] = wire.end;
+          if (wire.pairs.some(([, id]) => evaluator.ids.includes(id)))
+            expect(x === left || y === top).toBe(true);
+        });
+        // clear of the tiles beside them
+        const last = stageNamesOf(model).at(-1) ?? "";
+        for (const [x, y] of points)
+          if (y > box.y + g.top) expect(x).toBeGreaterThan(box.x + g.tileX(last) + 148);
+      }
+      const ends = wires.map((w) => w.end.slice(0, 2).join());
+      expect(new Set(ends).size).toBe(4);
+    }
+  });
+
   it("is pointed at once in a step also by a parameter that stands beside the geometry", () => {
     const data: Any = structuredClone(nestedStudy);
     data.map.edges = data.map.edges.filter(

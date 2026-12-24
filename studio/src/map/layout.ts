@@ -115,6 +115,9 @@ interface Spot {
   bottom: XY;
   /** How far right of `top` a wire may still arrive on it. */
   most: number;
+  /** Its upper left corner, where others stand over it in its card: a wire from above comes down
+   * beside them, and arrives there. */
+  under?: XY;
 }
 
 function bend(a: XY, b: XY): string {
@@ -157,7 +160,10 @@ export function stageNamesOf(model: Model): string[] {
 /** How wide what runs is: its tiles, and the cards that stand over it. */
 export function runWidth(model: Model): number {
   const names = stageNamesOf(model);
-  const own = 2 * SIZE.pad + names.length * (SIZE.tile + SIZE.gap) + SIZE.evaluator;
+  const tiles = names.length * (SIZE.tile + SIZE.gap);
+  // past the name of a sample, where arrows come down beside several evaluators
+  const isDeep = model.passes.some((pass) => pass.strips.some((s) => s.evaluators.length > 1));
+  const own = 2 * SIZE.pad + Math.max(tiles, isDeep ? 212 : 0) + SIZE.evaluator;
   // the controls that stand over a pass, side by side after the pass's heading
   const over = model.passes.length > 1 ? [] : model.outer.filter((p) => skipsGeometry(model, p));
   return Math.max(
@@ -449,9 +455,13 @@ export function layDeck(model: Model, folds: Folds): Deck {
           stage >= 0
             ? xRun + pad + stage * (SIZE.tile + SIZE.gap)
             : xRun + pipeW - pad - SIZE.evaluator;
-        return { ...control, column };
+        // how far down its sample the evaluator is that its arrow goes to
+        const part = aimOf(model, pass, control.param)?.part;
+        const depth = pass.strips[0]?.evaluators.findIndex((e) => e.key === part?.key) ?? 0;
+        return { ...control, column, depth };
       })
-      .sort((a, b) => a.column - b.column);
+      // over one column the deepest first, so that no arrow crosses another
+      .sort((a, b) => a.column - b.column || b.depth - a.depth);
     const tallest = Math.max(0, ...controls.map((c) => c.h));
     const headH = isNested
       ? Math.max(
@@ -568,6 +578,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
                   bottom: [xRun + g.evaluatorX + 26, ry + g.evaluatorY(i) + g.evaluatorH],
                   // left of the button that folds the sample
                   most: xRun + g.evaluatorX + SIZE.evaluator - 34,
+                  under: i > 0 ? [xRun + g.evaluatorX, ry + g.evaluatorY(i)] : undefined,
                 },
           );
         });
@@ -649,6 +660,17 @@ export function layDeck(model: Model, folds: Folds): Deck {
 
     // a control sends one wire, to the first card it sets; the others show it on their tile
     let rounds = -1;
+    // those that come down beside other evaluators, to the lowest one first, each in its own lane
+    const lanes = placed
+      .flatMap(({ control }) => {
+        const aim = aimOf(model, pass, control.param);
+        const under = spots.get(aim?.part.ids[0] ?? "")?.under;
+        return under && !aim?.isAtEdge ? [{ control, y: under[1] }] : [];
+      })
+      .sort((a, b) => b.y - a.y)
+      .map((lane) => lane.control);
+    /** The step from lane to lane, where all of them share `room`. */
+    const step = (room: number) => Math.min(4, room / Math.max(1, lanes.length - 1));
     for (const { control, box } of placed) {
       const at = side(box);
       if (control.value !== null) takes.push({ value: control.value, at });
@@ -671,6 +693,12 @@ export function layDeck(model: Model, folds: Folds): Deck {
       const shift = same.indexOf(control) * apart;
       const s: XY = [clamp(clamp(first.top[0]) + shift), box.y + box.h];
       const t: XY = [first.top[0] + shift, first.top[1]];
+      const lane = lanes.indexOf(control);
+      const isUnder = first.under !== undefined;
+      if (first.under) {
+        t[0] = first.under[0];
+        t[1] = first.under[1] + 9 + (lanes.length - 1 - lane) * step(8);
+      }
       const isAround = boxes.some(
         (o) =>
           (o.kind === "pipeline" || o.kind === "evaluator") &&
@@ -688,11 +716,16 @@ export function layDeck(model: Model, folds: Folds): Deck {
         t[1] = ty;
       }
       const drop = s[1] + 10 + rounds * 6;
+      // between the last stage and the evaluators: the leftmost lane goes down furthest
+      const lx = t[0] - 14 - (lanes.length - 1 - lane) * step(8);
+      const ly = s[1] + 17 + lane * step(6);
       const d = isAround
         ? corner([s, [s[0], drop], [gx, drop], [gx, ty], [own.x - 3, ty]], 9)
-        : Math.abs(s[0] - t[0]) < 2
-          ? `M${s[0]} ${s[1]}V${t[1]}`
-          : corner([s, [s[0], s[1] + 14], [t[0], s[1] + 14], t], 10);
+        : isUnder
+          ? corner([s, [s[0], ly], [lx, ly], [lx, t[1]], [t[0] - 3, t[1]]], 9)
+          : Math.abs(s[0] - t[0]) < 2
+            ? `M${s[0]} ${s[1]}V${t[1]}`
+            : corner([s, [s[0], s[1] + 14], [t[0], s[1] + 14], t], 10);
       wires.set(`c|${control.key}`, {
         key: `c|${control.key}`,
         kind: "sets",
@@ -702,7 +735,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
         tone: control.param.level ?? 0,
         isOver: true,
         start: s,
-        end: [t[0], t[1], isAround ? 0 : 90],
+        end: [t[0], t[1], isAround || isUnder ? 0 : 90],
       });
     }
     const low = top + bodyH + (isNested ? 22 : 0);
