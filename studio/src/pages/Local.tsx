@@ -68,7 +68,7 @@ export function Local() {
           selected={selectedOf(shown)}
           onSelect={select}
           onGo={go}
-          title={<h1>{shortName(shown.top)}</h1>}
+          title={<h1>{shown.top.title ?? shortName(shown.top)}</h1>}
           origin={{
             short: "Your file, not checked by k4Opt",
             whole:

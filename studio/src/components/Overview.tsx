@@ -124,6 +124,9 @@ function Provenance({ results, said }: { results: Results; said: string }) {
       <dl>
         {[
           { name: "Recorded name", value: results.name },
+          ...(results.authors.length > 0
+            ? [{ name: "Authors", value: results.authors.join(", ") }]
+            : []),
           { name: "Problem", value: results.problem },
           { name: "Started", value: when(results.created) },
           ...fixed,

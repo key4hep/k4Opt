@@ -1,14 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  fetchCatalog,
-  fetchStudy,
-  linkTo,
-  namesOf,
-  readCatalog,
-  readLink,
-} from "../src/publication";
+import { fetchCatalog, fetchStudy, linkTo, readCatalog, readLink } from "../src/publication";
 import catalog from "./catalog.json";
 
 // biome-ignore lint/suspicious/noExplicitAny: a test changes any part of a catalog
@@ -26,17 +19,22 @@ const answer = (body: BodyInit | null, init?: ResponseInit) => {
 };
 
 describe("the catalog k4opt writes", () => {
-  it("lists the studies, the last published first, by name, detector and snapshot", () => {
+  it("lists the studies, the last published first, with all that is said of them", () => {
     const entries = readCatalog(catalog);
-    expect(entries.map((entry) => entry.name.replace(/-[0-9a-f]+$/, ""))).toEqual([
-      "trade",
-      "quickstart",
+    expect(entries.map((entry) => entry.title)).toEqual([
+      "Barrel radius against its inverse",
+      "Two ECAL cell sizes in a few minutes",
     ]);
-    expect(entries[1]).toEqual({
+    expect(entries[1]).toMatchObject({
       id: ID,
       name: "quickstart-c0d5f75f",
-      detector: "CLD_o2_v09",
+      topics: ["calorimetry"],
+      detector: { concept: "CLD", model: "CLD_o2_v09" },
+      key4hep: { kind: "nightly", date: "2026-12-08" },
+      samples: [{ title: "10 GeV γ", particle: "gamma" }],
+      parameters: [{ title: "ECAL cell size", level: 0 }],
       trials: 2,
+      infeasible: 0,
       published: "2026-12-01T12:00:00+00:00",
       snapshot: SNAPSHOT,
       sha256: SHA256,
@@ -52,6 +50,12 @@ describe("the catalog k4opt writes", () => {
       "with another path for a digest",
       (c: Any) => Object.assign(c.studies[0].snapshot, { sha256: "../../x" }),
       /by no id or digest/,
+    ],
+    ["without a title", (c: Any) => Object.assign(c.studies[0], { title: null }), /title/],
+    [
+      "with a plot Studio does not draw",
+      (c: Any) => Object.assign(c.studies[0].preview, { kind: "pie" }),
+      /of a kind Studio does not draw/,
     ],
   ])("is refused %s", (_, change, message) => {
     const changed = structuredClone(catalog);
@@ -164,23 +168,6 @@ describe("a study larger than Studio opens", () => {
   });
 });
 
-it("tells runs of one study apart in a list, and calls the others by their names", () => {
-  const entries = readCatalog(catalog);
-  const [trade, quick] = entries;
-  if (!trade || !quick) throw new Error("two studies");
-  const again = {
-    ...quick,
-    id: quick.id.replace("c0d5f75f", "1234abcd"),
-    name: "quickstart-1234abcd",
-  };
-  expect([...namesOf([trade, quick, again]).values()]).toEqual([
-    "trade",
-    "quickstart · c0d5f75f",
-    "quickstart · 1234abcd",
-  ]);
-  expect([...namesOf(entries).values()]).toEqual(["trade", "quickstart"]);
-});
-
 describe("a link", () => {
   const INNER = "65603510-0625-5ae4-a3a2-83d74c9cef23"; // as k4opt makes it, from its parent's
   const NONE = { id: ID, snapshot: SNAPSHOT, inner: null, trial: null, effects: null } as const;
@@ -191,7 +178,11 @@ describe("a link", () => {
     const study = { ...link, trial: null, view: "study" } as const;
     expect(linkTo(study)).toBe(`?study=${ID}&snapshot=${SNAPSHOT}`);
     expect(readLink(linkTo(study))).toEqual(study);
+    const latest = { ...study, snapshot: null } as const;
+    expect(linkTo(latest)).toBe(`?study=${ID}`);
+    expect(readLink(linkTo(latest))).toEqual(latest);
     expect(readLink("")).toBeNull();
+    expect(readLink("?detector=CLD&q=pi0")).toBeNull();
   });
 
   it("names what is shown only where it is not what the link shows by itself", () => {
@@ -224,7 +215,7 @@ describe("a link", () => {
   });
 
   it.each([
-    `?study=${ID}`,
+    `?study=${ID}&effects=0123456789abcdef`,
     `?study=https://x.y/z&snapshot=${SNAPSHOT}`,
     `?study=../../x&snapshot=${SNAPSHOT}`,
     `?study=${ID}&snapshot=../x`,

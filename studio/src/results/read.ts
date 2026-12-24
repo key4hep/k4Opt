@@ -101,6 +101,9 @@ export interface Scope {
 export interface Results {
   id: string;
   name: string;
+  /** What the study says of itself; a snapshot of the publication leaves it to the catalog. */
+  title: string | null;
+  authors: string[];
   problem: string;
   detector: string;
   created: string;
@@ -224,6 +227,7 @@ export function readResults(data: unknown): Results {
   const study = fields(form.study, "study");
   const problem = fields(fields(study.problem, "problem").definition, "problem.definition");
   const scope = fields(study.scope, "scope");
+  const about = optional(study.about, "study.about", fields);
   const geometry = fields(study.geometry, "geometry"); // by its file, whatever the problem sets in it
   const optimization = fields(study.optimization, "optimization");
   const searched = list(scope.searched, "scope.searched");
@@ -281,6 +285,8 @@ export function readResults(data: unknown): Results {
   return {
     id: text(study.id, "study.id"),
     name: text(study.name, "study.name"),
+    title: optional(about?.title, "study.about.title", text),
+    authors: list(about?.authors ?? [], "study.about.authors").map((a) => text(a, "an author")),
     problem: text(problem.name, "problem.name"),
     detector: text(geometry.compact, "geometry.compact")
       .replace(/^.*\//, "")

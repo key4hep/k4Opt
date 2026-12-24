@@ -7,6 +7,7 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url)).toSt
 const grid = JSON.parse(read("../tests/fixtures/grid.json"));
 const nested = JSON.parse(read("../tests/fixtures/nested.json"));
 const exact = JSON.parse(read("../tests/effects.json"));
+const [listed] = JSON.parse(read("../tests/catalog.json")).studies; // what the catalog says of a study
 
 const problems: string[] = [];
 test.beforeEach(({ page }) => {
@@ -63,11 +64,10 @@ function published(data: { study: { id: string } }, name: string, made: object) 
   return {
     link: `./?study=${id}&snapshot=${snapshot.slice(0, 16)}&effects=${digest(effects).slice(0, 16)}`,
     entry: {
+      ...listed,
       id,
       name,
-      detector: { concept: "CLD", model: "CLD_o2_v09" },
-      trials: 40,
-      published: "2026-12-01T12:00:00+00:00",
+      title: name,
       snapshot: { sha256: snapshot },
       effects: { sha256: digest(effects) },
     },
@@ -356,11 +356,8 @@ test.describe("published averages", () => {
   /** The publication, whose catalog names the averages `latest`; and what is asked of it. */
   async function publish(page: Page, latest: string | null) {
     const entry = {
+      ...listed,
       id,
-      name: "made-up",
-      detector: { concept: "CLD", model: "CLD_o2_v09" },
-      trials: 40,
-      published: "2026-12-01T12:00:00+00:00",
       snapshot: { sha256: snapshot },
       effects: latest && { sha256: digest(latest) },
     };

@@ -6,6 +6,9 @@ const read = (path: string) => JSON.parse(file(path).toString());
 const expected = read("../tests/expected.json").studies;
 const catalog = read("../tests/catalog.json");
 const EXAMPLE = "quickstart";
+// what the catalog calls the two studies
+const [QUICKSTART, TRADE] = catalog.studies.map((entry: { title: string }) => entry.title);
+const GONE = "A study that is not there";
 const SYNTHETIC = new URL("../tests/fixtures/synthetic.json", import.meta.url).pathname;
 const [quickstart, synthetic] = catalog.studies.map(
   (entry: { id: string; snapshot: { sha256: string } }) => ({
@@ -91,11 +94,15 @@ const places = (page: Page) =>
     return { outline: at(chosen), marks: marks.map(at) };
   });
 
-/** Choose a published study by its name. */
-async function choose(page: Page, name: string) {
+/** Ask for a published study by its title. */
+async function pick(page: Page, title: string) {
   await page.locator(".chooser").click();
-  await page.locator(".menu").getByRole("button", { name }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(name);
+  await page.locator(".menu").getByRole("link", { name: title }).click();
+}
+/** Choose a published study, and wait for it. */
+async function choose(page: Page, title: string) {
+  await pick(page, title);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
 }
 
 /** Figure, table and inspector show `trial` selected, with every value as k4opt words it. */
@@ -248,7 +255,7 @@ test("the panels are resized by dragging and by keyboard, and stay so for anothe
   for (let i = 0; i < 4; i += 1) await page.keyboard.press("ArrowUp");
   expect(await height()).toBe(initialHeight + 4 * 24);
 
-  await choose(page, "trade");
+  await choose(page, TRADE);
   expect(await width()).toBe(dragged);
   await side.dblclick();
   expect(await width()).toBe(initialWidth);
@@ -335,7 +342,7 @@ test("the selected row stays in view in a long table, clear of its heading and t
 test("a published study is chosen by name, and the address names what is shown", async ({
   page,
 }) => {
-  await choose(page, "trade");
+  await choose(page, TRADE);
   await shows(page, "synthetic", 0);
   await expect(page.getByText("Published", { exact: true })).toBeVisible();
   for (const { number } of expected.synthetic.trials) {
@@ -349,17 +356,19 @@ test("a published study is chosen by name, and the address names what is shown",
   await expect(inspector(page).getByText("not measured").first()).toBeVisible();
   await expect(inspector(page)).toContainText("x = 120 is below failed_below");
   await page.goBack();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("quickstart");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(QUICKSTART);
   await page.goForward();
   await shows(page, "synthetic", 3); // the trial, too
 });
 
-test("the page starts with the study published last, and a link opens its own", async ({
-  page,
-}) => {
-  await page.goto("./");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("trade");
-  expect(page.url()).toContain(address(synthetic).slice(1));
+test("a link opens its own study, and one without a snapshot the latest", async ({ page }) => {
+  await page.goto(`./?study=${synthetic.id}`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(TRADE);
+  await expect(page).toHaveTitle(new RegExp(`^${TRADE}`));
+  expect(page.url()).not.toContain("snapshot="); // it stays the link to the latest
+  await toResults(page);
+  await row(page, 1).click();
+  expect(page.url()).toContain(address(synthetic, 1).slice(1)); // a trial is one of a snapshot
   await page.goto(address(quickstart, 1));
   await shows(page, EXAMPLE, 1);
   await page.reload();
@@ -376,7 +385,7 @@ test("a link that names nothing says so, and shows no other study instead", asyn
     await page.goto(link);
     await expect(alert).toContainText(said);
     await expect(page.locator(".plot")).toHaveCount(0);
-    await expect(page.locator(".start .studies button")).toHaveCount(2);
+    await expect(page.getByRole("link", { name: "All studies" })).toBeVisible();
   }
   await page.goto(address(quickstart, 99)); // the study is there, the trial is not
   await expect(alert).toContainText("the study has no trial 99");
@@ -387,7 +396,7 @@ test("a link that names nothing says so, and shows no other study instead", asyn
 test("a publication out of reach is said to be, and asked again", async ({ page }) => {
   await page.unroute("**/data/**");
   await page.route("**/data/**", (route) => route.fulfill({ status: 502 }));
-  await page.goto("./");
+  await page.goto(`./?study=${synthetic.id}`);
   await expect(page.getByText("The published studies are out of reach")).toBeVisible();
   await page.unroute("**/data/**");
   await publish(page);
@@ -398,7 +407,7 @@ test("a publication out of reach is said to be, and asked again", async ({ page 
 });
 
 test("any two quantities are drawn, in any color", async ({ page }) => {
-  await choose(page, "trade");
+  await choose(page, TRADE);
   await expect(points(page)).toHaveCount(6);
   await page.getByLabel("Horizontal axis").selectOption("parameter:radius");
   await page.getByLabel("Vertical axis").selectOption("trial");
@@ -421,7 +430,7 @@ test("a file of one's own is drawn and shown like any other", async ({ page }) =
   await points(page).nth(1).click({ force: true });
   await shows(page, "synthetic", 4);
   await page.getByRole("link", { name: "k4Opt Studio" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("trade");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Detector studies");
 });
 
 test("a file that cannot be opened says why and leaves the open study alone", async ({ page }) => {
@@ -532,12 +541,11 @@ test("a study that takes its time is seen to, and the last one asked for is show
   });
   const brokenOff: string[] = [];
   page.on("requestfailed", (request) => brokenOff.push(request.url()));
-  await page.locator(".chooser").click();
-  await page.locator(".menu").getByRole("button", { name: "trade" }).click();
+  await pick(page, TRADE);
   await expect(page.getByRole("status")).toContainText("Loading the study");
   // what is still there is not to be taken for what was asked for
   await expect(page.locator("main")).toHaveCSS("opacity", "0.45");
-  await choose(page, "quickstart"); // changed one's mind, while the other is on its way
+  await choose(page, QUICKSTART); // changed one's mind, while the other is on its way
   await expect(page.getByRole("status")).toHaveCount(0);
   await expect.poll(() => brokenOff.some((url) => url.includes(synthetic.id))).toBe(true);
   release();
@@ -547,20 +555,19 @@ test("a study that takes its time is seen to, and the last one asked for is show
 });
 
 test("going back to a study that does not load leaves no other in its place", async ({ page }) => {
-  await choose(page, "trade");
+  await choose(page, TRADE);
   await shows(page, "synthetic", 0);
   await page.route(`**/${quickstart.id}/**`, (route) => route.fulfill({ status: 502 }));
   await page.goBack();
   await expect(page.getByRole("alert")).toContainText("cannot be reached just now");
   expect(page.url()).toContain(quickstart.id); // the address names it, and nothing else is shown
   await expect(page.locator(".plot")).toHaveCount(0);
-  await expect(page.locator(".start .studies button")).toHaveCount(2);
+  await expect(page.getByRole("link", { name: "All studies" })).toBeVisible();
   await page.goForward();
   await shows(page, "synthetic", 0);
 
   // chosen on the page, it is the address that stays
-  await page.locator(".chooser").click();
-  await page.locator(".menu").getByRole("button", { name: "quickstart" }).click();
+  await pick(page, QUICKSTART);
   await expect(page.getByRole("alert")).toBeVisible();
   await shows(page, "synthetic", 0);
   expect(page.url()).toContain(synthetic.id);
@@ -570,7 +577,7 @@ test("going back to a study that does not load leaves no other in its place", as
 test("the study shown while another comes back takes no selection, and one given up stays so", async ({
   page,
 }) => {
-  await choose(page, "trade");
+  await choose(page, TRADE);
   let release = () => {};
   const held = new Promise<void>((resolve) => {
     release = resolve;
@@ -639,11 +646,12 @@ test("a study that fails after a Back leaves the address naming the one on scree
     ...listed.studies[0],
     id: quickstart.id.replace("c0d5f75f", "0000aaaa"),
     name: "gone-0000aaaa",
+    title: GONE,
   };
   listed.studies.push(gone);
   await page.route("**/data/catalog.json", (route) => route.fulfill({ json: listed }));
   await page.goto(address(quickstart));
-  await choose(page, "trade");
+  await choose(page, TRADE);
   let release = () => {};
   const held = new Promise<void>((resolve) => {
     release = resolve;
@@ -654,14 +662,13 @@ test("a study that fails after a Back leaves the address naming the one on scree
   });
   await page.goBack(); // the address names quickstart, while trade is still shown
   await expect(page.getByRole("status")).toContainText("Loading the study");
-  await page.locator(".chooser").click();
-  await page.locator(".menu").getByRole("button", { name: "gone" }).click();
+  await pick(page, GONE);
   await expect(page.getByRole("alert")).toContainText("no such study");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("trade");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(TRADE);
   expect(page.url()).toContain(synthetic.id);
   release(); // the answer for quickstart comes, after it was given up
   await page.waitForTimeout(400);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("trade");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(TRADE);
   expect(page.url()).toContain(synthetic.id);
   problems.length = 0; // the browser's own words on the 404
 });
@@ -712,6 +719,7 @@ test("a study that fails leaves the address naming the trial on screen, too", as
     ...listed.studies[0],
     id: quickstart.id.replace("c0d5f75f", "0000aaaa"),
     name: "gone-0000aaaa",
+    title: GONE,
   };
   listed.studies.push(gone);
   await page.route("**/data/catalog.json", (route) => route.fulfill({ json: listed }));
@@ -729,8 +737,7 @@ test("a study that fails leaves the address naming the trial on screen, too", as
   );
   await shows(page, EXAMPLE, 1);
   expect(asked).toEqual([]);
-  await page.locator(".chooser").click();
-  await page.locator(".menu").getByRole("button", { name: "gone" }).click();
+  await pick(page, GONE);
   await expect(page.getByRole("alert")).toContainText("no such study");
   await shows(page, EXAMPLE, 1);
   expect(page.url()).toContain(address(quickstart, 1).slice(1));
@@ -768,7 +775,7 @@ const matches = (page: Page) => page.locator(".cuts > p");
 test("a cut keeps the same trials in figure, table and count, on axes that stay", async ({
   page,
 }) => {
-  await choose(page, "trade");
+  await choose(page, TRADE);
   await expect(points(page)).toHaveCount(6);
   await expect(matches(page)).toHaveText("All 8 trials");
   const before = await ticks(page);
@@ -794,7 +801,7 @@ test("a cut keeps the same trials in figure, table and count, on axes that stay"
 });
 
 test("an outcome is left out as by a cut, of figure, table and count alike", async ({ page }) => {
-  await choose(page, "trade");
+  await choose(page, TRADE);
   const infeasible = page.getByRole("button", { name: /^infeasible/ });
   await infeasible.click();
   await expect(infeasible).toHaveAttribute("aria-pressed", "false");
@@ -807,7 +814,7 @@ test("an outcome is left out as by a cut, of figure, table and count alike", asy
 });
 
 test("the selected trial stays so when a cut leaves it out, and says it", async ({ page }) => {
-  await choose(page, "trade");
+  await choose(page, TRADE);
   await row(page, 1).click();
   await keep(page, "a", "", "400");
   const note = inspector(page).getByText("Does not match the filter.");
@@ -825,7 +832,7 @@ test("the selected trial stays so when a cut leaves it out, and says it", async 
 });
 
 test("sorting keeps the cuts, and the trials kept above the others", async ({ page }) => {
-  await choose(page, "trade");
+  await choose(page, TRADE);
   await keep(page, "a", "300", "400");
   const heading = page.locator("th button", { hasText: /^a/ });
   await heading.click();
@@ -836,7 +843,7 @@ test("sorting keeps the cuts, and the trials kept above the others", async ({ pa
 });
 
 test("choices are kept one by one, and a cut is changed where it stands", async ({ page }) => {
-  await choose(page, "trade");
+  await choose(page, TRADE);
   await page.getByRole("button", { name: "Cut", exact: true }).click();
   const editor = page.getByRole("dialog", { name: "Cut" });
   await editor.getByLabel("Keep trials by").selectOption({ label: "radius" });
@@ -852,7 +859,7 @@ test("choices are kept one by one, and a cut is changed where it stands", async 
 });
 
 test("what opened a panel closes it as well, and another opens its own", async ({ page }) => {
-  await choose(page, "trade");
+  await choose(page, TRADE);
   const cut = page.getByRole("button", { name: "Cut", exact: true });
   const editor = page.getByRole("dialog", { name: "Cut" });
   for (const _ of ["once", "and again"]) {
@@ -879,7 +886,7 @@ test("what opened a panel closes it as well, and another opens its own", async (
 test("what is no range is refused where it is written, and none matching is said", async ({
   page,
 }) => {
-  await choose(page, "trade");
+  await choose(page, TRADE);
   await keep(page, "a", "0,5", "");
   const editor = page.getByRole("dialog", { name: "Cut" });
   await expect(editor.getByRole("alert")).toContainText("Write a number");
@@ -897,12 +904,12 @@ test("what is no range is refused where it is written, and none matching is said
 test("another study starts whole, also one whose trials have the same numbers", async ({
   page,
 }) => {
-  await choose(page, "trade");
+  await choose(page, TRADE);
   await keep(page, "a", "300", "400");
   await expect(matches(page)).toHaveText("3 of 8 trials match");
-  await choose(page, EXAMPLE);
+  await choose(page, QUICKSTART);
   await expect(matches(page)).toHaveText("All 2 trials");
-  await choose(page, "trade");
+  await choose(page, TRADE);
   await expect(matches(page)).toHaveText("All 8 trials");
   expect((await listed(page))[1]).toEqual([]);
 });
@@ -922,7 +929,7 @@ test("the cuts of a private file leave no trace", async ({ page }) => {
 test("many cuts take one line of a laptop, and the plot keeps its height", async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.reload();
-  await choose(page, "trade");
+  await choose(page, TRADE);
   await keep(page, "a", "123.456", "456.789");
   await keep(page, "b", "0.00012345", "0.98765");
   await keep(page, "Trial", "0", "1234567");
@@ -1075,7 +1082,7 @@ test("an image has room for every cut it was made with", async ({ page }) => {
 });
 
 test("a cut is made, changed and removed without a mouse", async ({ page }) => {
-  await choose(page, "trade");
+  await choose(page, TRADE);
   const add = page.getByRole("button", { name: "Cut", exact: true });
   await add.focus();
   await page.keyboard.press("Enter");
@@ -1103,7 +1110,7 @@ test("a cut is made, changed and removed without a mouse", async ({ page }) => {
 });
 
 test("without any outcome, it is an outcome that is asked for", async ({ page }) => {
-  await choose(page, "trade");
+  await choose(page, TRADE);
   for (const name of [/^Pareto front \d/, /^feasible/, /^infeasible/, /^no result/])
     await page.locator(".groups").getByRole("button", { name }).click();
   await expect(matches(page)).toHaveText("0 of 8 trials match. Keep an outcome again.");
@@ -1356,14 +1363,14 @@ test("of many axes the objectives are there at first, and a cut on one put away 
 test("the view stays for another study, its cuts and axes do not, and one of two axes has no lines", async ({
   page,
 }) => {
-  await choose(page, "trade");
+  await choose(page, TRADE);
   await page.getByRole("tab", { name: PARALLEL }).click();
   await drag(page, "a", 0.5, 0);
   await page.getByRole("button", { name: /^Axes/ }).click();
   await page.getByRole("dialog", { name: "Axes" }).getByLabel("radius").uncheck();
   await page.keyboard.press("Escape");
   await expect(page.locator(".axis-of")).toHaveCount(2);
-  await choose(page, EXAMPLE);
+  await choose(page, QUICKSTART);
   await expect(page.locator(".axis-of")).toHaveCount(3);
   await expect(matches(page)).toHaveText("All 2 trials");
 
@@ -1575,7 +1582,7 @@ test("the selected trial is let go of by a click also where the filter hides it"
   page,
 }) => {
   const chosen = page.locator("tr[aria-selected=true]");
-  await choose(page, "trade");
+  await choose(page, TRADE);
   await row(page, 1).click();
   await keep(page, "Trial", "2", "");
   await page.getByLabel("Show excluded trials").uncheck();

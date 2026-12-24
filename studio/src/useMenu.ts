@@ -14,7 +14,7 @@ export function useMenu(): {
   const place = useCallback(() => {
     const box = opener.current?.getBoundingClientRect();
     const element = panel.current;
-    if (!box || !element) return;
+    if (!box || !element?.matches(":popover-open")) return;
     const { width, height } = element.getBoundingClientRect();
     const lowest = window.innerHeight - height - 12;
     const above = box.top - height - 6;
@@ -27,9 +27,11 @@ export function useMenu(): {
     const resized = new ResizeObserver(place);
     resized.observe(panel.current, { box: "border-box" });
     window.addEventListener("resize", place);
+    window.addEventListener("scroll", place); // that of the page, not of a part of it
     return () => {
       resized.disconnect();
       window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place);
     };
   }, [place]);
   useEffect(() => {

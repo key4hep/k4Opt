@@ -40,7 +40,7 @@ h3 {
   outline-offset: 1px;
 }
 .hidden,
-label > input {
+label > input:not(.shown) {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -1468,39 +1468,6 @@ code {
 .chooser:hover {
   background: var(--sunken);
 }
-.studies {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.studies button {
-  display: grid;
-  width: 100%;
-  padding: 8px 12px;
-  border: 0;
-  border-radius: var(--radius);
-  background: none;
-  color: var(--text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.studies button:hover,
-.studies button:focus-visible {
-  background: var(--sunken);
-}
-.studies button[aria-current="true"] {
-  background: var(--accent-wash);
-}
-.studies strong {
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.studies span {
-  color: var(--muted);
-  font-size: 12.5px;
-}
-
 /* Over the page */
 .sheet {
   font: 400 14px / 1.5 var(--font);
@@ -1514,12 +1481,7 @@ code {
   box-shadow: var(--shadow);
   color: var(--text);
 }
-.menu {
-  width: min(440px, calc(100vw - 24px));
-  margin: 0 0 0 12px;
-  padding: 6px;
-}
-.sheet:not(.menu, .editor)::backdrop {
+.sheet:not(.menu, .offers, .editor)::backdrop {
   background: #00000040;
 }
 .sheet > p {
