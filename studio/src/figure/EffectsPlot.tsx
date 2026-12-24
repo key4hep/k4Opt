@@ -92,6 +92,14 @@ export function EffectsPlot(props: Props) {
   // they are back
   if (filling !== null && !matrix.panels.some(({ key }) => key === filling)) setFilling(null);
   if (cell !== null && !matrix.panels.some(({ key }) => key === cell.panel)) setCell(null);
+  // a trial selected in the figure or the table takes the place of what was read, which is of another
+  // point; one of the trials listed there does not, so that they can be gone through
+  const number = selected?.[1] ?? null;
+  const [known, setKnown] = useState(number);
+  if (number !== known) {
+    setKnown(number);
+    if (number !== null) setCell(null);
+  }
   const filled = at.isSingle && matrix.panels.length > 1 ? filling : null;
   // biome-ignore lint/correctness/useExhaustiveDependencies: the theme changes the page's colors
   useEffect(() => {
@@ -186,7 +194,10 @@ export function EffectsPlot(props: Props) {
         <ReadingOf
           reading={reading}
           isExact={matrix.isExact}
-          onSelect={(mark) => onSelect([results.id, mark.trial.number])}
+          onSelect={(mark) => {
+            setKnown(mark.trial.number);
+            onSelect([results.id, mark.trial.number]);
+          }}
           onClose={() => setCell(null)}
         />
       )}
@@ -371,7 +382,7 @@ function ReadingOf(props: {
       </p>
       {nearby.length > 0 && (
         <div className="near">
-          {isExact ? "Trials" : "Nearest trials"}
+          Trials nearest to this point
           {nearby.slice(0, NAMED).map((mark) => (
             <button
               key={mark.trial.number}

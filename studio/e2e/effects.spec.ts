@@ -502,11 +502,12 @@ test("Escape closes the panel and the reading first, wherever the keyboard is", 
   await open(page, made());
   const circle = page.locator('.matrix [data-kind="selected"][data-trial="3"]');
   const reading = page.locator(".reading");
+  await page.locator('tr[data-trial="3"]').click();
   await clickAt(page, "The thickness and The material", 0.32, 0.02);
   await expect(reading).toBeVisible();
   await page.getByRole("button", { name: "Enlarge The thickness and The material" }).click();
   await expect(page.locator(".panel")).toHaveCount(1);
-  await page.locator('tr[data-trial="3"]').click();
+  await page.locator('tr[data-trial="3"]').focus();
   await expect(circle).toHaveCount(1);
   await page.keyboard.press("Escape");
   await expect(page.locator(".panel")).toHaveCount(10);
@@ -591,4 +592,36 @@ test("the scatter plot lets go of the selected one of several trials at one plac
   await keepFrom(page, 6);
   await click();
   await expect(label.filter({ hasText: "trial 5:" })).toHaveCount(0);
+});
+
+test("a trial selected elsewhere closes the reading, and one listed in it does not", async ({
+  page,
+}) => {
+  await open(page, made());
+  const reading = page.locator(".reading");
+  const read = () => clickAt(page, "The thickness and The material", 0.32, 0.02);
+  await read();
+  await expect(reading).toContainText("Trials nearest to this point");
+  const text = (await reading.textContent()) ?? "";
+  const near = reading.getByRole("button", { name: /^Select trial/ });
+  const numbers = await near.allTextContents();
+  expect(numbers.length).toBeGreaterThan(1);
+  for (const [place, number] of numbers.entries()) {
+    await near.nth(place).click();
+    await expect(selected(page)).toHaveAttribute("data-trial", number);
+    await expect(reading).toHaveText(text);
+  }
+  // to select none is to select no other
+  await selected(page).click();
+  await expect(selected(page)).toHaveCount(0);
+  await expect(reading).toBeVisible();
+
+  await page.locator('tr[data-trial="3"]').click(); // in the table
+  await expect(reading).toHaveCount(0);
+  await read(); // with one selected, another average can be read
+  await expect(reading).toBeVisible();
+  const [across, up] = [((5 * 7) % 40) / 40, Math.round(30 * (((5 * 11) % 40) / 40)) / 30];
+  await clickAt(page, "The size and The layers", across, up); // in the figure
+  await expect(selected(page)).toHaveAttribute("data-trial", "5");
+  await expect(reading).toHaveCount(0);
 });
