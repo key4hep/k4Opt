@@ -303,9 +303,10 @@ def _release(path: Path, setup: bytes) -> Build | None:
     """The build of the stable release whose ``setup.sh`` is at ``path``, below
     :data:`RELEASE_BUILDS` as ``<date>/<platform>/key4hep-stack/<id>/setup.sh``; ``None`` for
     anything else."""
-    if not path.is_relative_to(RELEASE_BUILDS):
+    builds = os.path.realpath(RELEASE_BUILDS)  # as ``path`` is
+    if not path.is_relative_to(builds):
         return None
-    match path.relative_to(RELEASE_BUILDS).parts:
+    match path.relative_to(builds).parts:
         case (date, name, "key4hep-stack", _, "setup.sh"):
             return Build("release", date, name, None, {"setup": _sha256(setup)})
     return None

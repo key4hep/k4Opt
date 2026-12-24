@@ -254,6 +254,8 @@ BROKEN_ENTRIES: dict[str, tuple[Change, str]] = {
     "an unknown outcome": (lambda e: e["outcomes"].update(done=0), "has the keys"),
     "a missing key": (lambda e: e.pop("published"), "has the keys"),
     "no title": (lambda e: e.update(title=None), "title is None, not text"),
+    "an empty title": (lambda e: e.update(title=""), "is of no study: about.title"),
+    "no topic": (lambda e: e.update(topics=[]), "is of no study: about.topics"),
     "topics in one text": (lambda e: e.update(topics="calorimetry"), "topics is not a list"),
     "an evaluator without a name": (
         lambda e: e["evaluators"][0].pop("name"),

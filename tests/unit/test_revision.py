@@ -102,6 +102,11 @@ def test_a_file_no_checkout_tracks_has_no_revision(tmp_path: Path) -> None:
         ("https://[broken/study", None),
         ("https://github.com/", None),
         ("javascript:alert(1)", None),
+        ("ada@lxplus.cern.ch:~ada/study.git", None),
+        ("ada@lxplus.cern.ch:/afs/cern.ch/user/a/ada/study.git", None),
+        ("ssh://ada@lxplus.cern.ch/~ada/study.git", None),
+        ("http://127.0.0.1/study", None),
+        ("https://github.com/org/../study", None),
     ],
 )
 def test_a_remote_becomes_a_web_address_of_host_and_path_alone(
@@ -164,6 +169,14 @@ def test_a_link_is_as_the_commit_has_it_only_if_it_leads_where_it_did(tmp_path: 
     (repo / "events.yaml").symlink_to(elsewhere / "d.yaml")
     assert changed("study.yaml", "events.yaml") == ("events.yaml",)
     assert origin_of(repo, files_of(repo, "events.yaml", "study.yaml")) is None
+    # a link that leads up to the root of the file system and down again
+    (repo / "events.yaml").unlink()
+    up = "/".join([".."] * (len(repo.resolve().parts) - 1))
+    (repo / "events.yaml").symlink_to(f"{up}{repo.resolve()}/a.yaml")
+    git(repo, "add", "events.yaml")
+    git(repo, "commit", "--quiet", "--message", "up and down")
+    origin = origin_of(repo, files_of(repo, "events.yaml"))
+    assert origin is not None and origin.changed == ()
 
 
 def test_a_repository_called_after_git_is_read_back() -> None:

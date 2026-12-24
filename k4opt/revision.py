@@ -136,10 +136,12 @@ _SCP = re.compile(r"(?:[^@/:]+@)?([^/:]+):(?!//)(.+)")  # git@github.com:key4hep
 
 def web_address(remote: str) -> str | None:
     """The web address of the repository a git ``remote`` names, made of its host and path alone, so
-    that no user, password, token or port gets into it; ``None`` for a path or a host without a
-    domain."""
+    that no user, password, token or port gets into it; ``None`` for a path, a host without a
+    domain, and a directory of a machine reached by SSH, which would name its user."""
     if match := _SCP.fullmatch(remote):
         host, path = match[1], match[2]
+        if path.startswith("/"):
+            return None
     else:
         try:
             parts = urllib.parse.urlsplit(remote)
@@ -162,9 +164,11 @@ def _is_address(address: str) -> bool:
 
 
 def _address(host: str, path: str) -> str | None:
-    if not re.fullmatch(r"[\w-]+(\.[\w-]+)+", host, re.ASCII) or not re.fullmatch(
-        r"[\w.~+-]+(/[\w.~+-]+)*", path, re.ASCII
-    ):
+    named = re.fullmatch(r"([\w-]+\.)+[a-z][\w-]+", host, re.ASCII | re.IGNORECASE)
+    parts = path.split("/")
+    if not named or not all(re.fullmatch(r"[\w.+-][\w.~+-]*", p, re.ASCII) for p in parts):
+        return None
+    if "." in parts or ".." in parts:
         return None
     return f"https://{host.lower()}/{path}"
 
@@ -182,13 +186,16 @@ def origin_of(folder: Path, files: Mapping[str, str]) -> Origin | None:
         name: [os.path.relpath(step, top) for step in _way(os.path.join(folder, path), top)]
         for name, path in files.items()
     }
+    first = next(iter(paths.values()), [])
+    if not first:
+        return None
     asked = sorted({path for steps in paths.values() for path in steps})
     known = _git(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", *asked], top)
     changes = _git(["diff", "--name-only", "--no-renames", "-z", "HEAD", "--", *asked], top)
     if known is None or changes is None:
         return None
     held = set(known.split("\0"))
-    if not held.issuperset(first := next(iter(paths.values()))) or not first:
+    if not held.issuperset(first):
         return None
     same = held - set(changes.split("\0"))
     changed = tuple(
@@ -213,7 +220,7 @@ def _way(path: str, top: Path) -> list[str]:
     while rest:
         part = rest.pop(0)
         if part == "..":
-            at = os.path.dirname(at)
+            at = os.path.dirname(at).rstrip("/")
         elif part not in ("", "."):
             here = f"{at}/{part}"
             if os.path.islink(here) and len(links) < 40:  # as many as Linux follows
