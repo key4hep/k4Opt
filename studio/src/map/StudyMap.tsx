@@ -36,11 +36,21 @@ import {
   ParamCard,
   PassFrame,
   PipelineCard,
+  Uses,
   useLive,
   ValueCard,
 } from "./Cards";
 import { Details, type Way } from "./Details";
-import { type Box, type Deck, type Folds, firstFolds, idsOfBox, layDeck, NO_FOLDS } from "./layout";
+import {
+  type Box,
+  type Deck,
+  type Folds,
+  firstFolds,
+  idsOfBox,
+  layDeck,
+  NO_FOLDS,
+  setBeside,
+} from "./layout";
 import {
   eventsOf,
   idsOfStrip,
@@ -245,6 +255,7 @@ function FlatPipeline({ strip }: { strip: Strip }) {
   const live = useLive();
   const isShut = live.folds.pipes.has(strip.key);
   const ids = idsOfStrip(strip);
+  const pass = live.model.passes.find((p) => p.strips.includes(strip));
   return (
     <div
       className="card pipeline flat"
@@ -288,10 +299,13 @@ function FlatPipeline({ strip }: { strip: Strip }) {
               data-dim={live.lit !== null && !stage.ids.some((id) => live.lit?.has(id))}
               onClick={() => live.onSelect(live.selected === stage.key ? null : stage.key)}
             >
-              <span>
-                <MapIcon name={stage.title} size={15} />
-                <b>{stage.title}</b>
-              </span>
+              <div>
+                <span>
+                  <MapIcon name={stage.title} size={15} />
+                  <b>{stage.title}</b>
+                </span>
+                <Uses params={pass ? setBeside(live.model, pass, stage, live.hasArrows) : []} />
+              </div>
               <mark data-level={stage.fresh ?? "none"}>{stage.planned}</mark>
             </button>
           ))}

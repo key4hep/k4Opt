@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { pictureOf } from "../src/map/detectors";
-import { arrowEnds, type Box, firstFolds, layDeck, NO_FOLDS, setBeside } from "../src/map/layout";
+import {
+  arrowEnds,
+  type Box,
+  firstFolds,
+  layDeck,
+  NO_FOLDS,
+  pipeOf,
+  runWidth,
+  setBeside,
+  stageNamesOf,
+} from "../src/map/layout";
 import {
   alongOf,
   bestOf,
@@ -791,6 +801,79 @@ describe("what a parameter sets", () => {
     expect(shown(modelOf(data), "radius")["2/gamma/simulation"]).toBe("marked");
   });
 
+  it("is pointed at by arrows that all end on it, however many", () => {
+    const data: Any = structuredClone(grid);
+    const targets = ["0/pi0_50gev/reconstruction", "0/pi0_50gev/pi0", "0/readout"];
+    for (const target of targets)
+      for (let k = 0; k < 9; k++) {
+        const name = `${target.split("/").at(-1)}_${k}`;
+        const { parameters } = data.study.problem.definition;
+        parameters[name] = { title: name, type: "continuous" };
+        data.study.optimization.parameters[name] = { values: [1, 2] };
+        data.map.levels[0].searches.push(name);
+        const node = data.map.nodes.find((n: Any) => n.name === "ecal_mip_threshold");
+        data.map.nodes.push({
+          ...node,
+          id: `parameter:${name}`,
+          element: `parameter:${name}`,
+          defined: ["problem", "parameters", name],
+          name,
+        });
+        set(data, name, target);
+      }
+    const model = modelOf(data);
+    const deck = layDeck(model, NO_FOLDS);
+    const g = pipeOf(
+      model,
+      model.passes[0]?.strips[0] as Any,
+      stageNamesOf(model),
+      NO_FOLDS,
+      runWidth(model),
+    );
+    const strip = deck.boxes.find((b) => b.kind === "pipeline");
+    const loose = deck.boxes.find((b) => b.key === "0/readout");
+    if (!strip || !loose) throw new Error("no cards");
+    const spans: Record<string, [number, number]> = {
+      "0/pi0_50gev/reconstruction": [strip.x + g.tileX("reconstruction"), 148],
+      "0/pi0_50gev/pi0": [strip.x + g.evaluatorX, 200],
+    };
+    for (const target of targets) {
+      const ends = deck.wires
+        .filter(
+          (w) => w.kind === "sets" && w.pairs.some(([a, b]) => b === target && /_\d$/.test(a)),
+        )
+        .map((w) => w.end);
+      expect(ends).toHaveLength(9);
+      const span = spans[target];
+      for (const [x, y] of ends)
+        if (span) {
+          expect(x).toBeGreaterThan(span[0]);
+          expect(x).toBeLessThan(span[0] + span[1]);
+        } else {
+          // round the samples above it, to its left side
+          expect(x).toBe(loose.x);
+          expect(y).toBeGreaterThan(loose.y);
+          expect(y).toBeLessThan(loose.y + loose.h);
+        }
+      if (span) expect(new Set(ends.map(([x]) => x)).size).toBe(9);
+    }
+  });
+
+  it("is pointed at once in a step also by a parameter that stands beside the geometry", () => {
+    const data: Any = structuredClone(nestedStudy);
+    data.map.edges = data.map.edges.filter(
+      (e: Any) => !(e.parameter === "radius" && e.target.endsWith("/geometry")),
+    );
+    set(data, "radius", "0/test.candidate_check");
+    const wires = layDeck(modelOf(data), NO_FOLDS).wires.filter((w) =>
+      w.pairs.some(([a]) => a === "parameter:radius"),
+    );
+    expect(wires).toHaveLength(1);
+    // which is lit for all it sets there
+    expect(wires[0]?.pairs).toHaveLength(2);
+    expect(Object.values(shown(modelOf(data), "radius")).sort()).toEqual(["arrow", "marked"]);
+  });
+
   it("is said of the stage a particle gun runs in, in every sample", () => {
     const data: Any = structuredClone(grid);
     set(data, "ecal_mip_threshold", "0/pi0_50gev/generation");
@@ -1072,7 +1155,16 @@ describe("the picture of a detector", () => {
     const cld = "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml";
     expect(pictureOf(cld)).toMatch(/^data:image\/png/);
     expect(pictureOf(`/cvmfs/somewhere/k4geo/${cld}`)).toBe(pictureOf(cld));
-    expect(pictureOf("FCCee/ALLEGRO/compact/ALLEGRO_o1_v03/ALLEGRO_o1_v03.xml")).toBeDefined();
+    for (const [concept, ...versions] of [
+      ["ALLEGRO", "o1_v03", "o1_v04", "o2_v01"],
+      ["CLD", "o2_v09", "o3_v01"],
+      ["IDEA", "o1_v04", "o2_v01"],
+      ["ILD_FCCee", "v01", "v02"],
+    ])
+      for (const version of versions) {
+        const name = `${concept}_${version}`;
+        expect(pictureOf(`FCCee/${concept}/compact/${name}/${name}.xml`), name).toBeDefined();
+      }
     expect(pictureOf("FCCee/CLD/compact/CLD_o2_v08/CLD_o2_v08.xml")).toBeUndefined();
     expect(pictureOf("CLD_o2_v09.xml")).toBeUndefined();
   });

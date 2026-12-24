@@ -113,6 +113,8 @@ interface Spot {
   right: XY;
   top: XY;
   bottom: XY;
+  /** How far right of `top` a wire may still arrive on it. */
+  most: number;
 }
 
 function bend(a: XY, b: XY): string {
@@ -263,8 +265,11 @@ export function arrowEnds(model: Model, pass: Pass, param: Param): string[] {
   if ((param.level ?? 0) === 0) {
     // beside the geometry, its arrow goes there
     if (!skipsGeometry(model, param)) return [];
-    // past the geometry, to every card: of a sample, to its edge
-    if (isNested) return pass.evaluators.filter((e) => isSetBy(model, e, param)).map((e) => e.key);
+    // past the geometry, to the left of a card: into a sample, to its edge
+    if (isNested) {
+      const key = aimOf(model, pass, param)?.part.key;
+      return pass.evaluators.some((e) => e.key === key) && key !== undefined ? [key] : [];
+    }
   }
   const isOver =
     !isNested || pass.params.includes(param) || pass.values.some((v) => v.param === param);
@@ -367,6 +372,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
     right: [b.x + b.w, y],
     top: [b.x + b.w / 2, b.y],
     bottom: [b.x + b.w / 2, b.y + b.h],
+    most: b.x + b.w - 12,
   });
   const gates = new Map<number, Spot>();
   const takes: { value: Value; at: Spot }[] = [];
@@ -539,6 +545,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
                   right: [xRun + g.w, mid],
                   top: [xRun + g.tileX(stage.title) + 26, ry + g.top + (g.body - 76) / 2],
                   bottom: [xRun + g.tileX(stage.title) + 26, ry + g.top + (g.body + 76) / 2],
+                  most: xRun + g.tileX(stage.title) + SIZE.tile - 12,
                 },
           );
       strip.evaluators.forEach((evaluator, i) => {
@@ -559,6 +566,8 @@ export function layDeck(model: Model, folds: Folds): Deck {
                   // between the events and the button of the heading above it
                   top: [xRun + g.evaluatorX + 81, ry + g.evaluatorY(i)],
                   bottom: [xRun + g.evaluatorX + 26, ry + g.evaluatorY(i) + g.evaluatorH],
+                  // left of the button that folds the sample
+                  most: xRun + g.evaluatorX + SIZE.evaluator - 34,
                 },
           );
         });
@@ -656,9 +665,12 @@ export function layDeck(model: Model, folds: Folds): Deck {
       const own = boxes.find((b) => b.key === first.key);
       if (!own) continue;
       const clamp = (x: number) => Math.min(box.x + box.w - 20, Math.max(box.x + 20, x));
-      const n = controls.filter((c) => c.column === control.column).indexOf(control);
-      const s: XY = [clamp(clamp(first.top[0]) + n * 22), box.y + box.h];
-      const t: XY = [first.top[0] + n * 22, first.top[1]];
+      // side by side where several arrive, all of them on the part
+      const same = controls.filter((c) => aimOf(model, pass, c.param)?.part === aim?.part);
+      const apart = Math.min(22, (first.most - first.top[0]) / Math.max(1, same.length - 1));
+      const shift = same.indexOf(control) * apart;
+      const s: XY = [clamp(clamp(first.top[0]) + shift), box.y + box.h];
+      const t: XY = [first.top[0] + shift, first.top[1]];
       const isAround = boxes.some(
         (o) =>
           (o.kind === "pipeline" || o.kind === "evaluator") &&
@@ -774,9 +786,12 @@ export function layDeck(model: Model, folds: Folds): Deck {
       const tone = param.level ?? 0;
       if (edge.target.endsWith("/geometry")) wire("sets", a, b, pair, tone);
       else if (beside.includes(param) && edge.source === param.key && skipsGeometry(model, param)) {
-        // past the geometry, into the card it sets; what one of the geometry also sets says so itself
+        // past the geometry, into the first card it sets of a step; the others show it themselves
+        const pass = model.passes.find((p) => edge.target.startsWith(`${p.level}/`));
+        const first = spots.get((pass && aimOf(model, pass, param)?.part.ids[0]) ?? "");
+        if (!first) continue;
         const n = beside.indexOf(param);
-        const low = b.left[1] + 14;
+        const low = first.left[1] + 14;
         const x0 = xVary + SIZE.param + 14 + n * 5;
         const x1 = xBuild + SIZE.geometry + 14 + n * 5;
         const isFree = low < geometry.y - 8 || low > geometry.y + geometry.h + 8;
@@ -787,10 +802,10 @@ export function layDeck(model: Model, folds: Folds): Deck {
           [x0, way],
           [x1, way],
           [x1, low],
-          [b.left[0] - 3, low],
+          [first.left[0] - 3, low],
         ]);
-        const into: [number, number, number] = [b.left[0], low, 0];
-        wire("sets", a, { ...b, left: [b.left[0], low] }, pair, tone, path, into);
+        const into: [number, number, number] = [first.left[0], low, 0];
+        wire("sets", a, { ...first, left: [first.left[0], low] }, pair, tone, path, into);
       }
     } else if (edge.kind === "reads" && edge.source.endsWith("/geometry")) {
       const x = passX - 22;

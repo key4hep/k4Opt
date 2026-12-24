@@ -512,6 +512,23 @@ export function evaluatorSays(model: Model, evaluator: Evaluator): string {
   return implemented ?? "no metric declared";
 }
 
+/** The names of the parameters that set a part, where no arrow says so. */
+export function Uses({ params }: { params: Param[] }) {
+  return (
+    params.length > 0 && (
+      <small className="uses">
+        uses{" "}
+        {params.map((param, i) => (
+          <span key={param.name} data-level={param.level ?? 0} title={param.title}>
+            {param.title}
+            {i < params.length - 1 && ", "}
+          </span>
+        ))}
+      </small>
+    )
+  );
+}
+
 export function EvaluatorPart({
   evaluator,
   className = "",
@@ -538,17 +555,7 @@ export function EvaluatorPart({
       <div>
         <b>{evaluator.title}</b>
         <small>{says}</small>
-        {uses.length > 0 && (
-          <small className="uses">
-            uses{" "}
-            {uses.map((param, i) => (
-              <span key={param.name} data-level={param.level ?? 0} title={param.title}>
-                {param.title}
-                {i < uses.length - 1 && ", "}
-              </span>
-            ))}
-          </small>
-        )}
+        <Uses params={uses} />
       </div>
     </Part>
   );

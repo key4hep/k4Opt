@@ -307,6 +307,20 @@ test("a phone shows the same cards one below the other", async ({ page }) => {
   await expect(views(page)).toBeInViewport();
 });
 
+test("a phone names what sets a stage or an evaluator: it has no arrows", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const study = read("../tests/fixtures/grid.json");
+  await openFile(page, study);
+  const stack = map(page).locator(".stack");
+  const threshold = study.study.problem.definition.parameters.ecal_mip_threshold.title;
+  const size = study.study.problem.definition.parameters.ecal_cell_size.title;
+  await expect(stack.locator(".tile", { hasText: "reconstruction" })).toContainText(
+    `uses ${threshold}`,
+  );
+  await expect(stack.locator(".evaluator", { hasText: "readout" })).toContainText(`uses ${size}`);
+  expect(await stack.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+});
+
 test("a sample's details are of the sample, not of its first task", async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await openFile(page, file("../tests/fixtures/nested.json").toString(), "nested.json");

@@ -515,7 +515,8 @@
   background: var(--map-card-2);
   box-shadow: inset 0 0 0 1px var(--map-edge);
 }
-.tile > span {
+.tile > span,
+.stack .tile > div > span {
   display: flex;
   gap: 7px;
   align-items: center;
@@ -577,7 +578,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.map .part.evaluator .uses {
+.map .part .uses {
   display: flex;
   gap: 0.3em;
 }
@@ -1358,6 +1359,12 @@
   color: var(--map-muted);
   font-size: 12.5px;
 }
+.map .stack .tile > div {
+  min-width: 0;
+}
+.map .stack .tile mark {
+  flex: none;
+}
 .map .stack .tile {
   flex-direction: row;
   justify-content: space-between;
@@ -1368,7 +1375,7 @@
   align-self: center;
   margin: 0;
 }
-.map .stack .evaluator {
+.map .stack button.evaluator {
   padding: 9px 11px;
 }
 .stack .flat .evaluator {
