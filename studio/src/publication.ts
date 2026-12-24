@@ -78,9 +78,7 @@ export function readCatalog(data: unknown): Entry[] {
       return {
         id,
         name: text(held.name, `${id}'s name`),
-        detector: text(held.geometry, `${id}'s geometry`)
-          .replace(/^.*\//, "")
-          .replace(/\.xml$/, ""),
+        detector: text(fields(held.detector, `${id}'s detector`).model, `${id}'s detector`),
         trials: finite(held.trials, `${id}'s trials`),
         published: text(held.published, `${id}'s publication`),
         snapshot: digest.slice(0, 16),

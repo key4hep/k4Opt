@@ -10,15 +10,11 @@ A publication is a directory, served as static files or copied anywhere::
 
 A snapshot is the JSON form of a study (:meth:`~k4opt.optimization.StudyResults.to_json`), named
 by its content, so a name stands for one content forever. The catalog has an entry for each study,
-by the study's own id, with what a list of studies shows and sorts by (its name, its problem, the
-detector it starts from and the Key4hep stack, when it was created and published, how many
-trials ended how, how many parameters, objectives and constraints), the snapshot it is
-published at (its path, SHA-256 and size), its software sheet (the same three, none for a study
-that has no directory to read it from) and the averages of its parameters
-(:mod:`k4opt.publication.averages`: the same three, none where there are none, and an entry may
-leave the key out). Reading one is strict: every entry must
-be well formed, its path must be the one its id and SHA-256 give (so it names no other file and
-no URL), and a malformed entry refuses the whole catalog, so that no study goes missing
+by the study's own id, with all that a list of studies shows, searches and sorts by
+(:class:`CatalogEntry`), so that nobody opens a study to find it: what its authors say of it, and
+what k4opt derives from the study itself. It names the study's files by their SHA-256 and size
+alone, which with the id give their paths. Reading one is strict: every entry must be well formed
+(:data:`FORM`), and a malformed one refuses the whole catalog, so that no study goes missing
 unnoticed.
 """
 
@@ -26,13 +22,15 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
-from typing import Any, NoReturn
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, fields
+from pathlib import PurePosixPath
+from typing import Any, NoReturn, cast
 
-from k4opt.frozen import FrozenMap
-from k4opt.optimization import OUTCOMES, StudyResults
+from k4opt.frozen import Json, freeze, thaw
+from k4opt.optimization import OUTCOMES, About, StudyResults
 from k4opt.publication.errors import PublicationError
+from k4opt.software import Build
 
 CATALOG_NAME = "catalog.json"
 CATALOG_FORMAT = "k4opt.catalog/1"
@@ -50,23 +48,35 @@ MAX_EFFECTS_BYTES = 32 * 2**20
 
 _ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
-_ENTRY = (
-    "id",
-    "name",
-    "problem",
-    "geometry",
-    "key4hep",
-    "created",
-    "published",
-    "trials",
-    "outcomes",
-    "parameters",
-    "objectives",
-    "constraints",
-    "snapshot",
-    "software",
-    "effects",
-)
+
+_FILE = {"sha256": str, "bytes": int}
+FORM: Mapping[str, Any] = {
+    "id": str,
+    "name": str,
+    "title": str,
+    "description": str,
+    "authors": [str],
+    "topics": [str],
+    "created": str,
+    "published": str,
+    "trials": int,
+    "outcomes": dict.fromkeys(OUTCOMES, int),
+    "detector": {"concept": (str, None), "model": str},
+    "key4hep": {"kind": str, "date": (str, None), "platform": (str, None), "label": str},
+    "samples": [{"name": str, "title": str, "particle": (str, None)}],
+    "parameters": [{"name": str, "title": str, "level": int}],
+    "objectives": [{"title": str, "metric": str, "direction": str, "level": int}],
+    "constraints": [{"title": str, "metric": str}],
+    "levels": [{"strategy": str, "class": (str, None), "trials": (int, None)}],
+    "problem": (str, None),
+    "evaluators": [{"binding": str, "name": str, "class": str}],
+    "files": [str],
+    "snapshot": _FILE,
+    "software": (_FILE, None),
+    "effects": (_FILE, None),
+}
+"""The form of an entry, each key there: a type, ``(form, None)`` for what may be ``null``,
+``[form]`` for a list, ``{key: form}`` for an object. A number is a count, never negative."""
 
 
 def snapshot_path(study: str, sha256: str) -> str:
@@ -92,194 +102,281 @@ def effects_path(study: str, sha256: str) -> str:
 @dataclass(frozen=True, slots=True)
 class Snapshot:
     """A published snapshot: its ``path`` in the publication, its ``sha256`` and its size in
-    ``bytes``, which a reader checks it by."""
+    ``bytes``, which a reader checks it by. The catalog leaves out the path, which its study's id
+    and SHA-256 give."""
 
     path: str
     sha256: str
     bytes: int
 
     def to_dict(self) -> dict[str, object]:
-        return {"path": self.path, "sha256": self.sha256, "bytes": self.bytes}
+        return {"sha256": self.sha256, "bytes": self.bytes}
 
 
 @dataclass(frozen=True, slots=True)
 class CatalogEntry:
     """A study of the catalog, as its latest published snapshot holds it.
 
-    ``id``, ``name`` and ``created`` are the study's; ``problem`` the name of its problem (``None``
-    if it has none), ``geometry`` the compact file it starts from (relative to the k4geo tree,
-    ``FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml``) and ``key4hep`` the Key4hep build it ran on
-    (``LCG devkey-head, built Sat Nov 7 04:17:32 2026``); ``published`` when this snapshot was
-    published (UTC, ISO 8601). ``trials`` is how many trials the study had, ``outcomes`` how many
-    ended how, every outcome a
-    key: a ``running`` trial was running when it was published. ``parameters``, ``objectives``
-    and ``constraints`` count those of its problem. ``software`` is its software sheet
-    (:class:`~k4opt.publication.SoftwareSheet`), ``None`` for a study published from its JSON form,
-    which has no directory to read what it ran on from; ``effects`` the averages of its parameters,
-    ``None`` where there are none.
+    ``title``, ``description``, ``authors`` and ``topics`` are what its authors say of it, as they
+    last corrected it, so they may differ from what the snapshot holds. The rest is the study's
+    own, nothing of it typed for the catalog:
+
+    * ``id``, ``name`` and ``created``; ``published`` is when this snapshot was first published
+      (UTC, ISO 8601); ``trials`` counts its trials and ``outcomes`` how many ended how, every
+      outcome a key (a ``running`` one was running when it was published);
+    * ``detector`` names the geometry it starts from, by its ``concept`` (``CLD``) and ``model``
+      (``CLD_o2_v09``) where its compact file lies as in k4geo (``<concept>/compact/<model>/``),
+      by the name of the file and no concept anywhere else;
+    * ``key4hep`` is the build it ran on: its ``kind`` (``release``, ``nightly`` or
+      ``unrecognized``), ``date``, ``platform`` and ``label``, the build for a person;
+    * ``samples``, ``parameters`` (those searched), ``objectives`` and ``constraints`` have a
+      title each, as figures call them, and their technical name; ``particle`` is what a particle
+      gun fires; ``level`` is the level of a nested study, 0 the top, and an objective of a level
+      below that is one of the top's too is listed once;
+    * ``levels`` says how the candidates of each level are proposed (``strategy``: ``optuna``,
+      ``grid`` or ``custom``, and then the ``class``) and how many trials it runs, below the top
+      for each candidate of the level above;
+    * ``problem``, ``evaluators`` and ``files`` are what it is built of: the name of its problem,
+      the evaluators by binding, and the files it and its problem include.
+
+    ``software`` is its software sheet (:class:`~k4opt.publication.SoftwareSheet`), ``None`` for a
+    study published from its JSON form, which has no directory to read what it ran on from;
+    ``effects`` the averages of its parameters, ``None`` where there are none.
     """
 
     id: str
     name: str
-    problem: str | None
-    geometry: str
-    key4hep: str
+    title: str
+    description: str
+    authors: tuple[str, ...]
+    topics: tuple[str, ...]
     created: str
     published: str
     trials: int
     outcomes: Mapping[str, int]
-    parameters: int
-    objectives: int
-    constraints: int
+    detector: Mapping[str, str | None]
+    key4hep: Mapping[str, str | None]
+    samples: tuple[Mapping[str, Json], ...]
+    parameters: tuple[Mapping[str, Json], ...]
+    objectives: tuple[Mapping[str, Json], ...]
+    constraints: tuple[Mapping[str, Json], ...]
+    levels: tuple[Mapping[str, Json], ...]
+    problem: str | None
+    evaluators: tuple[Mapping[str, Json], ...]
+    files: tuple[str, ...]
     snapshot: Snapshot
     software: Snapshot | None = None
     effects: Snapshot | None = None
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "outcomes", FrozenMap(self.outcomes))
 
     @property
     def finished(self) -> int:
         """How many of its trials had ended when it was published: all but the running ones."""
         return self.trials - self.outcomes["running"]
 
+    @property
+    def about(self) -> About:
+        """What its authors say of it."""
+        return About(self.title, self.description, self.topics, self.authors)
+
     @classmethod
     def of(
         cls,
         results: StudyResults,
+        about: About,
         snapshot: Snapshot,
         published: str,
         software: Snapshot | None = None,
         effects: Snapshot | None = None,
     ) -> CatalogEntry:
-        """The entry of ``results``, published at ``snapshot`` at the time ``published``, its
-        software sheet at ``software`` and its averages at ``effects``."""
-        spec = results.problem
+        """The entry of ``results``, of which its authors say ``about``, published at ``snapshot``
+        at the time ``published``, its software sheet at ``software`` and its averages at
+        ``effects``."""
+        derived = freeze(_derived(results), "the entry", PublicationError)
+        assert isinstance(derived, Mapping)
         return cls(
             id=results.id,
             name=results.name,
-            problem=spec.name,
-            geometry=spec.geometry,
-            key4hep=results.key4hep,
+            title=about.title,
+            description=about.description,
+            authors=about.authors,
+            topics=about.topics,
             created=results.created,
             published=published,
             trials=len(results.trials),
             outcomes=results.outcomes,
-            parameters=len(spec.parameters),
-            objectives=len(results.study.objectives),
-            constraints=len(results.study.constraints),
             snapshot=snapshot,
             software=software,
             effects=effects,
+            **cast(dict[str, Any], dict(derived)),
         )
 
     def check(self, results: StudyResults) -> None:
         """Refuse ``results`` read from this entry's snapshot if it is not the study the entry
-        describes, as the entry describes it."""
-        found = CatalogEntry.of(results, self.snapshot, self.published, self.software, self.effects)
+        describes, as the entry describes it (what its authors say of it aside)."""
+        found = CatalogEntry.of(
+            results, self.about, self.snapshot, self.published, self.software, self.effects
+        )
         if found != self:
-            differ = [key for key in _ENTRY if getattr(found, key) != getattr(self, key)]
+            differ = [key for key in FORM if getattr(found, key) != getattr(self, key)]
             raise PublicationError(
                 f"{self.snapshot.path} is not the study its catalog entry describes: its "
                 f"{', '.join(differ)} differ"
             )
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "id": self.id,
-            "name": self.name,
-            "problem": self.problem,
-            "geometry": self.geometry,
-            "key4hep": self.key4hep,
-            "created": self.created,
-            "published": self.published,
-            "trials": self.trials,
-            "outcomes": dict(self.outcomes),
-            "parameters": self.parameters,
-            "objectives": self.objectives,
-            "constraints": self.constraints,
-            "snapshot": self.snapshot.to_dict(),
-            "software": None if self.software is None else self.software.to_dict(),
-            "effects": None if self.effects is None else self.effects.to_dict(),
-        }
+        data: dict[str, object] = {}
+        for each in fields(self):
+            value = getattr(self, each.name)
+            data[each.name] = value.to_dict() if isinstance(value, Snapshot) else thaw(value)
+        return data
 
     @classmethod
     def from_dict(cls, data: object, where: str) -> CatalogEntry:
         """The entry ``data`` holds, checked; :class:`PublicationError` naming ``where``."""
-        if isinstance(data, dict):
-            data = {"effects": None} | data
-        entry = _object(data, where, _ENTRY)
-        study = entry["id"]
-        if not isinstance(study, str) or not _ID.fullmatch(study):
-            _refuse(f"{where}.id", f"is {study!r}, not the id of a study")
-        where = f"the entry of study {study}"
-        counts = {
-            key: _count(entry[key], f"{where}: {key}")
-            for key in ("trials", "parameters", "objectives", "constraints")
+        study = data.get("id") if isinstance(data, dict) else None
+        if isinstance(study, str) and _ID.fullmatch(study):
+            where = f"the entry of study {study}"
+        _check(data, FORM, where)
+        assert isinstance(data, dict)
+        assert isinstance(study, str)
+        if not _ID.fullmatch(study):
+            _refuse(f"{where}: id", f"is {study!r}, not the id of a study")
+        if sum(data["outcomes"].values()) != data["trials"]:
+            _refuse(
+                f"{where}: outcomes",
+                f"count {sum(data['outcomes'].values())} trials, not {data['trials']}",
+            )
+        files = {
+            key: _file(data[key], f"{where}: {key}", study, path, most)
+            for key, path, most in (
+                ("snapshot", snapshot_path, MAX_SNAPSHOT_BYTES),
+                ("software", sheet_path, MAX_SHEET_BYTES),
+                ("effects", effects_path, MAX_EFFECTS_BYTES),
+            )
         }
-        outcomes = _object(entry["outcomes"], f"{where}: outcomes", OUTCOMES)
-        tally = {key: _count(value, f"{where}: outcomes.{key}") for key, value in outcomes.items()}
-        if sum(tally.values()) != counts["trials"]:
-            _refuse(
-                f"{where}: outcomes", f"count {sum(tally.values())} trials, not {counts['trials']}"
+        entry = freeze({k: v for k, v in data.items() if k not in files}, where, PublicationError)
+        assert isinstance(entry, Mapping)
+        held: dict[str, Any] = {**entry, **files}
+        return cls(**held)
+
+
+def _derived(results: StudyResults) -> dict[str, object]:
+    """What an entry says of the study of ``results`` that its authors do not write for it."""
+    spec, study, names = results.problem, results.study, results.names
+    objectives: dict[str, dict[str, object]] = {}  # each once, a top one first
+    for level, judged in enumerate((study.objectives, *((o,) for o in study.inner_objectives))):
+        for o in judged:
+            objectives.setdefault(
+                o.label,
+                {
+                    "title": names.objective(o.label),
+                    "metric": o.metric,
+                    "direction": o.direction,
+                    "level": level,
+                },
             )
-        snapshot = _object(entry["snapshot"], f"{where}: snapshot", ("path", "sha256", "bytes"))
-        sha256, size = snapshot["sha256"], snapshot["bytes"]
-        if not isinstance(sha256, str) or not _SHA256.fullmatch(sha256):
-            _refuse(f"{where}: snapshot.sha256", f"is {sha256!r}, not a SHA-256")
-        if _count(size, f"{where}: snapshot.bytes") > MAX_SNAPSHOT_BYTES:
-            _refuse(f"{where}: snapshot.bytes", f"is {size}, more than {MAX_SNAPSHOT_BYTES}")
-        if snapshot["path"] != snapshot_path(study, sha256):
-            _refuse(
-                f"{where}: snapshot.path",
-                f"is {snapshot['path']!r}, not {snapshot_path(study, sha256)!r}, the path its id "
-                "and SHA-256 give",
-            )
-        software = _file(entry, "software", where, study, sheet_path, MAX_SHEET_BYTES)
-        effects = _file(entry, "effects", where, study, effects_path, MAX_EFFECTS_BYTES)
-        for key in ("name", "geometry", "key4hep", "created", "published"):
-            _text(entry[key], f"{where}: {key}")
-        if entry["problem"] is not None:
-            _text(entry["problem"], f"{where}: problem")
-        return cls(
-            id=study,
-            name=entry["name"],
-            problem=entry["problem"],
-            geometry=entry["geometry"],
-            key4hep=entry["key4hep"],
-            created=entry["created"],
-            published=entry["published"],
-            outcomes=tally,
-            snapshot=Snapshot(snapshot["path"], sha256, size),
-            software=software,
-            effects=effects,
-            **counts,
-        )
+    return {
+        "detector": _detector(spec.geometry),
+        "key4hep": _key4hep(results.build),
+        "samples": [
+            {
+                "name": name,
+                "title": names.sample(name),
+                "particle": next(
+                    (
+                        stage.options["particle"]
+                        for stage in sample.stages.values()
+                        if stage.executor == "gun" and "particle" in stage.options
+                    ),
+                    None,
+                ),
+            }
+            for name, sample in spec.samples.items()
+        ],
+        "parameters": [
+            {"name": name, "title": names.parameter(name), "level": level}
+            for level in range(len(study.levels))
+            for name in study.parameters_of(level)
+        ],
+        "objectives": list(objectives.values()),
+        "constraints": [
+            {"title": names.constraint(c.label), "metric": c.metric} for c in study.constraints
+        ],
+        "levels": [
+            {
+                "strategy": level.strategy.kind,
+                "class": (level.strategy.record or {}).get("class"),
+                "trials": len(results.trials) if at == 0 else study.budget(at),
+            }
+            for at, level in enumerate(study.levels)
+        ],
+        "problem": spec.name,
+        "evaluators": [
+            {"binding": binding, "name": made["name"], "class": made["class"]}
+            for binding, made in _objects(results.document, "implementations")
+        ],
+        "files": _included(results.document),
+    }
+
+
+def _detector(geometry: str) -> dict[str, object]:
+    """The detector of the compact file ``geometry``, by where k4geo keeps one."""
+    match PurePosixPath(geometry).parts:
+        case (*_, concept, "compact", model, _):
+            return {"concept": concept, "model": model}
+    return {"concept": None, "model": PurePosixPath(geometry).stem}
+
+
+_KINDS = {"lcg": "nightly"}
+_BUILT = re.compile(r"\w{3} (\w{3}) +(\d{1,2}) .*\b(\d{4})")  # Sat Nov  7 04:17:32 2026
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _key4hep(build: Build) -> dict[str, object]:
+    date = build.release if build.kind == "release" else None
+    if build.built is not None:
+        found = _BUILT.fullmatch(build.built.strip())
+        if found is not None and found[1] in _MONTHS:
+            date = f"{found[3]}-{_MONTHS.index(found[1]) + 1:02}-{int(found[2]):02}"
+    return {
+        "kind": _KINDS.get(build.kind, build.kind),
+        "date": date,
+        "platform": build.platform,
+        "label": build.label,
+    }
+
+
+def _objects(document: Mapping[str, Any], key: str) -> list[tuple[str, Mapping[str, Any]]]:
+    """The objects ``study.json`` holds as ``key``, by name; none if it holds none."""
+    held = document.get(key)
+    return list(held.items()) if isinstance(held, Mapping) else []
+
+
+def _included(document: Mapping[str, Any]) -> list[str]:
+    """The files a study and its problem include (a list of samples, some parameters), by their
+    names in their workspaces: every source but the first of each, which is its own file."""
+    sources: Sequence[Mapping[str, Any]] = document.get("sources") or ()
+    found: list[str] = []
+    for role in ("study", "problem"):
+        found += [str(s["name"]) for s in sources if s["role"] == role][1:]
+    return list(dict.fromkeys(found))
 
 
 def _file(
-    entry: Mapping[str, Any],
-    key: str,
+    held: Mapping[str, Any] | None,
     where: str,
     study: str,
     path: Callable[[str, str], str],
     most: int,
 ) -> Snapshot | None:
-    """The file an entry names under ``key`` besides its snapshot, checked; ``None`` for none."""
-    if entry[key] is None:
+    """The file an entry names, checked; ``None`` for none."""
+    if held is None:
         return None
-    held = _object(entry[key], f"{where}: {key}", ("path", "sha256", "bytes"))
-    digest, count = held["sha256"], held["bytes"]
-    if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
-        _refuse(f"{where}: {key}.sha256", f"is {digest!r}, not a SHA-256")
-    if _count(count, f"{where}: {key}.bytes") > most:
-        _refuse(f"{where}: {key}.bytes", f"is {count}, more than {most}")
-    if held["path"] != path(study, digest):
-        _refuse(
-            f"{where}: {key}.path",
-            f"is {held['path']!r}, not {path(study, digest)!r}, the path its id and SHA-256 give",
-        )
-    return Snapshot(held["path"], digest, count)
+    if not _SHA256.fullmatch(held["sha256"]):
+        _refuse(f"{where}.sha256", f"is {held['sha256']!r}, not a SHA-256")
+    if held["bytes"] > most:
+        _refuse(f"{where}.bytes", f"is {held['bytes']}, more than {most}")
+    return Snapshot(path(study, held["sha256"]), held["sha256"], held["bytes"])
 
 
 @dataclass(frozen=True, slots=True)
@@ -340,7 +437,7 @@ def _refuse(where: str, problem: str) -> NoReturn:
     raise PublicationError(f"{where} {problem}")
 
 
-def _object(value: object, where: str, keys: tuple[str, ...]) -> Mapping[str, Any]:
+def _object(value: object, where: str, keys: Sequence[str]) -> Mapping[str, Any]:
     if not isinstance(value, dict):
         _refuse(where, "is not an object")
     if set(value) != set(keys):
@@ -348,13 +445,23 @@ def _object(value: object, where: str, keys: tuple[str, ...]) -> Mapping[str, An
     return value
 
 
-def _count(value: object, where: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        _refuse(where, f"is {value!r}, not a count")
-    return value
-
-
-def _text(value: object, where: str) -> str:
-    if not isinstance(value, str):
+def _check(value: object, form: Any, where: str) -> None:
+    """Refuse ``value`` unless it is of ``form`` (:data:`FORM`)."""
+    if isinstance(form, tuple):
+        if value is not None:
+            _check(value, form[0], where)
+    elif isinstance(form, list):
+        if not isinstance(value, list):
+            _refuse(where, "is not a list")
+        for index, item in enumerate(value):
+            _check(item, form[0], f"{where}[{index}]")
+    elif isinstance(form, Mapping):
+        held = _object(value, where, tuple(form))
+        for key, each in form.items():
+            at = f"{where}: {key}" if form is FORM else f"{where}.{key}"
+            _check(held[key], each, at)
+    elif form is int:
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            _refuse(where, f"is {value!r}, not a count")
+    elif not isinstance(value, form):
         _refuse(where, f"is {value!r}, not text")
-    return value

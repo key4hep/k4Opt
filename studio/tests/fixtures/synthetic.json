@@ -195,6 +195,13 @@
         "sha256": "88a0f80ad6a999cb1959d7abec6cb1b33c2b040bc58334f83b174b838132b015"
       }
     ],
+    "about": {
+      "title": "Barrel radius against its inverse",
+      "description": "A made-up trade-off on a small geometry, with trials that end in every way.",
+      "topics": [
+        "test data"
+      ]
+    },
     "strategy": {
       "name": "grid",
       "values": {

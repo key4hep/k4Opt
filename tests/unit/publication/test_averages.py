@@ -104,16 +104,9 @@ def test_a_state_published_already_is_not_read_again_to_refuse_an_earlier_one(
     write.check_target(results, tmp_path, entry.snapshot.sha256)
 
 
-def test_a_catalog_from_before_the_averages_is_read(tmp_path: Path, results: StudyResults) -> None:
-    entry = publish(results, tmp_path)
-    data = json.loads((tmp_path / CATALOG_NAME).read_text())
-    assert data["studies"][0].pop("effects") is None
-    assert Catalog.from_json(json.dumps(data)).studies == (entry,)
-
-
 @pytest.mark.parametrize(
     "changed",
-    [{"path": "studies/../x.json"}, {"sha256": "0"}, {"bytes": 2**40}, {"more": 1}],
+    [{"path": "studies/../x.json"}, {"sha256": "../x"}, {"bytes": 2**40}, {"bytes": True}],
 )
 def test_an_entry_names_no_other_file(
     tmp_path: Path, results: StudyResults, changed: dict[str, Any]

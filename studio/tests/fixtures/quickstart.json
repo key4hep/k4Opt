@@ -224,6 +224,13 @@
         "sha256": "fbf9e1e68544402e1d2d7a8a3f50b1ec0e570841834d7b3e06a243d1262e66dd"
       }
     ],
+    "about": {
+      "title": "Two ECAL cell sizes in a few minutes",
+      "description": "The whole workflow with 50 photons for each cell size. Not a measurement.",
+      "topics": [
+        "calorimetry"
+      ]
+    },
     "strategy": {
       "name": "grid",
       "values": {

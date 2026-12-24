@@ -25,7 +25,7 @@ from pathlib import Path
 
 from k4opt import jsonio
 from k4opt.errors import make_dirs, realpath
-from k4opt.optimization import OptimizationError, StudyResults
+from k4opt.optimization import About, OptimizationError, StudyResults
 from k4opt.publication.artifacts import Release, bundled, offer, public_form, still_public
 from k4opt.publication.averages import effects_file, fewer_than_published
 from k4opt.publication.catalog import (
@@ -65,12 +65,15 @@ def publish(
     withheld. With a release, its offer said so to the author, and is not said again. ``warn`` is
     always told of what an earlier publication made public and stays so. Publishing the same state
     of a study again checks what a
-    rerun needs again and adds no snapshot: its software sheet says when it was last checked.
+    rerun needs again and adds no snapshot: its software sheet says when it was last checked, and
+    its entry what its authors say of it now (:attr:`~k4opt.optimization.StudyResults.about`), with
+    the date it had.
     ``effects`` are the averages of its parameters (:mod:`k4opt.optimization.effects`), published
     beside the snapshot; without them, those published of the same snapshot stay, as they do if
     ``effects`` lack some of them because a model failed or none could be fitted. If they cannot be
     written, ``warn`` is told and the study is published without them. Raises
-    :class:`PublicationError` if what would be published looks like it holds a secret (the
+    :class:`PublicationError` if its authors say nothing of it (a study older than its title),
+    what would be published looks like it holds a secret (the
     software sheet included), its snapshot would not read back as a reader reads it
     (:meth:`~k4opt.optimization.StudyResults.from_dict`, within the size and the number of JSON
     values a reader takes), the catalog is malformed, another publication holds its lock, or
@@ -80,6 +83,7 @@ def publish(
     to that state.
     """
     directory = _directory(results, root)
+    about = said(results)
     public = public_snapshot(results)
     data = public.data
     if len(data) > MAX_SNAPSHOT_BYTES:  # a reader refuses it: none is written
@@ -118,9 +122,8 @@ def publish(
     with _locked(directory):
         catalog = _read_catalog(directory)
         current = catalog.study(results.id)
-        made = datetime.now(UTC).isoformat(timespec="seconds")
-        entry = CatalogEntry.of(results, snapshot, made)
-        if current is not None and current.snapshot != snapshot:
+        same = current is not None and current.snapshot == snapshot
+        if current is not None and not same:
             # before anything is written: a refused publication leaves nothing to read
             _refuse_earlier(directory, current, results)
         artifacts = bundled(results.id, approved.pieces)
@@ -133,12 +136,15 @@ def publish(
             [a for a, _ in artifacts],
             warn or (lambda message: None),
         )
-        same = current is not None and current.snapshot == snapshot
         if sheet is not None:
             software: Snapshot | None = sheet[0]
         else:  # its JSON form says nothing of its software: what was published of it stays
             software = current.software if same and current is not None else None
-        entry = replace(current if same and current is not None else entry, software=software)
+        if same and current is not None:  # the same results: neither new nor published again
+            made, averages = current.published, current.effects
+        else:
+            made, averages = datetime.now(UTC).isoformat(timespec="seconds"), None
+        entry = CatalogEntry.of(results, about, snapshot, made, software, averages)
         written: list[Path] = []
         try:  # all of it or nothing: a file of a failed publication is never left to be read
             text = None
@@ -174,6 +180,23 @@ def publish(
                     made_now.unlink(missing_ok=True)
             raise
     return entry
+
+
+def said(results: StudyResults) -> About:
+    """What the authors of ``results`` say of it, which every published study has, for those who
+    look for it; :class:`PublicationError` if they say nothing, or it looks like a secret."""
+    about = results.about
+    if about is None:
+        raise PublicationError(
+            f"study {results.name} has no title, description or topics, which others find it by: "
+            "write them into its study file, and publish it with --about FILE"
+        )
+    found = exposed(about.to_dict(), "the study's")
+    if found:
+        raise PublicationError(
+            f"{found[0].label} looks like it holds {found[0].what}; nothing was published"
+        )
+    return about
 
 
 def check_target(results: StudyResults, root: str | os.PathLike[str], snapshot: str) -> None:

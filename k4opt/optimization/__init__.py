@@ -68,6 +68,7 @@ from k4opt.optimization._spec import About, Level, StrategySpec, StudySpec
 from k4opt.optimization._strategy import STRATEGIES
 from k4opt.optimization._study import STUDY_NAME
 from k4opt.optimization._tradeoffs import RULE_KINDS, Rule, TradeOffs, trade_offs
+from k4opt.optimization.about import load_about
 from k4opt.optimization.errors import OptimizationError, StudyConfigError
 from k4opt.optimization.studymap import (
     MapEdge,
@@ -108,6 +109,7 @@ __all__ = [
     "TradeOffs",
     "TrialResult",
     "evaluate",
+    "load_about",
     "load_results",
     "load_strategy",
     "load_study",

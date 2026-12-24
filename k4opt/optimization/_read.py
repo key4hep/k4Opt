@@ -37,6 +37,7 @@ from k4opt.optimization._study import (
     trial_directories,
     trial_directory,
 )
+from k4opt.optimization.about import corrected
 from k4opt.optimization.errors import OptimizationError
 from k4opt.problem import CandidateError
 from k4opt.problem.candidate import in_domain
@@ -191,6 +192,7 @@ def results_of(
         pareto=pareto_front(trials, scope.criteria),
         warnings=tuple(notes),
         exhausted=ledger.exhausted,
+        corrected=None if scope.parent else corrected(directory),
     )
 
 

@@ -228,9 +228,10 @@ class StudyResults:
     the Pareto front of the feasible ``valid`` ones; ``exhausted`` whether its strategy had
     nothing more to propose (a grid all of whose points were proposed, a search that ended).
     ``directory`` is the study directory it was read from, ``None`` for a study read from its JSON
-    form; ``warnings`` says what the records leave open (evaluator checkouts at another revision)
-    and what the study directory holds besides its trials. Nothing in it is mutable or shared
-    with the study's ledger.
+    form; ``corrected`` what its authors say of it now, if they corrected what it was started with
+    (``about.json``: :attr:`about`); ``warnings`` says what the records leave open (evaluator
+    checkouts at another revision) and what the study directory holds besides its trials. Nothing
+    in it is mutable or shared with the study's ledger.
     """
 
     name: str
@@ -243,6 +244,7 @@ class StudyResults:
     directory: Path | None = None
     warnings: tuple[str, ...] = ()
     exhausted: bool = False
+    corrected: About | None = None
     _numbered: Mapping[int, TrialResult] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -261,17 +263,17 @@ class StudyResults:
         return self.directory / trial_directory(trial.number) / SUMMARY_NAME
 
     @property
-    def key4hep(self) -> str:
-        """The Key4hep build the study ran on, for a person (``LCG devkey-head, built ...``)."""
+    def build(self) -> Build:
+        """The Key4hep build the study ran on."""
         software = self.document["software"]
         assert isinstance(software, Mapping)  # checked when it was read
-        return Build.from_dict(software["build"]).label
+        return Build.from_dict(software["build"])
 
     @property
     def about(self) -> About | None:
-        """What its authors say of the study: its title, description, topics and authors; ``None``
-        for a study that records none."""
-        return recorded_about(self.document.get("about"))
+        """What its authors say of the study: its title, description, topics and authors, as they
+        corrected them last, or else as ``study.json`` records them; ``None`` if neither says."""
+        return self.corrected or recorded_about(self.document.get("about"))
 
     @property
     def origins(self) -> Mapping[str, Origin | None]:

@@ -7,15 +7,17 @@ import dataclasses
 import io
 import json
 import os
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from k4opt.cli import main
 from k4opt.credentials import KEYED, secrets_in
 from k4opt.evaluation import Measurement
-from k4opt.frozen import thaw
+from k4opt.frozen import freeze, thaw
 from k4opt.optimization import OptimizationError, StudyResults, TrialResult, load_results
 from k4opt.publication import (
     CATALOG_NAME,
@@ -26,10 +28,13 @@ from k4opt.publication import (
     open_publication,
     publish,
 )
+from k4opt.publication.catalog import _detector, _included, _key4hep
 from k4opt.publication.exposure import WITHHELD, _snapshot_found, exposed, public_snapshot
 from k4opt.record.results import recorded_message
+from k4opt.software import Build
 from tests.support.common import tree_digest
 from tests.support.evaluators import trade_off
+from tests.support.problems import ABOUT
 from tests.support.software import LABEL
 from tests.support.studies import TRADE, mixed_study, nested_study, optimize_problem, study
 from tests.unit.optimization.conftest import evaluator_from
@@ -60,9 +65,7 @@ def test_a_study_is_published_as_its_json_form_and_named_in_its_catalog(tmp_path
         "trade",
         results.created,
     )
-    # what a list of studies sorts by: the detector it starts from, the Key4hep stack
-    assert (entry.geometry, entry.key4hep) == (results.problem.geometry, LABEL)
-    assert (entry.trials, entry.parameters, entry.objectives, entry.constraints) == (8, 1, 2, 1)
+    assert entry.trials == 8
     assert entry.outcomes == results.outcomes and entry.finished == 8
     assert Catalog.from_json((tmp_path / "pub" / CATALOG_NAME).read_bytes()) == Catalog((entry,))
 
@@ -850,3 +853,205 @@ def test_a_state_from_before_the_strategy_was_exhausted_is_refused(
     with pytest.raises(PublicationError, match=r"holds a later state .* exhausted strategies"):
         publish(state(False), tmp_path / "pub")
     assert Catalog.from_json((tmp_path / "pub" / CATALOG_NAME).read_bytes()).studies == (later,)
+
+
+# --- what the catalog says of a study --------------------------------------------------------
+
+
+def entry_of(root: Path) -> dict[str, Any]:
+    (entry,) = json.loads((root / CATALOG_NAME).read_bytes())["studies"]
+    assert isinstance(entry, dict)
+    return entry
+
+
+def test_the_catalog_says_what_a_study_is_built_of(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """All a list of studies is searched by comes from the study itself; a nested one is named
+    with what each of its levels does."""
+    publish(load_results(nested_study(tmp_path / "s", monkeypatch)), tmp_path / "pub")
+    entry = entry_of(tmp_path / "pub")
+    assert {key: entry[key] for key in ABOUT} == ABOUT and entry["authors"] == []
+    # the mini geometry is of no detector k4geo has: named by its file alone
+    assert entry["detector"] == {"concept": None, "model": "det_v1"}
+    assert entry["key4hep"] == {
+        "kind": "nightly",
+        "date": "2026-11-07",
+        "platform": "x86_64-el9-gcc16-opt",
+        "label": LABEL,
+    }
+    assert entry["samples"] == [{"name": "gamma", "title": "gamma", "particle": "gamma"}]
+    assert entry["parameters"] == [
+        {"name": "radius", "title": "radius", "level": 0},
+        {"name": "x", "title": "x", "level": 1},
+    ]
+    assert entry["objectives"] == [
+        {
+            "title": "ecal_barrel.mean_hit_cells",
+            "metric": "ecal_barrel.mean_hit_cells",
+            "direction": "minimize",
+            "level": 0,
+        },
+        {"title": "seen", "metric": "seen", "direction": "minimize", "level": 1},
+    ]
+    assert entry["levels"] == [
+        {"strategy": "grid", "class": None, "trials": 2},
+        {"strategy": "grid", "class": None, "trials": 3},
+    ]
+    assert entry["problem"] == "trade" and entry["files"] == []
+    assert entry["evaluators"] == [
+        {"binding": "test.cell_count", "name": "test.cell_count", "class": "CellCount"},
+        {
+            "binding": "test.candidate_check",
+            "name": "test.candidate_check",
+            "class": "CandidateCheck",
+        },
+    ]
+    assert not any("path" in (entry[key] or {}) for key in ("snapshot", "software", "effects"))
+
+
+@pytest.mark.parametrize(
+    ("geometry", "detector"),
+    [
+        ("FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml", ("CLD", "CLD_o2_v09")),
+        ("FCCee/ILD_FCCee/compact/ILD_FCCee_v01/mine.xml", ("ILD_FCCee", "ILD_FCCee_v01")),
+        ("/home/me/k4geo/FCCee/IDEA/compact/IDEA_o1_v04/x.xml", ("IDEA", "IDEA_o1_v04")),
+        ("compact/det_v1/det_v1.xml", (None, "det_v1")),
+        ("geometry/Sandwich.v2.xml", (None, "Sandwich.v2")),
+        ("Calo.xml", (None, "Calo")),
+    ],
+)
+def test_a_detector_is_named_by_where_its_geometry_lies(
+    geometry: str, detector: tuple[str | None, str]
+) -> None:
+    concept, model = detector
+    assert _detector(geometry) == {"concept": concept, "model": model}
+
+
+@pytest.mark.parametrize(
+    ("build", "expected"),
+    [
+        (("lcg", "devkey-head", "Tue Dec  8 02:09:23 2026"), ("nightly", "2026-12-08")),
+        (("lcg", "devkey-head", "Tue Dec 18 02:09:23 CET 2026"), ("nightly", "2026-12-18")),
+        (("lcg", "devkey-head", "some day"), ("nightly", None)),
+        (("release", "2026-04-08", None), ("release", "2026-04-08")),
+        (("unrecognized", None, None), ("unrecognized", None)),
+    ],
+)
+def test_a_key4hep_build_is_named_by_its_kind_and_date(
+    build: tuple[Any, str | None, str | None], expected: tuple[str, str | None]
+) -> None:
+    kind, release, built = build
+    found = _key4hep(Build(kind, release, "x86_64-el9-gcc16-opt", built, {}))
+    assert (found["kind"], found["date"]) == expected
+
+
+def test_the_files_a_study_shares_are_named_but_not_its_own() -> None:
+    sources = [
+        {"role": "study", "name": "studies/a.yaml"},
+        {"role": "study", "name": "parameters/ecal.yaml"},
+        {"role": "problem", "name": "problems/a.yaml"},
+        {"role": "problem", "name": "samples/photons.yaml"},
+        {"role": "problem", "name": "parameters/ecal.yaml"},
+    ]
+    assert _included({"sources": sources}) == ["parameters/ecal.yaml", "samples/photons.yaml"]
+    assert _included({}) == []
+
+
+def said_in(path: Path, title: str) -> str:
+    """A file that says ``title`` of a study, as its author would edit it."""
+    path.write_text(yaml.safe_dump(ABOUT | {"title": title, "authors": ["Ada Example"]}))
+    return str(path)
+
+
+def test_a_correction_is_kept_with_the_study_and_never_lost(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Published, corrected, resumed, published again, exported and published elsewhere: the
+    catalog says what its author said last, and a snapshot what the study was started with."""
+    from k4opt.publication import write
+    from k4opt.software import keep
+
+    monkeypatch.setattr(keep, "checkout", lambda path, release, excluded=(): None)
+    days = iter(range(1, 9))
+
+    class Clock:
+        @staticmethod
+        def now(zone: Any) -> datetime:
+            return datetime(2026, 12, next(days), tzinfo=zone)
+
+    monkeypatch.setattr(write, "datetime", Clock)
+    study, pub = mixed_study(tmp_path / "s", trials=4), tmp_path / "pub"
+
+    def run(*args: str, root: Path = pub) -> dict[str, Any]:
+        out, err = io.StringIO(), io.StringIO()
+        command = ["publish", str(study), "--output", str(root), "--yes", "--no-effects", *args]
+        assert main(command, stdout=out, stderr=err) == 0, err.getvalue()
+        entry = entry_of(root)
+        assert f"title       {entry['title']}" in out.getvalue()  # said before it is published
+        return entry
+
+    def recorded(entry: dict[str, Any], root: Path = pub) -> str:
+        path = f"studies/{entry['id']}/snapshots/{entry['snapshot']['sha256'][:16]}.json"
+        title = json.loads((root / path).read_text())["study"]["about"]["title"]
+        assert isinstance(title, str)
+        return title
+
+    first = run()
+    assert first["title"] == ABOUT["title"] and first["published"][:10] == "2026-12-01"
+    document = (study / "study.json").read_bytes()
+    second = run("--about", said_in(tmp_path / "said.yaml", "Corrected"))
+    assert second["title"] == "Corrected" and second["authors"] == ["Ada Example"]
+    # the same results: the same snapshot, and not published anew
+    assert (second["snapshot"], second["published"]) == (first["snapshot"], first["published"])
+    assert (study / "study.json").read_bytes() == document
+    optimize_problem(tmp_path / "s.yaml", [trade_off()], study, more=2, resume=True)
+    third = run()  # not said again
+    assert third["title"] == "Corrected" and third["snapshot"] != first["snapshot"]
+    assert third["trials"] == 6 and third["published"] > first["published"]
+    assert recorded(third) == ABOUT["title"]
+    assert open_publication(pub).catalog().studies[0].title == "Corrected"
+    open_publication(pub).study(open_publication(pub).catalog().studies[0])  # it holds up
+    # an export stands alone, so it says what the catalog would
+    out = io.StringIO()
+    command = ["study", "export", str(study), "--format", "json", "--no-effects"]
+    assert main(command, stdout=out, stderr=io.StringIO()) == 0
+    exported = StudyResults.from_dict(json.loads(out.getvalue()))
+    assert exported.about is not None and exported.about.title == "Corrected"
+    elsewhere = tmp_path / "elsewhere"
+    assert run(root=elsewhere)["title"] == "Corrected"
+    assert recorded(entry_of(elsewhere), elsewhere) == ABOUT["title"]
+
+
+def test_a_study_that_says_nothing_is_published_once_it_does(tmp_path: Path) -> None:
+    results = load_results(mixed_study(tmp_path / "s", trials=2))
+    document = {k: v for k, v in results.document.items() if k != "about"}  # as an older one
+    (tmp_path / "s" / "study.json").write_text(json.dumps(thaw(freeze(document, "s", ValueError))))
+    command = ["publish", str(tmp_path / "s"), "--output", str(tmp_path / "pub")]
+    err = io.StringIO()
+    assert main(command, stdout=io.StringIO(), stderr=err) == 1
+    assert "has no title, description or topics" in err.getvalue() and "--about" in err.getvalue()
+    assert not (tmp_path / "pub").exists()
+    said = said_in(tmp_path / "said.yaml", "Now it does")
+    command += ["--about", said, "--yes", "--no-effects"]
+    assert main(command, stdout=io.StringIO(), stderr=err) == 0
+    assert entry_of(tmp_path / "pub")["title"] == "Now it does"
+
+
+def test_a_correction_that_cannot_be_published_is_not_kept(tmp_path: Path) -> None:
+    study = mixed_study(tmp_path / "s", trials=2)
+    path = tmp_path / "said.yaml"
+    command = ["publish", str(study), "--output", str(tmp_path / "pub"), "--about", str(path)]
+    for text, message in (
+        ("title: Only a title\n", "missing description, topics"),
+        ("- a list\n", "must be a mapping"),
+        (yaml.safe_dump(ABOUT | {"description": f"password={'hunter2' * 3}"}), "looks like it"),
+    ):
+        path.write_text(text)
+        err = io.StringIO()
+        assert main(command, stdout=io.StringIO(), stderr=err) == 1
+        assert message in err.getvalue()
+        assert not (study / "about.json").exists() and not (tmp_path / "pub").exists()
+    (study / "about.json").write_text("{}")
+    with pytest.raises(OptimizationError, match=r"cannot read .*about\.json: about"):
+        load_results(study)

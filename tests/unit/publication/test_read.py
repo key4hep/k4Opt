@@ -239,17 +239,26 @@ def test_a_redirect_is_refused_not_followed(published: Path, server: Server) -> 
 
 Change = Callable[[dict[str, Any]], object]
 BROKEN_ENTRIES: dict[str, tuple[Change, str]] = {
-    "a path out of the publication": (
+    "a path of its own": (
         lambda e: e["snapshot"].update(path="../../etc/passwd"),
-        "not 'studies/",
+        r"snapshot has the keys \['bytes', 'path', 'sha256'\]",
     ),
-    "a URL": (lambda e: e["snapshot"].update(path="https://example.org/x.json"), "not 'studies/"),
+    "a path for a SHA-256": (lambda e: e["snapshot"].update(sha256="../x"), "not a SHA-256"),
+    "a snapshot larger than one is read": (
+        lambda e: e["snapshot"].update(bytes=2**40),
+        r"snapshot.bytes is \d+, more than",
+    ),
     "an id that is a path": (lambda e: e.update(id="../x"), "not the id of a study"),
-    "another SHA-256": (lambda e: e["snapshot"].update(sha256="0" * 64), "not 'studies/"),
     "a count that is no count": (lambda e: e.update(trials=-1), "not a count"),
     "counts that do not add up": (lambda e: e["outcomes"].update(running=1), "count 9 trials"),
     "an unknown outcome": (lambda e: e["outcomes"].update(done=0), "has the keys"),
     "a missing key": (lambda e: e.pop("published"), "has the keys"),
+    "no title": (lambda e: e.update(title=None), "title is None, not text"),
+    "topics in one text": (lambda e: e.update(topics="calorimetry"), "topics is not a list"),
+    "an evaluator without a name": (
+        lambda e: e["evaluators"][0].pop("name"),
+        r"evaluators\[0\] has the keys",
+    ),
 }
 
 

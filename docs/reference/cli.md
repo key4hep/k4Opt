@@ -192,13 +192,14 @@ k4opt study export [-h] --format {csv,json} [--output FILE] [--no-effects] DIR
 Read a study as k4opt study reads it, checked and unchanged, and publish it into a publication directory: its JSON form, without any location, as a snapshot named by its content, what a rerun needs in public form, and its entry in the directory's catalog.json. Local code that ran and input files the stages read are listed and published only if you approve them, in two separate questions. Serve the directory (WebEOS, any web server) or copy it anywhere; publishing again adds the study's newer state. Everything published is readable by whoever can read the directory. Needs Optuna, which holds the trials.
 
 ```text
-k4opt publish [-h] --output PUBLICATION [--yes] [--include-inputs NAME] [--include NAME] [--exclude NAME] [--include-large] [--no-effects] DIR
+k4opt publish [-h] --output PUBLICATION [--about FILE] [--yes] [--include-inputs NAME] [--include NAME] [--exclude NAME] [--include-large] [--no-effects] DIR
 ```
 
 | Argument | Meaning |
 | --- | --- |
 | `DIR` | the study directory (--output of optimize) |
 | `--output PUBLICATION` | the publication directory, made if it does not exist; not inside the study (required) |
+| `--about FILE` | use the title, description, topics and authors in this file, usually the study's own after an edit, now and whenever the study is published or exported again |
 | `--yes` | approve the code listed without asking; inputs still need --include-inputs |
 | `--include-inputs NAME` | publish this input file, also one held back, without asking; may be repeated (repeatable) |
 | `--include NAME` | offer code that is held back (untracked and not used, binary); may be repeated (repeatable) |
