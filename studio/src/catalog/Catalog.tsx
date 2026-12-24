@@ -10,7 +10,9 @@ import {
 import { follow, isPlain } from "../links";
 import { Card } from "./Card";
 import type { Entry } from "./entry";
+import { Row } from "./Row";
 import { find, type Indexed, orderOf, readAsked, writeAsked } from "./search";
+import { Table } from "./Table";
 import { Toolbar } from "./Toolbar";
 
 /** How many studies are drawn at first, and with each step further down. */
@@ -45,7 +47,7 @@ interface Props {
   onNear: () => void;
 }
 
-/** The published studies: searched, filtered and sorted, a card for each. */
+/** The published studies: searched, filtered and sorted, as a list, cards or a table. */
 export function Catalog({ studies, search, onSearch, onPlace, onOpen, onNear }: Props) {
   const asked = useMemo(() => readAsked(search), [search]);
   const order = orderOf(asked);
@@ -55,7 +57,7 @@ export function Catalog({ studies, search, onSearch, onPlace, onOpen, onNear }: 
   );
   const [left] = useState(() => placeIn(history.state));
   const [drawn, setDrawn] = useState(left.drawn);
-  const list = useRef<HTMLUListElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const place = useCallback(
     (opened: string | null = null): Place => ({ y: Math.round(window.scrollY), drawn, opened }),
     [drawn],
@@ -87,33 +89,71 @@ export function Catalog({ studies, search, onSearch, onPlace, onOpen, onNear }: 
   }, [onPlace, place]);
 
   const ask = (next: typeof asked) => {
+    const isSame =
+      writeAsked({ ...next, sort: orderOf(next) }) === writeAsked({ ...asked, sort: order });
+    if (isSame) return; // such as the view that is shown already
     onSearch(writeAsked(next));
+    if (next.as !== asked.as) return; // the same studies
     setDrawn(STEP);
     window.scrollTo(0, 0);
   };
+  const openStudy = (entry: Entry) => {
+    onPlace(place(entry.id));
+    onOpen(entry);
+  };
   const open = (event: MouseEvent) => {
-    const link = (event.target as Element).closest<HTMLElement>("[data-study]");
+    const target = event.target as Element;
+    const inRow = target.closest("tr")?.querySelector<HTMLElement>("[data-study]");
+    // a row of the table leads where its title does, but not at the end of marking a text in it
+    const link =
+      target.closest<HTMLElement>("[data-study]") ??
+      (getSelection()?.isCollapsed === false ? null : inRow);
     const study = studies.find(({ entry }) => entry.id === link?.dataset.study);
     if (!study || !isPlain(event)) return;
-    follow(event, () => {
-      onPlace(place(study.entry.id));
-      onOpen(study.entry);
-    });
+    follow(event, () => openStudy(study.entry));
   };
+  const shown = found.slice(0, drawn);
   return (
     <main className="catalog">
-      <Toolbar studies={studies} asked={asked} onAsk={ask} counts={counts} found={found.length} />
+      <Toolbar
+        studies={studies}
+        asked={asked}
+        onAsk={ask}
+        counts={counts}
+        found={found.length}
+        onOpen={openStudy}
+        onNear={onNear}
+      />
       {found.length === 0 ? (
-        <Nothing isEmpty={studies.length === 0} onAll={() => onSearch("")} />
+        <Nothing
+          isEmpty={studies.length === 0}
+          onAll={() => ask({ ...asked, query: "", chosen: {} })}
+        />
       ) : (
-        // biome-ignore lint/a11y/useKeyWithClickEvents: it is the links within that are followed, and Enter on a link is a click
-        <ul className="cards" ref={list} onClick={open} onPointerOver={onNear}>
-          {found.slice(0, drawn).map((study) => (
-            <li key={study.entry.id}>
-              <Card study={study} query={asked.query} />
-            </li>
-          ))}
-        </ul>
+        // biome-ignore lint/a11y/noStaticElementInteractions: it is the links within that are followed
+        // biome-ignore lint/a11y/useKeyWithClickEvents: and Enter on a link is a click
+        <div ref={list} onClick={open} onPointerOver={onNear}>
+          {asked.as === "table" ? (
+            <Table
+              studies={shown}
+              query={asked.query}
+              sort={order}
+              onSort={(sort) => ask({ ...asked, sort })}
+            />
+          ) : (
+            <ul className={asked.as === "cards" ? "cards" : "rows"}>
+              {shown.map((study) => (
+                <li key={study.entry.id}>
+                  {asked.as === "cards" ? (
+                    <Card study={study} query={asked.query} />
+                  ) : (
+                    <Row study={study} query={asked.query} />
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
       {found.length > drawn && <More onMore={() => setDrawn(drawn + STEP)} />}
     </main>

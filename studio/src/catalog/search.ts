@@ -2,7 +2,7 @@
 
 import { shortName } from "../results/read";
 import type { Entry } from "./entry";
-import { isCharged, particlesIn, particlesOf, symbolOf } from "./particles";
+import { isCharged, namesOf, particlesIn, particlesOf, symbolOf } from "./particles";
 import { buildOf, limitOf, objectivesOf, samplesOf, strategiesOf } from "./words";
 
 const distinct = (items: string[]) => [...new Set(items)];
@@ -87,7 +87,7 @@ export function plain(text: string): string {
 }
 
 /** A technical name, also by its words: `ecal.channels`, `EcalChannels`. */
-const withWords = (name: string) =>
+export const withWords = (name: string) =>
   plain(`${name} ${name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[._/-]+/g, " ")}`);
 
 export function indexed(entry: Entry): Indexed {
@@ -175,10 +175,28 @@ function score(study: Indexed, words: Word[]): number {
   return total;
 }
 
+/** Whether a search found a study by its description, and not by its title or detector, nor by a
+ * particle of its samples. */
+export function isDescribed({ entry, first }: Indexed, query: string): boolean {
+  const text = plain(entry.description);
+  const named = particlesIn(entry.description);
+  const others = [
+    ...entry.samples.map((s) => s.particle),
+    ...[entry.title, ...samplesOf(entry)].flatMap(particlesIn),
+  ];
+  return wordsOf(query).some(({ word, particles, isCharged }) => {
+    if (particles.some((p) => others.includes(p))) return false;
+    if (particles.some((p) => named.includes(p))) return true;
+    if (word === "" || isCharged || begins(first, word)) return false;
+    return begins(text, word) || within(text, word);
+  });
+}
+
 /** Whether a reader who looks for `query` among the choices of a facet means `value`: a particle as
  * a search for studies means it, so that `e+` is no `e-`. */
 export function isMeant(facet: Facet, value: string, query: string): boolean {
-  const text = plain(`${shownAs(facet, value)} ${value}`);
+  const names = facet === "sample" ? namesOf(value) : [];
+  const text = plain([shownAs(facet, value), value, ...names].join(" "));
   const named = particlesIn(value);
   return wordsOf(query).every(
     ({ word, particles, isCharged }) =>
@@ -247,20 +265,25 @@ export function find(studies: Indexed[], query: string, chosen: Chosen, sort: So
 }
 export type Counts = ReturnType<typeof find>["counts"];
 
+/** How the studies are shown. */
+export const VIEWS = { list: "List", cards: "Cards", table: "Table" } as const;
+export type View = keyof typeof VIEWS;
+
 /** What the reader asks of the list. */
 export interface Asked {
   query: string;
   chosen: Chosen;
   /** The order the reader chose; `null` for the best matches first while searching, or the newest. */
   sort: Sort | null;
+  as: View;
 }
-export const orderOf = ({ query, sort }: Asked): Sort =>
+export const orderOf = ({ query, sort }: Pick<Asked, "query" | "sort">): Sort =>
   sort ?? (query.trim() === "" ? "newest" : "best");
 
 /** What the query of an address asks of the list. What Studio does not know in it, it leaves out. */
 export function readAsked(search: string): Asked {
   const held = new URLSearchParams(search);
-  const sort = held.get("sort");
+  const [sort, as] = [held.get("sort"), held.get("as")];
   return {
     query: held.get("q") ?? "",
     chosen: Object.fromEntries(
@@ -270,15 +293,17 @@ export function readAsked(search: string): Asked {
       ]),
     ),
     sort: sort !== null && Object.hasOwn(SORTS, sort) ? (sort as Sort) : null,
+    as: as !== null && Object.hasOwn(VIEWS, as) ? (as as View) : "list",
   };
 }
 
 /** The query of the address that asks this, empty for all studies. */
-export function writeAsked({ query, chosen, sort }: Asked): string {
+export function writeAsked({ query, chosen, sort, as }: Asked): string {
   const held = new URLSearchParams();
   if (query !== "") held.set("q", query);
   for (const facet of FACET_NAMES)
     for (const value of chosen[facet] ?? []) held.append(facet, value);
   if (sort !== null && sort !== "best") held.set("sort", sort);
+  if (as !== "list") held.set("as", as);
   return held.size > 0 ? `?${held}` : "";
 }

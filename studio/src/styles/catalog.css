@@ -36,20 +36,23 @@ input[type="search"]::-webkit-search-cancel-button {
   white-space: nowrap;
 }
 .search {
-  display: flex;
+  position: relative;
   flex: 1;
+  max-width: 640px;
+  margin-left: auto;
+}
+.search > label {
+  display: flex;
   gap: 10px;
   align-items: center;
-  max-width: 640px;
   height: 40px;
-  margin-left: auto;
   padding: 0 8px 0 13px;
   border: 1px solid var(--border-strong);
   border-radius: 9px;
   background: var(--surface);
   color: var(--muted);
 }
-.search:focus-within {
+.search:focus-within > label {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-wash);
 }
@@ -78,6 +81,43 @@ kbd {
 .search:focus-within kbd {
   visibility: hidden;
 }
+.suggestions {
+  position: absolute;
+  z-index: 3; /* over the studies, below the header */
+  top: calc(100% + 6px);
+  right: 0;
+  left: 0;
+  width: auto;
+  max-height: min(480px, 60dvh);
+  padding: 6px;
+  overflow-y: auto;
+  font-size: 13px;
+}
+.suggestions > div {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: var(--radius);
+  line-height: 1.35;
+  cursor: pointer;
+}
+.suggestions > div[data-first="true"]:not(:first-child) {
+  margin-top: 6px;
+}
+.suggestions > div[data-first="false"] .kind {
+  opacity: 0; /* the one above says it, but not to a screen reader */
+}
+.suggestions > [aria-selected="true"] {
+  background: var(--sunken);
+}
+.suggestions .kind,
+.suggestions .n {
+  color: var(--muted);
+  font-size: 12px;
+}
 .toolbar-row {
   display: flex;
   flex-wrap: wrap;
@@ -99,6 +139,16 @@ kbd {
 .toolbar-end [role="status"] {
   margin-right: 2px;
   color: var(--muted);
+}
+.toolbar .views button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 0 10px;
+}
+.toolbar .views .icon {
+  width: 14px;
+  height: 14px;
 }
 .filter {
   height: 30px;
@@ -344,24 +394,28 @@ button.rest {
   background: oklch(0.66 calc(0.14 * var(--c)) var(--h));
 }
 
-/* A study */
+/* A study: the parts of the cards beside each other are lined up */
 .cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(390px, 1fr));
-  gap: 18px;
+  gap: 0 20px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.cards > li {
-  display: flex;
+.cards > li,
+.card {
+  display: grid;
+  grid-row: span 4;
+  grid-template-rows: subgrid;
   min-width: 0;
 }
+.cards > li {
+  margin-bottom: 20px;
+}
 .card {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 18px 20px 14px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--surface);
@@ -384,18 +438,8 @@ button.rest {
 .card:focus-visible {
   outline-offset: 2px;
 }
-.card > .mini {
-  flex: none;
-  height: 222px;
-  padding: 14px 18px 11px;
-}
-.card-words {
-  flex: 1;
-  padding: 12px 18px;
-  border-top: 1px solid var(--border);
-}
 .card h2,
-.card-about {
+.card-head > p:not(.why) {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
@@ -404,21 +448,16 @@ button.rest {
   overflow-wrap: anywhere;
 }
 .card h2 {
-  font-size: 15px;
+  font-size: 16px;
   font-variant-numeric: normal;
-  letter-spacing: -0.008em;
-  line-height: 21px;
+  letter-spacing: -0.011em;
+  line-height: 22px;
 }
-.card-about {
+.card-head > p:not(.why) {
   margin-top: 4px;
   color: var(--muted);
   line-height: 19px;
 }
-.card-varies {
-  margin-top: 8px;
-  line-height: 19px;
-}
-.card-varies span,
 .why > span > span {
   color: var(--muted);
 }
@@ -431,23 +470,298 @@ button.rest {
   line-height: 18px;
   overflow-wrap: anywhere;
 }
-.card-facts {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  justify-content: space-between;
-  margin: 0 18px;
-  font-size: 12px;
-  white-space: nowrap;
+.card .mini {
+  height: 176px;
+  margin: 16px 0 14px;
 }
-.card-facts > span:not(.detector) {
+.card .mini-key {
+  color: var(--text);
+  font-size: inherit;
+}
+.card .mini .mini-key {
+  display: none; /* the facts below say it */
+}
+/* an objective on a line: its name, then its trials */
+.card .mini[data-kind="strips"] {
+  gap: 6px;
+}
+.card .mini[data-kind="strips"] > .mini-top {
+  display: none;
+}
+.card .mini-strip {
+  display: grid;
+  grid-template-columns: 178px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  padding: 0;
+}
+.card .mini-strip .mini-foot {
+  display: block;
+  grid-column: 1;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.card-facts:last-child {
-  padding: 4px 0 14px;
+.card .mini-strip svg {
+  height: 100%;
+  max-height: 34px;
+}
+.card .mini-strip .mini-name + span {
+  display: none;
+}
+.card dl {
+  display: grid;
+  gap: 5px;
+  align-content: start;
+  margin: 0;
+  padding-top: 13px;
+  border-top: 1px solid var(--border);
+}
+.card dl > div {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  gap: 12px;
+  line-height: 19px;
+}
+.card dt {
   color: var(--muted);
 }
+.card dd {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.card dd > span:not(.mini-key) {
+  color: var(--muted);
+}
+.card-foot {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.card-foot > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Studies one below the other, with more words */
+.rows {
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--border);
+  list-style: none;
+}
+.study-row {
+  display: grid;
+  grid-template-columns: 400px minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 40px;
+  padding: 24px 0;
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  text-decoration: none;
+}
+.study-row:hover h2,
+.study-table tr:hover a {
+  color: var(--accent);
+}
+.study-row .mini {
+  height: 204px;
+}
+.study-row .mini circle.front {
+  stroke: var(--page);
+}
+.study-row h2 {
+  font-size: 19px;
+  font-variant-numeric: normal;
+  letter-spacing: -0.016em;
+  line-height: 26px;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+.row-by {
+  margin-top: 3px;
+  color: var(--muted);
+}
+.row-about {
+  max-width: 64ch;
+  margin-top: 9px;
+  font-size: 14px;
+  line-height: 21px;
+  text-wrap: pretty;
+}
+.study-row dl {
+  display: grid;
+  gap: 5px;
+  align-content: start;
+  padding-top: 5px;
+}
+.study-row dl > div {
+  display: grid;
+  grid-template-columns: 82px 1fr;
+}
+.study-row dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.study-row dd > span:not(.detector) {
+  color: var(--muted);
+}
+
+/* Studies to compare, a row for each */
+.study-table {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  border-spacing: 0;
+  background: var(--surface);
+  font-size: 12.5px;
+  line-height: 18px;
+  table-layout: fixed;
+}
+.study-table th {
+  position: sticky;
+  z-index: 2;
+  top: 60px; /* below the header of the page */
+  height: 34px;
+  padding: 0 18px 0 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  text-align: left;
+  white-space: nowrap;
+}
+.study-table th:first-child {
+  border-top-left-radius: 10px;
+}
+.study-table th:last-child {
+  border-top-right-radius: 10px;
+}
+.study-table tbody td {
+  height: auto;
+  padding: 10px 18px 10px 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 0;
+  white-space: normal; /* unlike the numbers of a table of trials */
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+}
+.study-table tbody tr:first-child > td {
+  border-top: 0;
+}
+.study-table tbody tr {
+  cursor: pointer; /* it leads where its title does */
+}
+.study-table tbody tr:hover > td {
+  background: var(--page);
+}
+.study-table tbody tr:last-child > :first-child {
+  border-bottom-left-radius: 10px;
+}
+.study-table tbody tr:last-child > :last-child {
+  border-bottom-right-radius: 10px;
+}
+.study-table tbody tr:has(a:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.study-table tr > :first-child {
+  padding-left: 18px;
+}
+.study-table td > span:not(.detector) {
+  display: block;
+  color: var(--muted);
+}
+.study-table .detector {
+  display: inline-block;
+  vertical-align: middle;
+}
+.study-table a {
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 600;
+  font-variant-numeric: normal;
+  line-height: 19px;
+  text-decoration: none;
+}
+.study-table a:focus-visible {
+  outline: none;
+}
+.study-table .why {
+  margin-top: 1px;
+}
+.table-about {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-top: 3px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.study-table th button {
+  display: inline-flex;
+  gap: 3px;
+  width: auto;
+  align-items: center;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.study-table th button:hover,
+.study-table :is([aria-sort="ascending"], [aria-sort="descending"]) {
+  color: var(--text);
+}
+.study-table th .icon {
+  width: 12px;
+  height: 12px;
+}
+.study-table [data-of="plot"] {
+  width: 140px;
+}
+.study-table [data-of="title"] {
+  width: 22%;
+}
+.study-table [data-of="detector"],
+.study-table [data-of="build"] {
+  width: 152px;
+}
+.study-table [data-of="trials"] {
+  width: 72px;
+  text-align: right;
+}
+.study-table [data-of="day"] {
+  width: 112px;
+  text-align: right;
+}
+.mini[data-bare="true"] {
+  display: flex;
+  height: 48px;
+}
+.mini[data-bare="true"] :is(.mini-top, .mini-side, .mini-foot) {
+  display: none;
+}
+.mini[data-bare="true"] .mini-area {
+  flex: 1;
+}
+.mini[data-bare="true"][data-kind="strips"] {
+  gap: 3px;
+}
+.mini[data-bare="true"] .mini-strip {
+  padding: 0;
+}
+.mini[data-bare="true"] .mini-strip svg {
+  min-height: 0;
+  max-height: none;
+}
+
 .more-studies {
   display: flex;
   margin: 24px auto 0;
@@ -563,7 +877,7 @@ button.rest {
 .mini .faint {
   stroke: var(--border);
 }
-.mini circle.front {
+:is(.mini, .mini-key) circle.front {
   fill: var(--front);
   stroke: var(--surface);
 }
@@ -574,7 +888,7 @@ button.rest {
 .mini circle.feasible[data-behind="true"] {
   fill-opacity: 0.45;
 }
-.mini .cross {
+:is(.mini, .mini-key) .cross {
   fill: none;
   stroke: var(--infeasible);
   stroke-opacity: 0.75;
@@ -691,6 +1005,28 @@ button.rest {
   font-size: 12.5px;
 }
 
+@media (max-width: 1360px) {
+  .study-table [data-of="build"] {
+    display: none;
+  }
+  .study-row {
+    grid-template: auto 1fr / 380px minmax(0, 1fr);
+    gap: 10px 32px;
+  }
+  .study-row .mini {
+    grid-row: 1 / 3;
+  }
+}
+@media (max-width: 1240px) {
+  .toolbar .views span {
+    display: none; /* the icons remain, and their names */
+  }
+}
+@media (max-width: 1140px) {
+  .study-table :is([data-of="samples"], [data-of="trials"]) {
+    display: none;
+  }
+}
 @media (max-width: 1000px) {
   .catalog {
     padding: 0 14px 28px;
@@ -703,6 +1039,9 @@ button.rest {
   .search {
     width: 100%;
     margin: 0;
+  }
+  .suggestions .on {
+    display: none;
   }
   .search input {
     font-size: 16px; /* a phone zooms in on smaller ones */
@@ -726,14 +1065,60 @@ button.rest {
   }
   .cards {
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+    gap: 0 14px;
+  }
+  .cards > li {
+    margin-bottom: 14px;
+  }
+  .study-row {
+    grid-template: none / minmax(0, 1fr);
     gap: 14px;
+  }
+  .study-row .mini {
+    grid-row: auto;
+  }
+  /* below the title what the columns beside it said */
+  .study-table,
+  .study-table tbody,
+  .study-table td {
+    display: block;
+  }
+  .study-table thead,
+  .study-table :is([data-of="goals"], [data-of="varies"], [data-of="day"]) {
+    display: none;
+  }
+  .study-table tbody tr {
+    display: grid;
+    grid-template-columns: 92px minmax(0, 1fr);
+    gap: 4px 14px;
+    padding: 12px 14px;
+  }
+  .study-table tbody tr:not(:first-child) {
+    border-top: 1px solid var(--border);
+  }
+  .study-table {
+    overflow: hidden; /* the rows, whose cells no longer reach its corners */
+  }
+  .study-table tbody tr:hover {
+    background: var(--page);
+  }
+  .study-table tbody tr > td[data-of] {
+    width: auto;
+    height: auto;
+    padding: 0;
+    border: 0;
+  }
+  .study-table [data-of="plot"] {
+    grid-row: 1 / 3;
   }
 }
 @media (pointer: coarse) {
-  .offer {
+  .offer,
+  .suggestions > div {
     min-height: 40px;
   }
   .order select,
+  .toolbar .views button,
   .active button {
     min-height: 36px;
   }

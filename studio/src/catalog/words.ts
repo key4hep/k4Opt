@@ -31,18 +31,29 @@ export const samplesOf = (entry: Entry) => distinct(entry.samples.map((s) => s.t
 
 /** What is optimized, whatever the sample it is measured on, which k4opt adds to a title where two
  * would be called alike (results/names.ts). */
-export function objectivesOf(entry: Entry): string[] {
-  const samples = entry.samples.flatMap(({ title, name }) => [` · ${title}`, ` · ${name}`]);
-  return distinct(
-    entry.objectives.map(({ title }) => {
-      const sample = samples.find((each) => title.endsWith(each));
-      return sample === undefined ? title : title.slice(0, -sample.length);
-    }),
+export const objectivesOf = (entry: Entry) => distinct(withoutSample(entry).map((o) => o.title));
+/** What the study itself optimizes, not a level within it, and which way: `Energy resolution ↓`. */
+export const optimized = (entry: Entry) =>
+  distinct(
+    withoutSample(entry)
+      .filter(({ level }) => level === 0)
+      .map(({ title, direction }) => title + arrow(direction)),
   );
+
+function withoutSample({ samples, objectives }: Entry): Entry["objectives"] {
+  const endings = samples.flatMap(({ title, name }) => [` · ${title}`, ` · ${name}`]);
+  return objectives.map((objective) => {
+    const { title } = objective;
+    const sample = endings.find((each) => title.endsWith(each));
+    return sample === undefined
+      ? objective
+      : { ...objective, title: title.slice(0, -sample.length) };
+  });
 }
 
+/** Which way is better, to put behind a title, whose last word it stays with. */
 export const arrow = (direction: string | null) =>
-  direction === "maximize" ? " ↑" : direction === "minimize" ? " ↓" : "";
+  direction === "maximize" ? "\u00a0↑" : direction === "minimize" ? "\u00a0↓" : "";
 
 /** `Photons resolved ≥ 0.7`. */
 export function limitOf({ title, min, max, unit }: Limit): string {
@@ -51,6 +62,11 @@ export function limitOf({ title, min, max, unit }: Limit): string {
     max === null ? "" : `≤ ${number(max, unit)}`,
   ];
   return `${title} ${ends.filter(Boolean).join(" and ")}`;
+}
+
+/** Its first author, and how many more there are. */
+export function byOf({ authors: [first = "", ...others] }: Entry): string {
+  return others.length > 0 ? `${first} and ${others.length} more` : first;
 }
 
 /** The Key4hep build by its day, as Key4hep names both kinds: `Release 2026-04-08`. */
