@@ -8,7 +8,7 @@ import {
   FACETS,
   type Facet,
   type Indexed,
-  plain,
+  isMeant,
   shownAs,
 } from "./search";
 import { toneOf } from "./words";
@@ -68,15 +68,13 @@ function Choices({ name, facets, studies, chosen, counts, onToggle }: Props) {
   const [whole, setWhole] = useState<Facet[]>([]);
   const all = facets.map((facet) => [facet, [...counts(facet)]] as const);
   const isLong = all.reduce((n, [, choices]) => n + choices.length, 0) > LONG;
-  const asked = plain(query).trim();
+  const asked = query.trim();
   const most = facets.length > 1 ? SHOWN_OF_SEVERAL : SHOWN;
   const found = all
     .map(([facet, choices]) => ({
       facet,
       choices,
-      matching: choices.filter(([value]) =>
-        [shownAs(facet, value), value].some((text) => plain(text).includes(asked)),
-      ),
+      matching: choices.filter(([value]) => isMeant(facet, value, query)),
     }))
     .filter(({ matching }) => matching.length > 0);
   return (

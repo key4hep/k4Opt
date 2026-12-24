@@ -73,8 +73,9 @@ def publish(
     its entry what its authors say of it now (:attr:`~k4opt.optimization.StudyResults.about`), with
     the date it had.
     ``about`` corrects what they say, now and from now on: once it is published, it is kept in the
-    study directory, if ``results`` have one. Without it, no correction made since ``results`` were
-    read is taken back (:class:`PublicationError`).
+    study directory, if ``results`` have one. Without it, the catalog must say the same of the study
+    already, if it has it: no correction made since ``results`` were read, or from another copy of
+    the study, is taken back (:class:`PublicationError`).
     ``effects`` are the averages of its parameters (:mod:`k4opt.optimization.effects`), published
     beside the snapshot; without them, those published of the same snapshot stay, as they do if
     ``effects`` lack some of them because a model failed or none could be fitted. If they cannot be
@@ -235,16 +236,15 @@ def check_target(
 
 
 def _refuse_corrected(directory: Path, current: CatalogEntry | None, results: StudyResults) -> None:
-    """Raise :class:`PublicationError` if the authors of ``results`` corrected what they say of the
-    study after it was read: the study directory says so, or, for a study read from its JSON form,
-    the entry of the catalog of ``directory`` (``current``)."""
-    if results.directory is not None:
-        if corrected(results.directory) != results.corrected:
-            raise PublicationError(
-                f"what the authors say of study {results.name} was corrected since it was read; "
-                "nothing was published: publish it again"
-            )
-    elif current is not None and current.about != results.about:
+    """Raise :class:`PublicationError` if the authors of ``results`` may have corrected what they
+    say of the study elsewhere: in its directory since it was read, or in the catalog of
+    ``directory`` (whose entry is ``current``), which another copy of the study was published in."""
+    if results.directory is not None and corrected(results.directory) != results.corrected:
+        raise PublicationError(
+            f"what the authors say of study {results.name} was corrected since it was read; "
+            "nothing was published: publish it again"
+        )
+    if current is not None and current.about != results.about:
         raise PublicationError(
             f"{directory / CATALOG_NAME} says something else of study {results.name} than what "
             "you publish, which may be older; nothing was published: say what holds with "

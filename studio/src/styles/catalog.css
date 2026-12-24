@@ -1089,6 +1089,12 @@ button.rest {
   .study-table tbody tr:not(:first-child) {
     border-top: 1px solid var(--border);
   }
+  .study-table {
+    overflow: hidden; /* the rows, whose cells no longer reach its corners */
+  }
+  .study-table tbody tr:hover {
+    background: var(--page);
+  }
   .study-table tbody tr > td[data-of] {
     width: auto;
     height: auto;

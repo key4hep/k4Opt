@@ -7,6 +7,7 @@ import {
   find,
   indexed,
   isDescribed,
+  isMeant,
   orderOf,
   readAsked,
   reasons,
@@ -151,6 +152,12 @@ describe("a search", () => {
     expect(isDescribed(plates, "plates")).toBe(false);
     expect(isDescribed(plates, "")).toBe(false);
     expect(isDescribed(plates, "e+")).toBe(false); // no word that begins with e
+    expect(isDescribed(plates, "photon")).toBe(false); // it fires them, which the card says
+    const beams = made("Beams", { description: "Of muons and e+.", samples: gun("pi0", "π⁰") });
+    for (const query of ["muon", "e+", "positron"])
+      expect(isDescribed(indexed(beams), query)).toBe(true);
+    const fired = indexed({ ...beams, samples: gun("e+", "10 GeV e⁺") }); // the card says it
+    for (const query of ["e+", "positron", "e-"]) expect(isDescribed(fired, query)).toBe(false);
   });
 
   it("says which building block it found, where the card does not", () => {
@@ -161,6 +168,22 @@ describe("a search", () => {
     expect(reasons(pairs, "")).toEqual([]);
     const said = indexed(made("Cells", { topics: ["tracking"] }));
     expect(reasons(said, "tracking")).toEqual([{ kind: "Topic", called: "tracking" }]);
+    const beams = indexed(made("Cells", { topics: ["e+ beams"], description: "Of photons." }));
+    for (const query of ["e+", "positron"])
+      expect(reasons(beams, query)).toEqual([{ kind: "Topic", called: "e+ beams" }]);
+    for (const query of ["photon", "e-"]) expect(reasons(beams, query)).toEqual([]);
+  });
+
+  it("means the same particles among the choices of a filter", () => {
+    const samples = ["e-", "e+", "pi-", "pi+", "pi0", "gamma", "ZH → μμ + X at 240 GeV"];
+    const meant = (query: string) => samples.filter((value) => isMeant("sample", value, query));
+    for (const query of ["e+", "e⁺", "positron"]) expect(meant(query)).toEqual(["e+"]);
+    expect(meant("pi+")).toEqual(["pi+"]);
+    expect(meant("pion")).toEqual(["pi-", "pi+", "pi0"]);
+    for (const query of ["photon", "phot"]) expect(meant(query)).toEqual(["gamma"]);
+    expect(meant("240 zh")).toEqual(["ZH → μμ + X at 240 GeV"]);
+    expect(meant(" ")).toEqual(samples);
+    expect(isMeant("parameter", "ECAL cell size", "cell si")).toBe(true);
   });
 });
 

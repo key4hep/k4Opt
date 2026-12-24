@@ -149,7 +149,7 @@ export function Toolbar({ studies, asked, onAsk, counts, found, onOpen, onNear }
   );
 }
 
-/** A button that copies the address, which holds the search, the filters and the order. */
+/** A button that copies the address, which holds the search, the filters, the order and the view. */
 function CopyLink() {
   const [isCopied, setCopied] = useState(false);
   const said = isCopied ? "Link copied" : "Copy the link to this list";
