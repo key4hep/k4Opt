@@ -7,6 +7,7 @@ import dataclasses
 import io
 import json
 import os
+import shutil
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
@@ -1075,6 +1076,29 @@ def test_a_correction_made_while_a_study_is_published_is_not_taken_back(tmp_path
     assert entry_of(pub)["authors"] == ["Ada Example"]
 
 
+def test_an_older_copy_of_a_study_takes_no_correction_back(tmp_path: Path) -> None:
+    study, copy, pub = mixed_study(tmp_path / "s", trials=2), tmp_path / "copy", tmp_path / "pub"
+    first = About("First", "What?", ("tests",), ("Ada Example", "Ben Example"))
+    second = dataclasses.replace(first, authors=("Ada Example",))
+    shutil.copytree(study, copy)
+    publish(load_results(study), pub, about=first)
+    for kept in (None, first):  # the copy says what the study was started with, or the first
+        if kept is not None:
+            correct(copy, kept)
+            publish(load_results(study), pub, about=second)
+        before = entry_of(pub)
+        for refused in (
+            lambda: publish(load_results(copy), pub),
+            lambda: check_target(load_results(copy), pub, "0" * 64),
+        ):
+            with pytest.raises(PublicationError, match=r"says something else.*--about FILE"):
+                refused()
+        assert entry_of(pub) == before
+    publish(load_results(copy), pub, about=second)
+    publish(load_results(copy), pub)  # kept in the copy, too
+    assert entry_of(pub)["authors"] == ["Ada Example"]
+
+
 def test_a_study_says_what_was_corrected_wherever_it_is_written(tmp_path: Path) -> None:
     study = mixed_study(tmp_path / "s", trials=2)
     about = About("Corrected", "What?", ("tests",))
@@ -1153,6 +1177,8 @@ def test_a_correction_that_cannot_be_published_is_not_kept(
         assert main(again, stdout=io.StringIO(), stderr=err) == 1
         assert "say --about again" in err.getvalue() and entry_of(pub)["title"] == "Second"
         assert kept.read_bytes() == before
+    with pytest.raises(PublicationError, match="says something else"):  # not back to the first
+        publish(load_results(study), pub)
     kept.write_text("{}")
     with pytest.raises(OptimizationError, match=r"cannot read .*about\.json: about"):
         load_results(study)

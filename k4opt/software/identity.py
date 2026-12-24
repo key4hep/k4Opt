@@ -315,7 +315,10 @@ def _release(path: Path, setup: bytes) -> Build | None:
 def release_setups(build: Build) -> list[Path]:
     """Every ``setup.sh`` the release ``build`` names has for its platform now, one unless it was
     installed again; empty if there is none, or CernVM-FS is not there."""
-    stack = RELEASE_BUILDS / str(build.release) / str(build.platform) / "key4hep-stack"
+    names = build.release or "", build.platform or ""
+    if not all(re.fullmatch(r"\w[\w.-]*", name, re.ASCII) for name in names):
+        return []  # as a file may say it: no directory of a release, but perhaps one elsewhere
+    stack = RELEASE_BUILDS.joinpath(*names, "key4hep-stack")
     return sorted(stack.glob("*/setup.sh"))
 
 

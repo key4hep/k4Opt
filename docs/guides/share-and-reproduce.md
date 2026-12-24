@@ -53,8 +53,9 @@ k4opt publish runs/cell-size-scan --output published/ --about studies/cell-size-
 
 The correction is kept in the study directory as `about.json`, and every later `publish` and
 `study export` uses it. The results and the date of the study stay the same, and nothing you publish
-holds the earlier text. A study that was run
-before these keys existed needs `--about` the first time it is published.
+holds the earlier text. If you corrected the study from another copy of its directory, `publish`
+asks for `--about` rather than bring the earlier text back. A study that was run before these keys
+existed needs `--about` the first time it is published.
 
 ### Where it goes
 
