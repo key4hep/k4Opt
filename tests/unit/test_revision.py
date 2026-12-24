@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 import k4opt
-from k4opt import geometry
+from k4opt import geometry, revision
 from k4opt.revision import (
     GitInfo,
     Origin,
@@ -150,6 +150,25 @@ def test_a_name_git_takes_for_a_pattern_is_a_name(tmp_path: Path) -> None:
         (tmp_path / name).write_text("edited\n")
     origin = origin_of(tmp_path, files_of(tmp_path, *names))
     assert origin is not None and origin.changed == names
+
+
+@requires_git
+def test_a_commit_made_meanwhile_is_not_taken_for_the_one_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit = git_checkout(tmp_path, {"a.yaml": "old\n"})
+    real = revision._git
+
+    def then_commit(args: list[str], cwd: Path, timeout: int = 30) -> str | None:
+        said = real(args, cwd, timeout)
+        if args[0] == "rev-parse" and "HEAD" in args:
+            (tmp_path / "a.yaml").write_text("new\n")
+            git(tmp_path, "commit", "--quiet", "--all", "--message", "meanwhile")
+        return said
+
+    monkeypatch.setattr(revision, "_git", then_commit)
+    origin = origin_of(tmp_path, files_of(tmp_path, "a.yaml"))
+    assert origin is not None and (origin.commit, origin.changed) == (commit, ("a.yaml",))
 
 
 @requires_git

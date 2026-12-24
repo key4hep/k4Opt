@@ -182,9 +182,10 @@ def origin_of(folder: Path, files: Mapping[str, str]) -> Origin | None:
     not where they come from. A file reached through links is as the commit has it only if these
     are, too. Only these files are looked at, not the rest of the checkout."""
     top = git_toplevel(folder)
-    commit = None if top is None else _git(["rev-parse", "HEAD"], folder)
-    if top is None or commit is None:
+    head = None if top is None else _git(["rev-parse", "HEAD"], folder)
+    if top is None or head is None:
         return None
+    commit = head.strip()  # asked for by its name from here on: another may follow meanwhile
     paths = {
         name: [os.path.relpath(step, top) for step in _way(os.path.join(folder, path), top)]
         for name, path in files.items()
@@ -193,9 +194,9 @@ def origin_of(folder: Path, files: Mapping[str, str]) -> Origin | None:
     if not first:
         return None
     asked = sorted({path for steps in paths.values() for path in steps})
-    known = _git(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", *asked], top)
+    known = _git(["ls-tree", "-r", "-z", "--name-only", commit, "--", *asked], top)
     diff = ["--literal-pathspecs", "diff", "--name-only", "--no-renames", "-z"]
-    changes = _git([*diff, "HEAD", "--", *asked], top)
+    changes = _git([*diff, commit, "--", *asked], top)
     if known is None or changes is None:
         return None
     held = set(known.split("\0"))
@@ -210,7 +211,7 @@ def origin_of(folder: Path, files: Mapping[str, str]) -> Origin | None:
     remote = _git(["remote", "get-url", chosen], top) if chosen else None
     return Origin(
         web_address(remote.strip()) if remote else None,
-        commit.strip(),
+        commit,
         os.path.relpath(os.path.realpath(folder), top),
         changed,
     )
