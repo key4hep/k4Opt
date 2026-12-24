@@ -495,3 +495,42 @@ test.describe("published averages", () => {
     expect(effects()).toBe(2);
   });
 });
+
+test("Escape closes the panel and the reading first, wherever the keyboard is", async ({
+  page,
+}) => {
+  await open(page, made());
+  const circle = page.locator('.matrix [data-kind="selected"][data-trial="3"]');
+  const reading = page.locator(".reading");
+  await clickAt(page, "The thickness and The material", 0.32, 0.02);
+  await expect(reading).toBeVisible();
+  await page.getByRole("button", { name: "Enlarge The thickness and The material" }).click();
+  await expect(page.locator(".panel")).toHaveCount(1);
+  await page.locator('tr[data-trial="3"]').click();
+  await expect(circle).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".panel")).toHaveCount(10);
+  await expect(reading).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(reading).toHaveCount(0);
+  await expect(circle).toHaveCount(10);
+  await expect(page.locator('tr[data-trial="3"]')).toBeFocused(); // the keyboard stays there
+  await page.keyboard.press("Escape");
+  await expect(circle).toHaveCount(0);
+});
+
+test("a trial the filter hides is let go of by a click on its circle", async ({ page }) => {
+  await open(page, made());
+  await page.locator('tr[data-trial="5"]').click();
+  await page.getByRole("button", { name: "Cut", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "Cut" });
+  await editor.getByLabel("Keep trials by").selectOption({ label: "Trial" });
+  await editor.getByLabel(/^From/).fill("100000");
+  await editor.getByRole("button", { name: "Apply" }).click();
+  await page.getByLabel("Show excluded trials").uncheck();
+  const circles = page.locator('.matrix [data-kind="selected"]');
+  await expect(circles).toHaveCount(10);
+  const [across, up] = [((5 * 7) % 40) / 40, Math.round(30 * (((5 * 11) % 40) / 40)) / 30];
+  await clickAt(page, "The size and The layers", across, up);
+  await expect(circles).toHaveCount(0);
+});

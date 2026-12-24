@@ -395,12 +395,14 @@ export function pointOf(
 
 const REACH = 9; // pixels
 
-/** The trial at a point of a panel, one that is kept first. */
+/** The trial at a point of a panel, one that is kept first. The one `selected` is there to be found
+ * also if the filter hides it, as its circle is drawn. */
 export function markAt(
   matrix: Matrix,
   { panel, box }: Places["boxes"][number],
   [x, y]: [number, number],
   kept: Kept | null,
+  selected?: number,
 ): Mark | null {
   const found: { mark: Mark | null; far: number }[] = [0, 1].map(() => ({
     mark: null,
@@ -408,7 +410,7 @@ export function markAt(
   }));
   for (const mark of matrix.marks) {
     const matches = kept === null || kept.matching.has(mark.trial.number);
-    if (!matches && !kept?.showsExcluded) continue;
+    if (!matches && !kept?.showsExcluded && mark.trial.number !== selected) continue;
     const at = pointOf(matrix, panel, box, mark);
     const best = found[matches ? 0 : 1];
     if (!at || !best) continue;

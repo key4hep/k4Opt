@@ -675,3 +675,34 @@ test("a study left with no trial selected has none on the way back", async ({ pa
   await page.keyboard.press("ArrowDown");
   await expect(row(page, 1)).toHaveAttribute("aria-selected", "true");
 });
+
+test("Back, Forward and a reload find an entry with no trial selected as it was", async ({
+  page,
+}) => {
+  await publish(page);
+  const chosen = page.locator("tr[aria-selected=true]");
+  await page.goto(address([0]));
+  await shows(page, [0], 1);
+  await row(page, 1).click(); // the address, which names no trial, stays as it is
+  await expect(chosen).toHaveCount(0);
+  await up(page).click();
+  await shows(page, [], 0);
+  await explore(page).click();
+  await expect(up(page)).toBeVisible();
+  await expect(chosen).toHaveCount(0);
+  await row(page, 1).click();
+  await shows(page, [0], 1);
+  await page.goBack();
+  await shows(page, [], 0);
+  await page.goBack();
+  await expect(up(page)).toBeVisible();
+  await expect(chosen).toHaveCount(0);
+  await isAt(page, [0]);
+  await page.reload();
+  await expect(up(page)).toBeVisible();
+  await expect(page.locator("tr[data-trial]")).toHaveCount(2);
+  await expect(chosen).toHaveCount(0);
+  await page.goForward();
+  await page.goForward();
+  await shows(page, [0], 1);
+});

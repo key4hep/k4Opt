@@ -267,7 +267,11 @@ export function draw(
       });
     }
     const excluded = of(group).filter((trial) => !matches(trial));
-    if (excluded.length > 0 && !kept?.showsExcluded) unseen.push(marks(excluded, () => false));
+    if (excluded.length > 0 && !kept?.showsExcluded)
+      unseen.push({
+        ...marks(excluded, () => false),
+        hovertext: excluded.map((trial) => hoverOf(results, trial)),
+      });
     if (excluded.length > 0)
       // unseen, with their error bars: they keep the axes as wide as without a filter
       room.push({

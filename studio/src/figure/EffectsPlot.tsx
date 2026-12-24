@@ -11,6 +11,7 @@ import {
 import { Icon } from "../components/Icon";
 import { Mark as Shape } from "../components/Outcome";
 import { type Results, type TrialRef, toggled } from "../results/read";
+import { useEscape } from "../useEscape";
 import { factsOf, type Kept } from "./draw";
 import {
   type Box,
@@ -114,7 +115,8 @@ export function EffectsPlot(props: Props) {
   }, []);
 
   const fill = (key: string | null) => {
-    opener.current = key === null ? filled : null;
+    const isHere = node.current?.contains(document.activeElement) ?? false;
+    opener.current = key === null && isHere ? filled : null;
     setFilling(key);
     setPointed(null);
     onHover(null);
@@ -133,7 +135,7 @@ export function EffectsPlot(props: Props) {
       place.box.x + event.clientX - box.left,
       place.box.y + event.clientY - box.top,
     ];
-    const mark = markAt(matrix, place, point, kept);
+    const mark = markAt(matrix, place, point, kept, selected?.[1]);
     return { mark, cell: mark ? null : cellAt(matrix, place, point) };
   };
   const point = (event: PointerEvent, place: Places["boxes"][number]) => {
@@ -154,13 +156,6 @@ export function EffectsPlot(props: Props) {
     setPointed(null);
     onHover(null);
   };
-  // first the panel, then the reading; with neither, the key is left to the page
-  const putAway = (event: KeyboardEvent) => {
-    if (event.key !== "Escape" || (!reading && filled === null)) return;
-    event.stopPropagation();
-    if (filled !== null) fill(null);
-    else setCell(null);
-  };
   const press = (event: KeyboardEvent, panel: Panel) => {
     const step = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[
       event.key
@@ -175,6 +170,12 @@ export function EffectsPlot(props: Props) {
   const of = (ref: TrialRef | null) =>
     ref?.[0] === results.id ? matrix.marks.find((m) => m.trial.number === ref[1]) : undefined;
   const reading = cell && readingOf(matrix, cell);
+  // first the panel, then the reading; with neither, the key is left to the page
+  useEscape(
+    "document",
+    node,
+    filled !== null ? () => fill(null) : reading ? () => setCell(null) : null,
+  );
   const beside = (
     <>
       <Key matrix={matrix} at={at} kept={kept} />
@@ -199,7 +200,7 @@ export function EffectsPlot(props: Props) {
   return (
     <>
       {/* biome-ignore lint/a11y/useSemanticElements: no set of fields */}
-      <div className="plot effects" ref={node} role="group" aria-label={label} onKeyDown={putAway}>
+      <div className="plot effects" ref={node} role="group" aria-label={label}>
         <div
           className="matrix"
           data-many={matrix.panels.length > 1}
@@ -304,12 +305,7 @@ export function EffectsPlot(props: Props) {
           )}
         </div>
       </div>
-      {!hasRoom && (
-        // biome-ignore lint/a11y/noStaticElementInteractions: a key of the page, not of this part
-        <div className="beside below" onKeyDown={putAway}>
-          {beside}
-        </div>
-      )}
+      {!hasRoom && <div className="beside below">{beside}</div>}
     </>
   );
 }

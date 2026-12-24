@@ -129,10 +129,11 @@ export function Plot(props: Props) {
   // a trial pointed at in the table is pointed at here
   useEffect(() => {
     if (plotly === null || node.current === null) return;
-    const point = pointOf(figure.data, hovered);
+    // the selected one has its own mark where the filter hides it
+    const point = pointOf(withSelection(figure.data, selected, "", figure.excluded), hovered);
     if (point) plotly.Fx.hover(node.current, [point]);
     else plotly.Fx.unhover(node.current);
-  }, [plotly, figure, hovered]);
+  }, [plotly, figure, selected, hovered]);
 
   if (problem) return <p className="notice">The plot could not be loaded. Reload the page.</p>;
   return <div className="plot" ref={node} role="img" aria-label={label} />;

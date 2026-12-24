@@ -327,12 +327,14 @@ function farFrom([x, y]: Point, [fromX, fromY]: Point, [toX, toY]: Point): numbe
   return Math.hypot(x - fromX - at * across, y - fromY - at * up);
 }
 
-/** The line nearest to a point, of those kept first: the others are found only where none of them is. */
+/** The line nearest to a point, of those kept first: the others are found only where none of
+ * them is, and hidden ones not at all but for the one `selected`, whose line is drawn. */
 export function nearest(
   { lines }: Parallel,
   at: Places,
   [x, y]: [number, number],
   kept: Kept | null,
+  selected?: number,
 ): Line | null {
   const { xs } = at;
   const [first, last] = [xs[0], xs.at(-1)];
@@ -349,7 +351,7 @@ export function nearest(
   }));
   for (const line of lines) {
     const matches = kept === null || kept.matching.has(line.trial.number);
-    if (!matches && !kept.showsExcluded) continue;
+    if (!matches && !kept.showsExcluded && line.trial.number !== selected) continue;
     const best = found[matches ? 0 : 1];
     const [a, b] = [line.places[left] ?? null, line.places[right] ?? null];
     let far: number;

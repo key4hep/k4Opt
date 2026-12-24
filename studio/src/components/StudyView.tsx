@@ -6,6 +6,7 @@ import type { Averages } from "../results/effects";
 import { type Level, wayTo } from "../results/levels";
 import { type Results, shortName, type TrialRef } from "../results/read";
 import { narrow } from "../theme";
+import { useEscape } from "../useEscape";
 import type { View as Shown } from "../useOpening";
 import { type Asked, Explorer, viewAsked } from "./Explorer";
 import type { View } from "./FigurePanel";
@@ -56,7 +57,8 @@ export function StudyView(props: Props) {
   const map = useMemo(() => mapOf(top), [top]);
   // a study whose map is refused still shows its results
   const shown = "model" in map ? props.view : "results";
-  useDeselection(shown === "results" && selected !== null, onSelect);
+  const isSelected = shown === "results" && selected !== null;
+  useEscape("window", main, isSelected ? () => onSelect(null) : null);
   const [drawnFor, setDrawnFor] = useState<number | null>(null);
   if (shown === "results" && drawnFor !== opening) setDrawnFor(opening);
   const hasResults = shown === "results" || drawnFor === opening;
@@ -118,21 +120,6 @@ export function StudyView(props: Props) {
       )}
     </main>
   );
-}
-
-/** Escape lets go of the selected trial, unless something else on the page has a use for the key. */
-function useDeselection(isOn: boolean, onSelect: Props["onSelect"]) {
-  useEffect(() => {
-    if (!isOn) return;
-    const press = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      const isField = event.target instanceof Element && event.target.matches("input, select");
-      // an open menu is closed by the browser, after this
-      if (!isField && !document.querySelector(":popover-open")) onSelect(null);
-    };
-    window.addEventListener("keydown", press);
-    return () => window.removeEventListener("keydown", press);
-  }, [isOn, onSelect]);
 }
 
 /** Keep the keyboard on the page when a change of level takes away the control that had it: on the way

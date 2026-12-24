@@ -1566,3 +1566,42 @@ test("a long name beside an axis leaves the one before it free", async ({ page }
   for (const name of names)
     expect((await name.boundingBox())?.x).toBeGreaterThanOrEqual((box?.x ?? 0) + (box?.width ?? 0));
 });
+
+test("the selected trial is let go of by a click also where the filter hides it", async ({
+  page,
+}) => {
+  const chosen = page.locator("tr[aria-selected=true]");
+  await choose(page, "trade");
+  await row(page, 1).click();
+  await keep(page, "Trial", "2", "");
+  await page.getByLabel("Show excluded trials").uncheck();
+  await expect(inspector(page)).toContainText("Does not match the filter.");
+  const circle = page.locator(".plot .traceselected .point");
+  await expect(circle).toHaveCount(1);
+  await expect(async () => {
+    await page.mouse.move(700, 20);
+    await circle.hover({ force: true });
+    await expect(page.locator(".hoverlayer .hovertext")).toContainText("trial 1", { timeout: 300 });
+  }).toPass();
+  await circle.click({ force: true });
+  await expect(circle).toHaveCount(0);
+  await expect(inspector(page)).toContainText("Select a trial");
+  expect(page.url()).not.toContain("trial=");
+
+  await openLines(page, GRID);
+  await row(page, 3).click();
+  if ((await chosen.count()) === 0) await row(page, 3).click(); // it was the one selected at first
+  await keep(page, "Trial", "100000", "");
+  await page.getByLabel("Show excluded trials").uncheck();
+  const line = page.locator(".lines [data-kind=selected]");
+  await expect(line).toHaveAttribute("data-trial", "3");
+  const { objectives } = read("../tests/fixtures/grid.json").trials[3].assessment;
+  const [left, right] = [
+    await axis(page, "π⁰ photons resolved").locator(".stem").boundingBox(),
+    await axis(page, "Readout channels").locator(".stem").boundingBox(),
+  ];
+  if (!left || !right) throw new Error("no axes");
+  const middle = (objectives[0].value / 0.6 + objectives[1].value / 4e8) / 2;
+  await page.mouse.click((left.x + right.x) / 2, left.y + left.height * (1 - middle));
+  await expect(line).toHaveCount(0);
+});

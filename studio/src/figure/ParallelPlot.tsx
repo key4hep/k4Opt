@@ -112,7 +112,7 @@ export function ParallelPlot(props: Props) {
   const find = (event: PointerEvent, isCut: boolean) => {
     const box = (inner.current ?? event.currentTarget).getBoundingClientRect();
     const point: [number, number] = [event.clientX - box.left, event.clientY - box.top];
-    const line = nearest(parallel, at, point, kept);
+    const line = nearest(parallel, at, point, kept, selected?.[1]);
     return line && isCut && !isMarkAt(line, at, point) ? null : line;
   };
   const point = (event: PointerEvent, isCut: boolean) => {
