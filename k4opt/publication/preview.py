@@ -6,11 +6,12 @@ are on the Pareto front (of one objective: the best, every one of them if severa
 and what is plotted. A reader only draws it. What is plotted follows from the study:
 
 * ``front``, two objectives: one against the other;
-* ``parameter``, one objective and one parameter: the objective against the parameter;
+* ``parameter``, one objective and one parameter: the objective against the parameter, unless it has
+  too many choices to name each (:data:`MOST_CHOICES`);
 * ``progress``, one objective and several parameters searched by Optuna: the objective against the
   number of the trial, and as ``line`` the best so far;
-* ``dots``, one objective and several parameters of a grid or a strategy of one's own, whose order
-  says nothing k4opt knows of: the values of the objective alone;
+* ``dots``, one objective and any other parameters (several of a grid or a strategy of one's own,
+  whose order says nothing k4opt knows of): the values of the objective alone;
 * ``strips``, more objectives, or too many dots to tell apart: the values of each by itself, of the
   first :data:`STRIPS` of them.
 
@@ -19,8 +20,8 @@ infeasible trial beyond it is not drawn but counted (``outside``); a feasible on
 far off. Trials without a value (failed, still running) are in the counts of the entry only.
 
 Positions are written in steps of 1/4095 of an axis, two characters each (:func:`_written`), so
-that a preview takes 6 kB at most (:data:`LARGEST`). Where marks would lie on one another, one is
-kept: the most important (front, then feasible, then infeasible), and the first of equals.
+that a preview takes some 7 kB at most (:data:`LARGEST`). Where marks would lie on one another, one
+is kept: the most important (front, then feasible, then infeasible), and the first of equals.
 """
 
 from __future__ import annotations
@@ -35,6 +36,8 @@ STRIPS = 5
 """How many objectives are drawn by themselves: more strips are too thin to read."""
 MOST_DOTS = 250
 """How many trials are drawn as dots that are stacked where they are equal."""
+MOST_CHOICES = 8
+"""How many choices of a parameter have a column each: the names of more cannot be read."""
 LARGEST = 5000
 """How many characters the positions of its marks take at most."""
 _ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
@@ -66,15 +69,16 @@ def preview(results: StudyResults) -> dict[str, object] | None:
         kind, axes = "front", objectives
     elif len(objectives) > 2:
         kind, axes = "strips", objectives[:STRIPS]
-    elif len(searched) == 1:
+    elif len(searched) == 1 and _choices(results, searched[0]) <= MOST_CHOICES:
         kind, axes = "parameter", [_parameter(results, shown, searched[0]), *objectives]
-    elif study.optimization.strategy.kind == "optuna":
+    elif len(searched) > 1 and study.optimization.strategy.kind == "optuna":
         kind, axes = "progress", [_number(results.trials), *objectives]
     else:
         kind, axes = "dots" if len(measured) <= MOST_DOTS else "strips", objectives
 
     marks: _Marks = {of: [] for of in CLASSES}
     line: list[_Point] = []
+    best: int | float | None = None
     outside = 0
     for trial in measured:  # by number: of equals, the first is kept
         at = tuple(axis.place(trial) for axis in axes)
@@ -83,8 +87,11 @@ def preview(results: StudyResults) -> dict[str, object] | None:
             continue
         of = "front" if trial.number in front else trial.outcome
         marks[of].append(at)
-        if kind == "progress" and of != "infeasible" and _better(axes[1], at, line):
-            line.append(at)
+        if kind == "progress" and of != "infeasible":
+            value = axes[1].value(trial)  # not where it lies, which may be the same for two
+            if best is None or (value > best if axes[1].direction == "maximize" else value < best):
+                best = value
+                line.append(at)
     if kind == "strips":
         drawn = [
             _thinned({of: [(at[i],) for at in found] for of, found in marks.items()}, len(axes))
@@ -168,6 +175,14 @@ def _objective(results: StudyResults, shown: Sequence[TrialResult], index: int) 
     )
 
 
+def _choices(results: StudyResults, name: str) -> int:
+    """How many choices the parameter ``name`` has; 0 for one that takes numbers."""
+    parameter = next(p for p in results.problem.parameters if p.name == name)
+    if parameter.kind != "categorical":
+        return 0
+    return len(results.study.domains()[name].values or ())
+
+
 def _parameter(results: StudyResults, shown: Sequence[TrialResult], name: str) -> _Axis:
     parameter = next(p for p in results.problem.parameters if p.name == name)
     domain = results.study.domains()[name]
@@ -185,23 +200,27 @@ def _number(trials: Sequence[TrialResult]) -> _Axis:
     return _Axis("Trial", lambda trial: trial.number, trials)
 
 
-def _better(axis: _Axis, at: _Point, line: Sequence[_Point]) -> bool:
-    if not line:
-        return True
-    return at[1] > line[-1][1] if axis.direction == "maximize" else at[1] < line[-1][1]
-
-
 def _thinned(marks: _Marks, share: int) -> _Marks:
     """``marks`` with one for each place, and on so coarse a grid that they take at most their
-    share, one of ``share``, of :data:`LARGEST`."""
-    steps = _STEPS
+    share, one of ``share``, of :data:`LARGEST`. What is on the front keeps its places as long as it
+    takes half of that: a study of many trials shows it as finely as one of a few."""
+    room = LARGEST // share
+    front, steps = marks["front"], _STEPS
+    while _size(found := _kept(front, steps, {})) > room // 2:
+        steps //= 2
+    front, steps = found, _STEPS
     while True:
         taken: dict[tuple[int, ...], None] = {}
-        found = {of: _kept(marks[of], steps, taken) for of in CLASSES}
-        size = sum(len(at) * 2 for each in found.values() for at in each)
-        if size <= LARGEST // share:
-            return found
+        _kept(front, steps, taken)
+        others = {of: _kept(marks[of], steps, taken) for of in CLASSES if of != "front"}
+        if _size(front) + sum(map(_size, others.values())) <= room:
+            return {"front": front, **others}
         steps //= 2
+
+
+def _size(points: Sequence[_Point]) -> int:
+    """How many characters :func:`_written` takes for ``points``."""
+    return sum(len(at) * 2 for at in points)
 
 
 def _kept(points: Sequence[_Point], steps: int, taken: dict[tuple[int, ...], None]) -> list[_Point]:

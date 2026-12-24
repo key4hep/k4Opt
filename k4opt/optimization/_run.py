@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import shlex
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal, TypeGuard, cast
@@ -247,11 +248,11 @@ def _said_otherwise(directory: Path, document: Mapping[str, Any], study: StudySp
     if now is None or now == before:
         return None
     keys = ("title", "description", "topics", "authors")
-    changed = [key for key in keys if getattr(now, key) != getattr(before, key, None)]
+    changed = [key for key in keys if getattr(now, key) != getattr(before, key, ())]
     file = study.sources[0].path if study.sources else "FILE"
     return (
         f"the {', '.join(changed)} in the study file changed; to use what it says now, publish "
-        f"the study with --about {file}"
+        f"the study with --about {shlex.quote(str(file))}"
     )
 
 

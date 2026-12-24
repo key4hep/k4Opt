@@ -3,6 +3,8 @@ what they need that is not published."""
 
 from __future__ import annotations
 
+import re
+
 from k4opt.execution.profiles import RELEASES
 from k4opt.publication.sheet import PublishedRequirement, SoftwareSheet
 
@@ -87,6 +89,8 @@ def _source(base: PublishedRequirement | None) -> str:
     if base is None or release is None:
         return "Source the stack."
     if base.facts.get("heads") is None:  # which only a nightly has
+        if not re.fullmatch(r"[\w.-]+", str(release), re.ASCII):  # it is put into a command
+            return "Source the stack."
         return f"Source {base.label}: source {RELEASES} -r {release}."
     return f"Source the nightly: {base.label}."
 

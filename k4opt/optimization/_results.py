@@ -229,9 +229,10 @@ class StudyResults:
     nothing more to propose (a grid all of whose points were proposed, a search that ended).
     ``directory`` is the study directory it was read from, ``None`` for a study read from its JSON
     form; ``corrected`` what its authors say of it now, if they corrected what it was started with
-    (``about.json``: :attr:`about`); ``warnings`` says what the records leave open (evaluator
-    checkouts at another revision) and what the study directory holds besides its trials. Nothing
-    in it is mutable or shared with the study's ledger.
+    (``about.json``), which ``document`` still holds: :attr:`about` and the JSON form say it.
+    ``warnings`` says what the records leave open (evaluator checkouts at another revision) and
+    what the study directory holds besides its trials. Nothing in it is mutable or shared with the
+    study's ledger.
     """
 
     name: str
@@ -355,15 +356,19 @@ class StudyResults:
 
     def to_dict(self, *, mapped: bool = True) -> dict[str, object]:
         """The JSON form of the study: plain JSON-compatible data
-        without any location, a fresh copy on every call. :meth:`from_dict` reads it back. Its
+        without any location, a fresh copy on every call. :meth:`from_dict` reads it back. It says
+        what the authors say of the study now (:attr:`about`), not what they corrected. Its
         ``map`` (:func:`~k4opt.optimization.studymap.study_map`) says what the study runs at each
         of its levels; a study of a level below, held in the trial of the study above it, has
         none of its own (not ``mapped``): the top study's says it."""
         front = set(self.pareto)
         mapping = {"map": study_map(self.study).to_dict()} if mapped else {}
+        document = self.document
+        if self.corrected is not None:
+            document = {**document, "about": self.corrected.to_dict()}  # type: ignore[dict-item]
         return {
             "format": RESULTS_FORMAT,
-            "study": portable(self.document),
+            "study": portable(document),
             **mapping,
             "outcomes": dict(self.outcomes),
             "exhausted": self.exhausted,

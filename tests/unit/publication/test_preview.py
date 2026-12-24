@@ -13,7 +13,7 @@ import pytest
 
 from k4opt.optimization import StudyResults, TrialResult
 from k4opt.publication.catalog import _check
-from k4opt.publication.preview import FORM, LARGEST, MOST_DOTS, STRIPS, preview
+from k4opt.publication.preview import FORM, LARGEST, MOST_CHOICES, MOST_DOTS, STRIPS, preview
 from k4opt.record import Assessment, ObjectiveValue
 from tests.support.studies import split
 from tests.unit.optimization.conftest import RADIUS, problem_document
@@ -208,6 +208,35 @@ def test_choices_have_a_column_each_in_the_order_the_study_gives_them() -> None:
     assert (axis["choices"], axis["ends"]) == (["W", "Cu", "Pb"], None)
     assert at(found["points"][0]["front"]) == [(0.833, 0.0)]
     assert at(found["points"][0]["feasible"]) == [(0.167, 0.5), (0.167, 1.0)]
+
+
+def test_more_choices_than_can_be_named_leave_the_objective_alone() -> None:
+    names = [f"material {n}" for n in range(1000)]
+    rows: list[Row] = [("feasible", names[0], [1.0]), ("feasible", names[1], [2.0])]
+    found = drawn(made(rows, choices=names[:MOST_CHOICES]))
+    assert found["kind"] == "parameter" and len(found["axes"][0]["choices"]) == MOST_CHOICES
+    found = drawn(made(rows, choices=names))
+    assert found["kind"] == "dots" and [axis["title"] for axis in found["axes"]] == ["m0"]
+    assert len(json.dumps(found)) < 500
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_the_line_ends_at_the_best_trial_however_close_the_one_before(sign: int) -> None:
+    # beside the first value, the others lie at one place of the axis
+    rows: list[Row] = [("feasible", float(n), [sign * v]) for n, v in enumerate((-1e17, 0.0, 1.0))]
+    found = drawn(made(rows, ("maximize" if sign == 1 else "minimize",), several=True))
+    assert at(found["line"])[-1] == at(found["points"][0]["front"])[0]
+    assert at(found["line"])[-1][0] == 1.0  # the last trial
+
+
+def test_the_front_is_drawn_as_finely_among_many_trials() -> None:
+    front: list[Row] = [("feasible", 1.0, [n / 250, (50 - n) / 250]) for n in range(50)]
+    others: list[Row] = [
+        ("feasible", 2.0, [0.2 + (n % 70) / 87, 0.2 + (n // 70) / 87]) for n in range(4900)
+    ]
+    ways = ("minimize", "minimize")
+    (few,), (many,) = (drawn(made(r, ways))["points"] for r in (front, front + others))
+    assert len(at(many["front"])) == len(at(few["front"])) == 50
 
 
 def test_a_mark_of_more_weight_covers_the_others_at_its_place() -> None:
