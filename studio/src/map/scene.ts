@@ -1,7 +1,7 @@
 // A detector in 3D: it appears along the beam, sways to show where it is cut open, leans towards the
 // pointer and turns when it is dragged. It draws only while it is seen and something moves.
-// pointer and turns when it is dragged. It draws only while it is seen and something moves. After the
 // detector gallery of nodehammer (https://github.com/paulgessinger/nodehammer).
+
 import {
   AmbientLight,
   Box3,
