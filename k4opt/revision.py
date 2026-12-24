@@ -117,7 +117,7 @@ class Origin:
             raise ValueError(f"an origin is an object of {sorted(keys)}, got {data!r}")
         repository, commit, folder = data["repository"], data["commit"], data["folder"]
         if repository is not None and (
-            not isinstance(repository, str) or web_address(repository) != repository
+            not isinstance(repository, str) or not _is_address(repository)
         ):
             raise ValueError(f"an origin's repository is a web address, got {repository!r}")
         if not isinstance(commit, str) or not _COMMIT.fullmatch(commit):
@@ -148,7 +148,20 @@ def web_address(remote: str) -> str | None:
             return None
         if parts.scheme not in ("https", "http", "ssh", "git", "git+ssh", "ssh+git"):
             return None
-    path = path.strip("/").removesuffix(".git")
+    return _address(host, path.strip("/").removesuffix(".git"))
+
+
+def _is_address(address: str) -> bool:
+    """Whether ``address`` is one :func:`web_address` makes, whose repository may itself be called
+    ``a.git``."""
+    try:
+        parts = urllib.parse.urlsplit(address)
+        return _address(parts.hostname or "", parts.path.removeprefix("/")) == address
+    except ValueError:
+        return False
+
+
+def _address(host: str, path: str) -> str | None:
     if not re.fullmatch(r"[\w-]+(\.[\w-]+)+", host, re.ASCII) or not re.fullmatch(
         r"[\w.~+-]+(/[\w.~+-]+)*", path, re.ASCII
     ):
@@ -159,18 +172,28 @@ def web_address(remote: str) -> str | None:
 def origin_of(folder: Path, files: Mapping[str, str]) -> Origin | None:
     """The commit the ``files`` are of, each by its name relative to ``folder`` and with its path.
     ``None`` outside a git checkout, and if the commit does not have the first of them: then it is
-    not where they come from. Only these files are looked at, not the rest of the checkout."""
+    not where they come from. A file reached through links is as the commit has it only if these
+    are, too. Only these files are looked at, not the rest of the checkout."""
     top = git_toplevel(folder)
     commit = None if top is None else _git(["rev-parse", "HEAD"], folder)
     if top is None or commit is None:
         return None
-    names = {os.path.relpath(os.path.realpath(path), top): name for name, path in files.items()}
-    known = _git(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", *names], top)
-    changes = _git(["diff", "--name-only", "--no-renames", "-z", "HEAD", "--", *names], top)
-    if known is None or changes is None or next(iter(names)) not in known.split("\0"):
+    paths = {
+        name: [os.path.relpath(step, top) for step in _way(os.path.join(folder, path), top)]
+        for name, path in files.items()
+    }
+    asked = sorted({path for steps in paths.values() for path in steps})
+    known = _git(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", *asked], top)
+    changes = _git(["diff", "--name-only", "--no-renames", "-z", "HEAD", "--", *asked], top)
+    if known is None or changes is None:
         return None
-    same = set(known.split("\0")) - set(changes.split("\0"))
-    changed = tuple(name for path, name in names.items() if path not in same)
+    held = set(known.split("\0"))
+    if not held.issuperset(first := next(iter(paths.values()))) or not first:
+        return None
+    same = held - set(changes.split("\0"))
+    changed = tuple(
+        name for name, steps in paths.items() if not steps or not same.issuperset(steps)
+    )
     remotes = (_git(["remote"], top) or "").split()
     chosen = "origin" if "origin" in remotes else remotes[0] if len(remotes) == 1 else None
     remote = _git(["remote", "get-url", chosen], top) if chosen else None
@@ -180,6 +203,29 @@ def origin_of(folder: Path, files: Mapping[str, str]) -> Origin | None:
         os.path.relpath(os.path.realpath(folder), top),
         changed,
     )
+
+
+def _way(path: str, top: Path) -> list[str]:
+    """What leads to the file ``path``, all of it in the checkout ``top``: each link on the way
+    that lies there, then the file itself. Nothing if the file lies outside: no commit has it."""
+    links: list[str] = []
+    at, rest = "", os.path.abspath(path).split("/")
+    while rest:
+        part = rest.pop(0)
+        if part == "..":
+            at = os.path.dirname(at)
+        elif part not in ("", "."):
+            here = f"{at}/{part}"
+            if os.path.islink(here) and len(links) < 40:  # as many as Linux follows
+                links.append(here)
+                target = os.readlink(here)
+                at = "" if target.startswith("/") else at
+                rest = target.split("/") + rest
+            else:
+                at = here
+    if not Path(at).is_relative_to(top):
+        return []
+    return [*(link for link in links if Path(link).is_relative_to(top)), at]
 
 
 def source_digest(directory: Path) -> str:

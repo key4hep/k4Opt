@@ -133,6 +133,47 @@ def test_files_come_from_the_commit_and_the_folder_they_are_in(tmp_path: Path) -
 
 
 @requires_git
+def test_a_link_is_as_the_commit_has_it_only_if_it_leads_where_it_did(tmp_path: Path) -> None:
+    repo, elsewhere = tmp_path / "repo", tmp_path / "elsewhere"
+    files = ("study.yaml", "a.yaml", "b.yaml", "one/c.yaml", "two/c.yaml")
+    git_checkout(repo, {name: name for name in files})
+    write_tree(elsewhere, {"d.yaml": ""})
+    (repo / "events.yaml").symlink_to("a.yaml")
+    (repo / "samples").symlink_to("one")
+    git(repo, "add", "--all")
+    git(repo, "commit", "--quiet", "--message", "links")
+    commit = git(repo, "rev-parse", "HEAD").strip()
+    (tmp_path / "work").symlink_to(repo)  # not of the repository: it says nothing of the files
+    names = ("study.yaml", "events.yaml", "samples/c.yaml", "a.yaml")
+
+    def changed(*asked: str) -> tuple[str, ...]:
+        origin = origin_of(tmp_path / "work", files_of(tmp_path / "work", *asked))
+        assert origin is not None and (origin.commit, origin.folder) == (commit, ".")
+        return origin.changed
+
+    assert changed(*names) == ()
+    (repo / "a.yaml").write_text("edited")  # both names lead to it
+    assert changed(*names) == ("events.yaml", "a.yaml")
+    git(repo, "checkout", "--quiet", "a.yaml")
+    (repo / "events.yaml").unlink()
+    (repo / "events.yaml").symlink_to("b.yaml")
+    (repo / "samples").unlink()
+    (repo / "samples").symlink_to("two")
+    assert changed(*names) == ("events.yaml", "samples/c.yaml")
+    (repo / "events.yaml").unlink()
+    (repo / "events.yaml").symlink_to(elsewhere / "d.yaml")
+    assert changed("study.yaml", "events.yaml") == ("events.yaml",)
+    assert origin_of(repo, files_of(repo, "events.yaml", "study.yaml")) is None
+
+
+def test_a_repository_called_after_git_is_read_back() -> None:
+    address = web_address("https://github.com/team/project.git.git")
+    assert address == "https://github.com/team/project.git"
+    origin = Origin(address, "a" * 40, ".")
+    assert Origin.from_dict(origin.to_dict()) == origin
+
+
+@requires_git
 def test_the_remote_called_origin_is_the_one_of_several(tmp_path: Path) -> None:
     git_checkout(tmp_path, {"a.yaml": ""})
     git(tmp_path, "remote", "add", "fork", "https://github.com/ada/a")
@@ -163,6 +204,9 @@ def test_a_file_its_checkout_does_not_have_comes_from_no_commit(tmp_path: Path) 
     [
         {"repository": "javascript:alert(1)"},
         {"repository": "https://ada:s3cret@github.com/a/b"},
+        {"repository": "https://github.com/a/b?token=x"},
+        {"repository": "https://github.com/a/b/"},
+        {"repository": "https://[broken/a"},
         {"commit": "main"},
         {"folder": None},
         {"changed": "a.yaml"},
