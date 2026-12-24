@@ -104,7 +104,7 @@ test("a study is opened, and Back returns to the list as it was", async ({ page 
   // of the made-up ones no snapshot is there: the address names it all the same
   await card.click();
   await expect(heading(page)).toHaveText("This study cannot be shown");
-  expect(new URL(page.url()).search).toBe(`?study=${await idOf(71)}`);
+  expect(new URL(page.url()).search).toBe(`?study=${idOf(71)}`);
   problems.length = 0; // the browser's own words on the 404
 
   await page.goBack();
@@ -124,8 +124,7 @@ test("a study is opened, and Back returns to the list as it was", async ({ page 
   await expect.poll(() => scrolled(page)).toBe(y);
   problems.length = 0;
 });
-const idOf = async (n: number) =>
-  quickstart.id.replace("c0d5f75f", n.toString(16).padStart(8, "0"));
+const idOf = (n: number) => quickstart.id.replace("c0d5f75f", n.toString(16).padStart(8, "0"));
 
 test("the way back from a study of a direct link leads to all studies", async ({ page }) => {
   await page.goto(`./?study=${quickstart.id}`);
@@ -179,6 +178,49 @@ test("search and filters narrow the list, and the address says how", async ({ pa
   await expect(count(page)).toHaveText("32 studies");
   await expect(page.getByLabel("Order")).toHaveValue("newest");
   expect(new URL(page.url()).search).toBe("");
+});
+
+test("the same studies are shown as cards, a list and a table", async ({ page }) => {
+  await publish(page, many(30));
+  await page.goto("./?detector=IDEA&sort=name");
+  const as = (name: string) =>
+    page.getByRole("group", { name: "Show the studies as" }).getByRole("button", { name });
+  const titles = async () =>
+    await page
+      .locator("[data-study]")
+      .evaluateAll((links) =>
+        links.map((link) => link.querySelector("h2")?.textContent ?? link.textContent),
+      );
+  await expect(count(page)).toHaveText("10 of 32 studies");
+  const listed = await titles();
+  expect(listed).toEqual([1, 4, 7, 10, 13, 16, 19, 22, 25, 28].map((n) => `Study ${n}`));
+  await as("List").click();
+  await expect(page.locator(".study-row")).toHaveCount(10);
+  await expect(page.locator(".study-row").first()).toContainText("Evaluatorscalo.photon");
+  expect(await titles()).toEqual(listed);
+  await as("Table").click();
+  await expect(page.locator("tbody tr")).toHaveCount(10);
+  expect(await titles()).toEqual(listed);
+  expect(new URL(page.url()).search).toBe("?detector=IDEA&sort=name&as=table");
+
+  // the head of a column sorts as the menu does
+  const head = (name: string) => page.getByRole("columnheader", { name });
+  await expect(head("Study")).toHaveAttribute("aria-sort", "ascending");
+  await head("Trials").getByRole("button").click();
+  await expect(head("Trials")).toHaveAttribute("aria-sort", "descending");
+  await expect(page.getByLabel("Order")).toHaveValue("trials");
+  expect(await titles()).toEqual([...listed].reverse());
+
+  // a row leads to its study wherever it is clicked, and Back to the table
+  const cell = await page.locator("tbody tr").nth(2).locator("[data-of=samples]").boundingBox();
+  await page.mouse.click((cell?.x ?? 0) + 20, (cell?.y ?? 0) + 20);
+  await expect(heading(page)).toHaveText("This study cannot be shown");
+  expect(new URL(page.url()).search).toBe(`?study=${idOf(22)}`);
+  await page.goBack();
+  await expect(page.getByRole("link", { name: "Study 22" })).toBeFocused();
+  await as("Cards").click();
+  await expect(cards(page)).toHaveCount(10);
+  problems.length = 0; // the browser's own words on the 404
 });
 
 test("a filter with nothing to choose between is not there", async ({ page }) => {
@@ -285,4 +327,9 @@ test("the list fits a phone", async ({ page }) => {
   const box = await page.locator(".offers:popover-open").boundingBox();
   expect(box?.x).toBeGreaterThanOrEqual(0);
   expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
+  for (const as of ["list", "table"]) {
+    await page.goto(`./?as=${as}`);
+    await expect(page.locator("[data-study]")).toHaveCount(24);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  }
 });

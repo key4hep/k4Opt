@@ -11,11 +11,23 @@ const up = (share: number) => percent(0.955 - share * 0.91);
 
 const CLASSES = ["infeasible", "feasible", "front"] as const; // the last is drawn on top
 
+interface Props {
+  entry: Entry;
+  /** Without any words, where there is no room for them. */
+  isBare?: boolean;
+}
+
 /** The results of a study as a small plot: what is in it, and what is best, k4opt decided. */
-export const MiniPlot = memo(function MiniPlot({ entry }: { entry: Entry }) {
+export const MiniPlot = memo(function MiniPlot({ entry, isBare = false }: Props) {
   const { preview } = entry;
   return (
-    <figure className="mini" role="img" aria-label={spoken(entry)} data-kind={preview?.kind}>
+    <figure
+      className="mini"
+      role="img"
+      aria-label={spoken(entry)}
+      data-kind={preview?.kind}
+      data-bare={isBare}
+    >
       {preview === null ? (
         <p>No results yet</p>
       ) : preview.kind === "strips" ? (
@@ -29,13 +41,13 @@ export const MiniPlot = memo(function MiniPlot({ entry }: { entry: Entry }) {
   );
 });
 
-interface Props {
+interface Plotted {
   entry: Entry;
   preview: Preview;
 }
 
 /** One quantity against another: two objectives, or one against its parameter or the trials. */
-function Plane({ entry, preview: { kind, axes, points, line } }: Props) {
+function Plane({ entry, preview: { kind, axes, points, line } }: Plotted) {
   const [x, y] = axes;
   if (x === undefined || y === undefined) return null;
   const marks = points[0] as Marks;
@@ -100,7 +112,7 @@ function Plane({ entry, preview: { kind, axes, points, line } }: Props) {
 }
 
 /** The values of one objective, each trial a dot; those alike are stacked, so that all are seen. */
-function Dots({ entry, preview: { axes, points } }: Props) {
+function Dots({ entry, preview: { axes, points } }: Plotted) {
   const axis = axes[0];
   if (axis === undefined) return null;
   const marks = [...CLASSES]
@@ -137,7 +149,7 @@ function Dots({ entry, preview: { axes, points } }: Props) {
 }
 
 /** The values of each objective by itself, a tick for a trial. */
-function Strips({ entry, preview: { axes, points } }: Props) {
+function Strips({ entry, preview: { axes, points } }: Plotted) {
   const all = entry.objectives.filter((o) => o.level === 0).length;
   const said = axes.length < all ? `${axes.length} of ${all} objectives` : count(all, "objective");
   return (

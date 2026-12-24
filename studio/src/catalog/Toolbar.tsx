@@ -13,6 +13,8 @@ import {
   SORTS,
   type Sort,
   shownAs,
+  VIEWS,
+  type View,
 } from "./search";
 
 /** The filters in their order; several facets that few look for share one. */
@@ -130,6 +132,20 @@ export function Toolbar({ studies, asked, onAsk, counts, found }: Props) {
             </select>
             <Icon name="down" />
           </label>
+          <fieldset className="views" aria-label="Show the studies as">
+            {(Object.keys(VIEWS) as View[]).map((view) => (
+              <button
+                key={view}
+                type="button"
+                aria-pressed={asked.as === view}
+                title={`Show as ${VIEWS[view].toLowerCase()}`}
+                onClick={() => onAsk({ ...asked, as: view })}
+              >
+                <Icon name={view} />
+                <span>{VIEWS[view]}</span>
+              </button>
+            ))}
+          </fieldset>
         </div>
       </div>
       {active.length > 0 && (

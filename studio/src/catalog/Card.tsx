@@ -2,7 +2,7 @@ import { day } from "../results/format";
 import type { Entry } from "./entry";
 import { MiniPlot } from "./MiniPlot";
 import { type Indexed, reasons } from "./search";
-import { few, listed, samplesOf, toneOf, tuned, varied } from "./words";
+import { byOf, few, listed, samplesOf, toneOf, tuned, varied } from "./words";
 
 /** The address of a study: its latest results. */
 export const hrefOf = ({ id }: Entry) => `?study=${id}`;
@@ -32,11 +32,26 @@ export function Why({ study, query }: { study: Indexed; query: string }) {
   );
 }
 
+/** What a study varies, the first `most`, and what it tunes for each trial. */
+export function Varied({ entry, most }: { entry: Entry; most: number }) {
+  const tunes = tuned(entry);
+  return (
+    <>
+      {few(varied(entry), most)}
+      {tunes.length > 0 && (
+        <>
+          {" · "}
+          <span>tunes</span> {listed(tunes)}
+        </>
+      )}
+    </>
+  );
+}
+
 /** A study in a few lines: what it found, what it asks, what it varies, on what and by whom. */
 export function Card({ study, query }: { study: Indexed; query: string }) {
   const { entry } = study;
-  const [varies, tunes, samples] = [varied(entry), tuned(entry), samplesOf(entry)];
-  const [author, ...others] = entry.authors;
+  const samples = samplesOf(entry);
   return (
     <a
       className="card"
@@ -48,14 +63,8 @@ export function Card({ study, query }: { study: Indexed; query: string }) {
       <div className="card-words">
         <h2 id={`${entry.id} title`}>{entry.title}</h2>
         <p className="card-about">{entry.description}</p>
-        <p className="card-varies" title={varies.join(", ")}>
-          <span>Varies</span> {few(varies, 3)}
-          {tunes.length > 0 && (
-            <>
-              {" · "}
-              <span>tunes</span> {listed(tunes)}
-            </>
-          )}
+        <p className="card-varies" title={varied(entry).join(", ")}>
+          <span>Varies</span> <Varied entry={entry} most={3} />
         </p>
         <Why study={study} query={query} />
       </div>
@@ -64,10 +73,7 @@ export function Card({ study, query }: { study: Indexed; query: string }) {
         <span title={samples.join(", ")}>{few(samples, samples.length > 2 ? 1 : 2)}</span>
       </div>
       <div className="card-facts">
-        <span title={entry.authors.join(", ")}>
-          {author}
-          {others.length > 0 && ` and ${others.length} more`}
-        </span>
+        <span title={entry.authors.join(", ")}>{byOf(entry)}</span>
         <time dateTime={entry.published}>{day(entry.published)}</time>
       </div>
     </a>

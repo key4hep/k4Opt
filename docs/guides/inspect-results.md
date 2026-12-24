@@ -59,7 +59,8 @@ beside an objective says which way is better, and blue marks the best trials.
   search. `e+` finds positrons alone.
 - **Filter** with the buttons below. Choices of one filter add up, different filters narrow. The number beside a
   choice is how many studies it leaves.
-- The address holds the search and the filters: copy it to share the list.
+- **Cards**, **List** and **Table** show the same studies: List says more about each, Table compares them.
+- The address holds the search, the filters and the view: copy it to share the list.
 
 **Open a study.** It opens on its map. The address names the study, what you are looking at and the selected
 trial: copy it to show them to someone else. A link to a trial opens its results. **Studies** leads back to the

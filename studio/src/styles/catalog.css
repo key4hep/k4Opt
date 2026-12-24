@@ -100,6 +100,16 @@ kbd {
   margin-right: 2px;
   color: var(--muted);
 }
+.toolbar .views button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 0 10px;
+}
+.toolbar .views .icon {
+  width: 14px;
+  height: 14px;
+}
 .filter {
   height: 30px;
   padding: 0 8px 0 12px;
@@ -448,6 +458,213 @@ button.rest {
   padding: 4px 0 14px;
   color: var(--muted);
 }
+
+/* Studies one below the other, with more words */
+.rows {
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--border);
+  list-style: none;
+}
+.study-row {
+  display: grid;
+  grid-template-columns: 400px minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 40px;
+  padding: 24px 0;
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  text-decoration: none;
+}
+.study-row:hover h2,
+.study-table tr:hover a {
+  color: var(--accent);
+}
+.study-row .mini {
+  height: 204px;
+}
+.study-row .mini circle.front {
+  stroke: var(--page);
+}
+.study-row h2 {
+  font-size: 19px;
+  font-variant-numeric: normal;
+  letter-spacing: -0.016em;
+  line-height: 26px;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+.row-by {
+  margin-top: 3px;
+  color: var(--muted);
+}
+.row-about {
+  max-width: 64ch;
+  margin-top: 9px;
+  font-size: 14px;
+  line-height: 21px;
+  text-wrap: pretty;
+}
+.study-row dl {
+  display: grid;
+  gap: 5px;
+  align-content: start;
+  padding-top: 5px;
+}
+.study-row dl > div {
+  display: grid;
+  grid-template-columns: 82px 1fr;
+}
+.study-row dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.study-row dd > span:not(.detector) {
+  color: var(--muted);
+}
+
+/* Studies to compare, a row for each */
+.study-table {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  border-spacing: 0;
+  background: var(--surface);
+  font-size: 12.5px;
+  line-height: 18px;
+  table-layout: fixed;
+}
+.study-table th {
+  position: sticky;
+  z-index: 2;
+  top: 60px; /* below the header of the page */
+  height: 34px;
+  padding: 0 18px 0 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  text-align: left;
+  white-space: nowrap;
+}
+.study-table th:first-child {
+  border-top-left-radius: 10px;
+}
+.study-table th:last-child {
+  border-top-right-radius: 10px;
+}
+.study-table tbody td {
+  height: auto;
+  padding: 10px 18px 10px 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 0;
+  white-space: normal; /* unlike the numbers of a table of trials */
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+}
+.study-table tbody tr:first-child > td {
+  border-top: 0;
+}
+.study-table tbody tr {
+  position: relative;
+}
+.study-table tbody tr:hover {
+  background: var(--page);
+}
+.study-table tr > :first-child {
+  padding-left: 18px;
+}
+.study-table td > span:not(.detector) {
+  display: block;
+  color: var(--muted);
+}
+.study-table .detector {
+  display: inline-block;
+  vertical-align: middle;
+}
+.study-table a {
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 600;
+  font-variant-numeric: normal;
+  line-height: 19px;
+  text-decoration: none;
+}
+.study-table a:focus-visible {
+  outline: none;
+}
+.study-table a::after {
+  position: absolute;
+  inset: 0; /* the row leads where its title does */
+  content: "";
+}
+.study-table a:focus-visible::after {
+  border-radius: var(--radius);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.study-table .why {
+  margin-top: 1px;
+}
+.study-table th button {
+  display: inline-flex;
+  gap: 3px;
+  width: auto;
+  align-items: center;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.study-table th button:hover,
+.study-table :is([aria-sort="ascending"], [aria-sort="descending"]) {
+  color: var(--text);
+}
+.study-table th .icon {
+  width: 12px;
+  height: 12px;
+}
+.study-table [data-of="plot"] {
+  width: 140px;
+}
+.study-table [data-of="title"] {
+  width: 22%;
+}
+.study-table [data-of="detector"],
+.study-table [data-of="build"] {
+  width: 152px;
+}
+.study-table [data-of="trials"] {
+  width: 72px;
+  text-align: right;
+}
+.study-table [data-of="day"] {
+  width: 112px;
+  text-align: right;
+}
+.mini[data-bare="true"] {
+  display: flex;
+  height: 48px;
+}
+.mini[data-bare="true"] :is(.mini-top, .mini-side, .mini-foot) {
+  display: none;
+}
+.mini[data-bare="true"] .mini-area {
+  flex: 1;
+}
+.mini[data-bare="true"][data-kind="strips"] {
+  gap: 3px;
+}
+.mini[data-bare="true"] .mini-strip {
+  padding: 0;
+}
+.mini[data-bare="true"] .mini-strip svg {
+  min-height: 0;
+  max-height: none;
+}
+
 .more-studies {
   display: flex;
   margin: 24px auto 0;
@@ -691,6 +908,28 @@ button.rest {
   font-size: 12.5px;
 }
 
+@media (max-width: 1360px) {
+  .study-table [data-of="build"] {
+    display: none;
+  }
+  .study-row {
+    grid-template: auto 1fr / 380px minmax(0, 1fr);
+    gap: 10px 32px;
+  }
+  .study-row .mini {
+    grid-row: 1 / 3;
+  }
+}
+@media (max-width: 1240px) {
+  .toolbar .views span {
+    display: none; /* the icons remain, and their names */
+  }
+}
+@media (max-width: 1140px) {
+  .study-table :is([data-of="samples"], [data-of="trials"]) {
+    display: none;
+  }
+}
 @media (max-width: 1000px) {
   .catalog {
     padding: 0 14px 28px;
@@ -727,6 +966,40 @@ button.rest {
   .cards {
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
     gap: 14px;
+  }
+  .study-row {
+    grid-template: none / minmax(0, 1fr);
+    gap: 14px;
+  }
+  .study-row .mini {
+    grid-row: auto;
+  }
+  /* below the title what the columns beside it said */
+  .study-table,
+  .study-table tbody,
+  .study-table td {
+    display: block;
+  }
+  .study-table thead,
+  .study-table :is([data-of="goals"], [data-of="varies"], [data-of="day"]) {
+    display: none;
+  }
+  .study-table tbody tr {
+    display: grid;
+    grid-template-columns: 92px minmax(0, 1fr);
+    gap: 4px 14px;
+    padding: 12px 14px;
+  }
+  .study-table tbody tr:not(:first-child) {
+    border-top: 1px solid var(--border);
+  }
+  .study-table tbody td[data-of] {
+    width: auto;
+    padding: 0;
+    border: 0;
+  }
+  .study-table [data-of="plot"] {
+    grid-row: 1 / 3;
   }
 }
 @media (pointer: coarse) {

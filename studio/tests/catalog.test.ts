@@ -11,7 +11,15 @@ import {
   reasons,
   writeAsked,
 } from "../src/catalog/search";
-import { few, limitOf, listed, spoken, toneOf } from "../src/catalog/words";
+import {
+  few,
+  limitOf,
+  listed,
+  objectivesOf,
+  optimized,
+  spoken,
+  toneOf,
+} from "../src/catalog/words";
 import catalog from "./catalog.json";
 
 const quickstart = readEntry(catalog.studies[0]);
@@ -179,23 +187,25 @@ describe("the address of a list", () => {
       query: "σ(E) & e+",
       chosen: { detector: ["CLD", "IDEA"], sample: ["Z → qq, at 91 GeV"] },
       sort: "trials" as const,
+      as: "table" as const,
     };
     expect(readAsked(writeAsked(asked))).toEqual(asked);
-    expect(writeAsked({ query: "", chosen: { detector: [] }, sort: null })).toBe("");
+    expect(writeAsked({ query: "", chosen: { detector: [] }, sort: null, as: "cards" })).toBe("");
   });
 
   it("leaves out what Studio does not know", () => {
-    expect(readAsked("?color=red&sort=size&detector=CLD&detector=CLD")).toEqual({
+    expect(readAsked("?color=red&sort=size&as=pie&detector=CLD&detector=CLD")).toEqual({
       query: "",
       chosen: { detector: ["CLD"] },
       sort: null,
+      as: "cards",
     });
   });
 
   it("orders by the best match only while searching", () => {
-    expect(orderOf({ query: "x", chosen: {}, sort: null })).toBe("best");
-    expect(orderOf({ query: " ", chosen: {}, sort: null })).toBe("newest");
-    expect(orderOf({ query: "x", chosen: {}, sort: "name" })).toBe("name");
+    expect(orderOf({ query: "x", sort: null })).toBe("best");
+    expect(orderOf({ query: " ", sort: null })).toBe("newest");
+    expect(orderOf({ query: "x", sort: "name" })).toBe("name");
   });
 });
 
@@ -205,6 +215,22 @@ describe("what a card says", () => {
     expect(few(["a", "b", "c", "d"], 2)).toBe("a · b · 2\u00a0more");
     expect(listed(["a", "b", "c"])).toBe("a, b and c");
     expect(listed(["a", "b", "c", "d", "e"])).toBe("a, b, c and 2\u00a0more");
+  });
+
+  it("names an objective once, whatever the samples it is measured on", () => {
+    const objective = (title: string, level = 0) => ({ ...measured(title), level });
+    const entry = {
+      ...quickstart,
+      samples: [...gun("gamma", "1 GeV γ"), ...gun("pi0", "50 GeV π⁰")],
+      objectives: [
+        objective("Resolution · 1 GeV γ"),
+        objective("Resolution · 50 GeV π⁰"),
+        objective("Cells · in depth"),
+        objective("Noise", 1),
+      ],
+    };
+    expect(objectivesOf(entry)).toEqual(["Resolution", "Cells · in depth", "Noise"]);
+    expect(optimized(entry)).toEqual(["Resolution\u00a0↓", "Cells · in depth\u00a0↓"]); // of the study itself
   });
 
   it("words a limit with its unit", () => {

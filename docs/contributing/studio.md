@@ -29,7 +29,7 @@ trial, `inner` or `effects`, the results with one.
 ## The list of studies
 
 Without `study`, the address is that of the list, and says what is searched, filtered and sorted:
-`?q=pi0&detector=CLD&detector=IDEA&sort=trials`. All of it happens in the browser (`src/catalog/`):
+`?q=pi0&detector=CLD&detector=IDEA&sort=trials&as=table`. All of it happens in the browser (`src/catalog/`):
 
 - **The catalog says everything.** The list reads no snapshot. A study's title, description, topics and authors,
   what it varies and what it is built of are in its entry, and so is its small plot. k4opt decides what is plotted

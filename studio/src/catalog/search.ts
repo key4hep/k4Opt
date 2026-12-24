@@ -227,20 +227,25 @@ export function find(studies: Indexed[], query: string, chosen: Chosen, sort: So
 }
 export type Counts = ReturnType<typeof find>["counts"];
 
+/** How the studies are shown. */
+export const VIEWS = { cards: "Cards", list: "List", table: "Table" } as const;
+export type View = keyof typeof VIEWS;
+
 /** What the reader asks of the list. */
 export interface Asked {
   query: string;
   chosen: Chosen;
   /** The order the reader chose; `null` for the best matches first while searching, or the newest. */
   sort: Sort | null;
+  as: View;
 }
-export const orderOf = ({ query, sort }: Asked): Sort =>
+export const orderOf = ({ query, sort }: Pick<Asked, "query" | "sort">): Sort =>
   sort ?? (query.trim() === "" ? "newest" : "best");
 
 /** What the query of an address asks of the list. What Studio does not know in it, it leaves out. */
 export function readAsked(search: string): Asked {
   const held = new URLSearchParams(search);
-  const sort = held.get("sort");
+  const [sort, as] = [held.get("sort"), held.get("as")];
   return {
     query: held.get("q") ?? "",
     chosen: Object.fromEntries(
@@ -250,15 +255,17 @@ export function readAsked(search: string): Asked {
       ]),
     ),
     sort: sort !== null && Object.hasOwn(SORTS, sort) ? (sort as Sort) : null,
+    as: as !== null && Object.hasOwn(VIEWS, as) ? (as as View) : "cards",
   };
 }
 
 /** The query of the address that asks this, empty for all studies. */
-export function writeAsked({ query, chosen, sort }: Asked): string {
+export function writeAsked({ query, chosen, sort, as }: Asked): string {
   const held = new URLSearchParams();
   if (query !== "") held.set("q", query);
   for (const facet of FACET_NAMES)
     for (const value of chosen[facet] ?? []) held.append(facet, value);
   if (sort !== null && sort !== "best") held.set("sort", sort);
+  if (as !== "cards") held.set("as", as);
   return held.size > 0 ? `?${held}` : "";
 }
