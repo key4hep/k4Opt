@@ -33,7 +33,15 @@ from k4opt.credentials import names_credential
 from k4opt.frozen import FrozenMap
 from k4opt.program import TERMINAL
 from k4opt.software.errors import SoftwareError
-from k4opt.software.overlays import SITE, Local, Seen, identified, site_identified, sites
+from k4opt.software.overlays import (
+    SITE,
+    Local,
+    Seen,
+    identified,
+    last_written,
+    site_identified,
+    sites,
+)
 
 type Kind = Literal["lcg", "release", "unrecognized"]
 
@@ -455,14 +463,14 @@ class Software:
         changed = [n for n in names if self.variables.get(n) != now.variables.get(n)]
         rebuilt = [n for n in changed if _rebuilt(self, now, n)]
         for name in rebuilt:
-            paths = _rebuilt(self, now, name)
-            found.append(f"the files {name} leads to in {', '.join(paths)} changed")
+            where = _said(_rebuilt(self, now, name))
+            found.append(f"the files {name} leads to in {where} changed")
         others = [n for n in changed if n not in rebuilt]
         if others:
             found.append(f"the environment differs in {', '.join(others)}")
         if self.site != now.site:
             paths = _rebuilt(self, now, SITE)
-            where = ", ".join(paths) if paths else "the interpreter's site directories"
+            where = _said(paths) if paths else "the interpreter's site directories"
             found.append(f"what Python imports from {where} changed")
         return found
 
@@ -532,7 +540,7 @@ def _local(data: object) -> Local:
     return Local(variable, path, sha256, files, size, content)  # type: ignore[arg-type]
 
 
-def _rebuilt(then: Software, now: Software, name: str) -> list[str]:
+def _rebuilt(then: Software, now: Software, name: str) -> list[Local]:
     """Where the local entries of ``name`` in ``now`` hold other content than the entries in the
     same places of the variable in ``then`` (a build rebuilt, here or after it moved); empty if it
     has other local entries, or the same content in each."""
@@ -540,7 +548,13 @@ def _rebuilt(then: Software, now: Software, name: str) -> list[str]:
     after = [entry for entry in now.local if entry.variable == name]
     if not before or len(before) != len(after):
         return []
-    return [entry.path for entry, old in zip(after, before, strict=True) if entry.sha256 != old]
+    return [entry for entry, old in zip(after, before, strict=True) if entry.sha256 != old]
+
+
+def _said(entries: Sequence[Local]) -> str:
+    """Where ``entries`` are, each with what was written there last."""
+    said = ((entry.path, last_written(entry)) for entry in entries)
+    return ", ".join(path if last is None else f"{path} ({last})" for path, last in said)
 
 
 def _build_difference(then: Build, now: Build) -> str:

@@ -286,6 +286,37 @@ def _walk(
     return Local(variable, entry, digest, len(listed), size, content), stats
 
 
+TOGETHER_NS = 60_000_000_000
+"""How far apart the writes of one installation may be."""
+
+
+def last_written(entry: Local) -> str | None:
+    """What was written last in the directory of ``entry``, and when, for a person who asks what
+    changed there: packages, libraries or files by name, or that something was removed; ``None``
+    if ``entry`` is a file, or is not there. What it was before is not known, so this is where to
+    look, not a comparison."""
+    if not os.path.isdir(entry.path):
+        return None
+    role = ROLES.get(entry.variable, "python")
+    written: dict[str, int] = {}
+    for relative, _, status in _LISTED[role](entry.path, "", frozenset(), []):
+        if status is not None:
+            name = relative.split("/", 1)[0]
+            written[name] = max(written.get(name, 0), status[2])  # nothing sets a ctime back
+    directory = stat_of(entry.path)
+    newest = max([*written.values(), *([] if directory is None else [directory[1]])], default=0)
+    if not newest:
+        return None
+    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(newest / 1e9))
+    names = sorted(name for name, at in written.items() if at >= newest - TOGETHER_NS)
+    if not names:
+        return f"something was removed there at {when}"
+    # "rich" says what "rich-14.3.dist-info" beside it does
+    names = [name for name in names if not name.endswith(_BESIDE)] or names
+    more = f" and {len(names) - 3} more" if len(names) > 3 else ""
+    return f"written last: {', '.join(names[:3])}{more}, at {when}"
+
+
 def _stat(entry: os.DirEntry[str]) -> Stat | None:
     try:
         status = entry.stat()  # links followed, as a program that opens it does

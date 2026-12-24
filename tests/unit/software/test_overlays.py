@@ -4,6 +4,7 @@ can be loaded through it, never by where the build is."""
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import threading
 import time
@@ -45,8 +46,12 @@ def test_a_library_rebuilt_in_place_is_other_software(tmp_path: Path) -> None:
     (prefix / "lib" / "libDDMarlinPandora.so").write_bytes(b"ELF v2")  # the same path
     after = software(**at(prefix))
     assert before.id != after.id
-    assert before.differences(after) == [
-        f"the files LD_LIBRARY_PATH leads to in {prefix / 'lib'} changed",
+    first, second = before.differences(after)
+    assert first.startswith(
+        f"the files LD_LIBRARY_PATH leads to in {prefix / 'lib'} (written last: "
+    )
+    assert first.endswith(") changed") and "libDDMarlinPandora.so" in first
+    assert [second] == [
         f"the files MARLIN_DLL leads to in {prefix / 'lib' / 'libDDMarlinPandora.so'} changed",
     ]
 
@@ -190,7 +195,61 @@ def test_the_site_directories_and_what_their_pth_files_add_are_identified(
     }
     (added / "editable.py").write_text("x = 2\n")  # an editable install, edited
     (said,) = before.differences(Software.now({}))
-    assert said == f"what Python imports from {added} changed"
+    assert said.startswith(f"what Python imports from {added} (written last: editable.py, at ")
+
+
+def installed(directory: Path, name: str) -> None:
+    """The package ``name`` with its metadata in ``directory``."""
+    for path in (
+        directory / name / "__init__.py",
+        directory / f"{name}-1.0.dist-info" / "METADATA",
+    ):
+        path.parent.mkdir()
+        path.write_text(name)
+
+
+def test_a_difference_names_the_packages_written_last(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    packages = tmp_path / "site-packages"
+    packages.mkdir()
+    for name in ("numpy", "scipy"):
+        installed(packages, name)
+    before = Software.now({}, site=[str(packages)])
+    time.sleep(0.05)  # an installation of its own: later than what is there
+    installed(packages, "ruff")
+    monkeypatch.setattr(overlays, "TOGETHER_NS", 40_000_000)
+    (said,) = before.differences(Software.now({}, site=[str(packages)]))
+    assert re.fullmatch(
+        rf"what Python imports from {re.escape(str(packages))} "
+        r"\(written last: ruff, at \d{4}-\d\d-\d\d \d\d:\d\d\) changed",
+        said,
+    )
+
+
+def test_a_difference_says_that_something_was_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    packages = tmp_path / "site-packages"
+    packages.mkdir()
+    for name in ("numpy", "ruff"):
+        installed(packages, name)
+    before = Software.now({}, site=[str(packages)])
+    time.sleep(0.05)
+    shutil.rmtree(packages / "ruff")
+    monkeypatch.setattr(overlays, "TOGETHER_NS", 0)
+    (said,) = before.differences(Software.now({}, site=[str(packages)]))
+    assert "(something was removed there at " in said
+
+
+def test_many_packages_written_together_are_counted(tmp_path: Path) -> None:
+    packages = tmp_path / "site-packages"
+    packages.mkdir()
+    before = Software.now({}, site=[str(packages)])
+    for name in ("a", "b", "c", "d", "e"):
+        installed(packages, name)
+    (said,) = before.differences(Software.now({}, site=[str(packages)]))
+    assert "(written last: a, b, c and 2 more, at " in said
 
 
 def test_local_entries_are_recorded_where_they_are_and_read_back(tmp_path: Path) -> None:
