@@ -567,10 +567,12 @@ function Canvas({ model, lit, selected, onSelect, theme, isShown }: CanvasProps)
   const shown = model.passes.flatMap((pass) =>
     decidersOf(pass, folds).flatMap((item) => (canFold(model, item) ? [item.key] : [])),
   );
+  // samples and steps alone say which way the button goes, where there are any: a study may start with
+  // them folded and what decides open, and one click then opens it
   const isAnyOpen =
-    pipes.some((k) => !folds.pipes.has(k)) ||
-    shown.some((k) => !folds.ends.has(k)) ||
-    passes.some((level) => !folds.passes.has(level));
+    pipes.length > 0 || passes.length > 0
+      ? pipes.some((k) => !folds.pipes.has(k)) || passes.some((level) => !folds.passes.has(level))
+      : shown.some((k) => !folds.ends.has(k));
   const all = (close: boolean) => {
     const next = {
       pipes: new Set(close ? pipes : []),

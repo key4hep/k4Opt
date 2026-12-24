@@ -71,7 +71,8 @@ one, in order from the top: its best settings are found first, then what the stu
   and a stage by a colored dot.
 - Samples that run through the same steps share a card, and so do their objectives: a row for each sample, with its
   own best trial. They remain separate objectives. **Show each** draws samples and objectives one by one.
-- The arrow on a sample, a step or an objective folds it, and **Collapse all** folds everything. Moving the map or folding something keeps the rest in place.
+- The arrow on a sample, a step or an objective folds it, and **Collapse all** folds everything. Moving the map or
+  folding something keeps the rest in place.
 - What you select on the map and in the results stays apart: switching between **Study** and **Results** leaves
   both as they were.
 

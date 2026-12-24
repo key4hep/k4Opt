@@ -509,3 +509,15 @@ for (const [how, name] of [
     await expect(row).toHaveCount(0);
     await expect(entry).toHaveAttribute("data-key", "geometry");
   });
+
+test("a study that starts folded in a small window is opened by one click", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await openFile(page, file("../tests/fixtures/grid.json").toString());
+  const folded = map(page).locator('.pipeline[data-folded="true"]');
+  await expect(folded).not.toHaveCount(0);
+  await expect(map(page).locator(".reached").first()).toBeVisible(); // what decides starts open
+  await map(page).getByRole("button", { name: "Open all" }).click();
+  await expect(folded).toHaveCount(0);
+  await map(page).getByRole("button", { name: "Collapse all" }).click();
+  await expect(map(page).locator(".reached")).toHaveCount(0);
+});
