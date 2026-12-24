@@ -4,7 +4,16 @@
 
 import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { number } from "../results/format";
-import { type Folds, hasHistogram, hasPlot, pipeOf, runWidth, stageNamesOf } from "./layout";
+import { pictureOf } from "./detectors";
+import {
+  type Folds,
+  hasHistogram,
+  hasPlot,
+  pipeOf,
+  runWidth,
+  setBeside,
+  stageNamesOf,
+} from "./layout";
 import {
   alongOf,
   bestOf,
@@ -18,6 +27,7 @@ import {
   type Model,
   type Param,
   type Pass,
+  type Stage,
   type Strip,
   some,
   type Value,
@@ -33,6 +43,8 @@ export interface Live {
   folds: Folds;
   fold: (kind: keyof Folds, key: string | number) => void;
   hover: (key: string | null) => void;
+  /** Whether arrows join the cards: not on a phone, where each says alone what sets it. */
+  hasArrows: boolean;
   /** The one part the Tab key stops at, from which the arrow keys go on; each, where none. */
   onlyTab?: string;
 }
@@ -89,6 +101,10 @@ function brief(value: number): string {
   return String(+value.toPrecision(size >= 100 ? 3 : 2));
 }
 
+/** `title` with what follows its `·`, such as `10 GeV γ`, kept on one line. */
+const whole = (title: string) =>
+  title.replace(/ · (.*)$/, (_, sample) => `\u00a0· ${sample.replaceAll(" ", "\u00a0")}`);
+
 /** A part of the map that can be selected: it stands for `ids`. */
 function Part(props: {
   k: string;
@@ -143,6 +159,9 @@ function Fold({ isOpen, label, onClick }: { isOpen: boolean; label: string; onCl
   );
 }
 
+/** From how many marks on they are drawn smaller and lighter, so that where they crowd shows. */
+const MANY = 30;
+
 /** The values a parameter can take, and those its trials tried. */
 function Track({ param }: { param: Param }) {
   const { model } = useLive();
@@ -157,7 +176,7 @@ function Track({ param }: { param: Param }) {
     const [low, high] = param.bounds ?? (param.range.map(Number) as [number, number]);
     return (
       <div className="track">
-        <div className="rail">
+        <div className="rail" data-many={tried.length > MANY}>
           {tried.map((value, i) => (
             <i
               // biome-ignore lint/suspicious/noArrayIndexKey: two trials may try one value
@@ -238,11 +257,12 @@ export function ValueCard({ value }: { value: Value }) {
   );
 }
 
-/** The geometry: built anew for every candidate. Without a picture of the detector in the file, a
- * plain one: never a drawing that could pass for this detector. */
+/** The geometry: built anew for every candidate. A detector without a picture gets a plain panel:
+ * never a drawing that could pass for it. */
 export function GeometryCard() {
   const { model } = useLive();
   const { geometry } = model;
+  const picture = pictureOf(geometry.file);
   const varies =
     geometry.varies.length > 1
       ? `${geometry.varies.length} constants vary`
@@ -256,10 +276,16 @@ export function GeometryCard() {
       className="card geometry"
       label={`Geometry ${geometry.title}`}
     >
-      <div className="picture" aria-hidden="true">
-        <MapIcon name="geometry" size={34} />
-        <span>DD4hep geometry</span>
-      </div>
+      {picture === undefined ? (
+        <div className="picture" aria-hidden="true">
+          <MapIcon name="geometry" size={34} />
+          <span>DD4hep geometry</span>
+        </div>
+      ) : (
+        <div className="picture" data-real="true" title="Reference geometry · nominal dimensions">
+          <img src={picture} alt={`${geometry.title} across the beam`} draggable={false} />
+        </div>
+      )}
       <div className="text">
         <b>{geometry.title}</b>
         <small>{varies}</small>
@@ -283,16 +309,10 @@ export function PipelineCard({ strip }: { strip: Strip }) {
   const { model, folds, fold, lit } = useLive();
   const names = useMemo(() => stageNamesOf(model), [model]);
   const width = useMemo(() => runWidth(model), [model]);
-  const g = pipeOf(strip, names, folds, width);
+  const g = pipeOf(model, strip, names, folds, width);
   const all = idsOfStrip(strip);
-  const setBy = (ids: string[]) =>
-    [
-      ...new Set(
-        model.map.edges
-          .filter((e) => e.kind === "sets" && ids.includes(e.target))
-          .map((e) => e.parameter ?? ""),
-      ),
-    ].flatMap((name) => model.params.find((p) => p.name === name) ?? []);
+  const pass = model.passes.find((p) => p.strips.includes(strip));
+  const setBy = (stage: Stage) => (pass ? setBeside(model, pass, stage) : []);
   const name = g.isMany ? `${strip.members.length} samples` : strip.title;
   const events = eventsOf(strip.events);
   const showsEvents = events !== null && !(g.isMany && g.isFolded && names.length < 2);
@@ -385,7 +405,7 @@ export function PipelineCard({ strip }: { strip: Strip }) {
                 const from = strip.stages.find((s) => s.title === evaluator.reads) ?? lastStage;
                 const x0 = g.tileX(from.title) + 148;
                 const y0 = g.top + g.body / 2;
-                const y1 = g.evaluatorY(i) + 24;
+                const y1 = g.evaluatorY(i) + g.evaluatorH / 2;
                 const d =
                   from === lastStage
                     ? `M${x0} ${y0}C${x0 + 14} ${y0} ${g.evaluatorX - 14} ${y1} ${g.evaluatorX} ${y1}`
@@ -420,9 +440,9 @@ export function PipelineCard({ strip }: { strip: Strip }) {
                 </span>
                 <small>
                   {stage.by}
-                  {setBy(stage.ids).length > 0 && (
+                  {setBy(stage).length > 0 && (
                     <i className="tags">
-                      {setBy(stage.ids).map((param) => (
+                      {setBy(stage).map((param) => (
                         <u
                           key={param.name}
                           data-level={param.level ?? 0}
@@ -440,7 +460,7 @@ export function PipelineCard({ strip }: { strip: Strip }) {
             <div
               key={evaluator.key}
               className="at"
-              style={{ left: g.evaluatorX, top: g.evaluatorY(i), width: 200, height: 48 }}
+              style={{ left: g.evaluatorX, top: g.evaluatorY(i), width: 200, height: g.evaluatorH }}
             >
               <EvaluatorPart evaluator={evaluator} />
             </div>
@@ -492,6 +512,23 @@ export function evaluatorSays(model: Model, evaluator: Evaluator): string {
   return implemented ?? "no metric declared";
 }
 
+/** The names of the parameters that set a part, where no arrow says so. */
+export function Uses({ params }: { params: Param[] }) {
+  return (
+    params.length > 0 && (
+      <small className="uses">
+        uses{" "}
+        {params.map((param, i) => (
+          <span key={param.name} data-level={param.level ?? 0} title={param.title}>
+            {param.title}
+            {i < params.length - 1 && ", "}
+          </span>
+        ))}
+      </small>
+    )
+  );
+}
+
 export function EvaluatorPart({
   evaluator,
   className = "",
@@ -499,8 +536,12 @@ export function EvaluatorPart({
   evaluator: Evaluator;
   className?: string;
 }) {
-  const { model } = useLive();
+  const { model, hasArrows } = useLive();
   const says = evaluatorSays(model, evaluator);
+  const pass = model.passes.find((p) =>
+    [...p.evaluators, ...p.strips.flatMap((s) => s.evaluators)].includes(evaluator),
+  );
+  const uses = pass ? setBeside(model, pass, evaluator, hasArrows) : [];
   return (
     <Part
       k={evaluator.key}
@@ -514,6 +555,7 @@ export function EvaluatorPart({
       <div>
         <b>{evaluator.title}</b>
         <small>{says}</small>
+        <Uses params={uses} />
       </div>
     </Part>
   );
@@ -547,7 +589,7 @@ function Reached({ end }: { end: End }) {
   const line = points.filter((p) => p.isValid).sort((p, q) => p.x - q.x);
   const word = end.isUp ? "highest" : "lowest";
   return (
-    <div className="reached">
+    <div className="reached" data-many={points.length > MANY}>
       <svg
         viewBox={`0 0 ${W} ${H}`}
         width={W}
@@ -558,10 +600,14 @@ function Reached({ end }: { end: End }) {
         {along && line.length > 1 && (
           <path d={`M${line.map((p) => `${xOf(p.x)} ${yOf(p.y)}`).join("L")}`} className="joined" />
         )}
-        {points.map((p) => (
+        {[...points.filter((p) => p !== best), ...(best ? [best] : [])].map((p) => (
           <g key={p.n} data-best={p === best} data-valid={p.isValid}>
             {p.u > 0 && <path d={`M${xOf(p.x)} ${yOf(p.y - p.u)}V${yOf(p.y + p.u)}`} />}
-            <circle cx={xOf(p.x)} cy={yOf(p.y)} r={p === best ? 4.5 : 3} />
+            <circle
+              cx={xOf(p.x)}
+              cy={yOf(p.y)}
+              r={p === best ? 3.5 : points.length > MANY ? 1.5 : 2.4}
+            />
           </g>
         ))}
       </svg>
@@ -648,7 +694,7 @@ export function EndCard({ end }: { end: End }) {
           <MapIcon name={end.kind === "constraint" ? "limit" : end.isUp ? "up" : "down"} />
         </span>
         <div>
-          <b>{end.title}</b>
+          <b>{whole(end.title)}</b>
           <small>
             {end.kind === "constraint"
               ? `must be ${end.bound}`

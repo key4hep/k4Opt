@@ -66,10 +66,11 @@ one, in order from the top: its best settings are found first, then what the stu
 - *every candidate* on a stage means that it runs anew for each one. *once, shared by 5* means that 5 candidates
   use one output, because nothing that changes between them reaches that stage. These are planned runs: a
   stage that fails is tried again by the next candidate.
-- A dashed line *sets* a value, a line *is read by* the next task, and a double line *measures* what decides.
+- A colored arrow leads from a parameter to what it sets, a gray one from a result to what uses it. Each
+  parameter has one arrow to a step: what else it sets there shows it too, an evaluator by name (*uses Cell size*)
+  and a stage by a colored dot.
 - The arrow beside a sample or a step folds it. **Show each** draws alike samples one by one, and **Collapse
   all** folds everything. Moving the map or folding something keeps the rest in place.
-- **Present** goes through the study full screen, part by part, with the arrow keys.
 - What you select on the map and in the results stays apart: switching between **Study** and **Results** leaves
   both as they were.
 

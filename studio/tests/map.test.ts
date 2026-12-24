@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { type Box, firstFolds, layDeck, NO_FOLDS } from "../src/map/layout";
+import { pictureOf } from "../src/map/detectors";
+import {
+  arrowEnds,
+  type Box,
+  firstFolds,
+  layDeck,
+  NO_FOLDS,
+  pipeOf,
+  runWidth,
+  setBeside,
+  stageNamesOf,
+} from "../src/map/layout";
 import {
   alongOf,
   bestOf,
@@ -11,7 +22,6 @@ import {
   mapOf,
   nameOf,
   settingsOf,
-  stepsOf,
   thingOf,
   thingsOf,
   trace,
@@ -62,11 +72,7 @@ describe("the map of a nested study", () => {
     expect(top?.why).toBe("with the best hit threshold and cluster size");
   });
 
-  it("says what it is for, and what it repeats for each candidate", () => {
-    expect(model.goal).toEqual({
-      ask: "Find the barrel radius with the best trade-off between cells hit (low) and cost (low), keeping cells hit ≤ 60",
-      how: "Try 3 values, and for each, search for the best hit threshold and cluster size.",
-    });
+  it("says what it repeats for each candidate", () => {
     expect(model.loops.map((l) => [l.level, l.title, l.why])).toEqual([
       [0, "For each barrel radius", "3 values"],
       [1, "For each hit threshold", "2 values"],
@@ -140,71 +146,7 @@ describe("the map of a nested study", () => {
   });
 });
 
-describe("what a study is for", () => {
-  const goalOf = (change: (data: Any) => void) => {
-    const data: Any = structuredClone(quickstart);
-    change(data);
-    return modelOf(data).goal;
-  };
-  /** Another parameter of the study, which sets the geometry. */
-  const add = (data: Any, name: string, title: string) => {
-    data.study.problem.definition.parameters[name] = { title, type: "continuous" };
-    data.study.optimization.parameters[name] = { values: [1, 2] };
-    data.map.levels[0].searches.push(name);
-    data.map.nodes.push({
-      id: `parameter:${name}`,
-      kind: "parameter",
-      element: `parameter:${name}`,
-      level: 0,
-      defined: ["problem", "parameters", name],
-      name,
-    });
-    data.map.edges.push({
-      kind: "sets",
-      source: `parameter:${name}`,
-      target: "0/geometry",
-      what: name,
-      parameter: name,
-    });
-  };
-  it("is said of one parameter, of two, and of a design of many", () => {
-    const judged = "with the best trade-off between angular residual (low) and fired cells (low)";
-    expect(goalOf(() => {})).toEqual({
-      ask: `Find the ECAL cell size ${judged}`,
-      how: "Try 2 values.",
-    });
-    expect(goalOf((data) => add(data, "gap", "Gap"))).toEqual({
-      ask: `Find the ECAL cell size and gap ${judged}`,
-      how: "Try 2 combinations.",
-    });
-    const many = goalOf((data) => {
-      add(data, "gap", "Gap");
-      add(data, "depth", "Depth");
-    });
-    expect(many).toEqual({
-      ask: `Find the design ${judged}`,
-      how: "Try 2 combinations of 3 parameters.",
-    });
-  });
-  it("counts the constraints where they are many", () => {
-    const many = goalOf((data) => {
-      const objective = data.map.nodes.find((n: Any) => n.kind === "objective");
-      const [held] = data.study.optimization.objectives;
-      data.study.optimization.constraints = [1, 2, 3].map((max) => {
-        const { direction: _, ...rest } = held;
-        return { ...rest, title: `Limit ${max}`, max };
-      });
-      for (const k of [0, 1, 2])
-        data.map.nodes.push({
-          ...objective,
-          id: `0/constraint:${k}`,
-          kind: "constraint",
-          direction: undefined,
-          defined: ["optimization", "constraints", k],
-        });
-    });
-    expect(many?.ask).toMatch(/, keeping 3 constraints$/);
-  });
+describe("a study of one level", () => {
   it("draws no loop around a study of one level", () => {
     const model = modelOf(quickstart);
     expect(model.loops).toEqual([]);
@@ -725,17 +667,233 @@ describe("the controls of a pass", () => {
   });
 });
 
-describe("a parameter beside the geometry that sets a task", () => {
-  it("starts its wire at the side the wire leaves from", () => {
-    const deck = layDeck(modelOf(nestedStudy), NO_FOLDS);
+describe("a parameter beside the geometry", () => {
+  const wiresFrom = (data: Any) => {
+    const deck = layDeck(modelOf(data), NO_FOLDS);
     const radius = deck.boxes.find((b) => b.key === "parameter:radius");
-    const around = deck.wires.filter(
-      (w) =>
-        w.kind === "sets" &&
-        w.pairs.some(([a, b]) => a === "parameter:radius" && !b.endsWith("geometry")),
+    const wires = deck.wires.filter((w) => w.pairs.some(([a]) => a === "parameter:radius"));
+    return { deck, radius, wires };
+  };
+
+  it("sends one wire, to the geometry, also if it sets a task", () => {
+    const { wires } = wiresFrom(nestedStudy);
+    expect(wires.map((w) => w.pairs.every(([, b]) => b.endsWith("/geometry")))).toEqual([true]);
+  });
+
+  it("is named by the evaluators it sets as well", () => {
+    const model = modelOf(nestedStudy);
+    const set = model.map.edges
+      .filter((e) => e.kind === "sets" && e.parameter === "radius")
+      .map((e) => e.target);
+    let count = 0;
+    for (const pass of model.passes)
+      for (const evaluator of [...pass.evaluators, ...pass.strips.flatMap((s) => s.evaluators)])
+        if (evaluator.ids.some((id) => set.includes(id))) {
+          count += 1;
+          expect(setBeside(model, pass, evaluator).map((p) => p.name)).toContain("radius");
+        }
+    expect(count).toBeGreaterThan(0);
+  });
+
+  it("leaves to the right past the geometry if it sets nothing of it", () => {
+    const data: Any = structuredClone(nestedStudy);
+    data.map.edges = data.map.edges.filter(
+      (e: Any) => !(e.parameter === "radius" && e.target.endsWith("/geometry")),
     );
-    expect(around.length).toBeGreaterThan(0);
-    for (const wire of around) expect(wire.start[0]).toBe(radius?.x);
+    const { deck, radius, wires } = wiresFrom(data);
+    const geometry = deck.boxes.find((b) => b.key === "geometry");
+    if (!radius || !geometry) throw new Error("no cards");
+    expect(wires.length).toBeGreaterThan(0);
+    for (const wire of wires) {
+      expect(wire.start[0]).toBe(radius.x + radius.w);
+      expect(wire.end[0]).toBeGreaterThan(geometry.x + geometry.w);
+    }
+  });
+});
+
+describe("what a parameter sets", () => {
+  /** What the map says that `name` sets, by an arrow, a dot or a name on a card. */
+  const shown = (model: Model, name: string) => {
+    const deck = layDeck(model, NO_FOLDS);
+    const param = model.params.find((p) => p.name === name);
+    if (!param) throw new Error("no parameter");
+    const insideOf = (id: string) => model.map.nodes.get(id)?.inside ?? id;
+    const found = new Map<string, string>();
+    for (const pass of model.passes)
+      for (const part of [
+        ...pass.strips.flatMap((s) => [...s.stages, ...s.evaluators]),
+        ...pass.evaluators,
+      ]) {
+        const isMarked = setBeside(model, pass, part).includes(param);
+        const isPointed = arrowEnds(model, pass, param).includes(part.key);
+        if (isPointed)
+          expect(
+            deck.wires.some(
+              (w) => w.kind === "sets" && w.pairs.some(([, b]) => part.ids.includes(insideOf(b))),
+            ),
+          ).toBe(true);
+        // where no arrows are drawn, it says so itself
+        expect(setBeside(model, pass, part, false).includes(param)).toBe(isMarked || isPointed);
+        if (isMarked || isPointed) found.set(part.key, isMarked ? "marked" : "arrow");
+      }
+    return Object.fromEntries(found);
+  };
+  const set = (data: Any, parameter: string, target: string, source = `parameter:${parameter}`) =>
+    data.map.edges.push({ kind: "sets", source, target, what: "x", parameter });
+
+  it("is said once of every task, in every study", () => {
+    for (const data of [nestedStudy, quickstart, grid, synthetic]) {
+      const model = modelOf(data);
+      for (const param of model.params) {
+        const tasks = model.map.edges
+          .filter((e) => e.kind === "sets" && e.parameter === param.name)
+          .map((e) => e.target)
+          .filter((id) => !id.endsWith("/geometry"))
+          .map((id) => model.map.nodes.get(id)?.inside ?? id);
+        const parts = model.passes
+          .flatMap((p) => [
+            ...p.evaluators,
+            ...p.strips.flatMap((s) => [...s.stages, ...s.evaluators]),
+          ])
+          .filter((part) => part.ids.some((id) => tasks.includes(id)));
+        expect(Object.keys(shown(model, param.name)).sort()).toEqual(
+          parts.map((p) => p.key).sort(),
+        );
+      }
+    }
+  });
+
+  it("is said of an evaluator also where the parameter is fixed", () => {
+    const data: Any = structuredClone(grid);
+    const { optimization } = data.study;
+    delete optimization.parameters.ecal_cell_size;
+    optimization.fixed = { ...optimization.fixed, ecal_cell_size: 5 };
+    data.map.levels[0].searches = ["ecal_mip_threshold"];
+    data.map.nodes.find((n: Any) => n.name === "ecal_cell_size").level = null;
+    const model = modelOf(data);
+    expect(model.params.find((p) => p.name === "ecal_cell_size")?.level).toBeNull();
+    expect(shown(model, "ecal_cell_size")).toEqual({ "0/readout": "marked" });
+  });
+
+  it("is said of an evaluator beside the stage the arrow goes to", () => {
+    const data: Any = structuredClone(grid);
+    set(data, "ecal_mip_threshold", "0/readout");
+    set(data, "ecal_mip_threshold", "0/pi0_50gev/pi0");
+    expect(shown(modelOf(data), "ecal_mip_threshold")).toEqual({
+      "0/pi0_50gev/reconstruction": "arrow",
+      "0/pi0_50gev/pi0": "marked",
+      "0/readout": "marked",
+    });
+  });
+
+  it("is said of every stage of a sample: the arrow goes to one", () => {
+    const data: Any = structuredClone(grid);
+    set(data, "ecal_mip_threshold", "0/pi0_50gev/simulation");
+    expect(shown(modelOf(data), "ecal_mip_threshold")).toEqual({
+      "0/pi0_50gev/simulation": "arrow",
+      "0/pi0_50gev/reconstruction": "marked",
+    });
+  });
+
+  it("is said of a stage of an inner step that a parameter of the geometry sets", () => {
+    const data: Any = structuredClone(nestedStudy);
+    set(data, "radius", "2/gamma/simulation");
+    expect(shown(modelOf(data), "radius")["2/gamma/simulation"]).toBe("marked");
+  });
+
+  it("is pointed at by arrows that all end on it, however many", () => {
+    const data: Any = structuredClone(grid);
+    const targets = ["0/pi0_50gev/reconstruction", "0/pi0_50gev/pi0", "0/readout"];
+    for (const target of targets)
+      for (let k = 0; k < 9; k++) {
+        const name = `${target.split("/").at(-1)}_${k}`;
+        const { parameters } = data.study.problem.definition;
+        parameters[name] = { title: name, type: "continuous" };
+        data.study.optimization.parameters[name] = { values: [1, 2] };
+        data.map.levels[0].searches.push(name);
+        const node = data.map.nodes.find((n: Any) => n.name === "ecal_mip_threshold");
+        data.map.nodes.push({
+          ...node,
+          id: `parameter:${name}`,
+          element: `parameter:${name}`,
+          defined: ["problem", "parameters", name],
+          name,
+        });
+        set(data, name, target);
+      }
+    const model = modelOf(data);
+    const deck = layDeck(model, NO_FOLDS);
+    const g = pipeOf(
+      model,
+      model.passes[0]?.strips[0] as Any,
+      stageNamesOf(model),
+      NO_FOLDS,
+      runWidth(model),
+    );
+    const strip = deck.boxes.find((b) => b.kind === "pipeline");
+    const loose = deck.boxes.find((b) => b.key === "0/readout");
+    if (!strip || !loose) throw new Error("no cards");
+    const spans: Record<string, [number, number]> = {
+      "0/pi0_50gev/reconstruction": [strip.x + g.tileX("reconstruction"), 148],
+      "0/pi0_50gev/pi0": [strip.x + g.evaluatorX, 200],
+    };
+    for (const target of targets) {
+      const ends = deck.wires
+        .filter(
+          (w) => w.kind === "sets" && w.pairs.some(([a, b]) => b === target && /_\d$/.test(a)),
+        )
+        .map((w) => w.end);
+      expect(ends).toHaveLength(9);
+      const span = spans[target];
+      for (const [x, y] of ends)
+        if (span) {
+          expect(x).toBeGreaterThan(span[0]);
+          expect(x).toBeLessThan(span[0] + span[1]);
+        } else {
+          // round the samples above it, to its left side
+          expect(x).toBe(loose.x);
+          expect(y).toBeGreaterThan(loose.y);
+          expect(y).toBeLessThan(loose.y + loose.h);
+        }
+      if (span) expect(new Set(ends.map(([x]) => x)).size).toBe(9);
+    }
+  });
+
+  it("is pointed at once in a step also by a parameter that stands beside the geometry", () => {
+    const data: Any = structuredClone(nestedStudy);
+    data.map.edges = data.map.edges.filter(
+      (e: Any) => !(e.parameter === "radius" && e.target.endsWith("/geometry")),
+    );
+    set(data, "radius", "0/test.candidate_check");
+    const wires = layDeck(modelOf(data), NO_FOLDS).wires.filter((w) =>
+      w.pairs.some(([a]) => a === "parameter:radius"),
+    );
+    expect(wires).toHaveLength(1);
+    // which is lit for all it sets there
+    expect(wires[0]?.pairs).toHaveLength(2);
+    expect(Object.values(shown(modelOf(data), "radius")).sort()).toEqual(["arrow", "marked"]);
+  });
+
+  it("is said of the stage a particle gun runs in, in every sample", () => {
+    const data: Any = structuredClone(grid);
+    set(data, "ecal_mip_threshold", "0/pi0_50gev/generation");
+    expect(shown(modelOf(data), "ecal_mip_threshold")["0/pi0_50gev/simulation"]).toBe("arrow");
+  });
+
+  it("gives an evaluator the room to name it", () => {
+    const data: Any = structuredClone(grid);
+    const strip = (d: Any) =>
+      layDeck(modelOf(d), NO_FOLDS).boxes.find((b) => b.kind === "pipeline");
+    const before = strip(data)?.h ?? 0;
+    for (const name of ["b", "c"]) {
+      const node = data.map.nodes.find((n: Any) => n.id === "0/pi0_50gev/pi0");
+      data.map.nodes.push({ ...node, id: `0/pi0_50gev/${name}`, name });
+      data.study.problem.definition.evaluators[name] = data.study.problem.definition.evaluators.pi0;
+    }
+    const three = strip(data)?.h ?? 0;
+    expect(three).toBeGreaterThan(before);
+    set(data, "ecal_cell_size", "0/pi0_50gev/b");
+    expect(strip(data)?.h).toBeGreaterThan(three);
   });
 });
 
@@ -859,8 +1017,6 @@ describe("a study of no sample", () => {
     const deck = layDeck(model, NO_FOLDS);
     expect(deck.heads.map((h) => h.text)).not.toContain("Run");
     expect(new Set(deck.heads.map((h) => h.x)).size).toBe(deck.heads.length);
-    const pass = stepsOf(model, "synthetic").find((step) => step.id === "pass 0");
-    expect(pass?.keys.length).toBeGreaterThan(0);
   });
 });
 
@@ -991,5 +1147,25 @@ describe("a range of values close together", () => {
     const [param] = modelOf(data).outer;
     expect(param?.range).toEqual(["5", "5"]);
     expect(param?.bounds).toEqual([5.000001, 5.000002]);
+  });
+});
+
+describe("the picture of a detector", () => {
+  it("is found by its compact file, and none is made up", () => {
+    const cld = "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml";
+    expect(pictureOf(cld)).toMatch(/^data:image\/png/);
+    expect(pictureOf(`/cvmfs/somewhere/k4geo/${cld}`)).toBe(pictureOf(cld));
+    for (const [concept, ...versions] of [
+      ["ALLEGRO", "o1_v03", "o1_v04", "o2_v01"],
+      ["CLD", "o2_v09", "o3_v01"],
+      ["IDEA", "o1_v04", "o2_v01"],
+      ["ILD_FCCee", "v01", "v02"],
+    ])
+      for (const version of versions) {
+        const name = `${concept}_${version}`;
+        expect(pictureOf(`FCCee/${concept}/compact/${name}/${name}.xml`), name).toBeDefined();
+      }
+    expect(pictureOf("FCCee/CLD/compact/CLD_o2_v08/CLD_o2_v08.xml")).toBeUndefined();
+    expect(pictureOf("CLD_o2_v09.xml")).toBeUndefined();
   });
 });

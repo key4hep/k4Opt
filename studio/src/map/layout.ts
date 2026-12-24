@@ -2,8 +2,20 @@
 // columns, the same in every pass (Vary, Build, Run, Evaluate, Combine, Decide), so that folding or
 // opening something moves only what is below it.
 
+import { pictureOf } from "./detectors";
 import { linesOf } from "./measure";
-import type { End, Evaluator, Geometry, Loop, Model, Param, Pass, Strip, Value } from "./model";
+import type {
+  End,
+  Evaluator,
+  Geometry,
+  Loop,
+  Model,
+  Param,
+  Pass,
+  Stage,
+  Strip,
+  Value,
+} from "./model";
 
 export const SIZE = {
   param: 204,
@@ -14,7 +26,6 @@ export const SIZE = {
   gather: 214,
   end: 240,
   pad: 14,
-  picture: 112,
 };
 
 /** The frame of a loop: what it takes around the passes, the height of its name, and how far the
@@ -102,6 +113,8 @@ interface Spot {
   right: XY;
   top: XY;
   bottom: XY;
+  /** How far right of `top` a wire may still arrive on it. */
+  most: number;
 }
 
 function bend(a: XY, b: XY): string {
@@ -146,7 +159,7 @@ export function runWidth(model: Model): number {
   const names = stageNamesOf(model);
   const own = 2 * SIZE.pad + names.length * (SIZE.tile + SIZE.gap) + SIZE.evaluator;
   // the controls that stand over a pass, side by side after the pass's heading
-  const over = model.passes.length > 1 ? [] : model.outer.filter((p) => onlyStages(model, p));
+  const over = model.passes.length > 1 ? [] : model.outer.filter((p) => skipsGeometry(model, p));
   return Math.max(
     own,
     ...model.passes.map(
@@ -160,14 +173,19 @@ export function runWidth(model: Model): number {
 const CONTROLS = 184;
 
 /** The inside of a pipeline: where its tiles, its evaluators and the rows of an open group stand. */
-export function pipeOf(strip: Strip, names: string[], folds: Folds, w: number) {
+export function pipeOf(model: Model, strip: Strip, names: string[], folds: Folds, w: number) {
   const { tile, gap, evaluator, pad } = SIZE;
   const isFolded = folds.pipes.has(strip.key);
   const isMany = strip.members.length > 1;
   const isOpen = isMany && folds.stacks.has(strip.key) && !isFolded;
   const head = 44;
   const chips = isMany && !isFolded ? 36 : 0;
-  const body = Math.max(76, strip.evaluators.length * 56 - 8);
+  const pass = model.passes.find((p) => p.strips.includes(strip));
+  // higher where one names what sets it
+  const isNamed = strip.evaluators.some((e) => pass && setBeside(model, pass, e).length > 0);
+  const evaluatorH = isNamed ? 64 : 48;
+  const evaluators = strip.evaluators.length * (evaluatorH + 8) - 8;
+  const body = Math.max(76, evaluators);
   const top = head + chips;
   const rows = isOpen ? strip.members.length * 30 + 12 : 0;
   return {
@@ -180,17 +198,21 @@ export function pipeOf(strip: Strip, names: string[], folds: Folds, w: number) {
     body,
     tileX: (name: string) => pad + names.indexOf(name) * (tile + gap),
     evaluatorX: w - pad - evaluator,
-    evaluatorY: (i: number) => top + (body - (strip.evaluators.length * 56 - 8)) / 2 + i * 56,
+    evaluatorH,
+    evaluatorY: (i: number) => top + (body - evaluators) / 2 + i * (evaluatorH + 8),
     rowY: (i: number) => top + body + 12 + i * 30,
   };
 }
 
-/** Whether `param` sets nothing but options of stages. */
-export function onlyStages(model: Model, param: Param): boolean {
+/** How high the top of the geometry's card is: a picture of the detector, or a plain panel. */
+const pictureHeight = (model: Model) => (pictureOf(model.geometry.file) === undefined ? 112 : 172);
+
+/** Whether `param` sets something, but nothing of the geometry: it then stands over what it sets. */
+export function skipsGeometry(model: Model, param: Param): boolean {
   const kinds = model.map.edges
     .filter((e) => e.kind === "sets" && e.parameter === param.name)
     .map((e) => model.map.nodes.get(e.target)?.kind);
-  return kinds.length > 0 && kinds.every((kind) => kind === "stage");
+  return kinds.length > 0 && !kinds.includes("geometry");
 }
 
 /** Whether `end` shows the values the trials reached. */
@@ -211,10 +233,67 @@ export function hasHistogram(end: End): boolean {
   );
 }
 
+/** A part of a step that parameters may set. */
+type Part = Stage | Evaluator;
+
+/** Whether `param` sets `part`, or what runs within it: a particle gun has no tile of its own. */
+const isSetBy = (model: Model, part: Part, param: Param) =>
+  model.map.edges.some(
+    (e) =>
+      e.kind === "sets" &&
+      e.parameter === param.name &&
+      (part.ids.includes(e.target) ||
+        part.ids.includes(model.map.nodes.get(e.target)?.inside ?? "")),
+  );
+
+/** What a parameter or value that stands over `pass` sends its one arrow to: the first part it sets,
+ * from the first sample down. Into a sample below another one, the arrow goes round and ends at its
+ * edge, at none of its parts. */
+function aimOf(model: Model, pass: Pass, param: Param) {
+  for (const [i, strip] of pass.strips.entries()) {
+    const part = [...strip.stages, ...strip.evaluators].find((p) => isSetBy(model, p, param));
+    if (part) return { part, isAtEdge: i > 0 };
+  }
+  const loose = [...pass.evaluators].sort((a, b) => Math.sign(a.gathers) - Math.sign(b.gathers));
+  const part = loose.find((e) => isSetBy(model, e, param));
+  return part && { part, isAtEdge: false };
+}
+
+/** The parts of `pass` that an arrow from `param` ends at. */
+export function arrowEnds(model: Model, pass: Pass, param: Param): string[] {
+  const isNested = model.passes.length > 1;
+  if ((param.level ?? 0) === 0) {
+    // beside the geometry, its arrow goes there
+    if (!skipsGeometry(model, param)) return [];
+    // past the geometry, to the left of a card: into a sample, to its edge
+    if (isNested) {
+      const key = aimOf(model, pass, param)?.part.key;
+      return pass.evaluators.some((e) => e.key === key) && key !== undefined ? [key] : [];
+    }
+  }
+  const isOver =
+    !isNested || pass.params.includes(param) || pass.values.some((v) => v.param === param);
+  const aim = isOver ? aimOf(model, pass, param) : undefined;
+  return aim && !aim.isAtEdge ? [aim.part.key] : [];
+}
+
+/** The parameters that set `part` of `pass` without an arrow that ends there: the part shows them
+ * itself. All that set it where no arrows are drawn, as on a phone. */
+export function setBeside(model: Model, pass: Pass, part: Part, hasArrows = true): Param[] {
+  return model.params.filter(
+    (param) =>
+      isSetBy(model, part, param) &&
+      !(hasArrows && arrowEnds(model, pass, param).includes(part.key)),
+  );
+}
+
+const looseH = (model: Model, pass: Pass, evaluator: Evaluator) =>
+  setBeside(model, pass, evaluator).length > 0 ? 66 : 50;
+
 const heightOf = {
   param: (p: Param) => (p.title.length > 19 ? 114 : 98) + ((p.values?.length ?? 0) > 5 ? 8 : 0),
   control: (p: Param) => (p.title.length > 19 ? 94 : 84) + (p.range ? 12 : 0),
-  geometry: (model: Model) => SIZE.picture + 84 + (model.geometry.rules.length ? 22 : 0),
+  geometry: (model: Model) => pictureHeight(model) + 84 + (model.geometry.rules.length ? 22 : 0),
   end: (model: Model, end: End) =>
     end.kind === "choice"
       ? 98 + end.within.length * 18 + (hasHistogram(end) ? 70 : 0)
@@ -262,12 +341,12 @@ export function layDeck(model: Model, folds: Folds): Deck {
   const spots = new Map<string, Spot>();
   const isNested = model.passes.length > 1;
   const pipeW = runWidth(model);
-  // a parameter that sets only stages stands over them, in a study of one pass
+  // a parameter that sets nothing of the geometry stands over what it sets, in a study of one pass
   // (in a nested one those fixed stand first: the outermost loop comes back to those it searches)
   const beside = isNested
     ? [...model.outer].sort((a, b) => Number(a.level !== null) - Number(b.level !== null))
-    : model.outer.filter((p) => !onlyStages(model, p));
-  const over = isNested ? [] : model.outer.filter((p) => onlyStages(model, p));
+    : model.outer.filter((p) => !skipsGeometry(model, p));
+  const over = isNested ? [] : model.outer.filter((p) => skipsGeometry(model, p));
   const inset = isNested ? 22 : 0;
   // each loop but the outermost, which is around everything, takes some room around the passes
   const depth = model.passes.length - 1;
@@ -293,6 +372,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
     right: [b.x + b.w, y],
     top: [b.x + b.w / 2, b.y],
     bottom: [b.x + b.w / 2, b.y + b.h],
+    most: b.x + b.w - 12,
   });
   const gates = new Map<number, Spot>();
   const takes: { value: Value; at: Spot }[] = [];
@@ -420,17 +500,25 @@ export function layDeck(model: Model, folds: Folds): Deck {
     });
 
     const top = cy + headH + (headH ? 26 : 0);
-    const upper = isNested ? cy + 26 : top;
+    // what decides stands beside the controls, too
+    const upper = isNested ? cy + 26 : cy;
     const lead = top - upper;
-    const pipes = pass.strips.map((strip) => ({ strip, g: pipeOf(strip, names, folds, pipeW) }));
+    const pipes = pass.strips.map((strip) => ({
+      strip,
+      g: pipeOf(model, strip, names, folds, pipeW),
+    }));
     const loose = pass.evaluators.filter((e) => e.gathers === 0);
     const combined = pass.evaluators.filter((e) => e.gathers > 0);
-    const runH = pipes.reduce((h, { g }) => h + g.h + 14, -14) + loose.length * 66;
+    const runH =
+      pipes.reduce((h, { g }) => h + g.h + 14, -14) +
+      loose.reduce((h, e) => h + looseH(model, pass, e) + 16, 0);
     const endsH = pass.ends.reduce((h, end) => h + heightOf.end(model, end) + 14, -14);
     const besideH = Math.max(endsH, combined.length * 102 - 14) - lead;
     const bodyH = Math.max(runH, besideH);
     open.set(level, { runs: runH, beside: besideH });
     let ry = top + (bodyH - runH) / 2;
+    // the controls right above what they set, except under the heading of a pass
+    if (!isNested) for (const { box } of placed) box.y += ry - top;
 
     for (const { strip, g } of pipes) {
       const b = put({
@@ -457,11 +545,16 @@ export function layDeck(model: Model, folds: Folds): Deck {
                   right: [xRun + g.w, mid],
                   top: [xRun + g.tileX(stage.title) + 26, ry + g.top + (g.body - 76) / 2],
                   bottom: [xRun + g.tileX(stage.title) + 26, ry + g.top + (g.body + 76) / 2],
+                  most: xRun + g.tileX(stage.title) + SIZE.tile - 12,
                 },
           );
       strip.evaluators.forEach((evaluator, i) => {
         evaluator.ids.forEach((id, k) => {
-          const ey = g.isFolded ? mid : g.isOpen ? ry + g.rowY(k) + 13 : ry + g.evaluatorY(i) + 24;
+          const ey = g.isFolded
+            ? mid
+            : g.isOpen
+              ? ry + g.rowY(k) + 13
+              : ry + g.evaluatorY(i) + g.evaluatorH / 2;
           spots.set(
             id,
             g.isFolded
@@ -470,8 +563,11 @@ export function layDeck(model: Model, folds: Folds): Deck {
                   key: strip.key,
                   left: [xRun, mid],
                   right: [xRun + g.w, ey],
-                  top: [xRun + g.evaluatorX + 26, ry + g.evaluatorY(i)],
-                  bottom: [xRun + g.evaluatorX + 26, ry + g.evaluatorY(i) + 48],
+                  // between the events and the button of the heading above it
+                  top: [xRun + g.evaluatorX + 81, ry + g.evaluatorY(i)],
+                  bottom: [xRun + g.evaluatorX + 26, ry + g.evaluatorY(i) + g.evaluatorH],
+                  // left of the button that folds the sample
+                  most: xRun + g.evaluatorX + SIZE.evaluator - 34,
                 },
           );
         });
@@ -487,12 +583,12 @@ export function layDeck(model: Model, folds: Folds): Deck {
         x,
         y: ry + 2,
         w,
-        h: 50,
+        h: looseH(model, pass, evaluator),
         level,
         evaluator,
       });
       for (const id of evaluator.ids) spots.set(id, side(b));
-      ry += 66;
+      ry += looseH(model, pass, evaluator) + 16;
     }
 
     /** Where the middle of `id` wants to be: beside what leads to it. */
@@ -563,16 +659,18 @@ export function layDeck(model: Model, folds: Folds): Deck {
           e.parameter === control.param.name &&
           e.target.startsWith(`${level}/`),
       );
-      const first = hits
-        .flatMap((e) => spots.get(e.target) ?? [])
-        .sort((a, b) => a.top[1] - b.top[1])[0];
+      const aim = aimOf(model, pass, control.param);
+      const first = spots.get(aim?.part.ids[0] ?? "");
       if (!first) continue;
       const own = boxes.find((b) => b.key === first.key);
       if (!own) continue;
       const clamp = (x: number) => Math.min(box.x + box.w - 20, Math.max(box.x + 20, x));
-      const n = controls.filter((c) => c.column === control.column).indexOf(control);
-      const s: XY = [clamp(clamp(first.top[0]) + n * 22), box.y + box.h];
-      const t: XY = [first.top[0] + n * 22, first.top[1]];
+      // side by side where several arrive, all of them on the part
+      const same = controls.filter((c) => aimOf(model, pass, c.param)?.part === aim?.part);
+      const apart = Math.min(22, (first.most - first.top[0]) / Math.max(1, same.length - 1));
+      const shift = same.indexOf(control) * apart;
+      const s: XY = [clamp(clamp(first.top[0]) + shift), box.y + box.h];
+      const t: XY = [first.top[0] + shift, first.top[1]];
       const isAround = boxes.some(
         (o) =>
           (o.kind === "pipeline" || o.kind === "evaluator") &&
@@ -629,7 +727,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
     level: null,
     geometry: model.geometry,
   });
-  const anchor = geometry.y + SIZE.picture / 2 + 20;
+  const anchor = geometry.y + pictureHeight(model) / 2 + 20;
   for (const id of model.geometry.ids) spots.set(id, side(geometry, anchor));
   let py = within(anchor - column / 2, column);
   beside.forEach((param, i) => {
@@ -687,19 +785,27 @@ export function layDeck(model: Model, folds: Folds): Deck {
       if (param === undefined) continue;
       const tone = param.level ?? 0;
       if (edge.target.endsWith("/geometry")) wire("sets", a, b, pair, tone);
-      else if (beside.includes(param) && edge.source === param.key) {
-        // around the left of everything, into the card it sets from the left
+      else if (beside.includes(param) && edge.source === param.key && skipsGeometry(model, param)) {
+        // past the geometry, into the first card it sets of a step; the others show it themselves
+        const pass = model.passes.find((p) => edge.target.startsWith(`${p.level}/`));
+        const first = spots.get((pass && aimOf(model, pass, param)?.part.ids[0]) ?? "");
+        if (!first) continue;
         const n = beside.indexOf(param);
-        const low = b.left[1] + 14;
-        const x0 = xVary - 18 - n * 8;
+        const low = first.left[1] + 14;
+        const x0 = xVary + SIZE.param + 14 + n * 5;
+        const x1 = xBuild + SIZE.geometry + 14 + n * 5;
+        const isFree = low < geometry.y - 8 || low > geometry.y + geometry.h + 8;
+        const way = isFree ? low : geometry.y + geometry.h + 14 + n * 5;
         const path = corner([
-          [xVary, a.left[1]],
-          [x0, a.left[1]],
-          [x0, low],
-          [b.left[0] - 3, low],
+          a.right,
+          [x0, a.right[1]],
+          [x0, way],
+          [x1, way],
+          [x1, low],
+          [first.left[0] - 3, low],
         ]);
-        const into: [number, number, number] = [b.left[0], low, 0];
-        wire("sets", a, { ...b, left: [b.left[0], low] }, pair, tone, path, into, a.left);
+        const into: [number, number, number] = [first.left[0], low, 0];
+        wire("sets", a, { ...first, left: [first.left[0], low] }, pair, tone, path, into);
       }
     } else if (edge.kind === "reads" && edge.source.endsWith("/geometry")) {
       const x = passX - 22;
@@ -757,7 +863,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
   const right = Math.max(xDecide + SIZE.end + inset, ...boxes.map((b) => b.x + b.w));
   const [outermost] = model.loops;
   let again: Deck["again"] = null;
-  const x = outermost ? xVary - 40 - beside.length * 8 : -28;
+  const x = outermost ? xVary - 40 : 0;
   if (outermost) {
     const last = boxes.findLast((b) => b.kind === "param" && b.level === null);
     const low = total + 24;
@@ -877,7 +983,9 @@ function opened(model: Model, folds: Folds, deck: Deck, w: number, h: number): F
     const own = stack.open.get(pass.level);
     let runs = own?.runs ?? 0;
     for (const strip of [...pass.strips].reverse()) {
-      const more = pipeOf(strip, names, NO_FOLDS, pipeW).h - pipeOf(strip, names, folds, pipeW).h;
+      const more =
+        pipeOf(model, strip, names, NO_FOLDS, pipeW).h -
+        pipeOf(model, strip, names, folds, pipeW).h;
       // within a folded pass, it is not drawn
       const taller = own ? Math.max(runs + more, own.beside) - Math.max(runs, own.beside) : 0;
       if (heightOfAll(passes + taller) > most) continue;

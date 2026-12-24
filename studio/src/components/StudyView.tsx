@@ -4,7 +4,7 @@ import { mapOf } from "../map/model";
 import { StudyMap } from "../map/StudyMap";
 import type { Averages } from "../results/effects";
 import { type Level, wayTo } from "../results/levels";
-import { type Results, shortName, type TrialRef } from "../results/read";
+import type { Results, TrialRef } from "../results/read";
 import { narrow } from "../theme";
 import { useEscape } from "../useEscape";
 import type { View as Shown } from "../useOpening";
@@ -75,14 +75,7 @@ export function StudyView(props: Props) {
         onView={onView}
         refused={"problem" in map ? map.problem : null}
       />
-      {"model" in map && (
-        <StudyMap
-          model={map.model}
-          title={shortName(top)}
-          theme={theme}
-          isShown={shown === "study"}
-        />
-      )}
+      {"model" in map && <StudyMap model={map.model} theme={theme} isShown={shown === "study"} />}
       {hasResults && (
         <>
           <Explorer
