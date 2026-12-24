@@ -2,7 +2,7 @@
 // columns, the same in every pass (Vary, Build, Run, Evaluate, Combine, Decide), so that folding or
 // opening something moves only what is below it.
 
-import { pictureOf } from "./detectors";
+import { modelOf } from "./detectors";
 import { linesOf } from "./measure";
 import {
   type End,
@@ -221,8 +221,8 @@ export function pipeOf(model: Model, strip: Strip, names: string[], folds: Folds
   };
 }
 
-/** How high the top of the geometry's card is: a picture of the detector, or a plain panel. */
-const pictureHeight = (model: Model) => (pictureOf(model.geometry.file) === undefined ? 112 : 172);
+/** How high the top of the geometry's card is: a model of the detector, or a plain panel. */
+const pictureHeight = (model: Model) => (modelOf(model.geometry.file) === undefined ? 112 : 172);
 
 /** Whether `param` sets something, but nothing of the geometry: it then stands over what it sets. */
 export function skipsGeometry(model: Model, param: Param): boolean {

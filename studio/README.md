@@ -45,7 +45,7 @@ The tests need no network. `STUDIO_PUBLICATION=https://... npm run dev` shows an
 | `src/filter.ts` | which trials the reader keeps, for the figure, the table and the counts alike; no React |
 | `src/figure/` | drawing the trials: as marks (`draw.ts`) with Plotly, which `Plot.tsx` alone calls, as lines (`parallel.ts`) and as parameter effects (`effects.ts`) on a canvas |
 | `src/map/` | the Study view: the map of a study, its layout and its cards |
-| `assets/detectors/` | pictures of detectors, each named as its compact file |
+| `assets/detectors/` | 3D models of detectors, each named as its compact file |
 | `src/components/` | the parts of a page |
 | `src/styles/tokens.css` | every color and font, light and dark |
 | `nginx.conf`, `publication.conf`, `start.sh` | the server of the container |

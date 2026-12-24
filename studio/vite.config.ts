@@ -53,6 +53,7 @@ export default defineConfig({
   base: "./", // served from any path, such as /k4Opt/studio/
   plugins: [react(), contentSecurityPolicy],
   define: { __REVISION__: JSON.stringify(revision()) },
+  assetsInclude: ["**/*.glb"], // the models of the detectors
   json: { namedExports: false, stringify: true },
   server: {
     proxy: {
