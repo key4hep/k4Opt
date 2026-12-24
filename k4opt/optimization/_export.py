@@ -18,15 +18,14 @@ import os
 import unicodedata
 import urllib.parse
 from collections.abc import Mapping
-from dataclasses import replace
 from pathlib import Path
 from typing import TextIO
 
-from k4opt.frozen import FrozenMap, freeze
 from k4opt.jsonio import compact, publish
 from k4opt.optimization._results import StudyResults
 from k4opt.optimization._scope import limit_names
 from k4opt.optimization._study import trial_directory
+from k4opt.optimization.about import described
 from k4opt.optimization.errors import OptimizationError
 from k4opt.record import SUMMARY_NAME
 
@@ -161,18 +160,9 @@ def to_csv(results: StudyResults) -> str:
     return buffer.getvalue()
 
 
-def _described(results: StudyResults) -> StudyResults:
-    """``results`` recorded with what its authors say of the study now (:attr:`StudyResults.about`),
-    which its identity leaves out: an export has no catalog beside it that would say so."""
-    if results.corrected is None:
-        return results
-    about = freeze(results.corrected.to_dict(), "about", OptimizationError)
-    return replace(results, document=FrozenMap({**results.document, "about": about}))
-
-
 def room_for_effects(results: StudyResults) -> int:
     """How many bytes of averages the JSON export of ``results`` has room for; below 1, none."""
-    return LARGEST - len(results.to_json().encode()) - 2**10
+    return LARGEST - len(described(results).to_json().encode()) - 2**10
 
 
 def with_effects(text: str, effects: Mapping[str, object]) -> str:
@@ -210,7 +200,7 @@ def export(
     """Write the ``form`` (``csv`` or ``json``) export of ``results`` to ``out``, or to the new
     file ``output``: published whole (:func:`k4opt.jsonio.publish`), never over an existing file
     and never into the study directory. The JSON holds the ``effects`` given."""
-    text = _described(results).to_json() if form == "json" else to_csv(results)
+    text = described(results).to_json() if form == "json" else to_csv(results)
     if form == "json" and effects is not None:
         text = with_effects(text, effects)
     if output is None:

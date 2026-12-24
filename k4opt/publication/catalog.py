@@ -8,8 +8,9 @@ A publication is a directory, served as static files or copied anywhere::
     studies/<study id>/effects/<sha256[:16]>.json      averages of its parameters, never changed
     studies/<study id>/artifacts/<sha256[:16]>         the files its author approved
 
-A snapshot is the JSON form of a study (:meth:`~k4opt.optimization.StudyResults.to_json`), named
-by its content, so a name stands for one content forever. The catalog has an entry for each study,
+A snapshot is the JSON form of a study (:meth:`~k4opt.optimization.StudyResults.to_json`) without
+what its authors say of it, which they may correct: the catalog alone says that. It is named by its
+content, so a name stands for one content forever. The catalog has an entry for each study,
 by the study's own id, with all that a list of studies shows, searches and sorts by
 (:class:`CatalogEntry`), so that nobody opens a study to find it: what its authors say of it, and
 what k4opt derives from the study itself. It names the study's files by their SHA-256 and size
@@ -67,8 +68,17 @@ FORM: Mapping[str, Any] = {
     "key4hep": {"kind": str, "date": (str, None), "platform": (str, None), "label": str},
     "samples": [{"name": str, "title": str, "particle": (str, None)}],
     "parameters": [{"name": str, "title": str, "level": int}],
-    "objectives": [{"title": str, "metric": str, "direction": str, "level": int}],
-    "constraints": [{"title": str, "metric": str}],
+    "objectives": [{"label": str, "title": str, "metric": str, "direction": str, "level": int}],
+    "constraints": [
+        {
+            "label": str,
+            "title": str,
+            "metric": str,
+            "min": (float, None),
+            "max": (float, None),
+            "unit": (str, None),
+        }
+    ],
     "levels": [{"strategy": str, "class": (str, None), "trials": (int, None)}],
     "problem": (str, None),
     "evaluators": [{"binding": str, "name": str, "class": str}],
@@ -122,8 +132,8 @@ class CatalogEntry:
     """A study of the catalog, as its latest published snapshot holds it.
 
     ``title``, ``description``, ``authors`` and ``topics`` are what its authors say of it, as they
-    last corrected it, so they may differ from what the snapshot holds. The rest is the study's
-    own, nothing of it typed for the catalog:
+    last corrected it: the snapshot does not hold it. The rest is the study's own, nothing of it
+    typed for the catalog:
 
     * ``id``, ``name`` and ``created``; ``published`` is when this snapshot was first published
       (UTC, ISO 8601); ``trials`` counts its trials and ``outcomes`` how many ended how, every
@@ -134,7 +144,8 @@ class CatalogEntry:
     * ``key4hep`` is the build it ran on: its ``kind`` (``release``, ``nightly`` or
       ``unrecognized``), ``date``, ``platform`` and ``label``, the build for a person;
     * ``samples``, ``parameters`` (those searched), ``objectives`` and ``constraints`` have a
-      title each, as figures call them, and their technical name; ``particle`` is what a particle
+      title each, as figures call them, and their technical name (``label``: which metric of which
+      evaluator, on which sample); a constraint has its limits; ``particle`` is what a particle
       gun fires; ``level`` is the level of a nested study, 0 the top, and an objective of a level
       below that is one of the top's too is listed once;
     * ``levels`` says how the candidates of each level are proposed (``strategy``: ``optuna``,
@@ -179,6 +190,11 @@ class CatalogEntry:
     def finished(self) -> int:
         """How many of its trials had ended when it was published: all but the running ones."""
         return self.trials - self.outcomes["running"]
+
+    @property
+    def about(self) -> About:
+        """What its authors say of it."""
+        return About(self.title, self.description, self.topics, self.authors)
 
     @classmethod
     def of(
@@ -275,6 +291,7 @@ def _derived(results: StudyResults) -> dict[str, object]:
             objectives.setdefault(
                 o.label,
                 {
+                    "label": o.label,
                     "title": names.objective(o.label),
                     "metric": o.metric,
                     "direction": o.direction,
@@ -306,7 +323,15 @@ def _derived(results: StudyResults) -> dict[str, object]:
         ],
         "objectives": list(objectives.values()),
         "constraints": [
-            {"title": names.constraint(c.label), "metric": c.metric} for c in study.constraints
+            {
+                "label": c.label,
+                "title": names.constraint(c.label),
+                "metric": c.metric,
+                "min": c.min,
+                "max": c.max,
+                "unit": c.unit,
+            }
+            for c in study.constraints
         ],
         "levels": [
             {

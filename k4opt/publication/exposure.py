@@ -13,7 +13,9 @@ is what a program printed or an evaluator wrote, which the study's author cannot
 value is judged on it. What looks like a secret anywhere else is a finding, which blocks publishing
 (a metric's name or unit too, which an evaluator chose): the problem's definition and ``study.json``
 are the study itself, whose identity digest a reader checks, so they are published as they are or
-not at all. Each is checked as text, as a reader of the snapshot reads it, not as JSON escapes it
+not at all. Only what its authors say of the study (``about``) is left out: they may correct it, so
+the catalog alone says it, and a snapshot, which never changes, never holds what they took back.
+Each is checked as text, as a reader of the snapshot reads it, not as JSON escapes it
 (``password=\\"...\\"``).
 
 :func:`local_paths` names each absolute path outside ``/cvmfs`` that the snapshot carries where a
@@ -28,6 +30,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 
 from k4opt.credentials import line_of, secrets_in, suspected, texts
+from k4opt.frozen import FrozenMap
 from k4opt.optimization import StudyResults
 from k4opt.record.results import recorded_message
 
@@ -100,11 +103,12 @@ class PublicSnapshot:
 
 
 def public_snapshot(results: StudyResults) -> PublicSnapshot:
-    """The snapshot of ``results`` as it is published (see the module): its JSON form with each
-    message that looks like it holds a secret withheld, what looks like one anywhere else, the
-    first place of each, and the local paths it carries."""
+    """The snapshot of ``results`` as it is published (see the module): its JSON form without what
+    its authors say of it and with each message that looks like it holds a secret withheld, what
+    looks like one anywhere else, the first place of each, and the local paths it carries."""
     withheld: list[Finding] = []
-    shown = _withheld(results, "", withheld)
+    document = FrozenMap({k: v for k, v in results.document.items() if k != "about"})
+    shown = _withheld(replace(results, document=document, corrected=None), "", withheld)
     seen: set[tuple[str, bytes]] = set()
     findings = []
     for finding, matched in _snapshot_found(shown.to_dict(), "the study's", ""):

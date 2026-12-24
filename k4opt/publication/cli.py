@@ -21,7 +21,13 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TextIO
 
-from k4opt.optimization import About, StudyResults, load_about, load_results
+from k4opt.optimization import (
+    About,
+    OptimizationError,
+    StudyResults,
+    load_about,
+    load_results,
+)
 from k4opt.optimization.about import correct
 from k4opt.publication import BUDGET, Offer, Piece, PublicationError, offer, publish
 from k4opt.publication.averages import averaged
@@ -144,8 +150,6 @@ def cmd_publish(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         except KeyboardInterrupt:
             print("k4opt: interrupted; nothing was published (--no-effects skips this)", file=err)
             return 1
-    if args.about is not None and results.directory is not None:
-        correct(results.directory, about)
     entry = publish(results, args.output, warn=warn, release=release, effects=effects)
     owners = {piece.owner or piece.name for piece in release.pieces if piece.group == "code"}
     sent = sum(piece.group == "inputs" for piece in release.pieces)
@@ -167,6 +171,12 @@ def cmd_publish(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             f"{args.output}/{entry.snapshot.path}"
         ),
     )
+    if args.about is not None and results.directory is not None:
+        try:  # only now: a correction that was not published is not kept
+            correct(results.directory, about)
+        except OptimizationError as exc:
+            warn(f"{exc}; it is published, but say --about again when you publish this study next")
+            return 1
     return 0
 
 

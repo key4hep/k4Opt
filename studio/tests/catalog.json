@@ -50,12 +50,14 @@
    ],
    "objectives": [
     {
+     "label": "gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual",
      "title": "Angular residual",
      "metric": "ecal_barrel.angular_residual",
      "direction": "minimize",
      "level": 0
     },
     {
+     "label": "gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells",
      "title": "Fired cells",
      "metric": "ecal_barrel.fired_cells",
      "direction": "minimize",
@@ -115,8 +117,8 @@
     "outside": 0
    },
    "snapshot": {
-    "sha256": "71ed533421482a728c6c6a6392806fc2add5826e065abd1ac5e935c771e0bb48",
-    "bytes": 17119
+    "sha256": "d1af035912fb325a8fa9a52443de3110ac5f08122459272aa4b42e4937913355",
+    "bytes": 16896
    },
    "software": null,
    "effects": null
@@ -164,12 +166,14 @@
    ],
    "objectives": [
     {
+     "label": "test.trade_off/analysis/a",
      "title": "a",
      "metric": "a",
      "direction": "minimize",
      "level": 0
     },
     {
+     "label": "test.trade_off/analysis/b",
      "title": "b",
      "metric": "b",
      "direction": "minimize",
@@ -178,8 +182,12 @@
    ],
    "constraints": [
     {
+     "label": "test.trade_off/analysis/a",
      "title": "a",
-     "metric": "a"
+     "metric": "a",
+     "min": null,
+     "max": 400,
+     "unit": "mm"
     }
    ],
    "levels": [
@@ -234,8 +242,8 @@
     "outside": 2
    },
    "snapshot": {
-    "sha256": "48513e0bded601ef6cd797e7bf7e2e4d6d0fe318b5ceed231da3b7702d543000",
-    "bytes": 27894
+    "sha256": "f2492fb9ead0017991e7352aedc3788bc7322d86cdceb997d01ec125ab8c4dd2",
+    "bytes": 27674
    },
    "software": null,
    "effects": null

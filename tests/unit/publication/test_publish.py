@@ -14,11 +14,18 @@ from typing import Any
 import pytest
 import yaml
 
+from k4opt import jsonio
 from k4opt.cli import main
 from k4opt.credentials import KEYED, secrets_in
 from k4opt.evaluation import Measurement
 from k4opt.frozen import freeze, thaw
-from k4opt.optimization import OptimizationError, StudyResults, TrialResult, load_results
+from k4opt.optimization import (
+    OptimizationError,
+    StudyResults,
+    TrialResult,
+    load_about,
+    load_results,
+)
 from k4opt.publication import (
     CATALOG_NAME,
     Catalog,
@@ -57,7 +64,10 @@ def test_a_study_is_published_as_its_json_form_and_named_in_its_catalog(tmp_path
         [CATALOG_NAME, snapshot, entry.software.path]
     )  # and no lock left
     data = (tmp_path / "pub" / snapshot).read_bytes()
-    assert data == results.to_json().encode()  # what k4opt study export --format json writes
+    # what k4opt study export --format json writes, but for what the catalog alone says
+    whole = json.loads(results.to_json())
+    assert whole["study"].pop("about") == ABOUT
+    assert data == (json.dumps(whole, indent=2) + "\n").encode()
     assert (entry.snapshot.path, entry.snapshot.bytes) == (snapshot, len(data))
     assert (entry.id, entry.name, entry.problem, entry.created) == (
         results.id,
@@ -449,8 +459,14 @@ def test_what_a_study_says_of_itself_is_listed_before_it_is_published(tmp_path: 
 def test_a_secret_in_what_a_study_says_of_itself_blocks_publishing_it(tmp_path: Path) -> None:
     token = "ghp_" + "a1" * 18
     output = study(tmp_path / "s", 1, about={"description": f"see {token}"})
-    (finding,) = offer(load_results(output)).findings
-    assert finding.snapshot and finding.label == "the study's about.description"
+    results = load_results(output)
+    with pytest.raises(PublicationError, match="the study's description looks like it holds"):
+        publish(results, tmp_path / "pub")
+    said = said_in(tmp_path / "said.yaml", "Corrected")
+    # corrected, it is published: nothing published holds what the study was started with
+    publish(dataclasses.replace(results, corrected=load_about(said)), tmp_path / "pub")
+    files = [path for path in (tmp_path / "pub").rglob("*") if path.is_file()]
+    assert len(files) > 1 and not [path for path in files if token.encode() in path.read_bytes()]
 
 
 def test_a_credential_under_a_key_that_names_one_blocks_publishing_too(tmp_path: Path) -> None:
@@ -887,12 +903,19 @@ def test_the_catalog_says_what_a_study_is_built_of(
     ]
     assert entry["objectives"] == [
         {
+            "label": "gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
             "title": "ecal_barrel.mean_hit_cells",
             "metric": "ecal_barrel.mean_hit_cells",
             "direction": "minimize",
             "level": 0,
         },
-        {"title": "seen", "metric": "seen", "direction": "minimize", "level": 1},
+        {
+            "label": "test.candidate_check/analysis/seen",
+            "title": "seen",
+            "metric": "seen",
+            "direction": "minimize",
+            "level": 1,
+        },
     ]
     assert entry["levels"] == [
         {"strategy": "grid", "class": None, "trials": 2},
@@ -968,7 +991,7 @@ def test_a_correction_is_kept_with_the_study_and_never_lost(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Published, corrected, resumed, published again, exported and published elsewhere: the
-    catalog says what its author said last, and a snapshot what the study was started with."""
+    catalog says what its author said last, and nothing published what it was started with."""
     from k4opt.publication import write
     from k4opt.software import keep
 
@@ -991,11 +1014,10 @@ def test_a_correction_is_kept_with_the_study_and_never_lost(
         assert f"title       {entry['title']}" in out.getvalue()  # said before it is published
         return entry
 
-    def recorded(entry: dict[str, Any], root: Path = pub) -> str:
-        path = f"studies/{entry['id']}/snapshots/{entry['snapshot']['sha256'][:16]}.json"
-        title = json.loads((root / path).read_text())["study"]["about"]["title"]
-        assert isinstance(title, str)
-        return title
+    def read(root: Path = pub) -> StudyResults:
+        publication = open_publication(root)
+        (entry,) = publication.catalog().studies
+        return publication.study(entry)
 
     first = run()
     assert first["title"] == ABOUT["title"] and first["published"][:10] == "2026-12-01"
@@ -1005,13 +1027,17 @@ def test_a_correction_is_kept_with_the_study_and_never_lost(
     # the same results: the same snapshot, and not published anew
     assert (second["snapshot"], second["published"]) == (first["snapshot"], first["published"])
     assert (study / "study.json").read_bytes() == document
+    for path in pub.rglob("*.json"):
+        assert ABOUT["title"] not in path.read_text() and ABOUT["description"] not in str(path)
     optimize_problem(tmp_path / "s.yaml", [trade_off()], study, more=2, resume=True)
     third = run()  # not said again
     assert third["title"] == "Corrected" and third["snapshot"] != first["snapshot"]
     assert third["trials"] == 6 and third["published"] > first["published"]
-    assert recorded(third) == ABOUT["title"]
-    assert open_publication(pub).catalog().studies[0].title == "Corrected"
-    open_publication(pub).study(open_publication(pub).catalog().studies[0])  # it holds up
+    # a reader of a published study has what the catalog says of it, and passes it on
+    about = load_results(study).about
+    assert about is not None and about.title == "Corrected" and read().about == about
+    publish(read(), tmp_path / "again")
+    assert read(tmp_path / "again").about == about
     # an export stands alone, so it says what the catalog would
     out = io.StringIO()
     command = ["study", "export", str(study), "--format", "json", "--no-effects"]
@@ -1020,7 +1046,6 @@ def test_a_correction_is_kept_with_the_study_and_never_lost(
     assert exported.about is not None and exported.about.title == "Corrected"
     elsewhere = tmp_path / "elsewhere"
     assert run(root=elsewhere)["title"] == "Corrected"
-    assert recorded(entry_of(elsewhere), elsewhere) == ABOUT["title"]
 
 
 def test_a_study_that_says_nothing_is_published_once_it_does(tmp_path: Path) -> None:
@@ -1038,7 +1063,9 @@ def test_a_study_that_says_nothing_is_published_once_it_does(tmp_path: Path) -> 
     assert entry_of(tmp_path / "pub")["title"] == "Now it does"
 
 
-def test_a_correction_that_cannot_be_published_is_not_kept(tmp_path: Path) -> None:
+def test_a_correction_that_cannot_be_published_is_not_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     study = mixed_study(tmp_path / "s", trials=2)
     path = tmp_path / "said.yaml"
     command = ["publish", str(study), "--output", str(tmp_path / "pub"), "--about", str(path)]
@@ -1052,6 +1079,42 @@ def test_a_correction_that_cannot_be_published_is_not_kept(tmp_path: Path) -> No
         assert main(command, stdout=io.StringIO(), stderr=err) == 1
         assert message in err.getvalue()
         assert not (study / "about.json").exists() and not (tmp_path / "pub").exists()
-    (study / "about.json").write_text("{}")
+
+    # nor one whose publication fails, whatever stops it; the one kept before stays
+    kept = study / "about.json"
+    pub = tmp_path / "pub"
+    said_in(path, "First")
+    assert main([*command, "--yes", "--no-effects"], stdout=io.StringIO(), stderr=err) == 0
+    before = kept.read_bytes()
+    said_in(path, "Second")
+
+    def refused(message: str, root: Path = pub) -> None:
+        err = io.StringIO()
+        again = ["publish", str(study), "--output", str(root), "--about", str(path)]
+        assert main([*again, "--yes", "--no-effects"], stdout=io.StringIO(), stderr=err) == 1
+        assert message in err.getvalue()
+        assert kept.read_bytes() == before and entry_of(pub)["title"] == "First"
+
+    (pub / ".catalog.lock").touch()
+    refused(".catalog.lock")
+    (pub / ".catalog.lock").unlink()
+    refused("is in the study directory", study / "pub")
+    refused("cannot make", tmp_path / "said.yaml" / "pub")
+
+    def full(path: Path, text: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(jsonio, "replace", full)
+        refused("cannot write")
+    with monkeypatch.context() as patch:  # published, but it cannot be kept: said, not hidden
+        real = jsonio.replace
+        patch.setattr(jsonio, "replace", lambda p, t: (full if p == kept else real)(p, t))
+        again = [*command, "--yes", "--no-effects"]
+        err = io.StringIO()
+        assert main(again, stdout=io.StringIO(), stderr=err) == 1
+        assert "say --about again" in err.getvalue() and entry_of(pub)["title"] == "Second"
+        assert kept.read_bytes() == before
+    kept.write_text("{}")
     with pytest.raises(OptimizationError, match=r"cannot read .*about\.json: about"):
         load_results(study)
