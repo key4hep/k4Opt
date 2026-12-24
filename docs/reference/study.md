@@ -17,11 +17,18 @@ running anything and without the Key4hep stack.
 | --- | --- | --- |
 | `schema_version` | yes | `k4opt.study/v1alpha1` |
 | `name` | no | A label; the file name when omitted. |
+| `title` | yes | The question or subject in one line, at most 200 characters. |
+| `description` | yes | One to three sentences on what the study asks. |
+| `topics` | yes | One or more keywords, such as `[calorimetry, particle flow]`. |
+| `authors` | no | A list of names, without e-mail addresses. |
 | `problem` | yes | The problem file, relative to the [workspace root](workspaces.md), or absolute. |
 | `fixed` | no | Parameter → value held for every candidate. |
 | `seed` | when a stage draws random numbers | The evaluation seed, a non-negative integer. Each stage's seed is derived from it, the sample name and the stage. |
 | `events` | for every simulated sample | Sample → number of events every candidate is evaluated on. |
 | `optimization` | no | What to search ([below](#optimization)). Without it, the study is a single candidate, run with `k4opt evaluate`. |
+
+`title`, `description`, `topics` and `authors` are published with the study. They never change
+what a study is: one with another title resumes as before, and keeps the texts it was started with.
 
 Every parameter of the problem is searched, held in `fixed`, or takes the problem's `default`.
 

@@ -15,6 +15,10 @@
 # Needs the Key4hep environment (ddsim, k4run, podio, $K4GEO, $CLDCONFIG).
 
 schema_version: k4opt.study/v1alpha1
+title: A cell size of 8 mm, checked on many events
+description: Does the result of the searches on 200 events hold on 2000 events they never saw?
+topics: [particle flow]
+
 problem: problems/cld-pi0.yaml
 
 fixed:

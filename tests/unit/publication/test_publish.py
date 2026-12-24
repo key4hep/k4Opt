@@ -413,6 +413,43 @@ def test_a_secret_in_the_study_itself_blocks_publishing_it(tmp_path: Path) -> No
     assert offer(form).findings == found.findings
 
 
+def test_what_a_study_says_of_itself_is_listed_before_it_is_published(tmp_path: Path) -> None:
+    said = {
+        "title": "Radius and cells",
+        "description": "How large?",
+        "authors": ["Ada Example", "Ben Example"],
+        "topics": ["tracking"],
+    }
+    output = study(tmp_path / "s", 1, about=said)
+    origin = {
+        "repository": "https://github.com/key4hep/k4OptHub",
+        "commit": "ab" * 20,
+        "folder": "tracking",
+        "changed": ["studies/s.yaml"],
+    }
+    document = json.loads((output / "study.json").read_text())
+    document["origin"] = {"study": origin, "problem": origin | {"changed": []}}
+    (output / "study.json").write_text(json.dumps(document))
+    out = io.StringIO()
+    command = ["publish", str(output), "--output", str(tmp_path / "pub"), "--yes", "--no-effects"]
+    assert main(command, stdout=out, stderr=io.StringIO()) == 0
+    assert out.getvalue().splitlines()[:6] == [
+        "title       Radius and cells",
+        "            How large?",
+        "topics      tracking",
+        "authors     Ada Example, Ben Example",
+        "from        https://github.com/key4hep/k4OptHub, tracking at commit abababababab",
+        "            changed since that commit: studies/s.yaml",
+    ]
+
+
+def test_a_secret_in_what_a_study_says_of_itself_blocks_publishing_it(tmp_path: Path) -> None:
+    token = "ghp_" + "a1" * 18
+    output = study(tmp_path / "s", 1, about={"description": f"see {token}"})
+    (finding,) = offer(load_results(output)).findings
+    assert finding.snapshot and finding.label == "the study's about.description"
+
+
 def test_a_credential_under_a_key_that_names_one_blocks_publishing_too(tmp_path: Path) -> None:
     probe = evaluator_from(
         tmp_path / "evaluators", "probe", PROBE.replace('"calibration": str', '"db_password": str')

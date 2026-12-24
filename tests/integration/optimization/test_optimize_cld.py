@@ -68,6 +68,7 @@ def study_of(workspace: Path, name: str, text: str) -> Path:
     path = workspace / "studies" / f"{name}.yaml"
     path.write_text(
         "schema_version: k4opt.study/v1alpha1\n"
+        "title: ECAL cells\ndescription: For a test.\ntopics: [tests]\n"
         "problem: problems/cld-ecal-granularity.yaml\n"
         f"seed: 42\nevents: {{gamma_10gev: {EVENTS}}}\n"
         "optimization:\n"

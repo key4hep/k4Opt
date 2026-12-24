@@ -4,6 +4,12 @@
 #   k4opt optimize examples/workspace/studies/cld-ecal-bindings.yaml --workers 8 --output runs/cld-ecal-bindings
 
 schema_version: k4opt.study/v1alpha1
+title: Cell size, range cut and cell threshold of the CLD ECAL
+description: >-
+  How well is the direction of 10 and 50 GeV photons measured when the cells, the range cut of the
+  simulation and the readout threshold change together?
+topics: [calorimetry, simulation]
+
 problem: problems/cld-ecal-bindings.yaml
 
 # what every candidate is evaluated with: the evaluation seed, from which each stage's

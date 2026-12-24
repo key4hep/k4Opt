@@ -39,7 +39,7 @@ def git_checkout(path: Path, files: dict[str, str]) -> str:
     """A new git checkout at ``path`` with ``files`` committed; the commit."""
     write_tree(path, files)
     git(path, "init", "--quiet")
-    git(path, "add", *files)
+    git(path, "--literal-pathspecs", "add", *files)
     git(path, "commit", "--quiet", "--message", "files")
     return git(path, "rev-parse", "HEAD").strip()
 

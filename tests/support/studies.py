@@ -21,7 +21,7 @@ import yaml
 
 from k4opt.problem import ProblemConfigError
 from tests.support.geometry import MINI_GEO
-from tests.support.problems import SEED, statistics, study_statistics
+from tests.support.problems import ABOUT, SEED, statistics, study_statistics
 from tests.support.software import VIEW
 
 
@@ -42,7 +42,8 @@ def split(
     as a list with ``name``/``as``, ``version`` kept as the version expected), split as a user
     writes them. ``strategy`` (a name or a reference), its ``settings`` and ``seed``, ``grid``
     values (finite domains of those parameters) and ``fixed`` values are the study's; without
-    levels, the study searches every parameter not fixed. The study evaluates every candidate
+    levels, the study searches every parameter not fixed; what its authors say of it (``title``,
+    ``authors``, ...) is in ``about``. The study evaluates every candidate
     on ``events`` of each sample that simulates them (one number for all, or by sample), from
     ``evaluation_seed``. Returns ``(problem, study)`` documents; the study's ``problem`` is left
     to the caller."""
@@ -114,11 +115,13 @@ def split(
     study: dict[str, Any] = {
         "schema_version": "k4opt.study/v1alpha1",
         "name": problem.get("name", "study"),
+        **ABOUT,
     }
     # a problem a test means to be refused is refused for itself, when the study is read
     with contextlib.suppress(ProblemConfigError):
         study |= study_statistics(problem, events, evaluation_seed)
     study["optimization"] = top
+    study |= problem.pop("about", {})
     if held:
         study["fixed"] = held
     return problem, study
@@ -186,7 +189,11 @@ def evaluation_study(
     path = Path(problem).expanduser()
     # named as its workspace names it: relative to the root, which a marker may set above it
     reference = path.resolve().relative_to(find_root(path)).as_posix()
-    document: dict[str, Any] = {"schema_version": "k4opt.study/v1alpha1", "problem": reference}
+    document: dict[str, Any] = {
+        "schema_version": "k4opt.study/v1alpha1",
+        **ABOUT,
+        "problem": reference,
+    }
     with contextlib.suppress(ProblemConfigError, OSError, yaml.YAMLError):
         document |= study_statistics(yaml.safe_load(path.read_text(encoding="utf-8")), events, seed)
     document |= keys
@@ -461,7 +468,11 @@ def study_beside(
 
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "problem.yaml").write_text(yaml.safe_dump(dict(problem)), encoding="utf-8")
-    document: dict[str, Any] = {"schema_version": "k4opt.study/v1alpha1", "problem": "problem.yaml"}
+    document: dict[str, Any] = {
+        "schema_version": "k4opt.study/v1alpha1",
+        **ABOUT,
+        "problem": "problem.yaml",
+    }
     if "seed" not in study and "events" not in study:
         with contextlib.suppress(ProblemConfigError):
             document |= study_statistics(problem)

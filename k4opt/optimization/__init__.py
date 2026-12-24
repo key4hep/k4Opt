@@ -64,7 +64,7 @@ from k4opt.optimization._proposal import (
 )
 from k4opt.optimization._read import load
 from k4opt.optimization._results import OUTCOMES, StudyResults, TrialResult
-from k4opt.optimization._spec import Level, StrategySpec, StudySpec
+from k4opt.optimization._spec import About, Level, StrategySpec, StudySpec
 from k4opt.optimization._strategy import STRATEGIES
 from k4opt.optimization._study import STUDY_NAME
 from k4opt.optimization._tradeoffs import RULE_KINDS, Rule, TradeOffs, trade_offs
@@ -87,6 +87,7 @@ __all__ = [
     "STRATEGIES",
     "STUDY_NAME",
     "WAITING",
+    "About",
     "Answer",
     "Checkpointing",
     "Feedback",

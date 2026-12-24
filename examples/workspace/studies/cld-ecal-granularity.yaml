@@ -4,6 +4,12 @@
 #   k4opt optimize examples/workspace/studies/cld-ecal-granularity.yaml --workers 8 --output runs/cld-ecal-granularity
 
 schema_version: k4opt.study/v1alpha1
+title: How fine should the ECAL cells be?
+description: >-
+  Smaller cells locate a photon better, but more of them fire. A search over cell sizes from 2.5
+  to 20 mm.
+topics: [calorimetry]
+
 problem: problems/cld-ecal-granularity.yaml
 
 # what every candidate is evaluated with: the evaluation seed, from which each stage's

@@ -4,6 +4,10 @@
 #   k4opt optimize examples/workspace/studies/cld-ecal-photon-energies.yaml --workers 8 --output runs/cld-ecal-photon-energies
 
 schema_version: k4opt.study/v1alpha1
+title: Does the best ECAL cell size depend on the photon energy?
+description: The search of cld-ecal-granularity for 10 GeV photons, with 50 GeV photons added.
+topics: [calorimetry]
+
 problem: problems/cld-ecal-photon-energies.yaml
 
 # what every candidate is evaluated with: the evaluation seed, from which each stage's

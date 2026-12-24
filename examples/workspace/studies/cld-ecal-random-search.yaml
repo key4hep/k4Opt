@@ -3,6 +3,10 @@
 #   k4opt optimize examples/workspace/studies/cld-ecal-random-search.yaml --workers 4 --output runs/cld-ecal-random-search
 
 schema_version: k4opt.study/v1alpha1
+title: ECAL cell size by random search
+description: A strategy of one's own proposes the cell sizes.
+topics: [calorimetry, search methods]
+
 problem: problems/cld-ecal-granularity.yaml
 seed: 42
 events: {gamma_10gev: 1000}

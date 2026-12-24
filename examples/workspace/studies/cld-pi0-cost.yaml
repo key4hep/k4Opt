@@ -3,6 +3,10 @@
 # question: a candidate below the limit is a valid measurement, only infeasible here.
 
 schema_version: k4opt.study/v1alpha1
+title: Fewest readout channels that still resolve 70 % of π⁰
+description: Coarser cells are cheaper. How coarse may they be at a hit threshold of 0.5?
+topics: [particle flow, cost]
+
 problem: problems/cld-pi0.yaml
 
 # what every candidate is evaluated with: the evaluation seed, from which each stage's

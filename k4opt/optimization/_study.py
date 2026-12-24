@@ -42,8 +42,10 @@ from k4opt.optimization._spec import StudySpec
 from k4opt.optimization.errors import OptimizationError
 from k4opt.problem.models import without_implementation
 from k4opt.problem.plan import Judging
+from k4opt.revision import Origin, origin_of
 
 STUDY_NAME = "study.json"
+_ORIGINS = ("study", "problem")
 STUDY_SCHEMA = "k4opt.study/1"
 LOCK_NAME = ".lock"
 INNER_NAME = "inner"
@@ -150,6 +152,11 @@ PORTABLE: Mapping[str, _Kept] = {
     "optimization": True,
     # the files the study and its problem were composed of, by their names in their workspaces
     "sources": True,
+    # what its authors say of it, and the repository its files are in: a public address, no path
+    "about": True,
+    "origin": {
+        "*": {"repository": True, "commit": True, "folder": True, "changed": True},
+    },
     # how the candidates were proposed: a strategy's settings, which name no location
     "strategy": True,
 }
@@ -205,9 +212,10 @@ def new_document(
     below the top, whose id its parent trial decides). Its name is the study's (or else the
     problem's) with the start of its id, or its whole id below the top, where the studies are
     many. The top study records the files it and its problem were composed of (``sources``) and
-    where their workspaces are (``workspaces``, locations); a study below has the same ones, and
-    records the ``optimization`` of the study above as it recorded it (a resume may have given
-    its objectives other titles, which it keeps as they were)."""
+    where their workspaces are (``workspaces``, locations), the git commit those files are of
+    (``origin``) and what its authors say of it (``about``); a study below has the
+    same ones, and records the ``optimization`` of the study above as it recorded it (a resume may
+    have given its objectives other titles, which it keeps as they were)."""
     study_id = study_id or str(uuid.uuid4())
     named = scope.study.name or scope.spec.name
     name = f"{named}-{study_id if scope.parent else study_id[:8]}"
@@ -230,6 +238,9 @@ def new_document(
             "study": None if scope.study.root is None else str(scope.study.root),
             "problem": _get(identity, "problem", "root"),
         }
+        document["origin"] = origins_of(scope.study, identity)
+        if scope.study.about is not None:
+            document["about"] = scope.study.about.to_dict()
     return document
 
 
@@ -245,6 +256,38 @@ def sources_of(study: StudySpec, identity: Mapping[str, Any]) -> list[dict[str, 
         for entry in _get(identity, "problem", "sources") or []
     ]
     return found
+
+
+def origins_of(study: StudySpec, identity: Mapping[str, Any]) -> dict[str, Any]:
+    """Where the files of the study and of its problem come from, each a commit of a git repository
+    or ``None`` (:func:`k4opt.revision.origin_of`): provenance, never compared."""
+    files = {
+        "study": (study.root, {s.name: s.path for s in study.sources}),
+        "problem": (
+            _get(identity, "problem", "root"),
+            {s["name"]: s["path"] for s in _get(identity, "problem", "sources") or []},
+        ),
+    }
+    found = {
+        role: origin_of(Path(root), named) if root is not None and named else None
+        for role, (root, named) in files.items()
+    }
+    return {role: None if o is None else o.to_dict() for role, o in found.items()}
+
+
+def recorded_origins(document: Mapping[str, Any]) -> dict[str, Origin | None]:
+    """The origins ``study.json`` records (:func:`origins_of`), checked; each ``None`` if it
+    records none. Raises :class:`OptimizationError`."""
+    recorded = document.get("origin", dict.fromkeys(_ORIGINS))
+    if not isinstance(recorded, Mapping) or set(recorded) != set(_ORIGINS):
+        raise OptimizationError(f"{STUDY_NAME}: origin is not one of the study and its problem")
+    try:
+        return {
+            role: None if recorded[role] is None else Origin.from_dict(recorded[role])
+            for role in _ORIGINS
+        }
+    except ValueError as exc:
+        raise OptimizationError(f"{STUDY_NAME}: {exc}") from None
 
 
 def compared_criteria(criteria: object) -> object:

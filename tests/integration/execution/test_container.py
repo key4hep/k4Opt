@@ -33,6 +33,9 @@ pytestmark = pytest.mark.integration
 REPO = Path(__file__).resolve().parents[3]
 STUDY = """\
 schema_version: k4opt.study/v1alpha1
+title: ECAL cells in a container
+description: For a test.
+topics: [tests]
 problem: problems/cld-ecal-granularity.yaml
 seed: 42
 events: {gamma_10gev: 4}

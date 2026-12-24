@@ -3,6 +3,10 @@
 #   k4opt evaluate examples/workspace/studies/hottest-cell-check.yaml --output runs/hottest-cell-5mm
 
 schema_version: k4opt.study/v1alpha1
+title: The hottest ECAL cell at CLD's cell size
+description: One candidate that shows a new evaluator at work, on 200 photons.
+topics: [calorimetry]
+
 problem: problems/cld-ecal-hottest-cell.yaml
 seed: 7
 events: {gamma_10gev: 200}

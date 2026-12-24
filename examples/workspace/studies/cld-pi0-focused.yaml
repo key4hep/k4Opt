@@ -3,6 +3,10 @@
 # studies run alike, are shared (--reuse runs/cld-pi0-explore).
 
 schema_version: k4opt.study/v1alpha1
+title: Cell size and hit threshold, close to the best region
+description: A second look with narrower ranges, where the wide search found its best trials.
+topics: [particle flow]
+
 problem: problems/cld-pi0.yaml
 
 # what every candidate is evaluated with: the evaluation seed, from which each stage's

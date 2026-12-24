@@ -27,7 +27,7 @@ from k4opt.record import SUMMARY_NAME
 from k4opt.workspace import ROOT_MARKER
 from tests.support import simulation
 from tests.support.geometry import MINI_COMPACT
-from tests.support.problems import study_statistics
+from tests.support.problems import ABOUT, study_statistics
 from tests.unit.optimization.conftest import GUN
 
 SUPPORT = Path(__file__).resolve().parents[2] / "support"
@@ -70,6 +70,7 @@ def traded(tmp_path: Path) -> Path:
     }
     study = {
         "schema_version": SCHEMA,
+        **ABOUT,
         "problem": "problem.yaml",
         "optimization": {
             "parameters": {"radius": {"values": [200.0, 300.0]}, "layers": {"range": [1, 2]}},
@@ -206,6 +207,7 @@ def test_a_nested_study_resumed_with_other_titles_reads_back(
     cells = {"evaluator": "cells", "stage": "simulation", "metric": "ecal_barrel.mean_hit_cells"}
     study = {
         "schema_version": SCHEMA,
+        **ABOUT,
         "problem": "problem.yaml",
         **study_statistics(problem),
         "optimization": {

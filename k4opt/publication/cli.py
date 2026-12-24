@@ -19,7 +19,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TextIO
 
-from k4opt.optimization import load_results
+from k4opt.optimization import StudyResults, load_results
 from k4opt.publication import BUDGET, Offer, Piece, PublicationError, offer, publish
 from k4opt.publication.averages import averaged
 from k4opt.publication.exposure import said_of_path, said_of_withheld
@@ -110,6 +110,7 @@ def cmd_publish(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         exclude=args.exclude,
         include_large=args.include_large,
     )
+    _about(results, out, style)
     _list(found, args.output, out, style)
     if any(finding.snapshot for finding in found.findings):
         print(
@@ -220,6 +221,29 @@ def _change(piece: Piece, style: Style) -> str:
 
 def _used(piece: Piece) -> str:
     return f"read by {', '.join(piece.stages)}" if piece.stages else ""
+
+
+def _about(results: StudyResults, out: TextIO, style: Style) -> None:
+    """What the publication says of the study, by whom, and which repository it names."""
+    about = results.about
+    _line(out, style, "title", style.bold(printable(about.title if about else results.name)))
+    if about is not None:
+        _line(out, style, "", printable(about.description))
+        _line(out, style, "topics", printable(", ".join(about.topics)))
+        if about.authors:
+            _line(out, style, "authors", printable(", ".join(about.authors)))
+    changed: dict[str, dict[str, None]] = {}  # the files of each place, the study's first
+    for origin in results.origins.values():
+        if origin is not None:
+            folder = "" if origin.folder == "." else f", {origin.folder}"
+            repository = origin.repository or "a repository without a public address"
+            where = f"{repository}{folder} at commit {origin.commit[:12]}"
+            changed.setdefault(where, {}).update(dict.fromkeys(origin.changed))
+    for index, (where, names) in enumerate(changed.items()):
+        _line(out, style, "" if index else "from", printable(where))
+        if names:
+            said = f"changed since that commit: {', '.join(names)}"
+            _line(out, style, "", style.yellow(printable(said)))
 
 
 def _list(found: Offer, where: str, out: TextIO, style: Style) -> None:

@@ -9,6 +9,10 @@
 # extreme values on a few events and compare.
 
 schema_version: k4opt.study/v1alpha1
+title: Does Pandora's photon cone separation matter?
+description: Three values of one reconstruction setting, on 50 GeV π⁰.
+topics: [particle flow]
+
 problem: problems/cld-pi0-pandora.yaml
 
 # what every candidate is evaluated with: the evaluation seed, from which each stage's
