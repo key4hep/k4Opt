@@ -3,6 +3,8 @@ import { pictureOf } from "../src/map/detectors";
 import {
   arrowEnds,
   type Box,
+  canFold,
+  decidersOf,
   firstFolds,
   layDeck,
   NO_FOLDS,
@@ -591,6 +593,120 @@ describe("objectives of samples alike", () => {
   });
 });
 
+describe("what decides on alike samples", () => {
+  /** A study of two alike samples, each with the same objective and the same constraint. */
+  const paired = (change: (optimization: Any, data: Any) => void = () => {}) => {
+    const data = twin();
+    const { optimization } = data.study;
+    data.study.problem.definition.samples.gamma2.title = "50 GeV γ";
+    for (const [kind, list] of [
+      ["objective", optimization.objectives],
+      ["constraint", optimization.constraints],
+    ]) {
+      list.push({ ...list[0], sample: "gamma2" });
+      for (const node of data.map.nodes)
+        if (node.kind === kind && node.sample === "gamma2")
+          node.defined = ["optimization", `${kind}s`, list.length - 1];
+    }
+    change(optimization, data);
+    return modelOf(data);
+  };
+  const top = (model: Model) => {
+    const pass = model.passes.at(-1);
+    if (!pass) throw new Error("no pass");
+    return pass;
+  };
+  const cards = (model: Model, folds = NO_FOLDS) =>
+    decidersOf(top(model), folds)
+      .map((item) => ("ends" in item ? [item.title, item.kind, ...item.names] : [item.title]))
+      .sort();
+
+  it("shares a card, called without the sample, with a row for each", () => {
+    expect(cards(paired())).toEqual([
+      ["Cells hit", "constraint", "10 GeV γ", "50 GeV γ"],
+      ["Cells hit", "objective", "10 GeV γ", "50 GeV γ"],
+      ["Cost"],
+    ]);
+  });
+
+  it("has a card each where the samples are shown each, and shares one again where they fold", () => {
+    const model = paired();
+    const stacks = new Set(top(model).strips.map((s) => s.key));
+    const each = { ...NO_FOLDS, stacks };
+    expect(cards(model, each)).toHaveLength(5);
+    expect(cards(model, { ...each, pipes: stacks })).toEqual(cards(model));
+  });
+
+  it.each([
+    ["title", "Hits"],
+    ["direction", "maximize"],
+  ])("has a card each where they ask something else: another %s", (key, value) => {
+    const model = paired((o) => {
+      o.objectives.at(-1)[key] = value;
+    });
+    expect(top(model).groups.map((g) => g.kind)).toEqual(["constraint"]);
+  });
+
+  it("has a card each where the limits differ, or the samples are not alike", () => {
+    const limits = paired((o) => {
+      o.constraints.at(-1).max = 70;
+    });
+    expect(top(limits).groups.map((g) => g.kind)).toEqual(["objective"]);
+    expect(modelOf(nestedStudy).passes.flatMap((p) => p.groups)).toEqual([]);
+  });
+
+  it("has a best trial for each sample", () => {
+    const model = paired((_, data) => {
+      // what the second sample reached is the opposite of the first
+      for (const { assessment } of data.trials) {
+        const own = assessment?.objectives.find((o: Any) => o.sample === "gamma");
+        if (own) assessment.objectives.push({ ...own, sample: "gamma2", value: -own.value });
+      }
+    });
+    const group = top(model).groups.find((g) => g.kind === "objective");
+    const [a, b] = (group?.ends ?? []).map((end) => bestOf(model, end));
+    expect(a).not.toBeNull();
+    expect(b).not.toBeNull();
+    expect(a?.number).not.toBe(b?.number);
+  });
+
+  it("gets one arrow, that stands for each of them", () => {
+    const model = paired();
+    const deck = layDeck(model, NO_FOLDS);
+    for (const group of top(model).groups) {
+      const into = deck.wires.filter((w) => w.pairs.some(([, b]) => group.ids.includes(b)));
+      expect(into).toHaveLength(1);
+      expect(into[0]?.pairs.map(([, b]) => b).sort()).toEqual([...group.ids].sort());
+    }
+  });
+
+  it("is selected together or one by one, and a link leads to the one", () => {
+    const model = paired();
+    const things = thingsOf(model);
+    for (const group of top(model).groups) {
+      expect(things.get(group.key)?.ids).toEqual(group.ids);
+      for (const end of group.ends) expect(thingOf(things, end.key)?.key).toBe(end.key);
+    }
+  });
+
+  it("folds to its heading, and moves no card over another", () => {
+    const model = paired();
+    const items = model.passes.flatMap((p) => decidersOf(p, NO_FOLDS));
+    const ends = new Set(items.filter((i) => canFold(model, i)).map((i) => i.key));
+    expect(ends.size).toBeGreaterThan(2);
+    const open = layDeck(model, NO_FOLDS).boxes;
+    const folded = layDeck(model, { ...NO_FOLDS, ends }).boxes;
+    for (const key of ends) {
+      const [a, b] = [open, folded].map((boxes) => boxes.find((box) => box.key === key)?.h ?? 0);
+      expect(b).toBeLessThan(a ?? 0);
+    }
+    const column = folded.filter((b) => b.kind === "end" || b.kind === "ends");
+    for (const a of column)
+      for (const b of column)
+        expect(a === b || a.y + a.h <= b.y || b.y + b.h <= a.y || a.level !== b.level).toBe(true);
+  });
+});
+
 describe("a map with many parameters beside its geometry", () => {
   it("holds every card within its height and width", () => {
     const data: Any = structuredClone(quickstart);
@@ -992,6 +1108,15 @@ describe("what the trials reached", () => {
     const named: Any = structuredClone(quickstart);
     for (const trial of named.trials) trial.candidate.ecal_cell_size = `cell ${trial.number}`;
     expect(alongOf(modelOf(named))).toBeUndefined();
+  });
+
+  it("is drawn side by side where a trial that measured something does not say its value", () => {
+    const partial: Any = structuredClone(quickstart);
+    delete partial.trials[0].candidate.ecal_cell_size;
+    expect(alongOf(modelOf(partial))).toBeUndefined();
+    // one that measured nothing is drawn nowhere, whatever it says
+    partial.trials[0].assessment = null;
+    expect(alongOf(modelOf(partial))?.name).toBe("ecal_cell_size");
   });
 });
 

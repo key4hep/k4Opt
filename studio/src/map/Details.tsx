@@ -5,6 +5,7 @@
 import { number } from "../results/format";
 import { evaluatorSays } from "./Cards";
 import {
+  bestOf,
   eventsOf,
   type Link,
   linksOf,
@@ -210,7 +211,10 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
       ]);
     rows.push(["Does", evaluatorSays(model, thing.evaluator)]);
   }
-  const end = thing.end;
+  const { group } = thing;
+  // what those that share a card ask is the same; each has its own best trial
+  const end = thing.end ?? group?.ends[0];
+  if (group) rows.push(["Samples", group.names.join(", ")]);
   if (end?.kind === "choice")
     rows.push(
       ["Keeps", `the ${end.isUp ? "highest" : "lowest"} ${end.title}`],
@@ -233,7 +237,7 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
   if (end?.kind === "constraint") rows.push(["Limit", end.bound]);
 
   const trials =
-    end?.kind === "objective"
+    end?.kind === "objective" && !group
       ? model.tried
           .map((t) => ({
             n: t.number,
@@ -246,6 +250,14 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
               ? a.at[0] - b.at[0]
               : a.n - b.n,
           )
+      : [];
+
+  const bests =
+    group?.kind === "objective"
+      ? group.ends.flatMap((each, i) => {
+          const best = bestOf(model, each);
+          return best ? [{ ...best, key: each.key, name: group.names[i] }] : [];
+        })
       : [];
 
   const linked = (w: "up" | "down") => linksOf(model, things, thing, w);
@@ -293,7 +305,7 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
     <aside className="details" aria-label="Details">
       <header>
         <span data-kind={thing.kind}>
-          {KIND_NAMES[thing.kind]}
+          {group ? some(group.ends.length, group.kind) : KIND_NAMES[thing.kind]}
           {thing.pass && isNested ? ` · step ${thing.pass.index}` : ""}
         </span>
         <h2>{thing.title}</h2>
@@ -327,6 +339,29 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
               </div>
             ))}
           </dl>
+        </section>
+      )}
+      {bests.length > 0 && (
+        <section>
+          <h3>Best of each</h3>
+          <table>
+            <thead>
+              <tr>
+                <th>Sample</th>
+                <th>Trial</th>
+                <th>{end?.unit || "Value"}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {bests.map((best) => (
+                <tr key={best.key}>
+                  <td>{best.name}</td>
+                  <td>{best.number}</td>
+                  <td>{number(best.value, null, best.uncertainty)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </section>
       )}
       {trials.length > 0 && end && (

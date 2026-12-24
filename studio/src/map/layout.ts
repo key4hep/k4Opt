@@ -4,17 +4,19 @@
 
 import { pictureOf } from "./detectors";
 import { linesOf } from "./measure";
-import type {
-  End,
-  Evaluator,
-  Geometry,
-  Loop,
-  Model,
-  Param,
-  Pass,
-  Stage,
-  Strip,
-  Value,
+import {
+  type End,
+  type EndGroup,
+  type Evaluator,
+  type Geometry,
+  type Loop,
+  type Model,
+  type Param,
+  type Pass,
+  type Stage,
+  type Strip,
+  type Value,
+  whole,
 } from "./model";
 
 export const SIZE = {
@@ -32,15 +34,23 @@ export const SIZE = {
  * outermost one stands above and below them. */
 const LOOP = { pad: 16, head: 42, top: 84, low: 46 };
 
-/** What is folded: pipelines by key, passes by level, and groups of samples shown each. */
+/** What is folded: pipelines and what decides by key, passes by level; and groups of samples shown
+ * each. */
 export interface Folds {
   pipes: ReadonlySet<string>;
   passes: ReadonlySet<number>;
+  /** Cards of what decides, of which the heading alone is left. */
+  ends: ReadonlySet<string>;
   /** Groups of alike samples shown one row each, by the key of their pipeline. */
   stacks: ReadonlySet<string>;
 }
 
-export const NO_FOLDS: Folds = { pipes: new Set(), passes: new Set(), stacks: new Set() };
+export const NO_FOLDS: Folds = {
+  pipes: new Set(),
+  passes: new Set(),
+  ends: new Set(),
+  stacks: new Set(),
+};
 
 interface Place {
   key: string;
@@ -60,6 +70,7 @@ export type Box = Place &
     | { kind: "pipeline"; strip: Strip }
     | { kind: "evaluator"; evaluator: Evaluator }
     | { kind: "end"; end: End }
+    | { kind: "ends"; group: EndGroup }
     | { kind: "pass" | "folded"; pass: Pass }
     | { kind: "loop"; loop: Loop }
   );
@@ -239,6 +250,23 @@ export function hasHistogram(end: End): boolean {
   );
 }
 
+/** What decides in `pass`, a card each: those that ask the same of alike samples share one, unless
+ * these are shown each. */
+export function decidersOf(pass: Pass, folds: Folds): (End | EndGroup)[] {
+  const shared = new Map<End, EndGroup>();
+  for (const group of pass.groups)
+    if (folds.pipes.has(group.strip) || !folds.stacks.has(group.strip))
+      for (const end of group.ends) shared.set(end, group);
+  return [...new Set(pass.ends.map((end) => shared.get(end) ?? end))];
+}
+
+/** Whether the card of `item` has more than its heading, and can be folded to it. */
+export const canFold = (model: Model, item: End | EndGroup) =>
+  "ends" in item || hasPlot(model, item) || hasHistogram(item);
+
+/** How high the row of `end` is in the card it shares. */
+export const rowHeight = (model: Model, end: End) => (hasPlot(model, end) ? 78 : 31);
+
 /** A part of a step that parameters may set. */
 type Part = Stage | Evaluator;
 
@@ -296,18 +324,27 @@ export function setBeside(model: Model, pass: Pass, part: Part, hasArrows = true
 const looseH = (model: Model, pass: Pass, evaluator: Evaluator) =>
   setBeside(model, pass, evaluator).length > 0 ? 66 : 50;
 
+/** How high a title of what decides is in `width` px, as many lines as are shown of it (map.css),
+ * with the line below it. */
+const headingOf = (title: string, width: number) =>
+  Math.min(2, linesOf(title, 15, 640, width)) * 19 + 17;
+
 const heightOf = {
   param: (p: Param) => (p.title.length > 19 ? 114 : 98) + ((p.values?.length ?? 0) > 5 ? 8 : 0),
   control: (p: Param) => (p.title.length > 19 ? 94 : 84) + (p.range ? 12 : 0),
   geometry: (model: Model) => pictureHeight(model) + 84 + (model.geometry.rules.length ? 22 : 0),
-  end: (model: Model, end: End) =>
-    end.kind === "choice"
-      ? 98 + end.within.length * 18 + (hasHistogram(end) ? 70 : 0)
-      : end.kind === "constraint"
-        ? 66
-        : hasPlot(model, end)
-          ? 158
-          : 70,
+  end: (model: Model, end: End, isFolded: boolean) => {
+    if (end.kind === "choice")
+      return 98 + end.within.length * 18 + (hasHistogram(end) && !isFolded ? 70 : 0);
+    if (hasPlot(model, end) && !isFolded) return 158;
+    const room = canFold(model, end) ? 142 : 172;
+    return Math.max(end.kind === "constraint" ? 66 : 70, 24 + headingOf(whole(end.title), room));
+  },
+  // its heading, its rows and its footer
+  ends: (model: Model, group: EndGroup, isFolded: boolean) =>
+    24 +
+    headingOf(group.title, 138) +
+    (isFolded ? 0 : 32 + group.ends.reduce((h, end) => h + rowHeight(model, end), 0)),
 };
 
 /** Tops of `items`, each near where it wants its middle, in order and none over another. */
@@ -522,7 +559,12 @@ export function layDeck(model: Model, folds: Folds): Deck {
     const runH =
       pipes.reduce((h, { g }) => h + g.h + 14, -14) +
       loose.reduce((h, e) => h + looseH(model, pass, e) + 16, 0);
-    const endsH = pass.ends.reduce((h, end) => h + heightOf.end(model, end) + 14, -14);
+    const deciders = decidersOf(pass, folds).map((item) =>
+      "ends" in item
+        ? { item, h: heightOf.ends(model, item, folds.ends.has(item.key)) }
+        : { item, h: heightOf.end(model, item, folds.ends.has(item.key)) },
+    );
+    const endsH = deciders.reduce((h, d) => h + d.h + 14, -14);
     const besideH = Math.max(endsH, combined.length * 102 - 14) - lead;
     const bodyH = Math.max(runH, besideH);
     open.set(level, { runs: runH, beside: besideH });
@@ -640,8 +682,11 @@ export function layDeck(model: Model, folds: Folds): Deck {
       for (const id of evaluator.ids) spots.set(id, side(b));
     });
 
-    const deciding = pass.ends
-      .map((end) => ({ end, want: want(end.key, ["measures"]), h: heightOf.end(model, end) }))
+    const deciding = deciders
+      .map(({ item, h }) => {
+        const wants = item.ids.map((id) => want(id, ["measures"]));
+        return { item, h, want: wants.reduce((a, b) => a + b, 0) / wants.length };
+      })
       .sort((a, b) => a.want - b.want);
     const endTops = keep(
       settle(
@@ -650,12 +695,15 @@ export function layDeck(model: Model, folds: Folds): Deck {
       ),
       deciding.map((d) => d.h),
     );
-    deciding.forEach(({ end, h }, i) => {
-      const box = { key: end.key, x: xDecide, y: endTops[i] ?? top, w: SIZE.end, h };
-      const b = put({ ...box, kind: "end", level, end });
-      for (const id of end.ids)
-        spots.set(id, side(b, end.kind === "objective" ? b.y + 35 : b.y + b.h / 2));
-      if (end.kind === "choice") gates.set(level, side(b));
+    deciding.forEach(({ item, h }, i) => {
+      const box = { key: item.key, x: xDecide, y: endTops[i] ?? top, w: SIZE.end, h, level };
+      const isGroup = "ends" in item;
+      const b = put(
+        isGroup ? { ...box, kind: "ends", group: item } : { ...box, kind: "end", end: item },
+      );
+      const isAtHead = isGroup || item.kind === "objective";
+      for (const id of item.ids) spots.set(id, side(b, isAtHead ? b.y + 35 : b.y + b.h / 2));
+      if (item.kind === "choice") gates.set(level, side(b));
     });
 
     // a control sends one wire, to the first card it sets; the others show it on their tile
@@ -969,6 +1017,8 @@ export function idsOfBox(box: Box): string[] {
       return box.evaluator.ids;
     case "end":
       return box.end.ids;
+    case "ends":
+      return box.group.ids;
     case "loop":
       return [];
     default:

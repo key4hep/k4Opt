@@ -389,3 +389,135 @@ test("the keyboard enters the map where the selection is drawn, else at the geom
     "geometry",
   );
 });
+
+test("what decides is folded to its heading by its arrow, and with everything else", async ({
+  page,
+}) => {
+  await page.goto(`./?study=${quickstart.id}&snapshot=${quickstart.snapshot}`);
+  const reached = map(page).locator(".reached");
+  await expect(reached.first()).toBeVisible();
+  const all = await reached.count();
+  const fold = map(page).locator(".foldable > .fold").first();
+  await fold.click();
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await expect(reached).toHaveCount(all - 1);
+  await expect(details(page)).toHaveCount(0); // folding selects nothing
+  await map(page).getByRole("button", { name: "Collapse all" }).click();
+  await expect(reached).toHaveCount(0);
+  await map(page).getByRole("button", { name: "Open all" }).click();
+  await expect(reached).toHaveCount(all);
+});
+
+/** The quickstart with a second sample like its first in everything but its title and events, and a
+ * constraint on each. */
+function twinned() {
+  const study = read("../tests/fixtures/quickstart.json");
+  const { samples } = study.study.problem.definition;
+  const { optimization } = study.study;
+  const [first = ""] = Object.keys(samples);
+  const { nodes, edges } = study.map;
+  const measured = nodes.find((n: { kind: string }) => n.kind === "objective");
+  const { direction: _, ...asked } = optimization.objectives[measured.defined[2]];
+  const limit = { min: -123456.789, max: 123456.789 };
+  optimization.constraints = [{ ...asked, title: "A limit with a long name of its own", ...limit }];
+  const id = measured.id.replace("objective:", "constraint:");
+  const element = measured.element.replace("objective:", "constraint:");
+  const defined = ["optimization", "constraints", 0];
+  nodes.push({ ...measured, id, element, kind: "constraint", defined });
+  const into = edges.find((e: { target: string }) => e.target === measured.id);
+  edges.push({ ...into, target: id });
+
+  const copy = (value: unknown) => JSON.parse(JSON.stringify(value).replaceAll(first, "twin"));
+  const own = nodes.filter((n: { sample?: string }) => n.sample === first);
+  const ids = new Set(own.map((n: { id: string }) => n.id));
+  samples.twin = { ...samples[first], title: "A second sample with a long name" };
+  for (const node of own.map(copy)) {
+    if (node.events) node.events = 123456;
+    if (node.kind === "objective" || node.kind === "constraint") {
+      const all = optimization[`${node.kind}s`];
+      node.defined = ["optimization", `${node.kind}s`, all.push(copy(all[node.defined[2]])) - 1];
+    }
+    nodes.push(node);
+  }
+  edges.push(
+    ...edges
+      .filter((e: { source: string; target: string }) => ids.has(e.source) || ids.has(e.target))
+      .map(copy),
+  );
+  study.map.alike = [[first, "twin"]];
+  return study;
+}
+
+test("alike samples shown each have their names and events clear of their dots, and a card each of what decides", async ({
+  page,
+}) => {
+  await openFile(page, twinned());
+  const shared = map(page).locator(".card.alike");
+  await expect(shared).not.toHaveCount(0);
+  await map(page).getByRole("button", { name: "Show each" }).click();
+  await expect(shared).toHaveCount(0);
+  const lines = map(page).locator(".line");
+  await expect(lines).toHaveCount(2);
+  await expect(lines.nth(1)).toContainText("123,456 events");
+  const covered = await lines.evaluateAll((all) =>
+    all.flatMap((line) => {
+      const parts = [...line.children].map((e) => e.getBoundingClientRect());
+      return parts.flatMap((a, i) =>
+        parts.slice(i + 1).filter((b) => a.left < b.right && b.left < a.right),
+      );
+    }),
+  );
+  expect(covered).toEqual([]);
+});
+
+test("a shared card holds its rows and its arrow, open or folded, however long its limit", async ({
+  page,
+}) => {
+  await openFile(page, twinned());
+  const shared = map(page).locator(".card.alike");
+  await expect(shared.filter({ hasText: "2 constraints" })).toHaveCount(1);
+  const outside = () =>
+    shared.evaluateAll((cards) =>
+      cards.flatMap((card) => {
+        const box = card.getBoundingClientRect();
+        return [...card.querySelectorAll("header, .fold, .one, footer")]
+          .map((e) => ({ is: e.className || e.tagName, at: e.getBoundingClientRect() }))
+          .filter(({ at }) => at.right > box.right + 1 || at.bottom > box.bottom + 1)
+          .map(({ is }) => is);
+      }),
+    );
+  expect(await outside()).toEqual([]);
+  for (const fold of await shared.locator(".fold").all()) await fold.click();
+  await expect(shared.locator(".one")).toHaveCount(0);
+  expect(await outside()).toEqual([]);
+});
+
+for (const [how, name] of [
+  ["its card", /^Collapse (?!all)/],
+  ["everything", "Collapse all"],
+] as const)
+  test(`the keyboard still enters the map after ${how} is folded over the selection`, async ({
+    page,
+  }) => {
+    await openFile(page, twinned());
+    const shared = map(page).locator(".card.alike").first();
+    const row = shared.locator(".one [data-key]").first();
+    const entry = map(page).locator('[data-key][tabindex="0"]');
+    await row.click();
+    await expect(entry).toHaveAttribute("data-key", (await row.getAttribute("data-key")) ?? "");
+    await (how === "its card" ? shared : map(page)).getByRole("button", { name }).click();
+    await expect(row).toHaveCount(0);
+    await expect(entry).toHaveAttribute("data-key", "geometry");
+  });
+
+test("a study that starts folded in a small window is opened by one click", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await openFile(page, file("../tests/fixtures/grid.json").toString());
+  const folded = map(page).locator('.pipeline[data-folded="true"]');
+  await expect(folded).not.toHaveCount(0);
+  await expect(map(page).locator(".reached").first()).toBeVisible(); // what decides starts open
+  await map(page).getByRole("button", { name: "Open all" }).click();
+  await expect(folded).toHaveCount(0);
+  await map(page).getByRole("button", { name: "Collapse all" }).click();
+  await expect(map(page).locator(".reached")).toHaveCount(0);
+});
