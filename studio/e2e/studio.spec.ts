@@ -1582,6 +1582,12 @@ test("the selected trial is let go of by a click also where the filter hides it"
   await expect(inspector(page)).toContainText("Does not match the filter.");
   const circle = page.locator(".plot .traceselected .point");
   await expect(circle).toHaveCount(1);
+  // the table is shorter now, and Plotly fills the room it left a moment later
+  await expect(async () => {
+    const plot = await page.locator(".plot").boundingBox();
+    const drawn = await page.locator(".plot .main-svg").first().boundingBox();
+    expect(drawn?.height).toBeCloseTo(plot?.height ?? 0, 0);
+  }).toPass();
   await expect(async () => {
     await page.mouse.move(700, 20);
     await circle.hover({ force: true });
