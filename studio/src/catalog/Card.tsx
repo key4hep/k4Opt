@@ -55,7 +55,7 @@ export function Card({ study, query }: { study: Indexed; query: string }) {
   const samples = samplesOf(entry);
   return (
     <a
-      className="card"
+      className="study-card"
       href={hrefOf(entry)}
       data-study={entry.id}
       aria-labelledby={`title-${entry.id}`}
