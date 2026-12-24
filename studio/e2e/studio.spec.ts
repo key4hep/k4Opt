@@ -1605,3 +1605,42 @@ test("the selected trial is let go of by a click also where the filter hides it"
   await expect(page.locator(".lines [data-kind=hovered]")).toHaveCount(0);
   await expect(page.getByRole("tooltip")).toHaveCount(0);
 });
+
+test("the selected one of several marks at one place answers, whatever their sizes", async ({
+  page,
+}) => {
+  await open(page, GRID);
+  for (const [axis, name] of [
+    ["Horizontal axis", "ECAL cell size"],
+    ["Vertical axis", "Readout channels"],
+  ] as const) {
+    const choice = page.getByLabel(axis);
+    const option = choice.locator("option", { hasText: name });
+    await choice.selectOption(await option.evaluate((each: HTMLOptionElement) => each.value));
+  }
+  const chosen = page.locator("tr[aria-selected=true]");
+  const outline = page.locator(".plot .traceselected .point");
+  const label = page.locator(".hoverlayer .hovertext");
+  // on the front, with a larger mark, and not
+  for (const number of [3, 6, 4, 7]) {
+    if ((await row(page, number).getAttribute("aria-selected")) === "false")
+      await row(page, number).click();
+    await expect(row(page, number)).toHaveAttribute("aria-selected", "true");
+    await expect(async () => {
+      await page.mouse.move(700, 20);
+      await outline.hover({ force: true });
+      await expect(label).toContainText(`trial ${number}:`, { timeout: 300 });
+    }).toPass();
+    await expect(row(page, number)).toHaveAttribute("data-hovered", "true");
+    await outline.click({ force: true });
+    await expect(chosen).toHaveCount(0);
+  }
+  // with none selected, a click there selects one of them again
+  const place = (await places(page)).marks[0];
+  if (!place) throw new Error("no mark");
+  await page.mouse.move(700, 20);
+  await page.mouse.move(place[0] ?? 0, place[1] ?? 0);
+  await expect(label).toContainText("trial");
+  await page.mouse.click(place[0] ?? 0, place[1] ?? 0);
+  await expect(chosen).toHaveCount(1);
+});

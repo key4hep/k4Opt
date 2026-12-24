@@ -6,8 +6,10 @@ declare module "plotly.js-basic-dist-min" {
   export interface PlotElement extends HTMLElement {
     on(
       event: "plotly_click" | "plotly_hover" | "plotly_unhover",
-      handler: (event: { points: { customdata?: unknown }[] }) => void,
+      handler: (event: { points: { customdata?: unknown }[]; event: MouseEvent }) => void,
     ): void;
+    /** Before Plotly looks for a mark, which it does not if the answer is `false`. */
+    on(event: "plotly_beforehover", handler: (event: MouseEvent) => boolean): void;
   }
   type Attributes = Record<string, unknown>;
   const Plotly: {
