@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pictureOf } from "../src/map/detectors";
+import { modelOf as detectorOf } from "../src/map/detectors";
 import {
   arrowEnds,
   type Box,
@@ -1353,11 +1353,10 @@ describe("a range of values close together", () => {
   });
 });
 
-describe("the picture of a detector", () => {
-  it("is found by its compact file, and none is made up", () => {
+describe("the model of a detector", () => {
+  it("is found by its compact file, and none is made up", async () => {
     const cld = "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml";
-    expect(pictureOf(cld)).toMatch(/^data:image\/png/);
-    expect(pictureOf(`/cvmfs/somewhere/k4geo/${cld}`)).toBe(pictureOf(cld));
+    expect(detectorOf(`/cvmfs/somewhere/k4geo/${cld}`)).toBe(detectorOf(cld));
     for (const [concept, ...versions] of [
       ["ALLEGRO", "o1_v03", "o1_v04", "o2_v01"],
       ["CLD", "o2_v09", "o3_v01"],
@@ -1366,9 +1365,11 @@ describe("the picture of a detector", () => {
     ])
       for (const version of versions) {
         const name = `${concept}_${version}`;
-        expect(pictureOf(`FCCee/${concept}/compact/${name}/${name}.xml`), name).toBeDefined();
+        const load = detectorOf(`FCCee/${concept}/compact/${name}/${name}.xml`);
+        // a data URL of a binary glTF, whose first bytes are "glTF"
+        expect(await load?.(), name).toMatch(/^data:[^,]*;base64,Z2xURg/);
       }
-    expect(pictureOf("FCCee/CLD/compact/CLD_o2_v08/CLD_o2_v08.xml")).toBeUndefined();
-    expect(pictureOf("CLD_o2_v09.xml")).toBeUndefined();
+    expect(detectorOf("FCCee/CLD/compact/CLD_o2_v08/CLD_o2_v08.xml")).toBeUndefined();
+    expect(detectorOf("CLD_o2_v09.xml")).toBeUndefined();
   });
 });

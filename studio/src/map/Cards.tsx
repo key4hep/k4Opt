@@ -4,7 +4,8 @@
 
 import { type CSSProperties, createContext, type ReactNode, useContext, useMemo } from "react";
 import { number } from "../results/format";
-import { pictureOf } from "./detectors";
+import { Detector } from "./Detector";
+import { modelOf } from "./detectors";
 import {
   canFold,
   type Folds,
@@ -258,12 +259,18 @@ export function ValueCard({ value }: { value: Value }) {
   );
 }
 
-/** The geometry: built anew for every candidate. A detector without a picture gets a plain panel:
+/** The geometry: built anew for every candidate. A detector without a model gets a plain panel:
  * never a drawing that could pass for it. */
 export function GeometryCard() {
   const { model } = useLive();
   const { geometry } = model;
-  const picture = pictureOf(geometry.file);
+  const load = modelOf(geometry.file);
+  const plain = (
+    <div className="picture" aria-hidden="true">
+      <MapIcon name="geometry" size={34} />
+      <span>DD4hep geometry</span>
+    </div>
+  );
   const varies =
     geometry.varies.length > 1
       ? `${geometry.varies.length} constants vary`
@@ -277,15 +284,12 @@ export function GeometryCard() {
       className="card geometry"
       label={`Geometry ${geometry.title}`}
     >
-      {picture === undefined ? (
-        <div className="picture" aria-hidden="true">
-          <MapIcon name="geometry" size={34} />
-          <span>DD4hep geometry</span>
-        </div>
+      {load === undefined ? (
+        plain
       ) : (
-        <div className="picture" data-real="true" title="Reference geometry · nominal dimensions">
-          <img src={picture} alt={`${geometry.title} across the beam`} draggable={false} />
-        </div>
+        <Detector load={load} title={geometry.title}>
+          {plain}
+        </Detector>
       )}
       <div className="text">
         <b>{geometry.title}</b>

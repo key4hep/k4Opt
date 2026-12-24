@@ -88,6 +88,43 @@ test("a study opens on its map, and its results are a click away, and back", asy
   await expect(card(page, "geometry")).toBeVisible(); // where the study opened
 });
 
+const detector = (page: Page) => card(page, "geometry").locator(".picture");
+
+test("the detector is in 3D, and turning it selects nothing", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" }); // it stands still
+  await page.goto(`./?study=${quickstart.id}&snapshot=${quickstart.snapshot}`);
+  await expect(detector(page)).toHaveAttribute("data-state", "shown");
+  const canvas = detector(page).locator("canvas");
+  const box = await canvas.boundingBox();
+  if (!box) throw new Error("no detector");
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.move(x, y);
+  await expect(canvas).toHaveAttribute("data-yaw", "0.86");
+  await page.mouse.down();
+  await page.mouse.move(x - 50, y, { steps: 5 });
+  await page.mouse.up();
+  await expect(canvas).not.toHaveAttribute("data-yaw", "0.86");
+  expect(Number(await canvas.getAttribute("data-yaw"))).toBeGreaterThan(1.2);
+  await expect(card(page, "geometry")).toHaveAttribute("aria-pressed", "false");
+  const after = await canvas.boundingBox();
+  expect(after?.x).toBeCloseTo(box.x, 0); // the map did not move with it
+  await canvas.click();
+  await expect(card(page, "geometry")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("the detector of a study from the disk is there without a connection", async ({ page }) => {
+  await openFile(page, file("../tests/fixtures/quickstart.json").toString());
+  await expect(detector(page)).toHaveAttribute("data-state", "shown");
+});
+
+test("a browser without WebGL shows a plain panel for the detector", async ({ page }) => {
+  await page.addInitScript(() => {
+    HTMLCanvasElement.prototype.getContext = () => null;
+  });
+  await page.goto(`./?study=${quickstart.id}&snapshot=${quickstart.snapshot}`);
+  await expect(detector(page)).toContainText("DD4hep geometry");
+});
+
 test("what is selected on the map and in the results stays apart, each as it was", async ({
   page,
 }) => {
