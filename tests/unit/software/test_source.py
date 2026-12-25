@@ -298,6 +298,40 @@ def test_a_large_untracked_file_is_listed_not_kept(
     assert found.git.large == ("big.root",) and found.git.changed == ()
 
 
+def test_a_repository_within_a_checkout_is_said_not_to_be_kept(tmp_path: Path) -> None:
+    """Git takes only its commit into the state, which says nothing of files edited since."""
+    repo = make_checkout(tmp_path)
+    helpers = repo / "helpers"
+    helpers.mkdir()
+    (helpers / "scale.py").write_text("SCALE = 1\n")
+    git(helpers, "init", "-q")
+    git(helpers, "add", ".")
+    git(helpers, "commit", "-qm", "its own")
+    prefix = build(repo)
+    (found,) = origins(software(**variables(prefix)).local, None)
+    assert found.git is not None and found.git.large == ("helpers/",)
+    assert "helpers" not in found.git.changed and not found.rebuildable
+
+
+def test_a_submodule_is_kept_by_its_commit_until_a_file_of_it_is_edited(tmp_path: Path) -> None:
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "scale.py").write_text("SCALE = 1\n")
+    git(other, "init", "-q")
+    git(other, "add", ".")
+    git(other, "commit", "-qm", "another")
+    repo = make_checkout(tmp_path)
+    git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(other), "sub")
+    git(repo, "commit", "-qm", "with a submodule")
+    (repo / "sub" / "notes.txt").write_text("untracked\n")
+    (repo / "table.txt").write_text("edited\n")
+    clean = checkout(str(repo), None)
+    assert clean is not None and clean.git is not None and clean.git.large == ()
+    (repo / "sub" / "scale.py").write_text("SCALE = 2\n")
+    edited = checkout(str(repo), None)
+    assert edited is not None and edited.git is not None and edited.git.large == ("sub/",)
+
+
 def test_a_checkout_no_remote_has_is_rebuildable_from_its_whole_tree(tmp_path: Path) -> None:
     repo = tmp_path / "Mine"
     (repo / "src").mkdir(parents=True)

@@ -358,7 +358,7 @@ def test_a_used_build_with_untracked_files_not_kept_is_incomplete(
     study_on(tmp_path / "study", stack, variables(prefix))
     readiness = requirements(tmp_path / "study", IDENTITY, [summary(local=[str(prefix / "lib")])])
     assert readiness.status == INCOMPLETE
-    assert any("too large to keep" in gap for gap in readiness.gaps)
+    assert any("were not kept" in gap for gap in readiness.gaps)
 
 
 def test_an_evaluator_module_not_kept_blocks_a_rerun(tmp_path: Path, stack: Path) -> None:
