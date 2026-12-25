@@ -35,7 +35,9 @@ which some engines read as "no seed".
 The events of a generation file are its own, whatever the seed. So a sample that reads one is
 evaluated on ``N`` other events of the file instead: replicate 0 on its first ``N``, replicate
 ``r`` on the ``N`` after ``r * N`` (:func:`first_event`), each simulated once and with the
-replicate's seed. No two replicates share an event, for one ``N``, and a file holds only so many.
+replicate's seed. For samples that read one file, ``r`` counts blocks of the largest ``N`` among
+them, so that no replicate of one reads what another replicate of the other did. No two
+replicates share an event, for the same ``events``, and a file holds only so many.
 
 Whether a candidate can be evaluated on new events at all is a question of the workflow, not of
 any seed a problem holds (it holds none): :func:`fixed_events` says why not, if its simulated
@@ -46,6 +48,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import posixpath
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
@@ -179,30 +182,54 @@ def check_statistics(spec: ProblemSpec, statistics: Statistics) -> None:
             )
 
 
-def first_event(sample: Sample, statistics: Statistics, replicate: int) -> int | None:
-    """The event of the generation file of ``sample``, counted from 0, that ``replicate`` starts
-    at; ``None`` for the file's first, and for a sample whose events come from no such file."""
+def _generated(sample: Sample) -> str | None:
+    """The generation file of ``sample``, as the problem names it, without its detours
+    (``./zh.hepmc``); ``None`` if it has none."""
     generation = sample.stages.get("generation")
-    events = statistics.events.get(sample.name)
-    if replicate == 0 or generation is None or generation.file is None or events is None:
+    if generation is None or generation.file is None:
         return None
-    return replicate * events
+    return posixpath.normpath(generation.file)
 
 
-def realize(stage: Stage, sample: Sample, statistics: Statistics, replicate: int = 0) -> Stage:
-    """``stage`` of ``sample`` with the events and the seed of ``replicate`` that ``statistics``
-    give it, where its executor takes them (a stage given as a file takes neither); what it has
-    no value for (statistics that do not fit the problem, a problem shown without a study) stays
-    ``None``. :func:`k4opt.problem.candidate.configure` realizes every stage so, once the
-    statistics are checked."""
+def block(spec: ProblemSpec, name: str, statistics: Statistics) -> int | None:
+    """How many events of its generation file each replicate of the sample ``name`` sets aside:
+    the most that any sample reading this file is evaluated on; ``None`` for a sample whose
+    events come from no such file."""
+    file = _generated(spec.samples[name])
+    if file is None or name not in statistics.events:
+        return None
+    return max(
+        statistics.events[other]
+        for other, sample in spec.samples.items()
+        if other in statistics.events and _generated(sample) == file
+    )
+
+
+def first_event(spec: ProblemSpec, name: str, statistics: Statistics, replicate: int) -> int | None:
+    """The event of the generation file of the sample ``name``, counted from 0, that ``replicate``
+    starts at; ``None`` for the file's first, and for a sample whose events come from no such
+    file."""
+    size = block(spec, name, statistics)
+    return None if replicate == 0 or size is None else replicate * size
+
+
+def realize(
+    stage: Stage, spec: ProblemSpec, name: str, statistics: Statistics, replicate: int = 0
+) -> Stage:
+    """``stage`` of the sample ``name`` of ``spec`` with the events and the seed of
+    ``replicate`` that ``statistics`` give it, where its executor takes them (a stage given as a
+    file takes neither); what it has no value for (statistics that do not fit the problem, a
+    problem shown without a study) stays ``None``.
+    :func:`k4opt.problem.candidate.configure` realizes every stage so, once the statistics are
+    checked."""
     if stage.executor is None:
         return stage
     executor = executors(stage.type)[stage.executor]
-    events = statistics.events.get(sample.name) if executor.events else None
-    first = first_event(sample, statistics, replicate) if executor.events else None
+    events = statistics.events.get(name) if executor.events else None
+    first = first_event(spec, name, statistics, replicate) if executor.events else None
     seed = None
     if executor.seed and statistics.seed is not None:
-        seed = stage_seed(statistics.seed, sample.name, stage.type, replicate)
+        seed = stage_seed(statistics.seed, name, stage.type, replicate)
     return replace(stage, events=events, first_event=first, seed=seed)
 
 

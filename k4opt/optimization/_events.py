@@ -1,7 +1,7 @@
 """Internal: whether the generation files of a study hold the events it asks of them.
 
 A study says how many events of each sample a candidate is evaluated on, and a replicate reads as
-many after those of the replicates before it (:func:`~k4opt.problem.statistics.first_event`). A
+many after those of the replicates before it (:func:`~k4opt.problem.statistics.block`). A
 nested study would find out that its file is too short only once its first inner study ended, so
 the events of a text file (HepMC) are counted before anything runs. Those of any other file, or of
 one that cannot be read here, are ddsim's to read: a simulation that runs out of them fails.
@@ -17,9 +17,10 @@ from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import IO
 
+from k4opt.errors import realpath
 from k4opt.optimization._spec import StudySpec
 from k4opt.optimization.errors import OptimizationError
-from k4opt.problem.statistics import first_event
+from k4opt.problem.statistics import block
 
 _PACKED = {".gz": gzip, ".bz2": bz2, ".xz": lzma}
 _TEXT = (".hepmc", ".hepmc3")
@@ -49,25 +50,39 @@ def held(path: Path, enough: int) -> int | None:
 def check_generated(study: StudySpec, replicate: int, supplied: Collection[str] = ()) -> None:
     """Raise :class:`OptimizationError` if a generation file of ``study`` holds fewer events than
     its replicates up to ``replicate`` read, but for a sample with a stage the caller
-    ``supplied`` (its labels, ``gamma/generation``)."""
+    ``supplied`` (its labels, ``gamma/generation``), or if two samples read one file by different
+    names, so that a replicate of one could read what another replicate of the other did."""
     root = study.problem_root
     if root is None:
         return
+    statistics, seen = study.statistics, dict[str, tuple[str, int]]()
     for name, sample in study.problem.samples.items():
-        generation = sample.stages.get("generation")
-        events = study.statistics.events.get(name)
-        if generation is None or generation.file is None or events is None:
+        size = block(study.problem, name, statistics)
+        if size is None or any(label.startswith(f"{name}/") for label in supplied):
             continue
-        if any(label.startswith(f"{name}/") for label in supplied):
-            continue
-        path = root / os.path.expandvars(os.path.expanduser(generation.file))
-        asked = (first_event(sample, study.statistics, replicate) or 0) + events
+        file = sample.stages["generation"].file
+        assert file is not None  # it has a block of it
+        path = root / os.path.expandvars(os.path.expanduser(file))
+        other, blocks = seen.setdefault(realpath(path), (name, size))
+        if replicate and blocks != size:
+            raise OptimizationError(
+                f"samples.{name}.generation.file: {file} is the file of samples.{other} by "
+                "another name; write both alike, so that each gets events the other did not use"
+            )
+        events = statistics.events[name]
+        asked = replicate * size + events
         found = held(path, asked)
         if found is None or found >= asked:
             continue
-        blocks = replicate + 1
-        why = "" if blocks == 1 else f" ({blocks} times {events}, each time others)"
+        if replicate == 0:
+            why, most = "", f"at most {found}"
+        elif size == events:
+            why = f" ({replicate + 1} times {events}, each time others)"
+            most = f"at most {found // (replicate + 1)}"
+        else:
+            why = f" ({events} after {replicate} times {size}, which another sample reads of it)"
+            most = "fewer of each sample that reads it"
         raise OptimizationError(
             f"events.{name}: the study needs {asked} events of {path}{why}, which holds {found}: "
-            f"ask for at most {found // blocks}, or give a larger file"
+            f"ask for {most}, or give a larger file"
         )

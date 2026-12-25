@@ -81,8 +81,7 @@ def context(spec: ProblemSpec, directory: Path | None = None) -> StageContext:
     statistics."""
     opened = StageContext.of(spec, "gamma", directory)
     given = statistics(spec)
-    sample = Sample("gamma", opened.stages)
-    stages = {name: realize(stage, sample, given) for name, stage in opened.stages.items()}
+    stages = {name: realize(stage, spec, "gamma", given) for name, stage in opened.stages.items()}
     return replace(opened, stages=stages)
 
 
@@ -545,7 +544,7 @@ def test_a_simulation_whose_generation_file_ran_out_fails(
     _, error = stages_module._inspect_simulation(given, file, {"generation": hepmc})
     assert (error is None) is complete
     if error is not None:
-        assert f"{hepmc} holds fewer events than were asked of it" in error
+        assert f"{hepmc} probably holds fewer events than" in error
     # a particle gun never runs out: what its events hold is the evaluators' to judge
     assert stages_module._inspect_simulation(given, file, {})[1] is None
 

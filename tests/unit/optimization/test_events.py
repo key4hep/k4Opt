@@ -12,7 +12,7 @@ import pytest
 import yaml
 
 from k4opt.optimization import OptimizationError, evaluate, load_study, optimize
-from k4opt.optimization._events import held
+from k4opt.optimization._events import check_generated, held
 from tests.support import simulation
 from tests.support.studies import write_study
 from tests.unit.optimization.test_nested import nested_problem
@@ -86,3 +86,41 @@ def test_a_candidate_needs_the_events_of_its_replicate(
     path.write_text(yaml.safe_dump(document))
     with pytest.raises(OptimizationError, match=r"needs 6 events of .*, which holds 5"):
         evaluate(load_study(path), tmp_path / "e", replicate=2)
+
+
+def shared(write_problem: Callable[..., Path], events: int, file: str) -> Path:
+    """The study of :func:`study_of` with a second sample, of 4 events, that reads ``file``."""
+    path = study_of(write_problem, events)
+    document = yaml.safe_load(path.read_text())
+    problem = path.parent / document["problem"]
+    stated = yaml.safe_load(problem.read_text())
+    stated["samples"]["more"] = {**stated["samples"]["gamma"], "generation": {"file": file}}
+    stated["evaluators"]["test.cell_count"]["samples"] = ["gamma", "more"]
+    problem.write_text(yaml.safe_dump(stated, sort_keys=False))
+    document["events"]["more"] = 4
+    del document["optimization"]
+    path.write_text(yaml.safe_dump(document, sort_keys=False))
+    return path
+
+
+def test_samples_that_read_one_file_set_the_same_events_aside(
+    tmp_path: Path, write_problem: Callable[..., Path]
+) -> None:
+    study = load_study(shared(write_problem, 5, "zh.hepmc"))
+    check_generated(study, 0)
+    with pytest.raises(OptimizationError) as refused:
+        check_generated(study, 1)
+    said = str(refused.value)
+    assert said.startswith("events.gamma: the study needs 6 events of ")  # after the 4 of more
+    assert "(2 after 1 times 4, which another sample reads of it), which holds 5" in said
+
+
+def test_one_file_by_two_names_is_refused_where_replicates_would_share_events(
+    tmp_path: Path, write_problem: Callable[..., Path]
+) -> None:
+    path = shared(write_problem, 20, "link.hepmc")
+    (path.parent / "link.hepmc").symlink_to("zh.hepmc")
+    study = load_study(path)
+    check_generated(study, 0)
+    with pytest.raises(OptimizationError, match=r"link\.hepmc is the file of samples\.gamma by"):
+        check_generated(study, 1)

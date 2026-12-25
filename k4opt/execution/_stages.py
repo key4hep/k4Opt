@@ -225,9 +225,9 @@ def _inspect_simulation(
         return observed, f"{path.name} contains no events"
     if ran_out:
         return observed, (
-            f"{inputs['generation']} holds fewer events than were asked of it: one of the "
-            f"{count} in {path.name} has no particles; lower events: in the study, or give a "
-            "larger file"
+            f"one of the {count} events in {path.name} has no particles: {inputs['generation']} "
+            "probably holds fewer events than were asked of it; lower events: in the study, or "
+            "give a larger file"
         )
     return observed, None
 

@@ -441,7 +441,8 @@ def configure(
             stages={
                 stage_name: realize(
                     _set(stage, options.get((name, stage_name)), edits.get((name, stage_name))),
-                    sample,
+                    spec,
+                    name,
                     statistics,
                     replicate,
                 )
