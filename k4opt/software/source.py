@@ -470,7 +470,8 @@ def _binaries(prefix: str, entries: Iterable[Local]) -> tuple[tuple[Binary, ...]
                 for name in _names(entry.path)
                 if _LIBRARY.search(name)
             )
-        elif role in ("python", "package") and os.path.isdir(entry.path):  # an extension module
+        elif role in ("python", "package", "project") and os.path.isdir(entry.path):
+            # its compiled extension modules
             listed = _LISTED[role](entry.path, "", frozenset(), [])
             files = sorted(path for _, path, status in listed if status and compiled(path))
         else:

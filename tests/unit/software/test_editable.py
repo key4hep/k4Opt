@@ -1,16 +1,22 @@
-"""Packages installed in place (``pip install -e``), with real pip: an edit to one is other
-software, however Python is led to it."""
+"""Packages installed in place (``pip install -e``), most with real pip: an edit to one is other
+software, however Python is led to it, and nothing else in its project is."""
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import subprocess
 import sys
+import types
 import venv
 from pathlib import Path
 
 import pytest
+
+from k4opt.software import overlays
+from k4opt.software.observe import covered
+from k4opt.software.overlays import IN_PLACE, PROJECT, InPlace, Local, in_place, site_identified
 
 SETUPTOOLS = '[build-system]\nrequires = ["setuptools"]\nbuild-backend = "setuptools.build_meta"\n'
 # a build tool of its own, as meson-python or hatchling's dev-mode-exact install a package: an
@@ -51,7 +57,8 @@ import json, sys
 from k4opt.software import Software
 then = Software.now()
 if len(sys.argv) > 1:
-    open(sys.argv[1], "a").write("V = 'two'\\n")
+    with open(sys.argv[1], "a") as file:
+        file.write("V = 'two'\\n")
 print(json.dumps([then.id, then.differences(Software.now()), [e.path for e in then.local]]))
 """
 
@@ -64,6 +71,7 @@ class Installed:
         for name in [*files, "tests/__init__.py"]:
             (self.project / name).parent.mkdir(parents=True, exist_ok=True)
             (self.project / name).write_text("V = 'one'\n")
+        (self.project / "notes").mkdir(parents=True)
         (self.project / "pyproject.toml").write_text(
             f'{build}[project]\nname = "pkgx"\nversion = "1"\n{tables}'
         )
@@ -80,12 +88,18 @@ class Installed:
             check=True,
         )
 
-    def look(self, edited: str | None = None, cwd: Path | None = None) -> tuple[str, list[str]]:
-        """The software of a new process and what it says changed after ``edited`` was."""
-        path = os.pathsep.join(entry for entry in sys.path if entry)
+    def look(
+        self, edited: str | None = None, cwd: Path | None = None, python: str | None = None
+    ) -> tuple[str, list[str]]:
+        """The software of a new process and what it says changed after ``edited`` was; of another
+        ``python``, with the environment's packages on ``PYTHONPATH``."""
+        entries = [entry for entry in sys.path if entry]
+        if python is not None:
+            entries += map(str, self.python.parent.parent.glob("lib/python*/site-packages"))
+        path = os.pathsep.join(entries)
         argv = [] if edited is None else [str(self.project / edited)]
         done = subprocess.run(
-            [self.python, "-c", LOOK, *argv],
+            [python or self.python, "-c", LOOK, *argv],
             env={**os.environ, "PYTHONPATH": path},
             cwd=cwd or self.project.parent,
             stdout=subprocess.PIPE,
@@ -95,8 +109,14 @@ class Installed:
         return identity, said
 
 
-def only(*packages: str) -> str:
-    return f"[tool.setuptools]\npackages = {json.dumps(list(packages))}\n"
+def only(*packages: str, **places: str) -> str:
+    """The table that installs ``packages``, each of ``places`` from the directory it says."""
+    listed = [*packages, *(name.replace("_", ".") for name in places)]
+    table = f"[tool.setuptools]\npackages = {json.dumps(listed)}\n"
+    for index, (name, place) in enumerate(places.items()):
+        head = "" if index else "[tool.setuptools.package-dir]\n"
+        table += f'{head}"{name.replace("_", ".")}" = "{place}"\n'
+    return table
 
 
 CASES = {
@@ -115,6 +135,18 @@ CASES = {
         [],
     ),
     "setuptools, namespace": (["shared/pkgx/__init__.py"], SETUPTOOLS, only("shared.pkgx"), []),
+    "setuptools, a subpackage elsewhere": (
+        ["other/sub/__init__.py", "src_a/__init__.py"],
+        SETUPTOOLS,
+        only(pkgx="src_a", pkgx_sub="other/sub"),
+        [],
+    ),
+    "setuptools, a directory no import names": (
+        ["shared-code/pkgx/__init__.py"],
+        SETUPTOOLS,
+        only(shared_pkgx="shared-code/pkgx"),
+        [],
+    ),
     "a hook alone": (["pkgx/__init__.py"], HOOK_ONLY, "", []),
 }
 
@@ -130,7 +162,7 @@ def test_an_edit_to_a_package_installed_in_place_is_other_software(
     changed, said = installed.look(edited=files[0])  # while a session runs
     assert changed == before
     (what,) = said
-    assert what.startswith("what Python imports from ") and "pkgx" in what
+    assert what.startswith("what Python imports from ") and str(installed.project) in what
     assert installed.look()[0] != before  # and before a resume
 
 
@@ -140,7 +172,7 @@ def test_a_package_with_a_known_place_is_that_place_alone(tmp_path: Path) -> Non
     (installed.project / "pkgx" / "scale.json").write_text("1.0")
     before, _ = installed.look()
     assert str(installed.project / "pkgx") in installed.local
-    for unused in ("tests/__init__.py", "tool.py"):
+    for unused in ("tests/__init__.py", "tool.py", "notes/plot.py"):
         assert installed.look(edited=unused)[1] == []
     assert installed.look()[0] == before
     assert installed.look(edited="pkgx/scale.json")[1]  # its data is a part of it
@@ -155,3 +187,122 @@ def test_the_software_is_the_same_wherever_k4opt_is_started(
     installed.install()
     places = (tmp_path, installed.project, installed.project / "pkgx", Path("/"))
     assert len({installed.look(cwd=place)[0] for place in places}) == 1
+
+
+def test_a_project_of_no_package_is_not_looked_at(tmp_path: Path) -> None:
+    installed = Installed(tmp_path, [], SETUPTOOLS, only())
+    installed.install()
+    assert installed.look(edited="notes/plot.py")[1] == []
+
+
+def test_a_package_no_hook_was_loaded_for_is_not_looked_at(tmp_path: Path) -> None:
+    """Python reads no .pth file in a directory of PYTHONPATH: it cannot import the package."""
+    installed = Installed(tmp_path, ["pkgx/__init__.py"], SETUPTOOLS, only("pkgx"))
+    installed.install()
+    for edited in ("tests/__init__.py", "pkgx/__init__.py"):
+        assert installed.look(edited=edited, python=sys.executable)[1] == []
+
+
+# --- without pip
+
+
+def metadata(site: Path, name: str, url: object, record: str = "", **more: object) -> None:
+    """The metadata pip writes of ``name``, installed in place from ``url``."""
+    info = site / f"{name}-1.0.dist-info"
+    info.mkdir(parents=True)
+    said = {"url": url, "dir_info": {"editable": True}, **more}
+    (info / "direct_url.json").write_text(json.dumps(said))
+    (info / "RECORD").write_text(record)
+
+
+def test_which_packages_are_in_place(tmp_path: Path) -> None:
+    site = tmp_path / "site-packages"
+    metadata(site, "mine", "file:///code/my%20project/")
+    metadata(site, "part", "file:///code/all", subdirectory="my-packages/part")
+    metadata(site, "k4opt", "file:///code/k4Opt")  # its code is identified apart
+    metadata(site, "k4opt_plugin", "file:///code/plugin")
+    metadata(site, "copied", "file:///code/copied", dir_info={})
+    metadata(site, "odd", None)
+    assert in_place([str(site)]) == InPlace(
+        (), ("/code/plugin", "/code/my project", "/code/all/my-packages/part")
+    )
+
+
+def test_a_hook_that_names_a_place_that_is_gone_names_it_still(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site, hook = tmp_path / "site-packages", types.ModuleType("_hook_of_mine")
+    metadata(site, "mine", "file:///code/mine", "_hook_of_mine.py,,\n")
+    vars(hook).update(MAPPING={"mine": "/code/mine/mine"}, NAMESPACES={})
+    monkeypatch.setitem(sys.modules, "_hook_of_mine", hook)
+    assert in_place([str(site)]) == InPlace(("/code/mine/mine",), ())
+
+
+def test_a_filesystem_that_fails_does_not_make_a_package_another(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = tmp_path / "site-packages"
+    metadata(site, "mine", "file:///code/mine")
+    found = in_place([str(site)])
+
+    def fail(*args: object, **kwargs: object) -> object:
+        raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+    with monkeypatch.context() as patched:
+        patched.setattr(overlays, "open", fail, raising=False)
+        with pytest.raises(OSError, match="Input/output error"):
+            in_place([str(site)])
+    assert in_place([str(site)]) == found
+
+
+def test_a_project_is_its_modules_wherever_they_are_and_nothing_k4opt_wrote(
+    tmp_path: Path,
+) -> None:
+    def write(name: str, text: str = "") -> None:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+
+    def entry() -> Local:
+        return site_identified([], InPlace((), (str(tmp_path),)))[1][0]
+
+    write("shared-code/pkgx/__init__.py")
+    write("shared-code/pkgx/scale.json")
+    write("tool.py")
+    before = entry()
+    assert (before.variable, before.files) == (PROJECT, 3)
+    write(".git/hook.py")
+    write("env/pyvenv.cfg")
+    write("env/lib/module.py")
+    write("runs/a/study.json")
+    write("runs/a/software/kept.py")
+    write("runs/b/reconstruction/attempts/ab12/k4opt.opts.py")
+    write("notes/plot.png")
+    assert entry() == before
+    for name in ("shared-code/pkgx/__init__.py", "shared-code/pkgx/scale.json", "tool.py"):
+        write(name, "changed")
+        assert entry() != before
+        write(name)
+    assert covered(str(tmp_path / "shared-code/pkgx/__init__.py"), [before])
+    assert not covered(str(tmp_path / "runs/a/software/kept.py"), [before])
+
+
+def test_what_python_keeps_compiled_of_a_package_is_no_file_of_its_own(tmp_path: Path) -> None:
+    package, module = tmp_path / "pkgx", tmp_path / "one.py"
+    cached = tmp_path / "__pycache__"
+    for directory in (package / "__pycache__", cached):
+        directory.mkdir(parents=True)
+    for path in (package / "__init__.py", package / "scale.json", module):
+        path.write_text("")
+    _, local = site_identified([], InPlace((str(package), str(module)), ()))
+    assert [entry.variable for entry in local] == [IN_PLACE, IN_PLACE]
+    for path in (
+        package / "__init__.py",
+        package / "__pycache__" / "f.nbi",
+        module,
+        cached / "one.cpython-314.pyc",
+    ):
+        path.touch()
+        assert covered(str(path), local)
+    for path in (package / "scale.json", cached / "other.cpython-314.pyc"):
+        path.touch()
+        assert not covered(str(path), local)

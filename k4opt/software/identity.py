@@ -35,6 +35,7 @@ from k4opt.program import TERMINAL
 from k4opt.software.errors import SoftwareError
 from k4opt.software.overlays import (
     IN_PLACE,
+    PROJECT,
     SITE,
     Local,
     Seen,
@@ -433,8 +434,7 @@ class Software:
                 digests[name] = _sha256(os.fsencode(text))
                 local += found
         site = sites() if site is None else site
-        given = variables.get("PYTHONPATH", "").split(os.pathsep)
-        text, found = site_identified(site, in_place([*site, *given]), seen)
+        text, found = site_identified(site, in_place(site), seen)
         local += found
         build = Build.of(variables.get("KEY4HEP_STACK"))
         site_digest = _sha256(os.fsencode(text))
@@ -473,7 +473,7 @@ class Software:
         if others:
             found.append(f"the environment differs in {', '.join(others)}")
         if self.site != now.site:
-            paths = [*_rebuilt(self, now, SITE), *_rebuilt(self, now, IN_PLACE)]
+            paths = [each for n in (SITE, IN_PLACE, PROJECT) for each in _rebuilt(self, now, n)]
             where = _said(paths) if paths else "the interpreter's site directories"
             found.append(f"what Python imports from {where} changed")
         return found

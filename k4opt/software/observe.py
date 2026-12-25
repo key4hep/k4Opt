@@ -60,7 +60,7 @@ from k4opt.hashing import read_sha256, sha256_of, stat_of
 from k4opt.jsonio import replace
 from k4opt.program import Observation
 from k4opt.software.errors import SoftwareError
-from k4opt.software.overlays import _BESIDE, _LIBRARY, _MODULES, Local, _recent, role_of
+from k4opt.software.overlays import _BESIDE, _LIBRARY, _MODULES, Local, _recent, apart, role_of
 
 FOOTPRINT = "footprint.json.gz"
 """The file in a stage's directory that holds its footprint."""
@@ -525,10 +525,19 @@ def covered(path: str, local: Sequence[Local]) -> bool:
         for root in {entry.path.rstrip("/"), os.path.realpath(entry.path)}:
             if path == root:
                 return os.path.isfile(root)
+            if role == "package" and _cached(path, root):
+                return True
             if not path.startswith(f"{root}/") or os.path.isdir(path):
                 continue
             parts = path[len(root) + 1 :].split("/")
-            if role == "headers" or (role == "package" and parts[-1].endswith(_MODULES)):
+            if role == "headers":
+                return True
+            if role == "package" and ("__pycache__" in parts or parts[-1].endswith(_MODULES)):
+                return True
+            if role == "project" and (
+                "__pycache__" in parts
+                or (parts[-1].endswith(_MODULES) and _of_the_project(root, parts[:-1]))
+            ):
                 return True
             if role == "libraries" and len(parts) == 1 and _LIBRARY.search(parts[0]):
                 return True
@@ -539,6 +548,31 @@ def covered(path: str, local: Sequence[Local]) -> bool:
             ):
                 return True
     return False
+
+
+def _cached(path: str, module: str) -> bool:
+    """Whether ``path`` is what Python keeps compiled of the one file ``module``."""
+    directory, name = os.path.split(module)
+    kept = os.path.join(directory, "__pycache__", name.removesuffix(".py"))
+    return name.endswith(".py") and path.startswith(f"{kept}.")
+
+
+def _of_the_project(root: str, directories: Sequence[str]) -> bool:
+    """Whether the software lists the modules in ``directories``, each in the one before it, of the
+    project ``root``."""
+    at = root
+    for name in directories:
+        at = os.path.join(at, name)
+        if name.startswith(".") or apart(_listed_names(at)):
+            return False
+    return True
+
+
+def _listed_names(directory: str) -> list[str]:
+    try:
+        return os.listdir(directory)
+    except OSError:
+        return []
 
 
 def _importable(root: str, directories: Sequence[str]) -> bool:

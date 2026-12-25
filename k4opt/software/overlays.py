@@ -23,6 +23,9 @@ What can be loaded through an entry, by role:
   the modules of a namespace package (a directory whose name is an identifier), and the package
   metadata (``*.dist-info``, ``*.egg-info``) that ``importlib.metadata`` reads, and the native
   libraries a wheel bundles (``*.libs``); never ``__pycache__``, which Python writes as it imports;
+- ``package``: every file of the package the entry is, or the one file it is;
+- ``project``: every module below the directory, in whatever directory, and every file of a
+  package; but nothing in a hidden directory, a virtual environment or an output of k4opt;
 - ``files``: each entry is a file (``MARLIN_DLL``, ``LD_PRELOAD``).
 
 An empty entry of ``headers`` or ``python`` (the trailing ``:`` ``k4_local_repo`` leaves) stays as
@@ -38,12 +41,15 @@ Python also imports from the interpreter's site directories, which no variable n
 virtual environment and the user's (``pip install --user``), and the directories their ``.pth``
 files add. They are identified as one more variable of role ``python``, :data:`SITE`. A package
 installed in place (``pip install -e``) may be on no path at all: an import hook leads to it. It is
-found by its metadata (:func:`in_place`) and identified whole, as a variable :data:`IN_PLACE`.
+found by its metadata (:func:`in_place`) and identified by the places its hook names, as a variable
+:data:`IN_PLACE`, or by the modules of its project (:data:`PROJECT`).
 """
 
 from __future__ import annotations
 
+import csv
 import hashlib
+import importlib.machinery
 import json
 import os
 import re
@@ -51,14 +57,15 @@ import site
 import stat
 import sys
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal, NamedTuple
 from urllib.parse import unquote, urlsplit
 
+from k4opt.errors import is_io_failure
 from k4opt.hashing import Stat, read_sha256, sha256_of, stat_of
 
-type Role = Literal["libraries", "headers", "python", "package", "files"]
+type Role = Literal["libraries", "headers", "python", "package", "project", "files"]
 
 ROLES: dict[str, Role] = {
     "LD_LIBRARY_PATH": "libraries",
@@ -80,7 +87,14 @@ environment set up as documented."""
 
 IN_PLACE = "in place"
 """What the packages an import hook leads to (:func:`in_place`) name as their variable, of role
-``package``: every file of the package's directory, or its one file."""
+``package``."""
+PROJECT = "project"
+"""What the project directories of those whose hook does not say where they are name as their
+variable, of role ``project``."""
+_OWN: dict[str, Role] = {SITE: "python", IN_PLACE: "package", PROJECT: "project"}
+_APART = ("pyvenv.cfg", "study.json", "k4opt.opts.py")
+"""What a directory of a project holds that is none of its code: a virtual environment, a study, an
+attempt of a reconstruction (whose options file is a ``.py``)."""
 
 SHARED = ("/cvmfs", "/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc")
 """Where entries are identified by their text: the stack (by its build) and the system."""
@@ -140,11 +154,9 @@ type Seen = dict[tuple[Role, str], Local]
 
 
 def role_of(variable: str) -> Role | None:
-    """The role of an entry whose variable is ``variable``, :data:`SITE` and :data:`IN_PLACE`
+    """The role of an entry whose variable is ``variable``, those that are no environment variable
     included; ``None`` for a variable of no role."""
-    if variable == SITE:
-        return "python"
-    return "package" if variable == IN_PLACE else ROLES.get(variable)
+    return _OWN.get(variable) or ROLES.get(variable)
 
 
 def identified(
@@ -189,59 +201,54 @@ def _added(directory: str, name: str) -> list[str]:
 
 
 class InPlace(NamedTuple):
-    """The packages installed in place that only an import hook leads to: the directory or the file
-    of each whose place is known (``packages``), and the project directory of each other."""
+    """The packages installed in place that only an import hook leads to: the directories and files
+    their hook names (``packages``), and the project directory of each whose hook names none."""
 
     packages: tuple[str, ...]
     projects: tuple[str, ...]
 
 
 def in_place(directories: Sequence[str]) -> InPlace:
-    """The packages whose metadata in ``directories`` says they are installed in place, and that no
-    path their installation added leads to; never k4opt, whose code is identified apart. The
-    metadata are read again only once a directory changed."""
-    local = tuple(dict.fromkeys(entry for entry in directories if _is_local(entry)))
-    now = time.time_ns()
-    stats = tuple(stat_of(directory) for directory in local)
-    kept = _IN_PLACE.get(local)
-    if kept is not None and kept[0] == stats:
-        return kept[1]
+    """The packages whose metadata in the site ``directories`` says they are installed in place, and
+    that no path their installation added leads to; never k4opt, whose code is identified apart.
+    Raises the :class:`OSError` of a filesystem that cannot give the metadata now
+    (:func:`~k4opt.errors.is_io_failure`): what is installed is then not known."""
     packages: list[str] = []
     projects: list[str] = []
-    for directory in local:
-        for name in sorted(_names(directory)):
-            if not name.endswith(".dist-info") or name.startswith("k4opt-"):
-                continue
+    for directory in dict.fromkeys(entry for entry in directories if _is_local(entry)):
+        for name in _metadata(directory):
             project = _project(_text(directory, name, "direct_url.json"))
-            if project is None:
+            if project is None or name.removesuffix(".dist-info").rpartition("-")[0] == "k4opt":
                 continue
-            record = _text(directory, name, "RECORD").splitlines()
-            installed = [line.split(",")[0] for line in record]
+            record = csv.reader(_text(directory, name, "RECORD").splitlines())
+            installed = [line[0] for line in record if line]
             if any(_added(directory, file) for file in installed if file.endswith(".pth")):
                 continue  # one of the site directories, or below one: identified there
-            hooks = {file.removesuffix(".py") for file in installed if file.endswith(".py")}
-            modules = _text(directory, name, "top_level.txt").split()
-            places = [_place(module, hooks, project) for module in modules]
-            known = [place for place in places if place is not None]
-            if known and len(known) == len(places):
-                packages += known
-            else:
+            hooks = [file.removesuffix(".py") for file in installed if file.endswith(".py")]
+            places = _named(hooks)
+            if places is None:
                 projects.append(project)
-    found = InPlace(tuple(dict.fromkeys(packages)), tuple(dict.fromkeys(projects)))
-    if not any(_recent(status, now) for status in stats):
-        _IN_PLACE[local] = stats, found
-    return found
+            else:
+                packages += places
+    return InPlace(tuple(dict.fromkeys(packages)), tuple(dict.fromkeys(projects)))
 
 
-_IN_PLACE: dict[tuple[str, ...], tuple[tuple[Stat | None, ...], InPlace]] = {}
-"""What :func:`in_place` found last in some directories, with their stat then."""
+def _metadata(directory: str) -> list[str]:
+    try:
+        return sorted(name for name in os.listdir(directory) if name.endswith(".dist-info"))
+    except OSError as exc:
+        if is_io_failure(exc):
+            raise
+        return []
 
 
 def _text(*parts: str) -> str:
     try:
         with open(os.path.join(*parts), encoding="utf-8", errors="replace") as file:
             return file.read()
-    except OSError:
+    except OSError as exc:
+        if is_io_failure(exc):
+            raise
         return ""
 
 
@@ -250,28 +257,33 @@ def _project(direct_url: str) -> str | None:
     ``None`` for any other package."""
     try:
         said = json.loads(direct_url)
-        return unquote(urlsplit(said["url"]).path) if said["dir_info"]["editable"] else None
-    except (ValueError, KeyError, TypeError):
+        url = urlsplit(said["url"])
+        if not said["dir_info"]["editable"] or url.scheme != "file":
+            return None
+        return os.path.normpath(os.path.join(unquote(url.path), said.get("subdirectory") or ""))
+    except (ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
-def _place(module: str, hooks: set[str], project: str) -> str | None:
-    """The directory of the package ``module``, or its file, as the import hook of its installation
-    says (one the modules ``hooks`` define); ``None`` unless that is one place in ``project``. Only
-    the hook is asked: what Python finds depends on the working directory, which may hold a
-    directory of that name."""
-    for finder in sys.meta_path:
-        if (finder if isinstance(finder, type) else type(finder)).__module__ not in hooks:
+def _named(hooks: Sequence[str]) -> list[str] | None:
+    """The directories and files of the packages the import hook of an installation leads to, if
+    one of its modules ``hooks`` holds the map setuptools writes (``MAPPING``, the place of each
+    package and module, and ``NAMESPACES``); ``None`` for another build tool's. Python is not asked
+    where a package is: that depends on the working directory, which may hold one of its name."""
+    for hook in hooks:
+        module = sys.modules.get(hook)
+        mapped, spaces = getattr(module, "MAPPING", None), getattr(module, "NAMESPACES", None)
+        if not isinstance(mapped, dict) or not isinstance(spaces, dict):
             continue
-        try:
-            spec = finder.find_spec(module, None)
-        except Exception:  # another's code: what it cannot say is not known
-            return None
-        if spec is not None:
-            places = list(spec.submodule_search_locations or [spec.origin or ""])
-            inside = os.path.join(os.path.realpath(project), "")
-            if len(places) == 1 and os.path.realpath(places[0]).startswith(inside):
-                return places[0]
+        places = [str(place) for place in mapped.values()]
+        places += [str(place) for several in spaces.values() for place in several]
+        # a module is named without its suffix
+        ends = ("", *importlib.machinery.all_suffixes())
+        files = [
+            next((f"{place}{end}" for end in ends if os.path.exists(f"{place}{end}")), place)
+            for place in places
+        ]
+        return [file for file in files if not _under(os.path.dirname(file), tuple(files))]
     return None
 
 
@@ -279,13 +291,14 @@ def site_identified(
     directories: Sequence[str], found: InPlace, seen: Seen | None = None
 ) -> tuple[str, tuple[Local, ...]]:
     """The site ``directories`` (:func:`sites`) as :data:`SITE` is identified, each local one by
-    what Python can import from it, as are the projects of ``found`` (:func:`in_place`); and its
-    packages, each whole."""
+    what Python can import from it; and the packages and projects ``found`` installed in place
+    (:func:`in_place`)."""
     seen = {} if seen is None else seen
-    text, local = _replaced(SITE, "python", [*directories, *found.projects], seen)
-    if found.packages:
-        packages, whole = _replaced(IN_PLACE, "package", list(found.packages), seen)
-        text, local = f"{text}\n{packages}", (*local, *whole)
+    text, local = _replaced(SITE, "python", list(directories), seen)
+    for variable, entries in ((IN_PLACE, found.packages), (PROJECT, found.projects)):
+        if entries:
+            more, whole = _replaced(variable, _OWN[variable], list(entries), seen)
+            text, local = f"{text}\n{variable}:{more}", (*local, *whole)
     return text, local
 
 
@@ -549,6 +562,30 @@ def _package(
             yield f"{prefix}{entry.name}", entry.path, _stat(entry)
 
 
+def _modules(directory: str, prefix: str, ancestors: frozenset[str], read: _Read) -> Listed:
+    inside = _within(directory, ancestors)
+    if inside is None:
+        return
+    scanned = _scan(directory, read)
+    if prefix and apart(entry.name for entry in scanned):
+        return
+    if prefix and any(entry.name.startswith("__init__.") for entry in scanned):
+        yield from _package(directory, prefix, ancestors, read, scanned)
+        return
+    for entry in scanned:
+        if _is_dir(entry):
+            if not entry.name.startswith(".") and entry.name != "__pycache__":
+                yield from _modules(entry.path, f"{prefix}{entry.name}/", inside, read)
+        elif _is_file(entry) and entry.name.endswith(_MODULES):
+            yield f"{prefix}{entry.name}", entry.path, _stat(entry)
+
+
+def apart(names: Iterable[str]) -> bool:
+    """Whether a directory of a project that holds ``names`` is none of its code
+    (:data:`_APART`)."""
+    return not set(_APART).isdisjoint(names)
+
+
 def _nothing(directory: str, prefix: str, ancestors: frozenset[str], read: _Read) -> Listed:
     """What a variable of files loads through a directory on it: nothing."""
     return iter(())
@@ -567,5 +604,6 @@ _LISTED = {
     "headers": _headers,
     "python": _python,
     "package": _package,
+    "project": _modules,
     "files": _nothing,
 }
