@@ -439,6 +439,8 @@ def test_a_key_is_set_to_what_the_type_of_its_map_holds(
         ("float", 2.0**24 + 1, "takes one float, not 16777217.0"),
         ("float", 1e100, "takes one float, not 1e+100"),
         ("float", 1e-50, "takes one float, not 1e-50"),
+        ("float", 1e-42, "takes one float, not 1e-42"),  # held, but not to its precision
+        ("double", 10**400, "takes one double, not 1000"),
         ("short", 2**15, "takes one short, not 32768"),
         ("unsigned short", 2**16, "not 65536"),
         ("int", 2**31, "not 2147483648"),
@@ -463,6 +465,17 @@ def test_a_value_the_type_of_a_map_does_not_hold_exactly_stops_the_job(
         configure(monkeypatch, Component(Map=entries), of(held), **{"Pandora.Map[Key]": value})
     assert says in str(stopped.value)
     assert entries == {"Key": "old"}
+
+
+def test_an_empty_list_of_a_type_k4opt_does_not_know_is_not_taken_for_texts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    held = "std::vector<std::pair<float,float>,std::allocator<std::pair<float,float> > >"
+    entries: dict[str, Any] = {"Key": []}
+    with pytest.raises(SystemExit) as stopped:
+        configure(monkeypatch, Component(Map=entries), of(held), **{"Pandora.Map[Key]": 1})
+    assert "holds [], and k4opt does not know its type" in str(stopped.value)
+    assert entries == {"Key": []}
 
 
 def test_the_files_of_a_job_s_directory_are_listed_by_their_relative_path(job: Path) -> None:

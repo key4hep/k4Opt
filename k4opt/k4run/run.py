@@ -225,13 +225,14 @@ except ImportError:
 
 
 def _type(settings, name):
-    # what the map holds, as its C++ type says: a list or one value, and of what
+    # what the map holds, as its C++ type says: a list or one value, and of what; None if Gaudi
+    # does not say its type, False if it is one k4opt does not know
     try:
         kind = declared[settings.getType()]["properties"][name][0]
     except (AttributeError, KeyError):
         return None
     held = re.match(r"[\w:]*[mM]ap<\s*std::string\s*,\s*(std::vector<)?\s*([\w: ]+?)\s*[,>]", kind)
-    return held and (held[1] is not None, held[2])
+    return (held[1] is not None, held[2]) if held else False
 
 
 INF = float("inf")
@@ -259,11 +260,14 @@ def _as(kind, value):
     if not number:
         return None
     if kind in ("float", "double"):
-        real = float(value)
+        try:
+            real = float(value)
+        except OverflowError:
+            return None
         held = ctypes.c_float(real).value if kind == "float" else real
         # a float rounds 0.1, but no whole number a double holds; too large or small is lost
         whole = isinstance(value, int) or (real.is_integer() and abs(real) < 2**53)
-        lost = held in (INF, -INF) or (real != 0 and held == 0)
+        lost = held in (INF, -INF) or abs(held - real) > 1e-7 * abs(real)
         return None if lost or (whole and held != value) else real
     integer = _integer(kind)
     return int(value) if integer and int(value) == value == integer(int(value)).value else None
@@ -284,11 +288,15 @@ def _set(component, name, key, value):
         raise SystemExit(f"k4opt: {component}.{name} has no key {key}; close: {close}")
     old = held[key]
     texts = isinstance(old, (list, tuple)) and all(isinstance(item, str) for item in old)
-    found = _type(settings, name) or ((True, "std::string") if texts else None)
-    if found is None:
+    found = _type(settings, name)
+    if found is None and texts:
+        found = True, "std::string"
+    if not found:
+        why = "k4opt does not know its type"
+        if found is None:
+            why = "Gaudi does not say of which type"
         raise SystemExit(
-            f"k4opt: {component}.{name}[{key}] holds {old!r}, and Gaudi does not say of which "
-            "type: k4opt cannot set it"
+            f"k4opt: {component}.{name}[{key}] holds {old!r}, and {why}: k4opt cannot set it"
         )
     many, kind = found
     values = value if isinstance(value, list) else [value]
