@@ -45,7 +45,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from k4opt.hashing import sha256_of, stat_of
-from k4opt.software.overlays import _LISTED, ROLES, SITE, Local, _file
+from k4opt.software.overlays import _LISTED, Local, _file, role_of
 from k4opt.software.stack import Package, Release
 
 type Kind = Literal["build", "directory", "environment"]
@@ -228,10 +228,6 @@ def origins(
             found.append(_directory(entry, same, release, excluded))
     order = {entry.path: index for index, entry in enumerate(local)}
     return sorted(found, key=lambda origin: min(order[path] for path in origin.entries))
-
-
-def _role(entry: Local) -> str | None:
-    return "python" if entry.variable == SITE else ROLES.get(entry.variable)
 
 
 def _prefix(entry: Local) -> str | None:
@@ -465,7 +461,7 @@ def _binaries(prefix: str, entries: Iterable[Local]) -> tuple[tuple[Binary, ...]
     found: dict[str, Binary] = {}
     newest: int | None = None
     for entry in entries:
-        role = _role(entry)
+        role = role_of(entry.variable)
         if role == "files" and os.path.isfile(entry.path):
             files = [entry.path]
         elif role == "libraries" and os.path.isdir(entry.path):
@@ -474,8 +470,8 @@ def _binaries(prefix: str, entries: Iterable[Local]) -> tuple[tuple[Binary, ...]
                 for name in _names(entry.path)
                 if _LIBRARY.search(name)
             )
-        elif role == "python" and os.path.isdir(entry.path):  # a compiled extension module
-            listed = _LISTED["python"](entry.path, "", frozenset(), [])
+        elif role in ("python", "package") and os.path.isdir(entry.path):  # an extension module
+            listed = _LISTED[role](entry.path, "", frozenset(), [])
             files = sorted(path for _, path, status in listed if status and compiled(path))
         else:
             continue
@@ -616,7 +612,7 @@ def compiled(path: str) -> bool:
 def _files(entry: Local) -> dict[str, tuple[str, str]]:
     """What can be loaded through ``entry`` (as the software lists it) but binaries, by its path
     relative to it: each file's path and SHA-256."""
-    role = _role(entry) or "files"
+    role = role_of(entry.variable) or "files"
     if os.path.isfile(entry.path):
         listed = _file(entry.path)
     else:
@@ -637,7 +633,7 @@ def _files(entry: Local) -> dict[str, tuple[str, str]]:
 def _loose(entry: Local) -> list[Binary]:
     """The binaries that can be loaded through ``entry``, a local entry of no build: each by its
     SHA-256 and build-id, as a build's are."""
-    role = _role(entry) or "files"
+    role = role_of(entry.variable) or "files"
     listed = (
         _file(entry.path)
         if os.path.isfile(entry.path)

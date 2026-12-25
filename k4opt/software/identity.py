@@ -34,10 +34,12 @@ from k4opt.frozen import FrozenMap
 from k4opt.program import TERMINAL
 from k4opt.software.errors import SoftwareError
 from k4opt.software.overlays import (
+    IN_PLACE,
     SITE,
     Local,
     Seen,
     identified,
+    in_place,
     last_written,
     site_identified,
     sites,
@@ -419,7 +421,7 @@ class Software:
     ) -> Software:
         """What this process would run on now: of ``environment`` (``os.environ`` if ``None``) and
         of the interpreter's ``site`` directories (:func:`~k4opt.software.overlays.sites` if
-        ``None``)."""
+        ``None``), with the packages installed in place there."""
         variables = os.environ if environment is None else environment
         context = _context(variables)
         digests: dict[str, str] = {}
@@ -430,7 +432,9 @@ class Software:
                 text, found = identified(name, value, seen)
                 digests[name] = _sha256(os.fsencode(text))
                 local += found
-        text, found = site_identified(sites() if site is None else site, seen)
+        site = sites() if site is None else site
+        given = variables.get("PYTHONPATH", "").split(os.pathsep)
+        text, found = site_identified(site, in_place([*site, *given]), seen)
         local += found
         build = Build.of(variables.get("KEY4HEP_STACK"))
         site_digest = _sha256(os.fsencode(text))
@@ -469,7 +473,7 @@ class Software:
         if others:
             found.append(f"the environment differs in {', '.join(others)}")
         if self.site != now.site:
-            paths = _rebuilt(self, now, SITE)
+            paths = [*_rebuilt(self, now, SITE), *_rebuilt(self, now, IN_PLACE)]
             where = _said(paths) if paths else "the interpreter's site directories"
             found.append(f"what Python imports from {where} changed")
         return found

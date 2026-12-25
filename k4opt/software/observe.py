@@ -60,7 +60,7 @@ from k4opt.hashing import read_sha256, sha256_of, stat_of
 from k4opt.jsonio import replace
 from k4opt.program import Observation
 from k4opt.software.errors import SoftwareError
-from k4opt.software.overlays import _BESIDE, _LIBRARY, _MODULES, ROLES, SITE, Local, _recent
+from k4opt.software.overlays import _BESIDE, _LIBRARY, _MODULES, Local, _recent, role_of
 
 FOOTPRINT = "footprint.json.gz"
 """The file in a stage's directory that holds its footprint."""
@@ -521,14 +521,14 @@ def covered(path: str, local: Sequence[Local]) -> bool:
     is a directory: what they hold is watched as any undeclared input. A Python package's data is
     taken as not identified either, which is stricter than the software."""
     for entry in local:
-        role = "python" if entry.variable == SITE else ROLES.get(entry.variable)
+        role = role_of(entry.variable)
         for root in {entry.path.rstrip("/"), os.path.realpath(entry.path)}:
             if path == root:
                 return os.path.isfile(root)
             if not path.startswith(f"{root}/") or os.path.isdir(path):
                 continue
             parts = path[len(root) + 1 :].split("/")
-            if role == "headers":
+            if role == "headers" or (role == "package" and parts[-1].endswith(_MODULES)):
                 return True
             if role == "libraries" and len(parts) == 1 and _LIBRARY.search(parts[0]):
                 return True

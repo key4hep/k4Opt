@@ -36,7 +36,9 @@ says so. Links are followed, as a lookup through them is; one back up the tree i
 
 Python also imports from the interpreter's site directories, which no variable names: those of a
 virtual environment and the user's (``pip install --user``), and the directories their ``.pth``
-files add. They are identified as one more variable of role ``python``, :data:`SITE`.
+files add. They are identified as one more variable of role ``python``, :data:`SITE`. A package
+installed in place (``pip install -e``) may be on no path at all: an import hook leads to it. It is
+found by its metadata (:func:`in_place`) and identified whole, as a variable :data:`IN_PLACE`.
 """
 
 from __future__ import annotations
@@ -47,14 +49,16 @@ import os
 import re
 import site
 import stat
+import sys
 import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
-from typing import Literal
+from typing import Literal, NamedTuple
+from urllib.parse import unquote, urlsplit
 
 from k4opt.hashing import Stat, read_sha256, sha256_of, stat_of
 
-type Role = Literal["libraries", "headers", "python", "files"]
+type Role = Literal["libraries", "headers", "python", "package", "files"]
 
 ROLES: dict[str, Role] = {
     "LD_LIBRARY_PATH": "libraries",
@@ -73,6 +77,10 @@ their variable, of role ``python``; the software holds their digest apart from t
 that no variable can stand for it: what a Python program of the same interpreter imports besides
 ``PYTHONPATH``. ddsim and k4run run in the first ``python3`` on ``PATH``, k4opt's own in an
 environment set up as documented."""
+
+IN_PLACE = "in place"
+"""What the packages an import hook leads to (:func:`in_place`) name as their variable, of role
+``package``: every file of the package's directory, or its one file."""
 
 SHARED = ("/cvmfs", "/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc")
 """Where entries are identified by their text: the stack (by its build) and the system."""
@@ -131,6 +139,14 @@ type Seen = dict[tuple[Role, str], Local]
 ``PYTHONPATH`` and among the site directories is read once."""
 
 
+def role_of(variable: str) -> Role | None:
+    """The role of an entry whose variable is ``variable``, :data:`SITE` and :data:`IN_PLACE`
+    included; ``None`` for a variable of no role."""
+    if variable == SITE:
+        return "python"
+    return "package" if variable == IN_PLACE else ROLES.get(variable)
+
+
 def identified(
     variable: str, value: str, seen: Seen | None = None
 ) -> tuple[str, tuple[Local, ...]]:
@@ -172,12 +188,105 @@ def _added(directory: str, name: str) -> list[str]:
     return [path for path in paths if os.path.isdir(path)]
 
 
+class InPlace(NamedTuple):
+    """The packages installed in place that only an import hook leads to: the directory or the file
+    of each whose place is known (``packages``), and the project directory of each other."""
+
+    packages: tuple[str, ...]
+    projects: tuple[str, ...]
+
+
+def in_place(directories: Sequence[str]) -> InPlace:
+    """The packages whose metadata in ``directories`` says they are installed in place, and that no
+    path their installation added leads to; never k4opt, whose code is identified apart. The
+    metadata are read again only once a directory changed."""
+    local = tuple(dict.fromkeys(entry for entry in directories if _is_local(entry)))
+    now = time.time_ns()
+    stats = tuple(stat_of(directory) for directory in local)
+    kept = _IN_PLACE.get(local)
+    if kept is not None and kept[0] == stats:
+        return kept[1]
+    packages: list[str] = []
+    projects: list[str] = []
+    for directory in local:
+        for name in sorted(_names(directory)):
+            if not name.endswith(".dist-info") or name.startswith("k4opt-"):
+                continue
+            project = _project(_text(directory, name, "direct_url.json"))
+            if project is None:
+                continue
+            record = _text(directory, name, "RECORD").splitlines()
+            installed = [line.split(",")[0] for line in record]
+            if any(_added(directory, file) for file in installed if file.endswith(".pth")):
+                continue  # one of the site directories, or below one: identified there
+            hooks = {file.removesuffix(".py") for file in installed if file.endswith(".py")}
+            modules = _text(directory, name, "top_level.txt").split()
+            places = [_place(module, hooks, project) for module in modules]
+            known = [place for place in places if place is not None]
+            if known and len(known) == len(places):
+                packages += known
+            else:
+                projects.append(project)
+    found = InPlace(tuple(dict.fromkeys(packages)), tuple(dict.fromkeys(projects)))
+    if not any(_recent(status, now) for status in stats):
+        _IN_PLACE[local] = stats, found
+    return found
+
+
+_IN_PLACE: dict[tuple[str, ...], tuple[tuple[Stat | None, ...], InPlace]] = {}
+"""What :func:`in_place` found last in some directories, with their stat then."""
+
+
+def _text(*parts: str) -> str:
+    try:
+        with open(os.path.join(*parts), encoding="utf-8", errors="replace") as file:
+            return file.read()
+    except OSError:
+        return ""
+
+
+def _project(direct_url: str) -> str | None:
+    """The project directory of a package installed in place, by its ``direct_url.json`` (PEP 610);
+    ``None`` for any other package."""
+    try:
+        said = json.loads(direct_url)
+        return unquote(urlsplit(said["url"]).path) if said["dir_info"]["editable"] else None
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def _place(module: str, hooks: set[str], project: str) -> str | None:
+    """The directory of the package ``module``, or its file, as the import hook of its installation
+    says (one the modules ``hooks`` define); ``None`` unless that is one place in ``project``. Only
+    the hook is asked: what Python finds depends on the working directory, which may hold a
+    directory of that name."""
+    for finder in sys.meta_path:
+        if (finder if isinstance(finder, type) else type(finder)).__module__ not in hooks:
+            continue
+        try:
+            spec = finder.find_spec(module, None)
+        except Exception:  # another's code: what it cannot say is not known
+            return None
+        if spec is not None:
+            places = list(spec.submodule_search_locations or [spec.origin or ""])
+            inside = os.path.join(os.path.realpath(project), "")
+            if len(places) == 1 and os.path.realpath(places[0]).startswith(inside):
+                return places[0]
+    return None
+
+
 def site_identified(
-    directories: Sequence[str], seen: Seen | None = None
+    directories: Sequence[str], found: InPlace, seen: Seen | None = None
 ) -> tuple[str, tuple[Local, ...]]:
     """The site ``directories`` (:func:`sites`) as :data:`SITE` is identified, each local one by
-    what Python can import from it."""
-    return _replaced(SITE, "python", list(directories), {} if seen is None else seen)
+    what Python can import from it, as are the projects of ``found`` (:func:`in_place`); and its
+    packages, each whole."""
+    seen = {} if seen is None else seen
+    text, local = _replaced(SITE, "python", [*directories, *found.projects], seen)
+    if found.packages:
+        packages, whole = _replaced(IN_PLACE, "package", list(found.packages), seen)
+        text, local = f"{text}\n{packages}", (*local, *whole)
+    return text, local
 
 
 def _replaced(
@@ -302,7 +411,7 @@ def last_written(entry: Local, before: Local) -> str | None:
     this is where to look, not a comparison."""
     if not os.path.isdir(entry.path):
         return None
-    role = ROLES.get(entry.variable, "python")
+    role = role_of(entry.variable) or "files"
     written: dict[str, int] = {}
     read: _Read = []
     for relative, _, status in _LISTED[role](entry.path, "", frozenset(), read):
@@ -453,4 +562,10 @@ def listed_files(root: str) -> Iterator[tuple[str, str]]:
             yield relative, path
 
 
-_LISTED = {"libraries": _libraries, "headers": _headers, "python": _python, "files": _nothing}
+_LISTED = {
+    "libraries": _libraries,
+    "headers": _headers,
+    "python": _python,
+    "package": _package,
+    "files": _nothing,
+}
