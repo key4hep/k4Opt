@@ -40,7 +40,9 @@ settings on the next 200, so its file must hold 400. Where several samples read 
 `events` counts for all of them: with 100 for one and 200 for another, `--replicate 1` starts at event 200 for
 both. Name the file the same way in each of them: k4opt refuses a replicate whose samples read links or copies
 of one file under different names, if their `events` differ. An event without any particles counts as the end of
-the file if it is the last one simulated, and the simulation fails. k4opt counts the events of a HepMC text file before it
+the file if it is the last one simulated (with `numberOfThreads: N`, one of the last `N`), and the simulation
+fails. k4opt cannot see that two different files hold the same events, for example a file and its compressed copy:
+give samples files of different events, or the same file. k4opt counts the events of a HepMC text file before it
 starts. With any other format, a simulation that runs out of events fails.
 
 ## `ddsim` (simulation)
