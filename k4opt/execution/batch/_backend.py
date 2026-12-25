@@ -419,8 +419,8 @@ class BatchBackend:
             self._removed(owner, keep=set())
         except SchedulerError as exc:
             raise RunError(
-                f"the jobs of {owner} could not all be removed ({exc}); a later session of it "
-                "removes them before it submits any"
+                f"the jobs of {owner} could not all be removed ({exc}): they may run on; "
+                "resuming the study, or evaluating into the same directory again, removes them"
             ) from exc
         unfenced = {name: why for name, (_, _, why) in self._unfenced.items()}
         self._unfenced = {}

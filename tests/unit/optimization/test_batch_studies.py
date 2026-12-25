@@ -5,6 +5,7 @@ only how and where its tasks ran differs, which its records say."""
 
 from __future__ import annotations
 
+import io
 import json
 import random
 import shutil
@@ -15,13 +16,15 @@ from typing import Any
 import pytest
 import yaml
 
+from k4opt.cli import main
 from k4opt.execution.batch import Batch, Timing
 from k4opt.optimization import load_results
+from k4opt.optimization._render import Progress
 from tests.support import stack
 from tests.support.batch import FakeJobs, recipe_for_this_process
 from tests.support.common import scientific
-from tests.support.evaluators import candidate_check, cell_count, trade_off
-from tests.support.studies import optimize_problem
+from tests.support.evaluators import TRADE_OFF, candidate_check, cell_count, trade_off
+from tests.support.studies import optimize_problem, write_study
 from tests.unit.optimization.conftest import GUN, RADIUS, Told, ledger, problem_document
 
 FAST = Timing(poll=0.05, patience=5.0, grace=0.5, overrun=120.0)
@@ -398,3 +401,38 @@ def test_a_job_beyond_a_limit_of_the_batch_system_stops_the_study_after_one_job(
     assert records(tmp_path / "here") == records(tmp_path / "there")
     assert outcomes(tmp_path / "here") == outcomes(tmp_path / "there")
     assert not jobs.live()
+
+
+@pytest.mark.parametrize("answers", [True, False])
+@pytest.mark.parametrize("command", ["optimize", "evaluate"])
+def test_an_interrupted_command_says_the_jobs_it_could_not_remove(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    jobs: FakeJobs,
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+    answers: bool,
+) -> None:
+    study = write_study(write_problem(), grid={RADIUS: [150.0, 250.0]})
+    argv = [command, str(study), "--output", str(tmp_path / "out")]
+    argv += ["--evaluator", f"test.trade_off={TRADE_OFF}"]
+    if command == "evaluate":
+        document = yaml.safe_load(study.read_text())
+        del document["optimization"]
+        study.write_text(yaml.safe_dump(document))
+        argv += ["--param", f"{RADIUS}=150"]
+    jobs.faults = {"*": [{"delay": 60.0}] * 9}
+    monkeypatch.setattr("k4opt.optimization.cli.placed", lambda *_, **__: batch(jobs))
+
+    def interrupted(self: Progress, now: Any) -> None:
+        if jobs.live():
+            if not answers:
+                jobs.calls = {call: ["down"] * 10_000 for call in ("find", "remove", "query")}
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(Progress, "activity", interrupted)
+    err = io.StringIO()
+    assert main(argv, stdout=io.StringIO(), stderr=err) == 1
+    assert "k4opt: interrupted; " in err.getvalue()
+    assert ("could not all be removed" in err.getvalue()) is not answers
+    assert bool(jobs.live()) is not answers

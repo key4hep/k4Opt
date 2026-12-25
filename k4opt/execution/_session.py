@@ -1092,7 +1092,7 @@ class EvaluationSession:
                     batch.disown()
                     cleared()
                 except Exception as exc:
-                    stopped.add_note(f"and {exc}")
+                    stopped.add_note(str(exc))
             raise
         self._authority, self._owner = authority, owner
         try:
@@ -1102,8 +1102,8 @@ class EvaluationSession:
                 try:
                     batch.disown()
                     cleared()
-                except Exception as exc:  # what stopped it is what is said, with this
-                    stopped.add_note(f"and {exc}")
+                except Exception as exc:  # what stopped it is what is said, then this
+                    stopped.add_note(str(exc))
             raise
         else:
             if batch is not None:  # every job of the owner removed before its lock is released
