@@ -106,7 +106,8 @@ See [Nested optimization](../guides/nested-optimization.md).
 
 The best trial of every inner study is evaluated again on independent events before it is reported up,
 so that the selection does not profit from the fluctuations it was selected on. Every sample must
-therefore make its own events (no `file:` stages).
+therefore be simulated by k4opt (no simulation given as a `file:`). Of a generation file, the
+other events are the next ones in it.
 
 ## Single-candidate studies
 

@@ -133,8 +133,8 @@ def _register_evaluate(commands: argparse._SubParsersAction[argparse.ArgumentPar
         help=(
             "evaluate the candidate on independent events: every stage's seed another of its "
             "stream, derived from the study's seed and N, the same on every machine (default 0: "
-            "the study's own); for samples that make their events from random numbers, without "
-            "--input"
+            "the study's own); of a generation file, the events after those of the replicates "
+            "before; for samples k4opt simulates, without --input"
         ),
     )
     evaluate.add_argument(

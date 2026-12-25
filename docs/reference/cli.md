@@ -90,7 +90,7 @@ k4opt evaluate [-h] [--evaluator BINDING=FILE.py:Class] [--param NAME=VALUE] [--
 | `STUDY` | a study file without optimization: its problem, the values it fixes, its events and seed; the paths inside it are relative to its workspace root |
 | `--evaluator BINDING=FILE.py:Class` | the class of an evaluator binding the problem names no implementation for; FILE is relative to the current directory (repeatable) |
 | `--param NAME=VALUE` | value of a parameter the study does not fix, e.g. ecal_cell_size=6.0 (repeatable); one the study fixes is refused, and one given neither takes the problem's default |
-| `--replicate N` | evaluate the candidate on independent events: every stage's seed another of its stream, derived from the study's seed and N, the same on every machine (default 0: the study's own); for samples that make their events from random numbers, without --input |
+| `--replicate N` | evaluate the candidate on independent events: every stage's seed another of its stream, derived from the study's seed and N, the same on every machine (default 0: the study's own); of a generation file, the events after those of the replicates before; for samples k4opt simulates, without --input |
 | `--input SAMPLE/STAGE=FILE` | use FILE as the output of STAGE of SAMPLE instead of running it, e.g. gamma/simulation=events.root (repeatable) |
 | `--reuse DIR` | a run or a study whose identical stages this candidate reuses (repeatable) |
 | `--on PROFILE` | the execution profile the tasks run on (~/.config/k4opt/profiles.yaml): 'local', this machine (default), or one of the file's, such as a batch system. It is not part of the study: the same study gives the same records on every profile |

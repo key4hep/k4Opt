@@ -8,6 +8,7 @@ import lzma
 import shutil
 from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -15,8 +16,10 @@ import yaml
 
 from k4opt.execution import EvaluationSession
 from k4opt.optimization import OptimizationError, evaluate, load_study, optimize
+from k4opt.optimization._evaluate import preview
 from k4opt.optimization._events import check_generated, held
 from k4opt.problem import CandidateError
+from k4opt.problem.statistics import REPLICATES
 from tests.support import simulation
 from tests.support.evaluators import candidate_check, cell_count
 from tests.support.studies import write_study
@@ -55,7 +58,16 @@ def test_what_cannot_be_counted_is_left_to_ddsim(tmp_path: Path) -> None:
     (tmp_path / "none.hepmc").write_bytes(b"HepMC::Version 3\n")
     (tmp_path / "torn.hepmc.gz").write_bytes(gzip.compress(hepmc(5))[:40])
     (tmp_path / "wrong.hepmc.gz").write_bytes(hepmc(5))
-    for name in ("a.stdhep", "none.hepmc", "torn.hepmc.gz", "wrong.hepmc.gz", "gone.hepmc"):
+    (tmp_path / "bad.hepmc.gz").write_bytes(gzip.compress(hepmc(5))[:10] + b"\xff" * 40)
+    names = (
+        "a.stdhep",
+        "none.hepmc",
+        "torn.hepmc.gz",
+        "wrong.hepmc.gz",
+        "bad.hepmc.gz",
+        "gone.hepmc",
+    )
+    for name in names:
         assert held(tmp_path / name, 3) is None
 
 
@@ -93,6 +105,12 @@ def test_a_candidate_needs_the_events_of_its_replicate(
     path.write_text(yaml.safe_dump(document))
     with pytest.raises(OptimizationError, match=r"needs 6 events of .*, which holds 5"):
         evaluate(load_study(path), tmp_path / "e", replicate=2)
+    with pytest.raises(OptimizationError, match=r"which holds 5: give a larger file$"):
+        evaluate(load_study(path), tmp_path / "e", replicate=5)
+    for wrong in (-1, True, "1", REPLICATES):
+        for look in (preview, partial(evaluate, output=tmp_path / "e")):
+            with pytest.raises(CandidateError, match="replicate must be an integer from 0"):
+                look(load_study(path), replicate=wrong)
 
 
 def shared(

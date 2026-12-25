@@ -1459,11 +1459,11 @@ class EvaluationSession:
         except ValueError as exc:
             raise CandidateError(str(exc)) from None
         check_replicate(spec, replicate, [task.label for task in self._inputs])
-        self.check_events(statistics, replicate)
         configuration = unseeded(
             configure(spec, values, statistics, replicate),
             {(task.sample or "", task.name) for task in self._inputs},
         )
+        self.check_events(statistics, replicate)
         _same_metrics(self._binding, configuration)
         # first: a file that is gone changed, more than it is missing; a local build's files are
         # looked at before the record, which a change refuses

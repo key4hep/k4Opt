@@ -467,3 +467,17 @@ def test_the_arguments_are_checked_with_what_parameters_set() -> None:
         check_arguments(events=0, seed=None, particle_gun=GENERATOR, options={})
     # a gun that a file replaces is not read
     check_arguments(events=1, seed=None, input_file=Path("e.hepmc"), options={})
+
+
+@pytest.mark.parametrize("first", [0, -1, True, 1.5, "5"])
+def test_the_first_event_is_a_later_one_of_a_file(first: Any) -> None:
+    with pytest.raises(DdsimError, match="first_event"):
+        ddsim_arguments(
+            compact=Path("d.xml"),
+            output=Path("o.root"),
+            events=1,
+            seed=None,
+            input_file=Path("a.hepmc"),
+            first_event=first,
+            options={},
+        )

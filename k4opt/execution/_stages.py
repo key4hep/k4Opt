@@ -202,17 +202,22 @@ def _inspect_simulation(
         # just before) is known to be there
         given = "simulation" in context.supplied or context.files().get("simulation") is not None
         count = inspected(path, count_events, given=given)
+        expected, _ = context.conditions("simulation")
         # ddsim ends well where its input file does, after one more event without particles: the
-        # last it starts, so with threads one of the last that many it writes
-        ran_out = "generation" in inputs and inspected(
-            path,
-            lambda file: ends_empty(file, _simulation_cpus(context.stages["simulation"])),
-            given=given,
+        # last it starts, so with threads one of the last that many it writes. Only a file that
+        # ends one event early holds as many as were asked for
+        ran_out = (
+            "generation" in inputs
+            and count == expected
+            and inspected(
+                path,
+                lambda file: ends_empty(file, _simulation_cpus(context.stages["simulation"])),
+                given=given,
+            )
         )
     except EvaluationFailed as exc:
         return {}, str(exc)
     observed: dict[str, Json] = {"events_read": count}
-    expected, _ = context.conditions("simulation")
     if expected is not None and count != expected:
         if "simulation" in context.supplied:  # never sliced: every event of it is read
             return observed, (

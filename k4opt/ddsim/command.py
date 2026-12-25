@@ -429,7 +429,12 @@ def _check_run(
             "generation: set exactly one of particle_gun and input_file "
             f"(got {'both' if input_file is not None else 'neither'})"
         )
-    if first_event is not None and (first_event < 1 or input_file is None):
+    if first_event is not None and (
+        isinstance(first_event, bool)
+        or not isinstance(first_event, int)
+        or first_event < 1
+        or input_file is None
+    ):
         raise DdsimError(f"first_event is of an input file, after its first, got {first_event!r}")
 
 

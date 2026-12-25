@@ -13,6 +13,7 @@ import bz2
 import gzip
 import lzma
 import os
+import zlib
 from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import IO
@@ -41,7 +42,7 @@ def held(path: Path, enough: int) -> int | None:
                     count += 1
                     if count == enough:
                         break
-    except (OSError, EOFError, lzma.LZMAError):
+    except (OSError, EOFError, lzma.LZMAError, zlib.error):
         return None
     return count or None
 
@@ -59,7 +60,7 @@ def check_generated(study: StudySpec, replicate: int, supplied: Collection[str] 
             continue
         file = sample.stages["generation"].file
         assert file is not None  # it has a block of it
-        path = root / os.path.expandvars(os.path.expanduser(file))
+        path = root / os.path.expanduser(file)
         events = study.statistics.events[name]
         asked = replicate * size + events
         found = held(path, asked)
@@ -70,6 +71,11 @@ def check_generated(study: StudySpec, replicate: int, supplied: Collection[str] 
         elif size == events:
             why = f" ({replicate + 1} times {events}, each time others)"
             most = f"at most {found // (replicate + 1)}"
+            if found <= replicate:  # not even one each time
+                raise OptimizationError(
+                    f"events.{name}: the study needs {asked} events of {path}{why}, which holds "
+                    f"{found}: give a larger file"
+                )
         else:
             why = f" ({events} after {replicate} times {size}, which another sample reads of it)"
             most = "fewer of each sample that reads it"
