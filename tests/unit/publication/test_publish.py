@@ -153,6 +153,24 @@ def test_a_held_lock_refuses_and_stays(tmp_path: Path) -> None:
     assert not (tmp_path / "pub" / CATALOG_NAME).exists()
 
 
+def test_the_lock_is_made_the_way_that_is_exclusive_across_machines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On AFS only a hard link is (:func:`jsonio.publish`): two machines both got the lock, and
+    the catalog lost the entry of one."""
+    results = load_results(mixed_study(tmp_path / "s", trials=2))
+    real, made = jsonio.publish, []
+
+    def recorded(path: Path, text: str | bytes, private: bool = False) -> None:
+        made.append(path.name)
+        real(path, text, private)
+
+    monkeypatch.setattr("k4opt.jsonio.publish", recorded)
+    publish(results, tmp_path / "pub")
+    assert made[0] == ".catalog.lock"
+    assert not (tmp_path / "pub" / ".catalog.lock").exists()
+
+
 def test_a_catalog_that_cannot_be_written_stays_as_it_was(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

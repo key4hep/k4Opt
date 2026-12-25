@@ -471,7 +471,7 @@ def _locked(directory: Path) -> Iterator[None]:
     lose each other's entry; one left by a publication that was killed is never taken over."""
     path = directory / LOCK_NAME
     try:
-        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
+        jsonio.publish(path, "")  # O_EXCL is not exclusive across machines on AFS
     except FileExistsError:
         raise PublicationError(
             f"{path} exists: another publication is updating the catalog, or one was killed "
