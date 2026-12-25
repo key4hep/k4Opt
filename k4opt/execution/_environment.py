@@ -18,7 +18,9 @@ shell's found it:
 * a package installed in place (``pip install -e``) is copied where it is certain that the copy is
   what Python imports. Any other stays where it is, as a directory too large to copy does: k4opt
   identifies both by what they hold, and a change to them stops the study;
-* the programs that packages installed (``bin``) are copied too, and run by the Python there is.
+* the programs that packages installed (``bin``) are copied too, and run by the Python there is;
+* a local build of a Key4hep package, and a k4geo or CLDConfig of one's own, are copied, and every
+  variable that leads into one leads into its copy (:mod:`k4opt.execution._builds`).
 
 Nothing here decides where the values go: they may hold anything, and are written to private files
 alone (:func:`k4opt.execution._placement.keep_environment`).
@@ -37,16 +39,18 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
+from functools import partial
 from pathlib import Path
 from typing import NamedTuple
 
 import k4opt
 from k4opt.credentials import credentials_named, of_the_account, secrets_in
-from k4opt.execution import _snapshot
+from k4opt.execution import _builds, _snapshot
 from k4opt.execution._snapshot import Part
 from k4opt.execution.errors import RunError
 from k4opt.software import overlays
 from k4opt.software.identity import carried_variables
+from k4opt.terminal import homed
 
 PACKAGES = f"lib/python{sys.version_info.major}.{sys.version_info.minor}/site-packages"
 """Where Python looks for the packages below ``PYTHONUSERBASE``. The copy of a site directory has
@@ -79,14 +83,17 @@ type Bar = Callable[[str], Callable[[int, int], None]]
 class Frozen(NamedTuple):
     """An environment made of copies: the shell ``lines`` that set it up; the ``parts`` it is made
     of; the variables left out because their values look like ``secrets``; the entries of ``PATH``
-    left out because the batch machines do not see them (``unseen``); and where the Python code
-    lies that stays in place, not copied (``kept``)."""
+    left out because the batch machines do not see them (``unseen``); where the software lies that
+    could have been copied and stays in place (``kept``); what the copies of builds, by their
+    names, were made from (``originals``); and ``why`` software is kept, where that is known."""
 
     lines: tuple[str, ...]
     parts: tuple[Part, ...]
     secrets: tuple[str, ...]
     unseen: tuple[str, ...]
     kept: tuple[str, ...]
+    originals: Mapping[str, str]
+    why: Mapping[str, str]
 
 
 def frozen(into: Path, unreachable: Unreachable, bar: Bar | None = None) -> Frozen:
@@ -105,7 +112,9 @@ class _Copier:
         self.into, self.scratch, self.unreachable, self.bar = into, scratch, unreachable, bar
         self.parts: dict[str, Part] = {}
         self.made: dict[str, str] = {}  # where each directory that was asked for is found
-        self.stay: dict[str, None] = {}  # those not copied, in order
+        self.stay: dict[str, str] = {}  # those not copied, in order, and why if known
+        self.builds: dict[str, str] = {}  # the copy of each local build
+        self.refused: list[str] = []  # the local builds that stay, whole
         early = _asked_first()
         found = overlays.editables(overlays.sites())
         self.copied = [each for each in found if _certain(each, early)]
@@ -132,13 +141,13 @@ class _Copier:
         """Where the study finds what Python imports from ``entry``, a directory or an archive on
         its path: in the copy made of it, or ``entry`` itself where it is none of this machine's
         code, or stays where it is."""
-        if not overlays.is_local(entry):
+        if not overlays.is_local(entry) or Path(entry).is_relative_to(self.into):
             return entry
         real = os.path.realpath(entry)  # however it is written
         if real not in self.made:
             self.made[real] = self.copy_of(entry)
             if self.made[real] == entry:
-                self.stay[entry] = None
+                self.stay.setdefault(entry, "")
         return self.made[real]
 
     def copy_of(self, entry: str) -> str:
@@ -148,8 +157,13 @@ class _Copier:
         if os.path.isfile(entry):
             name = os.path.basename(entry)
             return str(self.part("python", {name: Path(real)}, entry) / name)
-        listed = None if _of_a_build(real) else overlays.importable(entry)
+        if _of_a_build(real) or any(
+            real.startswith(f"{os.path.realpath(each)}/") for each in self.refused
+        ):
+            return entry
+        listed = overlays.importable(entry)
         if listed is None:
+            self.stay[entry] = _builds.TOO_LARGE
             return entry
         installed = os.path.basename(real) in ("site-packages", "dist-packages")
         left_out = self.not_copied(entry)
@@ -173,6 +187,7 @@ class _Copier:
         else:
             beside = _beside(entry, files)
         if beside is None:
+            self.stay[entry] = _builds.TOO_LARGE
             return entry
         files |= {name: path for name, path in beside.items() if taken(name)}
         return str(self.part("python", files, entry))
@@ -206,11 +221,14 @@ class _Copier:
     def own(self) -> str:
         """The copy of k4opt, from where this process imported it."""
         package = Path(k4opt.__file__).resolve().parent
-        files = {f"k4opt/{name}": Path(p) for name, p in overlays.packaged(str(package)).items()}
+        held = overlays.packaged(str(package))
+        files = {f"k4opt/{name}": Path(os.path.realpath(path)) for name, path in held.items()}
         for entry in dict.fromkeys(p for p in [*sys.path, *overlays.sites()] if p):
             if own := _own_metadata(entry):
                 metadata = overlays.packaged(os.path.join(entry, own[0]))
-                files |= {f"{own[0]}/{name}": Path(path) for name, path in metadata.items()}
+                files |= {
+                    f"{own[0]}/{name}": Path(os.path.realpath(p)) for name, p in metadata.items()
+                }
                 break
         copied = {f"{PACKAGES}/{name}": path for name, path in files.items()}
         return str(self.part("k4opt", copied, "k4opt") / PACKAGES)
@@ -224,6 +242,8 @@ class _Copier:
             for name in sorted(os.listdir(directory)):
                 if not name.endswith(".pth") or name in left_out or _UNUSED.fullmatch(name):
                     continue
+                if name.endswith("-nspkg.pth"):  # of old setuptools, for the directory it is in:
+                    continue  # its namespace package is found without
                 text = Path(directory, name).read_text(encoding="utf-8", errors="replace")
                 for line in map(str.rstrip, text.splitlines()):
                     if line.startswith(("import ", "import\t")):
@@ -334,6 +354,50 @@ class _Copier:
                     "not see. Put it on a filesystem they share (at CERN: EOS, AFS) and start again"
                 )
 
+    def build(self, original: str, files: Callable[[], Mapping[str, Path]]) -> None:
+        """Copy the ``files`` of the build or checkout ``original``, unless it has to stay."""
+        try:
+            self.builds[original] = str(self.part("build", files(), homed(original)))
+        except _builds.StaysError as exc:
+            self.stay[original] = str(exc)
+        except OSError as exc:
+            said = os.path.basename(exc.filename or "") or "a file of it"
+            self.stay[original] = f"{said} cannot be read: {exc.strerror or exc}"
+
+    def with_builds(self, variables: Mapping[str, str]) -> dict[str, str]:
+        """``variables``, leading into the copies of the local builds, made now."""
+        prefixes = _builds.prefixes(variables)
+        for prefix in prefixes:
+            self.build(prefix, partial(_builds.installation, prefix, self.scratch))
+        before = variables.get("LD_LIBRARY_PATH", "")
+        while self.builds:
+            places = {each: self.builds.get(each, each) for each in prefixes}
+            now = _builds.moved(before, self.builds)
+            differ = _builds.loading_otherwise(places, before, now)
+            if not differ:
+                break
+            why = dict.fromkeys(differ, "a library of it would load another file than now")
+            if not any(each in self.builds for each in why):  # one that stays loads an original
+                why = {
+                    each: f"{homed(user)}, which is not copied either, loads a library of it"
+                    for user, used in differ.items()
+                    for each in used
+                }
+            for prefix in [each for each in why if each in self.builds] or list(self.builds):
+                self.parts.pop(os.path.basename(self.builds.pop(prefix)), None)
+                self.stay[prefix] = why.get(prefix, "what its libraries load cannot be compared")
+        self.refused = [each for each in prefixes if each in self.stay]
+        for name in _builds.CHECKOUTS:
+            given = variables.get(name, "")
+            root = os.path.normpath(given)
+            moved = _builds.moved(given, self.builds) != given
+            if overlays.is_local(given) and not moved and root not in self.stay:
+                self.build(root, partial(_builds.checkout, root, prefixes))
+        return {
+            name: _builds.moved(value, self.builds, _builds.searched(name))
+            for name, value in variables.items()
+        }
+
     def environment(self) -> Frozen:
         variables = {
             name: _absolute(name, value)
@@ -343,11 +407,12 @@ class _Copier:
         secret = [n for n, v in variables.items() if secrets_in(os.fsencode(f"{n}={v}"))]
         for name in secret:
             del variables[name]
+        variables = self.with_builds(variables)
         for each in self.kept:
             package = each.info.removesuffix(".dist-info").rpartition("-")[0]
             self.check_seen(f"The package {package} (pip install -e)", [each.project])
         for name, value in variables.items():
-            if name in ("K4GEO", "KEY4HEP_STACK") or (
+            if name in ("KEY4HEP_STACK", *_builds.CHECKOUTS) or (
                 overlays.role_of(name) is not None and name != "PYTHONPATH"
             ):
                 entries = re.split(r"[:\s]+", value) if name == "LD_PRELOAD" else value.split(":")
@@ -363,7 +428,11 @@ class _Copier:
         lines = [f"export {name}={shlex.quote(value)}" for name, value in sorted(variables.items())]
         kept = tuple(dict.fromkeys([*self.stay, *(each.project for each in self.kept)]))
         parts = tuple(self.parts.values())
-        return Frozen(tuple(lines), parts, tuple(secret), tuple(unseen), kept)
+        originals = {os.path.basename(copy): path for path, copy in self.builds.items()}
+        hooked = "Python would not import a copy of what pip install -e put there"
+        why = {each.project: hooked for each in self.kept}
+        why |= {path: reason for path, reason in self.stay.items() if reason}
+        return Frozen(tuple(lines), parts, tuple(secret), tuple(unseen), kept, originals, why)
 
 
 def _same(one: str | Path, other: str | Path) -> bool:
@@ -374,7 +443,10 @@ def _same(one: str | Path, other: str | Path) -> bool:
 def _absolute(name: str, value: str) -> str:
     """The ``value`` of the variable ``name`` with each relative entry that is there made absolute:
     it is read from the directory k4opt was started in, and the study runs in another."""
-    if name not in ("PATH", "K4GEO") and overlays.role_of(name) is None:
+    if (
+        name not in ("PATH", "CMAKE_PREFIX_PATH", *_builds.CHECKOUTS)
+        and overlays.role_of(name) is None
+    ):
         return value
 
     def there(found: re.Match[str]) -> str:
@@ -463,6 +535,10 @@ def _beside(entry: str, listed: Mapping[str, Path]) -> dict[str, Path] | None:
     return found
 
 
+def _real(path: str) -> str:
+    return os.path.realpath(path)
+
+
 def _of_namespaces(entry: str) -> dict[str, Path]:
     """The files of the packages without ``__init__.py`` in the site directory ``entry``: also the
     libraries and data of a wheel (``nvidia/…``), which may hold no module at all."""
@@ -488,7 +564,9 @@ def _for_any_python(program: str, directory: str) -> bytes | None:
         if file.read(2) != b"#!":  # compiled, and maybe large
             return None
         script = b"#!" + file.read()
-    given = (os.path.normpath(directory), os.path.realpath(directory))
+    # what "pip install --user" writes runs on the environment it was called in
+    own = os.path.join(sys.prefix, "bin") if sys.prefix != sys.base_prefix else directory
+    given = {path(each) for each in (directory, own) for path in (os.path.normpath, _real)}
     pythons = tuple(os.fsencode(os.path.join(each, "python")) for each in given)
     first, _, rest = script.partition(b"\n")
     if first == b"#!/bin/sh" and rest.startswith(b"'''exec' "):

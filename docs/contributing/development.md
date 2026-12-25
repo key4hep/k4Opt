@@ -63,6 +63,11 @@ gh workflow run ci.yml --ref <branch>
 gh workflow run ci.yml --ref <branch> -f tests=tests/integration/execution
 ```
 
+The nightly run uses the newest Key4hep nightly, so it is where a change in Key4hep that breaks k4opt
+shows up. `tests/integration/optimization/test_local_builds.py` checks what k4opt assumes of local
+builds: the variables `k4_local_repo` sets, and that a real package, built and copied, runs from its
+copy.
+
 Dependency updates are proposed weekly by Dependabot and merge once the required checks pass.
 
 ## Conventions

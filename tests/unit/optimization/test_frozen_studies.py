@@ -4,9 +4,12 @@ with jobs run by the fake Slurm (:mod:`tests.support.fake_slurm`)."""
 
 from __future__ import annotations
 
+import argparse
 import hashlib
+import io
 import json
 import os
+import shutil
 import subprocess
 import textwrap
 import time
@@ -15,6 +18,9 @@ from pathlib import Path
 
 import pytest
 
+from k4opt.execution import _placement
+from k4opt.execution.batch import _relay
+from k4opt.execution.cli import Steps, _started_here
 from tests.support.fake_slurm import FakeSlurm
 from tests.support.shell import Shell, write
 from tests.support.stack import FAKE_STACK
@@ -259,6 +265,62 @@ def test_a_study_of_copies_is_one_of_its_workspace(tmp_path: Path, slurm: FakeSl
     assert "was changed since it was made (evaluators/helper.py)" in said
 
 
+def test_a_study_started_from_python_resumes_as_it_was_started(
+    tmp_path: Path, slurm: FakeSlurm
+) -> None:
+    """Without copies, on this machine: from copies it would be other software."""
+    scan = Scan(tmp_path, slurm)
+    study = str(scan.workspace / "studies" / "scan.yaml")
+    start = f"""
+import sys
+from k4opt.optimization import load_study, optimize
+optimize(load_study({study!r}), {str(scan.output)!r}, trials=1, workers=1)
+"""
+    scan.shell.run("python3", "-P", "-c", start)
+    said, _ = (refused := scan.start("slurm", "--resume")).communicate(timeout=60)
+    assert refused.returncode == 1 and "started without copies" in said, said
+    said, _ = (resumed := scan.start("local", "--resume")).communicate(timeout=120)
+    assert resumed.returncode == 0, said
+    assert len(scan.ran()) == 3 and not (scan.output.parent / ".k4opt").exists()
+
+
+@pytest.mark.parametrize(
+    ("changed", "options", "expected"),
+    [
+        (("minimize", "smaller"), (), "smaller"),
+        ((), ("--trials", "0"), "trials must be a positive integer"),
+    ],
+)
+def test_a_mistake_in_the_study_is_said_before_anything_is_copied(
+    tmp_path: Path,
+    slurm: FakeSlurm,
+    changed: tuple[str, ...],
+    options: tuple[str, ...],
+    expected: str,
+) -> None:
+    scan = Scan(tmp_path, slurm)
+    study = scan.workspace / "studies" / "scan.yaml"
+    if changed:
+        study.write_text(study.read_text().replace(*changed))
+    for on in ("local", "slurm"):
+        said, _ = (refused := scan.start(on, *options)).communicate(timeout=60)
+        assert refused.returncode == 1 and expected in said, said
+    assert not (scan.output.parent / ".k4opt").exists()
+
+
+def test_a_study_that_resumes_in_this_process_keeps_its_ticket_and_its_relay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    done: list[str] = []
+    monkeypatch.setattr(_placement, "needs_ticket", lambda profile, paths: True)
+    monkeypatch.setattr(_placement, "keep_credentials", lambda warn: done.append("ticket"))
+    monkeypatch.setattr(_relay, "claim", lambda: done.append("relay"))
+    write(tmp_path / "scan" / "study.json", "{}")
+    args = argparse.Namespace(study="scan.yaml", output=str(tmp_path / "scan"), resume=True)
+    assert _started_here(args, 2, io.StringIO(), Steps(io.StringIO())) == 2
+    assert sorted(done) == ["relay", "ticket"]
+
+
 def test_a_study_runs_the_code_of_a_clone_in_its_workspace_and_may_write_beside_it(
     tmp_path: Path, slurm: FakeSlurm
 ) -> None:
@@ -287,6 +349,27 @@ Path(__file__).with_name("cache.txt").write_text("")
     (scan.output / "launch.json").write_text(json.dumps(launch))
     scan.say(*start, str(scan.output), "--resume", "--trials", "2")
     scan.say(*start, str(scan.output.with_name("next")), "--trials", "1")
+    assert len(scan.ran()) == 2
+
+
+def test_a_geometry_named_by_its_absolute_path_is_the_one_the_study_was_started_with(
+    tmp_path: Path, slurm: FakeSlurm
+) -> None:
+    scan = Scan(tmp_path, slurm)
+    k4geo = tmp_path / "k4geo"  # no checkout: only K4GEO says what its root is
+    shutil.copytree(GEOMETRY, k4geo)
+    (libraries := tmp_path / "mylibs").mkdir()
+    given = os.environ.get("LD_LIBRARY_PATH", "")
+    scan.shell.variables |= {"K4GEO": str(k4geo), "LD_LIBRARY_PATH": f"{libraries}:{given}"}
+    problem = scan.workspace / "problems" / "p.yaml"
+    problem.write_text(problem.read_text().replace("compact/", f"{k4geo}/compact/"))
+    start = ("optimize", str(scan.workspace / "studies" / "scan.yaml"), "--output")
+    said = scan.say(*start, str(scan.output), "--trials", "1")
+    assert f"{libraries} (LD_LIBRARY_PATH) is not copied: changing it stops the study" in (
+        " ".join(said.split())
+    )
+    shutil.rmtree(k4geo)
+    scan.say(*start, str(scan.output), "--resume", "--trials", "2")
     assert len(scan.ran()) == 2
 
 

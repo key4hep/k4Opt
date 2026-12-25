@@ -139,10 +139,11 @@ on a batch profile that leaves it out:
 | --- | --- |
 | The environment | The variables of the shell you start k4opt in, so that every job runs what you would run there. |
 | Your Python code | Copies of k4opt, of the packages in your virtual environment and in `~/.local`, of the local directories on `PYTHONPATH`, and of the programs the packages installed. Python finds them in the same order as in your shell. |
-| `HOME` | Yours. For batch jobs, if the batch machines see it. Otherwise your home on the shared filesystem (at CERN: `/afs/cern.ch/user/<initial>/<user>`). Set for k4opt and every job, also before the lines of a profile's own `environment` that do not set it, so that all of them read the same files from it. |
+| Your builds of Key4hep packages | Copies of the installations `k4_local_repo` put in front of the stack, and of your own k4geo and CLDConfig (`K4GEO`, `CLDCONFIG`). Every variable that led to a build leads to its copy. |
+| `HOME` | Yours. For batch jobs, if the batch machines see it. Otherwise your home on the shared filesystem (at CERN: `/afs/cern.ch/user/<initial>/<user>`). Set for k4opt and every job, also before the lines of a profile's own `environment` that do not set it, so that all of them read the same files from it. A study started on this machine with a home the batch machines do not see resumes on this machine only. |
 | The workspace | A copy of its files: in a git checkout, also of a directory inside it, what git tracks and does not ignore, with submodules and other repositories in it; otherwise everything but caches, virtual environments and k4opt outputs. Files named like credentials (`.env`, `.netrc`, `*.pem`, `*.key`, …) are left out, and k4opt says so. At most 1 GB. |
 
-You can edit, update or delete what was copied while a study runs. Copies go to
+You can edit, update, rebuild or delete what was copied while a study runs. Copies go to
 `.k4opt/snapshots/` in the directory that holds the output. Each is named by a hash
 of its content, so identical code is stored once however many studies run it, and deleting that
 directory removes them.
@@ -151,10 +152,20 @@ A directory on `PYTHONPATH` is copied with the files beside its modules, which t
 without `node_modules`, caches and k4opt outputs. The first copy of your packages to EOS takes about
 a minute for 1,500 files. So keep only code in such a directory.
 
-**Not copied, and checked.** These stay where they are. k4opt names the Python code among them as it
-starts. Batch machines must see them, and a change stops the study until it is undone:
+**Your builds.** Before the study starts, k4opt checks that the copied programs and libraries load
+what the originals do. If a build has to stay where it is and uses another of your builds, that one
+stays too. Of your own k4geo or CLDConfig, the files Git ignores and build directories are left out.
+A problem may name its geometry by the absolute path in your k4geo: the study reads it from the copy.
 
-- local builds of Key4hep packages (`k4_local_repo`), with their Python modules, and a local `K4GEO`;
+**Not copied, and checked.** These stay where they are. k4opt names them as it starts and says why a
+build could not be copied. Batch machines must see them, and a change stops the study until it is
+undone:
+
+- a build whose copy might still use the original: one that contains the path of its own files, or
+  links to its build directory, or has a file you cannot read;
+- a library directory you added to `LD_LIBRARY_PATH` by hand, and other local software that
+  `CMAKE_PREFIX_PATH` does not name;
+- a k4geo or CLDConfig of your own with links to files elsewhere;
 - a Python directory of more than 50,000 files, or with more than 1 GB of data beside its modules;
 - a package installed with `pip install -e` whose copy Python might not use: one built with
   meson-python or scikit-build-core, a namespace package, or one of hatchling's `dev-mode-exact`.

@@ -100,10 +100,14 @@ class Checkout:
 
 
 _COPIES: dict[Path, Checkout] = {}
+_ORIGINALS: dict[str, str] = {}
 
 
-def copied(copies: Mapping[Path, Checkout]) -> None:
-    """Say that this process runs from ``copies``: what git said of each before it was copied."""
+def copied(copies: Mapping[Path, Checkout], originals: Mapping[str, str] | None = None) -> None:
+    """Say that this process runs from ``copies``: what git said of each before it was copied; and
+    what its software was copied from (``originals``, by the directory of the copy)."""
+    _ORIGINALS.clear()
+    _ORIGINALS.update({os.path.realpath(at): path for at, path in (originals or {}).items()})
     _COPIES.clear()
     _COPIES.update({Path(os.path.realpath(copy)): said for copy, said in copies.items()})
 
@@ -113,6 +117,23 @@ def _copy_of(path: Path) -> tuple[Path, Checkout] | None:
     real = Path(os.path.realpath(path))
     found = [(copy, said) for copy, said in _COPIES.items() if real.is_relative_to(copy)]
     return max(found, key=lambda each: len(each[0].parts), default=None)  # a checkout in another
+
+
+def copied_git(path: Path) -> GitInfo | None:
+    """The git revision of what the copy (:func:`copied`) that holds ``path`` was made from,
+    ``None`` for no copy."""
+    copy = _copy_of(path)
+    return None if copy is None else copy[1].git
+
+
+def original(path: str) -> str:
+    """Where the software in the file or directory ``path`` was copied from (:func:`copied`),
+    ``path`` itself for no copy: what it is now, which may have changed since."""
+    real = os.path.realpath(path)
+    for copy, said in _ORIGINALS.items():
+        if real == copy or real.startswith(f"{copy}/"):
+            return said + real.removeprefix(copy)
+    return path
 
 
 def in_copy(path: str | os.PathLike[str]) -> bool:

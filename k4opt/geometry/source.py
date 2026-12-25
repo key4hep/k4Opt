@@ -21,7 +21,8 @@ from k4opt.geometry.discovery import Catalog, discover
 from k4opt.geometry.errors import SourceError
 from k4opt.geometry.includes import external_files
 from k4opt.geometry.overrides import Override, ResolvedOverride, resolve_overrides
-from k4opt.revision import GitInfo, detect_git, git_toplevel
+from k4opt.revision import GitInfo, copied_git, detect_git, git_toplevel, original
+from k4opt.workspace import as_given
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from k4opt.geometry.materialize import MaterializationResult
@@ -66,6 +67,17 @@ def _detect_root(compact: Path) -> Path:
     return Path(realpath(compact.parent))
 
 
+def _as_copied(compact: Path) -> Path:
+    """The absolute path ``compact`` as the study reads it: a file of the tree ``$K4GEO`` was
+    copied from, which may have changed since, in the copy."""
+    k4geo = os.environ.get(K4GEO_ENV)
+    if k4geo and (tree := original(k4geo)) != k4geo:
+        below = _below(Path(realpath(tree)), compact)
+        if below is not None and is_file(Path(k4geo) / below):
+            return Path(k4geo) / below
+    return compact
+
+
 def resolve_geometry(
     compact: str | os.PathLike[str], root: str | os.PathLike[str] | None
 ) -> tuple[Path, str]:
@@ -73,7 +85,8 @@ def resolve_geometry(
 
     * relative ``compact`` without ``root``: relative to ``$K4GEO``;
     * absolute ``compact`` without ``root``: root is ``$K4GEO`` when the file lies inside it,
-      otherwise the enclosing git checkout, otherwise the file's directory;
+      otherwise the enclosing git checkout, otherwise the file's directory; in a study that runs
+      from copies, a file of the user's own k4geo is read from its copy;
     * with ``root``: ``compact`` is relative to ``root`` (or absolute and inside it).
     Environment variables (``$K4GEO/...``) are expanded in both. An absolute ``compact`` is
     inside a root when one of the directories it is named in is that root; below it, the path
@@ -100,6 +113,7 @@ def resolve_geometry(
             raise SourceError(f"${K4GEO_ENV}={k4geo!r} is not an existing directory")
         root_real = Path(realpath(k4geo))
     else:
+        compact_text = str(_as_copied(Path(os.path.normpath(compact_text))))
         if not is_file(Path(compact_text)):
             raise SourceError(f"geometry {compact_text!r} not found")
         root_real = _detect_root(Path(os.path.normpath(compact_text)))
@@ -131,12 +145,16 @@ class GeometrySource:
     how both are determined from what the caller passed.
     """
 
-    __slots__ = ("_compact", "_root")
+    __slots__ = ("_compact", "_copied", "_git", "_root")
 
     def __init__(
         self, compact: str | os.PathLike[str], root: str | os.PathLike[str] | None = None
     ) -> None:
         self._root, self._compact = resolve_geometry(compact, root)
+        # what this process knows of a study's copy, and one this is sent to does not
+        root_ = str(self._root)
+        self._copied = original(root_) != root_ or as_given(root_) != root_
+        self._git = copied_git(self._root)
 
     @property
     def root(self) -> Path:
@@ -168,7 +186,7 @@ class GeometrySource:
 
     def git_info(self) -> GitInfo | None:
         """The git revision of the checkout containing the root, ``None`` when unavailable."""
-        return detect_git(self._root)
+        return self._git if self._copied or self._git else detect_git(self._root)
 
     def resolve(
         self, overrides: Iterable[Override], catalog: Catalog | None = None

@@ -78,9 +78,10 @@ Running on Slurm (profile perlmutter, from ~/.config/k4opt/profiles.yaml)
 from: the same Key4hep build, your Python packages and their programs, and the variables you
 exported, such as `LD_LIBRARY_PATH` or a constant your evaluator reads.
 
-- Local software that is not Python (a C++ build, your own k4geo) is listed by the variable that
-  leads to it and is **not copied**. Put it on a filesystem the compute nodes see. Changing it while
-  the study runs stops the study, so install a rebuild into another directory.
+- Your own builds of Key4hep packages (`k4_local_repo`), and your own k4geo and CLDConfig, are
+  marked `(yours, copied)`: you can change and rebuild them while the study runs.
+- Local software marked `(not copied: do not change it)`, or listed with the variable that leads to
+  it, is used where it is. Put it on a filesystem the compute nodes see. Changing it stops the study.
 - A variable that names a credential, or whose value looks like one, does not reach the jobs.
 
 [What k4opt copies and what it does not](../reference/profiles.md#what-is-settled-automatically)

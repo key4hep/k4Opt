@@ -22,9 +22,9 @@ study in locally.
   changes, and a nightly stack changes when it is rebuilt.
 
 Your checkout can stay where it is, on any disk. k4opt copies what the study runs (the
-workspace's files and your Python packages) next to the output, in `.k4opt/snapshots`, and runs
-from the copy. You can keep editing your checkout while the study runs. Files that did not
-change since an earlier study are not copied again.
+workspace's files, your Python packages and your own builds of Key4hep packages) next to the output,
+in `.k4opt/snapshots`, and runs from the copy. You can keep editing your checkout while the study
+runs. Files that did not change since an earlier study are not copied again.
 
 The programs your Python packages installed are copied too. Packages installed with `pip install -e`
 are copied where possible. Those of a few build tools (meson-python, for example) have to stay where
@@ -103,8 +103,9 @@ Running on HTCondor (profile condor, built in)
   jobs       up to 100 at once, at most 8 h and 8 GB each (--jobs, --runtime, --memory)
   output     /eos/user/j/jdoe/runs/my-study  (results, and each task's log)
   software   Key4hep devkey-head/Tue/x86_64-el9-gcc16-opt
-             ~/k4geo  (K4GEO)
              k4opt and your Python packages (5120 files, 95 MB), copied
+             ~/k4geo/install  (yours, copied)
+             ~/k4geo  (yours, copied)
              the 187 environment variables of your shell
   k4opt      ~/k4Opt (commit 1a2b3c4)
   code       ~/my-workspace (214 files, 1 MB), copied
@@ -116,9 +117,10 @@ Running on HTCondor (profile condor, built in)
 from: the same Key4hep build, your Python packages and their programs, and the variables you
 exported, such as `LD_LIBRARY_PATH` or a constant your evaluator reads.
 
-- Local software that is not Python (a C++ build, your own k4geo) is listed by the variable that
-  leads to it and is **not copied**. Put it on EOS or AFS. Changing it while
-  the study runs stops the study, so install a rebuild into another directory.
+- Your own builds of Key4hep packages (`k4_local_repo`), and your own k4geo and CLDConfig, are
+  marked `(yours, copied)`: you can change and rebuild them while the study runs.
+- Local software marked `(not copied: do not change it)`, or listed with the variable that leads to
+  it, is used where it is. Put it on EOS or AFS. Changing it stops the study.
 - A variable that names a credential, or whose value looks like one, does not reach the jobs.
 
 [What k4opt copies and what it does not](../reference/profiles.md#what-is-settled-automatically)

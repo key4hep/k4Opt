@@ -385,6 +385,37 @@ def test_a_link_to_a_copied_file_leads_to_the_copy_and_a_link_is_never_a_file(
     )  # nor a link to one file a link to another with the same content
 
 
+@pytest.mark.parametrize("git", [False, True])
+def test_a_link_to_a_directory_leads_to_the_copy_of_it(tmp_path: Path, git: bool) -> None:
+    root = tmp_path / "hub"
+    (root / "compact" / "v2").mkdir(parents=True)
+    (root / "compact" / "v2" / "det.xml").write_text("<a/>")
+    (root / "compact" / "v1").symlink_to("v2")
+    (root / "absolute").symlink_to(root / "compact")
+    (root / "compact" / "top").symlink_to("..")
+    (root / "outside").symlink_to("/usr/lib")
+    if git:
+        for command in (["init", "-q"], ["add", "."]):
+            subprocess.run(["git", "-C", str(root), *command], check=True)
+    files = _snapshot.workspace_files(root)
+    assert _snapshot.links_of(files) == {
+        "compact/v1": "compact/v2",
+        "absolute": "compact",
+        "compact/top": ".",
+        "outside": os.path.realpath("/usr/lib"),
+    }
+    part = _snapshot.make("workspace", files, tmp_path / "shared")
+    copy = tmp_path / "shared" / part.name
+    shutil.rmtree(root)
+    assert (copy / "absolute" / "v1" / "det.xml").read_text() == "<a/>"
+    assert os.readlink(copy / "compact" / "top") == ".."
+    assert _snapshot.verified(copy) == part.hashes
+    (copy / "compact" / "v1").unlink()
+    (copy / "compact" / "v1").symlink_to("/usr/lib")
+    with pytest.raises(RunError):
+        _snapshot.verified(copy)
+
+
 def test_a_workspace_that_holds_data_is_refused_with_where_it_is(tmp_path: Path) -> None:
     root = workspace(tmp_path / "hub")
     shutil.rmtree(root / ".git")
@@ -422,7 +453,7 @@ def test_the_environment_is_the_one_frozen_with_a_home_the_jobs_have(
     bare = Profile("condor", "htcondor", jobs=100)
     # HOME first, also where the jobs have this one: the coordinator and its jobs read the same
     # files from it, whatever HOME their machine gives them
-    frozen = Frozen(("export A=1", "export B=2"), (), (), (), ())
+    frozen = Frozen(("export A=1", "export B=2"), (), (), (), (), {}, {})
     made = _placement.settled(bare, unreachable=seen(), frozen=frozen)
     assert made.environment == (f"export HOME={home}", "export A=1", "export B=2")
     assert made.htcondor == {"directory": home / ".cache" / "k4opt" / "htcondor"}
@@ -582,7 +613,7 @@ def test_what_the_jobs_would_not_see_is_copied_beside_the_output(
     output = tmp_path / "eos" / "runs" / "scan"
     output.parent.mkdir(parents=True)
     part = _snapshot.Part("python-0123456789abcdef", 7, 700, {})
-    frozen = Frozen(("export A=1",), (part, replace(part, name="site-0")), (), (), ())
+    frozen = Frozen(("export A=1",), (part, replace(part, name="site-0")), (), (), (), {}, {})
     monkeypatch.setattr(_environment, "frozen", lambda into, unreachable, bar=None: frozen)
     unreachable = seen(tmp_path / "local")
     copy = _placement.copied(root, output, unreachable, software=True)
@@ -672,7 +703,15 @@ def test_what_a_study_runs_on_is_said_without_a_value(tmp_path: Path) -> None:
     profile = Profile(
         "condor", "htcondor", environment=lines, settings=settings, memory=4 * 10**9, runtime=28800
     )
-    frozen = Frozen(lines, (), ("MY_URL",), tuple(f"/home/me/{n}" for n in range(5)), kept)
+    frozen = Frozen(
+        lines,
+        (),
+        ("MY_URL",),
+        tuple(f"/home/me/{n}" for n in range(5)),
+        kept,
+        {"build-0": "/home/me/k4geo"},
+        {"/home/me/project": "it holds no file to copy"},
+    )
     copy = _placement.Copied(
         snapshots,
         "workspace-0123456789abcdef",
@@ -680,6 +719,7 @@ def test_what_a_study_runs_on_is_said_without_a_value(tmp_path: Path) -> None:
         Path("/home/me/k4OptHub"),
         {"workspace": (214, 1_400_000), "software": (5120, 95 * 1024**2)},
         kept=kept,
+        originals=dict(frozen.originals),
         frozen=frozen,
     )
     said = _placement.described(profile, 60, copy, output=Path("/eos/runs/scan")).splitlines()
@@ -692,8 +732,9 @@ def test_what_a_study_runs_on_is_said_without_a_value(tmp_path: Path) -> None:
         f"             {libraries}/a.so  (LD_PRELOAD)",
         f"             {libraries}/b.so  (LD_PRELOAD)",
         "             k4opt and your Python packages (5120 files, 95 MB), copied",
-        f"             {tmp_path}/helpers  (Python code, not copied: do not change it)",
-        "             /home/me/project  (Python code, not copied: do not change it)",
+        "             /home/me/k4geo  (yours, copied)",
+        f"             {tmp_path}/helpers  (not copied: do not change it)",
+        "             /home/me/project  (not copied: do not change it) (it holds no file to copy)",
         "             the 6 environment variables of your shell",
         "             without MY_URL: its value looks like a secret",
         "             PATH without /home/me/0, /home/me/1, /home/me/2 and 2 more: not seen by the "
@@ -1473,7 +1514,7 @@ def test_a_resume_knows_of_the_copy_all_that_its_launch_says(
     who = ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false")
     for command in (["init", "-q"], ["add", "."], ["commit", "-qm", "all"]):
         subprocess.run(["git", "-C", str(root), *who, *command], check=True)
-    frozen = Frozen((), (), (), (), ("/home/me/project",))
+    frozen = Frozen((), (), (), (), ("/home/me/project",), {}, {})
     monkeypatch.setattr(_environment, "frozen", lambda *_: frozen)
     said = revision.Checkout(
         revision.GitInfo("a" * 40, False), revision.Origin(None, "a" * 40, ".")
@@ -1602,3 +1643,20 @@ def test_a_home_reached_through_a_link_keeps_its_credentials_too(
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     subprocess.run(["git", "init", "-q", str(real)], check=True)
     assert _snapshot.workspace_files(real) == {}  # as a study's workspace is: by its real path
+
+
+def test_who_can_read_the_values_is_looked_at_also_where_the_user_is_not_known(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A container may have no entry of the user in its passwd."""
+    where = Path("/afs/cern.ch/user/s/someone/.config/k4opt/environments")
+    rights = "Normal rights:\n  someone rlidwka\n"
+    monkeypatch.setattr(_placement, "writable", lambda directory: None)
+    monkeypatch.setattr(_placement.pwd, "getpwuid", lambda uid: {}[uid])
+    monkeypatch.setenv("USER", "someone")
+    done = SimpleNamespace(stdout=rights)
+    monkeypatch.setattr(_placement.subprocess, "run", lambda *args, **more: done)
+    _placement.private(where)
+    done.stdout = f"{rights}  system:anyuser rl\n"
+    with pytest.raises(RunError, match="can be read by system:anyuser, "):
+        _placement.private(where)

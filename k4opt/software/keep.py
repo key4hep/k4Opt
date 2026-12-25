@@ -45,6 +45,7 @@ from typing import Any, Literal
 import k4opt
 from k4opt.geometry import GeometryError, GeometrySource
 from k4opt.jsonio import PRIVATE, publish, replace
+from k4opt.revision import original
 from k4opt.software.errors import SoftwareError
 from k4opt.software.identity import Software, compared_variables
 from k4opt.software.observe import STACK, _undeclared, load
@@ -252,13 +253,19 @@ def take(
         document["release"] = {**release.to_dict(), "manifests": manifests}
     # the study's own files are its records, never part of a checkout it lies in
     outside = [str(directory.parent)]
-    found = origins(software.local, release, outside)
-    code = checkout(os.path.dirname(os.path.abspath(k4opt.__file__)), release, outside)
-    if code is not None and all(code.prefix != (o.git.checkout if o.git else None) for o in found):
-        found.append(code)  # k4opt run from its checkout, not through a search path
-    document["k4opt"] = None if code is None else code.prefix
-    for origin in found:
-        document["origins"].append(_origin(store, problems, origin))
+    package = os.path.dirname(os.path.abspath(k4opt.__file__))
+    before = _kept_before(directory, software) if original(package) != package else None
+    if before is not None:  # a resume from copies, whose originals may have changed since
+        document["origins"], document["k4opt"] = before["origins"], before["k4opt"]
+    else:
+        found = origins(software.local, release, outside)
+        code = checkout(original(package), release, outside)
+        checkouts = {origin.git.checkout for origin in found if origin.git}
+        if code is not None and code.prefix not in checkouts:
+            found.append(code)  # k4opt run from its checkout, not through a search path
+        document["k4opt"] = None if code is None else code.prefix
+        for origin in found:
+            document["origins"].append(_origin(store, problems, origin))
     document["steering"] = _steering(store, problems, identity, release)
     document["geometry"] = _geometry(store, problems, identity)
     document["evaluators"] = _evaluators(store, problems, identity)
@@ -274,6 +281,17 @@ def take(
     with contextlib.suppress(FileExistsError):  # the same state, kept before
         publish(path, text, private=True)
     return Taken(path, tuple(problems))
+
+
+def _kept_before(directory: Path, software: Software) -> dict[str, Any] | None:
+    """What an earlier session of the study on the same ``software`` kept in ``directory``."""
+    said = json.loads(json.dumps(software.to_dict()))
+    for path in sorted(directory.glob("software-*.json")):
+        with contextlib.suppress(OSError, ValueError):
+            document = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(document, dict) and document.get("software") == said:
+                return document
+    return None
 
 
 def _kept(store: Store, problems: list[str], what: str, data: bytes) -> str | None:

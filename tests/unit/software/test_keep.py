@@ -14,6 +14,8 @@ from typing import Any
 
 import pytest
 
+import k4opt
+from k4opt import revision
 from k4opt.software import Software, SoftwareError, keep
 from k4opt.software.keep import Store, commitment, keep_inputs, keep_used, take
 from k4opt.software.stack import Release
@@ -136,6 +138,35 @@ def test_a_session_keeps_the_release_its_local_builds_and_its_changed_steering(
     again = take(directory, software, identity_of(job))
     assert again.path == taken.path
     assert len(list(directory.glob("software-*.json"))) == 1
+
+
+def test_a_resume_from_copies_keeps_what_they_were_made_from_not_what_that_is_now(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(revision, "_ORIGINALS", {})
+    monkeypatch.setattr(revision, "_COPIES", {})
+    repo = checkout(tmp_path)
+    source = repo / "src" / "DDCaloHitCreator.cc"
+    source.write_text("energy = 1.05 * eCalToEMGeV * hit;\n")
+    prefix, copy = build(repo), tmp_path / "copies" / "build-0"
+    shutil.copytree(prefix, copy, symlinks=True)
+    package = str(Path(k4opt.__file__).resolve().parent)
+    revision.copied({}, {str(copy): str(prefix), package: str(repo / "src")})
+    software = Software.now(variables(copy), site=[])
+    directory = tmp_path / "study" / "software"
+
+    def kept() -> dict[str, Any]:
+        taken = take(directory, software, identity_of(tmp_path / "none"))
+        document: dict[str, Any] = json.loads(taken.path.read_text())
+        return document
+
+    first = kept()
+    (built,) = first["origins"]
+    assert built["git"]["checkout"] == str(repo) == first["k4opt"]  # k4opt's own checkout too
+    source.write_text("energy = 2 * eCalToEMGeV * hit;\n")  # after the study was started
+    assert kept() == first
+    shutil.rmtree(repo)
+    assert kept() == first
 
 
 def test_the_stacks_own_job_directory_keeps_nothing(

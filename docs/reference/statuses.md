@@ -45,9 +45,9 @@ retried twice; a trial whose evaluation is lost three times in one session stops
 once. No trial counts towards `--trials` until it has a result.
 
 A study also stops when something all its trials run on changes and was
-[not copied](../guides/large-studies.md#keep-working-while-it-runs): a C++ build, your own k4geo, a
-file outside the workspace. Undo the change and `--resume` evaluates
-the trials that were under way again; to keep the change, start a new study.
+[not copied](../guides/large-studies.md#keep-working-while-it-runs): a file outside the workspace, or
+a local build k4opt named as it started. Undo the change and `--resume` evaluates the trials that
+were under way again; to keep the change, start a new study.
 
 ## Exit codes
 

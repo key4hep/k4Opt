@@ -78,9 +78,10 @@ every resume, since stopping it is no verdict on it.
 
 ## Keep working while it runs
 
-`k4opt optimize` and `k4opt evaluate` first copy your workspace, k4opt and your Python packages, then
-run from the copies. So you can edit an evaluator, install a package or switch the Git branch while
-a study runs. It does not notice, and your change takes effect in the next study you start.
+`k4opt optimize` and `k4opt evaluate` first copy your workspace, k4opt, your Python packages, your
+own builds of Key4hep packages (`k4_local_repo`), and your own k4geo and CLDConfig (`K4GEO`,
+`CLDCONFIG`), then run from the copies. So you can edit an evaluator, install a package, rebuild a
+library or switch the Git branch while a study runs. It does not notice, and your change takes effect in the next study you start.
 
 The copies are in `.k4opt/snapshots/` beside the output. Studies with the same code share them. The
 first copy takes seconds on a local disk and a few minutes on EOS. A study can resume, and its trials
@@ -91,8 +92,10 @@ Not everything is copied:
 
 - **Files that Git ignores**, such as large data files. Name them in the problem by their absolute
   path. They are read where they are.
-- **Local builds of Key4hep packages, your own k4geo and input files outside the workspace.** Changing
-  one stops the study. While it runs, install a rebuild into another directory.
+- **Input files outside the workspace**, such as event files. They can be too large to copy.
+  Changing one stops the study.
+- **A few local builds**, whose copy might still use the original. k4opt names them as it starts.
+  Changing one stops the study, so install a rebuild into another directory while it runs.
 - **Credentials.** A variable such as `HF_TOKEN` stays set, but k4opt never writes it down.
 
 [What k4opt copies and what it does not](../reference/profiles.md#what-is-settled-automatically)
