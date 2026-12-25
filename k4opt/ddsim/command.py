@@ -70,7 +70,7 @@ _SEVERAL = ("meta.eventParameters", "meta.runParameters")
 # options k4opt refuses although it does not set them, with the reason
 _REFUSED = {
     "steeringFile": "ddsim executes it as Python, which can change anything k4opt sets",
-    "skipNEvents": "it changes which events are simulated, which the problem defines",
+    "skipNEvents": "k4opt chooses the events: the file's first, or others for a replicate",
     "dumpParameter": "ddsim prints its configuration and exits without simulating",
     "dumpSteeringFile": "ddsim prints a steering file and exits without simulating",
     "gdb": "it runs ddsim under a debugger",
@@ -411,7 +411,13 @@ def threads(options: Mapping[str, Json]) -> int:
     return 1 if value is None else _threads(value, f"simulation.{THREADS}")
 
 
-def _check_run(events: int, seed: int | None, particle_gun: Json, input_file: Path | None) -> None:
+def _check_run(
+    events: int,
+    seed: int | None,
+    particle_gun: Json,
+    input_file: Path | None,
+    first_event: int | None = None,
+) -> None:
     """Raise :class:`DdsimError` unless ``events`` is a positive integer, ``seed`` an integer or
     ``None`` and exactly one of ``particle_gun`` and ``input_file`` gives the primaries."""
     if isinstance(events, bool) or not isinstance(events, int) or events < 1:
@@ -423,6 +429,13 @@ def _check_run(events: int, seed: int | None, particle_gun: Json, input_file: Pa
             "generation: set exactly one of particle_gun and input_file "
             f"(got {'both' if input_file is not None else 'neither'})"
         )
+    if first_event is not None and (
+        isinstance(first_event, bool)
+        or not isinstance(first_event, int)
+        or first_event < 1
+        or input_file is None
+    ):
+        raise DdsimError(f"first_event is of an input file, after its first, got {first_event!r}")
 
 
 def ddsim_arguments(
@@ -433,13 +446,15 @@ def ddsim_arguments(
     seed: int | None,
     particle_gun: Json = None,
     input_file: Path | None = None,
+    first_event: int | None = None,
     options: Mapping[str, Json],
 ) -> tuple[str, ...]:
     """The arguments of ``ddsim`` (without the executable): managed ones, then ``options``.
 
     The primaries come from exactly one of ``particle_gun`` (see :func:`particle_gun_args`) and
     ``input_file``, an event file that ``ddsim`` reads with ``--inputFiles`` (it picks the
-    reader from the file extension and validates the content). ``options`` follow in order,
+    reader from the file extension and validates the content), from its event ``first_event`` on,
+    counted from 0 (``--skipNEvents``), if given. ``options`` follow in order,
     translated by :func:`option_args`; one that sets an option managed by k4opt raises
     :class:`DdsimError` instead of silently winning or losing. ``events`` must be a positive
     integer and ``seed`` an integer or ``None``.
@@ -448,7 +463,7 @@ def ddsim_arguments(
     number (``--random.enableEventSeed``). Candidates simulated with one seed then get the same
     primaries, event by event, whatever each does with its random numbers.
     """
-    _check_run(events, seed, particle_gun, input_file)
+    _check_run(events, seed, particle_gun, input_file, first_event)
     user = option_args(options)
     managed = [
         f"--compactFile={compact}",
@@ -459,6 +474,7 @@ def ddsim_arguments(
             if input_file is None
             else (f"--inputFiles={input_file}",)
         ),
+        *(() if first_event is None else (f"--skipNEvents={first_event}",)),
     ]
     if seed is not None:
         managed += [f"--random.seed={seed}", "--random.enableEventSeed"]

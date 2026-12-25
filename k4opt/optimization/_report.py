@@ -99,6 +99,7 @@ def render_preview(preview: Preview, out: TextIO) -> None:
                 lines.append(f"  {sample}/{name}: the file {stage.file}, no seed")
             elif stage.events is not None or stage.seed is not None:
                 made = [] if stage.events is None else [f"{stage.events} events"]
+                made += [] if stage.first_event is None else [f"after {stage.first_event} others"]
                 made += [] if stage.seed is None else [f"seed {stage.seed}"]
                 lines.append(f"  {sample}/{name}: {', '.join(made)}")
     lines += [

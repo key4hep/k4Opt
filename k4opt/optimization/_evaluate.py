@@ -16,7 +16,7 @@ import hashlib
 import os
 import signal
 import threading
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
@@ -33,11 +33,17 @@ from k4opt.execution import (
 )
 from k4opt.execution.batch import Batch
 from k4opt.geometry import Parameter as GeometryParameter
+from k4opt.optimization._events import check_generated
 from k4opt.optimization._lock import Lock
 from k4opt.optimization._spec import StudySpec
 from k4opt.optimization.errors import OptimizationError
 from k4opt.problem import ProblemSpec, Statistics
-from k4opt.problem.candidate import Configuration, validate_candidate, with_defaults
+from k4opt.problem.candidate import (
+    Configuration,
+    check_replicate,
+    validate_candidate,
+    with_defaults,
+)
 from k4opt.program import Observation
 
 
@@ -166,6 +172,14 @@ def evaluation_owner(output: str | os.PathLike[str]) -> str:
     return f"evaluate-{hashlib.sha256(os.fsencode(path)).hexdigest()[:16]}"
 
 
+def _check_events(study: StudySpec, replicate: int, supplied: Collection[str]) -> None:
+    """Raise what a wrong ``replicate``, wrong statistics or too few events in a generation file
+    raise, before the study is opened."""
+    study.check_statistics()
+    check_replicate(study.problem, replicate, supplied)
+    check_generated(study, replicate, supplied)
+
+
 def preview(
     study: StudySpec,
     values: Mapping[str, Scalar] | None = None,
@@ -180,6 +194,7 @@ def preview(
     ``k4opt evaluate --dry-run``. ``warn`` is called with each of the session's warnings. Raises
     :class:`~k4opt.evaluation.CandidateRejected` if an evaluator's ``check`` rejects it."""
     candidate = candidate_of(study, values)
+    _check_events(study, replicate, inputs or ())
     # nothing runs: nothing to observe
     with _open(study, implementations, inputs, "inline", "none") as session:
         complete = with_defaults(session.spec, candidate, session.defaults, session.unsettled)
@@ -226,6 +241,7 @@ def evaluate(
     and SIGTERM included). One short job first checks where the jobs run (``status`` is told
     what is waited for), once the candidate and the output were found to be right."""
     candidate = candidate_of(study, values)
+    _check_events(study, replicate, inputs or ())
     with contextlib.ExitStack() as stack:
         # first: SIGTERM stops it as Ctrl-C does, whatever it runs on, so that what it took is
         # given back (the claim of its output, its jobs, the worker processes of this machine)

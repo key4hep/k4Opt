@@ -17,6 +17,7 @@ from k4opt.problem.candidate import configure, unseeded, validate_candidate
 from k4opt.problem.statistics import (
     REPLICATES,
     check_statistics,
+    first_event,
     fixed_events,
     probing,
     stage_seed,
@@ -150,7 +151,7 @@ def test_replicates_are_refused_where_another_seed_makes_no_new_events() -> None
     assert fixed_events(spec()) is None  # the gun inside ddsim: new events from every seed
     hepmc = measured(document())
     hepmc["samples"]["gamma"]["generation"] = {"file": "zh.hepmc"}
-    assert "reads its generation from a file" in str(fixed_events(spec(hepmc)))
+    assert fixed_events(spec(hepmc)) is None  # others of the file
     simulated = measured(document())
     simulated["samples"]["gamma"] = {"simulation": {"file": "s.root"}}
     assert "reads its simulation from a file" in str(fixed_events(spec(simulated)))
@@ -158,6 +159,22 @@ def test_replicates_are_refused_where_another_seed_makes_no_new_events() -> None
     del alone["samples"]
     alone["evaluators"] = {"geometry.cells": {}}
     assert "makes no events" in str(fixed_events(spec(alone)))
+
+
+def test_samples_that_read_one_file_never_share_events_of_different_replicates() -> None:
+    doc = measured(document())
+    samples: dict[str, Any] = doc["samples"]  # type: ignore[assignment]
+    events = {"gamma": 100, "same": 200, "other": 300}
+    for name, file in zip(events, ("zh.hepmc", "./zh.hepmc", "ww.hepmc"), strict=True):
+        samples[name] = {**samples["gamma"], "generation": {"file": file}}
+    doc["evaluators"]["calo.single_particle_shower"]["samples"] = list(events)  # type: ignore[index]
+    given, statistics = spec(doc), Statistics(42, events)
+    starts = {name: [first_event(given, name, statistics, r) for r in range(3)] for name in events}
+    assert starts == {
+        "gamma": [None, 200, 400],  # after what replicate 0 of the other sample reads
+        "same": [None, 200, 400],
+        "other": [None, 300, 600],
+    }
 
 
 def test_a_dry_run_is_given_statistics_that_seed_every_stage_that_draws() -> None:

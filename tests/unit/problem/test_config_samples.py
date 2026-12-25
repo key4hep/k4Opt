@@ -761,6 +761,10 @@ def test_the_checked_in_examples_share_their_stages(
             "stages.simulation.events: how many events a candidate is evaluated on is a study's",
         ),
         (
+            lambda d: d["samples"]["pion"].update(simulation={"first_event": 200}),
+            "samples.pion.simulation.first_event: k4opt chooses which events",
+        ),
+        (
             lambda d: d["samples"]["pion"].update(simulation={"seed": 3}),
             "samples.pion.simulation.seed: the seed of the random numbers is a study's",
         ),

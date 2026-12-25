@@ -43,6 +43,7 @@ from k4opt.evaluation.edm4hep import (
     available_collections,
     collection_types,
     count_events,
+    ends_empty,
     read_collection,
     read_events,
 )
@@ -106,6 +107,7 @@ __all__ = [
     "declared_artifacts",
     "declared_collections",
     "declared_roles",
+    "ends_empty",
     "load_evaluator",
     "metric_units",
     "read_collection",

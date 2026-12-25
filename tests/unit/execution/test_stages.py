@@ -81,7 +81,7 @@ def context(spec: ProblemSpec, directory: Path | None = None) -> StageContext:
     statistics."""
     opened = StageContext.of(spec, "gamma", directory)
     given = statistics(spec)
-    stages = {name: realize(stage, "gamma", given) for name, stage in opened.stages.items()}
+    stages = {name: realize(stage, spec, "gamma", given) for name, stage in opened.stages.items()}
     return replace(opened, stages=stages)
 
 
@@ -508,7 +508,45 @@ def test_simulation_reads_the_generation_file_instead_of_a_gun(
     assert outcome.error is None
     ((argv, _),) = fake.calls
     assert f"--inputFiles={hepmc}" in argv
-    assert not any(a.startswith(("--gun", "--enableGun")) for a in argv)
+    assert not any(a.startswith(("--gun", "--enableGun", "--skip")) for a in argv)
+
+
+@pytest.mark.parametrize(
+    ("particles", "options", "complete"),
+    [
+        ([1, 1, 1], {}, True),
+        ([1, 1, 0], {}, False),
+        ([0, 1, 1], {}, True),  # not where ddsim would have written it
+        ([0, 1, 1], {"numberOfThreads": 3}, False),  # done before the events started before it
+    ],
+)
+def test_a_simulation_whose_generation_file_ran_out_fails(
+    file_spec: ProblemSpec,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    particles: list[int],
+    options: dict[str, Any],
+    complete: bool,
+) -> None:
+    # ddsim ends with status 0 there, and writes one more event, which holds nothing
+    simulation.install(monkeypatch)
+    given = context(file_spec, tmp_path)
+    stage = replace(given.stages["simulation"], events=len(particles), options=options)
+    given = replace(given, stages={**given.stages, "simulation": stage})
+    one = simulation.Particle((0.0, 0.0, 1.0))
+    events = [
+        simulation.Event(MCParticles=simulation.Particles([one] * held)) for held in particles
+    ]
+    monkeypatch.setattr(edm4hep, "_frames", lambda path: events)
+    hepmc = tmp_path / "events" / "zh.hepmc"
+    file = tmp_path / "events.edm4hep.root"
+    file.write_bytes(b"fake")
+    _, error = stages_module._inspect_simulation(given, file, {"generation": hepmc})
+    assert (error is None) is complete
+    if error is not None:
+        assert f"{hepmc} probably holds fewer events than" in error
+    # a particle gun never runs out: what its events hold is the evaluators' to judge
+    assert stages_module._inspect_simulation(given, file, {})[1] is None
 
 
 # stages that a parsed problem never has, but a context built directly may

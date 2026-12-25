@@ -23,8 +23,8 @@ A sample has no event count or seed: those are the study's, so the same problem 
 100 events or on 100 000.
 
 A stage *given as a file* is not run. That is useful to try an evaluator on existing events, but
-a simulation given as a file was not made with the candidate's geometry, and a sample whose
-events come from a file cannot be re-simulated on new events: it cannot be used for
-[nested studies](../guides/nested-optimization.md) or `--replicate`.
+a simulation given as a file was not made with the candidate's geometry, and has no new events: it cannot be
+used for [nested studies](../guides/nested-optimization.md) or `--replicate`. A generation file can: new events
+are later ones of the file ([Event file](../reference/executors.md#event-file-generation)).
 
 Options of each stage: [Executors](../reference/executors.md).

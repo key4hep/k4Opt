@@ -184,11 +184,17 @@ def _completed(
 
 
 def _study_owned(key: str, sample: str) -> str:
-    """Why a problem's stage does not take ``key`` (``events``, ``seed``) of ``sample``."""
+    """Why a problem's stage does not take ``key`` (``events``, ``first_event``, ``seed``) of
+    ``sample``."""
     if key == "events":
         return (
             "how many events a candidate is evaluated on is a study's, not the problem's: write "
             f"events: {{{sample}: N}} in the study"
+        )
+    if key == "first_event":
+        return (
+            "k4opt chooses which events of a file are read: the first ones, or for a replicate "
+            "those after them"
         )
     return (
         "the seed of the random numbers is a study's, not the problem's: write seed: N in the "
@@ -217,7 +223,7 @@ def _stage(where: str, place: _Place, m: Mapping[str, Any]) -> Stage:
         if "executor" in m
         else default_executor(name)
     )
-    for key in ("events", "seed"):
+    for key in ("events", "first_event", "seed"):
         if key in m:
             raise _fail(place.key(key), _study_owned(key, place.sample))
     if "edits" in m:

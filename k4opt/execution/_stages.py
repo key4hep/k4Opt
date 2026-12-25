@@ -48,7 +48,7 @@ from k4opt.ddsim import (
     threads,
 )
 from k4opt.errors import XmlError, is_file, is_io_failure
-from k4opt.evaluation import EvaluationContractError, EvaluationFailed, count_events
+from k4opt.evaluation import EvaluationContractError, EvaluationFailed, count_events, ends_empty
 from k4opt.execution._conditions import StageContext, StageOutcome, _program, provided_provenance
 from k4opt.execution._files import inspected
 from k4opt.execution._reconstruction import (
@@ -151,6 +151,7 @@ def _run_simulation(
         seed=stage.seed,
         particle_gun=particle_gun,
         input_file=input_file,
+        first_event=stage.first_event,
         options={key: str(files[key]) if key in files else v for key, v in stage.options.items()},
         timeout=context.timeout,
         started=context.started,
@@ -201,10 +202,22 @@ def _inspect_simulation(
         # just before) is known to be there
         given = "simulation" in context.supplied or context.files().get("simulation") is not None
         count = inspected(path, count_events, given=given)
+        expected, _ = context.conditions("simulation")
+        # ddsim ends well where its input file does, after one more event without particles: the
+        # last it starts, so with threads one of the last that many it writes. Only a file that
+        # ends one event early holds as many as were asked for
+        ran_out = (
+            "generation" in inputs
+            and count == expected
+            and inspected(
+                path,
+                lambda file: ends_empty(file, _simulation_cpus(context.stages["simulation"])),
+                given=given,
+            )
+        )
     except EvaluationFailed as exc:
         return {}, str(exc)
     observed: dict[str, Json] = {"events_read": count}
-    expected, _ = context.conditions("simulation")
     if expected is not None and count != expected:
         if "simulation" in context.supplied:  # never sliced: every event of it is read
             return observed, (
@@ -215,6 +228,12 @@ def _inspect_simulation(
         return observed, f"incomplete simulation: {count} of {expected} events in {path.name}"
     if count == 0:
         return observed, f"{path.name} contains no events"
+    if ran_out:
+        return observed, (
+            f"one of the {count} events in {path.name} has no particles: {inputs['generation']} "
+            "probably holds fewer events than were asked of it; lower events: in the study, or "
+            "give a larger file"
+        )
     return observed, None
 
 

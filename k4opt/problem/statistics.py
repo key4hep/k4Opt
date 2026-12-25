@@ -32,15 +32,23 @@ Seeds lie in ``[1, 2**31 - 1]``: within what ddsim draws itself when given none
 (``--random.seed``) and what Gaudi's random engine and ``UniqueIDGenSvc`` take, and never 0,
 which some engines read as "no seed".
 
+The events of a generation file are its own, whatever the seed. So a sample that reads one is
+evaluated on ``N`` other events of the file instead: replicate 0 on its first ``N``, replicate
+``r`` on the ``N`` after ``r * N`` (:func:`first_event`), each simulated once and with the
+replicate's seed. For samples that read one file, ``r`` counts blocks of the largest ``N`` among
+them, so that no replicate of one reads what another replicate of the other did. No two
+replicates share an event, for the same ``events``, and a file holds only so many.
+
 Whether a candidate can be evaluated on new events at all is a question of the workflow, not of
-any seed a problem holds (it holds none): :func:`fixed_events` says why not, if its events come
-from a file or from no stage that draws random numbers.
+any seed a problem holds (it holds none): :func:`fixed_events` says why not, if its simulated
+events come from a file or from no stage that draws random numbers.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import posixpath
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
@@ -174,20 +182,55 @@ def check_statistics(spec: ProblemSpec, statistics: Statistics) -> None:
             )
 
 
-def realize(stage: Stage, sample: str, statistics: Statistics, replicate: int = 0) -> Stage:
-    """``stage`` of ``sample`` with the events and the seed of ``replicate`` that ``statistics``
-    give it, where its executor takes them (a stage given as a file takes neither); what it has
-    no value for (statistics that do not fit the problem, a problem shown without a study) stays
-    ``None``. :func:`k4opt.problem.candidate.configure` realizes every stage so, once the
-    statistics are checked."""
+def _generated(sample: Sample) -> str | None:
+    """The generation file of ``sample``, as the problem names it, without its detours
+    (``./zh.hepmc``); ``None`` if it has none."""
+    generation = sample.stages.get("generation")
+    if generation is None or generation.file is None:
+        return None
+    return posixpath.normpath(generation.file)
+
+
+def block(spec: ProblemSpec, name: str, statistics: Statistics) -> int | None:
+    """How many events of its generation file each replicate of the sample ``name`` sets aside:
+    the most that any sample reading this file is evaluated on; ``None`` for a sample whose
+    events come from no such file."""
+    file = _generated(spec.samples[name])
+    if file is None or name not in statistics.events:
+        return None
+    return max(
+        statistics.events[other]
+        for other, sample in spec.samples.items()
+        if other in statistics.events and _generated(sample) == file
+    )
+
+
+def first_event(spec: ProblemSpec, name: str, statistics: Statistics, replicate: int) -> int | None:
+    """The event of the generation file of the sample ``name``, counted from 0, that ``replicate``
+    starts at; ``None`` for the file's first, and for a sample whose events come from no such
+    file."""
+    size = block(spec, name, statistics)
+    return None if replicate == 0 or size is None else replicate * size
+
+
+def realize(
+    stage: Stage, spec: ProblemSpec, name: str, statistics: Statistics, replicate: int = 0
+) -> Stage:
+    """``stage`` of the sample ``name`` of ``spec`` with the events and the seed of
+    ``replicate`` that ``statistics`` give it, where its executor takes them (a stage given as a
+    file takes neither); what it has no value for (statistics that do not fit the problem, a
+    problem shown without a study) stays ``None``.
+    :func:`k4opt.problem.candidate.configure` realizes every stage so, once the statistics are
+    checked."""
     if stage.executor is None:
         return stage
     executor = executors(stage.type)[stage.executor]
-    events = statistics.events.get(sample) if executor.events else None
+    events = statistics.events.get(name) if executor.events else None
+    first = first_event(spec, name, statistics, replicate) if executor.events else None
     seed = None
     if executor.seed and statistics.seed is not None:
-        seed = stage_seed(statistics.seed, sample, stage.type, replicate)
-    return replace(stage, events=events, seed=seed)
+        seed = stage_seed(statistics.seed, name, stage.type, replicate)
+    return replace(stage, events=events, first_event=first, seed=seed)
 
 
 def probing(spec: ProblemSpec) -> Statistics:
@@ -215,19 +258,23 @@ def stage_seed(seed: int, sample: str, stage: str, replicate: int = 0) -> int:
 
 def fixed_events(spec: ProblemSpec) -> str | None:
     """Why the candidates of ``spec`` cannot be evaluated on new events (a replicate,
-    :func:`k4opt.problem.candidate.check_replicate`), ``None`` if they can: every sample must make
-    its events itself, from random numbers k4opt seeds. A sample that reads a stage from a file
-    is refused (another seed of a simulation of the same generated events, or of the
-    reconstruction of the same simulated ones, is not new physics events), and so is one with no
-    stage that runs and draws random numbers (nothing would differ). Decided by what each stage's
-    executor does, never by seeds the problem holds: it holds none."""
+    :func:`k4opt.problem.candidate.check_replicate`), ``None`` if they can: every sample must
+    simulate its events itself, those of the particle gun or of a generation file, of which a
+    replicate reads others (:func:`first_event`). A sample whose simulated events are given as a
+    file is refused (another seed of their reconstruction is not new physics events), and so is
+    one with no stage that runs and draws random numbers (nothing would differ). Decided by what
+    each stage's executor does, never by seeds the problem holds: it holds none."""
     for name, sample in spec.samples.items():
-        given = [stage for stage, entry in sample.stages.items() if entry.file is not None]
+        given = [
+            stage
+            for stage, entry in sample.stages.items()
+            if entry.file is not None and not (stage == "generation" and counted(sample))
+        ]
         if given:
             return (
                 f"samples.{name} reads its {', '.join(given)} from a file, so another seed would "
-                "not make new events; only samples that make their events from random numbers "
-                "(the particle gun, fired by ddsim) have them"
+                "not make new events; only samples whose events k4opt simulates (of the particle "
+                "gun or of a generation file) have them"
             )
         if not seeded(sample):
             return f"samples.{name} draws no random numbers, so another seed would change nothing"

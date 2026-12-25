@@ -271,7 +271,7 @@ def test_options_are_written_the_way_ddsim_reads_them(
         ({"enableDetailed": True}, "full option name"),
         ({"steeringFile": "steer.py"}, "executes it as Python"),
         ({"steering": "steer.py"}, "executes it as Python"),  # ddsim accepts the prefix
-        ({"skipNEvents": 3}, "changes which events are simulated"),
+        ({"skipNEvents": 3}, "k4opt chooses the events"),
         ({"ui.commandsConfigure": "/control/execute /abs/y.mac"}, "/control/execute is not"),
         ({"ui.commands": "/run/verbose 1; /control/shell rm x"}, "/control/shell is not"),
         ({"ui.commandsPostRun": "/control/loop m.mac i 0 3 1"}, "/control/loop is not"),
@@ -467,3 +467,17 @@ def test_the_arguments_are_checked_with_what_parameters_set() -> None:
         check_arguments(events=0, seed=None, particle_gun=GENERATOR, options={})
     # a gun that a file replaces is not read
     check_arguments(events=1, seed=None, input_file=Path("e.hepmc"), options={})
+
+
+@pytest.mark.parametrize("first", [0, -1, True, 1.5, "5"])
+def test_the_first_event_is_a_later_one_of_a_file(first: Any) -> None:
+    with pytest.raises(DdsimError, match="first_event"):
+        ddsim_arguments(
+            compact=Path("d.xml"),
+            output=Path("o.root"),
+            events=1,
+            seed=None,
+            input_file=Path("a.hepmc"),
+            first_event=first,
+            options={},
+        )

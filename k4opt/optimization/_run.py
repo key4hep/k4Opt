@@ -33,6 +33,7 @@ from k4opt.optimization._config import recorded_about
 from k4opt.optimization._custom import Custom, load_strategy, resolved
 from k4opt.optimization._custom import revision_warnings as custom_revision_warnings
 from k4opt.optimization._evaluate import terminate_as_interrupt
+from k4opt.optimization._events import check_generated
 from k4opt.optimization._identity import (
     differences,
     digest,
@@ -209,6 +210,7 @@ def optimize(
     customs = _customs(study)
     directory = Path(os.path.abspath(Path(output).expanduser()))
 
+    check_generated(study, study.depth)  # the top level's trials are the last replicate
     if status is not None:  # minutes, on a shared filesystem: said, so that nothing looks stuck
         status("opening the study: its problem, its geometry, the software it runs on")
     # its workers stop with the study however it ends
@@ -224,6 +226,7 @@ def optimize(
         workers=workers,
         observe=observe,
     ) as session:
+        session.check_events(study.statistics, study.depth)
         study = study.settled(session.defaults, session.unsettled)  # the geometry's values
         session.reuse(reuse)
         return _run_study(
