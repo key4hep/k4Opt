@@ -22,9 +22,11 @@ nested optimization, and for a stage whose output was reused, the record of the 
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
+import pwd
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -525,18 +527,18 @@ def requirements(
         gaps.add(
             f"{path} was read, and this study did not keep what it is"
             + (f": see the study of {', '.join(where)}, whose output it reused" if where else ""),
-            f"{os.path.basename(path)} was read, and this study did not keep what it is",
+            f"{_named_in_public(path)} was read, and this study did not keep what it is",
         )
     ran = _ran(footprints)
     ours = {each.get("k4opt") for each in documents}
     found: list[Requirement] = []
     base = _base(document, at, sorted(stages_seen), sorted(trials_seen))
     found.append(base)
-    names = Counter(_name(origin) for origin in latest.values())
+    names = Counter(public_name(origin) for origin in latest.values())
     seen: Counter[str] = Counter()
     salted = known_salt(directory)
     for index, (prefix, origin) in enumerate(latest.items(), start=1):
-        name = _name(origin)
+        name = public_name(origin)
         seen[name] += 1
         # its id holds whatever else is installed and says nothing of where it is: the study's
         # salt with its place; without a salt, its rank among those of its name
@@ -739,8 +741,19 @@ def _patch_check(git: Mapping[str, Any], store: Store, at: str) -> Check:
     return Check(at, state, f"its changes, kept as {patch[:12]}")
 
 
-def _name(origin: Mapping[str, Any]) -> str:
-    return str(origin.get("package") or os.path.basename(str(origin.get("prefix")).rstrip("/")))
+def public_name(origin: Mapping[str, Any]) -> str:
+    """What a local build or directory is called in public: never where it is, nor whose."""
+    return str(origin.get("package") or "") or _named_in_public(str(origin.get("prefix")))
+
+
+def _named_in_public(path: str) -> str:
+    """The last part of ``path``; ``home`` for a home directory (``/home/j/jdoe``,
+    ``/eos/user/j/jdoe``), whose last part is the account's name."""
+    name = os.path.basename(path.rstrip("/"))
+    accounts = {os.path.basename(os.path.expanduser("~").rstrip("/"))}
+    with contextlib.suppress(KeyError):  # an account unknown here, in a container say
+        accounts.add(pwd.getpwuid(os.getuid()).pw_name)
+    return "home" if name in accounts else name
 
 
 def _kept_files(files: Mapping[str, Any], store: Store, at: str) -> list[Check]:

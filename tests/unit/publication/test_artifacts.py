@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sys
 from collections.abc import Sequence
 from dataclasses import replace
@@ -122,6 +123,21 @@ def test_a_directory_no_stage_read_is_held_whole_and_offered_once_named(
     assert "idle/notes.py" in [p.label for p in offer(results, include=["notes.py"]).code]
     with pytest.raises(PublicationError, match=r"named nosuch\.txt"):
         offer(results, exclude=["nosuch.txt"])  # a slip must not publish what was meant to stay
+
+
+def test_a_home_directory_is_published_without_the_name_of_its_account(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = idle_directory(tmp_path, monkeypatch).rename(tmp_path / "jdoe")
+    monkeypatch.setenv("PYTHONPATH", f"{home}:{os.environ['PYTHONPATH']}")
+    results = load_results(fresh(tmp_path, monkeypatch))
+    monkeypatch.setenv("HOME", str(home))
+    found = offer(results, include=["notes.py"])
+    assert "home/notes.py" in [piece.label for piece in found.code]
+    publish(results, tmp_path / "public", release=found.release(code=True, inputs=True))
+    for path in (tmp_path / "public").rglob("*"):
+        assert "jdoe" not in path.name
+        assert path.is_dir() or b"jdoe" not in path.read_bytes()
 
 
 def test_a_file_left_out_by_name_leaves_out_all_of_its_unit(
