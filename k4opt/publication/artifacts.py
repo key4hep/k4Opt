@@ -56,6 +56,7 @@ from k4opt.software.readiness import (
     ALL_AVAILABLE,
     Readiness,
     Requirement,
+    public_name,
     requirements,
 )
 
@@ -638,11 +639,6 @@ def _places(checkout: str, name: str, entries: Iterable[str]) -> list[str]:
     return found
 
 
-def _public_name(entry: Mapping[str, Any]) -> str:
-    """What a local build or directory is called in public: never where it is."""
-    return str(entry.get("package") or os.path.basename(str(entry.get("prefix")).rstrip("/")))
-
-
 def _from_origin(
     requirement: Requirement,
     store: Store,
@@ -662,7 +658,7 @@ def _from_origin(
     too (``attached``)."""
     origin = requirement.entry
     assert origin is not None
-    owner = _public_name(origin)
+    owner = public_name(origin)
     git = origin.get("git")
     is_build = origin.get("kind") == "build"
     entries = [str(e) for e in origin.get("entries") or ()]
@@ -1258,7 +1254,7 @@ def _worst(requirement: Requirement) -> State:
 def _label(requirement: Requirement) -> str:
     entry = requirement.entry or {}
     if requirement.kind in ("package", "code"):
-        return _public_name(entry)
+        return public_name(entry)
     if requirement.kind == "environment":
         return "a Python environment"
     if requirement.id.startswith("listing:"):

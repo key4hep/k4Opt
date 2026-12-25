@@ -525,18 +525,18 @@ def requirements(
         gaps.add(
             f"{path} was read, and this study did not keep what it is"
             + (f": see the study of {', '.join(where)}, whose output it reused" if where else ""),
-            f"{os.path.basename(path)} was read, and this study did not keep what it is",
+            f"{_named_in_public(path)} was read, and this study did not keep what it is",
         )
     ran = _ran(footprints)
     ours = {each.get("k4opt") for each in documents}
     found: list[Requirement] = []
     base = _base(document, at, sorted(stages_seen), sorted(trials_seen))
     found.append(base)
-    names = Counter(_name(origin) for origin in latest.values())
+    names = Counter(public_name(origin) for origin in latest.values())
     seen: Counter[str] = Counter()
     salted = known_salt(directory)
     for index, (prefix, origin) in enumerate(latest.items(), start=1):
-        name = _name(origin)
+        name = public_name(origin)
         seen[name] += 1
         # its id holds whatever else is installed and says nothing of where it is: the study's
         # salt with its place; without a salt, its rank among those of its name
@@ -588,7 +588,7 @@ def requirements(
         found.append(_evaluator(name, entry, identity, store, at))
     for r in found:
         if r.kind in ("package", "code") and r.used_by and r.unproven:
-            gaps.add(f"{r.label}: {_unproven(r)}", f"{os.path.basename(r.label)}: {_unproven(r)}")
+            gaps.add(f"{r.label}: {_unproven(r)}", f"{public_name(r.entry or {})}: {_unproven(r)}")
     problems = tuple(
         dict.fromkeys(str(p) for each in documents for p in each.get("problems") or ())
     )
@@ -739,8 +739,35 @@ def _patch_check(git: Mapping[str, Any], store: Store, at: str) -> Check:
     return Check(at, state, f"its changes, kept as {patch[:12]}")
 
 
-def _name(origin: Mapping[str, Any]) -> str:
-    return str(origin.get("package") or os.path.basename(str(origin.get("prefix")).rstrip("/")))
+def public_name(origin: Mapping[str, Any]) -> str:
+    """What a local build or directory is called in public: never where it is, nor whose."""
+    return str(origin.get("package") or "") or _named_in_public(str(origin.get("prefix")))
+
+
+_HOMES = ("home", "homes", "user", "users")
+_BY_LETTER = (*_HOMES, "work", "sd")
+"""Where the accounts are below their first letters: ``sd`` is that of NERSC's ``/pscratch``."""
+
+
+def _named_in_public(path: str) -> str:
+    """The last part of ``path``; ``home`` for an account's own directory, whose last part is its
+    name."""
+    path = os.path.normpath(path)
+    return "home" if _is_home(path) else os.path.basename(path)
+
+
+def _is_home(path: str) -> bool:
+    """Whether ``path`` is the home directory here, or lies where accounts have their own:
+    ``/home/jdoe``, ``/eos/home-j/jdoe``, and below the first letter of its name
+    ``/eos/user/j/jdoe``, ``/afs/cern.ch/work/j/jdoe``."""
+    if path == os.path.normpath(os.path.expanduser("~")):
+        return True
+    parent, name = os.path.split(path.lower())
+    over, above = os.path.split(parent)
+    return bool(name) and (
+        above in (*_HOMES, f"home-{name[0]}")
+        or (above == name[0] and os.path.basename(over) in _BY_LETTER)
+    )
 
 
 def _kept_files(files: Mapping[str, Any], store: Store, at: str) -> list[Check]:

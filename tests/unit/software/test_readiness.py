@@ -25,6 +25,7 @@ from k4opt.software.readiness import (
     UNVERIFIED,
     Requirement,
     kept_directory,
+    public_name,
     records,
     requirements,
 )
@@ -733,6 +734,47 @@ def test_a_local_geometry_is_required_as_it_was_kept(tmp_path: Path, stack: Path
     kept = json.loads(taken.path.read_text())["geometry"]["files"][compact]["kept"]
     Store(study / DIRECTORY).path(kept).unlink()
     assert requirements(study, identity_, [summary()]).status == BLOCKED
+
+
+@pytest.mark.parametrize(
+    ("path", "name"),
+    [
+        ("/home/jdoe", "home"),
+        ("/home/j/jdoe/", "home"),
+        ("/eos/user/j/jdoe", "home"),
+        ("/eos/home-j/jdoe", "home"),
+        ("/afs/cern.ch/work/j/jdoe", "home"),
+        ("/eos/user/j/Jdoe", "home"),
+        ("/pscratch/sd/j/jdoe", "home"),
+        ("/scratch/k/k4geo", "k4geo"),
+        ("/builds/c/cld", "cld"),
+        ("/home/j/jdoe/scripts", "scripts"),
+        ("/data/root", "root"),
+        ("/opt/work", "work"),
+    ],
+)
+def test_a_home_directory_is_named_without_its_account_whoever_asks(
+    monkeypatch: pytest.MonkeyPatch, path: str, name: str
+) -> None:
+    for home in ("/root", "/data/work"):
+        monkeypatch.setenv("HOME", home)
+        assert public_name({"prefix": path}) == name
+
+
+def test_two_home_directories_not_kept_whole_are_said_without_their_account(
+    tmp_path: Path, stack: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(source, "LARGE", 10)
+    homes = [tmp_path / "home" / "j" / "jdoe", tmp_path / "eos" / "user" / "j" / "jdoe"]
+    for home in homes:
+        home.parent.mkdir(parents=True)
+        checkout(home.parent, home.name)
+        (home / "table.bin").write_bytes(b"x" * 100)
+    study_on(tmp_path / "study", stack, {"PYTHONPATH": ":".join(map(str, homes))})
+    ran = [summary(local=[str(home) for home in homes])]
+    readiness = requirements(tmp_path / "study", IDENTITY, ran)
+    assert len([gap for gap in readiness.gaps if "jdoe" in gap]) == 2  # the author is told where
+    assert readiness.public_gaps and not any("jdoe" in gap for gap in readiness.public_gaps)
 
 
 def test_an_ignored_module_that_ran_is_required(tmp_path: Path, stack: Path) -> None:
