@@ -9,7 +9,8 @@ shell's found it:
 
 * k4opt itself comes first on ``PYTHONPATH``, as a copy of its own: a change to k4opt copies
   nothing else again;
-* each local entry of ``PYTHONPATH`` is replaced by its copy, in its place;
+* each local entry of ``PYTHONPATH`` is replaced by its copy, in its place, but the modules of a
+  local build, which stay beside its libraries;
 * the site directories of a virtual environment and the user's, with those their ``.pth`` files
   add, become one generated ``.pth`` file that names their copies in the order Python reads them.
   ``PYTHONUSERBASE`` leads to it: the Python that runs is the stack's own, which knows nothing of
@@ -147,7 +148,7 @@ class _Copier:
         if os.path.isfile(entry):
             name = os.path.basename(entry)
             return str(self.part("python", {name: Path(real)}, entry) / name)
-        listed = overlays.importable(entry)
+        listed = None if _of_a_build(real) else overlays.importable(entry)
         if listed is None:
             return entry
         installed = os.path.basename(real) in ("site-packages", "dist-packages")
@@ -394,6 +395,20 @@ def _site_directories() -> list[str]:
     if site.ENABLE_USER_SITE:
         found.append(site.getusersitepackages())
     return [directory for directory in found if os.path.isdir(directory)]
+
+
+def _of_a_build(entry: str) -> bool:
+    """Whether the directory ``entry`` holds the Python modules of a local build whose libraries are
+    loaded too, as ``k4_local_repo`` sets one up. They may read any file of the build by its place
+    beside them, and a rebuild stops the study whether they are copied or not."""
+    if any(_same(entry, each) for each in _site_directories()):
+        return False
+    found = re.fullmatch(r"(.+)/(python|lib(64)?/python[\d.]+/site-packages)", entry)
+    if found is None:
+        return False
+    values = [os.environ.get(n, "") for n, role in overlays.ROLES.items() if role == "libraries"]
+    loaded = {os.path.realpath(e) for value in values for e in value.split(os.pathsep) if e}
+    return any(os.path.realpath(f"{found[1]}/{name}") in loaded for name in ("lib", "lib64"))
 
 
 def _own_metadata(entry: str) -> list[str]:

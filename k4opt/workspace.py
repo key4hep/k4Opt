@@ -39,7 +39,8 @@ def copied(copy: Path, origin: Path) -> None:
 def as_given(text: str) -> str:
     """``text``, a message for a person, with the files of a workspace named where the person has
     them, not in the copy they were read from; one the copy lacks is said to be ignored by git."""
-    for copy, origin in _COPIES.items():
+    # the longest first: one may end with another (/private/tmp/x, which /tmp/x is on macOS)
+    for copy, origin in sorted(_COPIES.items(), key=lambda each: -len(each[0])):
         after = [part.split("\n", 1)[0] for part in text.split(f"{copy}/")[1:]]
         ignored = sorted({path for said in after if (path := _left_out(said, copy, origin))})
         text = text.replace(copy, origin)

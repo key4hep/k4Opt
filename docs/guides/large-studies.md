@@ -90,8 +90,8 @@ Not everything is copied:
 
 - **Files that Git ignores**, such as large data files. Name them in the problem by their absolute
   path. They are read where they are.
-- **C++ builds, your own k4geo and input files outside the workspace.** Changing one stops the study.
-  Install a rebuild into another directory.
+- **Local builds of Key4hep packages, your own k4geo and input files outside the workspace.** Changing
+  one stops the study. While it runs, install a rebuild into another directory.
 - **Credentials.** A variable such as `HF_TOKEN` stays set, but k4opt never writes it down.
 
 [What k4opt copies and what it does not](../reference/profiles.md#what-is-settled-automatically)

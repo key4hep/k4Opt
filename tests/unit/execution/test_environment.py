@@ -229,6 +229,29 @@ def test_of_a_checkout_of_k4opt_only_the_modules_are_copied(tmp_path: Path) -> N
     assert not any("studio/page.svelte" in part for part in held)
 
 
+def test_a_local_build_stays_whole_and_a_rebuild_is_other_software(tmp_path: Path) -> None:
+    """Set up as ``k4_local_repo`` does: a module may read a file of the build beside it."""
+    shell, build = Shell(tmp_path), tmp_path / "k4Mine" / "install"
+    read = (
+        "from pathlib import Path\nWHERE = Path(__file__, '../../share/a').resolve().read_text()\n"
+    )
+    module, library = write(build / "python" / "mine.py", read), write(build / "lib" / "a.so", "1")
+    write(build / "share" / "a", "table")
+    write(tmp_path / "helpers" / "python" / "other.py", "WHERE = 'before'\n")  # of no build
+    shell.path[:0] = [str(build / "python"), str(tmp_path / "helpers" / "python")]
+    shell.variables["LD_LIBRARY_PATH"] = f"{build}/lib:{os.environ.get('LD_LIBRARY_PATH', '')}"
+    shell.freeze()
+    assert shell.kept == [f"{build}/python"]
+    write(tmp_path / "helpers" / "python" / "other.py", "WHERE = 'after'\n")
+    found = json.loads(shell.frozen("python", "-P", "-c", FIND, "mine", "other"))
+    assert found == {"mine": "table", "other": "before"}
+    ids = [shell.frozen("python", "-P", "-c", SOFTWARE)]
+    for changed, text in ((module, f"{read}# edited\n"), (library, "2")):
+        write(changed, text)
+        ids.append(shell.frozen("python", "-P", "-c", SOFTWARE))
+    assert len(set(ids)) == 3
+
+
 def test_what_is_too_large_to_copy_stays_where_it_is(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

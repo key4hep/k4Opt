@@ -237,3 +237,12 @@ def test_a_message_names_the_person_s_file_and_says_what_the_copy_lacks(
             said = as_given(f"no such file: {at}/{lacking}.").split("\n")
             assert said[0] == f"no such file: {origin}/{lacking}."
             assert said[1].startswith(f"{lacking} is left out of the study's copy")
+
+
+def test_a_copy_whose_path_ends_with_another_s_is_named_whole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for copies in (["/tmp/x", "/private/tmp/x"], ["/private/tmp/x", "/tmp/x"]):
+        monkeypatch.setattr(k4opt.workspace, "_COPIES", dict.fromkeys(copies, "/hub"))
+        for copy in copies:
+            assert as_given(f"{copy}/p.yaml: no name") == "/hub/p.yaml: no name"
