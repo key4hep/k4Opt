@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 from lxml import etree
 
@@ -14,12 +15,31 @@ from k4opt.xmlio import make_parser
 
 
 def parse_xml_bytes(data: bytes, *, label: str) -> etree._ElementTree:
-    """Parse ``data`` into an element tree, raising :class:`IncludeError` on syntax errors."""
+    """Parse ``data`` into an element tree, raising :class:`IncludeError` on syntax errors, and
+    for a file that takes in another as an XML entity (:func:`_refuse_external_entities`)."""
     try:
         root = etree.fromstring(data, parser=make_parser())
     except etree.XMLSyntaxError as exc:
         raise IncludeError(f"{label}: not well-formed XML: {exc}") from exc
-    return root.getroottree()
+    tree = root.getroottree()
+    _refuse_external_entities(tree, label)
+    return tree
+
+
+def _refuse_external_entities(tree: etree._ElementTree, label: str) -> None:
+    """Refuse an entity that is another file (``<!ENTITY name SYSTEM "FILE">``), or that only
+    another file can declare. DD4hep reads that file; a copy of the geometry would lack it, and
+    DD4hep loads such a copy without what the file holds. Entities declared as text are fine."""
+    dtd: Any = tree.docinfo.internalDTD  # lxml-stubs knows neither its entities nor their names
+    used: Iterator[Any] = tree.iter(etree.Entity)
+    declared = {} if dtd is None else {entity.name: entity for entity in dtd.iterentities()}
+    others = [name for name, entity in declared.items() if entity.content is None]
+    others += [node.name for node in used if node.name not in declared]
+    if others:
+        raise IncludeError(
+            f"{label}: the XML entity {others[0]!r} is, or is declared in, another file, which "
+            'k4opt does not follow; include that file with <include ref="FILE"/> instead'
+        )
 
 
 def read_xml_file(path: Path, *, label: str | None = None) -> bytes:

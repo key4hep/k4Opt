@@ -235,27 +235,41 @@ def test_absolute_resource_refs_are_reported_as_external(tmp_path: Path) -> None
     ]
 
 
-def test_external_entities_are_not_expanded(tmp_path: Path) -> None:
-    secret = tmp_path / "secret.txt"
-    secret.write_text("TOP-SECRET", encoding="utf-8")
+@pytest.mark.parametrize(
+    ("doctype", "named"),
+    [
+        ('[<!ENTITY extra SYSTEM "extra.inc">]', "extra"),
+        ('[<!ENTITY far SYSTEM "http://127.0.0.1:9/never"><!ENTITY extra "&far;">]', "far"),
+        ('[<!ENTITY % more SYSTEM "more.ent"> %more;]', "more"),
+        ('SYSTEM "lccdd.dtd"', "extra"),
+    ],
+)
+def test_a_file_taken_in_as_an_entity_is_refused(tmp_path: Path, doctype: str, named: str) -> None:
+    """DD4hep reads it, and loads a copy of the geometry that lacks it without a detector."""
     write_tree(
         tmp_path,
         {
-            "geo/main.xml": f"""
+            "extra.inc": '<detector name="Yoke"/>',
+            "main.xml": f"""
             <?xml version="1.0"?>
-            <!DOCTYPE lccdd [
-              <!ENTITY leak SYSTEM "file://{secret}">
-              <!ENTITY net SYSTEM "http://127.0.0.1:9/never">
-            ]>
-            <lccdd><define><constant name="A" value="1"/></define>
-            <comment>&leak;&net;</comment></lccdd>
+            <!DOCTYPE lccdd {doctype}>
+            <lccdd><detectors>&extra;</detectors></lccdd>
             """,
         },
     )
-    catalog = GeometrySource("main.xml", root=tmp_path / "geo").discover()
+    with pytest.raises(IncludeError, match=rf"main\.xml: the XML entity '{named}' .*<include ref"):
+        GeometrySource("main.xml", root=tmp_path).discover()
+
+
+@pytest.mark.parametrize("text", ["1", ""])
+def test_an_entity_that_is_text_is_read(tmp_path: Path, text: str) -> None:
+    main = f"""
+    <!DOCTYPE lccdd [<!ENTITY note "{text}">]>
+    <lccdd><define><constant name="A" value="1"/></define><comment>&note;</comment></lccdd>
+    """
+    write_tree(tmp_path, {"main.xml": main})
+    catalog = GeometrySource("main.xml", root=tmp_path).discover()
     assert catalog.lookup("constants.A").value == "1"
-    tree = parse_xml_file(tmp_path / "geo" / "main.xml")
-    assert "TOP-SECRET" not in "".join(tree.getroot().itertext())
 
 
 # ---------------------------------------------------------------------------
