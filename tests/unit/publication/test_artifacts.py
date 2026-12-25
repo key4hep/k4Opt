@@ -704,6 +704,38 @@ def test_equal_bytes_elsewhere_do_not_make_a_directory_used(
     assert idle.name in [h.owner for h in offer(load_results(study)).held]
 
 
+@pytest.mark.parametrize("edited", [False, True])  # as a whole file, and as a delta
+def test_the_scan_looks_into_the_binary_files_of_a_patch(tmp_path: Path, edited: bool) -> None:
+    import hashlib
+    import subprocess
+
+    from tests.support.checkouts import git
+
+    git(tmp_path, "init", "-q")
+    noise = b"".join(hashlib.sha256(bytes([n])).digest() for n in range(200))
+    edit = noise[:3000] + b"\0" + SECRET.encode() + b"\0" + noise[3000:]
+    for name in ("runs.db", "clean.db"):
+        (tmp_path / name).write_bytes(noise if edited else b"")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-qm", "before")
+    (tmp_path / "runs.db").write_bytes(edit)
+    (tmp_path / "clean.db").write_bytes(noise + b"\0more")
+    patch = subprocess.run(
+        ["git", "-C", str(tmp_path), "diff", "--binary", "--full-index"],
+        capture_output=True,
+        check=True,
+    ).stdout
+    assert (b"\ndelta " in patch) is edited and SECRET.encode() not in patch
+    found = scan([Piece("code", "mine", "mine.patch", patch, (), (), base="0" * 40)])
+    assert [(each.label, each.what) for each in found] == [("mine/runs.db", "a GitHub token")]
+
+
+def test_a_binary_file_of_a_patch_that_cannot_be_read_is_not_passed_as_clean() -> None:
+    patch = PATCH.replace(b"literal 3", b"literal 4")
+    (found,) = scan([Piece("code", "mine", "mine.patch", patch, (), (), base="0" * 40)])
+    assert (found.label, found.what) == ("mine/d.bin", "a binary file that cannot be looked into")
+
+
 def test_a_builds_options_are_published_without_its_paths(
     made: tuple[Path, StudyResults], tmp_path: Path
 ) -> None:
