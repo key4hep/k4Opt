@@ -532,12 +532,7 @@ def covered(path: str, local: Sequence[Local]) -> bool:
             parts = path[len(root) + 1 :].split("/")
             if role == "headers":
                 return True
-            if role == "package" and ("__pycache__" in parts or parts[-1].endswith(_MODULES)):
-                return True
-            if role == "project" and (
-                "__pycache__" in parts
-                or (parts[-1].endswith(_MODULES) and _of_the_project(root, parts[:-1]))
-            ):
+            if role in ("package", "project") and _of_the_code(root, parts):
                 return True
             if role == "libraries" and len(parts) == 1 and _LIBRARY.search(parts[0]):
                 return True
@@ -553,26 +548,44 @@ def covered(path: str, local: Sequence[Local]) -> bool:
 def _cached(path: str, module: str) -> bool:
     """Whether ``path`` is what Python keeps compiled of the one file ``module``."""
     directory, name = os.path.split(module)
-    kept = os.path.join(directory, "__pycache__", name.removesuffix(".py"))
-    return name.endswith(".py") and path.startswith(f"{kept}.")
+    cache, kept = os.path.split(path)
+    stem = name.removesuffix(".py")
+    return (
+        name.endswith(".py")
+        and cache == os.path.join(directory, "__pycache__")
+        and kept.startswith(f"{stem}.")
+    )
 
 
-def _of_the_project(root: str, directories: Sequence[str]) -> bool:
-    """Whether the software lists the modules in ``directories``, each in the one before it, of the
-    project ``root``."""
+def _of_the_code(root: str, parts: Sequence[str]) -> bool:
+    """Whether the file ``parts`` name below ``root``, a project or a package in place, is a module
+    the software lists of it, or what Python keeps compiled of one."""
+    directories = list(parts[:-1])
+    if directories[-1:] == ["__pycache__"]:
+        directories.pop()
+    elif not parts[-1].endswith(_MODULES):
+        return False
     at = root
     for name in directories:
         at = os.path.join(at, name)
-        if name.startswith(".") or apart(_listed_names(at)):
+        try:
+            if _apart(at, stat_of(at, strict=True)):
+                return False
+        except PermissionError:  # the software cannot look into it either
             return False
     return True
 
 
-def _listed_names(directory: str) -> list[str]:
+@functools.lru_cache(maxsize=4096)
+def _apart(directory: str, version: object) -> bool:
+    """:func:`~k4opt.software.overlays.apart`; ``version`` is the directory's stat, by which the
+    answer is kept."""
     try:
-        return os.listdir(directory)
-    except OSError:
-        return []
+        return apart(directory, os.listdir(directory))
+    except OSError as exc:
+        if is_io_failure(exc):
+            raise
+        return False
 
 
 def _importable(root: str, directories: Sequence[str]) -> bool:

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import types
 import venv
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ import pytest
 from k4opt.software import overlays
 from k4opt.software.observe import covered
 from k4opt.software.overlays import IN_PLACE, PROJECT, InPlace, Local, in_place, site_identified
+from k4opt.software.source import origins
 
 SETUPTOOLS = '[build-system]\nrequires = ["setuptools"]\nbuild-backend = "setuptools.build_meta"\n'
 # a build tool of its own, as meson-python or hatchling's dev-mode-exact install a package: an
@@ -134,6 +136,13 @@ CASES = {
         '[tool.setuptools]\npy-modules = ["pkgx"]\n',
         [],
     ),
+    "setuptools, one file beside a directory of its name": (
+        ["pkgx.py", "pkgx/notes.txt"],
+        SETUPTOOLS,
+        '[tool.setuptools]\npy-modules = ["pkgx"]\n',
+        [],
+    ),
+    "setuptools, the project itself": (["__init__.py"], SETUPTOOLS, only(pkgx="."), []),
     "setuptools, namespace": (["shared/pkgx/__init__.py"], SETUPTOOLS, only("shared.pkgx"), []),
     "setuptools, a subpackage elsewhere": (
         ["other/sub/__init__.py", "src_a/__init__.py"],
@@ -223,6 +232,7 @@ def test_which_packages_are_in_place(tmp_path: Path) -> None:
     metadata(site, "k4opt_plugin", "file:///code/plugin")
     metadata(site, "copied", "file:///code/copied", dir_info={})
     metadata(site, "odd", None)
+    metadata(site, "nowhere", "file://")
     assert in_place([str(site)]) == InPlace(
         (), ("/code/plugin", "/code/my project", "/code/all/my-packages/part")
     )
@@ -241,49 +251,99 @@ def test_a_hook_that_names_a_place_that_is_gone_names_it_still(
 def test_a_filesystem_that_fails_does_not_make_a_package_another(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    site = tmp_path / "site-packages"
+    site, source = tmp_path / "site-packages", tmp_path / "src"
+    source.mkdir()
     metadata(site, "mine", "file:///code/mine")
+    metadata(site, "other", "file:///code/other", "other.pth,,\n")
+    (site / "other.pth").write_text(f"{source}\n")
     found = in_place([str(site)])
+    assert found.projects == ("/code/mine",)
 
     def fail(*args: object, **kwargs: object) -> object:
         raise OSError(errno.EIO, os.strerror(errno.EIO))
 
-    with monkeypatch.context() as patched:
-        patched.setattr(overlays, "open", fail, raising=False)
-        with pytest.raises(OSError, match="Input/output error"):
-            in_place([str(site)])
+    def fail_at(ending: str) -> Callable[..., object]:
+        return lambda path, **more: (fail if path.endswith(ending) else open)(path, **more)
+
+    for unread in ("direct_url.json", "RECORD", ".pth"):
+        with monkeypatch.context() as patched:
+            patched.setattr(overlays, "open", fail_at(unread), raising=False)
+            with pytest.raises(OSError, match="Input/output error"):
+                in_place([str(site)])
     assert in_place([str(site)]) == found
 
 
-def test_a_project_is_its_modules_wherever_they_are_and_nothing_k4opt_wrote(
-    tmp_path: Path,
+@pytest.mark.parametrize("variable", [IN_PLACE, PROJECT])
+def test_what_is_in_place_is_its_code_and_nothing_k4opt_wrote(
+    tmp_path: Path, variable: str
 ) -> None:
     def write(name: str, text: str = "") -> None:
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_text(text)
 
     def entry() -> Local:
-        return site_identified([], InPlace((), (str(tmp_path),)))[1][0]
+        where = (str(tmp_path),)
+        found = InPlace(where, ()) if variable == IN_PLACE else InPlace((), where)
+        return site_identified([], found)[1][0]
 
     write("shared-code/pkgx/__init__.py")
     write("shared-code/pkgx/scale.json")
     write("tool.py")
     before = entry()
-    assert (before.variable, before.files) == (PROJECT, 3)
+    assert (before.variable, before.files) == (variable, 3)
     write(".git/hook.py")
     write("env/pyvenv.cfg")
     write("env/lib/module.py")
     write("runs/a/study.json")
     write("runs/a/software/kept.py")
+    write("shared-code/pkgx/runs/study.json")
     write("runs/b/reconstruction/attempts/ab12/k4opt.opts.py")
-    write("notes/plot.png")
     assert entry() == before
+    write("notes/plot.png")  # a package's data, where the directory is known to be one
+    assert (entry() == before) == (variable == PROJECT)
+    (tmp_path / "notes/plot.png").unlink()
     for name in ("shared-code/pkgx/__init__.py", "shared-code/pkgx/scale.json", "tool.py"):
         write(name, "changed")
         assert entry() != before
         write(name)
-    assert covered(str(tmp_path / "shared-code/pkgx/__init__.py"), [before])
-    assert not covered(str(tmp_path / "runs/a/software/kept.py"), [before])
+    for name in ("tool.py", "shared-code/pkgx/__init__.py", "shared-code/__pycache__/a.pyc"):
+        assert covered(str(tmp_path / name), [before])
+    for name in ("runs/a/software/kept.py", ".git/hook.py", ".git/__pycache__/hook.pyc"):
+        assert not covered(str(tmp_path / name), [before])
+
+
+def test_a_filesystem_that_fails_does_not_make_a_file_of_a_study_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "runs").mkdir()
+    (tmp_path / "runs" / "study.json").write_text("")
+    _, local = site_identified([], InPlace((), (str(tmp_path),)))
+
+    def fail(path: str) -> list[str]:
+        raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "listdir", fail)
+        with pytest.raises(OSError, match="Input/output error"):
+            covered(str(tmp_path / "runs" / "kept.py"), local)
+    assert not covered(str(tmp_path / "runs" / "kept.py"), local)
+
+
+def test_a_study_keeps_the_code_of_a_package_in_place(tmp_path: Path) -> None:
+    package, project = tmp_path / "pkgx", tmp_path / "other"
+    for directory in (package, project):
+        directory.mkdir()
+        (directory / "code.py").write_text("V = 1\n")
+        (directory / "fast.so").write_bytes(b"\x7fELF compiled")
+    _, local = site_identified([], InPlace((str(package),), (str(project),)))
+    found = origins(local, None)
+    assert [(o.kind, o.entries) for o in found] == [
+        ("directory", (str(package),)),
+        ("directory", (str(project),)),
+    ]
+    for origin in found:
+        assert list(origin.files) == ["code.py"]
+        assert [os.path.basename(binary.file) for binary in origin.binaries] == ["fast.so"]
 
 
 def test_what_python_keeps_compiled_of_a_package_is_no_file_of_its_own(tmp_path: Path) -> None:

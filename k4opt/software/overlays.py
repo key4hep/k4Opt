@@ -25,7 +25,7 @@ What can be loaded through an entry, by role:
   libraries a wheel bundles (``*.libs``); never ``__pycache__``, which Python writes as it imports;
 - ``package``: every file of the package the entry is, or the one file it is;
 - ``project``: every module below the directory, in whatever directory, and every file of a
-  package; but nothing in a hidden directory, a virtual environment or an output of k4opt;
+  package; of both, nothing in a hidden directory, a virtual environment or an output of k4opt;
 - ``files``: each entry is a file (``MARLIN_DLL``, ``LD_PRELOAD``).
 
 An empty entry of ``headers`` or ``python`` (the trailing ``:`` ``k4_local_repo`` leaves) stays as
@@ -187,14 +187,9 @@ def sites() -> list[str]:
 def _added(directory: str, name: str) -> list[str]:
     """The directories the ``.pth`` file ``name`` in ``directory`` adds, as :mod:`site` reads it:
     one per line but comments, ``import`` lines and directories that do not exist."""
-    try:
-        with open(os.path.join(directory, name), encoding="utf-8", errors="replace") as pth:
-            lines = [line.rstrip() for line in pth]
-    except OSError:
-        return []
     paths = (
         os.path.normpath(os.path.join(directory, line))
-        for line in lines
+        for line in map(str.rstrip, _text(directory, name).splitlines())
         if line and not line.startswith(("#", "import ", "import\t"))
     )
     return [path for path in paths if os.path.isdir(path)]
@@ -217,8 +212,10 @@ def in_place(directories: Sequence[str]) -> InPlace:
     projects: list[str] = []
     for directory in dict.fromkeys(entry for entry in directories if _is_local(entry)):
         for name in _metadata(directory):
+            if name.removesuffix(".dist-info").rpartition("-")[0].lower() == "k4opt":
+                continue
             project = _project(_text(directory, name, "direct_url.json"))
-            if project is None or name.removesuffix(".dist-info").rpartition("-")[0] == "k4opt":
+            if project is None:
                 continue
             record = csv.reader(_text(directory, name, "RECORD").splitlines())
             installed = [line[0] for line in record if line]
@@ -258,7 +255,7 @@ def _project(direct_url: str) -> str | None:
     try:
         said = json.loads(direct_url)
         url = urlsplit(said["url"])
-        if not said["dir_info"]["editable"] or url.scheme != "file":
+        if not said["dir_info"]["editable"] or url.scheme != "file" or not url.path:
             return None
         return os.path.normpath(os.path.join(unquote(url.path), said.get("subdirectory") or ""))
     except (ValueError, KeyError, TypeError, AttributeError):
@@ -275,16 +272,21 @@ def _named(hooks: Sequence[str]) -> list[str] | None:
         mapped, spaces = getattr(module, "MAPPING", None), getattr(module, "NAMESPACES", None)
         if not isinstance(mapped, dict) or not isinstance(spaces, dict):
             continue
-        places = [str(place) for place in mapped.values()]
+        places = [_imported(str(place)) for place in mapped.values()]
         places += [str(place) for several in spaces.values() for place in several]
-        # a module is named without its suffix
-        ends = ("", *importlib.machinery.all_suffixes())
-        files = [
-            next((f"{place}{end}" for end in ends if os.path.exists(f"{place}{end}")), place)
-            for place in places
-        ]
-        return [file for file in files if not _under(os.path.dirname(file), tuple(files))]
+        return [place for place in places if not _under(os.path.dirname(place), tuple(places))]
     return None
+
+
+def _imported(place: str) -> str:
+    """What setuptools' hook imports for ``place`` of its map, which names a module without its
+    suffix: the package there, else the first file of a module, in the order the hook looks."""
+    if not os.path.exists(os.path.join(place, "__init__.py")):
+        for suffix in importlib.machinery.all_suffixes():
+            file = os.path.splitext(place)[0] + suffix
+            if os.path.exists(file):
+                return file
+    return place
 
 
 def site_identified(
@@ -562,28 +564,39 @@ def _package(
             yield f"{prefix}{entry.name}", entry.path, _stat(entry)
 
 
-def _modules(directory: str, prefix: str, ancestors: frozenset[str], read: _Read) -> Listed:
+def _own_package(directory: str, prefix: str, ancestors: frozenset[str], read: _Read) -> Listed:
+    return _sources(directory, prefix, ancestors, read, True)
+
+
+def _project_modules(directory: str, prefix: str, ancestors: frozenset[str], read: _Read) -> Listed:
+    return _sources(directory, prefix, ancestors, read, False)
+
+
+def _sources(
+    directory: str, prefix: str, ancestors: frozenset[str], read: _Read, package: bool
+) -> Listed:
+    """The modules below ``directory``, and every file of a package, which it is one of itself if
+    ``package``; nothing in a directory that is none of the code (:func:`apart`)."""
     inside = _within(directory, ancestors)
     if inside is None:
         return
     scanned = _scan(directory, read)
-    if prefix and apart(entry.name for entry in scanned):
+    if prefix and apart(directory, (entry.name for entry in scanned)):
         return
-    if prefix and any(entry.name.startswith("__init__.") for entry in scanned):
-        yield from _package(directory, prefix, ancestors, read, scanned)
-        return
+    package = package or any(entry.name.startswith("__init__.") for entry in scanned)
     for entry in scanned:
         if _is_dir(entry):
-            if not entry.name.startswith(".") and entry.name != "__pycache__":
-                yield from _modules(entry.path, f"{prefix}{entry.name}/", inside, read)
-        elif _is_file(entry) and entry.name.endswith(_MODULES):
+            if entry.name != "__pycache__":
+                yield from _sources(entry.path, f"{prefix}{entry.name}/", inside, read, package)
+        elif _is_file(entry) and (package or entry.name.endswith(_MODULES)):
             yield f"{prefix}{entry.name}", entry.path, _stat(entry)
 
 
-def apart(names: Iterable[str]) -> bool:
-    """Whether a directory of a project that holds ``names`` is none of its code
-    (:data:`_APART`)."""
-    return not set(_APART).isdisjoint(names)
+def apart(directory: str, names: Iterable[str]) -> bool:
+    """Whether the ``directory`` of a project or package in place, which holds ``names``, is none
+    of its code: a hidden one, or one that holds one of :data:`_APART`."""
+    hidden = os.path.basename(directory).startswith(".")
+    return hidden or not set(_APART).isdisjoint(names)
 
 
 def _nothing(directory: str, prefix: str, ancestors: frozenset[str], read: _Read) -> Listed:
@@ -603,7 +616,7 @@ _LISTED = {
     "libraries": _libraries,
     "headers": _headers,
     "python": _python,
-    "package": _package,
-    "project": _modules,
+    "package": _own_package,
+    "project": _project_modules,
     "files": _nothing,
 }
