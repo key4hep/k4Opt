@@ -735,7 +735,7 @@ def _read_besides(
     try:
         read = besides(inputs(opened))
         cls = bound.implementation
-        imported = besides(read_at_import(cls) | imported_elsewhere(cls))
+        imported = besides(read_at_import(cls) | imported_elsewhere(cls, read))
         now = {path: read[path] if path in read else identity(path) for path in imported}
     except OSError as exc:
         raise as_loss(exc, f"{label}: a file it read cannot be identified") from exc

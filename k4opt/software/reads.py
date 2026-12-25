@@ -177,7 +177,8 @@ def unidentified(path: str) -> bool:
     apart = (*IGNORED, sys.prefix, sys.base_prefix, *site.getsitepackages())
     apart = (*apart, site.getusersitepackages(), _K4OPT)
     apart = (*apart, *(os.path.realpath(root) for root in apart))
-    hidden = os.path.join(os.path.expanduser("~"), ".")
+    home = os.path.expanduser("~")
+    hidden = tuple(os.path.join(at, ".") for at in (home, os.path.realpath(home)))
     return not any(
         at.startswith(hidden) or below(at, apart) or not undeclared(at)
         for at in ({path, os.path.realpath(path)} if path.endswith(".py") else {path})

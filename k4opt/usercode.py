@@ -256,12 +256,16 @@ def code_of(cls: type) -> list[str]:
     return [str(known["path"]), *(str(path) for _, path in _HELPER_FILES[cls].values())]
 
 
-def imported_elsewhere(cls: type) -> dict[str, str | None]:
+def imported_elsewhere(
+    cls: type, read: Mapping[str, str | None] | None = None
+) -> dict[str, str | None]:
     """The source files of the modules this process holds that the code of ``cls`` imports,
     directly or through one another, from elsewhere than its identity names (:func:`code_of`), by
     path, each as it was when it was first seen here; none that the stack, an installation or
     k4opt itself identifies. Found by the ``import`` statements and what Python imported for them,
-    so whoever imported a module first, and in which call: Python opens its file once."""
+    so whoever imported a module first, and in which call: Python opens its file once. ``read`` are
+    the files the call that just ended opened (:func:`~k4opt.software.reads.inputs`): a module it
+    imported whose file changed meanwhile stays ``None`` in this process, which keeps running it."""
     entry = _ENTRIES.get(cls)
     if entry is None:
         return {}
@@ -274,7 +278,7 @@ def imported_elsewhere(cls: type) -> dict[str, str | None]:
     found: dict[str, str | None] = {}
     while pending:
         path, name = pending.pop()
-        for module in imports_of(path, name, stat_of(path)):
+        for module in imports_of(path, name, stat_of(path, strict=True)):
             loaded = sys.modules.get(module)
             file = getattr(loaded, "__file__", None)
             if not isinstance(file, str) or not file.endswith(".py"):
@@ -287,7 +291,8 @@ def imported_elsewhere(cls: type) -> dict[str, str | None]:
                 continue
             spec = getattr(loaded, "__spec__", None)
             if module not in _ELSEWHERE or _ELSEWHERE[module][0] is not spec:
-                _ELSEWHERE[module] = spec, identity_of(file)
+                then = read[file] if read is not None and file in read else identity_of(file)
+                _ELSEWHERE[module] = spec, then
             found[file] = _ELSEWHERE[module][1]
             pending.append((file, module))
     return found

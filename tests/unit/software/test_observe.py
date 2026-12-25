@@ -11,6 +11,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -776,6 +777,39 @@ def test_what_the_software_does_not_identify_is_undeclared_wherever_it_is(tmp_pa
         [paths[1], paths[3], paths[4], paths[5]]
     )
     assert covered(paths[0], local) and covered(paths[2], local)
+
+
+def test_a_filesystem_that_fails_says_nothing_of_a_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from k4opt._imports import imports_of
+    from k4opt.hashing import stat_of
+    from k4opt.software.overlays import identified
+
+    _, local = identified("PYTHONPATH", str(tmp_path))
+    module = tmp_path / "late" / "mod.py"
+    assert covered(str(module), local)  # not there yet
+    module.parent.mkdir()
+    module.write_text("import json\n")
+    real = os.stat
+
+    def failing(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        if str(path) == str(module.parent):
+            raise OSError(errno.EIO, "Input/output error", str(path))
+        return real(path, *args, **kwargs)
+
+    def unreadable(path: Path) -> bytes:
+        raise OSError(errno.ESTALE, "Stale file handle", str(path))
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "stat", failing)
+        with pytest.raises(OSError, match="Input/output"):
+            covered(str(module), local)
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "read_bytes", unreadable)
+        with pytest.raises(OSError, match="Stale"):
+            imports_of(str(module), None, stat_of(module))
+    assert imports_of(str(module), None, stat_of(module)) == ("json",)
 
 
 def test_a_module_is_identified_where_python_finds_it_from_an_entry(tmp_path: Path) -> None:

@@ -550,8 +550,11 @@ def _importable(root: str, directories: Sequence[str]) -> bool:
         if not name.isidentifier():
             return False
         at = os.path.join(at, name)
-        if _regular(at, stat_of(at)):
-            return True
+        try:
+            if _regular(at, stat_of(at, strict=True)):
+                return True
+        except PermissionError:  # Python cannot look into it either
+            continue
     return True
 
 
@@ -562,7 +565,7 @@ def _regular(directory: str, version: object) -> bool:
     try:
         return any(each.startswith("__init__.") for each in os.listdir(directory))
     except OSError as exc:
-        if is_io_failure(exc) and exc.errno not in (errno.EACCES, errno.EPERM):
+        if is_io_failure(exc):
             raise
         return False
 

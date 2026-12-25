@@ -177,6 +177,30 @@ def test_a_study_keeps_to_the_modules_its_evaluator_imports_from_elsewhere(
 
 
 @pytest.mark.parametrize("workers", ["inline", 1])
+def test_a_module_that_changed_as_it_was_first_imported_is_never_taken_for_the_new_one(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    monkeypatch: pytest.MonkeyPatch,
+    workers: Any,
+) -> None:
+    """Another attempt in the same process runs the module it holds, not the file."""
+    monkeypatch.setattr(sys, "path", [*sys.path])
+    module, beside = f"edited_{workers}", f"beside_edited_{workers}"
+    (tmp_path / "common").mkdir()
+    (tmp_path / "evaluators").mkdir()
+    (tmp_path / "evaluators" / f"{beside}.py").write_text("")
+    file = tmp_path / "common" / f"{module}.py"
+    file.write_text("SCALE = 1.0\n")
+    edit = f"import {module}; Path({str(file)!r}).write_text('SCALE = 10.0\\n')"
+    edit = f"if {str(module)!r} not in sys.modules: {edit}\n        import {module}"
+    code = IMPORTING.format(module=module, beside=beside, at_import="", inside=edit)
+    probe = evaluator_from(tmp_path / "evaluators", "editing", code)
+    problem, output = write_problem(), tmp_path / "s"
+    with pytest.raises(K4OptError, match=f"{file} changed since"):
+        study(problem, output, probe, workers=workers, trials=1)
+
+
+@pytest.mark.parametrize("workers", ["inline", 1])
 def test_every_trial_names_the_modules_its_evaluator_imports_whoever_imported_them_first(
     tmp_path: Path,
     write_problem: Callable[..., Path],
