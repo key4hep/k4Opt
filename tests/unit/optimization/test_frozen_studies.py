@@ -245,9 +245,10 @@ def test_a_study_of_copies_is_one_of_its_workspace(tmp_path: Path, slurm: FakeSl
     write(problem, "nothing\n")
     check = scan.workspace / "checks" / "check.yaml"
     check.parent.mkdir()
-    scan.say("study", "check", output, "0", "--output", str(check))
+    said = scan.say("study", "check", output, "0", "--output", str(check))
     checked = str(tmp_path / "runs" / "checked")
-    scan.say("evaluate", str(check), "--workers", "1", "--output", checked)
+    said += scan.say("evaluate", str(check), "--workers", "1", "--output", checked)
+    assert "another software stack" not in said  # from the same shell
     logs = list((tmp_path / "runs" / "checked").rglob("evaluator.log"))
     assert [path.read_text().split()[1] for path in logs] == ["before"]
     # and nothing resumes on a copy that is not what it was
@@ -283,3 +284,22 @@ Path(__file__).with_name("cache.txt").write_text("")
     scan.say(*start, str(scan.output), "--resume", "--trials", "2")
     scan.say(*start, str(scan.output.with_name("next")), "--trials", "1")
     assert len(scan.ran()) == 2
+
+
+def test_a_study_runs_on_the_python_of_its_virtual_environment_where_path_has_another(
+    tmp_path: Path, slurm: FakeSlurm
+) -> None:
+    scan = Scan(tmp_path, slurm)
+    bin_ = tmp_path / "older"
+    write(bin_ / "python3", "#!/bin/sh\necho 3.9\n").chmod(0o755)
+    scan.shell.variables["PATH"] = f"{scan.shell.venv}/bin:{bin_}:/usr/bin:/bin"
+    said, _ = (done := scan.start("local", "--trials", "1")).communicate(timeout=120)
+    assert done.returncode == 0 and len(scan.ran()) == 1, said
+
+
+def test_a_resume_where_no_study_is_copies_nothing(tmp_path: Path, slurm: FakeSlurm) -> None:
+    scan = Scan(tmp_path, slurm)
+    for on in ("local", "slurm"):
+        said, _ = (refused := scan.start(on, "--resume")).communicate(timeout=60)
+        assert refused.returncode == 1 and "holds no study to resume" in said, said
+    assert not (scan.output.parent / ".k4opt").exists()

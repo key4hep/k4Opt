@@ -100,6 +100,10 @@ def main(
         print(error_text(str(exc), err), file=err)
         say_notes(exc, err)
         return 1
+    except KeyboardInterrupt as stopped:  # while a study is copied, say
+        print("k4opt: interrupted", file=err)
+        say_notes(stopped, err)
+        return 1
     except BrokenPipeError:
         if not _unread(out):
             raise

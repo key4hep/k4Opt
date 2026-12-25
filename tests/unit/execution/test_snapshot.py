@@ -168,6 +168,9 @@ def test_a_repository_inside_the_workspace_is_copied_with_its_commit(
     copy = _placement.copied(root, tmp_path / "runs" / "scan", seen(), software=False)
     assert copy.checkouts[f"{copy.workspace}/tools"].git.commit == inside
     assert copy.checkouts[f"{copy.workspace}/tools"].new == ("new.py",)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)  # around the output
+    status = ["git", "-C", str(tmp_path), "status", "--porcelain", "-uall", "runs"]
+    assert subprocess.run(status, capture_output=True, check=True).stdout == b""
 
 
 def test_what_git_ignores_is_left_out_of_a_workspace_inside_a_checkout(tmp_path: Path) -> None:

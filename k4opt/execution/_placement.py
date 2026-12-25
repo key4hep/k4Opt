@@ -987,6 +987,8 @@ def copied(
     left: list[str] = []
     try:
         into.mkdir(parents=True, exist_ok=True)
+        if not (ignore := into.parent / ".gitignore").exists():
+            ignore.write_text("*\n")  # a checkout the output lies in has nothing to do with it
     except OSError as exc:
         raise RunError(f"cannot make {into}: {exc.strerror or exc}") from None
     files = _snapshot.workspace_files(workspace, left)
@@ -1006,7 +1008,7 @@ def copied(
     counts = {"workspace": (part.files, part.size)}
     if not software:
         return Copied(into, part.name, (), workspace, counts, tuple(left), checkouts)
-    made = _environment.frozen(into, _of_the_machine(unreachable), bar)
+    made = _environment.frozen(into, of_the_machine(unreachable), bar)
     counts["software"] = (sum(p.files for p in made.parts), sum(p.size for p in made.parts))
     names = tuple(each.name for each in made.parts)
     package = Path(k4opt.__file__).resolve().parent
@@ -1024,7 +1026,7 @@ def _checkouts_in(workspace: Path, files: Iterable[str]) -> list[str]:
     return sorted(each for each in folders if (workspace / each / ".git").exists())
 
 
-def _of_the_machine(unreachable: Unreachable) -> Unreachable:
+def of_the_machine(unreachable: Unreachable) -> Unreachable:
     """``unreachable`` for software: in a container, what its image holds is seen by every job,
     which runs in the same one."""
     from k4opt.execution import _where
