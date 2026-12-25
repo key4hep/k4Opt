@@ -408,7 +408,7 @@ class _Command:
             }
             print("\x1f".join(fields[spec] for spec in specs))
         if self.config["malformed"]:
-            print("12345\x1fk4opt.")
+            print(self.config["malformed"])
         return 0
 
     # sacct

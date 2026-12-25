@@ -369,11 +369,28 @@ def test_live_jobs_of_an_owner_are_found_however_long_ago_they_were_submitted(
     assert cancel["args"] == ["--quiet", f"--user={fake.user}", job]  # by its id, as this user
 
 
-# k4opt.<owner>.<attempt>.end is 63 characters long: cut in its prefix, its owner, its attempt,
+@pytest.mark.parametrize("name", ["k4", "k4opt", "k4opt.sh", "k4opt.study.sh"])
+def test_a_job_the_user_named_after_k4opt_is_no_job_of_a_study(
+    tmp_path: Path, fake: FakeSlurm, name: str
+) -> None:
+    fake.configure(unrelated=[{"id": 987, "name": name, "state": "RUNNING"}])
+    jobs = manager(fake, tmp_path)
+    assert jobs.find(OWNER) == []
+    job = jobs.submit(request("a1", ("/bin/sleep", "60")))
+    assert [info.id for info in jobs.find(OWNER)] == [job]
+    remove_owned(jobs, OWNER, Timing(poll=0.2, grace=0.5))
+    assert not fake.jobs.live() and fake.cancelled_unrelated() == []
+
+
+# a line of too few fields, and one of a squeue that does not heed the format asked for
+MALFORMED = [{"malformed": "12345\x1fk4opt."}, {"malformed": "12345 cpu k4opt.ab me R 0:01"}]
+
+
+# k4opt.<owner>.<attempt>.end is 63 characters long: cut in its owner, its attempt,
 # at its end's dot or in its end (a review found the first and the third taken for no job, and
 # for another attempt's)
 @pytest.mark.parametrize(
-    "change", [*({"truncate": cut} for cut in (5, 20, 48, 59, 62)), {"malformed": True}]
+    "change", [*({"truncate": cut} for cut in (12, 20, 48, 59, 62)), *MALFORMED]
 )
 def test_names_that_cannot_be_read_in_full_never_say_an_owner_s_jobs_are_gone(
     tmp_path: Path, fake: FakeSlurm, change: dict[str, Any]
@@ -637,8 +654,8 @@ def test_what_a_real_slurm_answered_is_read_in_full(
         "scontrol": "ClusterName = k4test\n",
     }
     monkeypatch.setattr(jobs, "_run", lambda program, args: (0, answers[program], ""))
-    rows, cut = jobs._queue()
-    assert rows and not cut  # every job of k4opt's read in full
+    rows, cut, unread = jobs._queue()
+    assert rows and not cut and not unread  # every job of k4opt's read in full
     assert all(row.name.startswith("k4opt.") and row.submitted for row in rows.values())
     found = {job: record.info for job, record in jobs._sacct([], 0.0, None).items()}
     allocations = {
