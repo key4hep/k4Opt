@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import textwrap
 import time
@@ -348,6 +349,27 @@ Path(__file__).with_name("cache.txt").write_text("")
     (scan.output / "launch.json").write_text(json.dumps(launch))
     scan.say(*start, str(scan.output), "--resume", "--trials", "2")
     scan.say(*start, str(scan.output.with_name("next")), "--trials", "1")
+    assert len(scan.ran()) == 2
+
+
+def test_a_geometry_named_by_its_absolute_path_is_the_one_the_study_was_started_with(
+    tmp_path: Path, slurm: FakeSlurm
+) -> None:
+    scan = Scan(tmp_path, slurm)
+    k4geo = tmp_path / "k4geo"  # no checkout: only K4GEO says what its root is
+    shutil.copytree(GEOMETRY, k4geo)
+    (libraries := tmp_path / "mylibs").mkdir()
+    given = os.environ.get("LD_LIBRARY_PATH", "")
+    scan.shell.variables |= {"K4GEO": str(k4geo), "LD_LIBRARY_PATH": f"{libraries}:{given}"}
+    problem = scan.workspace / "problems" / "p.yaml"
+    problem.write_text(problem.read_text().replace("compact/", f"{k4geo}/compact/"))
+    start = ("optimize", str(scan.workspace / "studies" / "scan.yaml"), "--output")
+    said = scan.say(*start, str(scan.output), "--trials", "1")
+    assert f"{libraries} (LD_LIBRARY_PATH) is not copied: changing it stops the study" in (
+        " ".join(said.split())
+    )
+    shutil.rmtree(k4geo)
+    scan.say(*start, str(scan.output), "--resume", "--trials", "2")
     assert len(scan.ran()) == 2
 
 

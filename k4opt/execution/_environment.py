@@ -360,6 +360,9 @@ class _Copier:
             self.builds[original] = str(self.part("build", files(), homed(original)))
         except _builds.StaysError as exc:
             self.stay[original] = str(exc)
+        except OSError as exc:
+            said = os.path.basename(exc.filename or "") or "a file of it"
+            self.stay[original] = f"{said} cannot be read: {exc.strerror or exc}"
 
     def with_builds(self, variables: Mapping[str, str]) -> dict[str, str]:
         """``variables``, leading into the copies of the local builds, made now."""
@@ -390,7 +393,10 @@ class _Copier:
             moved = _builds.moved(given, self.builds) != given
             if overlays.is_local(given) and not moved and root not in self.stay:
                 self.build(root, partial(_builds.checkout, root, prefixes))
-        return {name: _builds.moved(value, self.builds) for name, value in variables.items()}
+        return {
+            name: _builds.moved(value, self.builds, _builds.searched(name))
+            for name, value in variables.items()
+        }
 
     def environment(self) -> Frozen:
         variables = {
@@ -412,7 +418,8 @@ class _Copier:
                 entries = re.split(r"[:\s]+", value) if name == "LD_PRELOAD" else value.split(":")
                 self.check_seen(name, entries)
         given = variables.get("PYTHONPATH")
-        entries = [] if given is None else [self.directory(e) for e in given.split(os.pathsep)]
+        # set to nothing, it is as if unset; an empty entry would be the working directory
+        entries = [self.directory(e) for e in given.split(os.pathsep)] if given else []
         self.check_seen("PYTHONPATH", entries)
         variables["PYTHONPATH"] = os.pathsep.join([self.own(), *entries])
         variables["PYTHONUSERBASE"] = self.user_base()

@@ -158,18 +158,29 @@ def _files(root: Path, names: Iterable[str]) -> list[str]:
         size += 0 if path.is_symlink() else path.stat().st_size
         if len(found) > overlays.MAX_FILES or size > _snapshot.LIMIT:
             raise StaysError(TOO_LARGE)
+        if not os.access(path, os.R_OK):
+            raise StaysError(f"{name} cannot be read")
     return found
 
 
-def moved(value: str, places: Mapping[str, str]) -> str:
+def searched(variable: str) -> bool:
+    """Whether programs look for files in the directories ``variable`` names."""
+    return variable in ("PATH", "CMAKE_PREFIX_PATH") or overlays.role_of(variable) is not None
+
+
+def moved(value: str, places: Mapping[str, str], made_later: bool = True) -> str:
     """The ``value`` of a variable with each path into one of ``places`` as the path into its copy,
-    but one that only the original has."""
+    but one that only the original has. One that neither has leads into the copy where that is
+    ``made_later`` by a build of the original, which the study does not use; else it stays: a
+    program of the study may write there."""
     if not places:
         return value
 
     def there(found: re.Match[str]) -> str:
         path = f"{places[found[1]]}{found[2]}"
-        return found[0] if os.path.exists(found[0]) and not os.path.exists(path) else path
+        if os.path.exists(path) or (made_later and not os.path.exists(found[0])):
+            return path
+        return found[0]
 
     # a variable may name one where its links lead
     places = {os.path.realpath(at): copy for at, copy in places.items()} | dict(places)

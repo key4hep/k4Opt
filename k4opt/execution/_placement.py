@@ -36,6 +36,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -65,6 +66,7 @@ from k4opt.jsonio import replace as replace_file
 from k4opt.revision import Checkout, checkout_of
 from k4opt.software import overlays
 from k4opt.terminal import Steps, Style, color, homed, interactive, step_done
+from k4opt.workspace import ROOT_MARKER
 
 LAUNCH = "K4OPT_LAUNCH"
 """The environment variable that names the launch of a k4opt started again under a recipe."""
@@ -1024,7 +1026,10 @@ def copied(
     _seen_through(files, unreachable)
     progress = None if bar is None else bar("the workspace")
     checkout = checkout_of(workspace, files)
-    part = _snapshot.make("workspace", files, into, _snapshot.LIMIT, progress)
+    with tempfile.NamedTemporaryFile() as marker:  # or its root is looked for above the copy
+        os.chmod(marker.name, 0o644)
+        files.setdefault(ROOT_MARKER, Path(marker.name))
+        part = _snapshot.make("workspace", files, into, _snapshot.LIMIT, progress)
     checkouts = {} if checkout is None else {part.name: checkout}
     for inside in _checkouts_in(workspace, files):
         held = [name.removeprefix(f"{inside}/") for name in files if name.startswith(f"{inside}/")]
@@ -1354,13 +1359,27 @@ _VIEW = re.compile(r"^source\s+'?(/cvmfs/[^ ']*/views/([^ ']+))/setup\.sh'?$")
 """A line that sets up an LCG view of the Key4hep stack: its release, slot and platform."""
 
 
+def used_in_place(environment: Sequence[str], copy: Copied) -> list[tuple[str, str]]:
+    """The local software a frozen ``environment`` leads to that is neither in the ``copy`` nor
+    said to be ``kept`` (a library directory added by hand), each with the variable it is in."""
+    apart = (copy.root, *map(Path, copy.kept))
+    used = [
+        (entry, name)
+        for name, value in exported(environment).items()
+        if name in CHECKOUTS or overlays.role_of(name) is not None
+        for entry in re.split(r"[:\s]+" if name == "LD_PRELOAD" else ":", value)
+        if overlays.is_local(entry) and os.path.exists(entry)
+        if not any(map(Path(entry).is_relative_to, apart))
+    ]
+    return list(dict.fromkeys(used))
+
+
 def _software(environment: Sequence[str], copy: Copied | None, style: Style) -> list[str]:
     """The software of ``environment`` as a person reads it: for that of the shell k4opt was
     started from (it comes with copies), the stack by its build, the local software used where it
     is, by the variable that leads to it, and what was copied and left out, never a value; a
     profile's own lines as they are, but ``HOME`` and the variables k4opt names itself."""
     from k4opt.software.identity import CONTEXT
-    from k4opt.software.overlays import is_local, role_of
 
     if copy is None or not copy.software:
         own = tuple(f"export {name}=" for name in ("HOME", CONTEXT))
@@ -1370,13 +1389,8 @@ def _software(environment: Sequence[str], copy: Copied | None, style: Style) -> 
     stack = values.get("KEY4HEP_STACK", "")
     view = _VIEW.match(f"source {stack}")
     shown = [f"Key4hep {view.group(2)}" if view else homed(stack)] if stack else []
-    for name, value in values.items():
-        if name in CHECKOUTS or role_of(name) is not None:
-            split = value.split() if name == "LD_PRELOAD" else [value]
-            entries = [e for each in split for e in each.split(":") if is_local(e)]
-            apart = (copy.root, *map(Path, copy.kept))  # said below
-            used = [homed(e) for e in entries if not any(map(Path(e).is_relative_to, apart))]
-            shown += [f"{each}" + style.dim(f"  ({name})") for each in used]
+    used = used_in_place(environment, copy)
+    shown += [homed(path) + style.dim(f"  ({name})") for path, name in used]
     said = style.dim(_counted(copy.counts.get("software")))
     shown.append(f"k4opt and your Python packages{said}, copied")
     built = [homed(path) for at, path in copy.originals.items() if "/" not in at]  # but k4opt

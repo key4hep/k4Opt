@@ -67,6 +67,17 @@ def _detect_root(compact: Path) -> Path:
     return Path(realpath(compact.parent))
 
 
+def _as_copied(compact: Path) -> Path:
+    """The absolute path ``compact`` as the study reads it: a file of the tree ``$K4GEO`` was
+    copied from, which may have changed since, in the copy."""
+    k4geo = os.environ.get(K4GEO_ENV)
+    if k4geo and (tree := original(k4geo)) != k4geo:
+        below = _below(Path(realpath(tree)), compact)
+        if below is not None and is_file(Path(k4geo) / below):
+            return Path(k4geo) / below
+    return compact
+
+
 def resolve_geometry(
     compact: str | os.PathLike[str], root: str | os.PathLike[str] | None
 ) -> tuple[Path, str]:
@@ -74,7 +85,8 @@ def resolve_geometry(
 
     * relative ``compact`` without ``root``: relative to ``$K4GEO``;
     * absolute ``compact`` without ``root``: root is ``$K4GEO`` when the file lies inside it,
-      otherwise the enclosing git checkout, otherwise the file's directory;
+      otherwise the enclosing git checkout, otherwise the file's directory; in a study that runs
+      from copies, a file of the user's own k4geo is read from its copy;
     * with ``root``: ``compact`` is relative to ``root`` (or absolute and inside it).
     Environment variables (``$K4GEO/...``) are expanded in both. An absolute ``compact`` is
     inside a root when one of the directories it is named in is that root; below it, the path
@@ -101,6 +113,7 @@ def resolve_geometry(
             raise SourceError(f"${K4GEO_ENV}={k4geo!r} is not an existing directory")
         root_real = Path(realpath(k4geo))
     else:
+        compact_text = str(_as_copied(Path(os.path.normpath(compact_text))))
         if not is_file(Path(compact_text)):
             raise SourceError(f"geometry {compact_text!r} not found")
         root_real = _detect_root(Path(os.path.normpath(compact_text)))

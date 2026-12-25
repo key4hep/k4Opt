@@ -286,6 +286,11 @@ def test_a_variable_leads_into_the_copies_wherever_it_led_into_an_original(tmp_p
         f"{original}-2/both /a{original}": f"{original}-2/both /a{original}",
     }.items():
         assert _builds.moved(value, places) == there
+    # one that is not there yet: a later build may make it, or the study itself
+    plots = f"{original}/plots"
+    assert _builds.moved(plots, places) == f"{copy}/plots"
+    assert _builds.moved(plots, places, made_later=False) == plots
+    assert _builds.searched("LD_LIBRARY_PATH") and not _builds.searched("MY_PLOTS")
     below = {str(original / "install"): f"{original}/runs/build-1", str(original): str(copy)}
     assert _builds.moved(f"{original}/install/lib64", below) == f"{original}/runs/build-1/lib64"
 
@@ -435,6 +440,39 @@ def test_a_copied_geometry_keeps_its_commit(
     revision.copied({})
     recorded = pickle.loads(sent).git_info()
     assert recorded is not None and recorded.dirty and recorded.commit == said.git.commit
+
+
+def test_a_geometry_named_by_its_place_in_ones_own_k4geo_is_read_from_the_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "k4geo"  # no checkout: only $K4GEO says what its root is
+    named = write(root / "FCCee" / "CLD.xml", "<lccdd/>")
+    write(root / "FCCee" / "new.xml", "<lccdd/>")
+    copy = tmp_path / "copies" / "build-0"
+    write(copy / "FCCee" / "CLD.xml", "<lccdd/>")
+    monkeypatch.setattr(revision, "_ORIGINALS", {})
+    monkeypatch.setattr(revision, "_COPIES", {})
+    monkeypatch.setenv("K4GEO", str(root))
+    assert GeometrySource(named).root == root
+    monkeypatch.setenv("K4GEO", str(copy))
+    revision.copied({}, {str(copy): str(root)})
+    source = GeometrySource(named)
+    assert (source.root, source.compact) == (copy, "FCCee/CLD.xml")
+    # what the copy lacks is read where it is
+    assert GeometrySource(root / "FCCee" / "new.xml").root == root / "FCCee"
+
+
+def test_a_build_of_which_a_file_cannot_be_read_stays(tmp_path: Path) -> None:
+    prefix = compiled(tmp_path / "pkg", "one")
+    shell = Shell(tmp_path / "shell")
+    set_up(shell, prefix)
+    (prefix / "share" / "table").chmod(0)
+    if os.access(prefix / "share" / "table", os.R_OK):
+        pytest.skip("root reads everything")
+    with pytest.raises(_builds.StaysError, match="share/table cannot be read"):
+        _builds.installation(str(prefix), tmp_path)
+    shell.freeze()
+    assert str(prefix) in shell.kept
 
 
 def test_a_geometry_of_a_workspace_without_git_has_no_commit_of_where_its_copy_lies(

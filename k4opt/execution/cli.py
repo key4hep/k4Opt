@@ -476,6 +476,8 @@ def _started_here(
 def _said_left_out(copy: Any, steps: Steps) -> None:
     """Warn of what a study on this machine goes without (what looks like a credential), and of
     the software that is not copied."""
+    from k4opt.execution import _placement
+
     if copy.frozen.secrets:
         steps.warn(
             f"the study runs without {', '.join(copy.frozen.secrets)}: the value looks like a "
@@ -483,6 +485,8 @@ def _said_left_out(copy: Any, steps: Steps) -> None:
         )
     for path in copy.kept:
         steps.warn(f"{homed(path)} is not copied{copy.why(path)}: changing it stops the study")
+    for path, name in _placement.used_in_place(copy.frozen.lines, copy):
+        steps.warn(f"{homed(path)} ({name}) is not copied: changing it stops the study")
     if copy.left:
         more = f" and {len(copy.left) - 3} more" if len(copy.left) > 3 else ""
         steps.warn(f"{', '.join(copy.left[:3])}{more} not copied: named like credentials")
@@ -576,8 +580,8 @@ def _recorded_copy(launch: Mapping[str, Any], err: TextIO) -> Any:
     _verified(launch)
     differ = 0
     if said["workspace"] is not None and origin is not None and origin.is_dir():
-        with contextlib.suppress(OSError):  # only said: a checkout that cannot be read now
-            differ = _snapshot.changed(root / said["workspace"], _snapshot.workspace_files(origin))
+        with contextlib.suppress(OSError, RunError):  # only said: it cannot be compared now
+            differ = _snapshot.changed(root / said["workspace"], origin)
         if differ:
             print(
                 f"k4opt: resuming with the code the study was started with; {differ} file(s) "
