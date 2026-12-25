@@ -26,6 +26,7 @@ running anything and without the Key4hep stack.
 | `seed` | when a stage draws random numbers | The evaluation seed, a non-negative integer. Each stage's seed is derived from it, the sample name and the stage. |
 | `events` | for every simulated sample | Sample → number of events every candidate is evaluated on. |
 | `optimization` | no | What to search ([below](#optimization)). Without it, the study is a single candidate, run with `k4opt evaluate`. |
+| `check` | no | Written by [`k4opt study check`](../guides/nested-optimization.md): the replicate to evaluate, and what it must be measured by. |
 
 `title`, `description`, `topics` and `authors` are published with the study. They never change
 what a study is: one with another title resumes as before, and keeps the texts it was started with.

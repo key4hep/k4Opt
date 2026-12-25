@@ -50,7 +50,7 @@ An overview of what k4Opt does today, with where to read more.
 
 ## Results
 
-- `k4opt study show`, `trial`, `export` (CSV, JSON), and Plotly figures.
+- `k4opt study show`, `trial`, `check` (a trial on new events), `export` (CSV, JSON), and Plotly figures.
   [Inspect and compare results](../guides/inspect-results.md)
 - **[k4Opt Studio](https://k4opt-dashboard.app.cern.ch/)**: look at published studies, or at your own, in the browser.
   [In the browser](../guides/inspect-results.md#in-the-browser)

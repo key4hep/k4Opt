@@ -11,6 +11,7 @@
     k4opt explain STUDY|PROBLEM [--trials N]
     k4opt study show DIR [--needs]
     k4opt study trial DIR NUMBER
+    k4opt study check DIR NUMBER --output FILE
     k4opt study export DIR --format {csv,json} [--output FILE] [--no-effects]
 
 STUDY is a study file (``k4opt.study/v1alpha1``: :func:`k4opt.optimization.load_study`): its
@@ -28,8 +29,8 @@ new study first prints what it will do, as ``k4opt explain`` does: its parameter
 what each candidate runs (:mod:`k4opt.optimization._outline`). ``explain`` reads the files alone
 (no geometry, no code) and needs no Key4hep; of a problem it says what evaluating a candidate
 runs. ``study`` exits 0 once it has printed or exported the
-study, and 1 when the study cannot be read; it changes nothing in the study, and an export writes
-only the data to its output, any warning to stderr.
+study, or written the study file that checks a trial, and 1 when it cannot; it changes nothing in
+the study, and an export writes only the data to its output, any warning to stderr.
 """
 
 from __future__ import annotations
@@ -49,6 +50,7 @@ from k4opt.optimization import (
     load_results,
     optimize,
 )
+from k4opt.optimization._check import check_command, write_check
 from k4opt.optimization._config import is_study, load_study
 from k4opt.optimization._evaluate import preview
 from k4opt.optimization._export import FORMATS, check_output, export, room_for_effects
@@ -63,6 +65,7 @@ from k4opt.optimization._spec import StudySpec
 from k4opt.optimization.effects import watched
 from k4opt.problem import read_problem
 from k4opt.problem.candidate import parse_candidate
+from k4opt.problem.statistics import block
 from k4opt.program import OBSERVATIONS
 from k4opt.terminal import Steps, Style, color, interactive, printable, say_notes
 
@@ -128,13 +131,13 @@ def _register_evaluate(commands: argparse._SubParsersAction[argparse.ArgumentPar
     evaluate.add_argument(
         "--replicate",
         type=int,
-        default=0,
         metavar="N",
         help=(
             "evaluate the candidate on independent events: every stage's seed another of its "
             "stream, derived from the study's seed and N, the same on every machine (default 0: "
-            "the study's own); of a generation file, the events after those of the replicates "
-            "before; for samples k4opt simulates, without --input"
+            "the study's own; a file k4opt study check wrote states its N); of a generation "
+            "file, the events after those of the replicates before; for samples k4opt "
+            "simulates, without --input"
         ),
     )
     evaluate.add_argument(
@@ -273,11 +276,12 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
 def _register_study(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     group = commands.add_parser(
         "study",
-        help="inspect or export the results of a study, without changing it",
+        help="inspect, check or export the results of a study, without changing it",
         description=(
             "Read a study that k4opt optimize made, as its ledger and records hold it: nothing is "
-            "evaluated or written, and the problem, geometry, evaluators and strategy need not "
-            "exist any more. Each record is checked against the study and its ledger."
+            "evaluated, and nothing in the study is written. The problem, geometry, evaluators "
+            "and strategy need not exist any more, but for check, which compares them. Each record "
+            "is checked against the study and its ledger."
         ),
     )
     actions = group.add_subparsers(dest="action", required=True, metavar="ACTION")
@@ -310,6 +314,22 @@ def _register_study(commands: argparse._SubParsersAction[argparse.ArgumentParser
     )
     trial.add_argument("number", type=int, metavar="NUMBER", help="the trial's number")
     trial.set_defaults(func=cmd_trial)
+    check = action(
+        "check",
+        "write the study that evaluates one trial again on new events",
+        "Write a study file with the candidate of one trial, and print the k4opt evaluate command "
+        "that runs it on events the study never used. The best trial of a study was partly "
+        "selected for its fluctuations, so its values are optimistic; those of the check are not. "
+        "The problem, its geometry and its evaluators must be those the study ran with.",
+    )
+    check.add_argument("number", type=int, metavar="NUMBER", help="the trial's number")
+    check.add_argument(
+        "--output",
+        required=True,
+        metavar="FILE",
+        help="the new study file, outside the study directory; best in the study's workspace",
+    )
+    check.set_defaults(func=cmd_check)
     exported = action(
         "export",
         "the results of a study as CSV or JSON, for plotting and analysis",
@@ -444,6 +464,33 @@ def cmd_show(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 def cmd_trial(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     results = _load(args, err)
     render_trial(results, results.trial(args.number), out, color=color(out))
+    return 0
+
+
+def cmd_check(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    results = _load(args, err)
+    steps, live = Steps(err), interactive(err)
+    if live:
+        steps("checking that the problem, its geometry and its evaluators are the study's")
+    said: list[str] = []
+    try:
+        check = write_check(results, args.number, args.output, warn=said.append)
+    except BaseException:
+        steps.done(ok=False)
+        raise
+    steps.done()
+    for warning in said:
+        print(f"k4opt: warning: {printable(warning)}", file=err)
+    command = check_command(results, args.number, check, args.study, args.output)
+    style = Style(color(out))
+    print(f"{style.green('written')}   {printable(args.output)}", file=out)
+    if results.statistics.events:
+        print("events    as many as the study; more of them give smaller uncertainties", file=out)
+        if any(
+            block(results.problem, name, results.statistics) for name in results.problem.samples
+        ):
+            print("          never fewer: a sample would read events of its file again", file=out)
+    print(f"run it    {style.cyan(printable(command))}", file=out)
     return 0
 
 

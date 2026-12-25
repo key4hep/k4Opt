@@ -223,7 +223,7 @@ def study_map(study: StudySpec, trials: int | None = None) -> StudyMap:
     choosing: dict[str, list[tuple[object, ...]]] = {}
     for level in range(study.depth + 1):
         plan = judged_plan(spec, study.judging(level))
-        replicate = study.depth - level
+        replicate = study.replicate_of(level)
 
         def id_of(task: TaskId, level: int = level) -> str:
             return f"{level}/{task.label}"
@@ -301,7 +301,7 @@ def study_map(study: StudySpec, trials: int | None = None) -> StudyMap:
             at,
             study.parameters_of(at),
             (trials if trials is not None else study.budget(0)) if at == 0 else _runs(study, at),
-            study.depth - at,
+            study.replicate_of(at),
         )
         for at in range(study.depth + 1)
     )

@@ -47,10 +47,13 @@ def held(path: Path, enough: int) -> int | None:
     return count or None
 
 
-def check_generated(study: StudySpec, replicate: int, supplied: Collection[str] = ()) -> None:
+def check_generated(
+    study: StudySpec, replicate: int, supplied: Collection[str] = (), fixed: bool = False
+) -> None:
     """Raise :class:`OptimizationError` if a generation file of ``study`` holds fewer events than
     its replicates up to ``replicate`` read, but for a sample with a stage the caller
-    ``supplied`` (its labels, ``gamma/generation``)."""
+    ``supplied`` (its labels, ``gamma/generation``). ``fixed`` if neither the number of events
+    nor the file can be another: a trial is checked with those of its study."""
     root = study.problem_root
     if root is None:
         return
@@ -66,6 +69,11 @@ def check_generated(study: StudySpec, replicate: int, supplied: Collection[str] 
         found = held(path, asked)
         if found is None or found >= asked:
             continue
+        if fixed:
+            raise OptimizationError(
+                f"events.{name}: a check on new events needs {asked} events of {path}, which holds "
+                f"{found}: the file has too few that the study did not use"
+            )
         if replicate == 0:
             why, most = "", f"at most {found}"
         elif size == events:
