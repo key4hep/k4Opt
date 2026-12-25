@@ -302,6 +302,16 @@ def test_what_the_shell_set_is_carried_but_not_what_says_where_it_ran(tmp_path: 
     }
 
 
+def test_a_python_path_set_to_nothing_adds_no_directory(tmp_path: Path) -> None:
+    shell = Shell(tmp_path)
+    write(shell.site / "own.pth", "\n".join(shell.path))
+    shell.variables = {"PYTHONPATH": ""}
+    shell.freeze()
+    write(tmp_path / "random.py", "")  # in the directory the job runs in
+    where = shell.frozen("python", "-P", "-c", "import random; print(random.__file__)")
+    assert Path(where.strip()).parent != tmp_path
+
+
 def test_local_software_the_batch_machines_do_not_see_is_refused_by_name(tmp_path: Path) -> None:
     shell = Shell(tmp_path)
     build = tmp_path / "build" / "lib"

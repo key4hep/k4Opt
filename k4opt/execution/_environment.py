@@ -331,7 +331,8 @@ class _Copier:
                 entries = re.split(r"[:\s]+", value) if name == "LD_PRELOAD" else value.split(":")
                 self.check_seen(name, entries)
         given = variables.get("PYTHONPATH")
-        entries = [] if given is None else [self.directory(e) for e in given.split(os.pathsep)]
+        # set to nothing, it is as if unset; an empty entry would be the working directory
+        entries = [self.directory(e) for e in given.split(os.pathsep)] if given else []
         self.check_seen("PYTHONPATH", entries)
         variables["PYTHONPATH"] = os.pathsep.join([self.own(), *entries])
         variables["PYTHONUSERBASE"] = self.user_base()
