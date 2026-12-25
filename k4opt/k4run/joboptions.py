@@ -66,11 +66,10 @@ def _is(held: object, value: object) -> bool:
     if isinstance(held, bool) or isinstance(value, bool):
         return held is value
     if isinstance(held, (int, float)) and isinstance(value, (int, float)):
-        # a float of C++ holds each whole number up to 2**24, and k4opt sets no larger int that
-        # it does not hold
-        if isinstance(value, int) or (value.is_integer() and abs(value) <= 2**24):
+        # Gaudi writes an integer in all its digits, and a float in up to nine
+        if isinstance(held, int) and value == int(value):
             return held == value
-        return math.isclose(held, value, rel_tol=1e-6)
+        return math.isclose(held, value, rel_tol=2e-7)
     return False
 
 

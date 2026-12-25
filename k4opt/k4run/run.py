@@ -211,9 +211,9 @@ def _run_files(files: Sequence[Path], directory: Path | None) -> list[str]:
 
 
 _SET_KEY = r"""# the keys of map properties the stage sets; one the job does not is ignored
+import ctypes
 import re
 from collections.abc import MutableMapping
-from ctypes import c_float
 from difflib import get_close_matches
 
 from Gaudi.Configuration import allConfigurables
@@ -234,6 +234,21 @@ def _type(settings, name):
     return held and (held[1] is not None, held[2])
 
 
+INF = float("inf")
+
+
+def _integer(kind):
+    # the C type of an integer type of C++, which wraps a value it does not hold; None for another
+    fixed = re.fullmatch(r"std::(u?int(?:8|16|32|64)_t|size_t)", kind)
+    if fixed:
+        return getattr(ctypes, "c_" + fixed[1].removesuffix("_t") + "_t" * (fixed[1] == "size_t"))
+    words = kind.split()
+    if not words or not set(words) <= {"signed", "unsigned", "short", "long", "int"}:
+        return None
+    size = "short" if "short" in words else "long" * words.count("long") or "int"
+    return getattr(ctypes, "c_" + "u" * ("unsigned" in words) + size)
+
+
 def _as(kind, value):
     # the value as the type holds it exactly, None if it cannot
     number = isinstance(value, (int, float)) and not isinstance(value, bool)
@@ -243,14 +258,14 @@ def _as(kind, value):
         return value if isinstance(value, bool) else None
     if not number:
         return None
-    if kind == "float" and isinstance(value, int) and c_float(value).value != value:
-        return None
     if kind in ("float", "double"):
-        return float(value) if float(value) == value else None
-    if re.fullmatch(r"(unsigned|long|int|short|std::size_t|std::u?int\d+_t| )+", kind):
-        natural = "unsigned" in kind or kind.startswith(("std::u", "std::size_t"))
-        return int(value) if int(value) == value and (value >= 0 or not natural) else None
-    return None
+        real = float(value)
+        held = ctypes.c_float(real).value if kind == "float" else real
+        # a float rounds 0.1, but no whole number a double holds, and it has a largest value
+        whole = isinstance(value, int) or (real.is_integer() and abs(real) < 2**53)
+        return None if (whole and held != value) or held in (INF, -INF) else real
+    integer = _integer(kind)
+    return int(value) if integer and int(value) == value == integer(int(value)).value else None
 
 
 def _set(component, name, key, value):
