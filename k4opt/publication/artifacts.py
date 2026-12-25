@@ -1270,7 +1270,9 @@ def _public_notes(requirement: Requirement) -> tuple[str, ...]:
     notes = [note for note in requirement.notes if note.startswith(_NOTES)]
     large = (requirement.entry or {}).get("git", {}) if requirement.entry else {}
     if isinstance(large, Mapping) and large.get("large"):
-        notes.append(f"{len(large['large'])} untracked files too large to keep")
+        notes.append(
+            f"{len(large['large'])} files or git repositories of its checkout were not kept"
+        )
     return tuple(notes)
 
 

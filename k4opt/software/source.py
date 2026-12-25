@@ -86,13 +86,15 @@ class GitState:
     (``base``: the revision the nightly built, ``nightly``; a commit a remote has, ``public``; or
     none, ``none``, when no remote has any of its history, so the diff holds every file), how many
     commits ``HEAD`` is ``ahead`` of it, the ``uncommitted`` changes (``files``, ``insertions``,
-    ``deletions`` against ``HEAD``), how many ``untracked`` files it holds and which are too
-    ``large`` to keep (``ignored``: those git ignores, left out of the state), the git ``tree`` of
-    the whole state, the files that differ from the base
-    (``changed``), and the ``patch`` that makes the state from the base (``git apply``; ``None``
-    if too large). ``fetch`` says that the nightly's revision is not in the checkout, so the diff
-    against it needs a fetch; ``remote`` is where a remote that holds the base is (``origin`` if it
-    does; ``origin`` too if none is seen to), without credentials, ``None`` if none is known."""
+    ``deletions`` against ``HEAD``), how many ``untracked`` files it holds and what is not kept of
+    it (``large``: untracked files that are too large, and with a ``/`` at the end the git
+    repositories in it whose files are not in any commit of its own; ``ignored``: those git
+    ignores, left out of the state), the git ``tree`` of the whole state, the files that differ
+    from the base (``changed``), and the ``patch`` that makes the state from the base (``git
+    apply``; ``None`` if too large). ``fetch`` says that the nightly's revision is not in the
+    checkout, so the diff against it needs a fetch; ``remote`` is where a remote that holds the
+    base is (``origin`` if it does; ``origin`` too if none is seen to), without credentials,
+    ``None`` if none is known."""
 
     checkout: str
     remote: str | None
@@ -183,7 +185,7 @@ class Origin:
         no remote has any of its history, linked ``verified`` or ``likely``,
         and not changed after its binaries were built (``stale``): then the state kept is not
         what they were built from, and a rebuild from it could do something else; nor with an
-        untracked file too large to keep, which the build may need."""
+        file that is not kept (:attr:`GitState.large`), which the build may need."""
         git = self.git
         return (
             self.kind == "build"
@@ -821,7 +823,13 @@ def _snapshot(checkout: str, revision: str | None, excluded: Sequence[str]) -> G
         left = _git(real, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", env=env)
         if left is None:
             raise _GitError("its ignored files cannot be listed")
-        large = [n for n in untracked if (stat_of(os.path.join(real, n)) or (0,))[0] > LARGE]
+        # git lists a repository within the checkout as one name, "helpers/": its files are its
+        # own, and only its commit would be kept
+        large = [
+            name
+            for name in untracked
+            if name.endswith("/") or (stat_of(os.path.join(real, name)) or (0,))[0] > LARGE
+        ]
         kept = [n for n in untracked if n not in large]
         if kept:
             names = b"\0".join(os.fsencode(n) for n in kept)
@@ -830,6 +838,16 @@ def _snapshot(checkout: str, revision: str | None, excluded: Sequence[str]) -> G
             )
             if added is None:
                 raise _GitError("its untracked files cannot be read")
+        # a submodule whose files differ from its commit, which is all the state holds of it
+        edited = _git(real, "diff-files", "-z", "--raw", "--ignore-submodules=untracked", env=env)
+        if edited is None:
+            raise _GitError("its submodules cannot be read")
+        entries = edited.split(b"\0")
+        large += [
+            f"{name.decode(errors='surrogateescape')}/"
+            for what, name in zip(entries[::2], entries[1::2], strict=False)
+            if what.startswith(b":160000 160000 ")
+        ]
         tree = _text(_git(real, "write-tree", env=env))
         if tree is None:
             raise _GitError("its state cannot be written as a tree")

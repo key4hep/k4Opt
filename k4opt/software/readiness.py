@@ -608,7 +608,7 @@ def _unproven(requirement: Requirement) -> str:
     source = requirement.source or {}
     if source.get("incomplete"):
         return (
-            "untracked files of its checkout were too large to keep, so what is kept of its "
+            "some files of its checkout were not kept (see its notes), so what is kept of its "
             "source is not all of it"
         )
     return (
@@ -730,7 +730,7 @@ def _git_line(git: Mapping[str, Any]) -> str:
 
 def _patch_check(git: Mapping[str, Any], store: Store, at: str) -> Check:
     if not git.get("changed"):
-        but = ", but for untracked files too large to keep" if git.get("large") else ""
+        but = ", but for files that were not kept" if git.get("large") else ""
         return Check(at, "available", f"nothing differs from its base commit{but}")
     patch = git.get("patch")
     if not isinstance(patch, str):
@@ -797,7 +797,8 @@ def _origin(
             )
         if git.get("large"):
             notes.append(
-                f"untracked files too large to keep: {', '.join(git['large'])}; a rebuild from "
+                "not kept, as too large or in a git repository of their own (ending in /): "
+                f"{', '.join(git['large'])}; a rebuild from "
                 "what is kept lacks them"
             )
         if git.get("base_is") == "none":
@@ -938,7 +939,7 @@ def _kept_check(store: Store, at: str, what: str, kept: object, sha256: object) 
 
 
 def git_large(git: object) -> bool:
-    """Whether a kept checkout state left out untracked files too large to keep."""
+    """Whether a kept checkout state left out files: too large, or of another repository."""
     return isinstance(git, Mapping) and bool(git.get("large"))
 
 
