@@ -13,17 +13,19 @@ only where Python would import that same file: the finder never redirects an imp
 from __future__ import annotations
 
 import ast
+import functools
 import hashlib
 import importlib.abc
 import importlib.machinery
 import importlib.util
+import os
 import sys
 import sysconfig
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from types import CodeType, ModuleType
 
-from k4opt.errors import CodeLoadError
+from k4opt.errors import CodeLoadError, is_io_failure
 
 # the modules imported from their source, by name
 _SERVED: dict[str, Path] = {}
@@ -127,6 +129,25 @@ def local_modules(
                     found[module] = module_path
                     pending.append((module_path, module))
     return found
+
+
+@functools.lru_cache(maxsize=4096)
+def imports_of(path: str, name: str | None, version: object) -> tuple[str, ...]:
+    """The modules the file ``path`` of the module ``name`` (``None`` for a file named as
+    ``FILE.py``) imports by an ``import`` statement, also one inside a function, and the packages
+    they are in; none of a file that is not there or cannot be parsed. ``version`` is its stat, by
+    which what was read is kept. Raises the :class:`OSError` of a filesystem that cannot say."""
+    try:
+        tree = ast.parse(Path(path).read_bytes(), path)
+    except OSError as exc:
+        if is_io_failure(exc):
+            raise
+        return ()
+    except (SyntaxError, ValueError):
+        return ()
+    package = os.path.basename(path) == "__init__.py"
+    named = (each for node in ast.walk(tree) for each in _imported(node, name, package))
+    return tuple(dict.fromkeys(module for each in named for module in prefixes(each)))
 
 
 def package_root(path: Path, name: str) -> Path:

@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -121,6 +122,111 @@ def test_a_study_stops_when_a_file_its_evaluator_reads_changes_while_it_runs(
 
     with pytest.raises(OptimizationError, match=str(file)):
         study(write_problem(), tmp_path / "s", calibrated, progress=change)
+
+
+IMPORTING = """
+import sys
+from pathlib import Path
+from k4opt.evaluation import Evaluator
+import {beside}
+
+sys.path.append(str(Path(__file__).parents[1] / "common"))
+{at_import}
+
+class Probe(Evaluator):
+    name = "test.trade_off"
+    version = "1"
+    settings = {{"x": float, "invalid_below": 0.0, "failed_below": 0.0}}
+    metrics = {{("analysis", "a"): "mm", ("analysis", "b"): "1/mm"}}
+
+    def evaluate(self, request):
+        {inside}
+        x = {module}.SCALE * request.settings["x"]
+        return {{("analysis", "a"): x, ("analysis", "b"): 1 / x}}
+"""
+
+
+@pytest.mark.parametrize("workers", ["inline", 1])  # a worker finds the module in Python's cache
+@pytest.mark.parametrize("where", ["at_import", "inside"])
+def test_a_study_keeps_to_the_modules_its_evaluator_imports_from_elsewhere(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    monkeypatch: pytest.MonkeyPatch,
+    where: str,
+    workers: Any,
+) -> None:
+    monkeypatch.setattr(sys, "path", [*sys.path])
+    monkeypatch.setattr(sys, "dont_write_bytecode", False)
+    module, beside = f"elsewhere_{where}_{workers}", f"beside_{where}_{workers}"
+    (tmp_path / "common").mkdir()
+    (tmp_path / "evaluators").mkdir()
+    (tmp_path / "evaluators" / f"{beside}.py").write_text("")
+    file = tmp_path / "common" / f"{module}.py"
+    file.write_text("SCALE = 1.0\n")
+    imports = {"at_import": "", "inside": "", where: f"import {module}"}
+    code = IMPORTING.format(module=module, beside=beside, **imports)
+    probe = evaluator_from(tmp_path / "evaluators", "importing", code)
+    problem, output = write_problem(), tmp_path / "s"
+    study(problem, output, probe, workers=workers, trials=1)
+    read = summary(output, 0)["evaluations"]["test.trade_off"]["observed"]["undeclared"]
+    assert list(read) == [str(file)]  # the one beside it is part of its identity
+    assert str(file) in {entry["path"] for entry in kept_inputs(output / "software")}
+    file.write_text("SCALE = 3.0\n")
+    with pytest.raises(K4OptError, match=f"{file}, read by the study's trials, changed"):
+        study(problem, output, probe, resume=True, workers=workers)
+
+
+@pytest.mark.parametrize("workers", ["inline", 1])
+def test_a_module_that_changed_as_it_was_first_imported_is_never_taken_for_the_new_one(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    monkeypatch: pytest.MonkeyPatch,
+    workers: Any,
+) -> None:
+    """Another attempt in the same process runs the module it holds, not the file."""
+    monkeypatch.setattr(sys, "path", [*sys.path])
+    module, beside = f"edited_{workers}", f"beside_edited_{workers}"
+    (tmp_path / "common").mkdir()
+    (tmp_path / "evaluators").mkdir()
+    (tmp_path / "evaluators" / f"{beside}.py").write_text("")
+    file = tmp_path / "common" / f"{module}.py"
+    file.write_text("SCALE = 1.0\n")
+    edit = f"import {module}; Path({str(file)!r}).write_text('SCALE = 10.0\\n')"
+    edit = f"if {str(module)!r} not in sys.modules: {edit}\n        import {module}"
+    code = IMPORTING.format(module=module, beside=beside, at_import="", inside=edit)
+    probe = evaluator_from(tmp_path / "evaluators", "editing", code)
+    problem, output = write_problem(), tmp_path / "s"
+    with pytest.raises(K4OptError, match=f"{file} changed since"):
+        study(problem, output, probe, workers=workers, trials=1)
+
+
+@pytest.mark.parametrize("workers", ["inline", 1])
+def test_every_trial_names_the_modules_its_evaluator_imports_whoever_imported_them_first(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    monkeypatch: pytest.MonkeyPatch,
+    workers: Any,
+) -> None:
+    """Python opens a module once in a process: for ``check``, or for an earlier trial."""
+    monkeypatch.setattr(sys, "path", [*sys.path])
+    module, inner, beside = (f"{each}_{workers}" for each in ("first", "inner", "beside_first"))
+    (tmp_path / "common").mkdir()
+    (tmp_path / "evaluators").mkdir()
+    (tmp_path / "evaluators" / f"{beside}.py").write_text("")
+    files = [tmp_path / "common" / f"{name}.py" for name in (module, inner)]
+    files[0].write_text(f"from {inner} import SCALE\n")
+    files[1].write_text("SCALE = 1.0\n")
+    code = IMPORTING.format(module=module, beside=beside, at_import="", inside=f"import {module}")
+    code += f"\n    @classmethod\n    def check(cls, request):\n        import {module}\n"
+    probe = evaluator_from(tmp_path / "evaluators", "checking", code)
+    problem, output = write_problem(), tmp_path / "s"
+    study(problem, output, probe, workers=workers, trials=2)
+    for number in (0, 1):
+        evaluated = summary(output, number)["evaluations"]["test.trade_off"]
+        assert sorted(evaluated["observed"]["undeclared"]) == sorted(map(str, files))
+    files[1].write_text("SCALE = 3.0\n")
+    with pytest.raises(K4OptError, match=f"{files[1]}, read by the study's trials, changed"):
+        study(problem, output, probe, resume=True, workers=workers)
 
 
 CHANGING = """

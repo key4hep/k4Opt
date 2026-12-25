@@ -24,6 +24,7 @@ from weakref import WeakKeyDictionary
 
 from k4opt._imports import (
     executed,
+    imports_of,
     installed,
     local_modules,
     locate,
@@ -36,8 +37,10 @@ from k4opt._imports import (
 )
 from k4opt.errors import CodeLoadError, K4OptError, is_io_failure
 from k4opt.frozen import FrozenMap, Json, freeze, thaw
+from k4opt.hashing import stat_of
 from k4opt.revision import tracked_revision
-from k4opt.software.reads import inputs, reading, united
+from k4opt.software.observe import identity as identity_of
+from k4opt.software.reads import inputs, reading, unidentified, united
 
 # by class, not module: importlib.reload() runs new code in the same module object, and the
 # classes it creates must not inherit the identity of the code they replace
@@ -60,6 +63,9 @@ _IMPORTED: dict[str, tuple[frozenset[str], ModuleType, object]] = {}
 # the files read as each module was executed, by its name (a calibration loaded at its top), as they
 # were then: those of all modules that one load executed, for each of them
 _READ: dict[str, dict[str, str | None]] = {}
+# each module imported from elsewhere than beside a class (imported_elsewhere), by its name: its
+# spec, and what its file was when it was first seen to be imported
+_ELSEWHERE: dict[str, tuple[object, str | None]] = {}
 
 
 def class_name(cls: type) -> str:
@@ -232,12 +238,64 @@ def read_at_import(cls: type) -> dict[str, str | None]:
     """The files the module the reference of ``cls`` names, and the local modules it imports, read
     as they were imported, whatever class they were imported for, and that nothing else
     identifies, by path, each as it was then (:func:`~k4opt.software.reads.inputs`); ``None`` for
-    one that changed meanwhile, which :func:`load_class` refuses."""
+    one that changed meanwhile, which :func:`load_class` refuses. Modules are not among them:
+    those of its own are its identity, others :func:`imported_elsewhere`."""
     entry = _ENTRIES.get(cls)
     if entry is None:
         return {}
     modules = [entry[0].__name__, *(module for module, _ in _HELPER_FILES[cls].values())]
-    return united(_READ.get(module, {}) for module in modules)
+    read = united(_READ.get(module, {}) for module in modules)
+    return {path: then for path, then in read.items() if not path.endswith(".py")}
+
+
+def code_of(cls: type) -> list[str]:
+    """The files the identity of ``cls`` names (:func:`source_of`): the one that defines it and
+    the local modules it imports."""
+    if (known := _SOURCES.get(cls)) is None:
+        return []
+    return [str(known["path"]), *(str(path) for _, path in _HELPER_FILES[cls].values())]
+
+
+def imported_elsewhere(
+    cls: type, read: Mapping[str, str | None] | None = None
+) -> dict[str, str | None]:
+    """The source files of the modules this process holds that the code of ``cls`` imports,
+    directly or through one another, from elsewhere than its identity names (:func:`code_of`), by
+    path, each as it was when it was first seen here; none that the stack, an installation or
+    k4opt itself identifies. Found by the ``import`` statements and what Python imported for them,
+    so whoever imported a module first, and in which call: Python opens its file once. ``read`` are
+    the files the call that just ended opened (:func:`~k4opt.software.reads.inputs`): a module it
+    imported whose file changed meanwhile stays ``None`` in this process, which keeps running it."""
+    entry = _ENTRIES.get(cls)
+    if entry is None:
+        return {}
+    named = entry[0].__name__
+    pending: list[tuple[str, str | None]] = [
+        (str(_SOURCES[cls]["path"]), None if named in _EXECUTED else named),
+        *((str(path), module) for module, path in _HELPER_FILES[cls].values()),
+    ]
+    seen = {os.path.realpath(path) for path, _ in pending}
+    found: dict[str, str | None] = {}
+    while pending:
+        path, name = pending.pop()
+        for module in imports_of(path, name, stat_of(path, strict=True)):
+            loaded = sys.modules.get(module)
+            file = getattr(loaded, "__file__", None)
+            if not isinstance(file, str) or not file.endswith(".py"):
+                continue
+            file = os.path.abspath(file)
+            if (real := os.path.realpath(file)) in seen:
+                continue
+            seen.add(real)
+            if not unidentified(file):
+                continue
+            spec = getattr(loaded, "__spec__", None)
+            if module not in _ELSEWHERE or _ELSEWHERE[module][0] is not spec:
+                then = read[file] if read is not None and file in read else identity_of(file)
+                _ELSEWHERE[module] = spec, then
+            found[file] = _ELSEWHERE[module][1]
+            pending.append((file, module))
+    return found
 
 
 def _identified(
@@ -502,6 +560,7 @@ def load_class(reference: str, what: str, methods: Sequence[str] = ()) -> type:
         _identify_import(cls, where, imported_before)
     elif (known := _IMPORTED.get(where)) is not None and _same_module(known, module):
         _identify_import(cls, where, known[0])  # imported for another class, and not reloaded
+    imported_elsewhere(cls)  # what they are now, right after the import
     changed = [file for file, then in read_at_import(cls).items() if then is None]
     if changed:
         raise CodeLoadError(

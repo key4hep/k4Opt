@@ -40,6 +40,7 @@ say which packages ran, not what else was read, so such a footprint never holds 
 from __future__ import annotations
 
 import errno
+import functools
 import gzip
 import hashlib
 import json
@@ -55,7 +56,7 @@ from typing import cast
 
 from k4opt.errors import is_io_failure
 from k4opt.frozen import Json
-from k4opt.hashing import read_sha256, sha256_of
+from k4opt.hashing import read_sha256, sha256_of, stat_of
 from k4opt.jsonio import replace
 from k4opt.program import Observation
 from k4opt.software.errors import SoftwareError
@@ -532,10 +533,41 @@ def covered(path: str, local: Sequence[Local]) -> bool:
             if role == "libraries" and len(parts) == 1 and _LIBRARY.search(parts[0]):
                 return True
             if role == "python" and (
-                "__pycache__" in parts or parts[-1].endswith(_MODULES) or parts[0].endswith(_BESIDE)
+                "__pycache__" in parts
+                or parts[0].endswith(_BESIDE)
+                or (parts[-1].endswith(_MODULES) and _importable(root, parts[:-1]))
             ):
                 return True
     return False
+
+
+def _importable(root: str, directories: Sequence[str]) -> bool:
+    """Whether Python can import what is in ``directories``, each in the one before it, from
+    ``root``: every name is an identifier down to a regular package, of which the software lists
+    every file. A module in ``my-study/`` is reached only by another entry of ``sys.path``."""
+    at = root
+    for name in directories:
+        if not name.isidentifier():
+            return False
+        at = os.path.join(at, name)
+        try:
+            if _regular(at, stat_of(at, strict=True)):
+                return True
+        except PermissionError:  # Python cannot look into it either
+            continue
+    return True
+
+
+@functools.lru_cache(maxsize=4096)
+def _regular(directory: str, version: object) -> bool:
+    """Whether ``directory`` is a regular package; ``version`` is its stat, by which the answer is
+    kept."""
+    try:
+        return any(each.startswith("__init__.") for each in os.listdir(directory))
+    except OSError as exc:
+        if is_io_failure(exc):
+            raise
+        return False
 
 
 def _roots(local: Sequence[Local]) -> dict[str, str]:
