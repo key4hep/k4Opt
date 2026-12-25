@@ -60,7 +60,7 @@ from k4opt.hashing import read_sha256, sha256_of, stat_of
 from k4opt.jsonio import replace
 from k4opt.program import Observation
 from k4opt.software.errors import SoftwareError
-from k4opt.software.overlays import _BESIDE, _LIBRARY, _MODULES, ROLES, SITE, Local, _recent
+from k4opt.software.overlays import _BESIDE, _LIBRARY, _MODULES, Local, _recent, apart, role_of
 
 FOOTPRINT = "footprint.json.gz"
 """The file in a stage's directory that holds its footprint."""
@@ -521,14 +521,18 @@ def covered(path: str, local: Sequence[Local]) -> bool:
     is a directory: what they hold is watched as any undeclared input. A Python package's data is
     taken as not identified either, which is stricter than the software."""
     for entry in local:
-        role = "python" if entry.variable == SITE else ROLES.get(entry.variable)
+        role = role_of(entry.variable)
         for root in {entry.path.rstrip("/"), os.path.realpath(entry.path)}:
             if path == root:
                 return os.path.isfile(root)
+            if role == "package" and _cached(path, root):
+                return True
             if not path.startswith(f"{root}/") or os.path.isdir(path):
                 continue
             parts = path[len(root) + 1 :].split("/")
             if role == "headers":
+                return True
+            if role in ("package", "project") and _of_the_code(root, parts):
                 return True
             if role == "libraries" and len(parts) == 1 and _LIBRARY.search(parts[0]):
                 return True
@@ -539,6 +543,51 @@ def covered(path: str, local: Sequence[Local]) -> bool:
             ):
                 return True
     return False
+
+
+def _cached(path: str, module: str) -> bool:
+    """Whether ``path`` is what Python keeps compiled of the one file ``module``."""
+    directory, name = os.path.split(module)
+    cache, kept = os.path.split(path)
+    stem = name.removesuffix(".py")
+    return (
+        name.endswith(".py")
+        and cache == os.path.join(directory, "__pycache__")
+        and kept.startswith(f"{stem}.")
+    )
+
+
+def _of_the_code(root: str, parts: Sequence[str]) -> bool:
+    """Whether the file ``parts`` name below ``root``, a project or a package in place, is a module
+    the software lists of it, or what Python keeps compiled of one."""
+    directories = list(parts[:-1])
+    if directories[-1:] == ["__pycache__"]:
+        directories.pop()
+    elif not parts[-1].endswith(_MODULES):
+        return False
+    at = root
+    for name in directories:
+        at = os.path.join(at, name)
+        try:
+            if _apart(at, stat_of(at, strict=True)):
+                return False
+        except PermissionError:  # the software cannot look into it either
+            return False
+    return True
+
+
+@functools.lru_cache(maxsize=4096)
+def _apart(directory: str, version: object) -> bool:
+    """:func:`~k4opt.software.overlays.apart`; ``version`` is the directory's stat, by which the
+    answer is kept."""
+    if apart(directory, ()):  # hidden: by its name alone, also once it is gone
+        return True
+    try:
+        return apart(directory, os.listdir(directory))
+    except OSError as exc:
+        if is_io_failure(exc):
+            raise
+        return False
 
 
 def _importable(root: str, directories: Sequence[str]) -> bool:
