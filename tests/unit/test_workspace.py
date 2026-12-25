@@ -8,10 +8,12 @@ from pathlib import Path
 
 import pytest
 
+import k4opt.workspace
 from k4opt.errors import ConfigError
 from k4opt.workspace import (
     ROOT_MARKER,
     WorkspaceError,
+    as_given,
     check_belongs,
     check_reference,
     find_root,
@@ -213,3 +215,25 @@ def test_an_external_problem_named_absolutely_keeps_the_root_of_its_own_workspac
     assert find_root(problem) == other != study_root  # its references read against its own root
     with pytest.raises(WorkspaceError):
         check_belongs(study_root, problem, "problem")  # it is no file of the study's workspace
+
+
+# --- a workspace read from its copy ---------------------------------------------------------------
+
+
+def test_a_message_names_the_person_s_file_and_says_what_the_copy_lacks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(k4opt.workspace, "_COPIES", {})
+    origin, copy = tmp_path / "hub", tmp_path / "disk" / "copy"
+    file(origin / "data" / "my geometry" / "a.xml")
+    file(origin / "p.yaml")
+    file(copy / "p.yaml")
+    (tmp_path / "link").symlink_to(tmp_path / "disk")
+    k4opt.workspace.copied(tmp_path / "link" / "copy", origin)
+    for at in (copy, tmp_path / "link" / "copy"):  # as it is written, and where it leads
+        assert as_given(f"{at}/p.yaml: no name") == f"{origin}/p.yaml: no name"
+        assert as_given(f"no {at}/other.") == f"no {origin}/other."
+        for lacking in ("data/my geometry/a.xml", "data/my geometry"):
+            said = as_given(f"no such file: {at}/{lacking}.").split("\n")
+            assert said[0] == f"no such file: {origin}/{lacking}."
+            assert said[1].startswith(f"{lacking} is left out of the study's copy")

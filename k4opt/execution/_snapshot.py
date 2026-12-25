@@ -57,6 +57,8 @@ _SKIPPED = {
     ".pytest_cache",
     ".mypy_cache",
     ".ruff_cache",
+    ".cache",
+    "node_modules",
     ".k4opt",  # the copies k4opt makes beside an output (k4opt.execution._placement.SNAPSHOTS)
 }
 _WRITTEN = ("study.json", "summary.json")  # what a directory k4opt wrote holds
@@ -84,7 +86,7 @@ def workspace_files(root: Path, left: list[str] | None = None) -> dict[str, Path
     output, which others may read."""
     listed = _git_files(root)
     if listed is None:
-        if root == Path(os.path.realpath(os.path.expanduser("~"))):
+        if os.path.realpath(root) == os.path.realpath(os.path.expanduser("~")):
             raise RunError(
                 "the study is in your home directory, all of which would be copied; move it and "
                 "what it uses into a directory of its own"

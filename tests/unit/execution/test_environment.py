@@ -178,6 +178,7 @@ def test_a_package_in_place_is_copied_or_checked_where_it_is(tmp_path: Path, kin
     then = shell.frozen("python", "-P", "-c", SOFTWARE)
     file.write_text("WHERE = 'after'\n")
     copied = not first and not spaces
+    assert shell.kept == ([] if copied else [f"{tmp_path}/projects/pkgx"])
     now = json.loads(shell.frozen(*find))
     assert now == {"pkgx": "before" if copied else "after"}
     assert (shell.frozen("python", "-P", "-c", SOFTWARE) == then) == copied
@@ -207,12 +208,25 @@ def test_a_directory_of_modules_is_copied_with_the_files_they_read_but_credentia
     write(helpers / "data" / "scale.txt", "1.5")
     write(helpers / ".env", "KEY=x")
     write(helpers / "runs" / "study.json", "{}")
-    shell.path.append(str(helpers))
+    write(helpers / "web" / "node_modules" / "tool.js", "")
+    shell.path.append(f"./{helpers.name}/")  # relative to where k4opt is started
     parts, _, _ = shell.freeze()
     held = [set(_snapshot.recorded(shell.into / part)) for part in parts]
     assert {"scales.py", "data/scale.txt"} in held
     shell.lose_everything()
     assert json.loads(shell.frozen("python", "-P", "-c", FIND, "scales")) == {"scales": "1.5"}
+
+
+def test_of_a_checkout_of_k4opt_only_the_modules_are_copied(tmp_path: Path) -> None:
+    shell = Shell(tmp_path)
+    (shell.own / "k4opt").unlink()
+    shutil.copytree(Path(k4opt.__file__).parent, shell.own / "k4opt")
+    write(shell.own / "conftest.py", "WHERE = 'checkout'\n")
+    write(shell.own / "studio" / "page.svelte", "")
+    parts, _, _ = shell.freeze()
+    held = [set(_snapshot.recorded(shell.into / part)) for part in parts]
+    assert {"conftest.py"} in held
+    assert not any("studio/page.svelte" in part for part in held)
 
 
 def test_what_is_too_large_to_copy_stays_where_it_is(
@@ -230,7 +244,8 @@ def test_what_is_too_large_to_copy_stays_where_it_is(
     assert copier().directory(helpers).startswith(f"{tmp_path}/copies/python-")
     with monkeypatch.context() as patch:
         patch.setattr(_snapshot, "LIMIT", 5)
-        assert copier().directory(helpers) == helpers
+        large = copier()
+        assert large.directory(helpers) == helpers and list(large.stay) == [helpers]
     monkeypatch.setattr(_environment.overlays, "importable", lambda entry: None)
     assert copier().directory(helpers) == helpers
 
@@ -248,6 +263,9 @@ def test_what_the_shell_set_is_carried_but_not_what_says_where_it_ran(tmp_path: 
         "APPTAINER_NAME": "x.sif",
         "VIRTUAL_ENV": str(shell.venv),
         "BASH_FUNC_module%%": "() { :; }",
+        "UID": "0",  # which no shell can set
+        "BASH_ENV": "/nowhere/init.sh",
+        "1_NAME": "x",
         "MY_TOKEN": "abc",  # a credential: the machine's own
         "MY_URL": "https://me:hunter2hunter2@somewhere/",
     }
@@ -278,6 +296,21 @@ def test_local_software_the_batch_machines_do_not_see_is_refused_by_name(tmp_pat
         )
 
 
+def test_a_relative_path_is_read_from_where_k4opt_was_started(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    write(tmp_path / "lib" / "libx.so", "")
+    given = {
+        "LD_LIBRARY_PATH": ("lib:/usr/lib::nowhere", f"{tmp_path}/lib:/usr/lib::nowhere"),
+        "LD_PRELOAD": ("./lib/libx.so libx.so", f"{tmp_path}/lib/libx.so libx.so"),
+        "K4GEO": ("./lib", f"{tmp_path}/lib"),
+        "MY_NOTE": ("lib", "lib"),
+    }
+    for name, (value, there) in given.items():
+        assert _environment._absolute(name, value) == there
+
+
 # --- programs
 
 
@@ -292,6 +325,8 @@ def test_the_programs_of_packages_run_on_the_copies(tmp_path: Path) -> None:
         shell.venv / "bin" / "options": f"#!{python} -P\n{show}",
         shell.venv / "bin" / "long": f"#!/bin/sh\n'''exec' {python} \"$0\" \"$@\"\n' '''\n{show}",
         shell.venv / "bin" / "pipeline": "#!/bin/sh\necho pipeline\n",  # named like pip
+        shell.venv / "bin" / "shown": "#!/bin/sh\ncat $1\n",
+        shell.venv / "bin" / "text": f"#!{shell.venv}/bin/shown\nnot Python\n",
         bin_ / "mine": "#!/usr/bin/env python3\nimport mine; print(mine.WHERE)\n",
         bin_ / "by-hand": "#!/bin/sh\necho by hand\n",  # no package's: it stays where it is
     }
@@ -299,6 +334,7 @@ def test_the_programs_of_packages_run_on_the_copies(tmp_path: Path) -> None:
         write(path, text).chmod(0o755)
     write(shell.user / "mine-1.dist-info" / "RECORD", "mine.py,,\n../../../bin/mine,,\n")
     ask = "short a; options 'b c'; long 'd e'; pipeline; mine; by-hand"
+    shell.variables["PATH"] = shell.environment()["PATH"].replace(str(bin_), f"{bin_}/")
     before = shell.run("/bin/sh", "-c", ask)
     assert before.splitlines() == [
         "['a'] venv",
@@ -310,8 +346,10 @@ def test_the_programs_of_packages_run_on_the_copies(tmp_path: Path) -> None:
     ]
     shell.freeze()
     assert shell.frozen("/bin/sh", "-c", ask) == before
+    text = shell.frozen("/bin/sh", "-c", 'cat "$(command -v text)"')
+    assert text == programs[shell.venv / "bin" / "text"]  # as it was: no Python runs it
     which = shell.frozen("/bin/sh", "-c", "command -v python3 by-hand").split()
-    assert which == [str(Path(sys.base_prefix, "bin", "python3")), str(bin_ / "by-hand")]
+    assert which == [str(Path(sys.base_prefix, "bin", "python3")), f"{bin_}/by-hand"]
     shell.lose_everything()
     assert shell.frozen("/bin/sh", "-c", ask.removesuffix("; by-hand")) == before[:-8]
 

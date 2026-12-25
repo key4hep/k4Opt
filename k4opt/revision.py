@@ -290,6 +290,10 @@ def _remote(top: Path) -> str | None:
     return web_address(remote.strip()) if remote else None
 
 
+def _outside(relative: str) -> bool:
+    return relative == ".." or relative.startswith("../")
+
+
 def _of_copy(copy: Path, said: Checkout, folder: Path, files: Mapping[str, str]) -> Origin | None:
     """:func:`origin_of` files of a ``copy``, from what git ``said`` before it was made."""
     paths = {}
@@ -298,13 +302,13 @@ def _of_copy(copy: Path, said: Checkout, folder: Path, files: Mapping[str, str])
         # as it is named, and the file a link leads to: it is as the commit has it if both are
         paths[name] = {os.path.relpath(each, copy) for each in (given, os.path.realpath(given))}
     first = next(iter(paths.values()), {".."})
-    if any(path.startswith("..") for path in first) or not first.isdisjoint(said.new):
+    if any(map(_outside, first)) or not first.isdisjoint(said.new):
         return None
     differ = set(said.origin.changed)
     changed = tuple(
         name
         for name, each in paths.items()
-        if not each.isdisjoint(differ) or any(path.startswith("..") for path in each)
+        if not each.isdisjoint(differ) or any(map(_outside, each))
     )
     below = os.path.relpath(os.path.realpath(folder), copy)
     where = os.path.normpath(os.path.join(said.origin.folder, below))

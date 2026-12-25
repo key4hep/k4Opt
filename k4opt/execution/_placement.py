@@ -25,7 +25,6 @@ person's own (:func:`keep_environment`).
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import itertools
 import json
@@ -61,6 +60,7 @@ from k4opt.execution.profiles import (
     runtime_seconds,
 )
 from k4opt.jsonio import publish
+from k4opt.jsonio import replace as replace_file
 from k4opt.revision import Checkout, checkout_of
 from k4opt.software import overlays
 from k4opt.terminal import Steps, Style, color, homed, interactive, step_done
@@ -93,8 +93,9 @@ class Copied:
     ``workspace`` part and of those of its ``software`` (none where a profile sets that up), the
     workspace it was taken from (``origin``), how many files and bytes each of the two holds, the
     files of the workspace that were ``left`` out as ones that hold credentials, by their names,
-    what git said of what was copied (``checkouts``, by the directory of the copy below ``root``)
-    and, as it is made, the environment of the ``software``."""
+    what git said of what was copied (``checkouts``, by the directory of the copy below ``root``),
+    where the Python code lies that stays in place, not copied (``kept``), and, as it is made, the
+    environment of the ``software``."""
 
     root: Path
     workspace: str | None
@@ -103,6 +104,7 @@ class Copied:
     counts: Mapping[str, tuple[int, int]]
     left: tuple[str, ...] = ()
     checkouts: Mapping[str, Checkout] = field(default_factory=dict)
+    kept: tuple[str, ...] = ()
     frozen: Frozen | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -112,6 +114,7 @@ class Copied:
             "software": list(self.software),
             "origin": None if self.origin is None else str(self.origin),
             "checkouts": {name: said.to_dict() for name, said in self.checkouts.items()},
+            "kept": list(self.kept),
         }
 
 
@@ -241,23 +244,27 @@ def here(workers: Workers) -> Profile:
     return Profile(LOCAL, workers=workers, settings={"directory": directory})
 
 
-def check_seen(environment: Sequence[str], root: Path, unreachable: Unreachable) -> None:
-    """Raise :class:`RunError` if a study started on this machine cannot go on as jobs: its
-    ``environment`` leads to what neither lies in its copies, in ``root``, nor is seen by the
-    batch machines."""
+def check_seen(
+    output: Path, snapshot: Mapping[str, Any], environment: Sequence[str], unreachable: Unreachable
+) -> None:
+    """Raise :class:`RunError` if a study started on this machine cannot go on as jobs: the batch
+    machines do not see its ``output``, its copies (its launch's ``snapshot``), the Python code
+    that was not copied, or what else its ``environment`` leads to."""
     from k4opt.software.overlays import is_local, role_of
 
+    used = [(str(output), "its output"), (snapshot["root"], "its copies")]
+    used += [(path, "Python code") for path in snapshot["kept"]]
     for name, value in exported(environment).items():
-        if name not in ("HOME", "K4GEO", "KEY4HEP_STACK") and role_of(name) is None:
-            continue
-        for entry in value.split(":"):
-            local = is_local(entry) and not Path(entry).is_relative_to(root)
-            if local and unreachable([Path(entry)]):
-                raise RunError(
-                    f"the study was started on this machine and uses {entry} ({name}), which the "
-                    "batch machines do not see: resume it here (--on local), or start a new study "
-                    "with --reuse"
-                )
+        if name in ("HOME", "K4GEO", "KEY4HEP_STACK") or role_of(name) is not None:
+            entries = re.split(r"[:\s]+", value) if name == "LD_PRELOAD" else value.split(":")
+            used += [(entry, name) for entry in entries if is_local(entry)]
+    for path, what in used:
+        if unreachable([Path(path)]):
+            raise RunError(
+                f"the study was started on this machine and uses {path} ({what}), which the "
+                "batch machines do not see: resume it here (--on local), or start a new study "
+                "with --reuse"
+            )
 
 
 def exported(environment: Sequence[str]) -> dict[str, str]:
@@ -290,8 +297,11 @@ def keep_environment(profile: Profile, unreachable: Unreachable) -> dict[str, An
     private(directory)
     path = directory / f"environment-{sha256[:16]}.json"
     try:
-        with contextlib.suppress(FileExistsError):  # the same content: the same environment
+        try:
             publish(path, text, private=True)
+        except FileExistsError:  # the same environment, unless someone changed the file
+            if path.read_bytes() != text.encode():
+                replace_file(path, text, private=True)
     except OSError as exc:
         raise RunError(_unwritable(directory, exc)) from None
     names = [found[1] for line in profile.environment if (found := _EXPORT.match(line))]
@@ -980,10 +990,10 @@ def copied(
     except OSError as exc:
         raise RunError(f"cannot make {into}: {exc.strerror or exc}") from None
     files = _snapshot.workspace_files(workspace, left)
-    for path in named:
-        real = Path(os.path.realpath(path))
-        if real.is_relative_to(workspace) and real.is_file():
-            files.setdefault(real.relative_to(workspace).as_posix(), real)
+    for path in named:  # as it is named, and the file a link leads to
+        for each in (Path(os.path.abspath(path)), Path(os.path.realpath(path))):
+            if each.is_relative_to(workspace) and each.is_file():
+                files.setdefault(each.relative_to(workspace).as_posix(), each)
     _seen_through(files, unreachable)
     progress = None if bar is None else bar("the workspace")
     checkout = checkout_of(workspace, files)
@@ -999,7 +1009,8 @@ def copied(
     if (own := checkout_of(package, overlays.packaged(str(package)))) is not None:
         name = next(each for each in names if each.startswith("k4opt-"))
         checkouts[f"{name}/{_environment.PACKAGES}/k4opt"] = own
-    return Copied(into, part.name, names, workspace, counts, tuple(left), checkouts, made)
+    left_ = tuple(left)
+    return Copied(into, part.name, names, workspace, counts, left_, checkouts, made.kept, made)
 
 
 def _of_the_machine(unreachable: Unreachable) -> Unreachable:
@@ -1300,13 +1311,17 @@ def _software(environment: Sequence[str], copy: Copied | None, style: Style) -> 
     stack = values.get("KEY4HEP_STACK", "")
     view = _VIEW.match(f"source {stack}")
     shown = [f"Key4hep {view.group(2)}" if view else homed(stack)]
+    kept = [homed(each) for each in copy.kept]
     for name, value in values.items():
         if name == "K4GEO" or (role_of(name) is not None):
-            entries = [e for e in value.split(":") if is_local(e)]
+            split = value.split() if name == "LD_PRELOAD" else [value]
+            entries = [e for each in split for e in each.split(":") if is_local(e)]
             used = [homed(e) for e in entries if not Path(e).is_relative_to(copy.root)]
+            used = [each for each in used if each not in kept]
             shown += [f"{each}" + style.dim(f"  ({name})") for each in used]
     said = style.dim(_counted(copy.counts.get("software")))
     shown.append(f"k4opt and your Python packages{said}, copied")
+    shown += [each + style.dim("  (Python code, not copied: do not change it)") for each in kept]
     shown.append(f"the {len(values)} environment variables of your shell")
     if copy.frozen is not None:
         for name in copy.frozen.secrets:

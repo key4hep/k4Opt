@@ -23,6 +23,7 @@ from typing import Any
 import pytest
 
 import k4opt
+from k4opt import revision
 from k4opt.execution import (
     RunError,
     _entry,
@@ -313,7 +314,7 @@ def test_the_environment_is_the_one_frozen_with_a_home_the_jobs_have(
     bare = Profile("condor", "htcondor", jobs=100)
     # HOME first, also where the jobs have this one: the coordinator and its jobs read the same
     # files from it, whatever HOME their machine gives them
-    frozen = Frozen(("export A=1", "export B=2"), (), (), ())
+    frozen = Frozen(("export A=1", "export B=2"), (), (), (), ())
     made = _placement.settled(bare, unreachable=seen(), frozen=frozen)
     assert made.environment == (f"export HOME={home}", "export A=1", "export B=2")
     assert made.htcondor == {"directory": home / ".cache" / "k4opt" / "htcondor"}
@@ -473,7 +474,7 @@ def test_what_the_jobs_would_not_see_is_copied_beside_the_output(
     output = tmp_path / "eos" / "runs" / "scan"
     output.parent.mkdir(parents=True)
     part = _snapshot.Part("python-0123456789abcdef", 7, 700, {})
-    frozen = Frozen(("export A=1",), (part, replace(part, name="site-0")), (), ())
+    frozen = Frozen(("export A=1",), (part, replace(part, name="site-0")), (), (), ())
     monkeypatch.setattr(_environment, "frozen", lambda into, unreachable, bar=None: frozen)
     unreachable = seen(tmp_path / "local")
     copy = _placement.copied(root, output, unreachable, software=True)
@@ -525,6 +526,9 @@ def test_what_was_settled_is_written_down_without_a_value_and_read_back(
     back = _placement.profile_of(read)  # type: ignore[arg-type]
     assert back == Profile(**{**_fields(profile), "jobs": 60})
     assert back.recipe.sha256 == profile.recipe.sha256 and back.complete
+    file.write_text("[]")  # what another study wrote is never taken for this one's
+    assert _placement.keep_environment(profile, seen()) == kept
+    assert _placement.profile_of(launch) == back and file.stat().st_mode & 0o777 == 0o600
     assert _placement.read_launch(tmp_path / "none.json") is None
     with pytest.raises(RunError, match="cannot be read"):
         _placement.profile_of({"schema": "k4opt.launch/0"})
@@ -549,19 +553,25 @@ def test_what_a_study_runs_on_is_said_without_a_value(tmp_path: Path) -> None:
         f"export KEY4HEP_STACK={VIEW}/setup.sh",
         f"export LD_LIBRARY_PATH={libraries}:/cvmfs/lib",
         "export MY_NOTE='a private\nvalue'",
-        f"export PYTHONPATH={snapshots}/k4opt-0/site-packages",
+        f"export LD_PRELOAD='{libraries}/a.so {libraries}/b.so'",
+        f"export PYTHONPATH={snapshots}/k4opt-0/site-packages:{tmp_path}/helpers",
     )
+    (tmp_path / "helpers").mkdir()
+    for name in ("a.so", "b.so"):
+        (libraries / name).touch()
+    kept = (f"{tmp_path}/helpers", "/home/me/project")
     settings = {"directory": Path("/afs/h/.cache/k4opt/htcondor"), "schedd": "bigbird"}
     profile = Profile(
         "condor", "htcondor", environment=lines, settings=settings, memory=4 * 10**9, runtime=28800
     )
-    frozen = Frozen(lines, (), ("MY_URL",), tuple(f"/home/me/{n}" for n in range(5)))
+    frozen = Frozen(lines, (), ("MY_URL",), tuple(f"/home/me/{n}" for n in range(5)), kept)
     copy = _placement.Copied(
         snapshots,
         "workspace-0123456789abcdef",
         ("python-fedcba9876543210",),
         Path("/home/me/k4OptHub"),
         {"workspace": (214, 1_400_000), "software": (5120, 95 * 1024**2)},
+        kept=kept,
         frozen=frozen,
     )
     said = _placement.described(profile, 60, copy, output=Path("/eos/runs/scan")).splitlines()
@@ -571,8 +581,12 @@ def test_what_a_study_runs_on_is_said_without_a_value(tmp_path: Path) -> None:
         "  output     /eos/runs/scan  (results, and each task's log)",
         "  software   Key4hep devkey-head/Sat/x86_64-el9-gcc16-opt",
         f"             {libraries}  (LD_LIBRARY_PATH)",
+        f"             {libraries}/a.so  (LD_PRELOAD)",
+        f"             {libraries}/b.so  (LD_PRELOAD)",
         "             k4opt and your Python packages (5120 files, 95 MB), copied",
-        "             the 5 environment variables of your shell",
+        f"             {tmp_path}/helpers  (Python code, not copied: do not change it)",
+        "             /home/me/project  (Python code, not copied: do not change it)",
+        "             the 6 environment variables of your shell",
         "             without MY_URL: its value looks like a secret",
         "             PATH without /home/me/0, /home/me/1, /home/me/2 and 2 more: not seen by the "
         "batch machines",
@@ -1338,6 +1352,53 @@ def test_a_part_of_no_files_is_made_all_the_same(tmp_path: Path) -> None:
     # a workspace git ignores whole: its part has no file, and its manifest had no directory
     part = _snapshot.make("workspace", {}, tmp_path / "shared")
     assert part.files == 0 and _snapshot.verified(tmp_path / "shared" / part.name) == {}
+
+
+def test_a_resume_knows_of_the_copy_all_that_its_launch_says(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "hub"
+    (root / "data").mkdir(parents=True)
+    (root / "data" / "real.yaml").write_text("a: 1\n")
+    (root / "data" / "study.yaml").symlink_to("real.yaml")
+    (root / ".gitignore").write_text("data/\n")
+    who = ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false")
+    for command in (["init", "-q"], ["add", "."], ["commit", "-qm", "all"]):
+        subprocess.run(["git", "-C", str(root), *who, *command], check=True)
+    frozen = Frozen((), (), (), (), ("/home/me/project",))
+    monkeypatch.setattr(_environment, "frozen", lambda *_: frozen)
+    said = revision.Checkout(
+        revision.GitInfo("a" * 40, False), revision.Origin(None, "a" * 40, ".")
+    )
+    monkeypatch.setattr(_placement, "checkout_of", lambda at, files: said if at == root else None)
+    given = root / "data" / "study.yaml"
+    copy = _placement.copied(root, tmp_path / "runs" / "scan", seen(), software=True, named=[given])
+    launch = json.loads(json.dumps({"snapshot": copy.to_dict()}))
+    again = execution_cli._recorded_copy(launch, io.StringIO())
+    assert again.to_dict() == copy.to_dict() and again.checkouts and again.kept
+    # a file git ignores that the command names by a link is there by that name
+    assert copy.workspace is not None
+    held = _placement.moved(given, copy)
+    assert held.read_text() == "a: 1\n" and held.resolve().is_relative_to(copy.root)
+
+
+@pytest.mark.parametrize("local", ["runs", "copies", "helpers", "lib/b.so", None])
+def test_a_study_of_this_machine_goes_on_as_jobs_only_where_they_see_all_of_it(
+    tmp_path: Path, local: str | None
+) -> None:
+    for name in ("runs", "copies", "helpers", "lib"):
+        (tmp_path / name).mkdir()
+    for name in ("lib/a.so", "lib/b.so"):
+        (tmp_path / name).touch()
+    snapshot = {"root": f"{tmp_path}/copies", "kept": [f"{tmp_path}/helpers"]}
+    environment = (f"export LD_PRELOAD='{tmp_path}/lib/a.so {tmp_path}/lib/b.so'",)
+    unseen = seen() if local is None else seen(tmp_path / local)
+    told = (tmp_path / "runs" / "scan", snapshot, environment, unseen)
+    if local is None:
+        _placement.check_seen(*told)
+        return
+    with pytest.raises(RunError, match=f"{local}.*, which the batch machines do not see: resume"):
+        _placement.check_seen(*told)
 
 
 def test_a_command_given_where_the_copy_holds_nothing_runs_from_the_copy_s_top(

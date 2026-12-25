@@ -580,6 +580,8 @@ def _of_the_code(root: str, parts: Sequence[str]) -> bool:
 def _apart(directory: str, version: object) -> bool:
     """:func:`~k4opt.software.overlays.apart`; ``version`` is the directory's stat, by which the
     answer is kept."""
+    if apart(directory, ()):  # hidden: by its name alone, also once it is gone
+        return True
     try:
         return apart(directory, os.listdir(directory))
     except OSError as exc:

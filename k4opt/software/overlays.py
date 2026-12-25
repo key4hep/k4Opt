@@ -173,14 +173,15 @@ def identified(
 
 def sites() -> list[str]:
     """The site directories of this interpreter, the user's included where Python reads it, each
-    followed by the directories its ``.pth`` files add, in the order Python reads them."""
+    followed by the directories its ``.pth`` files add, in the order Python reads them. Raises the
+    :class:`OSError` of a filesystem that cannot list one now (:func:`~k4opt.errors.is_io_failure`):
+    without its ``.pth`` files, it would read as other software."""
     found: list[str] = []
     user = [site.getusersitepackages()] if site.ENABLE_USER_SITE else []
     for directory in [*site.getsitepackages(), *user]:
         found.append(directory)
-        for name in sorted(_names(directory)):
-            if name.endswith(".pth"):
-                found += _added(directory, name)
+        for name in _listed(directory, ".pth"):
+            found += _added(directory, name)
     return list(dict.fromkeys(found))
 
 
@@ -232,7 +233,7 @@ def editables(directories: Sequence[str]) -> list[Editable]:
     not known."""
     found: list[Editable] = []
     for directory in dict.fromkeys(entry for entry in directories if is_local(entry)):
-        for name in _metadata(directory):
+        for name in _listed(directory, ".dist-info"):
             if name.removesuffix(".dist-info").rpartition("-")[0].lower() == "k4opt":
                 continue
             project = _project(_text(directory, name, "direct_url.json"))
@@ -270,9 +271,10 @@ def in_place(directories: Sequence[str]) -> InPlace:
     return InPlace(tuple(dict.fromkeys(packages)), tuple(dict.fromkeys(projects)))
 
 
-def _metadata(directory: str) -> list[str]:
+def _listed(directory: str, suffix: str) -> list[str]:
+    """The names in ``directory`` that end with ``suffix``; none if it is not there."""
     try:
-        return sorted(name for name in os.listdir(directory) if name.endswith(".dist-info"))
+        return sorted(name for name in os.listdir(directory) if name.endswith(suffix))
     except OSError as exc:
         if is_io_failure(exc):
             raise

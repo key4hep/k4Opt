@@ -209,8 +209,7 @@ def placed(
         profile = replace(profile, settings={**(profile.settings or {}), "directory": named})
     early = profile
     if recorded is not None and before is not None and not before.batch:
-        root = Path(recorded["snapshot"]["root"])
-        _placement.check_seen(before.environment, root, unreachable)
+        _placement.check_seen(output, recorded["snapshot"], before.environment, unreachable)
     if before is not None and not early.environment:  # its own: nothing of this shell's
         early = replace(early, environment=before.environment)
     # a new study's always: a home its jobs would not see is refused before anything is asked
@@ -424,8 +423,10 @@ def _started_here(args: argparse.Namespace, workers: Workers, err: TextIO, steps
         # where every machine that sees the output finds it, if it can be written
         kept = None
         if not local_paths([output.parent]):
-            with contextlib.suppress(RunError):
+            try:
                 kept = _placement.keep_environment(profile, local_paths)
+            except RunError as exc:
+                steps.warn(f"the study can be resumed on this machine only: {exc}")
         kept = kept or _placement.keep_environment(profile, seen)
     here, there = _run_from(copy, output, seen)
     if recorded is not None and recorded.get("cwd"):  # where its recipe ran
@@ -439,12 +440,15 @@ def _started_here(args: argparse.Namespace, workers: Workers, err: TextIO, steps
 
 
 def _said_left_out(copy: Any, steps: Steps) -> None:
-    """Warn of what a study on this machine goes without: what looks like a credential."""
+    """Warn of what a study on this machine goes without (what looks like a credential), and of
+    the Python code that is not copied."""
     if copy.frozen.secrets:
         steps.warn(
             f"the study runs without {', '.join(copy.frozen.secrets)}: the value looks like a "
             "secret"
         )
+    for path in copy.kept:
+        steps.warn(f"{homed(path)} is not copied: changing its Python code stops the study")
     if copy.left:
         more = f" and {len(copy.left) - 3} more" if len(copy.left) > 3 else ""
         steps.warn(f"{', '.join(copy.left[:3])}{more} not copied: named like credentials")
@@ -520,6 +524,7 @@ def _recorded_copy(launch: Mapping[str, Any], err: TextIO) -> Any:
     """The copy of its code a study was started with, as its launch says, which must still be
     there; says on ``err`` if the workspace it was taken from changed since."""
     from k4opt.execution import _placement, _snapshot
+    from k4opt.revision import Checkout
 
     said = launch.get("snapshot")
     if said is None:
@@ -538,7 +543,10 @@ def _recorded_copy(launch: Mapping[str, Any], err: TextIO) -> Any:
                 f"of {origin} changed since, and are not used",
                 file=err,
             )
-    return _placement.Copied(root, said["workspace"], tuple(said["software"]), origin, counts)
+    software, kept = tuple(said["software"]), tuple(said["kept"])
+    checkouts = {name: Checkout.from_dict(each) for name, each in said["checkouts"].items()}
+    workspace = said["workspace"]
+    return _placement.Copied(root, workspace, software, origin, counts, (), checkouts, kept)
 
 
 def relocated(args: argparse.Namespace, copy: Any, cwd: Path) -> argparse.Namespace:
