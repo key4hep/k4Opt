@@ -841,8 +841,8 @@ class EvaluationSession:
     def _useless(self, directory: Path, runs: Sequence[Path]) -> str | None:
         """Why no output of the ``runs`` in ``directory`` can stand in for a stage of this
         session, whatever its candidates ask for: there is none, or all were made on other
-        software or by other code of k4opt, which each stage's signature holds. ``None`` where
-        one may."""
+        software or by other code of k4opt, which each stage's signature holds, or by stages it
+        is not known what they read (:meth:`Source.never`). ``None`` where one may."""
         sources = self._reuse.made_in(runs)
         if not sources:
             return f"nothing to reuse in {directory}: its runs made no simulation or reconstruction"
@@ -850,12 +850,16 @@ class EvaluationSession:
         software, k4opt = process["software"], process["k4opt"]
         assert isinstance(software, Mapping)
         assert isinstance(k4opt, Mapping)
-        if any(
-            source.software == software["id"] and source.k4opt == k4opt["sha256"]
+        refused = [
+            source.never()
             for source in sources
-        ):
+            if source.software == software["id"] and source.k4opt == k4opt["sha256"]
+        ]
+        if None in refused:
             return None
-        if all(source.software != software["id"] for source in sources):
+        if refused:
+            why = str(refused[0])
+        elif all(source.software != software["id"] for source in sources):
             why = f"it ran on other software: {self._other_software(directory)}"
         else:
             why = "k4opt's code changed since"

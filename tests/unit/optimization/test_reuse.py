@@ -166,6 +166,21 @@ def test_a_study_says_why_nothing_of_another_can_be_reused(
     assert [each for each in said if each.startswith(f"nothing to reuse in {tmp_path / 'empty'}: ")]
 
 
+@pytest.mark.parametrize("observe", ["libraries", "none"])
+def test_a_study_says_that_nothing_of_one_whose_files_were_not_observed_can_be_reused(
+    tmp_path: Path, analysis_problem: Path, monkeypatch: pytest.MonkeyPatch, observe: str
+) -> None:
+    fake = simulation.install(monkeypatch)
+    said: list[str] = []
+    _optimize(analysis_problem, tmp_path / "first", 1, seed=1, observe=observe)
+    given = {"reuse": [tmp_path / "first"], "warn": said.append}
+    _optimize(analysis_problem, tmp_path / "second", 1, seed=2, **given)
+    assert len(fake.calls) == 2  # simulated again
+    (why,) = [each for each in said if "reuse" in each]
+    assert why.startswith(f"nothing of {tmp_path / 'first'} can be reused, so every stage runs")
+    assert why.endswith("not observed at the files level, so what it read is not known")
+
+
 @pytest.fixture
 def private(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A file the fake ddsim of a study reads, which the problem does not name."""
