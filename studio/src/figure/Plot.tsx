@@ -92,8 +92,11 @@ export function Plot(props: Props) {
     element.on("plotly_beforehover", (event) => {
       if (event.type === "mouseout" || !isOnSelected(plot, event)) return true;
       const { figure, selected, hovered } = latest.current;
-      // the mark on top (withSelection): asked for so, Plotly tells nobody
-      plotly.Fx.hover(plot, [{ curveNumber: figure.data.length, pointNumber: 0 }]);
+      // the mark on top (withSelection): asked for so, Plotly tells nobody. Only once Plotly is done
+      // here: it loses a timer started within its own, which would then go off after the purge
+      queueMicrotask(() =>
+        plotly.Fx.hover(plot, [{ curveNumber: figure.data.length, pointNumber: 0 }]),
+      );
       if (hovered?.[1] !== selected?.[1]) latest.current.onHover(selected);
       return false;
     });

@@ -164,6 +164,26 @@ test("the trials 0 of two inner studies are two trials, each with its own values
   await expect(measured(page, "Cells hit")).toHaveText(cellsHit([1], 0));
 });
 
+test("a plot left while the pointer is on the selected trial looks for no mark any more", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date("2026-12-05T12:00:00Z") });
+  await publish(page);
+  await page.goto(address([0], 0));
+  await shows(page, [0], 0);
+  const outline = page.locator(".plot .traceselected .point");
+  await expect(outline).toHaveCount(1);
+  await page.clock.pauseAt(new Date("2026-12-05T13:00:00Z"));
+  const { x, y, width, height } = (await outline.boundingBox()) as DOMRect;
+  // Plotly looks at once for the first move, and 50 ms later for one that follows within them
+  await page.mouse.move(x + 40, y + height / 2);
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.clock.runFor(50);
+  await up(page).click();
+  await expect(row(page, 1)).toBeVisible();
+  await page.clock.runFor(1000);
+});
+
 test("what the optimization selected stays so, and its two measurements apart", async ({
   page,
 }) => {
