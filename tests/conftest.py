@@ -50,6 +50,7 @@ def in_place(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) ->
 
     # what a process started so is told of itself
     monkeypatch.setattr(_where, "_LAUNCH", [None])
+    monkeypatch.setattr(_where, "_CONTAINER", [()])
     monkeypatch.setattr(revision, "_COPIES", {})
     monkeypatch.setattr(workspace, "_COPIES", {})
     if request.node.get_closest_marker("copies") is None:

@@ -523,12 +523,13 @@ def test_a_study_of_a_local_workspace_is_started_from_a_copy_the_jobs_see(
     assert f"--reuse={unset / 'local' / 'earlier'}" in again and f"--output={output}" in again
     assert (copy / "evaluators" / "measure.py").read_text() == "class Measure: ...\n"
     kept = json.loads(launch.read_text())
+    # k4opt is one if it is installed in place; the workspace is none
+    assert not any(name.startswith(copy.name) for name in kept["snapshot"].pop("checkouts"))
     assert kept["snapshot"] == {
         "root": str(snapshots),
         "workspace": copy.name,
         "software": ["k4opt-0123456789abcdef"],
         "origin": str(workspace),
-        "checkouts": {},
         "kept": [],
         "originals": {
             f"k4opt-0123456789abcdef/{_environment.PACKAGES}/k4opt": str(
