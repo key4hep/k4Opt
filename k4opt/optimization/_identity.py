@@ -135,8 +135,9 @@ def unhashed(identity: Mapping[str, Any]) -> list[str]:
         if not source.get("sha256"):
             reasons.append(
                 f"evaluator {name!r} has no source hash: its module was imported before "
-                "load_evaluator could hash it, or is no source file on disk (in a ZIP archive, "
-                "say), so load it with load_evaluator in a new process, from a source file"
+                "load_evaluator could hash it, or is no source file on disk (a class defined "
+                "in a notebook, a module in a ZIP archive), so load it with load_evaluator in a "
+                "new process, from a source file"
             )
         elif source.get("executed") is not True:
             reasons.append(
