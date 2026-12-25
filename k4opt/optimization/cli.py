@@ -64,7 +64,7 @@ from k4opt.optimization.effects import watched
 from k4opt.problem import read_problem
 from k4opt.problem.candidate import parse_candidate
 from k4opt.program import OBSERVATIONS
-from k4opt.terminal import Steps, Style, color, interactive, printable
+from k4opt.terminal import Steps, Style, color, interactive, printable, say_notes
 
 STUDIO = "https://k4opt-dashboard.app.cern.ch/local.html"
 """Where k4Opt Studio opens an export; the file stays in the browser."""
@@ -380,10 +380,11 @@ def cmd_optimize(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
                 activity=progress.activity,
                 status=progress.status,
             )
-    except KeyboardInterrupt:
+    except KeyboardInterrupt as stopped:
         print(
             f"k4opt: interrupted; continue the study with --resume --output {args.output}", file=err
         )
+        say_notes(stopped, err)
         return 1
     render_study(report, out, color=color(out))
     if not any(trial.status == "valid" for trial in report.trials):
@@ -532,8 +533,9 @@ def cmd_evaluate(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
                 replicate=args.replicate,
             )
             progress.finished()
-    except KeyboardInterrupt:
+    except KeyboardInterrupt as stopped:
         print(f"k4opt: interrupted; {args.output} holds no record of the candidate", file=err)
+        say_notes(stopped, err)
         return 1
     if isinstance(outcome, Rejected):
         print(f"k4opt: candidate {outcome}; nothing was created", file=err)

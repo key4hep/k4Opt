@@ -96,6 +96,7 @@ from k4opt.execution.batch import (
     SchedulerError,
     SubmissionRefusedError,
     Timing,
+    _schedulers,
     remove_owned,
 )
 from k4opt.execution.batch._job import (
@@ -419,8 +420,8 @@ class BatchBackend:
             self._removed(owner, keep=set())
         except SchedulerError as exc:
             raise RunError(
-                f"the jobs of {owner} could not all be removed ({exc}); a later session of it "
-                "removes them before it submits any"
+                f"the jobs of {owner} could not all be removed ({exc}): they may run on"
+                + _schedulers.by_hand(self.where, owner)
             ) from exc
         unfenced = {name: why for name, (_, _, why) in self._unfenced.items()}
         self._unfenced = {}
@@ -428,8 +429,8 @@ class BatchBackend:
             named = "; ".join(f"attempt {attempt} ({why})" for attempt, why in unfenced.items())
             raise RunError(
                 f"a job of {owner} may still appear and run: its submission had no answer, and "
-                f"it could not be given up in its run directory: {named}; a later session of it "
-                "removes such a job before it submits any"
+                f"it could not be given up in its run directory: {named}"
+                + _schedulers.by_hand(self.where, owner)
             )
 
     def _removed(self, owner: str, keep: Collection[str | None]) -> None:

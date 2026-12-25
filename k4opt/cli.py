@@ -25,7 +25,7 @@ from k4opt.optimization import cli as optimization_cli
 from k4opt.problem import cli as problem_cli
 from k4opt.publication import cli as publication_cli
 from k4opt.software import cli as software_cli
-from k4opt.terminal import Steps, error_text
+from k4opt.terminal import Steps, error_text, say_notes
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -98,6 +98,7 @@ def main(
         return code
     except K4OptError as exc:
         print(error_text(str(exc), err), file=err)
+        say_notes(exc, err)
         return 1
     except BrokenPipeError:
         if not _unread(out):
