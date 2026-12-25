@@ -57,7 +57,7 @@ import site
 import stat
 import sys
 import time
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal, NamedTuple
 from urllib.parse import unquote, urlsplit
@@ -204,30 +204,70 @@ class InPlace(NamedTuple):
     projects: tuple[str, ...]
 
 
-def in_place(directories: Sequence[str]) -> InPlace:
-    """The packages whose metadata in the site ``directories`` says they are installed in place, and
-    that no path their installation added leads to; never k4opt, whose code is identified apart.
-    Raises the :class:`OSError` of a filesystem that cannot give the metadata now
-    (:func:`~k4opt.errors.is_io_failure`): what is installed is then not known."""
-    packages: list[str] = []
-    projects: list[str] = []
-    for directory in dict.fromkeys(entry for entry in directories if _is_local(entry)):
+class Editable(NamedTuple):
+    """A package installed in place: the site ``directory`` its metadata is in, and its directory
+    there (``info``); its ``project`` directory; what its installation wrote beside the packages of
+    ``directory`` (``files``: ``.pth`` files and modules); the directories it adds to the path
+    (``paths``); and where its import hook says each package and module is, by the name it is
+    imported by (``places``), and the directories of its ``namespaces``: ``None`` and empty where
+    no hook says it."""
+
+    directory: str
+    info: str
+    project: str
+    files: tuple[str, ...]
+    paths: tuple[str, ...]
+    places: Mapping[str, str] | None
+    namespaces: tuple[str, ...]
+
+    @property
+    def hooks(self) -> list[str]:
+        """The names of its modules beside the packages, one of which may be an import hook."""
+        return [file.removesuffix(".py") for file in self.files if file.endswith(".py")]
+
+
+def editables(directories: Sequence[str]) -> list[Editable]:
+    """The packages whose metadata in the site ``directories`` says they are installed in place;
+    never k4opt, whose code is identified apart. Raises the :class:`OSError` of a filesystem that
+    cannot give the metadata now (:func:`~k4opt.errors.is_io_failure`): what is installed is then
+    not known."""
+    found: list[Editable] = []
+    for directory in dict.fromkeys(entry for entry in directories if is_local(entry)):
         for name in _listed(directory, ".dist-info"):
             if name.removesuffix(".dist-info").rpartition("-")[0].lower() == "k4opt":
                 continue
             project = _project(_text(directory, name, "direct_url.json"))
             if project is None:
                 continue
-            record = csv.reader(_text(directory, name, "RECORD").splitlines())
-            installed = [line[0] for line in record if line]
-            if any(_added(directory, file) for file in installed if file.endswith(".pth")):
-                continue  # one of the site directories, or below one: identified there
-            hooks = [file.removesuffix(".py") for file in installed if file.endswith(".py")]
-            places = _named(hooks)
-            if places is None:
-                projects.append(project)
-            else:
-                packages += places
+            files = [f for f in recorded_files(directory, name) if f.endswith((".pth", ".py"))]
+            paths = [p for f in files if f.endswith(".pth") for p in _added(directory, f)]
+            made = Editable(directory, name, project, tuple(files), tuple(paths), None, ())
+            if (named := _named(made.hooks)) is not None:
+                made = made._replace(places=named[0], namespaces=named[1])
+            found.append(made)
+    return found
+
+
+def recorded_files(directory: str, info: str) -> list[str]:
+    """What the installation whose metadata is ``info`` in the site ``directory`` wrote, by its
+    path there (``RECORD``)."""
+    lines = csv.reader(_text(directory, info, "RECORD").splitlines())
+    return [line[0] for line in lines if line]
+
+
+def in_place(directories: Sequence[str]) -> InPlace:
+    """The packages installed in place (:func:`editables`) that no path their installation added
+    leads to: one it adds is one of the site directories, or below one, and identified there."""
+    packages: list[str] = []
+    projects: list[str] = []
+    for each in editables(directories):
+        if each.paths:
+            continue
+        if each.places is None:
+            projects.append(each.project)
+        else:
+            places = (*each.places.values(), *each.namespaces)
+            packages += [file for file in places if not _under(os.path.dirname(file), places)]
     return InPlace(tuple(dict.fromkeys(packages)), tuple(dict.fromkeys(projects)))
 
 
@@ -264,19 +304,19 @@ def _project(direct_url: str) -> str | None:
         return None
 
 
-def _named(hooks: Sequence[str]) -> list[str] | None:
-    """The directories and files of the packages the import hook of an installation leads to, if
-    one of its modules ``hooks`` holds the map setuptools writes (``MAPPING``, the place of each
-    package and module, and ``NAMESPACES``); ``None`` for another build tool's. Python is not asked
-    where a package is: that depends on the working directory, which may hold one of its name."""
+def _named(hooks: Sequence[str]) -> tuple[dict[str, str], tuple[str, ...]] | None:
+    """The directory or file of each package and module the import hook of an installation leads
+    to, by name, and the directories of its namespaces, if one of its modules ``hooks`` holds the
+    maps setuptools writes (``MAPPING``, ``NAMESPACES``); ``None`` for another build tool's. Python
+    is not asked where a package is: that depends on the working directory, which may hold one of
+    its name."""
     for hook in hooks:
         module = sys.modules.get(hook)
         mapped, spaces = getattr(module, "MAPPING", None), getattr(module, "NAMESPACES", None)
         if not isinstance(mapped, dict) or not isinstance(spaces, dict):
             continue
-        places = [_imported(str(place)) for place in mapped.values()]
-        places += [str(place) for several in spaces.values() for place in several]
-        return [place for place in places if not _under(os.path.dirname(place), tuple(places))]
+        places = {str(name): _imported(str(place)) for name, place in mapped.items()}
+        return places, tuple(str(place) for several in spaces.values() for place in several)
     return None
 
 
@@ -324,7 +364,7 @@ def _replaced(
             # read (k4opt.software.reads). "." is a choice: identified as any other
             kept.append(given)
             continue
-        if not _is_local(entry):  # a relative one that leads nowhere: as written, wherever it is
+        if not is_local(entry):  # a relative one that leads nowhere: as written, wherever it is
             kept.append(entry if os.path.exists(entry) else given)
             continue
         if (role, entry) not in seen:
@@ -335,7 +375,9 @@ def _replaced(
     return os.pathsep.join(kept), tuple(local)
 
 
-def _is_local(entry: str) -> bool:
+def is_local(entry: str) -> bool:
+    """Whether ``entry`` (absolute) is there and part of neither the stack nor the system, which
+    are identified as a whole."""
     if not os.path.isabs(entry) or not os.path.exists(entry):
         return False
     if _under(entry, INSTALLED):
@@ -604,6 +646,21 @@ def apart(directory: str, names: Iterable[str]) -> bool:
 def _nothing(directory: str, prefix: str, ancestors: frozenset[str], read: _Read) -> Listed:
     """What a variable of files loads through a directory on it: nothing."""
     return iter(())
+
+
+def importable(entry: str) -> dict[str, str] | None:
+    """The files Python can import from the directory ``entry``, as it is identified: each one's
+    path by its name there; ``None`` for one too large to be identified by content."""
+    if not _identify("PYTHONPATH", "python", entry).content:
+        return None
+    listed = _python(entry, "", frozenset(), [])
+    return {name: path for name, path, status in listed if status is not None}
+
+
+def packaged(place: str) -> dict[str, str]:
+    """The files of the package in the directory ``place``: each one's path by its name there."""
+    listed = _own_package(place, "", frozenset(), [])
+    return {name: path for name, path, status in listed if status is not None}
 
 
 def listed_files(root: str) -> Iterator[tuple[str, str]]:

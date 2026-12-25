@@ -26,10 +26,9 @@ workspace's files and your Python packages) next to the output, in `.k4opt/snaps
 from the copy. You can keep editing your checkout while the study runs. Files that did not
 change since an earlier study are not copied again.
 
-Of your Python packages, the copy holds what Python imports. The programs in your virtual
-environment's `bin` and the installers (`pip`, `setuptools`) are not copied, and a package that
-needs a `.pth` file is refused. If your study needs them, put the virtual environment on EOS or
-AFS and set it up in a [profile](#write-a-profile).
+The programs your Python packages installed are copied too. Packages installed with `pip install -e`
+are copied where possible. Those of a few build tools (meson-python, for example) have to stay where
+they are: put them on EOS or AFS, or install them without `-e`.
 
 ## Check your setup first
 
@@ -104,18 +103,26 @@ Running on HTCondor (profile condor, built in)
   jobs       up to 100 at once, at most 8 h and 8 GB each (--jobs, --runtime, --memory)
   output     /eos/user/j/jdoe/runs/my-study  (results, and each task's log)
   software   Key4hep devkey-head/Tue/x86_64-el9-gcc16-opt
-             your Python packages (5120 files, 95 MB), copied
+             ~/k4geo  (K4GEO)
+             k4opt and your Python packages (5120 files, 95 MB), copied
+             the 187 environment variables of your shell
   k4opt      ~/k4Opt (commit 1a2b3c4)
   code       ~/my-workspace (214 files, 1 MB), copied
   copies     /eos/user/j/jdoe/runs/.k4opt/snapshots
   job logs   /afs/cern.ch/user/j/jdoe/.cache/k4opt/htcondor  (what HTCondor writes of each job)
 ```
 
-**Read the `software` lines.** They are what every job sets up, starting from an empty
-environment: the stack your shell has set up, and your Python packages.
-Anything else you did by hand in your shell (a local build you added, a variable you exported)
-is not in them, and so is not used. If your study needs such a step, write it in a
-[profile](#write-a-profile).
+**Read the `software` lines.** Every job runs in the environment of the shell you started k4opt
+from: the same Key4hep build, your Python packages and their programs, and the variables you
+exported, such as `LD_LIBRARY_PATH` or a constant your evaluator reads.
+
+- Local software that is not Python (a C++ build, your own k4geo) is listed by the variable that
+  leads to it and is **not copied**. Put it on EOS or AFS. Changing it while
+  the study runs stops the study, so install a rebuild into another directory.
+- A variable that names a credential, or whose value looks like one, does not reach the jobs.
+
+[What k4opt copies and what it does not](../reference/profiles.md#what-is-settled-automatically)
+has the details.
 
 k4opt then submits one short job that checks, on a machine of the batch system, that the software
 can be set up there and that the study's directories can be read and written. The tasks follow, at
@@ -159,8 +166,8 @@ without one. What a removed job had not finished is run again; nothing is counte
 
 ## Write a profile
 
-A profile is only needed when the automatic settings do not fit: your software needs more set-up
-steps, your site is not CERN, or you want other defaults. Profiles live in
+A profile is only needed when the automatic settings do not fit: the jobs need other software than
+your shell, your site is not CERN, or you want other defaults. Profiles live in
 `~/.config/k4opt/profiles.yaml`; one named `condor` replaces the built-in one.
 
 ```yaml
@@ -179,8 +186,8 @@ profiles:
 
 `environment`
 :   The commands you would type in a new shell to set up the software, in order. With your own
-    `environment`, your Python packages are not copied: the lines must set them up from a
-    filesystem the batch machines see.
+    `environment`, nothing of your shell is used and your Python packages are not copied: the lines
+    must set them up from a filesystem the batch machines see.
 
 `resources`
 :   Memory and scratch disk each job asks for, so that the memory is not asked for.

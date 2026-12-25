@@ -40,7 +40,7 @@ TERMINAL = ("TERM", "COLUMNS", "LINES", "NO_COLOR")
 how its progress is drawn, which no task reads (none of them is compared)."""
 
 ENV = "/usr/bin/env"
-PYTHON = "python"
+PYTHON = "python3"
 """The Python a recipe puts first on its ``PATH``: the one of the software it sets up. It is run
 with ``-P``, as a job's is: the k4opt it imports is the installed one, never a directory of that
 name where the command happens to be given."""

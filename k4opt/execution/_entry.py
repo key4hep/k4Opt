@@ -84,8 +84,7 @@ PAYLOAD = Path(".k4opt") / "payload"
 """The file, in k4opt's checkout, that names its current payload directory (beside it)."""
 
 MARKER = PAYLOAD_MARKER
-"""The file that marks a directory as a payload of k4opt: what its snapshot copies
-(:func:`k4opt.execution._snapshot.python_files`)."""
+"""The file that marks a directory as a payload of k4opt."""
 
 DESCRIPTORS = Path("/proc/self/fd")
 """Where a process finds the files it has open, by number, also those that have no name."""
@@ -370,7 +369,7 @@ def recipe_of(profile: Profile, recorded: Mapping[str, Any] | None) -> tuple[str
     """The recipe that enters what ``profile`` runs on: the study's own (``recorded``, its
     launch), the profile's ``environment``, or the bootstrap of the build it names."""
     if recorded is not None:
-        return tuple(str(line) for line in recorded["environment"])
+        return _placement.environment_of(recorded)
     if profile.environment:
         return profile.environment
     return bootstrap(profile.software or Key4hep("nightly"), payload())
@@ -430,6 +429,7 @@ def enter(
             needed.append(jobs)
         if recorded is not None:  # where the study keeps its code, and what its jobs were given
             kept = [profile_of(recorded).directory]
+            kept.append(Path(recorded["environment"]["file"]))
             if recorded.get("snapshot") is not None:
                 kept.append(Path(recorded["snapshot"]["root"]))
             needed += [path for path in kept if path.exists()]

@@ -12,8 +12,8 @@ from typing import Any
 
 import pytest
 
-from k4opt.software import IGNORED, Build, Software, SoftwareError, System
-from k4opt.software.identity import release_setups
+from k4opt.software import IGNORED, Build, Software, SoftwareError, System, compared_variables
+from k4opt.software.identity import ELSEWHERE, PLACE, carried_variables, release_setups
 from tests.support.software import (
     PLATFORM,
     RELEASE_PLATFORM,
@@ -215,14 +215,23 @@ def test_a_variable_whose_last_word_names_no_credential_is_compared(name: str) -
     assert software(**{name: "one"}).id != software(**{name: "two"}).id
 
 
-@pytest.mark.parametrize(
-    "name",
-    ["OMP_NUM_THREADS", "MKL_NUM_THREADS", "PYTHON_CPU_COUNT", "_CONDOR_SLOT", "SLURM_JOB_ID"],
-)
-def test_threads_and_what_a_batch_system_sets_are_compared(name: str) -> None:
-    # nothing of what changes a computation is ignored: a job never sees a batch system's own
-    # variables (its recipe starts from an empty environment), and threads are the software's
+@pytest.mark.parametrize("name", ["OMP_NUM_THREADS", "MKL_NUM_THREADS", "PYTHON_CPU_COUNT"])
+def test_how_many_threads_a_program_is_told_to_use_is_compared(name: str) -> None:
     assert software(**{name: "1"}).id != software(**{name: "4"}).id
+
+
+def test_what_is_not_compared_is_carried_only_where_its_content_is() -> None:
+    """Every list has its place here: a variable added to one is neither lost nor carried by
+    accident."""
+    irrelevant = {name.replace("*", "X"): "1" for name in IGNORED}
+    of_the_place = {name.replace("*", "X"): "1" for name in PLACE}
+    elsewhere = dict.fromkeys(ELSEWHERE, "/nowhere")
+    secret = {"KRB5CCNAME": "FILE:/tmp/x", "HF_TOKEN": "x"}
+    compared = {"MY_SCALE": "1.2", "LD_LIBRARY_PATH": "/lib"}
+    shell = {**irrelevant, **of_the_place, **elsewhere, **secret, **compared}
+    assert {"SLURM_X", "_CONDOR_X", "APPTAINER_X", "SINGULARITY_X"} == set(of_the_place)
+    assert compared_variables(shell) == compared
+    assert carried_variables(shell) == {**compared, **elsewhere}
 
 
 def test_an_exported_shell_function_is_code_and_compared() -> None:

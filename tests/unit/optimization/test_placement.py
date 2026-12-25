@@ -3,9 +3,10 @@ evaluate`` and ``k4opt optimize``, and one candidate evaluated as jobs of a batc
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
-import re
+import os
 import shutil
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -16,13 +17,13 @@ import pytest
 import yaml
 
 from k4opt.cli import main
-from k4opt.execution import RunError, RunOutcome, _placement, _restart
+from k4opt.execution import RunError, RunOutcome, _environment, _placement, _restart, _snapshot
 from k4opt.execution.batch import Batch, Timing, _mounts, htcondor
 from k4opt.execution.profiles import PROFILES, SCHEMA_VERSION
 from k4opt.optimization import evaluate
 from k4opt.optimization._evaluate import evaluation_owner
 from tests.support import stack
-from tests.support.batch import FakeJobs, recipe_for_this_process
+from tests.support.batch import FakeJobs, launch_of, recipe_for_this_process
 from tests.support.evaluators import TRADE_OFF, trade_off
 from tests.support.studies import evaluation_study, write_study
 from tests.unit.optimization.conftest import RADIUS
@@ -159,8 +160,9 @@ def test_a_batch_profile_starts_the_command_again_before_any_of_its_code_is_load
     }
     assert kept["profile"] == "condor" and kept["jobs"] == 7 and kept["staging"] == "shared"
     # HOME first, as the jobs have it: nothing is derived from where it runs
-    assert kept["environment"] == [f"export HOME={Path.home()}", "export MARKER=made"]
-    assert kept["snapshot"]["python"] is None  # the profile's environment sets up its own
+    assert profile.environment == (f"export HOME={Path.home()}", "export MARKER=made")
+    assert kept["environment"]["variables"] == ["HOME", "MARKER"]
+    assert kept["snapshot"]["software"] == []  # the profile's environment sets up its own
     assert launch.parent == tmp_path / "ops" / "sessions"
 
 
@@ -270,7 +272,7 @@ def test_a_third_kind_of_batch_system_needs_its_module_and_one_line_nothing_else
     # what a person reads, and what a study keeps and resumes with
     said = _placement.described(profile, 2, None)
     assert "Running on Fake (profile mine" in said and f"schedd     {schedd}  (a fake one)" in said
-    launch = _placement.launch_of(profile, 2, None)
+    launch = launch_of(profile, 2)
     assert launch["backend"] == "fake" and _placement.profile_of(json.loads(json.dumps(launch)))
     assert "rm -r /s" in _schedulers.by_hand({"kind": "fake", "schedd": "/s"}, "owner")
     # the command line: checked before anything is asked, and once a job's resources are known
@@ -400,8 +402,6 @@ def test_an_evaluation_into_an_output_another_evaluates_into_touches_none_of_its
 def unset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """No profiles file; a shell with a stack set up, whose home and workspace (below
     ``tmp_path/local``) are disks of this machine, and a home the jobs have; its path."""
-    from k4opt.execution import _snapshot
-
     local, shared = tmp_path / "local", tmp_path / "shared"
     home = shared / "afs" / "s" / "someone"
     (local / "home").mkdir(parents=True)
@@ -423,11 +423,17 @@ def unset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(_placement, "check_submitter", lambda python: None)  # no HTCondor here
     monkeypatch.setattr(_placement, "ensure_credentials", lambda afs: None)  # nor Kerberos
     monkeypatch.setattr(_placement, "kerberos", lambda: None)
-    # no stack to set up here: what it would derive from where it runs is tested on its own
-    monkeypatch.setattr(_placement, "with_context", lambda lines, scratch, cwd: tuple(lines))
-    monkeypatch.setattr(
-        _snapshot, "python_files", lambda: {"k4opt/__init__.py": Path(_snapshot.__file__)}
-    )
+    # what it holds, and how it is made again, is tested on its own (test_environment.py)
+    part = _snapshot.Part("k4opt-0123456789abcdef", 1, 1024, {})
+
+    def frozen(into: Path, unreachable: Any, bar: Any = None) -> _environment.Frozen:
+        (into / part.name).mkdir()
+        manifest = {"schema": _snapshot.SCHEMA, "sha256": hashlib.sha256().hexdigest(), "files": {}}
+        (into / part.name / _snapshot.MANIFEST).write_text(json.dumps(manifest))
+        lines = [f"export KEY4HEP_STACK={os.environ['KEY4HEP_STACK']}", "export MY_NOTE=private"]
+        return _environment.Frozen(tuple(lines), (part,), (), (), ())
+
+    monkeypatch.setattr(_environment, "frozen", frozen)
     monkeypatch.setattr(
         _mounts,
         "local_paths",
@@ -484,13 +490,12 @@ def test_a_study_of_a_local_workspace_is_started_from_a_copy_the_jobs_see(
     ((profile, again, launch, cwd),) = restarts
     snapshots = output.parent / ".k4opt" / "snapshots"
     (copy,) = snapshots.glob("workspace-*")
-    (python,) = snapshots.glob("python-*")
     home = unset / "shared" / "afs" / "s" / "someone"
-    # the environment of the shell, with a home the jobs have and the copied packages
+    # the environment of the shell, with a home the jobs have
     assert profile.environment == (
         f"export HOME={home}",
-        "source /cvmfs/key4hep/setup.sh",
-        f'export PYTHONPATH={python}/site-packages"${{PYTHONPATH:+:$PYTHONPATH}}"',
+        "export KEY4HEP_STACK=/cvmfs/key4hep/setup.sh",
+        "export MY_NOTE=private",
     )
     assert profile.runtime == 8 * 3600 and profile.source == "built in"
     assert profile.htcondor["directory"] == home / ".cache" / "k4opt" / "htcondor"
@@ -504,21 +509,26 @@ def test_a_study_of_a_local_workspace_is_started_from_a_copy_the_jobs_see(
     assert kept["snapshot"] == {
         "root": str(snapshots),
         "workspace": copy.name,
-        "python": python.name,
+        "software": ["k4opt-0123456789abcdef"],
         "origin": str(workspace),
+        "kept": [],
     }
+    # its values are in the user's own file alone, in the home the jobs have
+    assert Path(kept["environment"]["file"]).parent == home / ".config" / "k4opt" / "environments"
+    assert kept["environment"]["variables"] == ["HOME", "KEY4HEP_STACK", "MY_NOTE"]
+    assert "private" not in launch.read_text() and "private" not in err.getvalue()
     # said before anything is submitted, in a few short lines
     said = err.getvalue()
     assert "Running on HTCondor (profile condor, built in)" in said
     assert "up to 100 at once, at most 8 h and 8 GB each" in said
     assert profile.memory == 8 * 10**9
-    assert "software   source /cvmfs/key4hep/setup.sh" in said  # no view: the line as it is
-    assert re.search(r"your Python packages \(1 files, \d+ kB\), copied", said)
+    assert "software   /cvmfs/key4hep/setup.sh" in said  # no view: the stack as it is named
+    assert "k4opt and your Python packages (1 files, 1 kB), copied" in said
     assert f"code       {workspace} (4 files, 1 kB), copied" in said
     assert f"copies     {copy.parent}" in said
     assert f"job logs   {home / '.cache' / 'k4opt' / 'htcondor'}" in said
     assert f"output     {output}  (results, and each task's log)" in said
-    assert "export HOME" not in said and "PYTHONPATH" not in said
+    assert "export HOME" not in said
     assert not output.exists()
 
 

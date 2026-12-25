@@ -37,6 +37,7 @@ from k4opt.execution import (
     _where,
     profiles,
 )
+from k4opt.execution._environment import PACKAGES
 from k4opt.execution._supervise import supervise
 from k4opt.execution.errors import RunError
 from k4opt.execution.profiles import (
@@ -51,6 +52,7 @@ from k4opt.execution.profiles import (
 from k4opt.software.errors import SoftwareError
 from k4opt.software.identity import compared_variables
 from k4opt.software.recipe import RECIPE_FAILED, Recipe, launcher
+from tests.support.batch import launch_of
 from tests.support.stack import eventually
 
 REPO = Path(k4opt.__file__).resolve().parent.parent
@@ -206,7 +208,9 @@ def test_the_recipe_is_the_study_s_own_on_resume(
     monkeypatch.setattr(_entry, "payload", lambda: tmp_path / "payload")
     plain = Profile("p", "local", environment=())
     contained = Profile("p", "local", container=("apptainer",), software=Key4hep("nightly"))
-    recorded = {"environment": ["source /stack/setup.sh", "export PYTHONPATH=/snap"]}
+    lines = ("source /stack/setup.sh", "export PYTHONPATH=/snap")
+    started = Profile("p", "slurm", environment=lines)
+    recorded = {"environment": _placement.keep_environment(started, lambda paths: [])}
     assert _entry.recipe_of(plain, recorded) == (
         "source /stack/setup.sh",
         "export PYTHONPATH=/snap",
@@ -341,7 +345,7 @@ def test_the_entered_command_runs_k4opt_through_a_container_that_empties_the_env
     # the software the recipe sets up: this test's own Python, as it runs here
     bin_ = tmp_path / "bin"
     bin_.mkdir()
-    (bin_ / "python").symlink_to(sys.executable)
+    (bin_ / "python3").symlink_to(sys.executable)
     path = os.pathsep.join([str(REPO), *(entry for entry in sys.path[1:] if entry)])
     recipe = (
         f"export PATH={shlex.quote(str(bin_))}:$PATH",
@@ -511,28 +515,6 @@ def test_orphans_that_ended_do_not_pile_up_while_the_command_runs(tmp_path: Path
 # --- what a study copies and records
 
 
-def test_a_payload_on_the_path_is_copied_and_k4opt_through_its_link(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    payload = tmp_path / "payload-0123456789ab"
-    (payload / "optuna").mkdir(parents=True)
-    (payload / "optuna" / "__init__.py").write_text("")
-    (payload / "optuna-5.1.0.dist-info").mkdir()
-    (payload / "optuna-5.1.0.dist-info" / "WHEEL").write_text("Tag: py3-none-any\n")
-    (payload / "k4opt").symlink_to(Path(k4opt.__file__).resolve().parent)
-    (payload / _snapshot.PAYLOAD_MARKER).touch()
-    monkeypatch.setattr(sys, "path", [str(payload), *sys.path])
-    files = _snapshot.python_files()
-    assert files[f"{_snapshot.PACKAGES}/optuna/__init__.py"] == payload / "optuna" / "__init__.py"
-    assert f"{_snapshot.PACKAGES}/{_snapshot.PAYLOAD_MARKER}" not in files
-    k4opt_init = files[f"{_snapshot.PACKAGES}/k4opt/__init__.py"]
-    assert not k4opt_init.is_symlink()
-    assert k4opt_init == Path(k4opt.__file__).resolve()
-    (payload / "evil.pth").write_text("import os\n")
-    with pytest.raises(RunError, match=r"holds no \.pth file"):
-        _snapshot.python_files()
-
-
 def test_a_record_says_which_container_ran_it_and_a_launch_what_its_k4opt_speaks(
     tmp_path: Path,
 ) -> None:
@@ -548,7 +530,7 @@ def test_a_record_says_which_container_ran_it_and_a_launch_what_its_k4opt_speaks
         settings={"directory": tmp_path},
         runtime=3600,
     )
-    launch = _placement.launch_of(profile, 3, None)
+    launch = launch_of(profile, 3)
     assert launch["container"] == []
     assert _placement.profile_of(json.loads(json.dumps(launch))).environment == profile.environment
 
@@ -777,7 +759,7 @@ def resumed(
     snapshots.mkdir(parents=True)
     module = tmp_path / "helper.py"
     module.write_text("VALUE = 1\n")
-    part = _snapshot.make("python", {f"{_snapshot.PACKAGES}/helper.py": module}, snapshots)
+    part = _snapshot.make("python", {f"{PACKAGES}/helper.py": module}, snapshots)
     profile = Profile(
         "batch",
         "slurm",
@@ -786,10 +768,10 @@ def resumed(
         settings={"directory": tmp_path / "ops"},
         runtime=3600,
     )
-    copy = _placement.Copied(snapshots, None, part.name, None, {})
+    copy = _placement.Copied(snapshots, None, (part.name,), None, {})
     output = tmp_path / "runs" / "s"
     output.mkdir()
-    launch = _placement.launch_of(profile, 1, copy, ran_in)
+    launch = launch_of(profile, 1, copy, ran_in)
     (output / "launch.json").write_text(json.dumps(launch))
     runtime = _runtime(tmp_path, 'exec "$@"')
     path = written(tmp_path, {"el9": {"backend": "local", "container": list(runtime)}})
@@ -838,7 +820,7 @@ def test_a_resume_in_a_container_runs_none_of_a_copy_that_changed(
 ) -> None:
     output, launch, ran = resumed
     said = launch["snapshot"]
-    copied = Path(said["root"]) / said["python"] / _snapshot.PACKAGES / "helper.py"
+    copied = Path(said["root"]) / said["software"][0] / PACKAGES / "helper.py"
     copied.chmod(0o644)
     copied.write_text("VALUE = 2\n")
     with pytest.raises(RunError):
@@ -898,11 +880,14 @@ def test_no_command_line_shows_what_a_profile_sets_up(
     assert not [*(tmp_path / ".k4opt" / "entry").glob("entry-*")]  # removed, read or not
 
 
-@pytest.mark.parametrize("recorded", [None, {"environment": ["true"]}])
+@pytest.mark.parametrize("resume", [False, True])
 def test_a_profile_with_a_secret_is_refused_before_any_of_it_is_written(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded: dict[str, Any] | None
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resume: bool
 ) -> None:
     """Also on a resume, which runs on the study's recipe, not on the profile's."""
+    started = Profile("p", "slurm", environment=("true",))
+    kept = _placement.keep_environment(started, lambda paths: [])
+    recorded = {"environment": kept} if resume else None
     secret = "ghp_" + "a1B2c3D4e5" * 4
     lines = ["true", f"export GITHUB_TOKEN={secret}"]
     runtime = _runtime(tmp_path, 'exec "$@"')

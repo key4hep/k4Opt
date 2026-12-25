@@ -10,11 +10,11 @@ to are one build.
 
 Every environment variable a program would inherit may change what it does, and a value leaves no
 trace in any file. So every variable is compared unless :data:`IGNORED` lists it as known to be
-irrelevant, a user's own ``MY_SCALE`` as much as ``MARLIN_DLL``, or its name names a credential
-(:func:`~k4opt.credentials.names_credential`: ``ANTHROPIC_API_KEY``, ``HF_TOKEN``): a credential
-decides whether a program may read something, never what it computes from what it reads, which is
-identified by its content. Values are kept as digests: a difference names a variable, and cannot
-show its old value.
+irrelevant (or :data:`PLACE`, :data:`ELSEWHERE`), a user's own ``MY_SCALE`` as much as
+``MARLIN_DLL``, or its name names a credential (:func:`~k4opt.credentials.names_credential`:
+``ANTHROPIC_API_KEY``, ``HF_TOKEN``): a credential decides whether a program may read something,
+never what it computes from what it reads, which is identified by its content. Values are kept as
+digests: a difference names a variable, and cannot show its old value.
 """
 
 from __future__ import annotations
@@ -106,16 +106,19 @@ IGNORED = (
     # set by ROOT's Python in whatever process imports it, from the build
     "CPPYY_API_PATH",
     "CPPYY_NO_ROOT_FILTER",
-    # identified by what they lead to: the geometry, the build
-    "K4GEO",
-    "KEY4HEP_STACK",
 )
 """The environment variables known to be irrelevant to what a program does; a name that ends
 in ``*`` stands for every name it starts. Every other
 variable is compared, but a credential (:func:`is_credential`). A wrongly compared variable costs
-a refusal that names it, a wrongly ignored one could cost correctness, so the list stays short.
-Nothing a batch system sets is here: what runs a job never sees it (:mod:`k4opt.software.recipe`),
-and a variable that is not here is compared."""
+a refusal that names it, a wrongly ignored one could cost correctness, so the list stays short."""
+
+PLACE = ("SLURM_*", "_CONDOR_*", "APPTAINER_*", "SINGULARITY_*")
+"""The variables a batch system or a container gives what it runs: they say where a program runs.
+Neither compared nor carried to a job, which has its own."""
+
+ELSEWHERE = ("K4GEO", "KEY4HEP_STACK", "PYTHONUSERBASE")
+"""The variables whose text is not compared because what they lead to is: the geometry, the build,
+the interpreter's site directories. They matter as any other, and are carried to a job."""
 
 CREDENTIALS = (
     "KRB5CCNAME",
@@ -134,8 +137,9 @@ what a program computes. Never compared, digested, recorded or written anywhere.
 _KINDS = ("lcg", "release", "unrecognized")
 RELEASE_BUILDS = Path("/cvmfs/sw.hsf.org/key4hep/releases")
 """Where the stable releases of Key4hep are, each as ``<date>/<platform>/key4hep-stack/<id>``."""
-_NAMES = frozenset(name for name in IGNORED if not name.endswith("*"))
-_PREFIXES = tuple(name[:-1] for name in IGNORED if name.endswith("*"))
+_LEFT_OUT = (*IGNORED, *PLACE, *ELSEWHERE)
+_NAMES = frozenset(name for name in _LEFT_OUT if not name.endswith("*"))
+_PREFIXES = tuple(name[:-1] for name in _LEFT_OUT if name.endswith("*"))
 _GENERATED = re.compile(rb"^#\s*Generated:[ \t]*(.+?)[ \t\r]*$", re.MULTILINE)
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
@@ -187,6 +191,14 @@ def compared_variables(environment: Mapping[str, str] | None = None) -> dict[str
     variables = os.environ if environment is None else environment
     context = _context(variables)
     return {name: value for name, value in variables.items() if _compared(name, context)}
+
+
+def carried_variables(environment: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The variables of ``environment`` (``os.environ`` if ``None``) that may change what a program
+    does: those compared (:func:`compared_variables`), and :data:`ELSEWHERE`."""
+    variables = os.environ if environment is None else environment
+    also = {name: variables[name] for name in ELSEWHERE if name in variables}
+    return compared_variables(variables) | also
 
 
 def _sha256(data: bytes) -> str:
