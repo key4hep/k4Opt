@@ -226,6 +226,7 @@ def optimize(
         workers=workers,
         observe=observe,
     ) as session:
+        session.check_events(study.statistics, study.depth)
         study = study.settled(session.defaults, session.unsettled)  # the geometry's values
         session.reuse(reuse)
         return _run_study(

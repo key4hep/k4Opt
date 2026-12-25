@@ -97,7 +97,7 @@ from k4opt.problem.errors import CandidateError
 from k4opt.problem.models import Domain, ProblemSpec, ResolvedProblem, same_problem
 from k4opt.problem.plan import GEOMETRY, Judging, Kind, Task, TaskId, stage_task
 from k4opt.problem.stages import STAGE_TYPES, executors, plan_stages, stage_output
-from k4opt.problem.statistics import Statistics
+from k4opt.problem.statistics import Statistics, block
 from k4opt.program import OBSERVATIONS, Observation, unobservable
 from k4opt.record.results import DONE, TaskResult
 from k4opt.record.signature import (
@@ -925,6 +925,28 @@ class EvaluationSession:
         """
         self._baseline.verify_inputs()
 
+    def check_events(self, statistics: Statistics, replicate: int) -> None:
+        """Raise :class:`~k4opt.problem.CandidateError` if the replicates up to ``replicate`` of two
+        samples would share events: if their generation files are one, by its content, that the
+        problem names differently (a link, a copy), and :func:`~k4opt.problem.statistics.block`
+        so sets different numbers of its events aside for each replicate."""
+        if replicate == 0:
+            return
+        seen: dict[object, tuple[str, int]] = {}
+        for name in self._baseline.spec.samples:
+            size = block(self._baseline.spec, name, statistics)
+            label = f"samples.{name}.generation.file"
+            _, identity = self._baseline.files.get(label, (None, None))
+            if size is None or identity is None:
+                continue
+            other, blocks = seen.setdefault(identity["sha256"], (name, size))
+            if blocks != size:
+                raise CandidateError(
+                    f"{label} and samples.{other}.generation.file name one file differently, or "
+                    "copies of it: name the same one in both, so that a replicate of one sample "
+                    "does not read events that another replicate of the other did"
+                )
+
     def check(
         self,
         candidate: Mapping[str, Scalar],
@@ -1437,6 +1459,7 @@ class EvaluationSession:
         except ValueError as exc:
             raise CandidateError(str(exc)) from None
         check_replicate(spec, replicate, [task.label for task in self._inputs])
+        self.check_events(statistics, replicate)
         configuration = unseeded(
             configure(spec, values, statistics, replicate),
             {(task.sample or "", task.name) for task in self._inputs},

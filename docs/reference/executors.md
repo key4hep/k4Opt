@@ -38,7 +38,9 @@ simulates events 200 to 399, counted from 0, `--replicate 2` events 400 to 599, 
 [nested study](study.md#nested-levels) with one inner level tunes on the first 200 and evaluates the selected
 settings on the next 200, so its file must hold 400. Where several samples read one file, the largest of their
 `events` counts for all of them: with 100 for one and 200 for another, `--replicate 1` starts at event 200 for
-both. k4opt counts the events of a HepMC text file before it
+both. Name the file the same way in each of them: k4opt refuses a replicate whose samples read links or copies
+of one file under different names, if their `events` differ. An event without any particles counts as the end of
+the file if it is the last one simulated, and the simulation fails. k4opt counts the events of a HepMC text file before it
 starts. With any other format, a simulation that runs out of events fails.
 
 ## `ddsim` (simulation)

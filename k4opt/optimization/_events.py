@@ -17,7 +17,6 @@ from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import IO
 
-from k4opt.errors import realpath
 from k4opt.optimization._spec import StudySpec
 from k4opt.optimization.errors import OptimizationError
 from k4opt.problem.statistics import block
@@ -50,26 +49,18 @@ def held(path: Path, enough: int) -> int | None:
 def check_generated(study: StudySpec, replicate: int, supplied: Collection[str] = ()) -> None:
     """Raise :class:`OptimizationError` if a generation file of ``study`` holds fewer events than
     its replicates up to ``replicate`` read, but for a sample with a stage the caller
-    ``supplied`` (its labels, ``gamma/generation``), or if two samples read one file by different
-    names, so that a replicate of one could read what another replicate of the other did."""
+    ``supplied`` (its labels, ``gamma/generation``)."""
     root = study.problem_root
     if root is None:
         return
-    statistics, seen = study.statistics, dict[str, tuple[str, int]]()
     for name, sample in study.problem.samples.items():
-        size = block(study.problem, name, statistics)
+        size = block(study.problem, name, study.statistics)
         if size is None or any(label.startswith(f"{name}/") for label in supplied):
             continue
         file = sample.stages["generation"].file
         assert file is not None  # it has a block of it
         path = root / os.path.expandvars(os.path.expanduser(file))
-        other, blocks = seen.setdefault(realpath(path), (name, size))
-        if replicate and blocks != size:
-            raise OptimizationError(
-                f"samples.{name}.generation.file: {file} is the file of samples.{other} by "
-                "another name; write both alike, so that each gets events the other did not use"
-            )
-        events = statistics.events[name]
+        events = study.statistics.events[name]
         asked = replicate * size + events
         found = held(path, asked)
         if found is None or found >= asked:

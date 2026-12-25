@@ -5,17 +5,24 @@ from __future__ import annotations
 import bz2
 import gzip
 import lzma
+import shutil
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 import yaml
 
+from k4opt.execution import EvaluationSession
 from k4opt.optimization import OptimizationError, evaluate, load_study, optimize
 from k4opt.optimization._events import check_generated, held
+from k4opt.problem import CandidateError
 from tests.support import simulation
+from tests.support.evaluators import candidate_check, cell_count
 from tests.support.studies import write_study
 from tests.unit.optimization.test_nested import nested_problem
+
+CLASSES = [cell_count(), candidate_check()]
 
 
 def hepmc(count: int) -> bytes:
@@ -88,7 +95,9 @@ def test_a_candidate_needs_the_events_of_its_replicate(
         evaluate(load_study(path), tmp_path / "e", replicate=2)
 
 
-def shared(write_problem: Callable[..., Path], events: int, file: str) -> Path:
+def shared(
+    write_problem: Callable[..., Path], events: int, file: str, optimized: bool = False
+) -> Path:
     """The study of :func:`study_of` with a second sample, of 4 events, that reads ``file``."""
     path = study_of(write_problem, events)
     document = yaml.safe_load(path.read_text())
@@ -98,7 +107,12 @@ def shared(write_problem: Callable[..., Path], events: int, file: str) -> Path:
     stated["evaluators"]["test.cell_count"]["samples"] = ["gamma", "more"]
     problem.write_text(yaml.safe_dump(stated, sort_keys=False))
     document["events"]["more"] = 4
-    del document["optimization"]
+    if optimized:  # by the cells of one sample
+        for judged in document["optimization"]["objectives"]:
+            if judged["evaluator"] == "test.cell_count":
+                judged["sample"] = "gamma"
+    else:
+        del document["optimization"]
     path.write_text(yaml.safe_dump(document, sort_keys=False))
     return path
 
@@ -115,12 +129,38 @@ def test_samples_that_read_one_file_set_the_same_events_aside(
     assert "(2 after 1 times 4, which another sample reads of it), which holds 5" in said
 
 
+@pytest.mark.parametrize("made", ["symlink_to", "hardlink_to", "copy"])
 def test_one_file_by_two_names_is_refused_where_replicates_would_share_events(
-    tmp_path: Path, write_problem: Callable[..., Path]
+    tmp_path: Path, write_problem: Callable[..., Path], monkeypatch: pytest.MonkeyPatch, made: str
 ) -> None:
-    path = shared(write_problem, 20, "link.hepmc")
-    (path.parent / "link.hepmc").symlink_to("zh.hepmc")
-    study = load_study(path)
-    check_generated(study, 0)
-    with pytest.raises(OptimizationError, match=r"link\.hepmc is the file of samples\.gamma by"):
-        check_generated(study, 1)
+    fake = simulation.install(monkeypatch)
+    path = shared(write_problem, 20, "other.hepmc")
+    file, other = path.parent / "zh.hepmc", path.parent / "other.hepmc"
+    if made == "copy":
+        shutil.copy(file, other)
+    else:
+        getattr(other, made)(file)
+    study, values = load_study(path), {"radius": 200.0, "x": 1.0}
+    with pytest.raises(CandidateError, match="name one file differently, or copies of it"):
+        evaluate(study, tmp_path / "e", values=values, replicate=1, implementations=CLASSES)
+    # whoever opens the session, and only where there is another replicate to share with
+    assert study.problem_path is not None
+    with EvaluationSession.open(study.problem_path, CLASSES, root=study.problem_root) as session:
+        with pytest.raises(CandidateError, match=r"samples\.more\.generation\.file"):
+            session.evaluate(
+                {"radius": 200.0, "x": 1.0}, tmp_path / "s", study.statistics, replicate=1
+            )
+        session.check_events(study.statistics, 0)
+        session.check_events(replace(study.statistics, events={"gamma": 4, "more": 4}), 1)
+    assert fake.calls == []
+
+
+def test_a_nested_study_whose_levels_would_share_events_does_not_start(
+    tmp_path: Path, write_problem: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = simulation.install(monkeypatch)
+    path = shared(write_problem, 20, "other.hepmc", optimized=True)
+    (path.parent / "other.hepmc").hardlink_to(path.parent / "zh.hepmc")
+    with pytest.raises(CandidateError, match="name one file differently"):
+        optimize(load_study(path), tmp_path / "s", implementations=CLASSES)
+    assert fake.calls == [] and not (tmp_path / "s").exists()
