@@ -286,6 +286,40 @@ def _walk(
     return Local(variable, entry, digest, len(listed), size, content), stats
 
 
+TOGETHER_NS = 60_000_000_000
+"""How far apart the writes of one installation may be."""
+
+
+def last_written(entry: Local, before: Local) -> str | None:
+    """What changed in the directory of ``entry`` since it was ``before``, for a person who asks:
+    how many files fewer it holds, and what was written last there, the newest first, and when;
+    ``None`` if ``entry`` is a file, or is not there. Which files it held before is not known, so
+    this is where to look, not a comparison."""
+    if not os.path.isdir(entry.path):
+        return None
+    role = ROLES.get(entry.variable, "python")
+    written: dict[str, int] = {}
+    read: _Read = []
+    for relative, _, status in _LISTED[role](entry.path, "", frozenset(), read):
+        if status is not None:
+            name = relative.split("/", 1)[0]
+            written[name] = max(written.get(name, 0), status[2])  # nothing sets a ctime back
+    said = []
+    if (fewer := before.files - entry.files) > 0:
+        said.append(f"{fewer} {'file' if fewer == 1 else 'files'} fewer")
+    newest = max(written.values(), default=0)
+    removed = max((status[2] for _, status in read if status is not None), default=0)
+    if newest and not (said and removed > newest + TOGETHER_NS):  # else removing was the last
+        names = [name for name, at in written.items() if at >= newest - TOGETHER_NS]
+        # "rich" says what "rich-14.3.dist-info" beside it does
+        names = [name for name in names if not name.endswith(_BESIDE)] or names
+        names.sort(key=lambda name: (-written[name], name))
+        more = f" and {len(names) - 3} more" if len(names) > 3 else ""
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(newest / 1e9))
+        said.append(f"written last: {', '.join(names[:3])}{more}, at {when}")
+    return "; ".join(said) or None
+
+
 def _stat(entry: os.DirEntry[str]) -> Stat | None:
     try:
         status = entry.stat()  # links followed, as a program that opens it does

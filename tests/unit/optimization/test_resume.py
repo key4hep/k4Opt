@@ -787,8 +787,10 @@ def test_a_local_library_rebuilt_in_place_refuses_the_resume_and_a_moved_one_doe
     )
     assert len(run(problem, output, 1, resume=True).trials) == 2  # the same build, elsewhere
     (moved / "libDDMarlinPandora.so").write_bytes(b"ELF v2")  # rebuilt in place
-    message = f"the files LD_LIBRARY_PATH leads to in {moved} changed"
-    with pytest.raises(OptimizationError, match=re.escape(message)):
+    where = re.escape(f"the files LD_LIBRARY_PATH leads to in {moved}")
+    with pytest.raises(
+        OptimizationError, match=rf"{where} \(written last: .*libDDMarlinPandora\.so.*\) changed"
+    ):
         run(problem, output, 1, resume=True)
 
 

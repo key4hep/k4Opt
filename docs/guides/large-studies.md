@@ -78,7 +78,7 @@ every resume, since stopping it is no verdict on it.
 
 The same holds while a study runs: if its software changes, it stops. Do not install packages
 into its Python environment, or run tools from that environment that write into it, until the
-study has ended.
+study has ended. The message names what was written there last, such as the package just installed.
 
 ## Run in the background
 
