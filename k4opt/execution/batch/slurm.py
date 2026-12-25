@@ -530,7 +530,7 @@ class SlurmJobs:
         wanted = [job for job in ids if _JOB.fullmatch(job)]
         if not wanted:
             return {}
-        rows, _ = self._queue()
+        rows, _, _ = self._queue()
         mine: dict[str, _Row | None] = {}
         for job in wanted:
             row = rows.get(job)
@@ -556,13 +556,13 @@ class SlurmJobs:
     def find(self, owner: str, attempt: str | None = None) -> list[JobInfo]:
         if not _ID.fullmatch(owner) or (attempt is not None and not _ID.fullmatch(attempt)):
             raise ValueError(f"{owner!r}, {attempt!r}: no owner and attempt of a k4opt job")
-        rows, unread = self._queue()
+        rows, cut, unread = self._queue()
         # a malformed line may be about any job; a name, only about one it is the start of: the
         # user's own job "k4opt.sh" (what sbatch calls the script k4opt.sh) is none of k4opt's
-        cut = [said for said in unread if _SEP in said or _cut_from(said, owner)]
-        if cut:  # one of its jobs, maybe: none can be said to be left
+        unread += [name for name in cut if _cut_from(name, owner)]
+        if unread:  # one of its jobs, maybe: none can be said to be left
             raise SchedulerError(
-                f"the queue lists jobs whose names cannot be read in full ({cut[0]!r}), so "
+                f"the queue lists jobs whose names cannot be read in full ({unread[0]!r}), so "
                 "k4opt cannot tell whether they are its own"
             )
         mine = [row for row in rows.values() if _parts(row)[0] == owner]
@@ -608,7 +608,7 @@ class SlurmJobs:
         wanted = sorted({job for job in ids if _JOB.fullmatch(job)}, key=int)
         if not wanted:
             return
-        rows, _ = self._queue()
+        rows, _, _ = self._queue()
         # this user's k4opt jobs, still in the queue and not ended: what is left to cancel
         verified = [
             job
@@ -753,9 +753,9 @@ class SlurmJobs:
         if self._cluster is None:
             self._cluster = self._recorded or self._cluster_name()
 
-    def _queue(self) -> tuple[dict[str, _Row], list[str]]:
-        """This user's jobs in the queue, whatever their state, by id; and the names of those
-        that may be k4opt's but cannot be read in full (cut, or malformed lines)."""
+    def _queue(self) -> tuple[dict[str, _Row], list[str], list[str]]:
+        """This user's jobs in the queue, whatever their state, by id; the names of those that
+        may be k4opt's but are not whole; and the malformed lines that may be about one."""
         self._learn()
         fields = _SEP.join(["%i", "%u", "%T", "%V", "%S", "%N", "%r", "%j"])
         code, out, err = self._run(
@@ -773,13 +773,14 @@ class SlurmJobs:
             raise SchedulerError(f"squeue failed: {_last(err, code)}")
         rows: dict[str, _Row] = {}
         cut: list[str] = []
+        unread: list[str] = []
         for line in out.splitlines():
             if not line.strip() or line.startswith("CLUSTER:"):
                 continue
             parts = line.split(_SEP)
             if len(parts) != 8:
                 if PREFIX in line:
-                    cut.append(line)
+                    unread.append(line)
                 continue
             job, user, state, submitted, started, host, reason, name = parts
             if user != self._user or not _JOB.fullmatch(job.strip()):
@@ -798,7 +799,7 @@ class SlurmJobs:
                 moment(started),
                 host.strip() or None,
             )
-        return rows, cut
+        return rows, cut, unread
 
     def _accounting(self, ids: Collection[str]) -> dict[str, _Record]:
         """What the accounting says of the jobs ``ids``, for those it has recorded
