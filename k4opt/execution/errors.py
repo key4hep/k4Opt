@@ -22,6 +22,13 @@ class ProvenanceError(RunError):
     candidate, and an optimizer stops: no later record could be trusted either."""
 
 
+class ChangedError(ProvenanceError):
+    """What every candidate of the session is evaluated with changed since the session opened: the
+    software, k4opt's or an evaluator's code, a program, a file the problem names or one that
+    earlier candidates read. It says nothing about the candidate under way. A session that opens
+    later finds the change before it evaluates anything."""
+
+
 class OwnedError(RunError):
     """Another coordinator works on the run directory, or one that ended without releasing it:
     nothing is evaluated there, which says nothing about the candidate."""
