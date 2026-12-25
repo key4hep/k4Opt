@@ -194,8 +194,8 @@ def _replaced(
         if role in ("headers", "python") and not given:
             # a trailing ":" (k4_local_repo leaves one) is no choice of the working directory,
             # where a study's plots and notes are written too. ROOT skips an empty entry; Python
-            # does search it, and what an evaluator imports from there is identified with the
-            # evaluator. "." is a choice: identified as any other
+            # does search it, and a module an evaluator imports from there is one of the files it
+            # read (k4opt.software.reads). "." is a choice: identified as any other
             kept.append(given)
             continue
         if not _is_local(entry):  # a relative one that leads nowhere: as written, wherever it is
