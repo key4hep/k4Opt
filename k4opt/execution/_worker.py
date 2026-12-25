@@ -121,8 +121,9 @@ def session_spec(
                 "worker process, which loads it again by its reference (FILE.py:Class or "
                 f"module:Class); {cls.__qualname__} was not loaded that way by "
                 "k4opt.evaluation.load_evaluator (or its module was imported before, or is "
-                "__main__), so a worker could not tell it is the same code; evaluate it "
-                "inline (workers='inline') instead"
+                "__main__), so a worker could not tell it is the same code; put it in a file and "
+                "load it with load_evaluator('FILE.py:Class'), or evaluate a single candidate "
+                "inline (workers='inline')"
             )
         if source.get("executed") is not True:
             raise RunError(
@@ -130,7 +131,7 @@ def session_spec(
                 "source its hash names (an import hook imported it, or a module it imports, "
                 "perhaps from a cached .pyc), so a worker process that loads it again could run "
                 "other code; load it from source files Python's path finder imports, or as "
-                "FILE.py:Class, or evaluate it inline (workers='inline')"
+                "FILE.py:Class, or evaluate a single candidate inline (workers='inline')"
             )
         implementations[cls] = Implementation(reference, FrozenMap(source))
     try:
