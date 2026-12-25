@@ -301,6 +301,30 @@ describe("the settings tried for each trial", () => {
     expect(none.notes.at(-1)).toBe("No setting tried has values on these axes");
   });
 
+  it("leave the place of a trial to the trial, where the axes are what it was set to", () => {
+    const at = (x: string, y: string, trial: Any) =>
+      [x, y].map((key) => quantities.find((q) => q.key === key)?.value(trial)).join();
+    const trials = new Set(results.trials.map((trial) => at(radius, threshold, trial)));
+    const traces = tried(drawn(plain({ x: radius, y: threshold })));
+    const places = traces.flatMap((t) => t.x.map((x: number, i: number) => `${x},${t.y[i]}`));
+    expect(places.length).toBeGreaterThan(0);
+    expect(places.filter((place) => trials.has(place))).toEqual([]);
+  });
+
+  it("are on no Pareto front of a single objective", () => {
+    const traces = tried(drawn(plain({ x: radius, y: cells })));
+    expect(traces.flatMap((trace) => trace.hovertext).join()).not.toContain("Pareto front");
+  });
+
+  it("keep the axis they have values on", () => {
+    const wanted = { x: radius, y: cells };
+    expect(triedAxes(results, quantities, { x: radius, y: cost })).toEqual(wanted);
+    expect(triedAxes(results, quantities, { x: cost, y: threshold })).toEqual({
+      x: radius,
+      y: threshold,
+    });
+  });
+
   it("ask for axes they have values on", () => {
     expect(triedAxes(results, quantities, { x: cells, y: cost })).toEqual({ x: radius, y: cells });
     const kept = { x: threshold, y: cells };

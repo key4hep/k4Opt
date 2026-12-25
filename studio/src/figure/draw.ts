@@ -86,25 +86,30 @@ const triedFor = (trials: Trial[]): Tried[] =>
 const holderOf = (quantity: Quantity, { above, trial }: Tried): Trial =>
   quantity.kind === "trial" ? above : trial;
 
-/** The axes that show the settings tried for each trial: `chosen`, if they have values on them, or else
- * what they were chosen by, or the first parameter tuned, against the first one the study searches. */
+/** The axes that show the settings tried for each trial: `chosen`, if they have values on both. Or else
+ * the one that has, against the first parameter searched or what they were chosen by (a parameter tuned,
+ * if they have no value of that). */
 export function triedAxes(
   results: Results,
   quantities: Quantity[],
   chosen: { x: string; y: string },
 ): { x: string; y: string } {
   const tried = triedFor(results.trials);
-  const has = (key: string) => {
+  const has = (each: Tried, key: string) => {
     const quantity = quantities.find((q) => q.key === key);
-    return quantity && tried.some((each) => quantity.value(holderOf(quantity, each)) !== null);
+    return quantity !== undefined && quantity.value(holderOf(quantity, each)) !== null;
   };
-  if (tried.length === 0 || (has(chosen.x) && has(chosen.y))) return chosen;
-  const named = (role: string) => {
-    const found = results.parameters.find((p) => p.role === role);
-    return found && `parameter:${found.name}`;
-  };
-  const y = quantities.find((q) => q.kind === "objective" && has(q.key))?.key ?? named("tuned");
-  return { x: named("searched") ?? chosen.x, y: y ?? chosen.y };
+  const shows = (x: string, y: string) =>
+    x !== y && tried.some((each) => has(each, x) && has(each, y));
+  if (tried.length === 0 || shows(chosen.x, chosen.y)) return chosen;
+  const named = (role: string) =>
+    results.parameters.filter((p) => p.role === role).map((p) => `parameter:${p.name}`);
+  const objectives = quantities.filter((q) => q.kind === "objective").map((q) => q.key);
+  const ys = [chosen.y, ...objectives, ...named("tuned")];
+  // an objective on the horizontal axis goes to the vertical one, against what is searched
+  const xs = [...(objectives.includes(chosen.x) ? [] : [chosen.x]), ...named("searched")];
+  for (const x of xs) for (const y of ys) if (shows(x, y)) return { x, y };
+  return chosen;
 }
 
 /** The opacity of a trial left out: `_FAINT` in k4opt/visualization/trials.py. */
@@ -244,8 +249,11 @@ export function draw(
   const objectives = quantities.filter((q) => q.kind === "objective");
   const isWhole =
     objectives.length === 2 && x.kind === "objective" && y.kind === "objective" && x !== y;
-  const tried = (showsTried ? triedFor(results.trials) : []).filter((each) =>
-    [x, y].every((q) => q.value(holderOf(q, each)) !== null),
+  const tried = (showsTried ? triedFor(results.trials) : []).filter(
+    (each) =>
+      [x, y].every((q) => q.value(holderOf(q, each)) !== null) &&
+      // the one chosen, where both axes are parameters: under the trial, which has to answer there
+      [x, y].some((q) => q.value(holderOf(q, each)) !== q.value(each.above)),
   );
   const data = tracesOfTried(results, tried, [x, y, shade], color, matches);
   if (isWhole && front.length > 1 && front.every(isShown)) {
@@ -524,7 +532,8 @@ function hoverOf(results: Results, trial: Trial): string {
 
 /** The same of a setting tried, and for which trial. */
 function hoverOfTried(results: Results, { above, trial }: Tried): string {
-  const [state, ...lines] = factsOf(above.inner ?? results, trial).map(escaped);
+  const inner = above.inner ?? results;
+  const [state, ...lines] = factsOf(inner, trial, inner.objectives.length > 1).map(escaped);
   const name = `<b>setting ${trial.number}, tried for trial ${above.number}</b>: ${state}`;
   return [name, ...lines].join("<br>");
 }
@@ -535,8 +544,8 @@ function wordsOf(results: Results, trial: Trial): string {
 }
 
 /** How a trial ended, then a line each of what it was measured with and found, as plain text. */
-export function factsOf(results: Results, trial: Trial): string[] {
-  const lines = [`${trial.outcome}${trial.pareto ? ", on the Pareto front" : ""}`];
+export function factsOf(results: Results, trial: Trial, saysFront = true): string[] {
+  const lines = [`${trial.outcome}${saysFront && trial.pareto ? ", on the Pareto front" : ""}`];
   for (const p of results.parameters) {
     const value = trial.candidate.get(p.name);
     if (value !== undefined) lines.push(`${p.called} = ${parameterText(p, value)}`);

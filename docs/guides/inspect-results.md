@@ -176,12 +176,12 @@ below the name of the study.
 
 - The column **Settings tried** says how many there were for each trial. Click the number, or **See the settings
   tried** in the details of a trial, to see them with the same figure, cuts and table.
+- The line below the name of the study then says what they were tried for, such as *cld-pi0-nested › Trial 3 ›
+  Settings tried, for ECAL cell size 8.867 mm*. **Back to trial 3** leads back, and so does each name in the line.
 - **Settings tried** above the scatter plot draws them all at once, as small marks behind the trials. An objective
   against a parameter of the study shows how much the tuning gains at each value. A tuned parameter instead of the
   objective, colored by the objective, shows how the best setting moves. The small marks are measured on the events
   the setting was chosen by, the trials on independent ones.
-- The line below the name of the study then says what they were tried for, such as *cld-pi0-nested › Trial 3 ›
-  Settings tried, for ECAL cell size 8.867 mm*. **Back to trial 3** leads back, and so does each name in the line.
 - All axes, cuts, the order and the selected trial are kept while the file is open, so that you find the
   comparison as you left it. Another study or file starts with its own; only the choice
   of the tab stays.
