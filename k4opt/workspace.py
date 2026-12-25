@@ -19,12 +19,43 @@ identity.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 from k4opt.errors import ConfigError
 
 ROOT_MARKER = ".k4opt-root"
 """The empty file that marks the root of a workspace."""
+
+
+_COPIES: dict[str, str] = {}
+
+
+def copied(copy: Path, origin: Path) -> None:
+    """Say that this process reads the workspace ``origin`` from ``copy``."""
+    _COPIES[str(copy)] = str(origin)
+
+
+def as_given(text: str) -> str:
+    """``text``, a message for a person, with the files of a workspace named where the person has
+    them, not in the copy they were read from; one the copy lacks is said to be ignored by git."""
+    for copy, origin in _COPIES.items():
+        found = set(re.findall(re.escape(copy) + r"/[^\s:;,'\")]+", text))
+        ignored = sorted(
+            path
+            for path in (copied_.removeprefix(copy + "/") for copied_ in found)
+            if not os.path.lexists(os.path.join(copy, path))
+            and os.path.isfile(os.path.join(origin, path))
+        )
+        text = text.replace(copy, origin)
+        if ignored:
+            verb = "is" if len(ignored) == 1 else "are"
+            text += (
+                f"\n{', '.join(ignored)} {verb} left out of the study's copy of the workspace "
+                "(git ignores it, or its name is one of credentials). Name it by its absolute "
+                "path, or stop ignoring it"
+            )
+    return text
 
 
 class WorkspaceError(ConfigError):

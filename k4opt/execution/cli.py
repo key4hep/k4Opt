@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
+import shlex
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
@@ -105,10 +106,10 @@ def placed(
     ``--workers``, or ``--jobs`` and ``--runtime``; ``default`` is the workers of this machine
     when nothing says.
 
-    For a batch profile, what the profile leaves unsaid is settled first
-    (:mod:`k4opt.execution._placement`): its environment, how long a job may run (asked at
-    ``stdin`` if no option says), and a copy of the code where the batch system's machines would
-    not see it. What will be used is printed on ``err``. This process then becomes the same
+    What the study runs is settled first (:mod:`k4opt.execution._placement`): the environment and
+    a copy of the code, or, for a resume, those it was started with; for a batch profile also how
+    long a job may run (asked at ``stdin`` if no option says), and what will be used is printed on
+    ``err``. This process then becomes the same
     command run in that environment (:mod:`k4opt.execution._restart`): it returns only in that
     process, which reads what was settled and settles nothing again. Raises
     :class:`~k4opt.execution.profiles.ProfileError` for a profile that is not there or options
@@ -140,6 +141,10 @@ def placed(
             raise RunError(f"{told}, which says what this k4opt was started with, is gone")
         profile = _placement.profile_of(launch)
         _restart.under(profile)  # the recipe it says, or this is another's launch
+        # this process's alone: a k4opt that an evaluator runs is started as any other
+        del os.environ[_placement.LAUNCH], os.environ[_restart.UNDER]
+        _where.launched(launch)
+        _from_copies(launch)
         _relay.claim()  # in a container: none of what runs the study is given its relay
         _where.contained(tuple(launch["container"]))
         # a study may run longer than a ticket lasts: renewed while this process runs (in a
@@ -147,11 +152,11 @@ def placed(
         if not _where.container():
             needed = _placement.needs_ticket(profile, [study, given])
             _placement.keep_credentials(steps.warn_amid if needed else None)
-        if _placement.LOCAL in launch:  # a batch study resumed on this machine, as it was started
-            local: Workers = launch[_placement.LOCAL]["workers"]
-            return local
+        if not profile.batch:
+            assert profile.workers is not None
+            return profile.workers
         name = Path(args.output).name if getattr(args, "output", None) else None
-        return batch_of(profile, args.jobs or int(launch["jobs"]), launch, name)
+        return batch_of(profile, args.jobs or int(launch["jobs"]), name)
     entered = _entry.taken()
     if entered is not None:  # started again in what the profile runs on: as the host resolved it
         _entry.check_seen(entered)
@@ -177,12 +182,7 @@ def placed(
     if entered is None and profile.entered:
         _enter(profile, args, err)  # returns only for a resume that runs on its own recipe
     if not profile.batch:
-        if getattr(args, "resume", False) and getattr(args, "output", None) is not None:
-            _resume_here(args, workers, err, steps)  # returns only for a study started here
-        _relay.claim()  # runs the study here, started again no more: its tasks get no relay
-        if ticket and not _where.container():  # in one, the host renews it
-            _placement.keep_credentials(steps.warn_amid)
-        return workers
+        return _started_here(args, workers, err, steps)
     steps.apart()  # what k4opt says, from the command it was given
     capacity = args.jobs or profile.jobs
     if capacity is None:
@@ -208,6 +208,9 @@ def placed(
         named = _placement.seen_as(Path((profile.settings or {})["directory"]), unreachable)
         profile = replace(profile, settings={**(profile.settings or {}), "directory": named})
     early = profile
+    if recorded is not None and before is not None and not before.batch:
+        root = Path(recorded["snapshot"]["root"])
+        _placement.check_seen(before.environment, root, unreachable)
     if before is not None and not early.environment:  # its own: nothing of this shell's
         early = replace(early, environment=before.environment)
     # a new study's always: a home its jobs would not see is refused before anything is asked
@@ -233,6 +236,8 @@ def placed(
             profile = replace(
                 profile, runtime=_placement.asked_runtime(stdin, err, scheduler.named)
             )
+        if profile.memory is None and not before.batch:
+            profile = replace(profile, memory=_placement.asked_memory(stdin, err))
         _admitted(profile)
         copy = _recorded_copy(recorded, err)
     else:
@@ -255,12 +260,12 @@ def placed(
             settled_in = {"directory": early.settings["directory"]}
             profile = replace(profile, settings={**(profile.settings or {}), **settled_in})
         _admitted(profile)  # before anything is copied: what a job asks for, as it will
-        workspace = find_root(args.study)
         copy = _placement.copied(
-            workspace,
+            find_root(args.study),
             output,
             unreachable,
             software=not profile.environment,
+            named=_named(args),
             bar=_placement.progress_bar(err, output.parent / _placement.SNAPSHOTS),
         )
         profile = _placement.settled(profile, unreachable=unreachable, frozen=copy.frozen)
@@ -293,7 +298,7 @@ def placed(
     _started(steps, profile, there)
     _restart.restart(profile, argv_of(relocated(args, copy, here)), path, there)
     # under its recipe already: as it was settled
-    return batch_of(profile, capacity, launch, output.name)
+    return batch_of(profile, capacity, output.name)
 
 
 def _enter(profile: Any, args: argparse.Namespace, err: TextIO) -> None:
@@ -344,7 +349,7 @@ def _started(steps: Steps, profile: Any, cwd: Path) -> None:
 
     if _restart.under(profile):
         return
-    steps("setting up the jobs' environment here")
+    steps("setting up the jobs' environment here" if profile.batch else "starting from the copies")
     try:
         _restart.check(profile, cwd)
     except BaseException:
@@ -375,34 +380,100 @@ def _check_output(
     raise RunError(f"{output} exists already: give another --output{again}")
 
 
-def _resume_here(args: argparse.Namespace, workers: Workers, err: TextIO, steps: Steps) -> None:
-    """Resume on this machine's ``workers`` the study of ``args`` that was started on a batch
-    profile (its ``launch.json`` says so): as the same command run in the environment and from
-    the copy of its code it was started with, which its software was recorded under; where it
-    runs is chosen anew at each resume, what it runs is the study's. Returns only for a study
-    that was started on this machine (nothing to set up again)."""
+def _started_here(args: argparse.Namespace, workers: Workers, err: TextIO, steps: Steps) -> Workers:
+    """Start the command of ``args`` again on ``workers`` of this machine, from copies of its code
+    in the environment of this shell; a resume, from the copies and in the environment its study
+    was started with, wherever that was. Never returns, but where the start is replaced."""
     from k4opt.execution import _placement, _restart, _where
+    from k4opt.execution.batch._mounts import local_paths
+
+    def seen(paths: Sequence[Path]) -> list[str]:
+        return []  # this machine sees all of it
 
     output = Path(os.path.abspath(Path(args.output).expanduser()))
-    recorded = _placement.read_launch(output / LAUNCH_NAME)
-    if recorded is None:
-        return
-    before = _placement.profile_of(recorded)
-    copy = _recorded_copy(recorded, err)
-    launch = {
-        **recorded,
-        _placement.LOCAL: {"workers": workers},
-        "container": list(_where.container()),
-    }
-    if not _where.container():  # in one, the host saw to them: its tickets are not seen here
-        _placement.ensure_credentials(afs=str(before.directory).startswith("/afs/"))
-    path = _placement.write_launch(launch, before.directory)
-    steps.warn(f"resuming on this machine, as the study was started on profile {before.name!r}")
-    here, there = _run_from(copy, output, lambda paths: [])
-    if recorded.get("cwd"):  # where its recipe ran, wherever the resume is given
+    resume = getattr(args, "resume", False)
+    recorded = _placement.read_launch(output / LAUNCH_NAME) if resume else None
+    profile = replace(_placement.here(workers), container=_where.container())
+    copy: _placement.Copied | None
+    if recorded is not None:
+        before = _placement.profile_of(recorded)
+        if before.batch:
+            said = f"resuming on this machine, as the study was started on profile {before.name!r}"
+            steps.warn(said)
+            if not _where.container():  # in one, the host saw to them
+                _placement.ensure_credentials(afs=str(before.directory).startswith("/afs/"))
+        copy = _recorded_copy(recorded, err)
+        profile = replace(profile, environment=before.environment)
+        kept = recorded["environment"]
+    else:
+        if not resume:
+            _check_output(args, output, seen)
+        copies = output.parent / _placement.SNAPSHOTS
+        copy = _placement.copied(
+            find_root(args.study),
+            output,
+            seen,
+            software=True,
+            named=_named(args),
+            bar=_placement.progress_bar(err, copies),
+        )
+        assert copy.frozen is not None
+        home = f"export HOME={shlex.quote(os.path.expanduser('~'))}"
+        profile = replace(profile, environment=(home, *copy.frozen.lines))
+        _said_left_out(copy, steps)
+        # where every machine that sees the output finds it, if it can be written
+        kept = None
+        if not local_paths([output.parent]):
+            with contextlib.suppress(RunError):
+                kept = _placement.keep_environment(profile, local_paths)
+        kept = kept or _placement.keep_environment(profile, seen)
+    here, there = _run_from(copy, output, seen)
+    if recorded is not None and recorded.get("cwd"):  # where its recipe ran
         there = Path(recorded["cwd"])
-    _started(steps, before, there)
-    _restart.restart(before, argv_of(relocated(args, copy, here)), path, there)
+    _placement.private(profile.directory)  # the environment is written there too
+    launch = _placement.launch_of(profile, None, copy, kept, there)
+    path = _placement.write_launch(launch, profile.directory)
+    _started(steps, profile, there)
+    _restart.restart(profile, argv_of(relocated(args, copy, here)), path, there)
+    return workers
+
+
+def _said_left_out(copy: Any, steps: Steps) -> None:
+    """Warn of what a study on this machine goes without: what looks like a credential."""
+    if copy.frozen.secrets:
+        steps.warn(
+            f"the study runs without {', '.join(copy.frozen.secrets)}: the value looks like a "
+            "secret"
+        )
+    if copy.left:
+        more = f" and {len(copy.left) - 3} more" if len(copy.left) > 3 else ""
+        steps.warn(f"{', '.join(copy.left[:3])}{more} not copied: named like credentials")
+
+
+def _named(args: argparse.Namespace) -> list[Path]:
+    """The study's file and those of its evaluators, as the command names them."""
+    files = [args.study]
+    for _, reference in getattr(args, "evaluator", None) or []:
+        file, colon, _ = reference.rpartition(":")
+        if colon and file.endswith(".py"):
+            files.append(file)
+    return [Path(file).expanduser() for file in files]
+
+
+def _from_copies(launch: Mapping[str, Any]) -> None:
+    """Say, in the process ``launch`` started, what its copies were made from: what git says of
+    them, and where a person has the files a message names."""
+    from k4opt import revision, workspace
+
+    said = launch.get("snapshot")
+    if said is None:
+        return
+    root = Path(said["root"])
+    revision.copied(
+        {root / name: revision.Checkout.from_dict(each) for name, each in said["checkouts"].items()}
+    )
+    if said["workspace"] is not None and said["origin"] is not None:
+        workspace.copied(root / said["workspace"], Path(said["origin"]))
 
 
 def _run_from(

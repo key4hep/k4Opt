@@ -24,6 +24,7 @@ from k4opt.optimization._scope import limit_names
 from k4opt.optimization._study import trial_directory
 from k4opt.record import SUMMARY_NAME
 from k4opt.terminal import Style, printable, shorten, step_done, width
+from k4opt.workspace import as_given
 
 BAR_WIDTH = 40
 MIN_BAR_WIDTH = 20
@@ -238,6 +239,7 @@ class Progress:
                 self.warning(reason)
 
     def warning(self, message: str) -> None:
+        message = as_given(message)
         with self._lock:
             if self.bar:
                 self._print(f"  {self._style.yellow('!')} {printable(message)}", self.err)

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import itertools
 import json
 import os
 import secrets
@@ -44,6 +45,9 @@ SCHEMA = "k4opt.snapshot/1"
 LIMIT = 1024**3
 """The most a workspace's files may take to be copied, in bytes: data that large belongs outside
 the workspace, on a filesystem the batch system's machines see, named by its absolute path."""
+
+MOST = 50_000
+"""The most files a workspace without git may hold."""
 
 _SKIPPED = {
     ".git",
@@ -80,7 +84,17 @@ def workspace_files(root: Path, left: list[str] | None = None) -> dict[str, Path
     output, which others may read."""
     listed = _git_files(root)
     if listed is None:
-        listed = list(walked(root))
+        if root == Path(os.path.realpath(os.path.expanduser("~"))):
+            raise RunError(
+                "the study is in your home directory, all of which would be copied; move it and "
+                "what it uses into a directory of its own"
+            )
+        listed = list(itertools.islice(walked(root), MOST + 1))
+        if len(listed) > MOST:
+            raise RunError(
+                f"{root} holds more than {MOST:,} files, all of which would be copied with the "
+                "study; move the study and what it uses into a directory of its own"
+            )
     else:
         none: dict[str, bool] = {}
         listed = [name for name in listed if not _generated(root, name, none)]
@@ -224,14 +238,15 @@ def make(
     cannot be written."""
     links = links_of(files)  # once: what is named and what is copied are the same links
     try:
+        if limit is not None:  # before any is read
+            size = sum(path.stat().st_size for name, path in files.items() if name not in links)
+            if size > limit:
+                raise RunError(_too_large(files, size, limit))
         digest, hashes, size = digest_of(files, links)
     except OSError as exc:  # a file that went, or cannot be read: said, no traceback
         raise RunError(
-            f"{exc.filename or 'a file'} cannot be read to be copied for the batch system's "
-            f"machines: {exc.strerror or exc}"
+            f"{exc.filename or 'a file'} cannot be read to be copied: {exc.strerror or exc}"
         ) from None
-    if limit is not None and size > limit:
-        raise RunError(_too_large(files, size, limit))
     name = f"{kind}-{digest[:16]}"
     part = Part(name, len(files), size, hashes)
     target = into / name
@@ -256,8 +271,7 @@ def make(
                 written = copied.result()  # the first error stops the copy
                 if relative not in links and written != hashes[relative]:
                     raise RunError(
-                        f"{path} changed while it was copied for the batch system's machines; "
-                        "start again once nothing writes it"
+                        f"{path} changed while it was copied; start again once nothing writes it"
                     )
                 done += 1
                 if progress is not None:
@@ -271,7 +285,7 @@ def make(
                 raise
     except OSError as exc:
         raise RunError(
-            f"the files the jobs run cannot be copied to {into}: {exc.strerror or exc}"
+            f"what the study runs cannot be copied to {into}: {exc.strerror or exc}"
             + (f" ({exc.filename})" if exc.filename else "")
         ) from None
     finally:
@@ -302,15 +316,14 @@ def _copy(path: Path, copy: Path, link: str | None = None) -> str:
         os.symlink(link, copy)
         return ""  # what it is, where it leads, is what it was written as: nothing was read
     digest = hashlib.sha256()
-    # made private: readable by none but its owner while it is written, then as the original
-    handle = os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    # its permissions from the start, never wider, never a set-id or sticky bit: on EOS, setting
+    # them afterwards took as long as the copy
+    mode = stat.S_IMODE(path.stat().st_mode) & 0o777
+    handle = os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
     with path.open("rb") as source, os.fdopen(handle, "wb") as target_:
         for block in iter(lambda: source.read(1 << 20), b""):
             digest.update(block)
             target_.write(block)
-    copy.chmod(
-        stat.S_IMODE(path.stat().st_mode) & 0o777
-    )  # never a set-id or sticky bit  # never wider than the original
     return digest.hexdigest()
 
 
@@ -396,6 +409,6 @@ def _too_large(files: Mapping[str, Path], size: int, limit: int) -> str:
     named = ", ".join(f"{name} ({size_ / 1024**2:.0f} MB)" for name, size_ in largest)
     return (
         f"the workspace holds {size / 1024**3:.1f} GB, more than the {limit / 1024**3:.0f} GB "
-        f"k4opt copies for the batch system's machines (the largest: {named}); keep data outside "
-        "the workspace, on a filesystem they see, and name it by its absolute path"
+        f"k4opt copies (the largest: {named}); keep data outside the workspace and name it by its "
+        "absolute path"
     )

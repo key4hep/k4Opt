@@ -35,6 +35,7 @@ from k4opt.hashing import file_identity
 from k4opt.optimization._checkpoint import capable
 from k4opt.optimization._proposal import Strategy, StudyContext
 from k4opt.optimization.errors import OptimizationError
+from k4opt.revision import in_copy
 from k4opt.software.observe import identity as identity_of
 from k4opt.usercode import (
     changed_code,
@@ -256,8 +257,13 @@ class Custom:
 
     def dirty(self) -> list[str]:
         """What its source's identity leaves out: a checkout with uncommitted changes."""
-        revision = source_of(self.strategy).get("revision")
-        if isinstance(revision, Mapping) and revision.get("dirty"):
+        source = source_of(self.strategy)
+        revision = source.get("revision")
+        if (
+            isinstance(revision, Mapping)
+            and revision.get("dirty")
+            and not in_copy(str(source.get("path")))
+        ):
             return [
                 f"strategy {self.name}: the checkout of its file has uncommitted changes, so files "
                 "beside it that it does not import are not identified"

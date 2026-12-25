@@ -713,13 +713,19 @@ def test_a_k4opt_started_again_reads_what_was_settled_and_settles_nothing(
     args = argparse.Namespace(on="condor", workers=None, jobs=None, runtime=None, output="o")
     batch = cli.placed(args, 1)
     assert isinstance(batch, Batch) and batch.capacity == 40 and batch.profile == "condor"
-    assert batch.recipe.commands == ("export MARKER=made",) and batch.launch == launch
+    assert batch.recipe.commands == ("export MARKER=made",)
+    assert _where.launched_with() == launch  # which a study keeps
+    assert not {_placement.LAUNCH, _restart.UNDER} & set(os.environ)  # nor does what it runs
     assert batch.jobs.runtime == 7200 and batch.staging == "shared"
     assert batch.directory == tmp_path / "ops" / "sessions"
-    # a batch study resumed on this machine: its workers, under the study's recipe
-    path.write_text(json.dumps({**launch, _placement.LOCAL: {"workers": 3}}))
+    # on this machine: its workers
+    here = replace(_placement.here(3), environment=profile.environment)
+    path.write_text(json.dumps(launch_of(here, None)))
+    monkeypatch.setenv(_placement.LAUNCH, str(path))
+    monkeypatch.setenv(_restart.UNDER, profile.recipe.sha256)
     assert cli.placed(argparse.Namespace(on="local", workers=3, jobs=None, output="o"), 1) == 3
     path.write_text(json.dumps(launch))
+    monkeypatch.setenv(_placement.LAUNCH, str(path))
     monkeypatch.setenv(_restart.UNDER, "0" * 64)  # another's launch: never run as this one
     with pytest.raises(ProfileError, match="is not the one this k4opt was started under"):
         cli.placed(args, 1)
@@ -1054,26 +1060,25 @@ class _EnteredError(Exception):
 
 @pytest.mark.parametrize("managed", [False, True], ids=["own-ticket", "k5start"])
 @pytest.mark.parametrize(
-    ("runs_on", "output", "renewed"),
+    ("runs_on", "output"),
     [
-        ({}, "/eos/user/j/jdoe/out", True),
-        ({}, "/data/out", False),
-        ({"environment": ("true",)}, "/eos/user/j/jdoe/out", True),
-        ({"environment": ("true",)}, "/data/out", False),
-        ({"container": ("apptainer", "exec", "i.sif")}, "/eos/user/j/jdoe/out", False),  # the host
+        ({}, "/eos/user/j/jdoe/out"),
+        ({}, "/data/out"),
+        ({"environment": ("true",)}, "/eos/user/j/jdoe/out"),
+        ({"environment": ("true",)}, "/data/out"),
+        ({"container": ("apptainer", "exec", "i.sif")}, "/eos/user/j/jdoe/out"),
     ],
     ids=["here", "here-local-files", "software", "software-local-files", "container"],
 )
-def test_a_local_study_says_when_its_ticket_ends_once_and_renews_it_where_it_runs(
+def test_a_local_study_says_when_its_ticket_ends_once(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     runs_on: dict[str, Any],
     output: str,
-    renewed: bool,
     managed: bool,
 ) -> None:
-    """The output was not looked at, only the study file; and a profile's software, in which k4opt
-    starts again, ran the study on a ticket that was said to end and not renewed."""
+    """The output was not looked at, only the study file. The k4opt started again, which runs the
+    study, renews the ticket (below)."""
     study = tmp_path / "study.yaml"
     study.write_text("")
     profile = Profile("p", "local", **runs_on)
@@ -1100,21 +1105,20 @@ def test_a_local_study_says_when_its_ticket_ends_once_and_renews_it_where_it_run
         monkeypatch.setattr(_entry, "taken", lambda: None)
         with pytest.raises(_EnteredError):
             execution_cli.placed(args, 1, err)
-        assert not renewing  # this process is about to be another
         monkeypatch.setattr(_entry, "taken", lambda: _entry.Entry(profile, None))
     assert execution_cli.placed(args, 1, err) == 1
     needed = output.startswith("/eos/") and not managed
     assert err.getvalue().count("when your Kerberos ticket ends") == needed
-    assert len(renewing) == (renewed and not managed)
+    assert not renewing  # this process is about to be another
 
 
 @pytest.mark.parametrize("output", ["/eos/user/j/jdoe/out", "/data/out"])
-def test_a_batch_study_s_ticket_is_renewed_and_warned_of_only_where_it_is_needed(
+def test_a_study_s_ticket_is_renewed_and_warned_of_only_where_it_is_needed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: str
 ) -> None:
     """One whose files are all elsewhere was told, hours later, that it stops with the ticket."""
-    profile = Profile("p", "slurm", jobs=1, settings={"directory": "/data/jobs"})
-    launch = {"container": [], _placement.LOCAL: {"workers": 1}}
+    profile = replace(_placement.here(1), environment=("true",))
+    launch = {**launch_of(profile, None), "container": []}
     renewing: list[object] = []
     monkeypatch.setenv(_placement.LAUNCH, str(tmp_path / "launch.json"))
     monkeypatch.setenv(_restart.UNDER, "given")
@@ -1376,6 +1380,10 @@ def test_the_account_s_credentials_are_never_copied_for_a_job(
         path.write_text("x")
     if git:
         subprocess.run(["git", "init", "-q", str(root)], check=True)
+    if root == home and not git:  # not all of a home
+        with pytest.raises(RunError, match="the study is in your home directory"):
+            _snapshot.workspace_files(root)
+        return
     assert sorted(_snapshot.workspace_files(root)) == sorted(kept)
 
 
@@ -1418,4 +1426,5 @@ def test_a_home_reached_through_a_link_keeps_its_credentials_too(
     (real / ".ssh" / "id_rsa").write_text("x")
     (tmp_path / "home").symlink_to(real)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    subprocess.run(["git", "init", "-q", str(real)], check=True)
     assert _snapshot.workspace_files(real) == {}  # as a study's workspace is: by its real path

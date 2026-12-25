@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, Literal, TypeGuard, cast
 
 from k4opt.errors import ConfigError, make_dirs
-from k4opt.execution import Activity, EvaluationSession, Implementations
+from k4opt.execution import Activity, EvaluationSession, Implementations, launched_with
 from k4opt.execution.batch import LAUNCH_NAME, SCHEDULERS_NAME, Batch
 from k4opt.frozen import Json, same_json, thaw
 from k4opt.jsonio import replace
@@ -240,7 +240,7 @@ def optimize(
             progress=progress,
             activity=activity,
             status=status,
-            launch=workers.launch if isinstance(workers, Batch) else None,
+            launch=launched_with(),
         )
 
 
@@ -376,7 +376,7 @@ def _run_study(
                 if launch is not None:  # one a killed start left is taken over
                     text = json.dumps(dict(launch), indent=2, allow_nan=False) + "\n"
                     replace(directory / LAUNCH_NAME, text)
-                else:  # started on this machine: no other start's launch may stay to be resumed
+                else:  # started by a program: no other start's launch may stay to be resumed
                     (directory / LAUNCH_NAME).unlink(missing_ok=True)
             except OSError as exc:
                 raise OptimizationError(f"cannot write {directory / LAUNCH_NAME}: {exc}") from exc

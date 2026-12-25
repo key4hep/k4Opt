@@ -17,7 +17,7 @@ import os
 import re
 import subprocess
 import urllib.parse
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -76,12 +76,83 @@ def git_toplevel(path: Path) -> Path | None:
     return Path(os.path.realpath(top.strip()))
 
 
+@dataclass(frozen=True, slots=True)
+class Checkout:
+    """What git said of a directory before it was copied, for the files of the copy, which is no
+    checkout: its :class:`GitInfo`, and the :class:`Origin` of the files that were copied, of which
+    ``new`` are the names the commit does not have."""
+
+    git: GitInfo
+    origin: Origin
+    new: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Json]:
+        return {
+            "dirty": self.git.dirty,
+            "origin": self.origin.to_dict(),
+            "new": self.new,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> Checkout:
+        origin = Origin.from_dict(data["origin"])
+        return cls(GitInfo(origin.commit, bool(data["dirty"])), origin, tuple(data["new"]))
+
+
+_COPIES: dict[Path, Checkout] = {}
+
+
+def copied(copies: Mapping[Path, Checkout]) -> None:
+    """Say that this process runs from ``copies``: what git said of each before it was copied."""
+    _COPIES.clear()
+    _COPIES.update({Path(os.path.realpath(copy)): said for copy, said in copies.items()})
+
+
+def _copy_of(path: Path) -> tuple[Path, Checkout] | None:
+    """The copy (:func:`copied`) the file or directory ``path`` lies in, if it does in one."""
+    real = Path(os.path.realpath(path))
+    return next(((c, said) for c, said in _COPIES.items() if real.is_relative_to(c)), None)
+
+
+def in_copy(path: str | os.PathLike[str]) -> bool:
+    """Whether ``path`` lies in a copy (:func:`copied`), which holds the files beside it too."""
+    return _copy_of(Path(path)) is not None
+
+
+def checkout_of(folder: Path, names: Iterable[str]) -> Checkout | None:
+    """What git says of the files ``names`` of the directory ``folder``; ``None`` outside a
+    checkout, and if its commit has none of them."""
+    if (copy := _copy_of(folder)) is not None:
+        return copy[1] if copy[0] == Path(os.path.realpath(folder)) else None
+    git, top = detect_git(folder), git_toplevel(folder)
+    if git is None or top is None:
+        return None
+    listing = _git(["ls-tree", "-r", "-z", "--name-only", git.commit, "--", "."], folder)
+    changes = _git(
+        ["diff", "--name-only", "--no-renames", "--relative", "-z", git.commit, "--", "."], folder
+    )
+    if listing is None or changes is None:
+        return None
+    held, changed = set(listing.split("\0")), set(changes.split("\0"))
+    given = sorted(names)
+    new = tuple(name for name in given if name not in held)
+    if len(new) == len(given):
+        return None
+    differ = tuple(name for name in given if name not in held or name in changed)
+    where = os.path.relpath(os.path.realpath(folder), top)
+    return Checkout(git, Origin(_remote(top), git.commit, where, differ), new)
+
+
 def tracked_revision(path: Path) -> GitInfo | None:
     """The revision of the git checkout that tracks the file ``path``.
 
     ``None`` outside a checkout, and for a file the checkout around it does not track (an ignored
-    or new file): that checkout's commit would not contain it.
+    or new file): that checkout's commit would not contain it. For a file of a copy
+    (:func:`copied`), what git said of the file it was made from.
     """
+    if (copy := _copy_of(path)) is not None:
+        name = os.path.relpath(os.path.realpath(path), copy[0])
+        return None if name in copy[1].new else copy[1].git
     if _git(["ls-files", "--error-unmatch", "--", path.name], path.parent) is None:
         return None
     return detect_git(path.parent)
@@ -181,6 +252,8 @@ def origin_of(folder: Path, files: Mapping[str, str]) -> Origin | None:
     ``None`` outside a git checkout, and if the commit does not have the first of them: then it is
     not where they come from. A file reached through links is as the commit has it only if these
     are, too. Only these files are looked at, not the rest of the checkout."""
+    if (copy := _copy_of(folder)) is not None:
+        return _of_copy(*copy, folder, files)
     top = git_toplevel(folder)
     head = None if top is None else _git(["rev-parse", "HEAD"], folder)
     if top is None or head is None:
@@ -206,15 +279,36 @@ def origin_of(folder: Path, files: Mapping[str, str]) -> Origin | None:
     changed = tuple(
         name for name, steps in paths.items() if not steps or not same.issuperset(steps)
     )
+    return Origin(_remote(top), commit, os.path.relpath(os.path.realpath(folder), top), changed)
+
+
+def _remote(top: Path) -> str | None:
+    """The web address of the repository the checkout ``top`` is of."""
     remotes = (_git(["remote"], top) or "").split()
     chosen = "origin" if "origin" in remotes else remotes[0] if len(remotes) == 1 else None
     remote = _git(["remote", "get-url", chosen], top) if chosen else None
-    return Origin(
-        web_address(remote.strip()) if remote else None,
-        commit,
-        os.path.relpath(os.path.realpath(folder), top),
-        changed,
+    return web_address(remote.strip()) if remote else None
+
+
+def _of_copy(copy: Path, said: Checkout, folder: Path, files: Mapping[str, str]) -> Origin | None:
+    """:func:`origin_of` files of a ``copy``, from what git ``said`` before it was made."""
+    paths = {}
+    for name, path in files.items():
+        given = os.path.normpath(os.path.join(os.path.realpath(folder), path))
+        # as it is named, and the file a link leads to: it is as the commit has it if both are
+        paths[name] = {os.path.relpath(each, copy) for each in (given, os.path.realpath(given))}
+    first = next(iter(paths.values()), {".."})
+    if any(path.startswith("..") for path in first) or not first.isdisjoint(said.new):
+        return None
+    differ = set(said.origin.changed)
+    changed = tuple(
+        name
+        for name, each in paths.items()
+        if not each.isdisjoint(differ) or any(path.startswith("..") for path in each)
     )
+    below = os.path.relpath(os.path.realpath(folder), copy)
+    where = os.path.normpath(os.path.join(said.origin.folder, below))
+    return Origin(said.origin.repository, said.origin.commit, where, changed)
 
 
 def _way(path: str, top: Path) -> list[str]:

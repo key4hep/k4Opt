@@ -30,6 +30,7 @@ from typing import Any
 from k4opt.frozen import freeze, same_json, thaw
 from k4opt.optimization.errors import OptimizationError
 from k4opt.problem.models import essential
+from k4opt.revision import in_copy
 from k4opt.software import Software, SoftwareError
 
 
@@ -331,6 +332,7 @@ def dirty_checkouts(implementations: Mapping[str, Mapping[str, Any]]) -> list[st
         "at run time) are not identified"
         for name, entry in implementations.items()
         if (entry["source"].get("revision") or {}).get("dirty")
+        and not in_copy(entry["source"]["path"])
     ]
 
 
