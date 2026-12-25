@@ -261,9 +261,10 @@ def _as(kind, value):
     if kind in ("float", "double"):
         real = float(value)
         held = ctypes.c_float(real).value if kind == "float" else real
-        # a float rounds 0.1, but no whole number a double holds, and it has a largest value
+        # a float rounds 0.1, but no whole number a double holds; too large or small is lost
         whole = isinstance(value, int) or (real.is_integer() and abs(real) < 2**53)
-        return None if (whole and held != value) or held in (INF, -INF) else real
+        lost = held in (INF, -INF) or (real != 0 and held == 0)
+        return None if lost or (whole and held != value) else real
     integer = _integer(kind)
     return int(value) if integer and int(value) == value == integer(int(value)).value else None
 
