@@ -8,6 +8,7 @@ import re
 import shutil
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -227,29 +228,57 @@ def test_a_difference_names_the_packages_written_last(
     )
 
 
-def test_a_difference_says_that_something_was_removed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def changed_by(packages: Path, change: Callable[[], object]) -> str:
+    """What is said of ``packages`` once ``change`` was made, some time after they were."""
+    before = Software.now({}, site=[str(packages)])
+    time.sleep(0.05)
+    change()
+    (said,) = before.differences(Software.now({}, site=[str(packages)]))
+    return said
+
+
+@pytest.fixture
+def packages(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A site directory with two packages; what is 40 ms apart was not written together."""
     packages = tmp_path / "site-packages"
     packages.mkdir()
     for name in ("numpy", "ruff"):
         installed(packages, name)
-    before = Software.now({}, site=[str(packages)])
-    time.sleep(0.05)
-    shutil.rmtree(packages / "ruff")
-    monkeypatch.setattr(overlays, "TOGETHER_NS", 0)
-    (said,) = before.differences(Software.now({}, site=[str(packages)]))
-    assert "(something was removed there at " in said
+    monkeypatch.setattr(overlays, "TOGETHER_NS", 45_000_000)
+    return packages
 
 
-def test_many_packages_written_together_are_counted(tmp_path: Path) -> None:
-    packages = tmp_path / "site-packages"
-    packages.mkdir()
-    before = Software.now({}, site=[str(packages)])
-    for name in ("a", "b", "c", "d", "e"):
-        installed(packages, name)
-    (said,) = before.differences(Software.now({}, site=[str(packages)]))
-    assert "(written last: a, b, c and 2 more, at " in said
+def test_a_difference_says_how_many_files_went(packages: Path) -> None:
+    assert "(1 file fewer) changed" in changed_by(packages, (packages / "ruff/__init__.py").unlink)
+
+    def uninstall() -> None:
+        for path in (packages / "numpy", packages / "numpy-1.0.dist-info"):
+            shutil.rmtree(path)
+
+    assert "(2 files fewer) changed" in changed_by(packages, uninstall)
+
+
+def test_a_file_that_is_no_module_hides_nothing_of_what_changed(packages: Path) -> None:
+    def edit() -> None:
+        (packages / "numpy" / "__init__.py").write_text("edited")
+        time.sleep(0.05)
+        (packages / "plot.png").write_text("")
+        (packages / "__pycache__").mkdir()
+
+    assert "(written last: numpy, at " in changed_by(packages, edit)
+
+
+def test_the_package_written_last_is_named_first_of_many(
+    packages: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(overlays, "TOGETHER_NS", 60_000_000_000)
+
+    def install() -> None:
+        for name in ("a", "b", "c", "d", "wanted"):
+            installed(packages, name)
+            time.sleep(0.02)  # a tick of the kernel's coarse clock
+
+    assert "(written last: wanted, d, c and 4 more, at " in changed_by(packages, install)
 
 
 def test_local_entries_are_recorded_where_they_are_and_read_back(tmp_path: Path) -> None:

@@ -540,20 +540,21 @@ def _local(data: object) -> Local:
     return Local(variable, path, sha256, files, size, content)  # type: ignore[arg-type]
 
 
-def _rebuilt(then: Software, now: Software, name: str) -> list[Local]:
-    """Where the local entries of ``name`` in ``now`` hold other content than the entries in the
-    same places of the variable in ``then`` (a build rebuilt, here or after it moved); empty if it
-    has other local entries, or the same content in each."""
-    before = [entry.sha256 for entry in then.local if entry.variable == name]
+def _rebuilt(then: Software, now: Software, name: str) -> list[tuple[Local, Local]]:
+    """The local entries of ``name`` in ``now`` that hold other content than the entries in the
+    same places of the variable in ``then`` (a build rebuilt, here or after it moved), each with
+    that one; empty if it has other local entries, or the same content in each."""
+    before = [entry for entry in then.local if entry.variable == name]
     after = [entry for entry in now.local if entry.variable == name]
     if not before or len(before) != len(after):
         return []
-    return [entry for entry, old in zip(after, before, strict=True) if entry.sha256 != old]
+    pairs = zip(after, before, strict=True)
+    return [(entry, old) for entry, old in pairs if entry.sha256 != old.sha256]
 
 
-def _said(entries: Sequence[Local]) -> str:
-    """Where ``entries`` are, each with what was written there last."""
-    said = ((entry.path, last_written(entry)) for entry in entries)
+def _said(entries: Sequence[tuple[Local, Local]]) -> str:
+    """Where ``entries`` are, each with what changed there."""
+    said = ((entry.path, last_written(entry, old)) for entry, old in entries)
     return ", ".join(path if last is None else f"{path} ({last})" for path, last in said)
 
 
