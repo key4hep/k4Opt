@@ -111,7 +111,8 @@ def copied(copies: Mapping[Path, Checkout]) -> None:
 def _copy_of(path: Path) -> tuple[Path, Checkout] | None:
     """The copy (:func:`copied`) the file or directory ``path`` lies in, if it does in one."""
     real = Path(os.path.realpath(path))
-    return next(((c, said) for c, said in _COPIES.items() if real.is_relative_to(c)), None)
+    found = [(copy, said) for copy, said in _COPIES.items() if real.is_relative_to(copy)]
+    return max(found, key=lambda each: len(each[0].parts), default=None)  # a checkout in another
 
 
 def in_copy(path: str | os.PathLike[str]) -> bool:

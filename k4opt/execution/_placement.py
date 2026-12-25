@@ -38,9 +38,9 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple, TextIO
 
 import k4opt
@@ -999,6 +999,10 @@ def copied(
     checkout = checkout_of(workspace, files)
     part = _snapshot.make("workspace", files, into, _snapshot.LIMIT, progress)
     checkouts = {} if checkout is None else {part.name: checkout}
+    for inside in _checkouts_in(workspace, files):
+        held = [name.removeprefix(f"{inside}/") for name in files if name.startswith(f"{inside}/")]
+        if (said := checkout_of(workspace / inside, held)) is not None:
+            checkouts[f"{part.name}/{inside}"] = said
     counts = {"workspace": (part.files, part.size)}
     if not software:
         return Copied(into, part.name, (), workspace, counts, tuple(left), checkouts)
@@ -1011,6 +1015,13 @@ def copied(
         checkouts[f"{name}/{_environment.PACKAGES}/k4opt"] = own
     left_ = tuple(left)
     return Copied(into, part.name, names, workspace, counts, left_, checkouts, made.kept, made)
+
+
+def _checkouts_in(workspace: Path, files: Iterable[str]) -> list[str]:
+    """The directories below ``workspace`` that hold some of ``files`` and are git checkouts of
+    their own (submodules, clones)."""
+    folders = {str(each) for name in files for each in PurePosixPath(name).parents} - {"."}
+    return sorted(each for each in folders if (workspace / each / ".git").exists())
 
 
 def _of_the_machine(unreachable: Unreachable) -> Unreachable:

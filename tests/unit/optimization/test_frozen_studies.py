@@ -256,3 +256,30 @@ def test_a_study_of_copies_is_one_of_its_workspace(tmp_path: Path, slurm: FakeSl
     copy.write_text("WHERE = 'edited'\n")
     said = scan.say("optimize", study, "--output", output, "--resume", code=1)
     assert "was changed since it was made (evaluators/helper.py)" in said
+
+
+def test_a_study_runs_the_code_of_a_clone_in_its_workspace_and_may_write_beside_it(
+    tmp_path: Path, slurm: FakeSlurm
+) -> None:
+    scan = Scan(tmp_path, slurm)
+    write(scan.workspace / "tools" / "helper2.py", "WHERE = 'mine'\n")
+    for at in (scan.workspace / "tools", scan.workspace):
+        subprocess.run(["git", "init", "-q", str(at)], check=True)
+    write(tmp_path / "other" / "helper2.py", "WHERE = 'another'\n")
+    scan.shell.path.append(str(tmp_path / "other"))
+    evaluator = scan.workspace / "evaluators" / "versions.py"
+    first = """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parents[1] / "tools"))
+import helper2
+assert helper2.WHERE == "mine"
+Path(__file__).with_name("cache.txt").write_text("")
+"""
+    write(evaluator, first + evaluator.read_text())
+    study = str(scan.workspace / "studies" / "scan.yaml")
+    start = ("optimize", study, "--output")
+    scan.say(*start, str(scan.output), "--trials", "1")
+    scan.say(*start, str(scan.output), "--resume", "--trials", "2")
+    scan.say(*start, str(scan.output.with_name("next")), "--trials", "1")
+    assert len(scan.ran()) == 2
