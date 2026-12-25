@@ -10,6 +10,9 @@ k4opt study show runs/cell-size-scan        # what was optimized, how trials end
 k4opt study trial runs/cell-size-scan 3     # one trial: every value with uncertainty and unit, timing
 ```
 
+The best trial of a study is partly selected for its fluctuations, so
+[check it on new events](nested-optimization.md#check-a-chosen-configuration-on-new-events) before you rely on it.
+
 `study show` ends with what a rerun of the study needs: the software, local code and input files,
 counted by kind, with any that are gone or altered listed. `study show --needs` lists every one.
 

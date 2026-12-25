@@ -47,41 +47,53 @@ The outer level still picks its best among its candidates, which is optimistic i
 
 Whatever study found it, check the configuration you choose on independent events.
 
-First read its values: `k4opt study show` lists, for every trial, the values its inner study
-selected, and `k4opt study trial` prints the full candidate of one trial, every parameter
-included:
+`k4opt study show` lists the best trials. Choose one, here trial 5, and let k4opt write the study
+that checks it, next to the others in the workspace:
 
 ```bash
 k4opt study show runs/nested
-k4opt study trial runs/nested 5
+k4opt study check runs/nested 5 --output examples/workspace/studies/check-trial-5.yaml
 ```
 
-Write those values into a study without `optimization`, next to the others in the workspace, with
-the same problem and events:
+The file is an ordinary study without `optimization`. It holds the trial's values, and the problem, seed and
+events of the study:
 
 ```yaml title="examples/workspace/studies/check-trial-5.yaml"
 schema_version: k4opt.study/v1alpha1
-title: Trial 5 of the nested study, checked on 2000 events
-description: Does it hold on events the study never used?
-topics: [particle flow]
-
+title: 'Check of trial 5: ECAL cell sizes, each at its best hit threshold'
+description: Trial 5 of cld-pi0-nested, on events the study never used.
+topics:
+- particle flow
 problem: problems/cld-pi0.yaml
-fixed: {ecal_cell_size: 4.2, ecal_mip_threshold: 2.0}   # the values study trial printed
-seed: 42                                                 # the study's seed
-events: {pi0_50gev: 2000}
+fixed:
+  ecal_cell_size: 4.2
+  ecal_mip_threshold: 2.0
+seed: 42
+events:
+  pi0_50gev: 200
+check:
+  replicate: 2
+  measured: 3f9a…  # a SHA-256 of the values, problem, geometry, files and evaluators
+  software: 81c2…
+  k4opt: d07e…
 ```
 
-and evaluate it on events the study never used:
+Raise `events` for smaller uncertainties, then run the command that `study check` printed:
 
 ```bash
-k4opt evaluate examples/workspace/studies/check-trial-5.yaml --replicate 3 --output runs/check-trial-5
+k4opt evaluate examples/workspace/studies/check-trial-5.yaml --output runs/nested-check-trial-5
 ```
 
-`k4opt evaluate` takes only a study without `optimization`: it cannot evaluate the winner of an
-optimization study directly, which is why the values are written into a study of their own.
-`--replicate N` derives other seeds from the study's seed and `N`. With the study's own seed,
-choose `N` larger than the number of inner levels: replicates up to that number are the ones the
-study itself used for its re-evaluations.
+`check` is written by k4opt; leave it as it is. `replicate` gives other random seeds than the study used: 1 for
+an ordinary study, 2 for one with an inner level. The problem, its geometry and its evaluators must still be
+those the study ran with. k4opt refuses changed ones, both in `study check` and when the evaluation starts. That
+includes the geometry and the reconstruction files a Key4hep stack brings, so use the stack of the study,
+which `k4opt study show DIR --needs` names. Another stack that brings the same files, or another version of
+k4opt, only gives a warning. To evaluate other values than the trial's, take `check` out of the file.
+
+For a sample read from a generation file, the check uses the next events of the file: with 200 events and one
+inner level, events 400 to 599. Fewer `events` than in the study are refused, because the check would then read
+some the study used. If you raise `events`, the file must hold more: `replicate + 1` times as many.
 
 ## The directory
 

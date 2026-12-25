@@ -207,6 +207,35 @@ class About:
 
 
 @dataclass(frozen=True, slots=True)
+class CheckSpec:
+    """What a study that checks a trial of another one (``k4opt study check``) holds to: the
+    ``replicate`` it is evaluated as, the first that study did not use; what that study measured
+    by and the trial's values (``measured``: :func:`~k4opt.optimization._identity.measured`); the
+    ``software`` and ``k4opt`` it ran on, by their ids, others of which are warned of; and, of the
+    samples that read a generation file, how many ``events`` that study used in each replicate,
+    below which this one would read some of them again."""
+
+    replicate: int
+    measured: str
+    software: str
+    k4opt: str
+    events: Mapping[str, int] = field(default_factory=lambda: FrozenMap({}))
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "events", FrozenMap(self.events))
+
+    def to_dict(self) -> dict[str, object]:
+        """As a study file states it."""
+        data: dict[str, object] = {
+            "replicate": self.replicate,
+            "measured": self.measured,
+            "software": self.software,
+            "k4opt": self.k4opt,
+        }
+        return data | ({"events": dict(self.events)} if self.events else {})
+
+
+@dataclass(frozen=True, slots=True)
 class StudySpec:
     """A study of ``problem``: its ``optimization`` (the top :class:`Level`), the ``objectives``
     and ``constraints`` its candidates are judged by, and the value of every
@@ -235,6 +264,7 @@ class StudySpec:
     name: str | None = None
     statistics: Statistics = field(default_factory=Statistics)
     about: About | None = None
+    check: CheckSpec | None = None  # of a study that checks a trial of another one
     problem_path: Path | None = None
     problem_root: Path | None = None
     root: Path | None = None
@@ -245,6 +275,12 @@ class StudySpec:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "fixed", FrozenMap(self.fixed))
+
+    def replicate_of(self, level: int) -> int:
+        """The replicate the candidates of ``level`` are evaluated as, by the study itself: 0 at
+        the deepest level and one more at each level above it, so that each has events of its own;
+        that of its ``check`` for a study that checks a trial of another one."""
+        return self.depth - level if self.check is None else self.check.replicate
 
     @classmethod
     def flat(cls, problem: ProblemSpec) -> StudySpec:

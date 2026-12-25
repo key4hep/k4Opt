@@ -47,6 +47,7 @@ imports a strategy or an evaluator. See https://key4hep.github.io/k4Opt/referenc
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -56,7 +57,7 @@ from k4opt.errors import ConfigError
 from k4opt.evaluation import Scalar
 from k4opt.fields import Fields, join, show
 from k4opt.frozen import Json, freeze, same_json
-from k4opt.optimization._spec import GRID, OPTUNA, About, Level, StrategySpec, StudySpec
+from k4opt.optimization._spec import GRID, OPTUNA, About, CheckSpec, Level, StrategySpec, StudySpec
 from k4opt.optimization._strategy import STRATEGIES, check_level_record
 from k4opt.optimization.errors import StudyConfigError
 from k4opt.problem import (
@@ -89,6 +90,7 @@ _TOP = (
     "seed",
     "events",
     "optimization",
+    "check",
 )
 _TOP_LEVEL = ("parameters", "objectives", "constraints", "strategy", "trials", "inner")
 _INNER = ("parameters", "objective", "trials", "inner", "strategy")
@@ -258,6 +260,7 @@ def _parse(data: object, root: Path, source: Path | None) -> StudySpec:
     # an empty fixed: is none; false, 0 or [] are no mapping, and refused as such
     fixed = _fixed(spec, {} if top.get("fixed") is None else top["fixed"], "fixed")
     statistics = _statistics(spec, top)
+    check = _checks(top, statistics)
     if "optimization" in top:
         raw = _FIELDS.mapping(
             top["optimization"], "optimization", _TOP_LEVEL, ("parameters", "objectives")
@@ -280,6 +283,7 @@ def _parse(data: object, root: Path, source: Path | None) -> StudySpec:
         name,
         statistics,
         about,
+        check,
         problem_path=problem_path,
         problem_root=problem_root,
         root=root,
@@ -287,6 +291,30 @@ def _parse(data: object, root: Path, source: Path | None) -> StudySpec:
     )
     _check(study, "fixed", only=fixed)
     return study
+
+
+def _checks(top: Mapping[str, Any], statistics: Statistics) -> CheckSpec | None:
+    """What a study that ``k4opt study check`` wrote checks; ``None`` for any other."""
+    if "check" not in top:
+        return None
+    if "optimization" in top:
+        raise _fail("check", "is of a study that evaluates one trial again, without optimization")
+    ids = ("measured", "software", "k4opt")
+    m = _FIELDS.mapping(top["check"], "check", ("replicate", *ids, "events"), ("replicate", *ids))
+    replicate = _FIELDS.integer(m["replicate"], "check.replicate", minimum=1)
+    for key in ids:
+        if re.fullmatch("[0-9a-f]{64}", _FIELDS.text(m[key], f"check.{key}")) is None:
+            raise _fail(f"check.{key}", "is not as k4opt study check writes it")
+    used = _FIELDS.mapping(m.get("events", {}), "check.events", tuple(statistics.events))
+    for name, raw in used.items():
+        least = _FIELDS.integer(raw, f"check.events.{name}", minimum=1)
+        if statistics.events[name] < least:
+            raise _fail(
+                f"events.{name}",
+                f"must be at least {least}, as in the study this checks: with fewer, the check "
+                "would read events of the file that the study used",
+            )
+    return CheckSpec(replicate, m["measured"], m["software"], m["k4opt"], used)
 
 
 def _check_version(value: object) -> None:

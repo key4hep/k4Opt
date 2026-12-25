@@ -206,6 +206,10 @@ def render_results(
         _print(out, style, "pareto", ["none yet" if not results.trials else "none feasible yet"])
     if results.scope.nested and results.trials:
         _print(out, style, "inner studies", [_inner_line(t, style) for t in results.trials])
+        if results.pareto:  # the best of values each fair: optimistic again, one level up
+            note = "the best values are optimistic: check a trial on new events with "
+            how = style.cyan("k4opt study check DIR NUMBER --output FILE")
+            _print(out, style, "check", [note + how])
     _rerun(results, out, style, needs)
 
 

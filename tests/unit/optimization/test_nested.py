@@ -6,25 +6,41 @@ from __future__ import annotations
 import copy
 import io
 import json
+import re
+import shlex
+import shutil
 from collections.abc import Callable
 from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 
+from k4opt.cli import main
 from k4opt.evaluation import edm4hep
-from k4opt.execution import _session
-from k4opt.optimization import OptimizationError, StudyResults, load_results, load_study
+from k4opt.execution import EvaluationSession, _session
+from k4opt.optimization import (
+    OptimizationError,
+    StudyConfigError,
+    StudyResults,
+    evaluate,
+    load_results,
+    load_study,
+)
 from k4opt.optimization import _tree as tree
+from k4opt.optimization._check import write_check
+from k4opt.optimization._evaluate import preview
 from k4opt.optimization._ledger import LEDGER_NAME
 from k4opt.optimization._show import render_results
 from k4opt.optimization._study import trial_directory
+from k4opt.optimization.studymap import study_map
 from k4opt.problem.statistics import stage_seed
 from tests.support import simulation, stack
 from tests.support.common import accepted
-from tests.support.evaluators import candidate_check, cell_count, trade_off
+from tests.support.evaluators import CELL_COUNT, candidate_check, cell_count, trade_off
+from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.problems import SEED as STUDY_SEED
 from tests.support.studies import bindings_of, budget, optimize_problem, write_study
 from tests.unit.optimization.conftest import GUN, RADIUS, Told, ledger, summary
@@ -464,6 +480,222 @@ def test_study_show_lists_the_inner_studies(
     best = limited.trials[0].selected["trial"]
     assert f"trial 0:  best trial {best}, " in out.getvalue()
     assert "inner/trial-000000" in out.getvalue()
+    assert "k4opt study check DIR NUMBER --output FILE" in out.getvalue()
+
+
+IDS = dict.fromkeys(("measured", "software", "k4opt"), "0" * 64)
+
+
+def command(*argv: str) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    code = main([*argv], stdout=out, stderr=err)
+    return code, out.getvalue(), err.getvalue()
+
+
+@pytest.mark.parametrize("inner", [False, True])
+def test_a_trial_is_checked_on_events_the_study_never_used(
+    tmp_path: Path, nested: Path, monkeypatch: pytest.MonkeyPatch, inner: bool
+) -> None:
+    fake = simulation.install(monkeypatch)
+    trial = run(nested, tmp_path / "s", 1).trials[0]
+    used = set(seeds(fake))
+    directory = tmp_path / "s"
+    if inner:  # a trial of the level below, which its study directory holds
+        directory, trial = directory / "inner" / "trial-000000", trial.inner.trials[1]
+        monkeypatch.chdir(directory.parent)  # named from where the user is, as a shell completes it
+    file = tmp_path / "check.yaml"  # of the problem's workspace, or of its own
+    given = directory.name if inner else str(directory)
+    code, out, err = command("study", "check", given, str(trial.number), "--output", str(file))
+    assert (code, err) == (0, "")
+    study = load_study(file)
+    assert not study.optimizes and dict(study.fixed) == dict(trial.candidate)
+    assert study.statistics.to_dict() == {"seed": STUDY_SEED, "events": {"gamma": EVENTS}}
+    # the command it prints runs as it is, on new events, into a directory beside the study
+    printed = next(line for line in out.splitlines() if line.startswith("run it"))
+    argv = shlex.split(printed.removeprefix("run it"))[1:]
+    assert command(*argv)[0] == 0
+    assert set(seeds(fake)) - used == {seed_of(2)}
+    within = "s-trial-000000" if inner else "s"
+    made = tmp_path / f"{within}-check-trial-{trial.number}"
+    assert json.loads((made / "summary.json").read_text())["replicate"] == 2
+    # never over a file there is
+    code, _, err = command("study", "check", str(directory), "0", "--output", str(file))
+    assert code == 1 and "already exists" in err
+
+
+def test_a_check_is_of_the_problem_the_study_optimized(
+    tmp_path: Path, nested: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    simulation.install(monkeypatch)
+    study = run(nested, tmp_path / "s", 1)
+    problem = Path(study.document["problem"]["path"])
+    file = tmp_path / "check.yaml"
+    ask = ("study", "check", str(tmp_path / "s"), "0", "--output", str(file))
+    text = problem.read_text()
+    problem.write_text(text.replace("particle: gamma", "particle: pi0"))
+    assert problem.read_text() != text
+    code, out, err = command(*ask)
+    assert (code, out) == (1, "") and "it would check another problem" in err
+    problem.unlink()
+    code, out, err = command(*ask)
+    assert (code, out) == (1, "") and "is not there any more" in err
+    assert not file.exists()
+
+
+def test_a_check_is_of_the_geometry_and_the_evaluators_the_study_ran_with(
+    tmp_path: Path, nested: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    simulation.install(monkeypatch)
+    geometry = tmp_path / "geometry"
+    shutil.copytree(MINI_GEO, geometry)
+    monkeypatch.setenv("K4GEO", str(geometry))
+    problem = Path(run(nested, tmp_path / "s", 1).document["problem"]["path"])
+    file = tmp_path / "check.yaml"
+    ask = ("study", "check", str(tmp_path / "s"), "0", "--output", str(file))
+    # the problem names the class now: another one is refused, the study's own not given twice
+    document = yaml.safe_load(problem.read_text())
+    counted = Path(CELL_COUNT.rpartition(":")[0]).read_text()
+    for name, text in (("other", f"{counted}\n# changed\n"), ("same", counted)):
+        (problem.parent / name).mkdir()
+        (problem.parent / name / "cell_count.py").write_text(text)
+    entry = document["evaluators"]["test.cell_count"]
+    entry["implementation"] = "other/cell_count.py:CellCount"
+    problem.write_text(yaml.safe_dump(document, sort_keys=False))
+    code, out, err = command(*ask)
+    assert (code, out) == (1, "") and "evaluator 'test.cell_count'" in err and "changed" in err
+    entry["implementation"] = "same/cell_count.py:CellCount"
+    problem.write_text(yaml.safe_dump(document, sort_keys=False))
+    compact = geometry / MINI_COMPACT
+    written = compact.read_text()
+    compact.write_text(written.replace("</lccdd>", "<comment>other</comment></lccdd>"))
+    code, out, err = command(*ask)
+    assert (code, out) == (1, "") and "the geometry the candidates start from changed" in err
+    assert not file.exists()
+    compact.write_text(written)
+    code, out, err = command(*ask)
+    assert (code, err) == (0, "") and "test.cell_count=" not in out
+    printed = next(line for line in out.splitlines() if line.startswith("run it"))
+    assert command(*shlex.split(printed.removeprefix("run it"))[1:])[0] == 0
+
+
+def test_a_check_holds_to_what_the_study_measured_until_it_runs(
+    tmp_path: Path, nested: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = simulation.install(monkeypatch)
+    problem = Path(run(nested, tmp_path / "s", 1).document["problem"]["path"])
+    file, before = tmp_path / "check.yaml", len(fake.calls)
+    _, out, _ = command("study", "check", str(tmp_path / "s"), "0", "--output", str(file))
+    printed = next(line for line in out.splitlines() if line.startswith("run it"))
+    argv = shlex.split(printed.removeprefix("run it"))[1:]
+    assert "--replicate" not in argv  # the file states it, so that no one can forget it
+    dry = [*argv[: argv.index("--output")], "--dry-run"]
+    code, out, _ = command(*dry)
+    assert code == 0 and "replicate 2" in out
+    code, _, err = command(*argv, "--replicate", "1")
+    assert code == 1 and "checks a trial as replicate 2" in err
+    text = problem.read_text()
+    problem.write_text(text.replace("particle: gamma", "particle: pi0"))
+    for asked in (argv, dry):
+        code, _, err = command(*asked)
+        assert code == 1 and "changed since k4opt study check wrote the file" in err
+    problem.write_text(text)
+    written = yaml.safe_load(file.read_text())
+    other = {**written["fixed"], "radius": written["fixed"]["radius"] + 1.0}
+    file.write_text(yaml.safe_dump({**written, "fixed": other}))
+    code, _, err = command(*argv)
+    assert code == 1 and "the values in fixed:" in err
+    file.write_text(yaml.safe_dump(written))
+    # what is shown of it is what runs
+    study = load_study(file)
+    shown = preview(study, implementations=[cell_count(), candidate_check()])
+    map_ = study_map(study)
+    (stage,) = [n for n in map_.nodes if n.kind == "stage" and n.name == "simulation"]
+    ran = shown.configuration.samples["gamma"].stages["simulation"]
+    assert [level.replicate for level in map_.levels] == [shown.replicate] == [2]
+    assert stage.seed == ran.seed == seed_of(2)
+    assert len(fake.calls) == before
+    assert command(*argv)[0] == 0
+
+
+@pytest.mark.parametrize(
+    ("change", "says"),
+    [
+        ({"check": {"replicate": 0, **IDS}}, "check.replicate"),
+        ({"check": {"replicate": 1, **IDS, "measured": "?"}}, "check.measured: is not as"),
+        ({"check": {"replicate": 1}}, "measured"),
+        (
+            {"check": {"replicate": 1, **IDS, "events": {"gamma": EVENTS + 1}}},
+            f"events.gamma: must be at least {EVENTS + 1}, as in the study this checks",
+        ),
+        ({"check": {"replicate": 1, **IDS}, "optimization": {}}, "without optim"),
+    ],
+)
+def test_a_check_no_study_check_wrote_is_refused(
+    tmp_path: Path, nested: Path, monkeypatch: pytest.MonkeyPatch, change: Any, says: str
+) -> None:
+    simulation.install(monkeypatch)
+    run(nested, tmp_path / "s", 1)
+    file = tmp_path / "check.yaml"
+    command("study", "check", str(tmp_path / "s"), "0", "--output", str(file))
+    file.write_text(yaml.safe_dump(yaml.safe_load(file.read_text()) | change))
+    with pytest.raises(StudyConfigError, match=re.escape(says)):
+        load_study(file)
+
+
+@pytest.mark.parametrize(("held", "ends"), [(5, 1), (6, 0)])
+def test_a_check_reads_the_events_of_a_file_after_those_of_every_level(
+    tmp_path: Path, nested: Path, monkeypatch: pytest.MonkeyPatch, held: int, ends: int
+) -> None:
+    fake = simulation.install(monkeypatch)
+    document = yaml.safe_load(nested.read_text())
+    document["samples"]["gamma"]["generation"] = {"file": "zh.hepmc"}
+    nested.write_text(yaml.safe_dump(document, sort_keys=False))
+    event = "E {} 1 1\nU GEV MM\nP 1 0 22 1 0 0 1 0 1\n"
+    events = "".join(event.format(number) for number in range(held))
+    (nested.parent / "zh.hepmc").write_text(events)
+    run(nested, tmp_path / "s", 1)
+    file = str(tmp_path / "check.yaml")
+    code, out, err = command("study", "check", str(tmp_path / "s"), "0", "--output", file)
+    assert code == ends and ("needs 6 events of" in err and "too few that" in err) is bool(ends)
+    if ends:  # said now, not once the file it wrote is evaluated
+        assert not Path(file).exists()
+        return
+    assert "never fewer" in out
+    assert yaml.safe_load(Path(file).read_text())["check"]["events"] == {"gamma": 2}
+    printed = next(line for line in out.splitlines() if line.startswith("run it"))
+    assert command(*shlex.split(printed.removeprefix("run it"))[1:])[0] == 0
+    skipped = [a for argv, _ in fake.calls for a in argv if a.startswith("--skipNEvents")]
+    # the inner trials on events 0 and 1, the outer one on 2 and 3, the check on 4 and 5
+    assert skipped == ["--skipNEvents=2", "--skipNEvents=4"]
+
+
+def test_a_check_on_another_stack_is_warned_of(
+    tmp_path: Path, nested: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    simulation.install(monkeypatch)
+    results = run(nested, tmp_path / "s", 1)
+    known = EvaluationSession.identity
+    for part, says in (("software", "another software stack"), ("k4opt", "k4opt's code")):
+
+        def identity(session: EvaluationSession, part: str = part) -> dict[str, Any]:
+            found: dict[str, Any] = known(session)
+            key = "id" if part == "software" else "sha256"
+            return {**found, part: {**found[part], key: "0" * 64}}
+
+        monkeypatch.setattr(EvaluationSession, "identity", identity)
+        said: list[str] = []
+        write_check(results, 0, tmp_path / f"{part}.yaml", warn=said.append)
+        assert len(said) == 1 and says in said[0]
+    # and again where the check runs, if that is not what the study ran on
+    monkeypatch.setattr(EvaluationSession, "identity", known)
+    study, classes = load_study(tmp_path / "k4opt.yaml"), [cell_count(), candidate_check()]
+    said = []
+    preview(study, implementations=classes, warn=said.append)
+    assert not any("the study" in warning for warning in said)
+    assert study.check is not None
+    moved = replace(study, check=replace(study.check, software="0" * 64, k4opt="0" * 64))
+    evaluate(moved, tmp_path / "e", implementations=classes, warn=said.append)
+    assert "another software stack" in str(said) and "k4opt's code changed" in str(said)
 
 
 # --- a run stopped anywhere goes on from where it was ------------------------------------------

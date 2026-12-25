@@ -214,7 +214,7 @@ def evaluate(
     output: str | os.PathLike[str],
     *,
     values: Mapping[str, Scalar] | None = None,
-    replicate: int = 0,
+    replicate: int | None = None,
     implementations: Implementations = (),
     inputs: Mapping[str, str | os.PathLike[str]] | None = None,
     workers: int | Literal["auto", "inline"] | Batch | None = None,
@@ -234,7 +234,8 @@ def evaluate(
     fixes is refused: a study's value is never overridden), and the problem's defaults for the
     rest; it is evaluated with the study's statistics (the events of each sample and the seed
     every stage's derives from), or with the seeds of ``replicate``: the same candidate on other
-    events. No criteria judge it: every evaluation is required, and none is assessed.
+    events (a study that checks a trial states its own). No criteria judge it: every evaluation
+    is required, and none is assessed.
     ``implementations``, ``inputs`` (``{"SAMPLE/STAGE": file}``, a file that stands in for a
     stage: it must hold as many events as the study evaluates of the sample, and no seed is
     claimed for it), ``workers`` and ``observe`` are those of

@@ -27,7 +27,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-from k4opt.frozen import same_json
+from k4opt.frozen import freeze, same_json, thaw
 from k4opt.optimization.errors import OptimizationError
 from k4opt.problem.models import essential
 from k4opt.software import Software, SoftwareError
@@ -113,6 +113,38 @@ def compared(identity: Mapping[str, Any]) -> dict[str, Any]:
         }
     except (KeyError, TypeError, AttributeError) as exc:
         raise OptimizationError(f"a study identity lacks {exc}") from None
+
+
+def measured(identity: Mapping[str, Any], candidate: Mapping[str, Any]) -> str:
+    """SHA-256 of the values of ``candidate`` and what it is measured by, in ``identity``: the
+    :func:`compared` parts but for the software, k4opt's code and the statistics. A check of a
+    trial must have the study's."""
+    parts = compared(identity)
+    kept = {k: v for k, v in parts.items() if k not in ("software", "k4opt", "statistics")}
+    # a record read is frozen
+    plain = thaw(freeze({**kept, "candidate": candidate}, "a check", OptimizationError))
+    text = json.dumps(plain, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def ran_on(identity: Mapping[str, Any]) -> tuple[str, str]:
+    """What ``identity`` ran on, by their ids: the software and k4opt's code."""
+    return str(identity["software"]["id"]), str(identity["k4opt"]["sha256"])
+
+
+OTHER_STACK = (
+    ". The software stack is not the study's either, and may have brought this: set up the "
+    "one it ran on (k4opt study show DIR --needs)"
+)
+
+
+def other_software(then: tuple[str, str], now: tuple[str, str]) -> list[str]:
+    """What to warn of where a check runs on something else (:func:`ran_on`) than the study."""
+    says = (
+        "the check runs on another software stack than the study did",
+        "k4opt's code changed since the study ran",
+    )
+    return [text for text, old, new in zip(says, then, now, strict=True) if old != new]
 
 
 def _differ(then: object, now: object) -> bool:

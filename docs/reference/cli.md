@@ -90,7 +90,7 @@ k4opt evaluate [-h] [--evaluator BINDING=FILE.py:Class] [--param NAME=VALUE] [--
 | `STUDY` | a study file without optimization: its problem, the values it fixes, its events and seed; the paths inside it are relative to its workspace root |
 | `--evaluator BINDING=FILE.py:Class` | the class of an evaluator binding the problem names no implementation for; FILE is relative to the current directory (repeatable) |
 | `--param NAME=VALUE` | value of a parameter the study does not fix, e.g. ecal_cell_size=6.0 (repeatable); one the study fixes is refused, and one given neither takes the problem's default |
-| `--replicate N` | evaluate the candidate on independent events: every stage's seed another of its stream, derived from the study's seed and N, the same on every machine (default 0: the study's own); of a generation file, the events after those of the replicates before; for samples k4opt simulates, without --input |
+| `--replicate N` | evaluate the candidate on independent events: every stage's seed another of its stream, derived from the study's seed and N, the same on every machine (default 0: the study's own; a file k4opt study check wrote states its N); of a generation file, the events after those of the replicates before; for samples k4opt simulates, without --input |
 | `--input SAMPLE/STAGE=FILE` | use FILE as the output of STAGE of SAMPLE instead of running it, e.g. gamma/simulation=events.root (repeatable) |
 | `--reuse DIR` | a run or a study whose identical stages this candidate reuses (repeatable) |
 | `--on PROFILE` | the execution profile the tasks run on (~/.config/k4opt/profiles.yaml): 'local', this machine (default), or one of the file's, such as a batch system. It is not part of the study: the same study gives the same records on every profile |
@@ -140,7 +140,7 @@ k4opt explain [-h] [--trials N] STUDY|PROBLEM
 
 ## `k4opt study`
 
-Read a study that k4opt optimize made, as its ledger and records hold it: nothing is evaluated or written, and the problem, geometry, evaluators and strategy need not exist any more. Each record is checked against the study and its ledger.
+Read a study that k4opt optimize made, as its ledger and records hold it: nothing is evaluated, and nothing in the study is written. The problem, geometry, evaluators and strategy need not exist any more, but for check, which compares them. Each record is checked against the study and its ledger.
 
 ```text
 k4opt study [-h] ACTION ...
@@ -171,6 +171,20 @@ k4opt study trial [-h] DIR NUMBER
 | --- | --- |
 | `DIR` | the study directory (--output of optimize) |
 | `NUMBER` | the trial's number |
+
+### `k4opt study check`
+
+Write a study file with the candidate of one trial, and print the k4opt evaluate command that runs it on events the study never used. The best trial of a study was partly selected for its fluctuations, so its values are optimistic; those of the check are not. The problem, its geometry and its evaluators must be those the study ran with.
+
+```text
+k4opt study check [-h] --output FILE DIR NUMBER
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `DIR` | the study directory (--output of optimize) |
+| `NUMBER` | the trial's number |
+| `--output FILE` | the new study file, outside the study directory; best in the study's workspace (required) |
 
 ### `k4opt study export`
 

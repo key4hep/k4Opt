@@ -34,6 +34,7 @@ from k4opt.execution import (
 from k4opt.execution.batch import Batch
 from k4opt.geometry import Parameter as GeometryParameter
 from k4opt.optimization._events import check_generated
+from k4opt.optimization._identity import OTHER_STACK, measured, other_software, ran_on
 from k4opt.optimization._lock import Lock
 from k4opt.optimization._spec import StudySpec
 from k4opt.optimization.errors import OptimizationError
@@ -145,6 +146,44 @@ def _open(
     )
 
 
+def _replicate(study: StudySpec, given: int | None) -> int:
+    """The replicate the candidate of ``study`` is evaluated as: the one ``given``, 0 by default,
+    but that of a study that checks a trial, which nothing overrides."""
+    if study.check is None:
+        return 0 if given is None else given
+    if given is not None and given != study.check.replicate:
+        raise OptimizationError(
+            f"the study checks a trial as replicate {study.check.replicate}, on events its study "
+            f"never used, not as replicate {given}: leave --replicate out"
+        )
+    return study.check.replicate
+
+
+def _check_measured(
+    study: StudySpec,
+    session: EvaluationSession,
+    candidate: Mapping[str, Scalar],
+    warn: Callable[[str], None] | None,
+) -> None:
+    """Raise :class:`OptimizationError` if ``study`` checks a trial with other values than
+    ``candidate``, or of a study that measured by something else than ``session`` does; ``warn``
+    is told if it ran on other software."""
+    check = study.check
+    if check is None:
+        return
+    identity = session.identity()
+    if measured(identity, candidate) != check.measured:
+        raise OptimizationError(
+            "this would not check the trial: the values in fixed:, the problem, its geometry, its "
+            "files or its evaluators changed since k4opt study check wrote the file; write it "
+            "again, or take check: out to evaluate something else"
+            + (OTHER_STACK if ran_on(identity)[0] != check.software else "")
+        )
+    if warn is not None:
+        for warning in other_software((check.software, check.k4opt), ran_on(identity)):
+            warn(warning)
+
+
 def _made_in(output: str | os.PathLike[str]) -> Path:
     """The directory the new ``output`` is made in: the nearest one above it that is there."""
     path = Path(os.path.abspath(Path(output).expanduser())).parent
@@ -177,14 +216,14 @@ def _check_events(study: StudySpec, replicate: int, supplied: Collection[str]) -
     raise, before the study is opened."""
     study.check_statistics()
     check_replicate(study.problem, replicate, supplied)
-    check_generated(study, replicate, supplied)
+    check_generated(study, replicate, supplied, fixed=study.check is not None)
 
 
 def preview(
     study: StudySpec,
     values: Mapping[str, Scalar] | None = None,
     *,
-    replicate: int = 0,
+    replicate: int | None = None,
     implementations: Implementations = (),
     inputs: Mapping[str, str | os.PathLike[str]] | None = None,
     warn: Callable[[str], None] | None = None,
@@ -194,11 +233,13 @@ def preview(
     ``k4opt evaluate --dry-run``. ``warn`` is called with each of the session's warnings. Raises
     :class:`~k4opt.evaluation.CandidateRejected` if an evaluator's ``check`` rejects it."""
     candidate = candidate_of(study, values)
+    replicate = _replicate(study, replicate)
     _check_events(study, replicate, inputs or ())
     # nothing runs: nothing to observe
     with _open(study, implementations, inputs, "inline", "none") as session:
         complete = with_defaults(session.spec, candidate, session.defaults, session.unsettled)
         checked, _ = validate_candidate(session.spec, complete)
+        _check_measured(study, session, checked, warn)
         if warn is not None:
             for warning in session.warnings:
                 warn(warning)
@@ -220,7 +261,7 @@ def evaluate(
     output: str | os.PathLike[str],
     *,
     values: Mapping[str, Scalar] | None = None,
-    replicate: int = 0,
+    replicate: int | None = None,
     implementations: Implementations = (),
     inputs: Mapping[str, str | os.PathLike[str]] | None = None,
     workers: Workers = "inline",
@@ -231,7 +272,8 @@ def evaluate(
     activity: Callable[[Activity], None] | None = None,
 ) -> RunOutcome | Rejected:
     """Evaluate the one candidate of ``study`` (:func:`candidate_of`) into ``output``, which
-    must not exist, with the study's statistics; an evaluator's ``check`` may reject it instead
+    must not exist, with the study's statistics (as ``replicate``: by default 0, or the one
+    a study that checks a trial states); an evaluator's ``check`` may reject it instead
     (:class:`~k4opt.execution.Rejected`), with nothing created. ``warn`` is called with each of
     the session's warnings once the candidate is known to be valid, before anything is created,
     and with its notice of diagnostics; the warnings are also kept in the summary.
@@ -241,6 +283,7 @@ def evaluate(
     and SIGTERM included). One short job first checks where the jobs run (``status`` is told
     what is waited for), once the candidate and the output were found to be right."""
     candidate = candidate_of(study, values)
+    replicate = _replicate(study, replicate)
     _check_events(study, replicate, inputs or ())
     with contextlib.ExitStack() as stack:
         # first: SIGTERM stops it as Ctrl-C does, whatever it runs on, so that what it took is
@@ -253,6 +296,7 @@ def evaluate(
         # a wrong candidate is reported before the warnings
         complete = with_defaults(session.spec, candidate, session.defaults, session.unsettled)
         checked, _ = validate_candidate(session.spec, complete)
+        _check_measured(study, session, checked, warn)
         if warn is not None:
             for warning in session.warnings:
                 warn(warning)
