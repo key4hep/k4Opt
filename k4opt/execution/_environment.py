@@ -53,14 +53,16 @@ the same layout, by which a study's software knows it as one, of distributions w
 version, not files to keep one by one."""
 
 NOT_CARRIED = re.compile(
-    r"VIRTUAL_ENV(_PROMPT)?|_OLD_VIRTUAL_\w+|PYTHONNOUSERSITE|SHELLOPTS|BASHOPTS|PS[0-4]|HOME"
-    r"|.*\W.*",
-    re.DOTALL,
+    r"VIRTUAL_ENV(_PROMPT)?|_OLD_VIRTUAL_\w+|PYTHONNOUSERSITE|HOME"
+    r"|SHELLOPTS|BASHOPTS|BASH_\w+|PS[0-4]|E?UID|PPID"
+    r"|\d.*|.*\W.*",
+    re.DOTALL | re.ASCII,
 )
 """The variables that are not carried though they may matter: what activated a virtual environment,
 whose copy is used; what would hide the copies (``PYTHONNOUSERSITE``: what it left out is not
-copied); a shell's own; its exported functions, whose names no variable has; and ``HOME``, which
-is settled apart (:func:`k4opt.execution._placement.shared_home`)."""
+copied); ``HOME``, which is settled apart (:func:`k4opt.execution._placement.shared_home`); a
+shell's own, some of which none can set (``UID``) and some of which name a file it would read
+(``BASH_ENV``); and names no shell can set, those of its exported functions included."""
 
 _UNUSED = re.compile(r"pip(-.*\.dist-info)?|_virtualenv\.(py|pth)")
 """What a virtual environment holds of the tool that made it, by its top-level name: more files
@@ -75,13 +77,15 @@ type Bar = Callable[[str], Callable[[int, int], None]]
 
 class Frozen(NamedTuple):
     """An environment made of copies: the shell ``lines`` that set it up; the ``parts`` it is made
-    of; the variables left out because their values look like ``secrets``; and the entries of
-    ``PATH`` left out because the batch machines do not see them (``unseen``)."""
+    of; the variables left out because their values look like ``secrets``; the entries of ``PATH``
+    left out because the batch machines do not see them (``unseen``); and where the Python code
+    lies that stays in place, not copied (``kept``)."""
 
     lines: tuple[str, ...]
     parts: tuple[Part, ...]
     secrets: tuple[str, ...]
     unseen: tuple[str, ...]
+    kept: tuple[str, ...]
 
 
 def frozen(into: Path, unreachable: Unreachable, bar: Bar | None = None) -> Frozen:
@@ -100,6 +104,7 @@ class _Copier:
         self.into, self.scratch, self.unreachable, self.bar = into, scratch, unreachable, bar
         self.parts: dict[str, Part] = {}
         self.made: dict[str, str] = {}  # where each directory that was asked for is found
+        self.stay: dict[str, None] = {}  # those not copied, in order
         early = _asked_first()
         found = overlays.editables(overlays.sites())
         self.copied = [each for each in found if _certain(each, early)]
@@ -128,9 +133,12 @@ class _Copier:
         code, or stays where it is."""
         if not overlays.is_local(entry):
             return entry
-        if entry not in self.made:
-            self.made[entry] = self.copy_of(entry)
-        return self.made[entry]
+        real = os.path.realpath(entry)  # however it is written
+        if real not in self.made:
+            self.made[real] = self.copy_of(entry)
+            if self.made[real] == entry:
+                self.stay[entry] = None
+        return self.made[real]
 
     def copy_of(self, entry: str) -> str:
         real = os.path.realpath(entry)
@@ -157,7 +165,10 @@ class _Copier:
                 "python", {f"{PACKAGES}/{n}": p for n, p in files.items()}, "the Python packages"
             )
             return str(where / PACKAGES)
-        beside = _beside(entry, files)
+        if _same(entry, Path(k4opt.__file__).resolve().parent.parent):
+            beside: dict[str, Path] | None = {}  # a checkout of k4opt: no module there reads a file
+        else:
+            beside = _beside(entry, files)
         if beside is None:
             return entry
         files |= {name: path for name, path in beside.items() if taken(name)}
@@ -171,7 +182,7 @@ class _Copier:
             recorded = overlays.recorded_files(entry, info)
             names |= {info, *(name.split("/", 1)[0] for name in recorded)}
         for each in self.copied:
-            if each.directory == entry and not each.paths:
+            if _same(each.directory, entry) and not each.paths:
                 names |= set(each.files)
         return names
 
@@ -181,7 +192,7 @@ class _Copier:
         package would be recorded as a release of its version."""
         info, _, file = name.partition("/")
         if file == "direct_url.json" and any(
-            (each.directory, each.info) == (entry, info) for each in self.copied
+            each.info == info and _same(each.directory, entry) for each in self.copied
         ):
             said = json.loads(Path(path).read_text(encoding="utf-8"))
             return self.written(json.dumps({**said, "dir_info": {}}).encode())
@@ -257,14 +268,14 @@ class _Copier:
             if info.endswith(".dist-info")
             for name in overlays.recorded_files(packages, info)
         ]
-        found = {os.path.basename(p): p for p in paths if os.path.dirname(p) == directory}
+        found = {os.path.basename(p): p for p in paths if _same(os.path.dirname(p), directory)}
         return self.bin(found, directory) if found else None
 
     def bin(self, programs: Mapping[str, str], directory: str) -> str:
         files = {}
         for name, path in sorted(programs.items()):
             if os.path.isfile(path) and os.access(path, os.X_OK):
-                script = _for_any_python(Path(path).read_bytes(), directory)
+                script = _for_any_python(path, directory)
                 real = Path(os.path.realpath(path))
                 files[f"bin/{name}"] = real if script is None else self.written(script, 0o755)
         return str(self.part("bin", files, "the programs of the Python packages") / "bin")
@@ -302,7 +313,7 @@ class _Copier:
 
     def environment(self) -> Frozen:
         variables = {
-            name: value
+            name: _absolute(name, value)
             for name, value in carried_variables().items()
             if not NOT_CARRIED.fullmatch(name)
         }
@@ -326,7 +337,29 @@ class _Copier:
         variables["PATH"], unseen = self.path(variables.get("PATH", os.defpath))
         _check_python(variables["PATH"])
         lines = [f"export {name}={shlex.quote(value)}" for name, value in sorted(variables.items())]
-        return Frozen(tuple(lines), tuple(self.parts.values()), tuple(secret), tuple(unseen))
+        kept = tuple(dict.fromkeys([*self.stay, *(each.project for each in self.kept)]))
+        parts = tuple(self.parts.values())
+        return Frozen(tuple(lines), parts, tuple(secret), tuple(unseen), kept)
+
+
+def _same(one: str | Path, other: str | Path) -> bool:
+    """Whether both paths lead to the same place, however they are written."""
+    return os.path.realpath(one) == os.path.realpath(other)
+
+
+def _absolute(name: str, value: str) -> str:
+    """The ``value`` of the variable ``name`` with each relative entry that is there made absolute:
+    it is read from the directory k4opt was started in, and the study runs in another."""
+    if name not in ("PATH", "K4GEO") and overlays.role_of(name) is None:
+        return value
+
+    def there(found: re.Match[str]) -> str:
+        entry = found[0]
+        if name == "LD_PRELOAD" and "/" not in entry:  # looked up on the library path
+            return entry
+        return os.path.abspath(entry) if os.path.exists(entry) else entry
+
+    return re.sub(r"[^:\s]+" if name == "LD_PRELOAD" else "[^:]+", there, value)
 
 
 def _asked_first() -> set[str]:
@@ -366,7 +399,8 @@ def _site_directories() -> list[str]:
 def _own_metadata(entry: str) -> list[str]:
     """The metadata of k4opt in the directory ``entry`` of Python's path, if it is there."""
     try:
-        return [name for name in os.listdir(entry) if re.fullmatch(r"k4opt-.*\.dist-info", name)]
+        names = os.listdir(entry)
+        return [name for name in names if re.fullmatch(r"k4opt-[^-]+\.dist-info", name)]
     except OSError:
         return []
 
@@ -389,21 +423,26 @@ def _beside(entry: str, listed: Mapping[str, Path]) -> dict[str, Path] | None:
     return found
 
 
-def _for_any_python(script: bytes, directory: str) -> bytes | None:
-    """``script``, a program in the ``bin`` ``directory`` of a virtual environment, run by the
+def _for_any_python(program: str, directory: str) -> bytes | None:
+    """The script ``program`` of the ``bin`` ``directory`` of a virtual environment, run by the
     first ``python3`` on ``PATH`` in place of that environment's; ``None`` for what does not run
     on it. Where the path of an interpreter is long, installers write a script of the shell that
     is also one of Python (``#!/bin/sh``, then ``'''exec' PYTHON "$0" "$@"``)."""
-    here = {os.fsencode(directory), os.fsencode(os.path.realpath(directory))}
+    with open(program, "rb") as file:
+        if file.read(2) != b"#!":  # compiled, and maybe large
+            return None
+        script = b"#!" + file.read()
+    given = (os.path.normpath(directory), os.path.realpath(directory))
+    pythons = tuple(os.fsencode(os.path.join(each, "python")) for each in given)
     first, _, rest = script.partition(b"\n")
     if first == b"#!/bin/sh" and rest.startswith(b"'''exec' "):
         command, _, rest = rest.partition(b"\n")
-        if not any(each + b"/" in command for each in here):
+        if not any(python in command for python in pythons):
             return None
         rest = rest.partition(b"\n")[2]  # the line that ends the string: ' '''
         return b"#!/usr/bin/env python3\n" + rest
     words = first.removeprefix(b"#!").split(None, 1)
-    if not first.startswith(b"#!") or not words or os.path.dirname(words[0]) not in here:
+    if not words or not words[0].startswith(pythons):
         return None
     if len(words) > 1:
         return b"#!/usr/bin/env -S python3 " + words[1] + b"\n" + rest

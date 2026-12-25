@@ -467,7 +467,8 @@ def _recorded_copy(launch: Mapping[str, Any], err: TextIO) -> Any:
                 f"of {origin} changed since, and are not used",
                 file=err,
             )
-    return _placement.Copied(root, said["workspace"], tuple(said["software"]), origin, counts)
+    software, kept = tuple(said["software"]), tuple(said["kept"])
+    return _placement.Copied(root, said["workspace"], software, origin, counts, kept=kept)
 
 
 def relocated(args: argparse.Namespace, copy: Any, cwd: Path) -> argparse.Namespace:

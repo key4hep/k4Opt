@@ -6,6 +6,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import shutil
 import subprocess
 import sys
 import types
@@ -310,6 +311,20 @@ def test_what_is_in_place_is_its_code_and_nothing_k4opt_wrote(
         assert covered(str(tmp_path / name), [before])
     for name in ("runs/a/software/kept.py", ".git/hook.py", ".git/__pycache__/hook.pyc"):
         assert not covered(str(tmp_path / name), [before])
+    shutil.rmtree(tmp_path / ".git")  # as a build removes the one it ran in
+    assert not covered(str(tmp_path / ".git/hook.py"), [before])
+
+
+def test_a_filesystem_that_fails_to_list_a_site_directory_does_not_hide_what_it_adds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(path: str) -> list[str]:
+        raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+    monkeypatch.setattr(overlays.site, "getsitepackages", lambda: [str(tmp_path)])
+    monkeypatch.setattr(os, "listdir", fail)
+    with pytest.raises(OSError, match="Input/output error"):
+        overlays.sites()
 
 
 def test_a_filesystem_that_fails_does_not_make_a_file_of_a_study_code(

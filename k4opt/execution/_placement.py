@@ -25,7 +25,6 @@ person's own (:func:`keep_environment`).
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import itertools
 import json
@@ -58,6 +57,7 @@ from k4opt.execution.profiles import (
     runtime_seconds,
 )
 from k4opt.jsonio import publish
+from k4opt.jsonio import replace as replace_file
 from k4opt.terminal import Steps, Style, color, homed, interactive, step_done
 
 LAUNCH = "K4OPT_LAUNCH"
@@ -88,7 +88,8 @@ class Copied:
     ``workspace`` part and of those of its ``software`` (none where a profile sets that up), the
     workspace it was taken from (``origin``), how many files and bytes each of the two holds, the
     files of the workspace that were ``left`` out as ones that hold credentials, by their names,
-    and, as it is made, the environment of the ``software``."""
+    where the Python code lies that stays in place, not copied (``kept``), and, as it is made, the
+    environment of the ``software``."""
 
     root: Path
     workspace: str | None
@@ -96,6 +97,7 @@ class Copied:
     origin: Path | None
     counts: Mapping[str, tuple[int, int]]
     left: tuple[str, ...] = ()
+    kept: tuple[str, ...] = ()
     frozen: Frozen | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -104,6 +106,7 @@ class Copied:
             "workspace": self.workspace,
             "software": list(self.software),
             "origin": None if self.origin is None else str(self.origin),
+            "kept": list(self.kept),
         }
 
 
@@ -241,8 +244,11 @@ def keep_environment(profile: Profile, unreachable: Unreachable) -> dict[str, An
     private(directory)
     path = directory / f"environment-{sha256[:16]}.json"
     try:
-        with contextlib.suppress(FileExistsError):  # the same content: the same environment
+        try:
             publish(path, text, private=True)
+        except FileExistsError:  # the same environment, unless someone changed the file
+            if path.read_bytes() != text.encode():
+                replace_file(path, text, private=True)
     except OSError as exc:
         raise RunError(_unwritable(directory, exc)) from None
     names = [found[1] for line in profile.environment if (found := _EXPORT.match(line))]
@@ -938,7 +944,7 @@ def copied(
     made = _environment.frozen(into, _of_the_machine(unreachable), bar)
     counts["software"] = (sum(p.files for p in made.parts), sum(p.size for p in made.parts))
     names = tuple(each.name for each in made.parts)
-    return Copied(into, part.name, names, workspace, counts, tuple(left), made)
+    return Copied(into, part.name, names, workspace, counts, tuple(left), made.kept, made)
 
 
 def _of_the_machine(unreachable: Unreachable) -> Unreachable:
@@ -1241,13 +1247,17 @@ def _software(environment: Sequence[str], copy: Copied | None, style: Style) -> 
     stack = values.get("KEY4HEP_STACK", "")
     view = _VIEW.match(f"source {stack}")
     shown = [f"Key4hep {view.group(2)}" if view else homed(stack)]
+    kept = [homed(each) for each in copy.kept]
     for name, value in values.items():
         if name == "K4GEO" or (role_of(name) is not None):
-            entries = [e for e in value.split(":") if is_local(e)]
+            split = value.split() if name == "LD_PRELOAD" else [value]
+            entries = [e for each in split for e in each.split(":") if is_local(e)]
             used = [homed(e) for e in entries if not Path(e).is_relative_to(copy.root)]
+            used = [each for each in used if each not in kept]
             shown += [f"{each}" + style.dim(f"  ({name})") for each in used]
     said = style.dim(_counted(copy.counts.get("software")))
     shown.append(f"k4opt and your Python packages{said}, copied")
+    shown += [each + style.dim("  (Python code, not copied: do not change it)") for each in kept]
     shown.append(f"the {len(values)} environment variables of your shell")
     if copy.frozen is not None:
         for name in copy.frozen.secrets:

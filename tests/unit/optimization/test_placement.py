@@ -431,7 +431,7 @@ def unset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         manifest = {"schema": _snapshot.SCHEMA, "sha256": hashlib.sha256().hexdigest(), "files": {}}
         (into / part.name / _snapshot.MANIFEST).write_text(json.dumps(manifest))
         lines = [f"export KEY4HEP_STACK={os.environ['KEY4HEP_STACK']}", "export MY_NOTE=private"]
-        return _environment.Frozen(tuple(lines), (part,), (), ())
+        return _environment.Frozen(tuple(lines), (part,), (), (), ())
 
     monkeypatch.setattr(_environment, "frozen", frozen)
     monkeypatch.setattr(
@@ -511,6 +511,7 @@ def test_a_study_of_a_local_workspace_is_started_from_a_copy_the_jobs_see(
         "workspace": copy.name,
         "software": ["k4opt-0123456789abcdef"],
         "origin": str(workspace),
+        "kept": [],
     }
     # its values are in the user's own file alone, in the home the jobs have
     assert Path(kept["environment"]["file"]).parent == home / ".config" / "k4opt" / "environments"

@@ -345,7 +345,7 @@ def test_the_entered_command_runs_k4opt_through_a_container_that_empties_the_env
     # the software the recipe sets up: this test's own Python, as it runs here
     bin_ = tmp_path / "bin"
     bin_.mkdir()
-    (bin_ / "python").symlink_to(sys.executable)
+    (bin_ / "python3").symlink_to(sys.executable)
     path = os.pathsep.join([str(REPO), *(entry for entry in sys.path[1:] if entry)])
     recipe = (
         f"export PATH={shlex.quote(str(bin_))}:$PATH",

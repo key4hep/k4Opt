@@ -313,7 +313,7 @@ def test_the_environment_is_the_one_frozen_with_a_home_the_jobs_have(
     bare = Profile("condor", "htcondor", jobs=100)
     # HOME first, also where the jobs have this one: the coordinator and its jobs read the same
     # files from it, whatever HOME their machine gives them
-    frozen = Frozen(("export A=1", "export B=2"), (), (), ())
+    frozen = Frozen(("export A=1", "export B=2"), (), (), (), ())
     made = _placement.settled(bare, unreachable=seen(), frozen=frozen)
     assert made.environment == (f"export HOME={home}", "export A=1", "export B=2")
     assert made.htcondor == {"directory": home / ".cache" / "k4opt" / "htcondor"}
@@ -473,7 +473,7 @@ def test_what_the_jobs_would_not_see_is_copied_beside_the_output(
     output = tmp_path / "eos" / "runs" / "scan"
     output.parent.mkdir(parents=True)
     part = _snapshot.Part("python-0123456789abcdef", 7, 700, {})
-    frozen = Frozen(("export A=1",), (part, replace(part, name="site-0")), (), ())
+    frozen = Frozen(("export A=1",), (part, replace(part, name="site-0")), (), (), ())
     monkeypatch.setattr(_environment, "frozen", lambda into, unreachable, bar=None: frozen)
     unreachable = seen(tmp_path / "local")
     copy = _placement.copied(root, output, unreachable, software=True)
@@ -525,6 +525,9 @@ def test_what_was_settled_is_written_down_without_a_value_and_read_back(
     back = _placement.profile_of(read)  # type: ignore[arg-type]
     assert back == Profile(**{**_fields(profile), "jobs": 60})
     assert back.recipe.sha256 == profile.recipe.sha256 and back.complete
+    file.write_text("[]")  # what another study wrote is never taken for this one's
+    assert _placement.keep_environment(profile, seen()) == kept
+    assert _placement.profile_of(launch) == back and file.stat().st_mode & 0o777 == 0o600
     assert _placement.read_launch(tmp_path / "none.json") is None
     with pytest.raises(RunError, match="cannot be read"):
         _placement.profile_of({"schema": "k4opt.launch/0"})
@@ -549,19 +552,25 @@ def test_what_a_study_runs_on_is_said_without_a_value(tmp_path: Path) -> None:
         f"export KEY4HEP_STACK={VIEW}/setup.sh",
         f"export LD_LIBRARY_PATH={libraries}:/cvmfs/lib",
         "export MY_NOTE='a private\nvalue'",
-        f"export PYTHONPATH={snapshots}/k4opt-0/site-packages",
+        f"export LD_PRELOAD='{libraries}/a.so {libraries}/b.so'",
+        f"export PYTHONPATH={snapshots}/k4opt-0/site-packages:{tmp_path}/helpers",
     )
+    (tmp_path / "helpers").mkdir()
+    for name in ("a.so", "b.so"):
+        (libraries / name).touch()
+    kept = (f"{tmp_path}/helpers", "/home/me/project")
     settings = {"directory": Path("/afs/h/.cache/k4opt/htcondor"), "schedd": "bigbird"}
     profile = Profile(
         "condor", "htcondor", environment=lines, settings=settings, memory=4 * 10**9, runtime=28800
     )
-    frozen = Frozen(lines, (), ("MY_URL",), tuple(f"/home/me/{n}" for n in range(5)))
+    frozen = Frozen(lines, (), ("MY_URL",), tuple(f"/home/me/{n}" for n in range(5)), kept)
     copy = _placement.Copied(
         snapshots,
         "workspace-0123456789abcdef",
         ("python-fedcba9876543210",),
         Path("/home/me/k4OptHub"),
         {"workspace": (214, 1_400_000), "software": (5120, 95 * 1024**2)},
+        kept=kept,
         frozen=frozen,
     )
     said = _placement.described(profile, 60, copy, output=Path("/eos/runs/scan")).splitlines()
@@ -571,8 +580,12 @@ def test_what_a_study_runs_on_is_said_without_a_value(tmp_path: Path) -> None:
         "  output     /eos/runs/scan  (results, and each task's log)",
         "  software   Key4hep devkey-head/Sat/x86_64-el9-gcc16-opt",
         f"             {libraries}  (LD_LIBRARY_PATH)",
+        f"             {libraries}/a.so  (LD_PRELOAD)",
+        f"             {libraries}/b.so  (LD_PRELOAD)",
         "             k4opt and your Python packages (5120 files, 95 MB), copied",
-        "             the 5 environment variables of your shell",
+        f"             {tmp_path}/helpers  (Python code, not copied: do not change it)",
+        "             /home/me/project  (Python code, not copied: do not change it)",
+        "             the 6 environment variables of your shell",
         "             without MY_URL: its value looks like a secret",
         "             PATH without /home/me/0, /home/me/1, /home/me/2 and 2 more: not seen by the "
         "batch machines",

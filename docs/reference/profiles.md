@@ -147,8 +147,12 @@ You can edit, update or delete what was copied while a study runs. Copies go to
 of its content, so identical code is stored once however many studies run it, and deleting that
 directory removes them.
 
-**Not copied, and checked.** These stay where they are. The batch machines must see them, and a change
-stops the study until it is undone:
+A directory on `PYTHONPATH` is copied with the files beside its modules, which they may read, but
+without `node_modules`, caches and k4opt outputs. The first copy of your packages to EOS takes about
+a minute for 1,500 files. So keep only code in such a directory.
+
+**Not copied, and checked.** These stay where they are, and k4opt lists them as it starts. The batch
+machines must see them, and a change stops the study until it is undone:
 
 - local builds that are not Python, and a local `K4GEO`;
 - a Python directory of more than 50,000 files, or with more than 1 GB of data beside its modules;

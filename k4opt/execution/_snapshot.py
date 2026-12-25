@@ -53,6 +53,8 @@ _SKIPPED = {
     ".pytest_cache",
     ".mypy_cache",
     ".ruff_cache",
+    ".cache",
+    "node_modules",
     ".k4opt",  # the copies k4opt makes beside an output (k4opt.execution._placement.SNAPSHOTS)
 }
 _WRITTEN = ("study.json", "summary.json")  # what a directory k4opt wrote holds
