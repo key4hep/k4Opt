@@ -24,7 +24,7 @@ import yaml
 from k4opt import K4OptError
 from k4opt.cli import main
 from k4opt.optimization import OptimizationError, load_results, load_strategy
-from k4opt.optimization._custom import Custom
+from k4opt.optimization._custom import Custom, differences
 from tests.support.evaluators import TRADE_OFF, candidate_check, cell_count, trade_off
 from tests.support.stack import alive, eventually
 from tests.support.studies import optimize_problem, write_study
@@ -684,6 +684,58 @@ def test_a_resume_is_given_the_same_strategy_and_settings_or_refused(
     assert endings(output) == ["recorded"]  # nothing changed
     report = resume(strategy=recorder, strategy_settings=settings)
     assert [t.candidate[RADIUS] for t in report.trials] == [200.0, 300.0]
+
+
+@pytest.mark.parametrize("where", ["top", "inside"])
+def test_a_study_keeps_to_the_modules_its_strategy_imports_from_elsewhere(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    monkeypatch: pytest.MonkeyPatch,
+    where: str,
+) -> None:
+    """Run as a program: another process imports the modules as they are by then."""
+    monkeypatch.setattr(sys, "path", [*sys.path])
+    common = tmp_path / "common"
+    common.mkdir()
+    step, inner = common / f"step_{where}.py", common / f"inner_{where}.py"
+    step.write_text(f"import inner_{where}\n")
+    inner.write_text("SIZE = 1\n")
+    source = textwrap.dedent(RECORDER)
+    top = f"import sys\nsys.path.append({str(common)!r})\n"
+    if where == "top":
+        top += f"import step_{where}\n"
+    else:
+        call = "def propose(self, trial):\n"
+        assert call in source
+        source = source.replace(call, f"{call}        import step_{where}\n")
+    code = strategy_file(tmp_path / "code", top + source, f"importing_{where}")
+    problem, output = write_problem(), tmp_path / "s"
+    settings = {"radii": [200.0, 300.0, 400.0]}
+
+    def run(**kwargs: Any) -> Any:
+        strategy = load_strategy(f"{code}:Recorder")
+        given: dict[str, Any] = {"strategy": strategy, "strategy_settings": settings}
+        return optimize_problem(problem, [trade_off()], output, **given, **kwargs)
+
+    run(trials=1)
+    source_ = json.loads((output / "study.json").read_text())["strategy"]["source"]
+    assert sorted(source_["elsewhere"]) == [inner.stem, step.stem]
+    assert str(tmp_path) not in json.dumps(source_)
+    kept = [json.loads(path.read_text()) for path in (output / "software").glob("*.json")]
+    modules = [entry["strategies"]["0"]["elsewhere"] for entry in kept if entry.get("strategies")]
+    assert modules and all(each[inner.stem]["kept"] for each in modules)
+    run(more=1, resume=True)
+    inner.write_text("SIZE = 2\n")
+    with pytest.raises(OptimizationError, match=f"changed.*{inner.stem}|{inner}.*changed"):
+        run(more=1, resume=True)
+    for module in (step.stem, inner.stem):  # as a new process
+        sys.modules.pop(module, None)
+    strategy = load_strategy(f"{code}:Recorder")
+    now = Custom.of(strategy, settings)
+    recorded = json.loads((output / "study.json").read_text())["strategy"]
+    assert differences(recorded, now) == [
+        f"the modules the strategy's file imports changed: {inner.stem}"
+    ]
 
 
 @pytest.mark.parametrize(

@@ -12,7 +12,8 @@ by their bytes and SHA-256 and given to it as absolute paths; and *credentials*,
 where it runs and which a study records nowhere: settings that look like they hold one are refused
 (:mod:`k4opt.credentials`). ``study.json``
 records the strategy (:meth:`Custom.record`) by the name of its class, its source as an
-evaluator's is identified (without where it is), its settings but files and its files by content;
+evaluator's is identified (without where it is), with the modules it imports from other
+directories (``elsewhere``, by name), its settings but files and its files by content;
 a resume is given the same class and settings again, and refused if anything of them differs
 (:func:`differences`). A session checks its code and files again (:meth:`Custom.changed`) after
 each call whose outcome the study keeps (a proposal, an ending it was told, an answer that it is
@@ -34,7 +35,15 @@ from k4opt.hashing import file_identity
 from k4opt.optimization._checkpoint import capable
 from k4opt.optimization._proposal import Strategy, StudyContext
 from k4opt.optimization.errors import OptimizationError
-from k4opt.usercode import changed_code, class_name, load_class, raised, source_of
+from k4opt.software.observe import identity as identity_of
+from k4opt.usercode import (
+    changed_code,
+    class_name,
+    load_class,
+    modules_elsewhere,
+    raised,
+    source_of,
+)
 from k4opt.workspace import check_reference
 
 NAME = "custom"
@@ -104,12 +113,15 @@ class Custom:
     """A strategy of one's own as a session runs it: its class (``strategy``), the settings it is
     made with but files (``settings``), the files the others name, by setting, as absolute paths
     (``files``), and their bytes and SHA-256 when it was made (``identities``). Made by
-    :meth:`of`, which checks them."""
+    :meth:`of`, which checks them. ``elsewhere`` are the modules its code imports from other
+    directories, by name: the file of each and what it was
+    (:func:`~k4opt.usercode.modules_elsewhere`)."""
 
     strategy: type
     settings: Mapping[str, Json]
     files: Mapping[str, Path]
     identities: Mapping[str, Mapping[str, Json]]
+    elsewhere: Mapping[str, tuple[str, str | None]]
 
     @classmethod
     def of(
@@ -165,7 +177,13 @@ class Custom:
             {key: FrozenMap(_identity(key, path)) for key, path in files.items()}
         )
         kept = FrozenMap({key: value for key, value in plain.items() if key not in files})
-        return cls(strategy, kept, FrozenMap(files), identities)
+        try:
+            elsewhere = modules_elsewhere(strategy)
+        except OSError as exc:
+            raise OptimizationError(
+                f"strategy {name}: a module it imports cannot be read: {exc}"
+            ) from exc
+        return cls(strategy, kept, FrozenMap(files), identities, elsewhere)
 
     @property
     def name(self) -> str:
@@ -175,21 +193,26 @@ class Custom:
         """What ``study.json`` records of it: no location, so that a study moved resumes and its
         JSON form keeps it whole."""
         source = source_of(self.strategy)
+        recorded = {key: thaw(source.get(key)) for key in _SOURCE}
+        if self.elsewhere:
+            recorded["elsewhere"] = {name: then for name, (_, then) in self.elsewhere.items()}
         return {
             "name": NAME,
             "class": self.name,
-            "source": {key: thaw(source.get(key)) for key in _SOURCE},
+            "source": recorded,
             "settings": thaw(self.settings),
             "files": thaw(self.identities),
         }
 
     def kept(self) -> dict[str, Any]:
         """What a study keeps privately of it (:func:`k4opt.software.keep.take`): its name, its
-        source, where it is, and the files its settings name, where they are."""
+        source, where it is, and the files its settings name and the modules it imports from other
+        directories, where they are."""
         return {
             "name": self.name,
             "source": source_of(self.strategy),
             "files": {key: str(path) for key, path in self.files.items()},
+            "elsewhere": dict(self.elsewhere),
         }
 
     def make(self, context: StudyContext) -> Strategy:
@@ -212,8 +235,16 @@ class Custom:
 
     def changed(self) -> list[str]:
         """What it runs that is no longer what the study records: its code
-        (:func:`~k4opt.usercode.changed_code`) and the files its settings name."""
+        (:func:`~k4opt.usercode.changed_code`, and the modules it imports from other directories)
+        and the files its settings name."""
         found = [f"its code ({name})" for name in changed_code(self.strategy)]
+        for module, then in self.elsewhere.values():
+            try:
+                same = then is not None and identity_of(module) == then
+            except OSError:
+                same = False
+            if not same:
+                found.append(f"its code ({module})")
         for key, path in self.files.items():
             try:
                 now = file_identity(path)
@@ -276,15 +307,18 @@ def record_differences(
     now_source = now_source if isinstance(now_source, Mapping) else {}
     if then_source.get("sha256") != now_source.get("sha256"):
         found.append(f"the file of the strategy {now.get('class')} changed")
-    elif not same_json(then_source.get("helpers"), now_source.get("helpers")):
-        then_helpers: dict[str, Any] = dict(then_source.get("helpers") or {})
-        helpers: dict[str, Any] = dict(now_source.get("helpers") or {})
-        changed = [
-            module
-            for module in dict.fromkeys([*then_helpers, *helpers])
-            if then_helpers.get(module) != helpers.get(module)
-        ]
-        found.append(f"the modules the strategy's file imports changed: {', '.join(changed)}")
+    else:
+        changed = []
+        for part in ("helpers", "elsewhere"):
+            then_modules: dict[str, Any] = dict(then_source.get(part) or {})
+            modules: dict[str, Any] = dict(now_source.get(part) or {})
+            changed += [
+                module
+                for module in dict.fromkeys([*then_modules, *modules])
+                if then_modules.get(module) != modules.get(module)
+            ]
+        if changed:
+            found.append(f"the modules the strategy's file imports changed: {', '.join(changed)}")
     if not same_json(recorded.get("settings"), now.get("settings")):  # 1, 1.0 and true differ
         found.append(
             f"its strategy's settings are {thaw(recorded.get('settings'))!r}, not "

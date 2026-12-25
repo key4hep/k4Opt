@@ -38,6 +38,9 @@ order, without calling `propose` again for recorded trials, so a strategy writte
 continues exactly where it stopped. A random draw must be repeatable: derive it from the seed and
 the trial, as above, or store it in the proposal's note (`Proposal(values, note)`).
 
+The study also records the strategy's code and the modules it imports, from wherever they are. It
+stops if one of them changes while it runs, and is not resumed after a change.
+
 ## Complete examples
 
 - [`strategies/compass.py`](https://github.com/key4hep/k4Opt/blob/main/examples/workspace/strategies/compass.py):

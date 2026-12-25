@@ -201,6 +201,22 @@ def locate(name: str) -> dict[str, Path]:
     return found
 
 
+def found_file(name: str) -> str | None:
+    """The file Python's path finder imports the module ``name`` from, source or compiled, without
+    importing any; ``None`` if there is none."""
+    search: list[str] | None = None
+    spec = None
+    for prefix in prefixes(name):
+        if prefix != name.partition(".")[0] and search is None:  # in a module, not in a package
+            return None
+        spec = importlib.machinery.PathFinder.find_spec(prefix, search)
+        if spec is None:
+            return None
+        locations = spec.submodule_search_locations
+        search = None if locations is None else list(locations)
+    return None if spec is None else spec.origin
+
+
 class SourceLoader(importlib.machinery.SourceFileLoader):
     """Python's loader of a source file, which compiles the bytes of the source every time,
     never reading or writing a cached ``.pyc``; ``sha256`` is the SHA-256 of the bytes it
