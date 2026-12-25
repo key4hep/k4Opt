@@ -32,7 +32,8 @@ _COPIES: dict[str, str] = {}
 
 
 def copied(copy: Path, origin: Path) -> None:
-    """Say that this process reads the workspace ``origin`` from ``copy``."""
+    """Say that this process reads the directory ``origin`` (a workspace, a local build) from
+    ``copy``."""
     _COPIES[str(copy)] = _COPIES[os.path.realpath(copy)] = str(origin)
 
 
@@ -47,7 +48,7 @@ def as_given(text: str) -> str:
         if ignored:
             verb = "is" if len(ignored) == 1 else "are"
             text += (
-                f"\n{', '.join(ignored)} {verb} left out of the study's copy of the workspace "
+                f"\n{', '.join(ignored)} {verb} left out of the study's copy "
                 "(git ignores it, or its name is one of credentials). Name it by its absolute "
                 "path, or stop ignoring it"
             )

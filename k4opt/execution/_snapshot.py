@@ -32,7 +32,7 @@ import subprocess
 from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from k4opt.credentials import credentials_named, of_the_account
 from k4opt.execution.errors import RunError
@@ -103,7 +103,7 @@ def workspace_files(root: Path, left: list[str] | None = None) -> dict[str, Path
     secret, found = of_the_account(), {}
     for name in sorted(listed):
         path = root / name
-        if secret(path) or not path.is_file():
+        if secret(path) or not (path.is_file() or (path.is_symlink() and path.is_dir())):
             continue
         if not credentials_named(name):
             found[name] = path
@@ -159,8 +159,8 @@ def _git_files(root: Path) -> list[str] | None:
 
 
 def walked(root: Path) -> Iterator[str]:
-    """The files below ``root`` by path relative to it, but what no copy holds: version control,
-    caches, virtual environments and what k4opt wrote."""
+    """The files below ``root``, and the links to directories, by path relative to it, but what no
+    copy holds: version control, caches, virtual environments and what k4opt wrote."""
     for directory, names, files in os.walk(root):
         here = Path(directory)
         if here != root and (
@@ -169,7 +169,8 @@ def walked(root: Path) -> Iterator[str]:
             names[:] = []  # a virtual environment, or what k4opt wrote: none of the workspace
             continue
         names[:] = sorted(name for name in names if name not in _SKIPPED)
-        yield from ((here / name).relative_to(root).as_posix() for name in files)
+        links = [name for name in names if (here / name).is_symlink()]  # walked where they lead
+        yield from ((here / name).relative_to(root).as_posix() for name in (*links, *files))
 
 
 PAYLOAD_MARKER = ".k4opt-payload"
@@ -179,14 +180,22 @@ PAYLOAD_MARKER = ".k4opt-payload"
 
 def links_of(files: Mapping[str, Path]) -> dict[str, str]:
     """Where each of ``files`` that is a link leads, by its path in the part: the path in the part
-    of the file it leads to, where that one is among ``files`` too, else that file's real path
+    of the file or directory it leads to, where that one is among ``files`` too, else its real path
     (absolute): what a link of the part is, whatever it was written as."""
-    named = {os.path.realpath(path): name for name, path in files.items() if not path.is_symlink()}
-    return {
-        name: named.get(os.path.realpath(path), os.path.realpath(path))
-        for name, path in files.items()
-        if path.is_symlink()
-    }
+    links = {name: path for name, path in files.items() if path.is_symlink()}
+    named = {os.path.realpath(path): name for name, path in files.items() if name not in links}
+    if any(path.is_dir() for path in links.values()):
+        folders = {
+            directory: str(below)
+            for name, path in files.items()
+            if name not in links and path.as_posix().endswith(f"/{name}")
+            for below, directory in zip(
+                PurePosixPath(name).parents[:-1], path.parents, strict=False
+            )
+        }
+        named |= {os.path.realpath(directory): below for directory, below in folders.items()}
+    leads = {name: os.path.realpath(path) for name, path in links.items()}
+    return {name: named.get(at, at) for name, at in leads.items()}
 
 
 def digest_of(
@@ -371,7 +380,7 @@ def verified(part: Path) -> dict[str, str]:
         for directory, names, files in os.walk(part, onerror=_raise):
             names[:] = [name for name in names if name != "__pycache__"]
             here = Path(directory)
-            for name in files:
+            for name in (*files, *(name for name in names if (here / name).is_symlink())):
                 relative = (here / name).relative_to(part).as_posix()
                 if relative != MANIFEST:
                     there[relative] = here / name

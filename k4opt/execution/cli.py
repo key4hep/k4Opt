@@ -441,14 +441,14 @@ def _started_here(args: argparse.Namespace, workers: Workers, err: TextIO, steps
 
 def _said_left_out(copy: Any, steps: Steps) -> None:
     """Warn of what a study on this machine goes without (what looks like a credential), and of
-    the Python code that is not copied."""
+    the software that is not copied."""
     if copy.frozen.secrets:
         steps.warn(
             f"the study runs without {', '.join(copy.frozen.secrets)}: the value looks like a "
             "secret"
         )
     for path in copy.kept:
-        steps.warn(f"{homed(path)} is not copied: changing its Python code stops the study")
+        steps.warn(f"{homed(path)} is not copied: changing it stops the study")
     if copy.left:
         more = f" and {len(copy.left) - 3} more" if len(copy.left) > 3 else ""
         steps.warn(f"{', '.join(copy.left[:3])}{more} not copied: named like credentials")
@@ -473,9 +473,16 @@ def _from_copies(launch: Mapping[str, Any]) -> None:
     if said is None:
         return
     root = Path(said["root"])
+    originals = {str(root / name): path for name, path in said["originals"].items()}
     revision.copied(
-        {root / name: revision.Checkout.from_dict(each) for name, each in said["checkouts"].items()}
+        {
+            root / name: revision.Checkout.from_dict(each)
+            for name, each in said["checkouts"].items()
+        },
+        originals,
     )
+    for copy, original in originals.items():
+        workspace.copied(Path(copy), Path(original))
     if said["workspace"] is not None and said["origin"] is not None:
         workspace.copied(root / said["workspace"], Path(said["origin"]))
 
@@ -545,8 +552,16 @@ def _recorded_copy(launch: Mapping[str, Any], err: TextIO) -> Any:
             )
     software, kept = tuple(said["software"]), tuple(said["kept"])
     checkouts = {name: Checkout.from_dict(each) for name, each in said["checkouts"].items()}
-    workspace = said["workspace"]
-    return _placement.Copied(root, workspace, software, origin, counts, (), checkouts, kept)
+    return _placement.Copied(
+        root,
+        said["workspace"],
+        software,
+        origin,
+        counts,
+        checkouts=checkouts,
+        kept=kept,
+        originals=said["originals"],
+    )
 
 
 def relocated(args: argparse.Namespace, copy: Any, cwd: Path) -> argparse.Namespace:

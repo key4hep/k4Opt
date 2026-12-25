@@ -18,7 +18,9 @@ shell's found it:
 * a package installed in place (``pip install -e``) is copied where it is certain that the copy is
   what Python imports. Any other stays where it is, as a directory too large to copy does: k4opt
   identifies both by what they hold, and a change to them stops the study;
-* the programs that packages installed (``bin``) are copied too, and run by the Python there is.
+* the programs that packages installed (``bin``) are copied too, and run by the Python there is;
+* a local build of a Key4hep package, and a k4geo or CLDConfig of one's own, are copied, and every
+  variable that leads into one leads into its copy (:mod:`k4opt.execution._builds`).
 
 Nothing here decides where the values go: they may hold anything, and are written to private files
 alone (:func:`k4opt.execution._placement.keep_environment`).
@@ -42,11 +44,12 @@ from typing import NamedTuple
 
 import k4opt
 from k4opt.credentials import credentials_named, of_the_account, secrets_in
-from k4opt.execution import _snapshot
+from k4opt.execution import _builds, _snapshot
 from k4opt.execution._snapshot import Part
 from k4opt.execution.errors import RunError
 from k4opt.software import overlays
 from k4opt.software.identity import carried_variables
+from k4opt.terminal import homed
 
 PACKAGES = f"lib/python{sys.version_info.major}.{sys.version_info.minor}/site-packages"
 """Where Python looks for the packages below ``PYTHONUSERBASE``. The copy of a site directory has
@@ -79,14 +82,16 @@ type Bar = Callable[[str], Callable[[int, int], None]]
 class Frozen(NamedTuple):
     """An environment made of copies: the shell ``lines`` that set it up; the ``parts`` it is made
     of; the variables left out because their values look like ``secrets``; the entries of ``PATH``
-    left out because the batch machines do not see them (``unseen``); and where the Python code
-    lies that stays in place, not copied (``kept``)."""
+    left out because the batch machines do not see them (``unseen``); where the software lies that
+    could have been copied and stays in place (``kept``); and what the copies of builds, by their
+    names, were made from (``originals``)."""
 
     lines: tuple[str, ...]
     parts: tuple[Part, ...]
     secrets: tuple[str, ...]
     unseen: tuple[str, ...]
     kept: tuple[str, ...]
+    originals: Mapping[str, str]
 
 
 def frozen(into: Path, unreachable: Unreachable, bar: Bar | None = None) -> Frozen:
@@ -106,6 +111,7 @@ class _Copier:
         self.parts: dict[str, Part] = {}
         self.made: dict[str, str] = {}  # where each directory that was asked for is found
         self.stay: dict[str, None] = {}  # those not copied, in order
+        self.builds: dict[str, str] = {}  # the copy of each local build
         early = _asked_first()
         found = overlays.editables(overlays.sites())
         self.copied = [each for each in found if _certain(each, early)]
@@ -132,7 +138,7 @@ class _Copier:
         """Where the study finds what Python imports from ``entry``, a directory or an archive on
         its path: in the copy made of it, or ``entry`` itself where it is none of this machine's
         code, or stays where it is."""
-        if not overlays.is_local(entry):
+        if not overlays.is_local(entry) or Path(entry).is_relative_to(self.into):
             return entry
         real = os.path.realpath(entry)  # however it is written
         if real not in self.made:
@@ -312,6 +318,31 @@ class _Copier:
                     "not see. Put it on a filesystem they share (at CERN: EOS, AFS) and start again"
                 )
 
+    def build(self, original: str, files: Mapping[str, Path] | None) -> None:
+        """Copy the ``files`` of the build ``original``; without any, it stays where it is."""
+        if files is None:
+            self.stay[original] = None
+        else:
+            self.builds[original] = str(self.part("build", files, homed(original)))
+
+    def with_builds(self, variables: Mapping[str, str]) -> dict[str, str]:
+        """``variables``, leading into the copies of the local builds, made now."""
+        for prefix in _builds.prefixes(variables):
+            self.build(prefix, _builds.installation(prefix, self.scratch))
+        before = variables.get("LD_LIBRARY_PATH", "")
+        now = _builds.moved(before, self.builds)
+        if self.builds and not _builds.load_the_same(self.builds, before, now):
+            for prefix, copy in self.builds.items():
+                self.stay[prefix] = None
+                self.parts.pop(os.path.basename(copy), None)
+            self.builds.clear()
+        for name in _builds.CHECKOUTS:
+            given = variables.get(name, "")
+            if overlays.is_local(given) and _builds.moved(given, self.builds) == given:
+                root = os.path.normpath(given)
+                self.build(root, _builds.checkout(root, _builds.prefixes(variables)))
+        return {name: _builds.moved(value, self.builds) for name, value in variables.items()}
+
     def environment(self) -> Frozen:
         variables = {
             name: _absolute(name, value)
@@ -321,6 +352,7 @@ class _Copier:
         secret = [n for n, v in variables.items() if secrets_in(os.fsencode(f"{n}={v}"))]
         for name in secret:
             del variables[name]
+        variables = self.with_builds(variables)
         for each in self.kept:
             package = each.info.removesuffix(".dist-info").rpartition("-")[0]
             self.check_seen(f"The package {package} (pip install -e)", [each.project])
@@ -340,7 +372,8 @@ class _Copier:
         lines = [f"export {name}={shlex.quote(value)}" for name, value in sorted(variables.items())]
         kept = tuple(dict.fromkeys([*self.stay, *(each.project for each in self.kept)]))
         parts = tuple(self.parts.values())
-        return Frozen(tuple(lines), parts, tuple(secret), tuple(unseen), kept)
+        originals = {os.path.basename(copy): path for path, copy in self.builds.items()}
+        return Frozen(tuple(lines), parts, tuple(secret), tuple(unseen), kept, originals)
 
 
 def _same(one: str | Path, other: str | Path) -> bool:

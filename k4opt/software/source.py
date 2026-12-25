@@ -45,6 +45,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from k4opt.hashing import sha256_of, stat_of
+from k4opt.revision import original
 from k4opt.software.overlays import _LISTED, Local, _file, role_of
 from k4opt.software.stack import Package, Release
 
@@ -252,19 +253,22 @@ def _build(
     paths = tuple(dict.fromkeys(entry.path for entry in entries))
     if os.path.isfile(os.path.join(prefix, "pyvenv.cfg")):
         return None  # a virtual environment: its site-packages are an environment
-    cache = _cache_for(prefix)
+    installed = original(prefix)  # where it was built, of a study's copy
+    cache = _cache_for(installed)
     checkout: str | None
     if cache is not None:
         build, settings = cache
         home = settings.get("CMAKE_HOME_DIRECTORY")
         checkout = _toplevel(home) if home else None
-        evidence = [f"{build}/{_CACHE} installs into {prefix}"]
+        evidence = [f"{build}/{_CACHE} installs into {installed}"]
     else:
-        parent = os.path.dirname(prefix)
+        parent = os.path.dirname(installed)
         if _toplevel(parent) != os.path.realpath(parent):
             return None
         build, checkout = None, parent
-        evidence = [f"{prefix} lies in the git checkout {parent}, and no build tree installs there"]
+        evidence = [
+            f"{installed} lies in the git checkout {parent}, and no build tree installs there"
+        ]
     binaries, built = _binaries(prefix, entries)
     files = {
         os.path.relpath(path, prefix): (path, sha256)
@@ -273,7 +277,7 @@ def _build(
     }
     link: Link = "adjacent"
     if build is not None:
-        compared = _compared(build, prefix, binaries)
+        compared = _compared(build, installed, binaries)
         absent = {os.path.basename(b.file) for b in binaries if b.build_id} - compared.keys()
         link = "verified" if compared and all(compared.values()) and not absent else "likely"
         if absent:
@@ -291,7 +295,7 @@ def _build(
             evidence.append("no binary with a build-id to compare with the build tree")
     package = _package(checkout, binaries, release)
     excluded = [
-        prefix,
+        installed,
         *([build] if build else []),
         *(_caches(checkout) if checkout else []),
         *outside,
@@ -488,7 +492,8 @@ def _binaries(prefix: str, entries: Iterable[Local]) -> tuple[tuple[Binary, ...]
             except OSError:
                 continue
             found[real] = Binary(relative, digest, build_id(real))
-            newest = status[1] if newest is None else max(newest, status[1])
+            made = stat_of(original(real)) or status  # a copy says when it was copied
+            newest = made[1] if newest is None else max(newest, made[1])
     return tuple(sorted(found.values(), key=lambda b: b.file)), newest
 
 

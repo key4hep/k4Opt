@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 import yaml
 
+import k4opt
 from k4opt.cli import main
 from k4opt.execution import RunError, RunOutcome, _environment, _placement, _restart, _snapshot
 from k4opt.execution.batch import Batch, Timing, _mounts, htcondor
@@ -431,7 +432,7 @@ def unset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         manifest = {"schema": _snapshot.SCHEMA, "sha256": hashlib.sha256().hexdigest(), "files": {}}
         (into / part.name / _snapshot.MANIFEST).write_text(json.dumps(manifest))
         lines = [f"export KEY4HEP_STACK={os.environ['KEY4HEP_STACK']}", "export MY_NOTE=private"]
-        return _environment.Frozen(tuple(lines), (part,), (), (), ())
+        return _environment.Frozen(tuple(lines), (part,), (), (), (), {})
 
     monkeypatch.setattr(_environment, "frozen", frozen)
     monkeypatch.setattr(
@@ -513,6 +514,11 @@ def test_a_study_of_a_local_workspace_is_started_from_a_copy_the_jobs_see(
         "origin": str(workspace),
         "checkouts": {},
         "kept": [],
+        "originals": {
+            f"k4opt-0123456789abcdef/{_environment.PACKAGES}/k4opt": str(
+                Path(k4opt.__file__).resolve().parent
+            )
+        },
     }
     # its values are in the user's own file alone, in the home the jobs have
     assert Path(kept["environment"]["file"]).parent == home / ".config" / "k4opt" / "environments"

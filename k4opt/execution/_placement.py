@@ -94,8 +94,9 @@ class Copied:
     workspace it was taken from (``origin``), how many files and bytes each of the two holds, the
     files of the workspace that were ``left`` out as ones that hold credentials, by their names,
     what git said of what was copied (``checkouts``, by the directory of the copy below ``root``),
-    where the Python code lies that stays in place, not copied (``kept``), and, as it is made, the
-    environment of the ``software``."""
+    where the software lies that stays in place, not copied (``kept``), what the copies of local
+    builds and of k4opt were made from (``originals``, by the directory of the copy below ``root``),
+    and, as it is made, the environment of the ``software``."""
 
     root: Path
     workspace: str | None
@@ -105,6 +106,7 @@ class Copied:
     left: tuple[str, ...] = ()
     checkouts: Mapping[str, Checkout] = field(default_factory=dict)
     kept: tuple[str, ...] = ()
+    originals: Mapping[str, str] = field(default_factory=dict)
     frozen: Frozen | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -115,6 +117,7 @@ class Copied:
             "origin": None if self.origin is None else str(self.origin),
             "checkouts": {name: said.to_dict() for name, said in self.checkouts.items()},
             "kept": list(self.kept),
+            "originals": dict(self.originals),
         }
 
 
@@ -253,7 +256,7 @@ def check_seen(
     from k4opt.software.overlays import is_local, role_of
 
     used = [(str(output), "its output"), (snapshot["root"], "its copies")]
-    used += [(path, "Python code") for path in snapshot["kept"]]
+    used += [(path, "not copied") for path in snapshot["kept"]]
     for name, value in exported(environment).items():
         if name in ("HOME", "K4GEO", "KEY4HEP_STACK") or role_of(name) is not None:
             entries = re.split(r"[:\s]+", value) if name == "LD_PRELOAD" else value.split(":")
@@ -1006,11 +1009,26 @@ def copied(
     counts["software"] = (sum(p.files for p in made.parts), sum(p.size for p in made.parts))
     names = tuple(each.name for each in made.parts)
     package = Path(k4opt.__file__).resolve().parent
-    if (own := checkout_of(package, overlays.packaged(str(package)))) is not None:
-        name = next(each for each in names if each.startswith("k4opt-"))
-        checkouts[f"{name}/{_environment.PACKAGES}/k4opt"] = own
-    left_ = tuple(left)
-    return Copied(into, part.name, names, workspace, counts, left_, checkouts, made.kept, made)
+    originals = dict(made.originals)
+    holds = {name: _snapshot.recorded(into / name) for name in originals}
+    for name in (each for each in names if each.startswith("k4opt-")):
+        at = f"{name}/{_environment.PACKAGES}/k4opt"
+        originals[at], holds[at] = str(package), overlays.packaged(str(package))
+    for at, original in originals.items():
+        if (said := checkout_of(Path(original), holds[at])) is not None:
+            checkouts[at] = said
+    return Copied(
+        into,
+        part.name,
+        names,
+        workspace,
+        counts,
+        tuple(left),
+        checkouts,
+        made.kept,
+        originals,
+        made,
+    )
 
 
 def _of_the_machine(unreachable: Unreachable) -> Unreachable:
@@ -1155,7 +1173,10 @@ def profile_of(launch: Mapping[str, Any]) -> Profile:
             container=tuple(str(word) for word in launch["container"]),
         )
     except (KeyError, TypeError, ValueError) as exc:
-        raise RunError(f"what a command was started with cannot be read: {exc!r}") from None
+        raise RunError(
+            f"what the study was started with cannot be read ({exc!r}): another version of k4opt "
+            "started it. Go on with that one, or start a new study with --reuse"
+        ) from None
 
 
 def write_launch(launch: Mapping[str, Any], directory: Path) -> Path:
@@ -1321,7 +1342,10 @@ def _software(environment: Sequence[str], copy: Copied | None, style: Style) -> 
             shown += [f"{each}" + style.dim(f"  ({name})") for each in used]
     said = style.dim(_counted(copy.counts.get("software")))
     shown.append(f"k4opt and your Python packages{said}, copied")
-    shown += [each + style.dim("  (Python code, not copied: do not change it)") for each in kept]
+    if copy.frozen is not None:
+        built = [homed(each) for each in copy.frozen.originals.values()]
+        shown += [each + style.dim("  (yours, copied)") for each in built]
+    shown += [each + style.dim("  (not copied: do not change it)") for each in kept]
     shown.append(f"the {len(values)} environment variables of your shell")
     if copy.frozen is not None:
         for name in copy.frozen.secrets:

@@ -58,7 +58,10 @@ def _git(args: list[str], cwd: Path, timeout: int = 30) -> str | None:
 
 
 def detect_git(root: Path) -> GitInfo | None:
-    """Return the git revision of ``root`` or ``None`` when unavailable."""
+    """Return the git revision of ``root`` or ``None`` when unavailable; for a copy
+    (:func:`copied`), that of what it was made from."""
+    if (copy := _copy_of(root)) is not None:
+        return copy[1].git
     head = _git(["rev-parse", "HEAD"], root)
     if head is None:
         return None
@@ -100,10 +103,14 @@ class Checkout:
 
 
 _COPIES: dict[Path, Checkout] = {}
+_ORIGINALS: dict[str, str] = {}
 
 
-def copied(copies: Mapping[Path, Checkout]) -> None:
-    """Say that this process runs from ``copies``: what git said of each before it was copied."""
+def copied(copies: Mapping[Path, Checkout], originals: Mapping[str, str] | None = None) -> None:
+    """Say that this process runs from ``copies``: what git said of each before it was copied; and
+    what its software was copied from (``originals``, by the directory of the copy)."""
+    _ORIGINALS.clear()
+    _ORIGINALS.update({os.path.realpath(at): path for at, path in (originals or {}).items()})
     _COPIES.clear()
     _COPIES.update({Path(os.path.realpath(copy)): said for copy, said in copies.items()})
 
@@ -112,6 +119,16 @@ def _copy_of(path: Path) -> tuple[Path, Checkout] | None:
     """The copy (:func:`copied`) the file or directory ``path`` lies in, if it does in one."""
     real = Path(os.path.realpath(path))
     return next(((c, said) for c, said in _COPIES.items() if real.is_relative_to(c)), None)
+
+
+def original(path: str) -> str:
+    """Where the software in the file or directory ``path`` was copied from (:func:`copied`),
+    ``path`` itself for no copy: what it is now, which may have changed since."""
+    real = os.path.realpath(path)
+    for copy, said in _ORIGINALS.items():
+        if real == copy or real.startswith(f"{copy}/"):
+            return said + real.removeprefix(copy)
+    return path
 
 
 def in_copy(path: str | os.PathLike[str]) -> bool:
