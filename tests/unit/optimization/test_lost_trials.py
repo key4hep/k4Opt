@@ -212,7 +212,7 @@ def test_a_filesystem_that_fails_as_a_trial_is_taken_up_again_does_not_end_the_t
     ("raised", "ends"),
     [
         (OSError(errno.ESTALE, "Stale file handle"), None),  # cannot say: still to be evaluated
-        (FileNotFoundError(errno.ENOENT, "No such file or directory"), "error"),  # went: changed
+        (FileNotFoundError(errno.ENOENT, "No such file or directory"), None),  # went: changed
     ],
 )
 def test_inputs_that_cannot_be_listed_end_a_trial_only_where_they_went(

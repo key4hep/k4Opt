@@ -1135,7 +1135,7 @@ def test_a_file_the_problem_names_that_changes_during_a_study_stops_it(
         OptimizationError, match=r"trial 1 stops the study.*changed after the session"
     ):
         run(file_problem, tmp_path / "s", 3, seed=1, evaluators=[sizes], progress=change)
-    assert endings(tmp_path / "s") == ["recorded", "error"]
+    assert endings(tmp_path / "s") == ["recorded", None]  # nothing is known of the second
     assert not (tmp_path / "s" / "trial-000001").exists()
 
 

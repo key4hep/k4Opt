@@ -39,6 +39,7 @@ from typing import Any
 
 from k4opt.errors import K4OptError
 from k4opt.execution import Rejected, RunOutcome
+from k4opt.execution.errors import ChangedError
 from k4opt.frozen import Json
 from k4opt.optimization._checkpoint import StateFiles, encode
 from k4opt.optimization._custom import Custom
@@ -421,6 +422,13 @@ def settle(
         raise OptimizationError(
             f"trial {number} stops the study ({trial_directory(number)} was left running: once "
             f"its record can be read, k4opt optimize --resume keeps it): {exc}"
+        ) from exc
+    except ChangedError as exc:
+        # what every trial runs on changed: no verdict on this one, which stays running. A resume
+        # is refused until that is as it was, and then evaluates the trial again
+        raise OptimizationError(
+            f"trial {number} stops the study ({trial_directory(number)} was left running: once "
+            f"that is as it was, k4opt optimize --resume evaluates it again): {exc}"
         ) from exc
     except Exception as exc:
         error = str(exc) if isinstance(exc, K4OptError) else f"{type(exc).__name__}: {exc}"

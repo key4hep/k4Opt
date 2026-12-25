@@ -21,7 +21,7 @@ their status is recorded but does not decide the candidate's.
 | `rejected` | An evaluator's `check` refused the candidate before anything ran (or a reconstruction job refused an argument). |
 | `malformed` | The strategy proposed values outside the study's domains. Nothing ran. |
 | `unscored` | A nested level found no feasible trial for this one. |
-| `error` | The trial stopped the study: a changed input file, an evaluator breaking its contract, a strategy failure. |
+| `error` | The trial stopped the study: an evaluator breaking its contract, a strategy failure, a file that only this candidate reads and that changed. |
 | `running` | Under way, or without a result yet: left by a stopped session, `--resume` evaluates it again. |
 
 A trial that is not `valid` never gets invented values (0, infinity). Optuna is told that an
@@ -43,6 +43,10 @@ batch system loses its job. k4opt also reads the log of a program that failed: o
 retried twice; a trial whose evaluation is lost three times in one session stops the study, and
 `--resume` evaluates it again. If the study's directory cannot be written, the study stops at
 once. No trial counts towards `--trials` until it has a result.
+
+A study also stops when something all its trials run on changes: the software (a package you
+install meanwhile), an evaluator, a file the problem names. Undo the change and `--resume` evaluates
+the trials that were under way again; to keep the change, start a new study.
 
 ## Exit codes
 

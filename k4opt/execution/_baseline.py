@@ -35,7 +35,7 @@ from k4opt.errors import K4OptError, is_io_failure
 from k4opt.execution._binding import _Binding, _implementations
 from k4opt.execution._stages import Resolved
 from k4opt.execution._work import content
-from k4opt.execution.errors import ProvenanceError, RunError, as_loss
+from k4opt.execution.errors import ChangedError, ProvenanceError, RunError, as_loss
 from k4opt.frozen import FrozenMap, Json, freeze, thaw
 from k4opt.hashing import readable_identity, sha256_of
 from k4opt.problem.candidate import Configuration
@@ -49,10 +49,10 @@ from k4opt.usercode import changed_code, source_of
 
 
 def check_code() -> None:
-    """Raise :class:`ProvenanceError` if k4opt's files are no longer those this process
+    """Raise :class:`ChangedError` if k4opt's files are no longer those this process
     identified."""
     if not code_unchanged():
-        raise ProvenanceError(
+        raise ChangedError(
             "k4opt's code changed on disk after this process first identified it, so its "
             "records could not say which code ran; start a new process"
         )
@@ -333,7 +333,7 @@ class Baseline:
             )
 
     def verify_inputs(self) -> None:
-        """Raise :class:`ProvenanceError` if a file the stages read is not the file it was when the
+        """Raise :class:`ChangedError` if a file the stages read is not the file it was when the
         session opened: other bytes, or now readable or unreadable, or if the directories the
         problem names (a reconstruction's job and data) no longer hold the files they held, a
         file added as much as one removed. A file is hashed again only when its size, times or
@@ -346,9 +346,9 @@ class Baseline:
             except OSError as exc:
                 if is_io_failure(exc):  # the filesystem cannot list them: no file came or went
                     raise
-                raise ProvenanceError(f"the files the stages read cannot be listed: {exc}") from exc
+                raise ChangedError(f"the files the stages read cannot be listed: {exc}") from exc
             except K4OptError as exc:  # a directory gone, a link loop made since
-                raise ProvenanceError(f"the files the stages read cannot be listed: {exc}") from exc
+                raise ChangedError(f"the files the stages read cannot be listed: {exc}") from exc
             added = sorted(now_listed.keys() - self.files.keys())
             gone = sorted(self.files.keys() - now_listed.keys())
             if added or gone:
@@ -356,7 +356,7 @@ class Baseline:
                     *(f"{label} appeared" for label in added),
                     *(f"{label} went" for label in gone),
                 ]
-                raise ProvenanceError(
+                raise ChangedError(
                     f"{'; '.join(said)} after the session opened; evaluate the candidates of a "
                     "problem with the same files"
                 )
@@ -365,14 +365,14 @@ class Baseline:
             # cannot say raises, which is no change)
             now = readable_identity(file) if opened is None else _identity_now(file, label)
             if now != opened:
-                raise ProvenanceError(
+                raise ChangedError(
                     f"{label}: {file} changed after the session opened ({_described(opened)} "
                     f"then, {_described(now)} now); evaluate the candidates of a problem with the "
                     "same files"
                 )
 
     def verify(self, local: bool = True, made: Collection[str] = ()) -> None:
-        """Raise :class:`ProvenanceError` if the environment, k4opt's code, a file the stages read,
+        """Raise :class:`ChangedError` if the environment, k4opt's code, a file the stages read,
         what the geometry's external references read, the identity of an implementation or a
         module it imports changed since the session opened. The files of a local build are looked at
         only with ``local`` (tens of milliseconds for a virtual environment): before a record is
@@ -400,7 +400,7 @@ class Baseline:
         no path its stages looked for in vain can be found (:meth:`remember_looked`)."""
         changed = changed_inputs(self._inputs)
         if changed:
-            raise ProvenanceError(
+            raise ChangedError(
                 f"{', '.join(changed)}, read by stages of this session, changed after a record "
                 "named it; the candidates of a session read the same files"
             )
@@ -462,14 +462,14 @@ class Baseline:
             assert isinstance(source, Mapping)
             now = source_of(implementation)
             if any(now.get(key) != source.get(key) for key in ("path", "sha256", "helpers")):
-                raise ProvenanceError(
+                raise ChangedError(
                     f"evaluator {name!r}: its class was loaded again in this process, through "
                     f"{now.get('reference')}, which may have changed it; open the session in a new "
                     "process"
                 )
             changed = changed_code(implementation)
             if changed:
-                raise ProvenanceError(
+                raise ChangedError(
                     f"evaluator {name!r}: {', '.join(changed)} changed after the session loaded "
                     "it; evaluate with the code it was loaded with, or open a new session in a new "
                     "process"
@@ -510,7 +510,7 @@ class Baseline:
         for ref, opened in self.externals.items():
             if now.get(ref) != thaw(opened):
                 path = (now.get(ref) or {}).get("path") or "no file"
-                raise ProvenanceError(
+                raise ChangedError(
                     f"geometry: {ref} does not read the files it read when the session opened "
                     f"(now {path}); the candidates of a session start from one geometry"
                 )
@@ -528,7 +528,7 @@ class Baseline:
             if now is None:  # it could not be read: gone, or the filesystem failing to say
                 _identity_now(path, name)
             if now != thaw(opened):
-                raise ProvenanceError(
+                raise ChangedError(
                     f"{name}: {opened['path']} changed after the session opened; the candidates "
                     "of a session run the same programs"
                 )
@@ -544,7 +544,7 @@ class Baseline:
         for name, then in opened.items():
             now = os.environ.get(name)
             if now != then:
-                raise ProvenanceError(
+                raise ChangedError(
                     f"{name} changed after the session opened ({then!r} then, {now!r} now); the "
                     "candidates of a session run in one environment"
                 )
@@ -555,7 +555,7 @@ class Baseline:
                 return
         changed = software.differences(Software.now())
         if changed:
-            raise ProvenanceError(
+            raise ChangedError(
                 f"the software changed after the session opened: {'; '.join(changed)}; the "
                 "candidates of a session run on one software"
             )
