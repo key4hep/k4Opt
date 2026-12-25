@@ -22,11 +22,9 @@ nested optimization, and for a stage whose output was reused, the record of the 
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 import os
-import pwd
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -590,7 +588,7 @@ def requirements(
         found.append(_evaluator(name, entry, identity, store, at))
     for r in found:
         if r.kind in ("package", "code") and r.used_by and r.unproven:
-            gaps.add(f"{r.label}: {_unproven(r)}", f"{os.path.basename(r.label)}: {_unproven(r)}")
+            gaps.add(f"{r.label}: {_unproven(r)}", f"{public_name(r.entry or {})}: {_unproven(r)}")
     problems = tuple(
         dict.fromkeys(str(p) for each in documents for p in each.get("problems") or ())
     )
@@ -746,14 +744,25 @@ def public_name(origin: Mapping[str, Any]) -> str:
     return str(origin.get("package") or "") or _named_in_public(str(origin.get("prefix")))
 
 
+_HOMES = ("home", "homes", "user", "users")
+
+
 def _named_in_public(path: str) -> str:
-    """The last part of ``path``; ``home`` for a home directory (``/home/j/jdoe``,
-    ``/eos/user/j/jdoe``), whose last part is the account's name."""
-    name = os.path.basename(path.rstrip("/"))
-    accounts = {os.path.basename(os.path.expanduser("~").rstrip("/"))}
-    with contextlib.suppress(KeyError):  # an account unknown here, in a container say
-        accounts.add(pwd.getpwuid(os.getuid()).pw_name)
-    return "home" if name in accounts else name
+    """The last part of ``path``; ``home`` for an account's own directory, whose last part is its
+    name."""
+    path = os.path.normpath(path)
+    return "home" if _is_home(path) else os.path.basename(path)
+
+
+def _is_home(path: str) -> bool:
+    """Whether ``path`` is the home directory here, or lies where accounts have their own:
+    ``/home/jdoe``, ``/eos/home-j/jdoe``, and below the first letter of its name
+    ``/eos/user/j/jdoe``, ``/afs/cern.ch/work/j/jdoe``."""
+    if path == os.path.normpath(os.path.expanduser("~")):
+        return True
+    parent, name = os.path.split(path)
+    above = os.path.basename(parent)
+    return bool(name) and (above.lower() in _HOMES or above in (f"home-{name[0]}", name[0]))
 
 
 def _kept_files(files: Mapping[str, Any], store: Store, at: str) -> list[Check]:
