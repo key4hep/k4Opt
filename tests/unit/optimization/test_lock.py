@@ -20,6 +20,7 @@ from k4opt.optimization import OptimizationError
 from k4opt.optimization._lock import Lock
 from tests.support.common import tree_digest
 from tests.support.evaluators import trade_off
+from tests.support.in_place import K4OPT
 from tests.support.studies import optimize_problem, write_study
 from tests.unit.optimization.conftest import GRID, endings, evaluator_from, ledger
 
@@ -134,9 +135,7 @@ def _optimize_command(problem: Path, output: Path, evaluator: str, *extra: str) 
     one-document study ``problem``, with ``evaluator`` for ``test.trade_off``."""
     study = write_study(problem, grid={"radius": [200.0, 300.0]})
     return [
-        sys.executable,
-        "-m",
-        "k4opt",
+        *K4OPT,
         "optimize",
         str(study),
         "--evaluator",

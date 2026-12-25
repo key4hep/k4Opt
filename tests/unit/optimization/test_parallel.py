@@ -13,7 +13,6 @@ import json
 import os
 import signal
 import subprocess
-import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -24,6 +23,7 @@ from k4opt.execution import Activity, Evaluations
 from k4opt.frozen import same_json
 from k4opt.optimization import OptimizationError, load_results
 from tests.support import stack
+from tests.support.in_place import K4OPT
 from tests.support.stack import alive, eventually
 from tests.support.studies import optimize_problem, write_study
 from tests.unit.optimization.conftest import RADIUS, STRATEGY_KWARGS, Told, endings, evaluator_from
@@ -445,9 +445,7 @@ def _optimize(problem: Path, output: Path, evaluator: str, *extra: str) -> list[
     one-document study ``problem``, with ``evaluator`` for ``test.trade_off``."""
     study = write_study(problem, grid={RADIUS: [150.0, 200.0, 250.0, 300.0]})
     return [
-        sys.executable,
-        "-m",
-        "k4opt",
+        *K4OPT,
         "optimize",
         str(study),
         "--evaluator",
