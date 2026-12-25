@@ -433,7 +433,7 @@ def test_setup_says_that_a_container_without_strace_keeps_others_from_reusing(
     def said(name: str, strace: str | None) -> str | None:
         bin_ = tmp_path / name
         bin_.mkdir()
-        (bin_ / "python").symlink_to(sys.executable)
+        (bin_ / "python3").symlink_to(sys.executable)
         (bin_ / "true").symlink_to("/usr/bin/true")
         if strace is not None:
             (bin_ / "strace").write_text(f"#!/bin/sh\n{strace}\n")
