@@ -65,7 +65,8 @@ Running on Slurm (profile perlmutter, from ~/.config/k4opt/profiles.yaml)
   jobs       up to 50 at once, at most 4 h and 4 GB each (--jobs, --runtime, --memory)
   output     /pscratch/sd/j/jdoe/runs/my-study  (results, and each task's log)
   software   Key4hep devkey-head/Tue/x86_64-el9-gcc16-opt
-             your Python packages (5120 files, 95 MB), copied
+             k4opt and your Python packages (5120 files, 95 MB), copied
+             the 187 environment variables of your shell
   k4opt      ~/k4Opt (commit 1a2b3c4)
   code       ~/my-workspace (214 files, 1 MB), copied
   copies     /pscratch/sd/j/jdoe/runs/.k4opt/snapshots
@@ -73,10 +74,17 @@ Running on Slurm (profile perlmutter, from ~/.config/k4opt/profiles.yaml)
   job logs   ~/.cache/k4opt/slurm  (what Slurm writes of each job)
 ```
 
-**Read the `software` lines.** They are what every job sets up, starting from an empty
-environment: the stack your shell has set up, and your Python packages. Anything else you did by
-hand in your shell is not in them, and so is not used. If your study needs such a step, write it
-in a [profile](#write-a-profile).
+**Read the `software` lines.** Every job runs in the environment of the shell you started k4opt
+from: the same Key4hep build, your Python packages and their programs, and the variables you
+exported, such as `LD_LIBRARY_PATH` or a constant your evaluator reads.
+
+- Local software that is not Python (a C++ build, your own k4geo) is listed by the variable that
+  leads to it and is **not copied**. Put it on a filesystem the compute nodes see. Changing it while
+  the study runs stops the study, so install a rebuild into another directory.
+- A variable that names a credential, or whose value looks like one, does not reach the jobs.
+
+[What k4opt copies and what it does not](../reference/profiles.md#what-is-settled-automatically)
+has the details.
 
 Each task runs as one Slurm job. It asks for the processors the task keeps busy and the memory and
 run time you chose, and never for a whole node unless your profile's QOS gives one. Nothing of your

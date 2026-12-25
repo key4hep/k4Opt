@@ -450,10 +450,10 @@ def test_a_bare_library_name_is_looked_up_on_the_library_path(
 
 def test_what_is_installed_under_usr_local_is_local(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(overlays.os.path, "exists", lambda path: True)
-    assert overlays._is_local("/usr/local/lib")
-    assert overlays._is_local("/usr/local/lib/python3.14/site-packages")
-    assert not overlays._is_local("/usr/lib64")
-    assert not overlays._is_local("/usr/localized")
+    assert overlays.is_local("/usr/local/lib")
+    assert overlays.is_local("/usr/local/lib/python3.14/site-packages")
+    assert not overlays.is_local("/usr/lib64")
+    assert not overlays.is_local("/usr/localized")
 
 
 def test_a_variable_named_like_the_site_directories_is_compared(tmp_path: Path) -> None:

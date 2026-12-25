@@ -77,6 +77,16 @@ def local_paths(paths: Collection[Path], mountinfo: str | None = None) -> list[s
     return why
 
 
+def of_the_image(path: Path) -> bool:
+    """Whether ``path`` lies, in a container, on its image: the root filesystem, on which every
+    other one is mounted."""
+    try:
+        points = mounts(Path("/proc/self/mountinfo").read_text(encoding="utf-8"))
+    except OSError:
+        return False
+    return mount_of(os.path.realpath(path), points)[0] == "/"
+
+
 def _forms(path: str, hops: int = 40) -> Iterable[str]:
     """The places ``path`` (absolute) passes through: where each link on its way lies, then
     what it resolves to. A job follows the same links, and must find each of them."""

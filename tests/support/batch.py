@@ -41,6 +41,7 @@ from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 from typing import Any
 
+from k4opt.execution import _placement
 from k4opt.execution.batch import (
     JobInfo,
     JobRequest,
@@ -49,6 +50,7 @@ from k4opt.execution.batch import (
     SchedulerError,
     SubmissionRefusedError,
 )
+from k4opt.execution.profiles import Profile
 from k4opt.software import compared_variables
 from k4opt.software.identity import is_credential
 from k4opt.software.recipe import PASSED, Recipe
@@ -330,6 +332,17 @@ def _alive(pid: int) -> bool:
     except OSError:
         return False
     return stat.rpartition(")")[2].split()[0] != "Z"
+
+
+def launch_of(
+    profile: Profile,
+    jobs: int,
+    copy: _placement.Copied | None = None,
+    cwd: Path | None = None,
+) -> dict[str, Any]:
+    """The launch of a command on ``profile``, whose environment is kept as that command does."""
+    kept = _placement.keep_environment(profile, lambda paths: [])
+    return _placement.launch_of(profile, jobs, copy, kept, cwd)
 
 
 def recipe_for_this_process() -> Recipe:

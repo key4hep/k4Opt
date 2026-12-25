@@ -260,22 +260,18 @@ def placed(
             workspace,
             output,
             unreachable,
-            python=not profile.environment,
+            software=not profile.environment,
             bar=_placement.progress_bar(err, output.parent / _placement.SNAPSHOTS),
         )
-        profile = _placement.settled(
-            profile,
-            unreachable=unreachable,
-            python=None if copy is None else copy.python,
-            root=None if copy is None else copy.root,
-        )
-        # what the environment derives from where it runs: found here, left out everywhere
-        steps("checking what the jobs' environment depends on")
-        environment = _placement.with_context(
-            profile.environment, profile.directory, cwd=_run_from(copy, output, unreachable)[1]
-        )
-        profile = replace(profile, environment=environment)
-        steps.done()
+        profile = _placement.settled(profile, unreachable=unreachable, frozen=copy.frozen)
+        if copy.frozen is None:  # what a profile's own lines derive from where they run
+            _placement.private(profile.directory)  # which their recipe is written into
+            steps("checking what the jobs' environment depends on")
+            environment = _placement.with_context(
+                profile.environment, profile.directory, cwd=_run_from(copy, output, unreachable)[1]
+            )
+            profile = replace(profile, environment=environment)
+            steps.done()
     unseen = unreachable([profile.directory])
     if unseen:
         raise RunError("; ".join(unseen))
@@ -286,7 +282,13 @@ def placed(
     here, there = _run_from(copy, output, unreachable)
     if recorded is not None and recorded.get("cwd"):  # where its recipe ran, wherever given now
         there = Path(recorded["cwd"])
-    launch = _placement.launch_of(profile, capacity, copy, there)
+    _placement.private(profile.directory)  # which the jobs read the environment from
+    kept = (
+        _placement.keep_environment(profile, unreachable)
+        if recorded is None
+        else recorded["environment"]
+    )
+    launch = _placement.launch_of(profile, capacity, copy, kept, there)
     path = _placement.write_launch(launch, profile.directory)
     _started(steps, profile, there)
     _restart.restart(profile, argv_of(relocated(args, copy, here)), path, there)
@@ -436,9 +438,11 @@ def _verified(launch: Mapping[str, Any]) -> None:
     from k4opt.execution import _snapshot
 
     said = launch.get("snapshot")
-    for kind in ("workspace", "python"):
-        if said is not None and said[kind] is not None:
-            _snapshot.verified(Path(said["root"]) / said[kind])
+    if said is None:
+        return
+    for name in (said["workspace"], *said["software"]):
+        if name is not None:
+            _snapshot.verified(Path(said["root"]) / name)
 
 
 def _recorded_copy(launch: Mapping[str, Any], err: TextIO) -> Any:
@@ -463,7 +467,7 @@ def _recorded_copy(launch: Mapping[str, Any], err: TextIO) -> Any:
                 f"of {origin} changed since, and are not used",
                 file=err,
             )
-    return _placement.Copied(root, said["workspace"], said["python"], origin, counts)
+    return _placement.Copied(root, said["workspace"], tuple(said["software"]), origin, counts)
 
 
 def relocated(args: argparse.Namespace, copy: Any, cwd: Path) -> argparse.Namespace:

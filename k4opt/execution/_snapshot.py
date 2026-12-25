@@ -1,23 +1,21 @@
 """Internal: a copy of what a study runs, where the jobs of a batch system see it.
 
 A job reads the study's workspace (its problem, its evaluators' files) and runs k4opt and the
-Python packages of its environment at the same paths as the coordinator. Where those lie on a
-disk of the machine a study is started on, they are copied first: a *snapshot*, made of parts,
-each a directory named by what it holds (``workspace-<digest>``, ``python-<digest>``), so that
-the same files are copied once however many studies run them, and a study keeps running what it
-was started with whatever is edited meanwhile.
+Python packages of its environment at the same paths as the coordinator. They are copied first:
+a *snapshot*, made of parts, each a directory named by what it holds (``workspace-<digest>``,
+``python-<digest>``), so that the same files are copied once however many studies run them, and a
+study keeps running what it was started with whatever is edited meanwhile.
 
 A part holds files and ``snapshot.json`` (the SHA-256 of the part and of each file), and nothing
 that names where it is: it can be moved, or sent elsewhere, as it is. Whoever uses one says where
-it is found (:func:`environment` takes the directory): today a directory beside a study's
-output, on a filesystem the batch system's machines share.
+it is found: today a directory beside a study's output, on a filesystem the batch system's
+machines share.
 
 * ``workspace``: the files of a workspace. In a git checkout, the tracked files and those git
   does not ignore; otherwise every file but those of version control, caches, virtual
   environments and what k4opt wrote (a study's or a candidate's directory).
-* ``python``: the packages of a virtual environment (its ``site-packages``), and k4opt itself
-  from wherever this process imported it, so that a k4opt installed for development (in place)
-  is the one that runs. Its directory goes on ``PYTHONPATH``, before the stack's own packages.
+* ``k4opt``, ``python``, ``bin`` and ``site``: what makes the environment the study was started
+  in, without the machine it was started on (:mod:`k4opt.execution._environment`).
 """
 
 from __future__ import annotations
@@ -27,18 +25,14 @@ import hashlib
 import json
 import os
 import secrets
-import shlex
 import shutil
-import site
 import stat
 import subprocess
-import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
-import k4opt
 from k4opt.credentials import credentials_named, of_the_account
 from k4opt.execution.errors import RunError
 from k4opt.hashing import read_sha256
@@ -86,7 +80,7 @@ def workspace_files(root: Path, left: list[str] | None = None) -> dict[str, Path
     output, which others may read."""
     listed = _git_files(root)
     if listed is None:
-        listed = _walked(root)
+        listed = list(walked(root))
     else:
         none: dict[str, bool] = {}
         listed = [name for name in listed if not _generated(root, name, none)]
@@ -104,7 +98,7 @@ def workspace_files(root: Path, left: list[str] | None = None) -> dict[str, Path
 
 def _generated(root: Path, name: str, none: dict[str, bool]) -> bool:
     """Whether the file ``name`` of the workspace ``root`` lies in a directory that is none of
-    it (:func:`_walked` leaves out the same); ``none`` keeps what was found of each directory."""
+    it (:func:`walked` leaves out the same); ``none`` keeps what was found of each directory."""
     parts = name.split("/")[:-1]
     for depth in range(1, len(parts) + 1):
         directory = "/".join(parts[:depth])
@@ -148,8 +142,9 @@ def _git_files(root: Path) -> list[str] | None:
     return [os.fsdecode(name) for name in done.stdout.split(b"\0") if name]
 
 
-def _walked(root: Path) -> list[str]:
-    found: list[str] = []
+def walked(root: Path) -> Iterator[str]:
+    """The files below ``root`` by path relative to it, but what no copy holds: version control,
+    caches, virtual environments and what k4opt wrote."""
     for directory, names, files in os.walk(root):
         here = Path(directory)
         if here != root and (
@@ -158,97 +153,12 @@ def _walked(root: Path) -> list[str]:
             names[:] = []  # a virtual environment, or what k4opt wrote: none of the workspace
             continue
         names[:] = sorted(name for name in names if name not in _SKIPPED)
-        found += [(here / name).relative_to(root).as_posix() for name in files]
-    return found
-
-
-PACKAGES = "site-packages"
-"""Where in the ``python`` part the packages are: named as an environment's own, so that what
-keeps a study's software records them as the installed distributions they are (name and
-version: public), not file by file."""
+        yield from ((here / name).relative_to(root).as_posix() for name in files)
 
 
 PAYLOAD_MARKER = ".k4opt-payload"
 """The file that marks a directory on ``sys.path`` as a payload of k4opt
 (:mod:`k4opt.execution._entry`): the packages the stack lacks, which ``setup.sh --host`` made."""
-
-
-def _payloads() -> list[Path]:
-    """The payloads of k4opt on this process's ``sys.path``."""
-    return [
-        Path(entry)
-        for entry in dict.fromkeys(sys.path)
-        if entry and os.path.isfile(os.path.join(entry, PAYLOAD_MARKER))
-    ]
-
-
-def python_files() -> dict[str, Path]:
-    """The Python packages this process runs with that a stack does not bring: those of its
-    virtual environment, if it runs in one, those of a payload of k4opt on its path (a k4opt
-    that entered a profile's software: :mod:`k4opt.execution._entry`), and k4opt from where it was
-    imported (through a payload's link: its files); by path below the directory that goes on
-    ``PYTHONPATH``. Raises :class:`~k4opt.execution.RunError` for another package installed in
-    place (for development): it would be left behind."""
-    found: dict[str, Path] = {}
-    if sys.prefix != sys.base_prefix:
-        for directory in site.getsitepackages():
-            if not os.path.realpath(directory).startswith(os.path.realpath(sys.prefix) + os.sep):
-                continue
-            root = Path(directory)
-            for name in _walked(root):
-                top = name.split("/", 1)[0]
-                if top.endswith(".pyc") or top == "k4opt" or _installer(top):
-                    continue
-                if top.startswith("__editable__") or top.endswith(".egg-link"):
-                    if "k4opt" in top:
-                        continue  # taken below, from where it is
-                    raise RunError(
-                        f"{root / top}: a package installed in place (pip install -e) cannot be "
-                        "copied for the batch system's machines; install it normally, or put "
-                        "its checkout and this environment on a filesystem they see"
-                    )
-                if top.endswith(".pth"):
-                    raise RunError(
-                        f"{root / top}: Python reads a .pth file only in a site directory, and "
-                        "the copy for the batch system's machines goes on PYTHONPATH, where it "
-                        "would be ignored; install the package that made it without one, or put "
-                        "this environment on a filesystem they see"
-                    )
-                found[f"{PACKAGES}/{name}"] = root / name
-    for root in _payloads():
-        for name in _walked(root):
-            top = name.split("/", 1)[0]
-            if top.endswith(".pyc") or top in ("k4opt", PAYLOAD_MARKER) or _installer(top):
-                continue
-            if top.endswith(".pth"):
-                raise RunError(f"{root / top}: a payload of k4opt holds no .pth file")
-            found[f"{PACKAGES}/{name}"] = root / name
-    package = Path(k4opt.__file__).resolve().parent  # through a payload's link: its files
-    for name in _walked(package):
-        if not name.endswith(".pyc"):
-            found[f"{PACKAGES}/k4opt/{name}"] = package / name
-    # a link that leads nowhere is nothing Python can import: left out
-    return dict(sorted((name, path) for name, path in found.items() if path.exists()))
-
-
-UNUSED = (
-    "pip",
-    "setuptools",
-    "wheel",
-    "_distutils_hack",
-    "distutils-precedence.pth",
-    "_virtualenv.py",
-    "_virtualenv.pth",
-)
-"""What a virtual environment holds to install packages, which nothing a study runs imports:
-never copied (a third of an environment's files). Its scripts (``bin``) are not copied either:
-a job runs Python modules, from its interpreter."""
-
-
-def _installer(top: str) -> bool:
-    """Whether ``top``, an entry of ``site-packages``, is one of :data:`UNUSED` or its metadata."""
-    name = top.split("-", 1)[0] if top.endswith(".dist-info") else top
-    return name in UNUSED
 
 
 def links_of(files: Mapping[str, Path]) -> dict[str, str]:
@@ -473,16 +383,6 @@ def changed(part: Path, files: Mapping[str, Path]) -> int:
     then = recorded(part)
     _, now, _ = digest_of(files)
     return sum(1 for name in {*then, *now} if then.get(name) != now.get(name))
-
-
-def environment(root: Path | str, python: str | None) -> list[str]:
-    """The lines of a recipe that make the software of a snapshot found in the directory
-    ``root``, after those that set up the stack: its ``python`` part before the stack's own
-    packages. None for a snapshot without one."""
-    if python is None:
-        return []
-    path = shlex.quote(os.path.join(os.fspath(root), python, PACKAGES))
-    return [f'export PYTHONPATH={path}"${{PYTHONPATH:+:$PYTHONPATH}}"']
 
 
 def _too_large(files: Mapping[str, Path], size: int, limit: int) -> str:

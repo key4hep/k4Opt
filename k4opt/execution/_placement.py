@@ -4,27 +4,29 @@ set up by hand.
 A batch profile may say nothing but that it is one (the built-in ``condor``, ``slurm``). What a
 batch of its jobs needs is then settled from where the command is given, said, and kept:
 
-* the **environment** its jobs set their software up with: the Key4hep stack this shell set up
-  (``source $KEY4HEP_STACK``, the very build), then the Python packages of its virtual
-  environment; and a ``HOME`` the batch system's machines have, where this machine's is a disk of
-  its own;
+* the **environment** its jobs run in: the one of this shell, with its Python code from copies
+  (:mod:`k4opt.execution._environment`), and a ``HOME`` the batch system's machines have, where
+  this machine's is a disk of its own;
 * **where the batch system writes** what it keeps of each job: a directory of k4opt's own
   below that ``HOME`` (:attr:`~k4opt.execution.batch.Scheduler.defaults`);
 * **how long a job may run**, which nothing can tell from a study: asked for
   (:func:`asked_runtime`), never assumed;
-* **a copy of the code** (:mod:`k4opt.execution._snapshot`), where the workspace of the study or
-  the Python packages lie on a disk the batch system's machines do not see: beside the study's
-  output, which they must see anyway.
+* **a copy of the code** (:mod:`k4opt.execution._snapshot`), beside the study's output, which the
+  batch system's machines must see anyway.
 
 All of it is printed before anything is submitted (:func:`described`): what runs is what the
 lines say. It is written down as a *launch* (:func:`write_launch`), which the command started
 again under the recipe reads in place of settling anything again (the environment it would
 settle from is no longer the shell's), and which a study keeps (``launch.json``), so that a
-resume runs on what the study was started with.
+resume runs on what the study was started with. A launch names the environment, never a value of
+it: others may read a study, and a variable may hold anything. The values are in a file of the
+person's own (:func:`keep_environment`).
 """
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import itertools
 import json
 import os
@@ -43,7 +45,8 @@ from pathlib import Path
 from typing import Any, NamedTuple, TextIO
 
 from k4opt.auth.key import offered
-from k4opt.execution import _kerberos, _snapshot
+from k4opt.execution import _environment, _kerberos, _snapshot
+from k4opt.execution._environment import Bar, Frozen, Unreachable
 from k4opt.execution.batch import kinds
 from k4opt.execution.errors import RunError
 from k4opt.execution.profiles import (
@@ -73,29 +76,33 @@ CHOICES = (20 * 60, 3600, 2 * 3600, 8 * 3600, 86400, 3 * 86400, 7 * 86400)
 """The run times a person is offered, in seconds (also CERN's job flavours, named beside them on
 HTCondor)."""
 
-type Unreachable = Callable[[Sequence[Path]], list[str]]
-"""What says why the machines of a batch system would not see paths this machine sees."""
+ENVIRONMENTS = Path("k4opt") / "environments"
+"""Where the environments studies were started in are kept, in the user's configuration directory:
+beside the profiles, not in a cache, which people empty: a study without its environment cannot
+resume."""
 
 
 @dataclass(frozen=True, slots=True)
 class Copied:
     """The copy of what a study runs: the directory ``root`` its parts are in, the names of its
-    ``workspace`` and ``python`` parts (``None``: not copied, used where it is), the workspace
-    it was taken from (``origin``), how many files and bytes each part holds, and the files of the
-    workspace that were ``left`` out as ones that hold credentials, by their names."""
+    ``workspace`` part and of those of its ``software`` (none where a profile sets that up), the
+    workspace it was taken from (``origin``), how many files and bytes each of the two holds, the
+    files of the workspace that were ``left`` out as ones that hold credentials, by their names,
+    and, as it is made, the environment of the ``software``."""
 
     root: Path
     workspace: str | None
-    python: str | None
+    software: tuple[str, ...]
     origin: Path | None
     counts: Mapping[str, tuple[int, int]]
     left: tuple[str, ...] = ()
+    frozen: Frozen | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "root": str(self.root),
             "workspace": self.workspace,
-            "python": self.python,
+            "software": list(self.software),
             "origin": None if self.origin is None else str(self.origin),
         }
 
@@ -139,17 +146,14 @@ def settled(
     profile: Profile,
     *,
     unreachable: Unreachable | None = None,
-    python: str | None = None,
-    root: Path | None = None,
+    frozen: Frozen | None = None,
 ) -> Profile:
     """``profile`` with what it leaves unsaid settled from this process's environment: its
-    ``environment`` (with the ``python`` part of the snapshot in ``root``, if one was made, in
-    place of the virtual environment) and the directory its batch system writes in; and, first,
-    ``HOME``,
-    where its lines do not set it: the home the jobs have, so that the coordinator and every
-    job read the same files from it (``~/.rootrc``, what a program finds there). How long a job
-    may run is not settled here. Raises :class:`~k4opt.execution.profiles.ProfileError` where
-    the environment says too little."""
+    ``environment`` (the one ``frozen``, once its copies were made) and the directory its batch
+    system writes in; and, first, ``HOME``, where its lines do not set it: the home the jobs have,
+    so that the coordinator and every job read the same files from it (``~/.rootrc``, what a program
+    finds there). How long a job may run is not settled here. Raises
+    :class:`~k4opt.execution.profiles.ProfileError` where the environment says too little."""
     if unreachable is None:
         from k4opt.execution.batch._mounts import local_paths
 
@@ -160,8 +164,14 @@ def settled(
     if not environment or "directory" not in settings or not homed:
         home, _ = shared_home(unreachable)
         if not environment:
-            environment = derived_environment(home, python, root)
-        elif not homed:
+            if not os.environ.get("KEY4HEP_STACK"):
+                raise ProfileError(
+                    "no Key4hep stack is set up in this shell (KEY4HEP_STACK is not set), which "
+                    "the jobs would run on: source the stack first, or say it in a profile "
+                    "(environment: [...])"
+                )
+            environment = [] if frozen is None else list(frozen.lines)
+        if not homed:
             environment = [f"export HOME={shlex.quote(str(home))}", *environment]
         if "directory" not in settings:
             defaults = profile.scheduler.defaults(home)
@@ -207,27 +217,90 @@ def resumed(
     )
 
 
-def derived_environment(home: Path | None, python: str | None, root: Path | None) -> list[str]:
-    """The lines that set up, from nothing, the software this shell runs: the Key4hep stack it
-    set up; ``home`` as ``HOME``, if given; then the ``python`` part of the snapshot in
-    ``root``, or the virtual environment that is active."""
-    stack = os.environ.get("KEY4HEP_STACK")
-    if not stack:
-        raise ProfileError(
-            "no Key4hep stack is set up in this shell (KEY4HEP_STACK is not set), so k4opt "
-            "cannot tell what the jobs should set up: source the stack first, or say it in a "
-            "profile (environment: [...])"
+def environments(unreachable: Unreachable) -> Path | None:
+    """The directory the environments of studies are kept in, where every machine a study may be
+    resumed on sees it: in ``$XDG_CONFIG_HOME``, or in ``.config`` of the home the jobs have
+    (:func:`shared_home`); ``None`` if there is none."""
+    given = os.environ.get("XDG_CONFIG_HOME")
+    if given and not unreachable([Path(given)]):
+        return Path(os.path.abspath(given)) / ENVIRONMENTS
+    try:
+        return shared_home(unreachable)[0] / ".config" / ENVIRONMENTS
+    except ProfileError:
+        return None
+
+
+def keep_environment(profile: Profile, unreachable: Unreachable) -> dict[str, Any]:
+    """Keep the environment of ``profile`` for as long as a study may be resumed, in a file its
+    owner alone can read, and return how a launch names it: the ``file``, its SHA-256 and the names
+    of the ``variables`` it sets. Without a home the jobs have, it is kept where the profile keeps
+    what its jobs are given."""
+    directory = environments(unreachable) or profile.directory
+    text = json.dumps(list(profile.environment), indent=1) + "\n"
+    sha256 = hashlib.sha256(text.encode()).hexdigest()
+    private(directory)
+    path = directory / f"environment-{sha256[:16]}.json"
+    try:
+        with contextlib.suppress(FileExistsError):  # the same content: the same environment
+            publish(path, text, private=True)
+    except OSError as exc:
+        raise RunError(_unwritable(directory, exc)) from None
+    names = [found[1] for line in profile.environment if (found := _EXPORT.match(line))]
+    return {"file": str(path), "sha256": sha256, "variables": sorted(set(names))}
+
+
+_EXPORT = re.compile(r"export\s+([A-Za-z_]\w*)=")
+
+
+def environment_of(launch: Mapping[str, Any]) -> tuple[str, ...]:
+    """The lines of the environment a ``launch`` names (:func:`keep_environment`). Raises
+    :class:`RunError` if its file is gone, or is not the one that was kept."""
+    kept = launch["environment"]
+    try:
+        text = Path(kept["file"]).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise RunError(
+            f"{kept['file']}, which holds the environment the study was started in, cannot be "
+            f"read: {exc.strerror or exc}. Only the user who started the study can resume it, "
+            "while that file is there. To go on without it, start a new study with --reuse"
+        ) from None
+    if hashlib.sha256(text.encode()).hexdigest() != kept["sha256"]:
+        raise RunError(
+            f"{kept['file']}, which holds the environment the study was started in, was changed "
+            "since. Start a new study with --reuse"
         )
-    lines = []
-    if home is not None:  # first: what the stack sets up from HOME (JULIA_PROJECT) reads this one
-        lines.append(f"export HOME={shlex.quote(str(home))}")
-    lines.append(f"source {shlex.quote(stack)}")
-    if python is not None:
-        assert root is not None
-        lines += _snapshot.environment(root, python)
-    elif os.environ.get("VIRTUAL_ENV"):
-        lines.append(f"source {shlex.quote(os.environ['VIRTUAL_ENV'] + '/bin/activate')}")
-    return lines
+    return tuple(str(line) for line in json.loads(text))
+
+
+def private(directory: Path) -> None:
+    """Make ``directory``, for files with values of variables, or raise :class:`RunError` if it
+    cannot be written, or if others can read what is in it: on AFS, the access list of a directory
+    says who can, whatever the mode of a file is."""
+    writable(directory)
+    if not os.path.realpath(directory).startswith("/afs/"):
+        return
+    try:
+        listed = subprocess.run(
+            ["fs", "listacl", str(directory)],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        ).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return
+    mine = (pwd.getpwuid(os.getuid()).pw_name, "system:administrators")
+    normal = listed.partition("Normal rights:")[2].partition("Negative rights:")[0]
+    given = [line.split() for line in normal.splitlines() if line.strip()]
+    others = [who for who, rights in given if "r" in rights and who not in mine]
+    if others:
+        raise RunError(
+            f"{directory} can be read by {', '.join(others)}, and k4opt keeps the values of your "
+            "environment variables there. Make it yours alone, then start k4opt again:\n"
+            f"fs setacl {shlex.quote(str(directory))} "
+            + " ".join(f"{shlex.quote(name)} none" for name in others)
+        )
 
 
 # --- where jobs are submitted from
@@ -834,52 +907,49 @@ def copied(
     output: Path,
     unreachable: Unreachable,
     *,
-    python: bool,
-    bar: Callable[[str], Callable[[int, int], None]] | None = None,
-) -> Copied | None:
+    software: bool,
+    bar: Bar | None = None,
+) -> Copied:
     """The copy of what a study of ``workspace`` whose output is ``output`` runs, made now: the
-    workspace, and (if ``python``: where the environment is settled from this process's) its
-    Python packages. Made also where the batch system's machines would see them as they are: a
-    study runs what it was started with, whatever is edited meanwhile, and a file changed under
-    a running study would stop it. Beside the output, which they must see: :class:`RunError`
-    otherwise."""
+    workspace, and (if ``software``: where no profile sets that up) what makes this process's
+    environment (:mod:`k4opt.execution._environment`). Made also where the batch system's machines
+    would see them as they are: a study runs what it was started with, whatever is edited meanwhile,
+    and a file changed under a running study would stop it. Beside the output, which they must see:
+    :class:`RunError` otherwise."""
     into = output.parent / SNAPSHOTS
-    takes_workspace, takes_python = True, python
     unseen = unreachable([output.parent])
     if unseen:
         raise RunError(
             f"{unseen[0]}; give an --output on a filesystem they see: the code they run is "
             "copied beside it"
         )
-    counts: dict[str, tuple[int, int]] = {}
-    names: dict[str, str | None] = {"workspace": None, "python": None}
     left: list[str] = []
     try:
         into.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise RunError(f"cannot make {into}: {exc.strerror or exc}") from None
-    if takes_workspace:
-        files = _snapshot.workspace_files(workspace, left)
-        _seen_through(files, unreachable)
-        part = _snapshot.make(
-            "workspace",
-            files,
-            into,
-            _snapshot.LIMIT,
-            None if bar is None else bar("the workspace"),
-        )
-        names["workspace"], counts["workspace"] = part.name, (part.files, part.size)
-    if takes_python:
-        packages = _snapshot.python_files()
-        _seen_through(packages, unreachable)
-        part = _snapshot.make(
-            "python",
-            packages,
-            into,
-            progress=None if bar is None else bar("the Python packages"),
-        )
-        names["python"], counts["python"] = part.name, (part.files, part.size)
-    return Copied(into, names["workspace"], names["python"], workspace, counts, tuple(left))
+    files = _snapshot.workspace_files(workspace, left)
+    _seen_through(files, unreachable)
+    progress = None if bar is None else bar("the workspace")
+    part = _snapshot.make("workspace", files, into, _snapshot.LIMIT, progress)
+    counts = {"workspace": (part.files, part.size)}
+    if not software:
+        return Copied(into, part.name, (), workspace, counts, tuple(left))
+    made = _environment.frozen(into, _of_the_machine(unreachable), bar)
+    counts["software"] = (sum(p.files for p in made.parts), sum(p.size for p in made.parts))
+    names = tuple(each.name for each in made.parts)
+    return Copied(into, part.name, names, workspace, counts, tuple(left), made)
+
+
+def _of_the_machine(unreachable: Unreachable) -> Unreachable:
+    """``unreachable`` for software: in a container, what its image holds is seen by every job,
+    which runs in the same one."""
+    from k4opt.execution import _where
+    from k4opt.execution.batch import _mounts
+
+    if not _where.container():
+        return unreachable
+    return lambda paths: unreachable([path for path in paths if not _mounts.of_the_image(path)])
 
 
 def _seen_through(files: Mapping[str, Path], unreachable: Unreachable) -> None:
@@ -951,11 +1021,16 @@ for the process started again under the study's recipe, never into the study."""
 
 
 def launch_of(
-    profile: Profile, jobs: int, copy: Copied | None, cwd: Path | None = None
+    profile: Profile,
+    jobs: int,
+    copy: Copied | None,
+    environment: Mapping[str, Any],
+    cwd: Path | None = None,
 ) -> dict[str, Any]:
-    """What was settled for a command on the :attr:`~Profile.complete` batch ``profile``, as it
-    is written down; ``cwd`` is the directory its recipe runs in, from which a line reads a
-    relative path (``source ./setup.sh``): a resume runs it there again, wherever it is given."""
+    """What was settled for a command on the :attr:`~Profile.complete` batch ``profile``, as it is
+    written down; ``environment`` names its environment (:func:`keep_environment`), ``cwd`` is the
+    directory its recipe runs in, from which a line reads a relative path (``source ./setup.sh``): a
+    resume runs it there again, wherever it is given."""
     settings = {
         key: str(value) if isinstance(value, Path) else value
         for key, value in (profile.settings or {}).items()
@@ -966,7 +1041,7 @@ def launch_of(
         "backend": profile.backend,
         "source": profile.source,
         "staging": profile.staging,
-        "environment": list(profile.environment),
+        "environment": dict(environment),
         "jobs": jobs,
         "runtime": profile.runtime,
         "resources": {"memory": profile.memory, "disk": profile.disk},
@@ -995,7 +1070,7 @@ def profile_of(launch: Mapping[str, Any]) -> Profile:
             str(launch["profile"]),
             backend,
             jobs=int(launch["jobs"]),
-            environment=tuple(str(line) for line in launch["environment"]),
+            environment=environment_of(launch),
             memory=launch["resources"]["memory"],
             disk=launch["resources"]["disk"],
             retries=int(launch["retries"]),
@@ -1078,8 +1153,7 @@ def described(
     """What a command on the complete batch ``profile`` uses, for a person to read before
     anything is submitted, in a few short lines: how many jobs and what each may use, where the
     results go (``output``, with each task's log), the
-    software (the stack by its build, the lines of a profile's own environment as they are, but
-    those k4opt adds itself), the code and where it was copied, and what its batch system says
+    software (:func:`_software`), the code and where it was copied, and what its batch system says
     of itself (where it writes). With ``style``, what each line is about stands out from what it
     says."""
     style = style or Style(False)
@@ -1151,23 +1225,37 @@ _VIEW = re.compile(r"^source\s+'?(/cvmfs/[^ ']*/views/([^ ']+))/setup\.sh'?$")
 
 
 def _software(environment: Sequence[str], copy: Copied | None, style: Style) -> list[str]:
-    """The lines of ``environment`` as a person reads them: the stack by its build, the copy of
-    the Python packages by what it is; ``HOME`` and the variables k4opt names itself left out."""
+    """The software of ``environment`` as a person reads it: for that of the shell k4opt was
+    started from (it comes with copies), the stack by its build, the local software used where it
+    is, by the variable that leads to it, and what was copied and left out, never a value; a
+    profile's own lines as they are, but ``HOME`` and the variables k4opt names itself."""
     from k4opt.software.identity import CONTEXT
+    from k4opt.software.overlays import is_local, role_of
 
-    python = None if copy is None or copy.python is None else str(copy.root / copy.python)
-    shown = []
-    for line in environment:
-        view = _VIEW.match(line)
-        if line.startswith(("export HOME=", f"export {CONTEXT}=")):
-            continue
-        if view is not None:
-            shown.append(f"Key4hep {view.group(2)}")
-        elif python is not None and python in line:
-            said = style.dim(_counted(copy.counts.get("python") if copy else None))
-            shown.append(f"your Python packages{said}, copied")
-        else:
-            shown.append(homed(line))
+    if copy is None or not copy.software:
+        own = tuple(f"export {name}=" for name in ("HOME", CONTEXT))
+        lines = [(line, _VIEW.match(line)) for line in environment if not line.startswith(own)]
+        return [f"Key4hep {view.group(2)}" if view else homed(line) for line, view in lines]
+    exported = [shlex.split(line)[1].partition("=") for line in environment]
+    values = {name: value for name, _, value in exported}
+    stack = values.get("KEY4HEP_STACK", "")
+    view = _VIEW.match(f"source {stack}")
+    shown = [f"Key4hep {view.group(2)}" if view else homed(stack)]
+    for name, value in values.items():
+        if name == "K4GEO" or (role_of(name) is not None):
+            entries = [e for e in value.split(":") if is_local(e)]
+            used = [homed(e) for e in entries if not Path(e).is_relative_to(copy.root)]
+            shown += [f"{each}" + style.dim(f"  ({name})") for each in used]
+    said = style.dim(_counted(copy.counts.get("software")))
+    shown.append(f"k4opt and your Python packages{said}, copied")
+    shown.append(f"the {len(values)} environment variables of your shell")
+    if copy.frozen is not None:
+        for name in copy.frozen.secrets:
+            shown.append(style.dim(f"without {name}: its value looks like a secret"))
+        if unseen := copy.frozen.unseen:
+            more = f" and {len(unseen) - 3} more" if len(unseen) > 3 else ""
+            named = ", ".join(homed(entry) for entry in unseen[:3])
+            shown.append(style.dim(f"PATH without {named}{more}: not seen by the batch machines"))
     return shown
 
 

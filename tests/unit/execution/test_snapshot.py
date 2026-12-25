@@ -23,11 +23,22 @@ from typing import Any
 import pytest
 
 import k4opt
-from k4opt.execution import RunError, _entry, _placement, _restart, _snapshot, _where, profiles
+from k4opt.execution import (
+    RunError,
+    _entry,
+    _environment,
+    _placement,
+    _restart,
+    _snapshot,
+    _where,
+    profiles,
+)
 from k4opt.execution import cli as execution_cli
+from k4opt.execution._environment import Frozen
 from k4opt.execution.profiles import Profile, ProfileError, profile_named
 from k4opt.software.recipe import Recipe, launcher
 from k4opt.terminal import Steps
+from tests.support.batch import launch_of
 
 
 def workspace(root: Path) -> Path:
@@ -227,7 +238,7 @@ def test_a_copy_keeps_a_private_file_private_and_a_link_a_link(tmp_path: Path) -
     # where the jobs would not see what such a link leads to: refused, with what to do
     unreachable = seen(tmp_path / "elsewhere")
     with pytest.raises(RunError, match=r"q.yaml is a link to .*the batch machines do not see"):
-        _placement.copied(root, tmp_path / "shared" / "runs" / "s", unreachable, python=False)
+        _placement.copied(root, tmp_path / "shared" / "runs" / "s", unreachable, software=False)
 
 
 def test_a_link_to_a_copied_file_leads_to_the_copy_and_a_link_is_never_a_file(
@@ -276,80 +287,6 @@ def test_a_workspace_that_holds_data_is_refused_with_where_it_is(tmp_path: Path)
     assert not (tmp_path / "shared").exists()
 
 
-def test_the_python_part_holds_k4opt_from_where_it_runs_and_refuses_another_in_place(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    files = _snapshot.python_files()
-    package = Path(k4opt.__file__).resolve().parent
-    assert files["site-packages/k4opt/__init__.py"] == package / "__init__.py"
-    assert files["site-packages/k4opt/execution/_snapshot.py"] == (
-        package / "execution" / "_snapshot.py"
-    )
-    assert not [name for name in files if "__pycache__" in name or name.endswith(".pyc")]
-    # in a virtual environment: its packages too, k4opt from where it was imported (installed
-    # in place for development, the environment holds only a pointer to it)
-    venv = tmp_path / "venv"
-    packages = venv / "lib" / "python3" / "site-packages"
-    for name, text in {
-        "optuna/__init__.py": "version = '5.1.0'\n",
-        "optuna/__pycache__/__init__.cpython-314.pyc": "cache",
-        "__editable__.k4opt-0.1.0.pth": "/somewhere/k4Opt\n",
-        "k4opt/__init__.py": "stale = True\n",
-    }.items():
-        (packages / name).parent.mkdir(parents=True, exist_ok=True)
-        (packages / name).write_text(text)
-    monkeypatch.setattr(sys, "prefix", str(venv))
-    monkeypatch.setattr(_snapshot.site, "getsitepackages", lambda: [str(packages), "/usr/lib/x"])
-    files = _snapshot.python_files()
-    assert files["site-packages/optuna/__init__.py"] == packages / "optuna" / "__init__.py"
-    assert files["site-packages/k4opt/__init__.py"] == package / "__init__.py"  # never stale
-    assert not [name for name in files if name.startswith("__editable__") or "pycache" in name]
-    (packages / "__editable__.mytool-1.0.pth").write_text("/somewhere/mytool\n")
-    with pytest.raises(RunError, match=r"mytool.*installed in place"):
-        _snapshot.python_files()
-    (packages / "__editable__.mytool-1.0.pth").unlink()
-    # what installs packages leaves its own .pth: none of what runs; another's would be lost on
-    # PYTHONPATH, where Python never reads one
-    for name in ("distutils-precedence.pth", "_virtualenv.pth", "_virtualenv.py"):
-        (packages / name).write_text("import os\n")
-    assert not [name for name in _snapshot.python_files() if "distutils" in name or "_virt" in name]
-    (packages / "protobuf-3.20.0-py3.9-nspkg.pth").write_text("import sys, types, os\n")
-    with pytest.raises(RunError, match=r"nspkg.pth: Python reads a .pth file only in a site"):
-        _snapshot.python_files()
-
-
-def test_a_copy_moved_elsewhere_runs_from_where_it_is(tmp_path: Path) -> None:
-    # nothing in a part says where it is: whoever uses it does. What a later way of sending the
-    # code to a job needs (a batch system's own file transfer) holds from the start
-    root = workspace(tmp_path / "hub")
-    shutil.rmtree(root / ".git")
-    first = tmp_path / "first"
-    held = _snapshot.make("workspace", _snapshot.workspace_files(root), first)
-    python = _snapshot.make("python", _snapshot.python_files(), first)
-    moved = tmp_path / "elsewhere" / "deep"
-    moved.parent.mkdir()
-    shutil.move(first, moved)
-    lines = _snapshot.environment(moved, python.name)
-    packages = moved / python.name / "site-packages"
-    assert lines == [f'export PYTHONPATH={packages}"${{PYTHONPATH:+:$PYTHONPATH}}"']
-    assert _snapshot.environment(moved, None) == []
-    recipe = Recipe((f"export PATH={Path(sys.executable).parent}:$PATH", *lines)).write(
-        tmp_path / "ops"
-    )
-    show = (
-        "import k4opt, pathlib; print(pathlib.Path(k4opt.__file__).parent); "
-        "print(open('evaluators/measure.py').read().strip())"
-    )
-    done = subprocess.run(
-        launcher(recipe, moved / held.name, [Path(sys.executable).name, "-P", "-S", "-c", show]),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.splitlines() == [str(packages / "k4opt"), "class Measure: ..."]
-
-
 # --- what a profile leaves unsaid
 
 
@@ -366,33 +303,21 @@ def seen(*local: Path) -> Any:
     return unreachable
 
 
-def test_the_environment_is_the_stack_of_the_shell_and_its_python_packages(
+def test_the_environment_is_the_one_frozen_with_a_home_the_jobs_have(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("KEY4HEP_STACK", "/cvmfs/key4hep/2026-12-08/setup.sh")
-    monkeypatch.setenv("VIRTUAL_ENV", "/shared/my venv")
     bare = Profile("condor", "htcondor", jobs=100)
-    made = _placement.settled(bare, unreachable=seen())
     # HOME first, also where the jobs have this one: the coordinator and its jobs read the same
     # files from it, whatever HOME their machine gives them
-    assert made.environment == (
-        f"export HOME={home}",
-        "source /cvmfs/key4hep/2026-12-08/setup.sh",
-        "source '/shared/my venv/bin/activate'",
-    )
+    frozen = Frozen(("export A=1", "export B=2"), (), (), ())
+    made = _placement.settled(bare, unreachable=seen(), frozen=frozen)
+    assert made.environment == (f"export HOME={home}", "export A=1", "export B=2")
     assert made.htcondor == {"directory": home / ".cache" / "k4opt" / "htcondor"}
     assert not made.complete  # how long a job may run is asked, never settled
-    # with a copy of the Python packages: those, in place of the environment they came from
-    copy = _placement.settled(
-        bare, unreachable=seen(), python="python-0123456789abcdef", root=Path("/eos/runs/.k4opt")
-    )
-    assert copy.environment[2] == (
-        "export PYTHONPATH=/eos/runs/.k4opt/python-0123456789abcdef/site-packages"
-        '"${PYTHONPATH:+:$PYTHONPATH}"'
-    )
     # what a profile says stands, after the HOME it does not set
     said = Profile(
         "mine", "htcondor", environment=("source x.sh",), settings={"directory": Path("/afs/d")}
@@ -421,8 +346,7 @@ def test_a_home_on_a_disk_of_this_machine_is_replaced_by_one_the_jobs_have(
     )
     monkeypatch.setattr(_placement, "HOMES", (str(tmp_path / "afs" / "{initial}" / "{user}"),))
     made = _placement.settled(Profile("condor", "htcondor"), unreachable=seen(tmp_path / "home"))
-    # HOME first: what the stack sets up from it (JULIA_PROJECT=$HOME/.julia/...) reads this one
-    assert made.environment == (f"export HOME={shared}", "source /cvmfs/key4hep/setup.sh")
+    assert made.environment == (f"export HOME={shared}",)
     assert made.htcondor == {"directory": shared / ".cache" / "k4opt" / "htcondor"}
     shared.rmdir()
     with pytest.raises(ProfileError, match="start k4opt with a directory of yours that they see"):
@@ -548,60 +472,54 @@ def test_what_the_jobs_would_not_see_is_copied_beside_the_output(
     shutil.rmtree(root / ".git")
     output = tmp_path / "eos" / "runs" / "scan"
     output.parent.mkdir(parents=True)
-    monkeypatch.setattr(
-        _snapshot, "python_files", lambda: {"pkg/__init__.py": root / ".k4opt-root"}
-    )
+    part = _snapshot.Part("python-0123456789abcdef", 7, 700, {})
+    frozen = Frozen(("export A=1",), (part, replace(part, name="site-0")), (), ())
+    monkeypatch.setattr(_environment, "frozen", lambda into, unreachable, bar=None: frozen)
     unreachable = seen(tmp_path / "local")
-    copy = _placement.copied(root, output, unreachable, python=True)
-    assert copy is not None and copy.root == tmp_path / "eos" / "runs" / ".k4opt" / "snapshots"
-    assert copy.origin == root and copy.workspace is not None and copy.python is not None
+    copy = _placement.copied(root, output, unreachable, software=True)
+    assert copy.root == tmp_path / "eos" / "runs" / ".k4opt" / "snapshots"
+    assert copy.origin == root and copy.workspace is not None
     assert (copy.root / copy.workspace / "studies" / "scan.yaml").is_file()
-    assert (copy.root / copy.python / "pkg" / "__init__.py").is_file()
-    assert copy.counts["workspace"][0] == 4
+    assert copy.software == ("python-0123456789abcdef", "site-0") and copy.frozen == frozen
+    assert (copy.counts["workspace"][0], copy.counts["software"]) == (4, (14, 1400))
     # a path of the workspace is found in its copy, any other is where it was
     assert _placement.moved(root / "studies" / "scan.yaml", copy) == (
         copy.root / copy.workspace / "studies" / "scan.yaml"
     )
     assert _placement.moved(tmp_path / "eos" / "data.root", copy) == tmp_path / "eos" / "data.root"
-    # a profile that says its environment keeps its own Python packages
-    only = _placement.copied(root, output, unreachable, python=False)
-    assert only is not None and only.python is None and only.workspace == copy.workspace
+    # a profile that says its environment keeps its own software
+    only = _placement.copied(root, output, unreachable, software=False)
+    assert (only.software, only.frozen, only.workspace) == ((), None, copy.workspace)
     # all of it where the jobs see it: copied all the same, so that it may be edited while the
-    # study runs (the same files: the same parts, not copied again)
-    again = _placement.copied(root, output, seen(), python=True)
-    assert again is not None and (again.workspace, again.python) == (copy.workspace, copy.python)
+    # study runs (the same files: the same part, not copied again)
+    assert _placement.copied(root, output, seen(), software=False).workspace == copy.workspace
     with pytest.raises(RunError, match="give an --output on a filesystem they see"):
-        _placement.copied(root, tmp_path / "local" / "runs" / "scan", unreachable, python=True)
+        _placement.copied(root, tmp_path / "local" / "runs" / "scan", unreachable, software=True)
 
 
-def test_what_was_settled_is_written_down_read_back_and_said_as_it_runs(tmp_path: Path) -> None:
+def test_what_was_settled_is_written_down_without_a_value_and_read_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     profile = Profile(
         "condor",
         "htcondor",
         jobs=100,
-        environment=(
-            "export HOME=/afs/h",
-            f"source {VIEW}/setup.sh",
-            "export PYTHONPATH=/eos/runs/.k4opt/snapshots/python-fedcba9876543210/site-packages"
-            '"${PYTHONPATH:+:$PYTHONPATH}"',
-            "cd /afs/h/k4geo && k4_local_repo",
-            "export K4OPT_CONTEXT=JULIA_PROJECT",
-        ),
+        environment=("export HOME=/afs/h", "export MY_NOTE='a private value'", "source x.sh"),
         memory=4 * 10**9,
         settings={"directory": Path("/afs/h/.cache/k4opt/htcondor"), "schedd": "bigbird"},
         runtime=8 * 3600,
     )
-    copy = _placement.Copied(
-        Path("/eos/runs/.k4opt/snapshots"),
-        "workspace-0123456789abcdef",
-        "python-fedcba9876543210",
-        Path("/home/me/k4OptHub"),
-        {"workspace": (214, 1_400_000), "python": (5120, 95 * 1024**2)},
-    )
-    launch = _placement.launch_of(profile, 60, copy)
+    kept = _placement.keep_environment(profile, seen())
+    assert kept == _placement.keep_environment(profile, seen())  # once for one environment
+    (file,) = (tmp_path / "config" / "k4opt" / "environments").iterdir()
+    assert kept["file"] == str(file) and kept["variables"] == ["HOME", "MY_NOTE"]
+    assert file.stat().st_mode & 0o777 == 0o600 and file.parent.stat().st_mode & 0o777 == 0o700
+    launch = _placement.launch_of(profile, 60, None, kept)
     assert launch["schema"] == "k4opt.launch/1" and launch["staging"] == "shared"
     path = _placement.write_launch(launch, tmp_path / "sessions")
     assert path.stat().st_mode & 0o777 == 0o600
+    assert "MY_NOTE" in path.read_text() and "a private value" not in path.read_text()
     read = _placement.read_launch(path)
     assert read == json.loads(json.dumps(launch))
     back = _placement.profile_of(read)  # type: ignore[arg-type]
@@ -610,16 +528,54 @@ def test_what_was_settled_is_written_down_read_back_and_said_as_it_runs(tmp_path
     assert _placement.read_launch(tmp_path / "none.json") is None
     with pytest.raises(RunError, match="cannot be read"):
         _placement.profile_of({"schema": "k4opt.launch/0"})
-    # a few short lines: the stack by its build, the copies by what they are, a profile's own
-    # lines as they are, and nothing of what k4opt adds itself (HOME, the context)
+    file.write_text(file.read_text().replace("private", "another"))
+    with pytest.raises(RunError, match=r"was changed since. Start a new study with --reuse"):
+        _placement.profile_of(launch)
+    file.unlink()
+    with pytest.raises(RunError, match=r"Only the user who started the study can resume it"):
+        _placement.profile_of(launch)
+    # where the jobs do not see the shell's: in the home they have
+    monkeypatch.setenv("HOME", str(tmp_path / "afs"))
+    elsewhere = _placement.keep_environment(profile, seen(tmp_path / "config"))
+    assert Path(elsewhere["file"]).parent == tmp_path / "afs/.config/k4opt/environments"
+
+
+def test_what_a_study_runs_on_is_said_without_a_value(tmp_path: Path) -> None:
+    libraries = tmp_path / "ddsim" / "lib"
+    libraries.mkdir(parents=True)
+    snapshots = Path("/eos/runs/.k4opt/snapshots")
+    lines = (
+        "export HOME=/afs/h",
+        f"export KEY4HEP_STACK={VIEW}/setup.sh",
+        f"export LD_LIBRARY_PATH={libraries}:/cvmfs/lib",
+        "export MY_NOTE='a private\nvalue'",
+        f"export PYTHONPATH={snapshots}/k4opt-0/site-packages",
+    )
+    settings = {"directory": Path("/afs/h/.cache/k4opt/htcondor"), "schedd": "bigbird"}
+    profile = Profile(
+        "condor", "htcondor", environment=lines, settings=settings, memory=4 * 10**9, runtime=28800
+    )
+    frozen = Frozen(lines, (), ("MY_URL",), tuple(f"/home/me/{n}" for n in range(5)))
+    copy = _placement.Copied(
+        snapshots,
+        "workspace-0123456789abcdef",
+        ("python-fedcba9876543210",),
+        Path("/home/me/k4OptHub"),
+        {"workspace": (214, 1_400_000), "software": (5120, 95 * 1024**2)},
+        frozen=frozen,
+    )
     said = _placement.described(profile, 60, copy, output=Path("/eos/runs/scan")).splitlines()
     assert said == [
         "Running on HTCondor (profile condor, built in)",
         "  jobs       up to 60 at once, at most 8 h and 4 GB each (--jobs, --runtime, --memory)",
         "  output     /eos/runs/scan  (results, and each task's log)",
         "  software   Key4hep devkey-head/Sat/x86_64-el9-gcc16-opt",
-        "             your Python packages (5120 files, 95 MB), copied",
-        "             cd /afs/h/k4geo && k4_local_repo",
+        f"             {libraries}  (LD_LIBRARY_PATH)",
+        "             k4opt and your Python packages (5120 files, 95 MB), copied",
+        "             the 5 environment variables of your shell",
+        "             without MY_URL: its value looks like a secret",
+        "             PATH without /home/me/0, /home/me/1, /home/me/2 and 2 more: not seen by the "
+        "batch machines",
         f"  k4opt      {_placement.k4opt_origin()}",  # which one runs: never in doubt
         "  code       /home/me/k4OptHub (214 files, 1 MB), copied",
         "  copies     /eos/runs/.k4opt/snapshots",
@@ -630,8 +586,40 @@ def test_what_was_settled_is_written_down_read_back_and_said_as_it_runs(tmp_path
     for left, text in ((names[:1], ".env"), (names, ".env, a.pem, b.pem and 2 more")):
         without = _placement.described(profile, 60, replace(copy, left=left)).splitlines()
         assert f"             without {text}: named like credentials" in without
-    resumed = _placement.described(profile, 60, None, reused=True)
+    # a profile's own lines, as they are, and nothing of what k4opt adds itself
+    own = (lines[0], f"source {VIEW}/setup.sh", "cd /afs/h/k4geo && k4_local_repo")
+    own = (*own, "export K4OPT_CONTEXT=JULIA_PROJECT")
+    resumed = _placement.described(replace(profile, environment=own), 60, None, reused=True)
+    assert "  software   Key4hep devkey-head/Sat/x86_64-el9-gcc16-opt\n" in resumed
+    assert "             cd /afs/h/k4geo && k4_local_repo\n" in resumed
     assert "as the study was started" in resumed and "code" not in resumed
+    assert "HOME" not in resumed and "K4OPT_CONTEXT" not in resumed
+
+
+@pytest.mark.parametrize(
+    ("listed", "others"),
+    [
+        ("system:administrators rlidwka\n  someone rlidwka\n  system:anyuser l\n", ""),
+        ("system:anyuser rl\n  someone rlidwka\n", "system:anyuser"),
+        ("someone rlidwka\n  zp:friends rlidwk\nNegative rights:\n  other r\n", "zp:friends"),
+        ("", ""),  # it cannot be said
+    ],
+)
+def test_values_are_kept_on_afs_only_where_no_one_else_can_read(
+    monkeypatch: pytest.MonkeyPatch, listed: str, others: str
+) -> None:
+    where = Path("/afs/cern.ch/user/s/someone/.config/k4opt/environments")
+    text = f"Access list for {where} is\nNormal rights:\n  {listed}" if listed else ""
+    monkeypatch.setattr(_placement, "writable", lambda directory: None)
+    monkeypatch.setattr(_placement.pwd, "getpwuid", lambda uid: SimpleNamespace(pw_name="someone"))
+    done = SimpleNamespace(stdout=text)
+    monkeypatch.setattr(_placement.subprocess, "run", lambda *args, **more: done)
+    if not others:
+        _placement.private(where)
+        return
+    with pytest.raises(RunError, match=f"can be read by {others}, ") as raised:
+        _placement.private(where)
+    assert str(raised.value).endswith(f"\nfs setacl {where} {others} none")
 
 
 def test_a_launch_says_its_batch_system(tmp_path: Path) -> None:
@@ -643,7 +631,7 @@ def test_a_launch_says_its_batch_system(tmp_path: Path) -> None:
         environment=("source /cvmfs/key4hep/setup.sh",),
         settings={"directory": Path("/afs/h/ops"), "flavour": "workday"},
     )
-    launch = _placement.launch_of(profile, 10, None)
+    launch = launch_of(profile, 10)
     assert launch["backend"] == "htcondor"
     assert launch["htcondor"] == {"directory": "/afs/h/ops", "flavour": "workday"}
     back = _placement.profile_of(json.loads(json.dumps(launch)))
@@ -679,7 +667,7 @@ def test_a_study_resumed_on_another_batch_system_keeps_how_long_a_job_may_run(
         runtime=4 * 3600,
     )
     # from a launch as this k4opt writes it
-    launch = _placement.launch_of(before, 10, None)
+    launch = launch_of(before, 10)
     resumed = _placement.resumed(_placement.profile_of(json.loads(json.dumps(launch))), now)
     assert (resumed.backend, resumed.runtime, resumed.complete) == ("slurm", seconds, True)
     assert resumed.settings == now.settings and resumed.environment == before.environment
@@ -715,7 +703,7 @@ def test_a_k4opt_started_again_reads_what_was_settled_and_settles_nothing(
         settings={"directory": tmp_path / "ops"},
         runtime=7200,
     )
-    launch = _placement.launch_of(profile, 40, None)
+    launch = launch_of(profile, 40)
     path = _placement.write_launch(launch, tmp_path / "ops" / "sessions")
     monkeypatch.setenv(_placement.LAUNCH, str(path))
     monkeypatch.setenv(_restart.UNDER, profile.recipe.sha256)
@@ -754,34 +742,7 @@ def test_a_directory_that_cannot_be_written_says_why_and_on_afs_what_to_run(
     assert "aklog" not in str(raised.value)
 
 
-def test_a_derived_environment_makes_the_same_software_whatever_home_it_starts_from(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # the Key4hep stack sets JULIA_PROJECT=$HOME/.julia/... as it is sourced: sourced before
-    # HOME was set, the coordinator (started from this machine's HOME) and its jobs and probe
-    # (started from the one the recipe sets) set up different software, and every job was refused
-    stack = tmp_path / "setup.sh"
-    stack.write_text('export JULIA_PROJECT="$HOME/.julia/environments/v1.13/"\n')
-    shared = tmp_path / "afs-home"
-    shared.mkdir()
-    monkeypatch.setenv("KEY4HEP_STACK", str(stack))
-    lines = _placement.derived_environment(shared, None, None)
-    recipe = Recipe(tuple(lines)).write(tmp_path / "ops")
-    seen = []
-    for home in (tmp_path / "local-home", shared):  # where the coordinator, then a job, starts
-        home.mkdir(exist_ok=True)
-        done = subprocess.run(
-            launcher(recipe, tmp_path, ["/bin/sh", "-c", "echo $JULIA_PROJECT"]),
-            env={**os.environ, "HOME": str(home)},
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        seen.append(done.stdout.strip())
-    assert seen == [f"{shared}/.julia/environments/v1.13/"] * 2
-
-
-def test_the_copy_is_made_in_parallel_says_how_far_it_got_and_leaves_installers_out(
+def test_the_copy_is_made_in_parallel_and_says_how_far_it_got(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     files = {}
@@ -796,18 +757,6 @@ def test_the_copy_is_made_in_parallel_says_how_far_it_got_and_leaves_installers_
     assert (tmp_path / "shared" / part.name / "pkg" / "m39.py").read_text() == "x = 39\n"
     again = _snapshot.make("python", files, tmp_path / "shared", progress=lambda *a: told.append(a))
     assert again.name == part.name and len(told) == 40  # there already: nothing copied or said
-    for top in (
-        "pip",
-        "setuptools",
-        "wheel",
-        "_distutils_hack",
-        "distutils-precedence.pth",
-        "pip-26.3.dist-info",
-        "setuptools-84.2.1.dist-info",
-    ):
-        assert _snapshot._installer(top), top
-    for top in ("optuna", "optuna-5.1.0.dist-info", "pipx", "yaml"):
-        assert not _snapshot._installer(top), top
     # a terminal sees one bar redrawn in place, anything else a line at its start and its end
     lines = io.StringIO()
     show = _placement.progress_bar(lines, tmp_path / "shared")("the Python packages")

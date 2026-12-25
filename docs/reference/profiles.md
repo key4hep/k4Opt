@@ -137,16 +137,37 @@ use:
 
 | What | From |
 | --- | --- |
-| The stack | `source $KEY4HEP_STACK`: the build your shell has set up. |
-| Your Python packages | A copy of the packages of the virtual environment that is active and of k4opt, put on `PYTHONPATH`. |
+| The environment | The variables of the shell you start k4opt in, so that every job runs what you would run there. |
+| Your Python code | Copies of k4opt, of the packages in your virtual environment and in `~/.local`, of the local directories on `PYTHONPATH`, and of the programs the packages installed. Python finds them in the same order as in your shell. |
 | `HOME` | Yours, if the batch machines see it. Otherwise your home on the shared filesystem (at CERN: `/afs/cern.ch/user/<initial>/<user>`). Set for k4opt and every job, also before the lines of a profile's own `environment` that do not set it, so that all of them read the same files from it. |
 | The workspace | A copy of its files: in a git checkout, what git tracks and does not ignore; otherwise everything but caches, virtual environments and k4opt outputs. Files named like credentials (`.env`, `.netrc`, `*.pem`, `*.key`, …) are left out, and k4opt says so. At most 1 GB. |
 
-Both are copied wherever they are, so that you can edit them while a study runs. Copies go to
+You can edit, update or delete what was copied while a study runs. Copies go to
 `.k4opt/snapshots/` in the directory that holds the output. Each is named by a hash
 of its content, so identical code is stored once however many studies run it, and deleting that
-directory removes them. A study records what it was started with in `launch.json` and resumes on
-exactly that, also when it resumes with `--on local`.
+directory removes them.
+
+**Not copied, and checked.** These stay where they are. The batch machines must see them, and a change
+stops the study until it is undone:
+
+- local builds that are not Python, and a local `K4GEO`;
+- a Python directory of more than 50,000 files, or with more than 1 GB of data beside its modules;
+- a package installed with `pip install -e` whose copy Python might not use: one built with
+  meson-python or scikit-build-core, a namespace package, or one of hatchling's `dev-mode-exact`.
+
+**Not passed on:**
+
+- credentials: variables named like one (`HF_TOKEN`), and those whose value looks like one, which
+  k4opt names;
+- what belongs to the login, the terminal, or a batch job or container you start k4opt in
+  (`SSH_*`, `DISPLAY`, `SLURM_*`, `APPTAINER_*`), and functions defined in the shell;
+- directories on `PATH` that the batch machines do not see, which k4opt lists.
+
+**Resuming.** A study keeps what it was started with in `launch.json` and resumes on exactly that, from
+any shell, also with `--on local`. The values of the variables are not in the study, which others may
+read. They are in a file only you can read, in `~/.config/k4opt/environments/`. A study can therefore
+be resumed only by the user who started it, and only while that file and the copies exist. Without
+them, start a new study with `--reuse`.
 
 ## What `--on` checks and does
 

@@ -27,6 +27,7 @@ from k4opt.execution.errors import RunError
 from k4opt.execution.profiles import Profile
 from k4opt.software.identity import compared_variables
 from tests.support import stack
+from tests.support.batch import launch_of
 from tests.support.common import scientific
 from tests.support.fake_slurm import FakeSlurm
 from tests.support.problems import evaluated
@@ -720,7 +721,7 @@ def test_a_resume_in_a_container_leaves_the_tickets_to_the_host(
     )
     output = tmp_path / "s"
     output.mkdir()
-    (output / "launch.json").write_text(json.dumps(_placement.launch_of(profile, 1, None)))
+    (output / "launch.json").write_text(json.dumps(launch_of(profile, 1)))
     _where.contained(("/usr/bin/apptainer",))
     asked: list[bool] = []
     monkeypatch.setattr(_placement, "ensure_credentials", lambda afs: asked.append(afs))
