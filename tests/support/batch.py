@@ -145,7 +145,10 @@ class FakeJobs:
         to be found by their tag alone."""
         hidden = set()
         for path in self.jobs.glob("*.job.json"):
-            record = json.loads(path.read_text())
+            try:
+                record = json.loads(path.read_text())
+            except ValueError:  # being written
+                continue
             if record.get("hide"):
                 hidden.add(record["id"])
         return hidden
