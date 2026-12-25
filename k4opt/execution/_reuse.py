@@ -146,18 +146,27 @@ class Source:
     software: Json = None
     k4opt: Json = None
 
+    def never(self) -> str | None:
+        """Why this output may never stand in for a stage, whatever changed since, by its record
+        alone: of another study, one whose stage was not observed completely, or that used the
+        network."""
+        if not (self.recorded and self.across):
+            return None
+        observed = self.observed if isinstance(self.observed, Mapping) else {}
+        if not _known(observed):
+            return "its stage was not observed at the files level, so what it read is not known"
+        if observed.get("network"):
+            return "its stage used the network, which no footprint can vouch for"
+        return None
+
     def refused(self) -> str | None:
         """Why this output may not stand in for a stage now, ``None`` if it may: an output of an
         earlier session whose footprint no longer holds, or, from another study, one without a
         complete footprint or that used the network."""
         if not self.recorded:
             return None
-        observed = self.observed if isinstance(self.observed, Mapping) else {}
-        if self.across:
-            if not _known(observed):
-                return "its stage was not observed at the files level, so what it read is not known"
-            if observed.get("network"):
-                return "its stage used the network, which no footprint can vouch for"
+        if (never := self.never()) is not None:
+            return never
         if self.footprint is None:
             return "its footprint is missing" if self.across else None
         path, sha256 = self.footprint
