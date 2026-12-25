@@ -241,7 +241,6 @@ def test_absolute_resource_refs_are_reported_as_external(tmp_path: Path) -> None
         ('[<!ENTITY extra SYSTEM "extra.inc">]', "extra"),
         ('[<!ENTITY far SYSTEM "http://127.0.0.1:9/never"><!ENTITY extra "&far;">]', "far"),
         ('[<!ENTITY % more SYSTEM "more.ent"> %more;]', "more"),
-        ('SYSTEM "lccdd.dtd"', "extra"),
     ],
 )
 def test_a_file_taken_in_as_an_entity_is_refused(tmp_path: Path, doctype: str, named: str) -> None:
@@ -258,6 +257,17 @@ def test_a_file_taken_in_as_an_entity_is_refused(tmp_path: Path, doctype: str, n
         },
     )
     with pytest.raises(IncludeError, match=rf"main\.xml: the XML entity '{named}' .*<include ref"):
+        GeometrySource("main.xml", root=tmp_path).discover()
+
+
+@pytest.mark.parametrize("value", ["1", "&radius;"])  # a DTD may give attributes values, too
+def test_a_file_whose_doctype_names_another_file_is_refused(tmp_path: Path, value: str) -> None:
+    main = f"""
+    <!DOCTYPE lccdd SYSTEM "defs.dtd">
+    <lccdd><define><constant name="A" value="{value}"/></define></lccdd>
+    """
+    write_tree(tmp_path, {"defs.dtd": '<!ENTITY radius "1">', "main.xml": main})
+    with pytest.raises(IncludeError, match=r"main\.xml: its DOCTYPE names another file \(defs"):
         GeometrySource("main.xml", root=tmp_path).discover()
 
 
