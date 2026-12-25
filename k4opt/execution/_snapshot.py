@@ -6,9 +6,9 @@ a *snapshot*, made of parts, each a directory named by what it holds (``workspac
 ``python-<digest>``), so that the same files are copied once however many studies run them, and a
 study keeps running what it was started with whatever is edited meanwhile.
 
-A part holds files and ``snapshot.json`` (the SHA-256 of the part and of each file), and nothing
-that names where it is: it can be moved, or sent elsewhere, as it is. Whoever uses one says where
-it is found: today a directory beside a study's output, on a filesystem the batch system's
+A part holds files and ``.k4opt-snapshot.json`` (the SHA-256 of the part and of each file), and
+nothing that names where it is: it can be moved, or sent elsewhere, as it is. Whoever uses one says
+where it is found: today a directory beside a study's output, on a filesystem the batch system's
 machines share.
 
 * ``workspace``: the files of a workspace. In a git checkout, the tracked files and those git
@@ -22,9 +22,11 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import importlib.machinery
 import itertools
 import json
 import os
+import re
 import secrets
 import shutil
 import stat
@@ -38,8 +40,10 @@ from k4opt.credentials import credentials_named, of_the_account
 from k4opt.execution.errors import RunError
 from k4opt.hashing import read_sha256
 from k4opt.jsonio import replace
+from k4opt.workspace import ROOT_MARKER
 
-MANIFEST = "snapshot.json"
+MANIFEST = ".k4opt-snapshot.json"
+"""What a part says of itself, under a name no file it is made of has."""
 SCHEMA = "k4opt.snapshot/1"
 
 LIMIT = 1024**3
@@ -62,6 +66,9 @@ _SKIPPED = {
     ".k4opt",  # the copies k4opt makes beside an output (k4opt.execution._placement.SNAPSHOTS)
 }
 _WRITTEN = ("study.json", "summary.json")  # what a directory k4opt wrote holds
+_MODULE = tuple(importlib.machinery.all_suffixes())
+_OF_ROOT = re.compile(r"_(c|cc|cpp|cxx|c\+\+)\.so", re.I)
+"""How the library ends that ROOT compiles beside a macro (``.L macro.C+``: ``macro_C.so``)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,7 +140,8 @@ def _generated(root: Path, name: str, none: dict[str, bool]) -> bool:
 def _git_files(root: Path) -> list[str] | None:
     """What git tracks in ``root`` and what it does not ignore there, with the same of each
     checkout inside (a submodule, a clone), of which git names the directory alone; ``None`` if
-    ``root`` lies in no git checkout, or in one that ignores all of it (or git is not there)."""
+    ``root`` lies in no git checkout, or in one that ignores all of it, or is the directory of a
+    submodule that was never fetched (or git is not there)."""
     try:
         done = subprocess.run(
             [
@@ -156,6 +164,8 @@ def _git_files(root: Path) -> list[str] | None:
         return None
     listed = [os.fsdecode(name) for name in done.stdout.split(b"\0") if name]
     if not listed and not (root / ".git").exists():
+        return None
+    if listed == ["./"]:  # what the checkout around it says of a submodule without files
         return None
     names: list[str] = []
     for name in listed:
@@ -180,6 +190,7 @@ def walked(root: Path) -> Iterator[str]:
             names[:] = []  # a virtual environment, or what k4opt wrote: none of the workspace
             continue
         names[:] = sorted(name for name in names if name not in _SKIPPED)
+        files = [name for name in files if name != MANIFEST]  # of a copy, copied in turn
         yield from ((here / name).relative_to(root).as_posix() for name in files)
 
 
@@ -375,7 +386,7 @@ def verified(part: Path) -> dict[str, str]:
     """:func:`recorded`, once the files of the part in ``part`` were found to be those its
     manifest names, with their content and whether they can be executed: no file changed or gone
     since it was made, and no module added, which could be imported in place of another. Other files
-    may be there: an evaluator may write beside its code. Raises
+    may be there, the libraries of ROOT macros too: an evaluator may write beside its code. Raises
     :class:`~k4opt.execution.RunError` otherwise."""
     digest, then = _manifest(part)
     there: dict[str, Path] = {}
@@ -385,7 +396,8 @@ def verified(part: Path) -> dict[str, str]:
             here = Path(directory)
             for name in files:
                 relative = (here / name).relative_to(part).as_posix()
-                if relative != MANIFEST and (relative in then or name.endswith(".py")):
+                module = name.endswith(_MODULE) and _OF_ROOT.search(name) is None
+                if relative != MANIFEST and (relative in then or module):
                     there[relative] = here / name
         found, now, _ = digest_of(there)
     except OSError as exc:
@@ -405,10 +417,15 @@ def _raise(error: OSError) -> None:
     raise error
 
 
-def changed(part: Path, files: Mapping[str, Path]) -> int:
-    """How many files differ between the part in ``part`` and ``files`` as they are now: other
-    bytes, added or gone."""
-    then = recorded(part)
+def changed(part: Path, workspace: Path) -> int:
+    """How many files differ between the part in ``part`` and the ``workspace`` it was made from, as
+    it is now: other bytes, added or gone."""
+    then, files = recorded(part), workspace_files(workspace)
+    for name in then:  # one the command named is copied though git ignores it
+        if (workspace / name).is_file():
+            files.setdefault(name, workspace / name)
+    if ROOT_MARKER not in files:  # every copy has one
+        then.pop(ROOT_MARKER, None)
     _, now, _ = digest_of(files)
     return sum(1 for name in {*then, *now} if then.get(name) != now.get(name))
 

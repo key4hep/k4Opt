@@ -541,8 +541,8 @@ def _recorded_copy(launch: Mapping[str, Any], err: TextIO) -> Any:
     _verified(launch)
     differ = 0
     if said["workspace"] is not None and origin is not None and origin.is_dir():
-        with contextlib.suppress(OSError):  # only said: a checkout that cannot be read now
-            differ = _snapshot.changed(root / said["workspace"], _snapshot.workspace_files(origin))
+        with contextlib.suppress(OSError, RunError):  # only said: it cannot be compared now
+            differ = _snapshot.changed(root / said["workspace"], origin)
         if differ:
             print(
                 f"k4opt: resuming with the code the study was started with; {differ} file(s) "

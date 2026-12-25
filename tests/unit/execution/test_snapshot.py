@@ -5,10 +5,12 @@ see it (no Key4hep, no HTCondor)."""
 from __future__ import annotations
 
 import argparse
+import importlib.machinery
 import io
 import json
 import os
 import pwd
+import re
 import shlex
 import shutil
 import subprocess
@@ -39,6 +41,7 @@ from k4opt.execution._environment import Frozen
 from k4opt.execution.profiles import Profile, ProfileError, profile_named
 from k4opt.software.recipe import Recipe, launcher
 from k4opt.terminal import Steps
+from k4opt.workspace import find_root
 from tests.support.batch import launch_of
 
 
@@ -77,20 +80,75 @@ def test_a_workspace_is_copied_without_its_caches_environments_and_outputs(tmp_p
     copy = tmp_path / "shared" / part.name
     assert part.name.startswith("workspace-") and len(part.name) == len("workspace-") + 16
     held = sorted(p.relative_to(copy).as_posix() for p in copy.rglob("*") if p.is_file())
-    assert held == sorted([*KEPT, "snapshot.json"])
+    assert held == sorted([*KEPT, _snapshot.MANIFEST])
     assert (copy / "evaluators/measure.py").read_text() == "class Measure: ...\n"
     assert (part.files, set(part.hashes)) == (4, set(KEPT))
     # named by what it holds: the same files are the same part, made once
-    stamp = (copy / "snapshot.json").stat().st_mtime_ns
+    stamp = (copy / _snapshot.MANIFEST).stat().st_mtime_ns
     assert _snapshot.make("workspace", files, tmp_path / "shared").name == part.name
-    assert (copy / "snapshot.json").stat().st_mtime_ns == stamp
+    assert (copy / _snapshot.MANIFEST).stat().st_mtime_ns == stamp
     assert [p.name for p in (tmp_path / "shared").iterdir()] == [part.name]  # nothing left aside
     (root / "evaluators/measure.py").write_text("class Measure:\n    scale = 2\n")
     other = _snapshot.make("workspace", _snapshot.workspace_files(root), tmp_path / "shared")
     assert other.name != part.name
-    assert _snapshot.changed(copy, _snapshot.workspace_files(root)) == 1
+    assert _snapshot.changed(copy, root) == 1
     (root / "evaluators/new.py").write_text("")
-    assert _snapshot.changed(copy, _snapshot.workspace_files(root)) == 2
+    assert _snapshot.changed(copy, root) == 2
+
+
+@pytest.mark.parametrize("inside", [False, True], ids=["workspace", "submodule"])
+def test_a_submodule_that_was_never_fetched_is_no_file_of_the_workspace(
+    tmp_path: Path, inside: bool
+) -> None:
+    root = workspace(tmp_path / "hub")
+    shutil.rmtree(root / ".git")
+    other = workspace(tmp_path / "other")
+    shutil.rmtree(other / ".git")
+    committed(other, ".")
+    (root / ".gitignore").write_text("py-venv/\nruns/\n__pycache__/\n")
+    committed(root, ".")
+    git = ("git", "-c", "protocol.file.allow=always", "-c", "user.name=t", "-c", "user.email=t@t")
+    subprocess.run([*git, "-C", str(root), "submodule", "add", "-q", str(other), "dep"], check=True)
+    subprocess.run([*git, "-C", str(root), "commit", "-qm", "dep"], check=True)
+    clone = tmp_path / "clone"
+    subprocess.run([*git, "clone", "-q", str(root), str(clone)], check=True)
+    if inside:  # git names the directory, not the file, which a study may read
+        (clone / "dep" / "own.py").write_text("")
+    held = [".gitignore", ".gitmodules", *KEPT, *(["dep/own.py"] if inside else [])]
+    assert sorted(_snapshot.workspace_files(clone)) == sorted(held)
+
+
+def test_the_copy_of_a_copy_is_the_same_part(tmp_path: Path) -> None:
+    """An evaluator that starts k4opt copies the workspace it runs from: a copy."""
+    root = workspace(tmp_path / "hub")
+    (root / "snapshot.json").write_text("{}")  # the user's own, copied as any file
+    copy = _placement.copied(root, tmp_path / "runs" / "scan", seen(), software=False)
+    at = copy.root / copy.workspace
+    for _ in range(2):  # made, then found
+        again = _placement.copied(at, tmp_path / "inner" / "scan", seen(), software=False)
+        assert again.workspace == copy.workspace
+    assert (again.root / again.workspace / "snapshot.json").read_text() == "{}"
+
+
+def test_a_copy_is_a_workspace_of_its_own_wherever_it_lies(tmp_path: Path) -> None:
+    """The output may lie in another workspace, whose files are not the study's."""
+    root = workspace(tmp_path / "hub")
+    (root / ".k4opt-root").unlink()
+    (tmp_path / "analysis").mkdir()
+    (tmp_path / "analysis" / ".k4opt-root").touch()
+    (root / "runs/scan/asked.yaml").write_text("")  # in the output of a study, but named
+    copy = _placement.copied(
+        root,
+        tmp_path / "analysis/scan",
+        seen(),
+        software=False,
+        named=[root / "runs/scan/asked.yaml"],
+    )
+    at = copy.root / copy.workspace
+    assert find_root(at / "problems" / "p.yaml") == Path(os.path.realpath(at))
+    assert _snapshot.changed(at, root) == 0  # neither is a change of the workspace
+    (root / "runs/scan/asked.yaml").write_text("edited")
+    assert _snapshot.changed(at, root) == 1
 
 
 @pytest.mark.parametrize("git", [False, True], ids=["walked", "git"])
@@ -192,7 +250,7 @@ def test_a_part_names_no_place_and_is_whole_or_not_there(
     root = workspace(tmp_path / "hub")
     shutil.rmtree(root / ".git")
     part = _snapshot.make("workspace", _snapshot.workspace_files(root), tmp_path / "shared")
-    manifest = (tmp_path / "shared" / part.name / "snapshot.json").read_text()
+    manifest = (tmp_path / "shared" / part.name / _snapshot.MANIFEST).read_text()
     assert str(tmp_path) not in manifest and json.loads(manifest)["schema"] == "k4opt.snapshot/1"
     # a copy that fails midway leaves nothing under the part's name
     (root / "problems/p.yaml").write_text("name: other\n")
@@ -239,8 +297,9 @@ def test_a_part_is_what_its_manifest_says_or_it_is_refused(
     (copy / "evaluators/__pycache__/measure.cpython-314.pyc").write_text("cache")
     assert _snapshot.verified(copy) == part.hashes
     (copy / "evaluators/cache.txt").write_text("")  # what an evaluator wrote beside its code
+    (copy / "evaluators/fit_C.so").write_text("")  # and ROOT, beside a macro
     assert _snapshot.verified(copy) == part.hashes
-    (copy / "problems/p.yaml").write_text("name: edited\n")  # snapshot.json as it was
+    (copy / "problems/p.yaml").write_text("name: edited\n")  # its manifest as it was
     for refused in (
         lambda: _snapshot.verified(copy),
         lambda: _snapshot.make("workspace", files, tmp_path / "shared"),
@@ -248,10 +307,12 @@ def test_a_part_is_what_its_manifest_says_or_it_is_refused(
         with pytest.raises(RunError, match=r"was changed since it was made \(problems/p.yaml\)"):
             refused()
     (copy / "problems/p.yaml").write_text("name: p\n")
-    (copy / "evaluators/added.py").write_text("")  # may be imported in place of another
-    with pytest.raises(RunError, match=r"\(evaluators/added.py\)"):
-        _snapshot.verified(copy)
-    (copy / "evaluators/added.py").unlink()
+    compiled_ = f"measure{importlib.machinery.EXTENSION_SUFFIXES[0]}"
+    for added in ("added.py", "measure.so", "added.pyc", compiled_):
+        (copy / "evaluators" / added).write_text("")  # may be imported in place of another
+        with pytest.raises(RunError, match=re.escape(f"(evaluators/{added})")):
+            _snapshot.verified(copy)
+        (copy / "evaluators" / added).unlink()
     (copy / "studies/scan.yaml").unlink()
     with pytest.raises(RunError, match=r"\(studies/scan.yaml\)"):
         _snapshot.verified(copy)
@@ -1421,8 +1482,13 @@ def test_a_resume_knows_of_the_copy_all_that_its_launch_says(
     given = root / "data" / "study.yaml"
     copy = _placement.copied(root, tmp_path / "runs" / "scan", seen(), software=True, named=[given])
     launch = json.loads(json.dumps({"snapshot": copy.to_dict()}))
-    again = execution_cli._recorded_copy(launch, io.StringIO())
+    err = io.StringIO()
+    again = execution_cli._recorded_copy(launch, err)
     assert again.to_dict() == copy.to_dict() and again.checkouts and again.kept
+    assert err.getvalue() == ""  # nothing changed
+    shutil.rmtree(root / ".git")
+    monkeypatch.setattr(_snapshot, "MOST", 1)  # what is in the workspace by now is not copied
+    assert execution_cli._recorded_copy(launch, err).to_dict() == copy.to_dict()
     # a file git ignores that the command names by a link is there by that name
     assert copy.workspace is not None
     held = _placement.moved(given, copy)

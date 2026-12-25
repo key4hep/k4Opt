@@ -36,6 +36,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -64,6 +65,7 @@ from k4opt.jsonio import replace as replace_file
 from k4opt.revision import Checkout, checkout_of
 from k4opt.software import overlays
 from k4opt.terminal import Steps, Style, color, homed, interactive, step_done
+from k4opt.workspace import ROOT_MARKER
 
 LAUNCH = "K4OPT_LAUNCH"
 """The environment variable that names the launch of a k4opt started again under a recipe."""
@@ -1008,7 +1010,10 @@ def copied(
     _seen_through(files, unreachable)
     progress = None if bar is None else bar("the workspace")
     checkout = checkout_of(workspace, files)
-    part = _snapshot.make("workspace", files, into, _snapshot.LIMIT, progress)
+    with tempfile.NamedTemporaryFile() as marker:  # or its root is looked for above the copy
+        os.chmod(marker.name, 0o644)
+        files.setdefault(ROOT_MARKER, Path(marker.name))
+        part = _snapshot.make("workspace", files, into, _snapshot.LIMIT, progress)
     checkouts = {} if checkout is None else {part.name: checkout}
     for inside in _checkouts_in(workspace, files):
         held = [name.removeprefix(f"{inside}/") for name in files if name.startswith(f"{inside}/")]
