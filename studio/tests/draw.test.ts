@@ -269,6 +269,23 @@ describe("the settings tried for each trial", () => {
     }
   });
 
+  it.each([
+    ["with a unit", nested],
+    ["without one", JSON.parse(JSON.stringify(nested).replaceAll('"1/mm"', "null"))],
+  ])("have one color where only the trials above measure what shades them, %s", (_, data) => {
+    const above = readResults(data);
+    const choice = plain({ x: radius, y: threshold, color: cost });
+    const figure = draw(above, quantitiesOf(above), choice, color, null, true);
+    const traces = tried(figure);
+    expect(traces.length).toBeGreaterThan(0);
+    for (const { marker } of traces) {
+      expect(marker.color).toMatch(/^#/);
+      expect(marker.coloraxis).toBeUndefined();
+    }
+    const alone = draw(above, quantitiesOf(above), choice, color);
+    expect([figure.shades, figure.titles.color]).toEqual([alone.shades, alone.titles.color]);
+  });
+
   it("follow the trial they were tried for when it is left out, and keep the axes", () => {
     const whole = tried(drawn(plain({ x: radius, y: cells })));
     const part = tried(drawn(plain({ x: radius, y: cells }), [0]));

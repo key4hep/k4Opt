@@ -198,9 +198,10 @@ export function groupOf(trial: Trial): Group {
 
 export class DrawError extends Error {}
 
-/** The one unit `trials` have `quantity` in: values in several are never drawn on one scale. */
+/** The one unit `trials` have `quantity` in, those that have a value of it: values in several are never
+ * drawn on one scale. */
 function unitOf(quantity: Quantity, trials: Trial[]): string | null {
-  const units = new Set(trials.map(quantity.unit));
+  const units = new Set(trials.filter((t) => quantity.value(t) !== null).map(quantity.unit));
   if (units.size > 1) {
     const named = [...units].map((unit) => unit ?? "none").sort();
     throw new DrawError(
@@ -364,7 +365,8 @@ export function draw(
 }
 
 /** The settings `tried`, as small marks: those of the trials that match, and the others unseen, so
- * that the axes stay as wide. They answer for no trial of the study. */
+ * that the axes stay as wide. They answer for no trial of the study. One without a value of `shade`,
+ * which only the trials above may measure, has the color of a figure without shades. */
 function tracesOfTried(
   results: Results,
   tried: Tried[],
@@ -373,18 +375,21 @@ function tracesOfTried(
   matches: (trial: Trial) => boolean,
 ): Attributes[] {
   const traces: Attributes[] = [];
-  for (const group of ["feasible", "infeasible"] as const) {
-    const of = tried.filter(
-      ({ trial }) => (groupOf(trial) === "infeasible") === (group === "infeasible"),
-    );
-    const by = group === "feasible" ? shade : null;
+  const kindOf = (each: Tried) => {
+    if (groupOf(each.trial) === "infeasible") return "infeasible";
+    return shade && shade.value(holderOf(shade, each)) !== null ? "shaded" : "feasible";
+  };
+  for (const kind of ["shaded", "feasible", "infeasible"] as const) {
+    const of = tried.filter((each) => kindOf(each) === kind);
+    const group = kind === "infeasible" ? kind : "feasible";
+    const by = kind === "shaded" ? shade : null;
     for (const isMatching of [true, false]) {
       const shown = of.filter(({ above }) => matches(above) === isMatching);
       if (shown.length === 0) continue;
       traces.push({
         type: "scatter",
         mode: "markers",
-        uid: `tried-${group}${isMatching ? "" : "-room"}`,
+        uid: `tried-${kind}${isMatching ? "" : "-room"}`,
         name: group === "feasible" ? "settings tried" : "settings tried, infeasible",
         x: shown.map((each) => placed(x, holderOf(x, each))),
         y: shown.map((each) => placed(y, holderOf(y, each))),
