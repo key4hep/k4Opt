@@ -215,7 +215,7 @@ def say_notes(stopped: BaseException, stream: TextIO) -> None:
     """Write to ``stream`` what else went wrong as ``stopped`` ended a command, its notes
     (:meth:`BaseException.add_note`): jobs of a batch system that could not be removed."""
     for note in getattr(stopped, "__notes__", ()):
-        print(f"k4opt: warning: {note}", file=stream)
+        print(f"k4opt: warning: {printable(note)}", file=stream)
 
 
 def error_text(message: str, stream: TextIO) -> str:

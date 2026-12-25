@@ -403,7 +403,7 @@ def test_a_job_beyond_a_limit_of_the_batch_system_stops_the_study_after_one_job(
     assert not jobs.live()
 
 
-@pytest.mark.parametrize("answers", [True, False])
+@pytest.mark.parametrize("answers", [True, False, "interrupted again"])
 @pytest.mark.parametrize("command", ["optimize", "evaluate"])
 def test_an_interrupted_command_says_the_jobs_it_could_not_remove(
     tmp_path: Path,
@@ -411,7 +411,7 @@ def test_an_interrupted_command_says_the_jobs_it_could_not_remove(
     jobs: FakeJobs,
     monkeypatch: pytest.MonkeyPatch,
     command: str,
-    answers: bool,
+    answers: bool | str,
 ) -> None:
     study = write_study(write_problem(), grid={RADIUS: [150.0, 250.0]})
     argv = [command, str(study), "--output", str(tmp_path / "out")]
@@ -428,11 +428,17 @@ def test_an_interrupted_command_says_the_jobs_it_could_not_remove(
         if jobs.live():
             if not answers:
                 jobs.calls = {call: ["down"] * 10_000 for call in ("find", "remove", "query")}
+            if answers == "interrupted again":
+                monkeypatch.setattr(jobs, "remove", again)
             raise KeyboardInterrupt
+
+    def again(ids: Any) -> None:
+        raise KeyboardInterrupt
 
     monkeypatch.setattr(Progress, "activity", interrupted)
     err = io.StringIO()
     assert main(argv, stdout=io.StringIO(), stderr=err) == 1
     assert "k4opt: interrupted; " in err.getvalue()
-    assert ("could not all be removed" in err.getvalue()) is not answers
-    assert bool(jobs.live()) is not answers
+    assert ("could not all be removed" in err.getvalue()) is (answers is False)
+    assert ("interrupted while the jobs of " in err.getvalue()) is (answers == "interrupted again")
+    assert bool(jobs.live()) is (answers is not True)

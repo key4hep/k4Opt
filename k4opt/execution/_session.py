@@ -1071,6 +1071,20 @@ class EvaluationSession:
                 with contextlib.suppress(OSError):  # still active: cleaned again next time
                     _schedulers.mark(kept, batch.where, "cleared", owner)
 
+        def given_up(batch: BatchBackend, stopped: BaseException) -> None:
+            """Remove its jobs, as ``stopped`` ends the session: that is what is said, then, as
+            a note, why some may run on (a second Ctrl-C, too)."""
+            try:
+                batch.disown()
+                cleared()
+            except KeyboardInterrupt:
+                stopped.add_note(
+                    f"interrupted while the jobs of {owner} were being removed: they may run on"
+                    + _schedulers.by_hand(batch.where, owner)
+                )
+            except Exception as exc:
+                stopped.add_note(str(exc))
+
         try:
             if kept is not None:
                 _schedulers.clean(
@@ -1088,22 +1102,14 @@ class EvaluationSession:
                 batch.preflight(read, write, status)
         except BaseException as stopped:
             if batch is not None:
-                try:
-                    batch.disown()
-                    cleared()
-                except Exception as exc:
-                    stopped.add_note(str(exc))
+                given_up(batch, stopped)
             raise
         self._authority, self._owner = authority, owner
         try:
             yield
         except BaseException as stopped:
             if batch is not None:
-                try:
-                    batch.disown()
-                    cleared()
-                except Exception as exc:  # what stopped it is what is said, then this
-                    stopped.add_note(str(exc))
+                given_up(batch, stopped)
             raise
         else:
             if batch is not None:  # every job of the owner removed before its lock is released
