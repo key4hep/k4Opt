@@ -43,7 +43,7 @@ def session(tmp_path: Path, doc: dict[str, Any], monkeypatch: pytest.MonkeyPatch
     """Open a session of a problem whose ``gamma`` sample a ``test.worker_probe`` bound as ``p``
     measures, with one worker: ``p`` may take ``evaluator`` seconds, the simulation of ``gamma``
     ``simulation`` seconds, and every stage and evaluation ``default`` seconds unless it says
-    otherwise; closed after the test."""
+    otherwise; ddsim marks its start and end in ``marks``; closed after the test."""
     stack.install(monkeypatch)
     monkeypatch.setattr(_process, "_GRACE", 1.0)  # SIGKILL soon after SIGTERM
     opened: list[EvaluationSession] = []
@@ -54,7 +54,10 @@ def session(tmp_path: Path, doc: dict[str, Any], monkeypatch: pytest.MonkeyPatch
         simulation: float | None = None,
         default: float | None = None,
         workers: int | str = 1,
+        marks: Path | None = None,
     ) -> EvaluationSession:
+        if marks is not None:
+            stack.install(monkeypatch, marks)
         problem = limited(
             write_problem(tmp_path / "probe.yaml", doc, ("p",)), evaluator, simulation, default
         )
@@ -203,14 +206,19 @@ def test_a_simulation_that_runs_too_long_is_stopped_by_its_stage_with_its_logs(
 def test_a_stage_whose_own_work_hangs_after_its_program_is_stopped_by_its_worker(
     tmp_path: Path, session: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # ddsim ended in time, but reading its output never does: the worker's own deadline stops it
+    # ddsim ended in time, but reading its output never does: the worker's own deadline stops it.
+    # Its limit leaves ddsim the time to start on a busy machine, and one attempt is waited for
     monkeypatch.setattr(_process, "_BACKSTOP", 0.5)
+    monkeypatch.setattr(_process.ProcessBackend, "retries", 0)
+    marks = tmp_path / "marks"
+    marks.mkdir()
     monkeypatch.setenv("PYTEST_FAKE_PODIO_SLEEP", "600")  # the output of every sample's simulation
-    opened = session(default=1.0, workers=2)
-    says = r"simulation: k4opt's own work .* after its timeout of 1 s and 0.5 s more"
+    opened = session(default=8.0, workers=2, marks=marks)
+    says = r"simulation: k4opt's own work .* after its timeout of 8 s and 0.5 s more"
     with pytest.raises(InfrastructureLossError, match=says):
         opened.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(opened.spec))
-    assert not (tmp_path / "a" / SUMMARY_NAME).exists()  # ddsim ended well: no verdict
+    assert list(marks.glob("*.ended"))  # it was the reading that was stopped, not ddsim
+    assert not (tmp_path / "a" / SUMMARY_NAME).exists()  # so no verdict
 
 
 def test_the_problem_s_timeout_limits_every_stage_and_evaluation_without_one_of_its_own(
