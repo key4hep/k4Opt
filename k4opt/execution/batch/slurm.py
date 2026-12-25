@@ -16,11 +16,11 @@ A job is named ``k4opt.<owner>.<attempt>.end``, by which alone it is found: in t
 never further back than a margin before the earliest submission k4opt asks of
 (:data:`HISTORY_MARGIN`), for the jobs that left the queue. A name that does not read back as
 what k4opt wrote (cut anywhere: it lacks its end, or another's) is never taken for a job of an
-owner, and never for proof that none is left: a search of an owner's jobs that meets one fails
-instead. A job that left the queue, or that the queue says ended, is taken as the accounting says
-it ended (its steps say whether one ran out of memory), and as the queue said only when the
-accounting has still not recorded it :data:`ACCOUNTING_WAIT` seconds later. Absent from both, it
-is unknown, never ended.
+owner, and never for proof that none is left: a search of an owner's jobs that meets one that
+may be that owner's fails instead. A job that left the queue, or that the queue says ended, is
+taken as the accounting says it ended (its steps say whether one ran out of memory), and as the
+queue said only when the accounting has still not recorded it :data:`ACCOUNTING_WAIT` seconds
+later. Absent from both, it is unknown, never ended.
 
 A job is submitted ``--no-requeue``; one Slurm started again all the same (its state, or a job
 seen running that waits again) says so (``starts``), and the batch backend runs its attempt as a
@@ -267,6 +267,13 @@ def ours(name: str) -> bool:
     """Whether a job of this name may be one k4opt submitted: one that is, or one cut short
     anywhere, down to its first letter."""
     return name.startswith(PREFIX + ".") or (bool(name) and (PREFIX + ".").startswith(name))
+
+
+def _cut_from(name: str, owner: str) -> bool:
+    """Whether ``name`` may be the name of a job of ``owner``, cut short. One cut within
+    ``k4opt.`` says nothing of whose it is, and is far more likely a job the user named so."""
+    whole = f"{PREFIX}.{owner}."
+    return len(name) > len(PREFIX) + 1 and (name.startswith(whole) or whole.startswith(name))
 
 
 def duration(seconds: float) -> str:
@@ -549,8 +556,11 @@ class SlurmJobs:
     def find(self, owner: str, attempt: str | None = None) -> list[JobInfo]:
         if not _ID.fullmatch(owner) or (attempt is not None and not _ID.fullmatch(attempt)):
             raise ValueError(f"{owner!r}, {attempt!r}: no owner and attempt of a k4opt job")
-        rows, cut = self._queue()
-        if cut:  # a name that may be one of its jobs, cut: none can be said to be left
+        rows, unread = self._queue()
+        # a malformed line may be about any job; a name, only about one it is the start of: the
+        # user's own job "k4opt.sh" (what sbatch calls the script k4opt.sh) is none of k4opt's
+        cut = [said for said in unread if _SEP in said or _cut_from(said, owner)]
+        if cut:  # one of its jobs, maybe: none can be said to be left
             raise SchedulerError(
                 f"the queue lists jobs whose names cannot be read in full ({cut[0]!r}), so "
                 "k4opt cannot tell whether they are its own"
