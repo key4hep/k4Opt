@@ -745,6 +745,8 @@ def public_name(origin: Mapping[str, Any]) -> str:
 
 
 _HOMES = ("home", "homes", "user", "users")
+_BY_LETTER = (*_HOMES, "work", "sd")
+"""Where the accounts are below their first letters: ``sd`` is that of NERSC's ``/pscratch``."""
 
 
 def _named_in_public(path: str) -> str:
@@ -760,9 +762,12 @@ def _is_home(path: str) -> bool:
     ``/eos/user/j/jdoe``, ``/afs/cern.ch/work/j/jdoe``."""
     if path == os.path.normpath(os.path.expanduser("~")):
         return True
-    parent, name = os.path.split(path)
-    above = os.path.basename(parent)
-    return bool(name) and (above.lower() in _HOMES or above in (f"home-{name[0]}", name[0]))
+    parent, name = os.path.split(path.lower())
+    over, above = os.path.split(parent)
+    return bool(name) and (
+        above in (*_HOMES, f"home-{name[0]}")
+        or (above == name[0] and os.path.basename(over) in _BY_LETTER)
+    )
 
 
 def _kept_files(files: Mapping[str, Any], store: Store, at: str) -> list[Check]:
