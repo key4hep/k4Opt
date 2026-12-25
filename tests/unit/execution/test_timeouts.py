@@ -203,11 +203,13 @@ def test_a_simulation_that_runs_too_long_is_stopped_by_its_stage_with_its_logs(
 def test_a_stage_whose_own_work_hangs_after_its_program_is_stopped_by_its_worker(
     tmp_path: Path, session: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # ddsim ended in time, but reading its output never does: the worker's own deadline stops it
-    monkeypatch.setattr(_process, "_BACKSTOP", 0.5)
+    # ddsim ended in time, but reading its output never does: the worker's own deadline stops it,
+    # which is made to come after 1.5 s. The limit of ddsim itself stays far away: on a busy
+    # machine it takes over a second to start, and would be stopped by its stage, with a verdict
+    monkeypatch.setattr(_process, "_BACKSTOP", -58.5)
     monkeypatch.setenv("PYTEST_FAKE_PODIO_SLEEP", "600")  # the output of every sample's simulation
-    opened = session(default=1.0, workers=2)
-    says = r"simulation: k4opt's own work .* after its timeout of 1 s and 0.5 s more"
+    opened = session(default=60.0, workers=2)
+    says = r"simulation: k4opt's own work .* after its timeout of 60 s and -58.5 s more"
     with pytest.raises(InfrastructureLossError, match=says):
         opened.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(opened.spec))
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()  # ddsim ended well: no verdict
