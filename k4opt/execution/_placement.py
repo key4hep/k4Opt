@@ -46,6 +46,7 @@ from typing import Any, NamedTuple, TextIO
 import k4opt
 from k4opt.auth.key import offered
 from k4opt.execution import _environment, _kerberos, _snapshot
+from k4opt.execution._builds import CHECKOUTS
 from k4opt.execution._environment import Bar, Frozen, Unreachable
 from k4opt.execution._where import Workers
 from k4opt.execution.batch import Batch, kinds
@@ -108,6 +109,12 @@ class Copied:
     kept: tuple[str, ...] = ()
     originals: Mapping[str, str] = field(default_factory=dict)
     frozen: Frozen | None = None
+
+    def why(self, path: str) -> str:
+        """Why the software in ``path`` is ``kept``, to follow what is said of it; nothing where
+        that is not known (a resume)."""
+        reason = "" if self.frozen is None else self.frozen.why.get(path, "")
+        return f" ({reason})" if reason else ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -258,7 +265,7 @@ def check_seen(
     used = [(str(output), "its output"), (snapshot["root"], "its copies")]
     used += [(path, "not copied") for path in snapshot["kept"]]
     for name, value in exported(environment).items():
-        if name in ("HOME", "K4GEO", "KEY4HEP_STACK") or role_of(name) is not None:
+        if name in ("HOME", "KEY4HEP_STACK", *CHECKOUTS) or role_of(name) is not None:
             entries = re.split(r"[:\s]+", value) if name == "LD_PRELOAD" else value.split(":")
             used += [(entry, name) for entry in entries if is_local(entry)]
     for path, what in used:
@@ -352,7 +359,11 @@ def private(directory: Path) -> None:
         ).stdout
     except (OSError, subprocess.TimeoutExpired):
         return
-    mine = (pwd.getpwuid(os.getuid()).pw_name, "system:administrators")
+    try:
+        user = pwd.getpwuid(os.getuid()).pw_name
+    except KeyError:  # a container that does not know the user
+        user = os.environ.get("USER", "")
+    mine = (user, "system:administrators")
     normal = listed.partition("Normal rights:")[2].partition("Negative rights:")[0]
     given = [line.rpartition(" ") for line in map(str.strip, normal.splitlines())]
     others = [who for who, _, rights in given if "r" in rights and who and who not in mine]
@@ -1006,7 +1017,8 @@ def copied(
     if not software:
         return Copied(into, part.name, (), workspace, counts, tuple(left), checkouts)
     made = _environment.frozen(into, _of_the_machine(unreachable), bar)
-    counts["software"] = (sum(p.files for p in made.parts), sum(p.size for p in made.parts))
+    python = [part for part in made.parts if part.name not in made.originals]
+    counts["software"] = (sum(p.files for p in python), sum(p.size for p in python))
     names = tuple(each.name for each in made.parts)
     package = Path(k4opt.__file__).resolve().parent
     originals = dict(made.originals)
@@ -1152,6 +1164,8 @@ def profile_of(launch: Mapping[str, Any]) -> Profile:
         backend = str(launch["backend"])
         if backend != LOCAL and backend not in kinds():
             raise ValueError(f"backend {backend!r}, which this k4opt does not know")
+        if (copy := launch["snapshot"]) is not None:
+            _ = [copy[each] for each in ("software", "checkouts", "kept", "originals")]
         settings = dict(launch[backend])
         settings["directory"] = Path(settings["directory"])
         return Profile(
@@ -1331,21 +1345,20 @@ def _software(environment: Sequence[str], copy: Copied | None, style: Style) -> 
     values = exported(environment)
     stack = values.get("KEY4HEP_STACK", "")
     view = _VIEW.match(f"source {stack}")
-    shown = [f"Key4hep {view.group(2)}" if view else homed(stack)]
-    kept = [homed(each) for each in copy.kept]
+    shown = [f"Key4hep {view.group(2)}" if view else homed(stack)] if stack else []
     for name, value in values.items():
-        if name == "K4GEO" or (role_of(name) is not None):
+        if name in CHECKOUTS or role_of(name) is not None:
             split = value.split() if name == "LD_PRELOAD" else [value]
             entries = [e for each in split for e in each.split(":") if is_local(e)]
-            used = [homed(e) for e in entries if not Path(e).is_relative_to(copy.root)]
-            used = [each for each in used if each not in kept]
+            apart = (copy.root, *map(Path, copy.kept))  # said below
+            used = [homed(e) for e in entries if not any(map(Path(e).is_relative_to, apart))]
             shown += [f"{each}" + style.dim(f"  ({name})") for each in used]
     said = style.dim(_counted(copy.counts.get("software")))
     shown.append(f"k4opt and your Python packages{said}, copied")
-    if copy.frozen is not None:
-        built = [homed(each) for each in copy.frozen.originals.values()]
-        shown += [each + style.dim("  (yours, copied)") for each in built]
-    shown += [each + style.dim("  (not copied: do not change it)") for each in kept]
+    built = [homed(path) for at, path in copy.originals.items() if "/" not in at]  # but k4opt
+    shown += [each + style.dim("  (yours, copied)") for each in built]
+    for path in copy.kept:
+        shown.append(homed(path) + style.dim(f"  (not copied: do not change it){copy.why(path)}"))
     shown.append(f"the {len(values)} environment variables of your shell")
     if copy.frozen is not None:
         for name in copy.frozen.secrets:

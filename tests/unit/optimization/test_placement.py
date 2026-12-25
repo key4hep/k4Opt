@@ -432,7 +432,7 @@ def unset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         manifest = {"schema": _snapshot.SCHEMA, "sha256": hashlib.sha256().hexdigest(), "files": {}}
         (into / part.name / _snapshot.MANIFEST).write_text(json.dumps(manifest))
         lines = [f"export KEY4HEP_STACK={os.environ['KEY4HEP_STACK']}", "export MY_NOTE=private"]
-        return _environment.Frozen(tuple(lines), (part,), (), (), (), {})
+        return _environment.Frozen(tuple(lines), (part,), (), (), (), {}, {})
 
     monkeypatch.setattr(_environment, "frozen", frozen)
     monkeypatch.setattr(
@@ -450,8 +450,24 @@ def unset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def local_study(root: Path) -> Path:
     for name, text in {
         ".k4opt-root": "",
-        "studies/scan.yaml": "problem: problems/p.yaml\n",
-        "problems/p.yaml": "name: p\n",
+        "studies/scan.yaml": """
+schema_version: k4opt.study/v1alpha1
+title: Radius
+description: A radius.
+topics: [calorimetry]
+problem: problems/p.yaml
+optimization:
+  parameters: {radius: {values: [100.0, 200.0]}}
+  objectives: [{stage: analysis, metric: a, direction: minimize}]
+  strategy: {name: grid}
+""",
+        "problems/p.yaml": """
+schema_version: k4opt.problem/v1alpha1
+name: p
+geometry: compact/det.xml
+parameters: {radius: {type: continuous, targets: {geometry: Study_radius}}}
+evaluators: {calo.x: {}}
+""",
         "evaluators/measure.py": "class Measure: ...\n",
     }.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)

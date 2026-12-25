@@ -58,10 +58,7 @@ def _git(args: list[str], cwd: Path, timeout: int = 30) -> str | None:
 
 
 def detect_git(root: Path) -> GitInfo | None:
-    """Return the git revision of ``root`` or ``None`` when unavailable; for a copy
-    (:func:`copied`), that of what it was made from."""
-    if (copy := _copy_of(root)) is not None:
-        return copy[1].git
+    """Return the git revision of ``root`` or ``None`` when unavailable."""
     head = _git(["rev-parse", "HEAD"], root)
     if head is None:
         return None
@@ -119,6 +116,13 @@ def _copy_of(path: Path) -> tuple[Path, Checkout] | None:
     """The copy (:func:`copied`) the file or directory ``path`` lies in, if it does in one."""
     real = Path(os.path.realpath(path))
     return next(((c, said) for c, said in _COPIES.items() if real.is_relative_to(c)), None)
+
+
+def copied_git(path: Path) -> GitInfo | None:
+    """The git revision of what the copy (:func:`copied`) that holds ``path`` was made from,
+    ``None`` for no copy."""
+    copy = _copy_of(path)
+    return None if copy is None else copy[1].git
 
 
 def original(path: str) -> str:

@@ -189,9 +189,7 @@ def links_of(files: Mapping[str, Path]) -> dict[str, str]:
             directory: str(below)
             for name, path in files.items()
             if name not in links and path.as_posix().endswith(f"/{name}")
-            for below, directory in zip(
-                PurePosixPath(name).parents[:-1], path.parents, strict=False
-            )
+            for below, directory in zip(PurePosixPath(name).parents, path.parents, strict=False)
         }
         named |= {os.path.realpath(directory): below for directory, below in folders.items()}
     leads = {name: os.path.realpath(path) for name, path in links.items()}

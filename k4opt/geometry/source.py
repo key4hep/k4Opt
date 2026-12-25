@@ -21,7 +21,7 @@ from k4opt.geometry.discovery import Catalog, discover
 from k4opt.geometry.errors import SourceError
 from k4opt.geometry.includes import external_files
 from k4opt.geometry.overrides import Override, ResolvedOverride, resolve_overrides
-from k4opt.revision import GitInfo, detect_git, git_toplevel
+from k4opt.revision import GitInfo, copied_git, detect_git, git_toplevel, original
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from k4opt.geometry.materialize import MaterializationResult
@@ -131,12 +131,15 @@ class GeometrySource:
     how both are determined from what the caller passed.
     """
 
-    __slots__ = ("_compact", "_root")
+    __slots__ = ("_compact", "_copied", "_git", "_root")
 
     def __init__(
         self, compact: str | os.PathLike[str], root: str | os.PathLike[str] | None = None
     ) -> None:
         self._root, self._compact = resolve_geometry(compact, root)
+        # what this process knows of a study's copy, and one this is sent to does not
+        self._copied = original(str(self._root)) != str(self._root)
+        self._git = copied_git(self._root)
 
     @property
     def root(self) -> Path:
@@ -168,7 +171,7 @@ class GeometrySource:
 
     def git_info(self) -> GitInfo | None:
         """The git revision of the checkout containing the root, ``None`` when unavailable."""
-        return detect_git(self._root)
+        return self._git if self._copied or self._git else detect_git(self._root)
 
     def resolve(
         self, overrides: Iterable[Override], catalog: Catalog | None = None

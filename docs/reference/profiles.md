@@ -153,11 +153,12 @@ without `node_modules`, caches and k4opt outputs. The first copy of your package
 a minute for 1,500 files. So keep only code in such a directory.
 
 **Your builds.** Before the study starts, k4opt checks that the copied programs and libraries load
-what the originals do. If your packages depend on each other, they are copied together. Of your
-own k4geo or CLDConfig, the files Git ignores and build directories are left out.
+what the originals do. If a build has to stay where it is and uses another of your builds, that one
+stays too. Of your own k4geo or CLDConfig, the files Git ignores and build directories are left out.
 
-**Not copied, and checked.** These stay where they are, and k4opt names them as it starts. Batch
-machines must see them, and a change stops the study until it is undone:
+**Not copied, and checked.** These stay where they are. k4opt names them as it starts and says why a
+build could not be copied. Batch machines must see them, and a change stops the study until it is
+undone:
 
 - a build whose copy might still use the original: one that contains the path of its own files, or
   links to its build directory;

@@ -369,7 +369,7 @@ def _planned(study: StudySpec, trials: int | None) -> int:
 
 def cmd_optimize(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     # first: on a batch profile, the rest runs where its software is
-    where = placed(args, 1, err)
+    where = placed(args, 1, err, check=lambda: load_study(args.study))
     implementations = given_classes(args.evaluator)
     study = load_study(args.study)
     if not study.optimizes:  # before anything is planned
@@ -539,7 +539,11 @@ def cmd_evaluate(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             file=err,
         )
         return 2
-    where = None if args.dry_run else placed(args, "inline", err)
+
+    def check() -> None:
+        parse_candidate(_evaluated(args.study).problem, args.param)
+
+    where = None if args.dry_run else placed(args, "inline", err, check=check)
     implementations = given_classes(args.evaluator)
     study = _evaluated(args.study)
     values = parse_candidate(study.problem, args.param)

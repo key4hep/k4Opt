@@ -13,8 +13,9 @@ A library can lead back to the original, and a study would then mix two builds:
 * it may name a file of the original by a fixed path. Such a build is not copied
   (:func:`_names_a_file`).
 
-What the copies load is then compared with what the originals do (:func:`load_the_same`). A build
-that is not copied stays where it is, and a change to it stops the study.
+What the copies load is then compared with what the originals do (:func:`loading_otherwise`). A
+build that is not copied (:class:`StaysError` says why) stays where it is, and a change to it stops
+the study.
 
 A k4geo or CLDConfig of one's own, to which a variable leads (:data:`CHECKOUTS`), is copied too
 (:func:`checkout`).
@@ -40,12 +41,14 @@ CHECKOUTS = ("K4GEO", "CLDCONFIG")
 SETUP = (".sh", ".csh", ".fish", ".cmake", ".pc", ".a", ".la", ".o")
 """What an installation holds that nothing reads as a program runs: files that set it up, or that
 another build uses."""
-_CODE = re.compile(
-    rb"\.(c|cc|cpp|cxx|c\+\+|h|hh|hpp|hxx|icc|ipp|inl|tcc|def|o|d|so|gch|pch)$", re.I
-)
+_CODE = re.compile(rb"\.(c|cc|cpp|cxx|c\+\+|h|hh|hpp|hxx|icc|ipp|inl|tcc|def|o|d|gch|pch)$", re.I)
 """What a library names of the source it was compiled from (``__FILE__``, for a debugger), and never
 opens."""
 _OTHER = ("pyvenv.cfg", "conda-meta")  # what is no installation of one package holds
+
+
+class StaysError(Exception):
+    """A build or checkout is not copied; the message is why, for a person."""
 
 
 def prefixes(variables: Mapping[str, str]) -> list[str]:
@@ -58,7 +61,7 @@ def prefixes(variables: Mapping[str, str]) -> list[str]:
         for entry in re.split(r"[:\s]+", value)
     }
     found = []
-    for given in os.environ.get("CMAKE_PREFIX_PATH", "").split(os.pathsep):
+    for given in variables.get("CMAKE_PREFIX_PATH", "").split(os.pathsep):
         prefix = os.path.normpath(given) if given else ""
         if not overlays.is_local(prefix) or not os.path.isdir(prefix):
             continue
@@ -69,56 +72,57 @@ def prefixes(variables: Mapping[str, str]) -> list[str]:
     return list(dict.fromkeys(found))
 
 
-def installation(prefix: str, scratch: Path) -> dict[str, Path] | None:
+def installation(prefix: str, scratch: Path) -> dict[str, Path]:
     """The files to copy of the build installed in ``prefix``, by their path in it; those that
-    differ from the original's are written into ``scratch``. ``None`` if its copy might not do
-    what it does."""
+    differ from the original's are written into ``scratch``. Raises :class:`StaysError` if its
+    copy might not do what it does."""
     root, real = Path(prefix), os.path.realpath(prefix)
-    names = _files(root, _snapshot.walked(root))
-    if names is None or any((root / name).is_dir() for name in names):
-        return None
+    written = Path(tempfile.mkdtemp(dir=scratch))
     files: dict[str, Path] = {}
     links: dict[str, str] = {}
-    for name in names:
+    for name in _files(root, _snapshot.walked(root)):
         path = root / name
-        if path.is_symlink():
-            leads = os.path.realpath(path)
-            if leads.startswith(f"{real}/"):
-                links[name] = os.path.relpath(leads, real)
-            elif overlays.is_local(leads):  # into a build tree
-                return None
-            else:
-                files[name] = path
+        if not path.is_symlink():
+            files[name] = path
+            if (content := _relocated(path, prefix, name)) is not None:
+                files[name] = _written(written / name, path, content)
             continue
-        try:
-            content = _relocated(path, prefix)
-        except _FixedPathError:
-            return None
-        files[name] = path if content is None else _written(scratch, path, content)
+        leads = os.path.realpath(path)
+        if leads.startswith(f"{real}/"):
+            links[name] = os.path.relpath(leads, real)
+        elif overlays.is_local(leads):  # into a build tree
+            raise StaysError(f"{name} links to {leads}")
+        else:
+            files[name] = path
     for name, leads in links.items():  # one file by two names is loaded once: it stays one
-        if leads not in files:
-            return None
+        found = files.get(leads)
+        if found is None:  # a directory: where one of its files is
+            inside = next((each for each in files if each.startswith(f"{leads}/")), None)
+            if inside is None or not str(files[inside]).endswith(f"/{inside}"):
+                raise StaysError(f"{name} links to {leads}, which is not copied")
+            found = Path(str(files[inside]).removesuffix(inside.removeprefix(leads)))
         link = Path(tempfile.mkdtemp(dir=scratch)) / "link"
-        link.symlink_to(files[leads])
+        link.symlink_to(found)
         files[name] = link
     return files
 
 
-def checkout(root: str, without: Sequence[str]) -> dict[str, Path] | None:
+def checkout(root: str, without: Sequence[str]) -> dict[str, Path]:
     """The files to copy of ``root``, to which one of :data:`CHECKOUTS` leads, by their path in it:
     those git does not ignore, where it is a checkout (all, where git ignores it whole: it was
-    installed there), but no build tree, nor what is below one of ``without``.
-    ``None`` if it cannot be copied, or holds nothing to copy."""
-    top = Path(root)
+    installed there), but no build tree, nor what is below one of ``without``. Raises
+    :class:`StaysError` if it cannot be copied, or holds nothing to copy."""
+    top, real = Path(root), os.path.realpath(root)
+    left = {os.path.realpath(each) for each in without}
     listed = _snapshot._git_files(top)
     names = sorted(listed) if listed else _snapshot.walked(top)
     build: dict[str, bool] = {}
 
     def of_a_build(directory: str) -> bool:
         if directory not in build:
-            here = os.path.join(root, directory)
+            here = os.path.join(real, directory) if directory else real
             build[directory] = (
-                here in without
+                here in left
                 or os.path.exists(os.path.join(here, "CMakeCache.txt"))
                 or (directory != "" and of_a_build(os.path.dirname(directory)))
             )
@@ -126,58 +130,64 @@ def checkout(root: str, without: Sequence[str]) -> dict[str, Path] | None:
 
     kept = _files(top, (name for name in names if not of_a_build(os.path.dirname(name))))
     if not kept:
-        return None
+        raise StaysError("it holds no file to copy")
     files = {name: top / name for name in kept}
-    leads = _snapshot.links_of(files).values()
-    # a link to what the copy lacks: the original would be read
-    return None if any(os.path.isabs(at) and overlays.is_local(at) for at in leads) else files
+    for name, leads in _snapshot.links_of(files).items():
+        if os.path.isabs(leads) and overlays.is_local(leads):  # the original would be read
+            raise StaysError(f"{name} links to {leads}, which is not copied with it")
+    return files
 
 
-def _files(root: Path, names: Iterable[str]) -> list[str] | None:
-    """Those of ``names`` below ``root`` that are there, but credentials; ``None`` if they are too
-    many or too large to copy."""
+def _files(root: Path, names: Iterable[str]) -> list[str]:
+    """Those of ``names`` below ``root`` that are there, but credentials. Raises
+    :class:`StaysError` if they are too many or too large to copy."""
     secret, found, size = of_the_account(), [], 0
     for name in names:
         path = root / name
         if credentials_named(name) or secret(path) or not path.exists():
             continue
-        if path.is_dir() and not path.is_symlink():  # a git submodule
-            return None
+        if path.is_dir() and not path.is_symlink():
+            raise StaysError(f"{name} is a git submodule")
         found.append(name)
         size += 0 if path.is_symlink() else path.stat().st_size
         if len(found) > overlays.MAX_FILES or size > _snapshot.LIMIT:
-            return None
+            raise StaysError(
+                f"it holds more than {overlays.MAX_FILES:,} files or "
+                f"{_snapshot.LIMIT // 1024**3} GB"
+            )
     return found
 
 
 def moved(value: str, places: Mapping[str, str]) -> str:
     """The ``value`` of a variable with each path into one of ``places`` as the path into its copy,
     but one that only the original has."""
-    for original in sorted(places, key=len, reverse=True):
-        copy = places[original]
+    if not places:
+        return value
 
-        def there(found: re.Match[str], copy: str = copy) -> str:
-            path = f"{copy}{found[1]}"
-            return found[0] if os.path.exists(found[0]) and not os.path.exists(path) else path
+    def there(found: re.Match[str]) -> str:
+        path = f"{places[found[1]]}{found[2]}"
+        return found[0] if os.path.exists(found[0]) and not os.path.exists(path) else path
 
-        value = re.sub(
-            rf"(?<![^:;,\s=]){re.escape(original)}((?:/[^:;,\s]*)?)(?![^:;,\s])", there, value
-        )
-    return value
+    # at once: a copy may lie below an original (the output of a study in a checkout)
+    originals = "|".join(re.escape(each) for each in sorted(places, key=len, reverse=True))
+    return re.sub(rf"(?<![^:;,\s=])({originals})((?:/[^:;,\s]*)?)(?![^:;,\s])", there, value)
 
 
-def load_the_same(places: Mapping[str, str], before: str, now: str) -> bool:
-    """Whether the libraries and programs of each copy in ``places`` load, with ``now`` as
-    ``LD_LIBRARY_PATH``, the copies of what the originals load with ``before``, and nothing else."""
+def loading_otherwise(places: Mapping[str, str], before: str, now: str) -> list[str]:
+    """The builds of ``places`` (where each is, and where it is copied: itself if it stays) of
+    which a library or program loads, with ``now`` as ``LD_LIBRARY_PATH``, anything but the copies
+    of what the original loads with ``before``."""
     compiled = [
-        (original, os.path.relpath(os.path.join(directory, name), original))
-        for original in places
+        (original, os.path.relpath(path, original))
+        for original, copy in places.items()
         for directory, _, names in os.walk(original)
-        for name in names
-        if _is_elf(os.path.join(directory, name))
+        for path in (os.path.join(directory, name) for name in names)
+        if not os.path.islink(path)
+        and _is_elf(path)
+        and os.path.isfile(os.path.join(copy, os.path.relpath(path, original)))
     ]
 
-    def loaded(asked: tuple[str, str, Mapping[str, str]]) -> dict[str, str]:
+    def loaded(asked: tuple[str, str, Mapping[str, str]]) -> tuple[int, list[tuple[str, str]]]:
         """What the file loads, by name: where it is, or its path in the build it is of."""
         path, library_path, builds = asked
 
@@ -198,8 +208,9 @@ def load_the_same(places: Mapping[str, str], before: str, now: str) -> bool:
             timeout=300,
             check=False,
         )
-        found = re.findall(r"^\s+(\S+) => (not found|/.*?)(?: \(0x|$)", done.stdout, re.M)
-        return {name: of(at) if at != "not found" else at for name, at in found}
+        # "name => where (0x...)", "name => not found", and one named by its path alone
+        found = re.findall(r"^\s+(?:(\S+) => )?(not found|/.*?)(?: \(0x|$)", done.stdout, re.M)
+        return done.returncode, [(name, of(at) if at != "not found" else at) for name, at in found]
 
     originals = {os.path.realpath(path): f"<{path}>" for path in places}
     copies = {os.path.realpath(copy): f"<{path}>" for path, copy in places.items()}
@@ -209,42 +220,42 @@ def load_the_same(places: Mapping[str, str], before: str, now: str) -> bool:
         with ThreadPoolExecutor(16) as pool:
             found = list(pool.map(loaded, asked))
     except (OSError, subprocess.SubprocessError):
-        return False
-    return found[: len(compiled)] == found[len(compiled) :]
+        return list(places)
+    pairs = zip(compiled, found, found[len(compiled) :], strict=False)
+    return list(dict.fromkeys(path for (path, _), then, after in pairs if then != after))
 
 
 # --- a file of a build
 
 
-class _FixedPathError(Exception):
-    """A file names the installation it is of by a fixed path."""
+def _written(at: Path, path: Path, content: bytes) -> Path:
+    at.parent.mkdir(parents=True, exist_ok=True)
+    at.write_bytes(content)
+    at.chmod(path.stat().st_mode & 0o777)
+    return at
 
 
-def _written(scratch: Path, path: Path, content: bytes) -> Path:
-    handle, name = tempfile.mkstemp(dir=scratch)
-    with os.fdopen(handle, "wb") as file:
-        file.write(content)
-    os.chmod(name, path.stat().st_mode & 0o777)
-    return Path(name)
-
-
-def _relocated(path: Path, prefix: str) -> bytes | None:
-    """What the copy of the file ``path`` of the build in ``prefix`` holds, ``None`` if it is what
-    the file does. Raises :class:`_FixedPathError` if it names a file of the build, or of the
-    checkout it is of."""
+def _relocated(path: Path, prefix: str, name: str) -> bytes | None:
+    """What the copy of the file ``path``, ``name`` in the build in ``prefix``, holds, ``None`` if
+    it is what the file does. Raises :class:`StaysError` if it names a file of the build, or of
+    the checkout it is of, or cannot be read as the program or library it is."""
     if path.name.endswith(SETUP):
         return None
     content = bytearray(path.read_bytes())
-    found = _elf(content) if content[:4] == b"\x7fELF" else None
+    names = f"{name} contains the path of the build"
+    try:
+        found = _elf(content) if content[:4] == b"\x7fELF" else None
+    except (struct.error, StopIteration, ValueError):
+        raise StaysError(f"{name} is not a library or program k4opt can read") from None
     if found is None:
         if _names_a_file(content, prefix):
-            raise _FixedPathError
+            raise StaysError(names)
         return None
     tag, (start, end) = found
     run_path = content[start:end]
     content[start:end] = bytes(end - start)
     if _names_a_file(content, prefix):
-        raise _FixedPathError
+        raise StaysError(names)
     content[start:end] = run_path
     if tag is None:
         return None
@@ -254,11 +265,12 @@ def _relocated(path: Path, prefix: str) -> bytes | None:
 
 def _names_a_file(content: bytes | bytearray, prefix: str) -> bool:
     """Whether ``content`` names, by a fixed path, anything of the build in ``prefix`` or a file of
-    the checkout around it, but source code."""
+    the checkout it is installed in, but source code."""
     for at in {prefix, os.path.realpath(prefix)}:
-        around = os.path.dirname(at)
+        parent = os.path.dirname(at)
+        around = parent if os.path.exists(os.path.join(parent, ".git")) else at
         for found in re.finditer(
-            re.escape(os.fsencode(around)) + rb"/[^\0-\x20\"'`:;,<>()]*", content
+            re.escape(os.fsencode(around)) + rb"(?![\w.+-])[^\0-\x20\"'`:;,<>()]*", content
         ):
             path = found[0]
             if _CODE.search(path):

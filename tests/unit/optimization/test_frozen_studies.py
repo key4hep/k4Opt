@@ -256,3 +256,34 @@ def test_a_study_of_copies_is_one_of_its_workspace(tmp_path: Path, slurm: FakeSl
     copy.write_text("WHERE = 'edited'\n")
     said = scan.say("optimize", study, "--output", output, "--resume", code=1)
     assert "was changed since it was made (evaluators/helper.py)" in said
+
+
+def test_a_study_started_from_python_resumes_as_it_was_started(
+    tmp_path: Path, slurm: FakeSlurm
+) -> None:
+    """Without copies, on this machine: from copies it would be other software."""
+    scan = Scan(tmp_path, slurm)
+    study = str(scan.workspace / "studies" / "scan.yaml")
+    start = f"""
+import sys
+from k4opt.optimization import load_study, optimize
+optimize(load_study({study!r}), {str(scan.output)!r}, trials=1, workers=1)
+"""
+    scan.shell.run("python3", "-P", "-c", start)
+    said, _ = (refused := scan.start("slurm", "--resume")).communicate(timeout=60)
+    assert refused.returncode == 1 and "started from Python" in said, said
+    said, _ = (resumed := scan.start("local", "--resume")).communicate(timeout=120)
+    assert resumed.returncode == 0, said
+    assert len(scan.ran()) == 3 and not (scan.output.parent / ".k4opt").exists()
+
+
+def test_a_mistake_in_the_study_is_said_before_anything_is_copied(
+    tmp_path: Path, slurm: FakeSlurm
+) -> None:
+    scan = Scan(tmp_path, slurm)
+    study = scan.workspace / "studies" / "scan.yaml"
+    study.write_text(study.read_text().replace("minimize", "smaller"))
+    for on in ("local", "slurm"):
+        said, _ = (refused := scan.start(on)).communicate(timeout=60)
+        assert refused.returncode == 1 and "smaller" in said, said
+    assert not (scan.output.parent / ".k4opt").exists()

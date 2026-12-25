@@ -3,21 +3,25 @@ copies loads nothing of the originals, or the build stays where it is (gcc, no K
 
 from __future__ import annotations
 
-import json
 import os
+import pickle
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from k4opt import revision
 from k4opt.execution import _builds, _snapshot
+from k4opt.geometry import GeometrySource
 from k4opt.software.source import origins
 from tests.support.checkouts import git
 from tests.support.shell import Shell, write
 
-pytestmark = pytest.mark.skipif(shutil.which("gcc") is None, reason="gcc is required")
+pytestmark = pytest.mark.skipif(
+    sys.platform != "linux" or shutil.which("gcc") is None, reason="gcc on Linux is required"
+)
 
 
 def compiled(checkout: Path, says: str, tag: str = "disable", extra: str = "") -> Path:
@@ -106,21 +110,32 @@ def test_two_builds_of_which_one_loads_the_other_are_copied_together(tmp_path: P
     shell.frozen("user")
 
 
-@pytest.mark.parametrize("names", ["library", "script", "outside"])
+@pytest.mark.parametrize("names", ["library", "plugin", "script", "outside", "damaged"])
 def test_a_build_whose_copy_would_read_the_original_stays_and_is_checked(
     tmp_path: Path, names: str
 ) -> None:
     shell, checkout = Shell(tmp_path), tmp_path / "pkg"
-    table = f'const char *table = "{checkout}/install/share/table";\n'
-    prefix = compiled(checkout, "before", extra=table if names == "library" else "")
+    # a table it reads, or a plugin it loads by itself
+    named = {"library": "share/table", "plugin": "lib/libhigh.so"}.get(names)
+    table = f'const char *table = "{checkout}/install/{named}";\n' if named else ""
+    prefix = compiled(checkout, "before", extra=table)
     if names == "script":
         write(prefix / "bin" / "run", f"#!/bin/sh\nexec {prefix}/bin/tool\n").chmod(0o755)
     if names == "outside":  # into the build tree, as an installation of links is
         write(checkout / "build" / "table", "x")
         (prefix / "share" / "linked").symlink_to(checkout / "build" / "table")
+    if names == "damaged":
+        write(prefix / "lib" / "cut.so", "\x7fELF\x02\x01")
     set_up(shell, prefix)
     shell.freeze()
     assert shell.kept[0] == str(prefix) and shell.originals == {}
+    assert shell.why[str(prefix)].startswith(
+        {
+            "script": "bin/run contains the path",
+            "outside": "share/linked links to",
+            "damaged": "lib/cut.so is not a library",
+        }.get(names, "lib/liblow.so.1.0 contains the path")
+    )
     assert shell.frozen("tool") == "before\n"
     software = "from k4opt.software import Software; print(Software.now().id)"
     then = shell.frozen("python", "-P", "-c", software)
@@ -129,30 +144,60 @@ def test_a_build_whose_copy_would_read_the_original_stays_and_is_checked(
     assert shell.frozen("python", "-P", "-c", software) != then  # which stops the study
 
 
+def test_a_build_that_stays_and_loads_another_keeps_that_one_too(tmp_path: Path) -> None:
+    """Else the one that stays would load the other's original, which nothing would check."""
+    shell, first = Shell(tmp_path), compiled(tmp_path / "one", "one")
+    second = tmp_path / "two" / "install"
+    write(second / "bin" / "run", f"#!/bin/sh\nexec {second}/bin/user\n").chmod(0o755)
+    write(tmp_path / "two" / "user.c", "const char *low(void);\nint main(void) { return !low(); }")
+    run_path = f"-Wl,--disable-new-dtags,-rpath,{first}/lib"
+    command = ["gcc", "user.c", "-o", f"{second}/bin/user", f"-L{first}/lib", "-llow", run_path]
+    subprocess.run(command, cwd=tmp_path / "two", check=True)
+    set_up(shell, first)
+    shell.variables["PATH"] = f"{second}/bin:{shell.variables['PATH']}"
+    shell.variables["CMAKE_PREFIX_PATH"] = f"{second}:{first}"
+    parts, _, _ = shell.freeze()
+    assert shell.originals == {} and {str(first), str(second)} <= set(shell.kept)
+    assert not [part for part in parts if part.startswith("build-")]
+
+
+def test_a_build_with_links_to_its_directories_is_copied_with_them(tmp_path: Path) -> None:
+    shell, checkout = Shell(tmp_path), tmp_path / "pkg"
+    prefix = compiled(checkout, "before")
+    (prefix / "lib64").symlink_to("lib")  # of rewritten libraries
+    (prefix / "tables").symlink_to(prefix / "share")  # of files as they are
+    set_up(shell, prefix)
+    libraries = shell.variables["LD_LIBRARY_PATH"]
+    shell.variables["LD_LIBRARY_PATH"] = libraries.replace(f"{prefix}/lib:", "")
+    shell.freeze()
+    assert shell.kept == []
+    shutil.rmtree(checkout)
+    assert shell.frozen("tool") == "before\n"
+    assert shell.frozen("sh", "-c", 'cat "$PKG_DIR/tables/table"') == "before"
+
+
 def test_a_plain_copy_of_a_build_is_noticed_to_load_the_original(tmp_path: Path) -> None:
     prefix = compiled(tmp_path / "pkg", "one")
     fixed, plain = tmp_path / "fixed", tmp_path / "plain"
     files = _builds.installation(str(prefix), tmp_path)
-    assert files is not None
     part = _snapshot.make("build", files, fixed)
     shutil.copytree(prefix, plain, symlinks=True)
 
-    def same(copy: Path) -> bool:
-        return _builds.load_the_same({str(prefix): str(copy)}, f"{prefix}/lib", f"{copy}/lib")
+    def differ(copy: Path) -> list[str]:
+        places = {str(prefix): str(copy)}
+        return _builds.loading_otherwise(places, f"{prefix}/lib", f"{copy}/lib")
 
-    assert same(fixed / part.name) and not same(plain)
+    assert differ(fixed / part.name) == [] and differ(plain) == [str(prefix)]
 
 
-def test_only_an_installation_a_variable_leads_into_is_a_build(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_only_an_installation_a_variable_leads_into_is_a_build(tmp_path: Path) -> None:
     for name in ("used", "unused", "venv"):
         (tmp_path / name / "lib").mkdir(parents=True)
     write(tmp_path / "venv" / "pyvenv.cfg", "")
     given = [f"{tmp_path}/{name}" for name in ("used", "unused", "venv", "gone")]
-    monkeypatch.setenv("CMAKE_PREFIX_PATH", ":".join(["", *given, "/usr", given[0]]))
     libraries = f"{tmp_path}/used/lib:{tmp_path}/venv/lib:{tmp_path}/gone/lib:/usr/lib"
     variables = {"LD_LIBRARY_PATH": libraries, "MY_NOTE": f"{tmp_path}/unused/lib"}
+    variables["CMAKE_PREFIX_PATH"] = ":".join(["", *given, "/usr", given[0]])
     assert _builds.prefixes(variables) == [given[0]]
 
 
@@ -171,6 +216,8 @@ def test_a_variable_leads_into_the_copies_wherever_it_led_into_an_original(tmp_p
         f"{original}-2/both /a{original}": f"{original}-2/both /a{original}",
     }.items():
         assert _builds.moved(value, places) == there
+    below = {str(original / "install"): f"{original}/runs/build-1", str(original): str(copy)}
+    assert _builds.moved(f"{original}/install/lib64", below) == f"{original}/runs/build-1/lib64"
 
 
 # --- a K4GEO of one's own
@@ -210,12 +257,23 @@ def test_a_geometry_of_ones_own_is_copied_without_what_was_built_in_it(tmp_path:
 
 def test_a_geometry_that_leads_elsewhere_or_holds_nothing_stays(tmp_path: Path) -> None:
     root = k4geo(tmp_path / "k4geo")
-    assert _builds.checkout(str(root), []) is not None
+    assert _builds.checkout(str(root), [])
     write(tmp_path / "mine.xml", "")
     (root / "mine.xml").symlink_to(tmp_path / "mine.xml")
-    assert _builds.checkout(str(root), []) is None
+    with pytest.raises(_builds.StaysError, match=r"mine\.xml links to"):
+        _builds.checkout(str(root), [])
     (tmp_path / "empty").mkdir()
-    assert _builds.checkout(str(tmp_path / "empty"), []) is None
+    with pytest.raises(_builds.StaysError, match="no file"):
+        _builds.checkout(str(tmp_path / "empty"), [])
+
+
+def test_an_installation_in_a_geometry_is_left_out_however_it_is_written(tmp_path: Path) -> None:
+    root = k4geo(tmp_path / "k4geo")
+    write(root / "install" / "a.xml", "")
+    (tmp_path / "link").symlink_to(root)
+    for given, without in ((tmp_path / "link", root), (root, tmp_path / "link")):
+        held = _builds.checkout(str(given), [str(without / "install")])
+        assert "FCCee/CLD_v07/CLD.xml" in held and "install/a.xml" not in held
 
 
 def test_a_cldconfig_of_ones_own_is_copied_also_where_it_is_installed(tmp_path: Path) -> None:
@@ -235,6 +293,17 @@ def test_a_cldconfig_of_ones_own_is_copied_also_where_it_is_installed(tmp_path: 
         installed.write_text("before\n")
 
 
+def test_a_cldconfig_that_stays_has_to_be_seen_by_the_batch_machines(tmp_path: Path) -> None:
+    shell, root = Shell(tmp_path), tmp_path / "CLDConfig"
+    write(root / "share" / "Pandora.py", "")
+    shell.variables = {"CLDCONFIG": "./CLDConfig"}  # relative to where k4opt is started
+    shell.freeze(root)
+    assert list(shell.originals.values()) == [str(root)]
+    write(tmp_path / "mine.py", "")
+    (root / "share" / "mine.py").symlink_to(tmp_path / "mine.py")
+    assert f"CLDCONFIG needs {root}, which is not copied" in shell.refused(root)
+
+
 # --- what is recorded
 
 
@@ -252,7 +321,6 @@ def test_a_copied_build_is_recorded_as_of_its_checkout(
     git(root, "commit", "-qm", "source")
     os.utime(prefix / "lib" / "liblow.so.1.0")
     files = _builds.installation(str(prefix), tmp_path)
-    assert files is not None
     copy = tmp_path / "copies" / _snapshot.make("build", files, tmp_path / "copies").name
     write(root / "src" / "of_mine.c", "int edited;\n")  # after the build, before its copy
     os.utime(root / "src" / "of_mine.c", (4e9, 4e9))
@@ -274,7 +342,6 @@ def test_a_copied_geometry_keeps_its_commit(
     root = k4geo(tmp_path / "k4geo")
     write(root / "FCCee" / "CLD_v07" / "CLD.xml", "<edited/>")
     files = _builds.checkout(str(root), [])
-    assert files is not None
     said = revision.checkout_of(root, files)
     assert said is not None
     copy = tmp_path / "copies" / _snapshot.make("build", files, tmp_path / "copies").name
@@ -282,6 +349,8 @@ def test_a_copied_geometry_keeps_its_commit(
     monkeypatch.setattr(revision, "_COPIES", {})
     revision.copied({copy: said}, {str(copy): str(root)})
     shutil.rmtree(root)
-    recorded = revision.detect_git(copy)
-    assert recorded is not None and recorded.dirty
-    assert json.loads(json.dumps(recorded.to_dict()))["commit"] == said.git.commit
+    source = GeometrySource("FCCee/CLD_v07/CLD.xml", copy)
+    sent = pickle.dumps(source)  # to a worker or a job, which knows nothing of the copies
+    revision.copied({})
+    recorded = pickle.loads(sent).git_info()
+    assert recorded is not None and recorded.dirty and recorded.commit == said.git.commit

@@ -351,12 +351,16 @@ def test_the_programs_of_packages_run_on_the_copies(tmp_path: Path) -> None:
         shell.venv / "bin" / "shown": "#!/bin/sh\ncat $1\n",
         shell.venv / "bin" / "text": f"#!{shell.venv}/bin/shown\nnot Python\n",
         bin_ / "mine": "#!/usr/bin/env python3\nimport mine; print(mine.WHERE)\n",
+        bin_ / "by-venv": f"#!{python}\nimport mine; print(mine.WHERE)\n",  # pip install --user
         bin_ / "by-hand": "#!/bin/sh\necho by hand\n",  # no package's: it stays where it is
     }
     for path, text in programs.items():
         write(path, text).chmod(0o755)
-    write(shell.user / "mine-1.dist-info" / "RECORD", "mine.py,,\n../../../bin/mine,,\n")
-    ask = "short a; options 'b c'; long 'd e'; pipeline; mine; by-hand"
+    write(
+        shell.user / "mine-1.dist-info" / "RECORD",
+        "".join(f"../../../bin/{name},,\n" for name in ("mine", "by-venv")),
+    )
+    ask = "short a; options 'b c'; long 'd e'; pipeline; mine; by-venv; by-hand"
     shell.variables["PATH"] = shell.environment()["PATH"].replace(str(bin_), f"{bin_}/")
     before = shell.run("/bin/sh", "-c", ask)
     assert before.splitlines() == [
@@ -364,6 +368,7 @@ def test_the_programs_of_packages_run_on_the_copies(tmp_path: Path) -> None:
         "['b c'] venv",
         "['d e'] venv",
         "pipeline",
+        "user",
         "user",
         "by hand",
     ]

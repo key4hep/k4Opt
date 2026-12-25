@@ -28,7 +28,8 @@ unreachable = lambda paths: [f"{p} is not seen" for p in paths if any(
     Path(p).is_relative_to(each) for each in hidden)]
 made = frozen(Path(sys.argv[1]), unreachable)
 parts = [part.name for part in made.parts]
-print(json.dumps([made.lines, parts, made.secrets, made.unseen, made.kept, dict(made.originals)]))
+said = [made.lines, parts, made.secrets, made.unseen, made.kept, made.originals, made.why]
+print(json.dumps(said))
 """
 
 
@@ -79,7 +80,7 @@ class Shell:
     def freeze(self, *hidden: Path) -> tuple[list[str], list[str], list[str]]:
         """Freeze it: its parts, what was left out of it as secret and as unseen."""
         said = self.run("python", "-P", "-c", FREEZE, str(self.into), *map(str, hidden))
-        self.lines, parts, secrets, unseen, self.kept, self.originals = json.loads(said)
+        self.lines, parts, secrets, unseen, self.kept, self.originals, self.why = json.loads(said)
         return parts, secrets, unseen
 
     def refused(self, *hidden: Path) -> str:

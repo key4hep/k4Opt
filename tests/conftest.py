@@ -53,4 +53,4 @@ def in_place(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(revision, "_COPIES", {})
     monkeypatch.setattr(workspace, "_COPIES", {})
     if request.node.get_closest_marker("copies") is None:
-        monkeypatch.setattr(cli, "_started_here", lambda args, workers, err, steps: workers)
+        monkeypatch.setattr(cli, "_started_here", lambda args, workers, *rest: workers)

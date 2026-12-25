@@ -39,6 +39,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
+from functools import partial
 from pathlib import Path
 from typing import NamedTuple
 
@@ -83,8 +84,8 @@ class Frozen(NamedTuple):
     """An environment made of copies: the shell ``lines`` that set it up; the ``parts`` it is made
     of; the variables left out because their values look like ``secrets``; the entries of ``PATH``
     left out because the batch machines do not see them (``unseen``); where the software lies that
-    could have been copied and stays in place (``kept``); and what the copies of builds, by their
-    names, were made from (``originals``)."""
+    could have been copied and stays in place (``kept``); what the copies of builds, by their
+    names, were made from (``originals``); and ``why`` software is kept, where that is known."""
 
     lines: tuple[str, ...]
     parts: tuple[Part, ...]
@@ -92,6 +93,7 @@ class Frozen(NamedTuple):
     unseen: tuple[str, ...]
     kept: tuple[str, ...]
     originals: Mapping[str, str]
+    why: Mapping[str, str]
 
 
 def frozen(into: Path, unreachable: Unreachable, bar: Bar | None = None) -> Frozen:
@@ -110,7 +112,7 @@ class _Copier:
         self.into, self.scratch, self.unreachable, self.bar = into, scratch, unreachable, bar
         self.parts: dict[str, Part] = {}
         self.made: dict[str, str] = {}  # where each directory that was asked for is found
-        self.stay: dict[str, None] = {}  # those not copied, in order
+        self.stay: dict[str, str] = {}  # those not copied, in order, and why if known
         self.builds: dict[str, str] = {}  # the copy of each local build
         early = _asked_first()
         found = overlays.editables(overlays.sites())
@@ -144,7 +146,7 @@ class _Copier:
         if real not in self.made:
             self.made[real] = self.copy_of(entry)
             if self.made[real] == entry:
-                self.stay[entry] = None
+                self.stay.setdefault(entry, "")
         return self.made[real]
 
     def copy_of(self, entry: str) -> str:
@@ -210,7 +212,8 @@ class _Copier:
     def own(self) -> str:
         """The copy of k4opt, from where this process imported it."""
         package = Path(k4opt.__file__).resolve().parent
-        files = {f"k4opt/{name}": Path(p) for name, p in overlays.packaged(str(package)).items()}
+        held = overlays.packaged(str(package))
+        files = {f"k4opt/{name}": Path(os.path.realpath(path)) for name, path in held.items()}
         for entry in dict.fromkeys(p for p in [*sys.path, *overlays.sites()] if p):
             if own := _own_metadata(entry):
                 metadata = overlays.packaged(os.path.join(entry, own[0]))
@@ -228,6 +231,8 @@ class _Copier:
             for name in sorted(os.listdir(directory)):
                 if not name.endswith(".pth") or name in left_out or _UNUSED.fullmatch(name):
                     continue
+                if name.endswith("-nspkg.pth"):  # of old setuptools, for the directory it is in:
+                    continue  # its namespace package is found without
                 text = Path(directory, name).read_text(encoding="utf-8", errors="replace")
                 for line in map(str.rstrip, text.splitlines()):
                     if line.startswith(("import ", "import\t")):
@@ -318,29 +323,34 @@ class _Copier:
                     "not see. Put it on a filesystem they share (at CERN: EOS, AFS) and start again"
                 )
 
-    def build(self, original: str, files: Mapping[str, Path] | None) -> None:
-        """Copy the ``files`` of the build ``original``; without any, it stays where it is."""
-        if files is None:
-            self.stay[original] = None
-        else:
-            self.builds[original] = str(self.part("build", files, homed(original)))
+    def build(self, original: str, files: Callable[[], Mapping[str, Path]]) -> None:
+        """Copy the ``files`` of the build or checkout ``original``, unless it has to stay."""
+        try:
+            self.builds[original] = str(self.part("build", files(), homed(original)))
+        except _builds.StaysError as exc:
+            self.stay[original] = str(exc)
 
     def with_builds(self, variables: Mapping[str, str]) -> dict[str, str]:
         """``variables``, leading into the copies of the local builds, made now."""
-        for prefix in _builds.prefixes(variables):
-            self.build(prefix, _builds.installation(prefix, self.scratch))
+        prefixes = _builds.prefixes(variables)
+        for prefix in prefixes:
+            self.build(prefix, partial(_builds.installation, prefix, self.scratch))
         before = variables.get("LD_LIBRARY_PATH", "")
-        now = _builds.moved(before, self.builds)
-        if self.builds and not _builds.load_the_same(self.builds, before, now):
-            for prefix, copy in self.builds.items():
-                self.stay[prefix] = None
-                self.parts.pop(os.path.basename(copy), None)
-            self.builds.clear()
+        while self.builds:
+            places = {each: self.builds.get(each, each) for each in prefixes}
+            now = _builds.moved(before, self.builds)
+            differ = _builds.loading_otherwise(places, before, now)
+            if not differ:
+                break
+            # one that stays and loads another's original: then none is copied
+            for prefix in [each for each in differ if each in self.builds] or list(self.builds):
+                self.parts.pop(os.path.basename(self.builds.pop(prefix)), None)
+                self.stay[prefix] = "a library of it would load another file than now"
         for name in _builds.CHECKOUTS:
             given = variables.get(name, "")
             if overlays.is_local(given) and _builds.moved(given, self.builds) == given:
                 root = os.path.normpath(given)
-                self.build(root, _builds.checkout(root, _builds.prefixes(variables)))
+                self.build(root, partial(_builds.checkout, root, prefixes))
         return {name: _builds.moved(value, self.builds) for name, value in variables.items()}
 
     def environment(self) -> Frozen:
@@ -357,7 +367,7 @@ class _Copier:
             package = each.info.removesuffix(".dist-info").rpartition("-")[0]
             self.check_seen(f"The package {package} (pip install -e)", [each.project])
         for name, value in variables.items():
-            if name in ("K4GEO", "KEY4HEP_STACK") or (
+            if name in ("KEY4HEP_STACK", *_builds.CHECKOUTS) or (
                 overlays.role_of(name) is not None and name != "PYTHONPATH"
             ):
                 entries = re.split(r"[:\s]+", value) if name == "LD_PRELOAD" else value.split(":")
@@ -373,7 +383,8 @@ class _Copier:
         kept = tuple(dict.fromkeys([*self.stay, *(each.project for each in self.kept)]))
         parts = tuple(self.parts.values())
         originals = {os.path.basename(copy): path for path, copy in self.builds.items()}
-        return Frozen(tuple(lines), parts, tuple(secret), tuple(unseen), kept, originals)
+        why = {path: reason for path, reason in self.stay.items() if reason}
+        return Frozen(tuple(lines), parts, tuple(secret), tuple(unseen), kept, originals, why)
 
 
 def _same(one: str | Path, other: str | Path) -> bool:
@@ -384,7 +395,10 @@ def _same(one: str | Path, other: str | Path) -> bool:
 def _absolute(name: str, value: str) -> str:
     """The ``value`` of the variable ``name`` with each relative entry that is there made absolute:
     it is read from the directory k4opt was started in, and the study runs in another."""
-    if name not in ("PATH", "K4GEO") and overlays.role_of(name) is None:
+    if (
+        name not in ("PATH", "CMAKE_PREFIX_PATH", *_builds.CHECKOUTS)
+        and overlays.role_of(name) is None
+    ):
         return value
 
     def there(found: re.Match[str]) -> str:
@@ -471,6 +485,10 @@ def _beside(entry: str, listed: Mapping[str, Path]) -> dict[str, Path] | None:
     return found
 
 
+def _real(path: str) -> str:
+    return os.path.realpath(path)
+
+
 def _for_any_python(program: str, directory: str) -> bytes | None:
     """The script ``program`` of the ``bin`` ``directory`` of a virtual environment, run by the
     first ``python3`` on ``PATH`` in place of that environment's; ``None`` for what does not run
@@ -480,7 +498,9 @@ def _for_any_python(program: str, directory: str) -> bytes | None:
         if file.read(2) != b"#!":  # compiled, and maybe large
             return None
         script = b"#!" + file.read()
-    given = (os.path.normpath(directory), os.path.realpath(directory))
+    # what "pip install --user" writes runs on the environment it was called in
+    own = os.path.join(sys.prefix, "bin") if sys.prefix != sys.base_prefix else directory
+    given = {path(each) for each in (directory, own) for path in (os.path.normpath, _real)}
     pythons = tuple(os.fsencode(os.path.join(each, "python")) for each in given)
     first, _, rest = script.partition(b"\n")
     if first == b"#!/bin/sh" and rest.startswith(b"'''exec' "):

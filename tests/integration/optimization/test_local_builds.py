@@ -85,8 +85,8 @@ def test_an_algorithm_of_ones_own_runs_from_its_copy(tmp_path: Path) -> None:
         check=False,
     )
     assert done.returncode == 0, done.stderr
-    lines, _, _, _, kept, originals = json.loads(done.stdout)
-    assert str(prefix) not in kept, "the build was not copied: its copy would load the original"
+    lines, _, _, _, kept, originals, why = json.loads(done.stdout)
+    assert str(prefix) not in kept, f"the build was not copied: {why}"
     assert str(prefix) in originals.values()
     assert not [line for line in lines if str(checkout) in line]
     recipe = Recipe(tuple(lines)).write(tmp_path / "ops")
