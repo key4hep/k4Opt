@@ -17,6 +17,7 @@ from k4opt.cli import main
 from tests.support import simulation
 from tests.support.common import tree_digest
 from tests.support.evaluators import TRADE_OFF
+from tests.support.in_place import IN_PLACE
 from tests.support.studies import after_outline, optimize_problem, write_study
 from tests.support.tracing import needs_tracing
 from tests.unit.optimization.conftest import RADIUS, evaluator_from, left_running
@@ -231,7 +232,7 @@ def test_without_optuna_only_its_strategy_needs_it(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
     problem = write_problem()
-    blocked = "import sys; sys.modules['optuna'] = None; from k4opt.cli import main; "
+    blocked = f"import sys; sys.modules['optuna'] = None; {IN_PLACE}from k4opt.cli import main; "
     flags = f"'--evaluator', '{GIVEN}', '--trials', '2'"
     command = f"'optimize', '{seeded(problem)}', {flags}"
     run = _python(blocked + f"sys.exit(main([{command}, '--output', '{tmp_path / 's'}']))")

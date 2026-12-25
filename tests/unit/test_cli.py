@@ -32,6 +32,16 @@ def test_expected_errors_exit_1_with_a_prefixed_message() -> None:
     assert err.getvalue().startswith("k4opt: error: ")
 
 
+def test_ctrl_c_ends_without_a_traceback(monkeypatch: pytest.MonkeyPatch) -> None:
+    def stopped(*_args: object, **_kwargs: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("k4opt.geometry.cli.GeometrySource", stopped)
+    err = io.StringIO()
+    assert main(["geometry", "inspect", "x.xml"], stdout=io.StringIO(), stderr=err) == 1
+    assert err.getvalue() == "k4opt: interrupted\n"
+
+
 def test_unexpected_errors_are_not_swallowed(monkeypatch: pytest.MonkeyPatch) -> None:
     def boom(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("a genuine bug")

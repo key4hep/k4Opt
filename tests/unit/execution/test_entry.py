@@ -796,6 +796,24 @@ def _resume(output: Path) -> None:
     placed(build_parser().parse_args(given), "inline")
 
 
+def test_who_can_read_on_afs_is_asked_before_the_container_which_may_have_no_fs(
+    resumed: tuple[Path, dict[str, Any], list[list[str]]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output, _, ran = resumed
+    asked: list[Path] = []
+
+    def readable(directory: Path) -> None:
+        asked.append(directory)
+        raise RunError("can be read by system:anyuser")
+
+    kept = Path("/afs/nowhere/environments")
+    monkeypatch.setattr(_placement, "environments", lambda unreachable: kept)
+    monkeypatch.setattr(_placement, "private", readable)
+    with pytest.raises(RunError, match="can be read by"):
+        _resume(output)
+    assert asked == [kept] and ran == []
+
+
 def test_a_resume_in_a_container_sets_up_from_where_the_study_did(
     resumed: tuple[Path, dict[str, Any], list[list[str]]],
 ) -> None:
@@ -810,6 +828,8 @@ def test_a_resume_in_a_container_sets_up_from_where_the_study_did(
         for at, word in enumerate(command)
         if word == "/usr/bin/env" and command[at + 1].startswith(f"{_entry.ENTRY}=")
     )
+    # its recipe holds the values of the shell's variables: never beside the output
+    assert not list((output.parent / ".k4opt" / "entry").glob("recipe-*"))
     shown = [*command[:inner], "/bin/sh", "-c", "echo $SET_UP_FROM"]
     done = subprocess.run(shown, capture_output=True, text=True, check=False)
     assert (done.returncode, done.stdout) == (0, "ran\n"), done.stderr

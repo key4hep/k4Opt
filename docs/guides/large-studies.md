@@ -69,16 +69,35 @@ behind, and `--resume` then says whose it is. Make sure that nothing works on th
 remove the file, and resume, on that machine or on another. To stop a study you have no terminal
 for, run `kill <pid>` on that machine with the process in `.lock`: it ends as with Ctrl-C.
 
-A study resumes only with exactly what it was made with: the same problem, study, evaluator code,
-input files and software. Otherwise it refuses and says what changed. Start a new study for a
-changed setup, and use `--reuse` to keep what still applies.
+A study resumes on what it was started with, from any shell: its own copies of your files and
+Python packages, and the environment of the shell you started it in. To run changed code, start a
+new study, and use `--reuse` to keep what still applies.
 
 A candidate that may hang needs a `timeout` in the problem: otherwise it is evaluated again after
 every resume, since stopping it is no verdict on it.
 
-The same holds while a study runs: if its software changes, it stops. Do not install packages
-into its Python environment, or run tools from that environment that write into it, until the
-study has ended. The message names what was written there last, such as the package just installed.
+## Keep working while it runs
+
+`k4opt optimize` and `k4opt evaluate` first copy your workspace, k4opt and your Python packages, then
+run from the copies. So you can edit an evaluator, install a package or switch the Git branch while
+a study runs. It does not notice, and your change takes effect in the next study you start.
+
+The copies are in `.k4opt/snapshots/` beside the output. Studies with the same code share them. The
+first copy takes seconds on a local disk and a few minutes on EOS. A study can resume, and its trials
+can be checked, only while its copies are there. Delete the directory once you need neither. A file
+that an evaluator writes beside its own code goes into the copy, where later trials find it too.
+
+Not everything is copied:
+
+- **Files that Git ignores**, such as large data files. Name them in the problem by their absolute
+  path. They are read where they are.
+- **Local builds of Key4hep packages, your own k4geo and input files outside the workspace.** Changing
+  one stops the study. While it runs, install a rebuild into another directory.
+- **Credentials.** A variable such as `HF_TOKEN` stays set, but k4opt never writes it down.
+
+[What k4opt copies and what it does not](../reference/profiles.md#what-is-settled-automatically)
+has the details. A study you start from Python (`k4opt.optimization.optimize`) runs in that Python,
+without copies: do not change its code or packages until it has ended.
 
 ## Run in the background
 

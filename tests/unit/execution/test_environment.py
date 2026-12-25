@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -13,7 +14,7 @@ from typing import Any
 import pytest
 
 import k4opt
-from k4opt.execution import RunError, _environment, _snapshot
+from k4opt.execution import _environment, _snapshot
 from k4opt.execution._environment import PACKAGES
 from tests.support.shell import Shell, write
 
@@ -207,12 +208,14 @@ def test_a_directory_of_modules_is_copied_with_the_files_they_read_but_credentia
     )
     write(helpers / "data" / "scale.txt", "1.5")
     write(helpers / ".env", "KEY=x")
+    write(shell.home / ".ssh" / "id_rsa", "KEY=y")
+    (helpers / "data" / "id").symlink_to(shell.home / ".ssh" / "id_rsa")
     write(helpers / "runs" / "study.json", "{}")
     write(helpers / "web" / "node_modules" / "tool.js", "")
     shell.path.append(f"./{helpers.name}/")  # relative to where k4opt is started
     parts, _, _ = shell.freeze()
     held = [set(_snapshot.recorded(shell.into / part)) for part in parts]
-    assert {"scales.py", "data/scale.txt"} in held
+    assert {"scales.py", "data/scale.txt"} in held  # neither key, by its name or where it leads
     shell.lose_everything()
     assert json.loads(shell.frozen("python", "-P", "-c", FIND, "scales")) == {"scales": "1.5"}
 
@@ -387,13 +390,44 @@ def test_the_programs_of_packages_run_on_the_copies(tmp_path: Path) -> None:
     assert shell.frozen("/bin/sh", "-c", ask.removesuffix("; by-hand")) == before[:-8]
 
 
-def test_a_virtual_environment_of_another_python_than_the_stack_s_is_refused(
-    tmp_path: Path,
-) -> None:
-    python = write(tmp_path / "bin" / "python3", "#!/bin/sh\necho 3.9\n")
-    python.chmod(0o755)
-    with pytest.raises(RunError, match=r"the study would run on is another \(3\.9\)"):
-        _environment._check_python(str(python.parent))
-    with pytest.raises(RunError, match=r"is another \(none\)"):
-        _environment._check_python(str(tmp_path))
-    _environment._check_python(os.path.dirname(sys.executable))
+def test_a_package_without_init_is_copied_with_its_libraries_and_data(tmp_path: Path) -> None:
+    """As wheels of CUDA are: no module of theirs names the files, which another package loads."""
+    shell = Shell(tmp_path)
+    for name in ("nvidia/cu/lib/libcu.so.12", "nvidia/cu/table.dat", "nvidia/cu/a.py"):
+        write(shell.site / name, "x")
+    write(shell.site / "native" / "lib" / "libonly.so.1", "x")  # no module in it at all
+    write(shell.site / "some.libs" / "libg.so.5.0", "x")
+    parts, _, _ = shell.freeze()
+    held = {name for part in parts for name in _snapshot.recorded(shell.into / part)}
+    inside = f"{_environment.PACKAGES}/"
+    assert {
+        name.removeprefix(inside) for name in held if re.search("nvidia|/native|[.]libs", name)
+    } == {
+        "native/lib/libonly.so.1",
+        "nvidia/cu/lib/libcu.so.12",
+        "nvidia/cu/table.dat",
+        "nvidia/cu/a.py",
+        "some.libs/libg.so.5.0",
+    }
+
+
+def test_a_virtual_environment_of_a_python_path_has_not_keeps_it(tmp_path: Path) -> None:
+    shell = Shell(tmp_path)
+    older = write(tmp_path / "older" / "python3", "#!/bin/sh\necho 3.9\n")
+    older.chmod(0o755)
+    shell.variables["PATH"] = f"{shell.venv}/bin:{older.parent}:/usr/bin:/bin"
+    write(shell.site / "mine.py", "WHERE = 'here'\n")
+    shell.freeze()
+    shell.lose_everything()
+    show = "import mine, sys; print(mine.WHERE, '%d.%d' % sys.version_info[:2], sys.base_prefix)"
+    ours = f"{sys.version_info.major}.{sys.version_info.minor}"
+    assert shell.frozen("python3", "-P", "-c", show).split() == ["here", ours, sys.base_prefix]
+
+
+def test_a_python_the_batch_machines_do_not_see_is_refused(tmp_path: Path) -> None:
+    shell = Shell(tmp_path)
+    older = write(tmp_path / "older" / "python3", "#!/bin/sh\necho 3.9\n")
+    older.chmod(0o755)
+    shell.variables["PATH"] = f"{shell.venv}/bin:{older.parent}:/usr/bin:/bin"
+    said = shell.refused(Path(sys.base_prefix))
+    assert "the study would run on is another (3.9)" in said

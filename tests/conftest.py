@@ -38,3 +38,19 @@ def no_key(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(_placement, "offered", lambda: False)
     monkeypatch.setattr(_placement, "needs_ticket", lambda profile, paths: False)
+
+
+@pytest.fixture(autouse=True)
+def in_place(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A command a test gives in its own process runs there, as a program that calls k4opt does: it
+    does not become the k4opt started from copies, which ends the test. A test marked ``copies``
+    looks at that start itself (tests/unit/optimization/test_frozen_studies.py runs it whole)."""
+    from k4opt import revision, workspace
+    from k4opt.execution import _where, cli
+
+    # what a process started so is told of itself
+    monkeypatch.setattr(_where, "_LAUNCH", [None])
+    monkeypatch.setattr(revision, "_COPIES", {})
+    monkeypatch.setattr(workspace, "_COPIES", {})
+    if request.node.get_closest_marker("copies") is None:
+        monkeypatch.setattr(cli, "_started_here", lambda args, workers, err, steps: workers)

@@ -69,6 +69,7 @@ from tests.support.common import accepted, scientific
 from tests.support.evaluators import CELL_COUNT, cell_count, implementations, worker_probe
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.imports import FromFile
+from tests.support.in_place import K4OPT
 from tests.support.problems import EVENTS, SEED, add_targets, evaluated, statistics
 from tests.support.stack import alive, eventually
 from tests.support.studies import evaluation_study
@@ -1104,7 +1105,7 @@ def test_interrupting_the_command_leaves_no_worker_nor_simulation(
     path = os.pathsep.join(
         [str(stack.FAKE_STACK / "python"), str(REPO), os.environ.get("PYTHONPATH", "")]
     )
-    command = [sys.executable, "-m", "k4opt", "evaluate", str(evaluation_study(problem))]
+    command = [*K4OPT, "evaluate", str(evaluation_study(problem))]
     command += [
         "--evaluator",
         f"test.cell_count={CELL_COUNT}",

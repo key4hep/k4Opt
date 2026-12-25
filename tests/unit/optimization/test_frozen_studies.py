@@ -1,6 +1,6 @@
-"""A study started on a batch system goes on, and resumes, on what it was started with, whatever
-becomes of the virtual environment, the packages and the code it was started from: the real
-command, its jobs run by the fake Slurm (:mod:`tests.support.fake_slurm`)."""
+"""A study goes on, and resumes, on what it was started with, whatever becomes of the virtual
+environment, the packages and the code it was started from: the real command, on this machine and
+with jobs run by the fake Slurm (:mod:`tests.support.fake_slurm`)."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import subprocess
+import textwrap
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -16,9 +17,20 @@ import pytest
 
 from tests.support.fake_slurm import FakeSlurm
 from tests.support.shell import Shell, write
+from tests.support.stack import FAKE_STACK
 
 GEOMETRY = Path(__file__).parents[2] / "fixtures" / "geometry" / "mini_geo"
 MARKER = "a-value-no-one-else-may-read"
+SAMPLE = """
+samples:
+  gamma:
+    generation:
+      executor: gun
+      particle: gamma
+      energy: {value: 10, unit: GeV}
+      direction: {distribution: uniform, theta: [80, 100], phi: [0, 360], unit: deg}
+    simulation: {executor: ddsim}
+"""
 PROFILES = """
     schema_version: k4opt.profiles/v1alpha1
     profiles:
@@ -97,11 +109,18 @@ class Scan:
             "PATH": f"{slurm.bin}:{shell.environment()['PATH']}",
         }
 
-    def start(self, *options: str) -> subprocess.Popen[str]:
+    def start(self, on: str, *options: str) -> subprocess.Popen[str]:
         study = str(self.workspace / "studies" / "scan.yaml")
-        command = ["optimize", study, "--on", "slurm", *options]
+        return self.command("optimize", study, "--on", on, "--output", str(self.output), *options)
+
+    def say(self, *command: str, code: int = 0) -> str:
+        said, _ = (done := self.command(*command)).communicate(timeout=120)
+        assert done.returncode == code, said
+        return said
+
+    def command(self, *command: str) -> subprocess.Popen[str]:
         return subprocess.Popen(
-            ["python3", "-P", "-m", "k4opt", *command, "--output", str(self.output)],
+            ["python3", "-P", "-m", "k4opt", *command],
             env=self.shell.environment(),
             cwd=self.shell.at,
             stdout=subprocess.PIPE,
@@ -115,11 +134,14 @@ class Scan:
         return [line for text in logs for line in text.splitlines() if line.startswith("RAN")]
 
 
-def test_a_batch_study_runs_and_resumes_on_what_it_was_started_with(
-    tmp_path: Path, slurm: FakeSlurm
+@pytest.mark.parametrize(
+    ("on", "then"), [("slurm", "slurm"), ("local", "local"), ("slurm", "local"), ("local", "slurm")]
+)
+def test_a_study_runs_and_resumes_on_what_it_was_started_with(
+    tmp_path: Path, slurm: FakeSlurm, on: str, then: str
 ) -> None:
     scan = Scan(tmp_path, slurm)
-    study = scan.start()
+    study = scan.start(on)
     deadline = time.monotonic() + 120
     while not scan.ran():
         assert study.poll() is None and time.monotonic() < deadline, study.communicate()[0]
@@ -132,12 +154,13 @@ def test_a_batch_study_runs_and_resumes_on_what_it_was_started_with(
     assert len(scan.ran()) < 3, said
     # and are gone before it resumes, from a shell with nothing of it but k4opt
     k4opt_ = Shell(tmp_path / "another")
+    write(scan.shell.home / ".config" / "k4opt" / "profiles.yaml", PROFILES)
     write(k4opt_.own / "sitecustomize.py", (scan.shell.own / "sitecustomize.py").read_text())
     path = f"{slurm.bin}:{k4opt_.environment()['PATH']}"
     config = str(scan.shell.home / ".config")
     scan.shell.lose_everything(but=".config")
     scan.shell, k4opt_.variables = k4opt_, {"PATH": path, "HOME": str(scan.shell.home)}
-    said, _ = (resumed := scan.start("--resume")).communicate(timeout=120)
+    said, _ = (resumed := scan.start(then, "--resume")).communicate(timeout=120)
     assert resumed.returncode == 0, said
     expected = f"RAN before before before 3 None {len(MARKER)}"
     # the one Ctrl-C stopped may have run twice
@@ -160,5 +183,127 @@ def test_a_batch_study_runs_and_resumes_on_what_it_was_started_with(
     assert launch["environment"]["sha256"] == hashlib.sha256(kept.read_bytes()).hexdigest()
     # without that file, there is nothing to resume on
     os.unlink(kept)
-    said, _ = (refused := scan.start("--resume")).communicate(timeout=60)
+    said, _ = (refused := scan.start(then, "--resume")).communicate(timeout=60)
     assert refused.returncode == 1 and "start a new study with --reuse" in said
+
+
+def git(at: Path, *command: str) -> str:
+    who = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+    done = subprocess.run(
+        ["git", "-C", str(at), *who, *command], check=True, capture_output=True, text=True
+    )
+    return done.stdout.strip()
+
+
+def test_a_study_of_copies_is_one_of_its_workspace(tmp_path: Path, slurm: FakeSlurm) -> None:
+    scan = Scan(tmp_path, slurm)
+    # events of its own, so that a trial can be checked on others
+    scan.shell.path.insert(0, str(FAKE_STACK / "python"))
+    scan.shell.variables["PATH"] = f"{FAKE_STACK / 'bin'}:{scan.shell.variables['PATH']}"
+    text = textwrap.dedent(STUDY["studies/scan.yaml"]) + "seed: 42\nevents: {gamma: 2}\n"
+    text = text.replace("stage: analysis", "sample: gamma, stage: simulation")
+    problem_text = textwrap.dedent(STUDY["problems/p.yaml"]) + SAMPLE
+    versions = '"evaluators/versions.py:Versions"'
+    problem_text = problem_text.replace(
+        versions, f"{versions}, stage: simulation, samples: [gamma]"
+    )
+    write(scan.workspace / "studies" / "scan.yaml", text)
+    write(scan.workspace / "problems" / "p.yaml", problem_text)
+    measure = scan.workspace / "evaluators" / "versions.py"
+    code = measure.read_text().replace(
+        '{("analysis", "a"): "mm"}', '{"a": "mm"}; stage = "simulation"'
+    )
+    given = 'return {("analysis", "a"): request.settings["x"]}'
+    write(measure, code.replace(given, 'return {"a": [request.settings["x"]] * 2}'))
+    write(scan.workspace / ".gitignore", "data/\nchecks/\n")
+    git(scan.workspace, "init", "-q")
+    git(scan.workspace, "add", ".")
+    git(scan.workspace, "commit", "-qm", "all")
+    git(scan.workspace, "remote", "add", "origin", "https://github.com/someone/detector.git")
+    commit = git(scan.workspace, "rev-parse", "HEAD")
+    study, output = str(scan.workspace / "studies" / "scan.yaml"), str(scan.output)
+    # what is wrong is said of the person's file, not of the copy
+    problem = scan.workspace / "problems" / "p.yaml"
+    write(scan.workspace / "data" / "p.yaml", problem_text)
+    write(Path(study), text.replace("problems/", "data/"))
+    said = scan.say("optimize", study, "--output", output, code=1)
+    assert (
+        f"{scan.workspace}/data/p.yaml: no such file" in said and "snapshots/workspace-" not in said
+    )
+    assert "data/p.yaml is left out of the study's copy" in said
+    write(Path(study), text + "\n")
+    # the study records the commit it comes from, though a copy is no checkout
+    scan.say("optimize", study, "--output", output)
+    document = json.loads((scan.output / "study.json").read_text())
+    where = {"repository": "https://github.com/someone/detector", "commit": commit, "folder": "."}
+    assert document["origin"]["study"] == {**where, "changed": ["studies/scan.yaml"]}
+    assert document["origin"]["problem"] == {**where, "changed": []}
+    source = document["implementations"]["test.versions"]["source"]
+    assert source["revision"] == {"commit": commit, "dirty": True}
+    # a trial is checked with the code the study ran, though git ignores the study that checks it
+    write(scan.workspace / "evaluators" / "helper.py", "WHERE = 'after'\n")
+    write(problem, "nothing\n")
+    check = scan.workspace / "checks" / "check.yaml"
+    check.parent.mkdir()
+    said = scan.say("study", "check", output, "0", "--output", str(check))
+    checked = str(tmp_path / "runs" / "checked")
+    said += scan.say("evaluate", str(check), "--workers", "1", "--output", checked)
+    assert "another software stack" not in said  # from the same shell
+    logs = list((tmp_path / "runs" / "checked").rglob("evaluator.log"))
+    assert [path.read_text().split()[1] for path in logs] == ["before"]
+    # and nothing resumes on a copy that is not what it was
+    kept = json.loads((scan.output / "launch.json").read_text())["snapshot"]
+    copy = Path(kept["root"], kept["workspace"], "evaluators", "helper.py")
+    copy.write_text("WHERE = 'edited'\n")
+    said = scan.say("optimize", study, "--output", output, "--resume", code=1)
+    assert "was changed since it was made (evaluators/helper.py)" in said
+
+
+def test_a_study_runs_the_code_of_a_clone_in_its_workspace_and_may_write_beside_it(
+    tmp_path: Path, slurm: FakeSlurm
+) -> None:
+    scan = Scan(tmp_path, slurm)
+    write(scan.workspace / "tools" / "helper2.py", "WHERE = 'mine'\n")
+    for at in (scan.workspace / "tools", scan.workspace):
+        subprocess.run(["git", "init", "-q", str(at)], check=True)
+    write(tmp_path / "other" / "helper2.py", "WHERE = 'another'\n")
+    scan.shell.path.append(str(tmp_path / "other"))
+    evaluator = scan.workspace / "evaluators" / "versions.py"
+    first = """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parents[1] / "tools"))
+import helper2
+assert helper2.WHERE == "mine"
+Path(__file__).with_name("cache.txt").write_text("")
+"""
+    write(evaluator, first + evaluator.read_text())
+    study = str(scan.workspace / "studies" / "scan.yaml")
+    start = ("optimize", study, "--output")
+    scan.say(*start, str(scan.output), "--trials", "1")
+    launch = json.loads((scan.output / "launch.json").read_text())
+    assert Path(launch["cwd"]) == scan.shell.at
+    launch["cwd"] = str(tmp_path / "gone")  # where it was started, removed since
+    (scan.output / "launch.json").write_text(json.dumps(launch))
+    scan.say(*start, str(scan.output), "--resume", "--trials", "2")
+    scan.say(*start, str(scan.output.with_name("next")), "--trials", "1")
+    assert len(scan.ran()) == 2
+
+
+def test_a_study_runs_on_the_python_of_its_virtual_environment_where_path_has_another(
+    tmp_path: Path, slurm: FakeSlurm
+) -> None:
+    scan = Scan(tmp_path, slurm)
+    bin_ = tmp_path / "older"
+    write(bin_ / "python3", "#!/bin/sh\necho 3.9\n").chmod(0o755)
+    scan.shell.variables["PATH"] = f"{scan.shell.venv}/bin:{bin_}:/usr/bin:/bin"
+    said, _ = (done := scan.start("local", "--trials", "1")).communicate(timeout=120)
+    assert done.returncode == 0 and len(scan.ran()) == 1, said
+
+
+def test_a_resume_where_no_study_is_copies_nothing(tmp_path: Path, slurm: FakeSlurm) -> None:
+    scan = Scan(tmp_path, slurm)
+    for on in ("local", "slurm"):
+        said, _ = (refused := scan.start(on, "--resume")).communicate(timeout=60)
+        assert refused.returncode == 1 and "holds no study to resume" in said, said
+    assert not (scan.output.parent / ".k4opt").exists()

@@ -22,6 +22,7 @@ from k4opt.optimization._proposal import Feedback, Proposal
 from k4opt.optimization._scope import StudyScope
 from k4opt.problem import parse_problem
 from tests.support.evaluators import trade_off
+from tests.support.in_place import K4OPT
 from tests.support.stack import alive, eventually
 from tests.support.studies import optimize_problem, split, study_of, write_study
 from tests.unit.optimization.conftest import PROBE, evaluator_from, problem_document
@@ -134,7 +135,7 @@ def test_tpe_proposes_as_its_ledger_drives_it_with_trials_ending_out_of_order_an
     study = write_study(problem, strategy="optuna", seed=seed)
     given = f"test.trade_off={reference}"
     command = [
-        *(sys.executable, "-m", "k4opt", "optimize", str(study), "--evaluator", given),
+        *(*K4OPT, "optimize", str(study), "--evaluator", given),
         *("--output", str(output), "--trials", "14", "--workers", "2"),
     ]
     process = subprocess.Popen(

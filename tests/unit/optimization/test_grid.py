@@ -21,6 +21,7 @@ from k4opt.optimization._grid import LIMIT, Grid, level_values
 from k4opt.optimization._scope import StudyScope
 from k4opt.problem import parse_problem
 from tests.support.evaluators import TRADE_OFF, trade_off
+from tests.support.in_place import IN_PLACE
 from tests.support.studies import optimize_problem, split, study_of, write_study
 from tests.unit.optimization.conftest import OUTCOME, RADIUS, ledger, left_running, problem_document
 
@@ -241,6 +242,7 @@ def test_a_grid_study_runs_resumes_and_reads_back_without_optuna(
     study = write_study(mixed_problem, strategy="grid")
     given = f"test.trade_off={TRADE_OFF}"
     code = f"""
+{IN_PLACE}
 from k4opt.cli import main
 from k4opt.optimization import load_results
 argv = ["optimize", {str(study)!r}, "--evaluator", {given!r}, "--trials", "2",

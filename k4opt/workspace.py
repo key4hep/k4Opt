@@ -19,12 +19,50 @@ identity.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 from k4opt.errors import ConfigError
 
 ROOT_MARKER = ".k4opt-root"
 """The empty file that marks the root of a workspace."""
+
+
+_COPIES: dict[str, str] = {}
+
+
+def copied(copy: Path, origin: Path) -> None:
+    """Say that this process reads the workspace ``origin`` from ``copy``."""
+    _COPIES[str(copy)] = _COPIES[os.path.realpath(copy)] = str(origin)
+
+
+def as_given(text: str) -> str:
+    """``text``, a message for a person, with the files of a workspace named where the person has
+    them, not in the copy they were read from; one the copy lacks is said to be ignored by git."""
+    # the longest first: one may end with another (/private/tmp/x, which /tmp/x is on macOS)
+    for copy, origin in sorted(_COPIES.items(), key=lambda each: -len(each[0])):
+        after = [part.split("\n", 1)[0] for part in text.split(f"{copy}/")[1:]]
+        ignored = sorted({path for said in after if (path := _left_out(said, copy, origin))})
+        text = text.replace(copy, origin)
+        if ignored:
+            verb = "is" if len(ignored) == 1 else "are"
+            text += (
+                f"\n{', '.join(ignored)} {verb} left out of the study's copy of the workspace "
+                "(git ignores it, or its name is one of credentials). Name it by its absolute "
+                "path, or stop ignoring it"
+            )
+    return text
+
+
+def _left_out(said: str, copy: str, origin: str) -> str | None:
+    """The path a line goes on with, ``said`` after the directory ``copy``, if it is one of
+    ``origin`` that the copy lacks: the longest there is, since a path may hold a space."""
+    ends = [found.start() for found in re.finditer(r"[\s:;,'\").]|$", said)]
+    for end in reversed(ends):
+        path = said[:end]
+        if os.path.exists(os.path.join(origin, path)):
+            return None if not path or os.path.lexists(os.path.join(copy, path)) else path
+    return None
 
 
 class WorkspaceError(ConfigError):

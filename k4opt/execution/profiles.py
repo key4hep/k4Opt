@@ -301,13 +301,13 @@ class Profile:
 
     @property
     def recipe(self) -> Recipe:
-        """The recipe of a batch profile's ``environment``."""
-        assert self.batch
+        """The recipe of the profile's ``environment``."""
         return Recipe(self.environment)
 
     @property
     def directory(self) -> Path:
-        """Where a batch profile keeps what its sessions give their jobs (:data:`SESSIONS`)."""
+        """Where what k4opt writes for the jobs, or for the k4opt it starts again, is kept
+        (:data:`SESSIONS`)."""
         assert self.settings is not None
         return Path(self.settings["directory"]) / SESSIONS
 
@@ -639,6 +639,12 @@ def resolve(
             "profile (runtime: 8h), or run the study from the command line, which asks "
             "(--runtime)"
         )
+    if not profile.environment:
+        raise ProfileError(
+            f"profile {profile.name!r} does not say what its jobs run on; say it in the profile "
+            "(environment: [...]), or run the study from the command line, which takes this "
+            "shell's"
+        )
     if not profile.complete:
         from k4opt.execution._placement import settled
 
@@ -667,12 +673,11 @@ def local_workers(
 def batch_of(
     profile: Profile,
     capacity: int,
-    launch: Mapping[str, Any] | None = None,
     name: str | None = None,
 ) -> Batch:
     """The batch of ``capacity`` jobs at once of the :attr:`~Profile.complete` batch profile
-    ``profile``; ``launch`` is what a command line settled to make it, which a study keeps, and
-    ``name`` what the batch system shows its jobs under (the study's output, by its name)."""
+    ``profile``; ``name`` is what the batch system shows its jobs under (the study's
+    output, by its name)."""
     assert profile.settings is not None
     assert profile.complete
     timing = Timing()
@@ -696,6 +701,5 @@ def batch_of(
         disk=profile.disk,
         profile=profile.name,
         staging=profile.staging,
-        launch=launch,
         container=profile.container,
     )

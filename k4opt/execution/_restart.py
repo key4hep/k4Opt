@@ -1,4 +1,4 @@
-"""Internal: start k4opt again in the environment a batch profile's recipe makes.
+"""Internal: start k4opt again in the environment a study runs in, made by a recipe.
 
 A job of a batch system runs in an environment made from nothing but the profile's recipe
 (:mod:`k4opt.software.recipe`), and refuses a session whose software is another: every variable
@@ -6,7 +6,9 @@ is compared. The shell a person starts k4opt from holds far more than a recipe m
 language, an editor, the site's own variables), so a session opened there would be refused by
 each of its jobs. ``k4opt ... --on PROFILE`` therefore becomes, once, the same command run through
 the launcher its jobs run through: an emptied environment, the recipe, then k4opt. What the
-coordinator and its jobs run on is then the same by construction, whatever the shell held.
+coordinator and its jobs run on is then the same by construction, whatever the shell held. On this
+machine the command is started again too, by the same launcher, so that a study runs on the copies
+of its code from its first import, whatever is edited or installed meanwhile.
 
 The process so started knows it by :data:`UNDER`, which holds the SHA-256 of the recipe it was
 started under, and reads what was settled for it (its profile, complete, and where its code was
@@ -117,6 +119,8 @@ def check(profile: Profile, cwd: Path) -> None:
         return
     said = done.stderr.strip().splitlines()
     last = said[-1] if said else "no message"
+    if not profile.batch:
+        raise RunError(f"k4opt does not run on the copies of your Python packages: {last}")
     if done.returncode == RECIPE_FAILED:
         raise RunError(
             f"the environment of profile {profile.name!r} cannot be set up here: "

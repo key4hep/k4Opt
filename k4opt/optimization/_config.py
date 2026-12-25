@@ -350,7 +350,7 @@ def _problem(raw: object, root: Path) -> tuple[Path, Path, ProblemSpec]:
             raise _fail("problem", f"{reference!r} {problem}")
         path = root / reference
         if not path.is_file():
-            raise _fail("problem", f"{reference}: no such file in the workspace {root}")
+            raise _fail("problem", f"{path}: no such file")
         try:
             problem_root = same_root(root, path, reference)
         except ConfigError as exc:

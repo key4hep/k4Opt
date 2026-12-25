@@ -132,15 +132,15 @@ a job may run (an HTCondor flavour, in its duration); where nothing says it, it 
 
 ## What is settled automatically
 
-When a batch profile leaves it out, `k4opt optimize` and `k4opt evaluate` settle, print, and then
-use:
+`k4opt optimize` and `k4opt evaluate` settle what a study runs on when it starts, on this machine as
+on a batch profile that leaves it out:
 
 | What | From |
 | --- | --- |
 | The environment | The variables of the shell you start k4opt in, so that every job runs what you would run there. |
 | Your Python code | Copies of k4opt, of the packages in your virtual environment and in `~/.local`, of the local directories on `PYTHONPATH`, and of the programs the packages installed. Python finds them in the same order as in your shell. |
-| `HOME` | Yours, if the batch machines see it. Otherwise your home on the shared filesystem (at CERN: `/afs/cern.ch/user/<initial>/<user>`). Set for k4opt and every job, also before the lines of a profile's own `environment` that do not set it, so that all of them read the same files from it. |
-| The workspace | A copy of its files: in a git checkout, what git tracks and does not ignore; otherwise everything but caches, virtual environments and k4opt outputs. Files named like credentials (`.env`, `.netrc`, `*.pem`, `*.key`, …) are left out, and k4opt says so. At most 1 GB. |
+| `HOME` | Yours. For batch jobs, if the batch machines see it. Otherwise your home on the shared filesystem (at CERN: `/afs/cern.ch/user/<initial>/<user>`). Set for k4opt and every job, also before the lines of a profile's own `environment` that do not set it, so that all of them read the same files from it. |
+| The workspace | A copy of its files: in a git checkout, also of a directory inside it, what git tracks and does not ignore, with submodules and other repositories in it; otherwise everything but caches, virtual environments and k4opt outputs. Files named like credentials (`.env`, `.netrc`, `*.pem`, `*.key`, …) are left out, and k4opt says so. At most 1 GB. |
 
 You can edit, update or delete what was copied while a study runs. Copies go to
 `.k4opt/snapshots/` in the directory that holds the output. Each is named by a hash
@@ -151,8 +151,8 @@ A directory on `PYTHONPATH` is copied with the files beside its modules, which t
 without `node_modules`, caches and k4opt outputs. The first copy of your packages to EOS takes about
 a minute for 1,500 files. So keep only code in such a directory.
 
-**Not copied, and checked.** These stay where they are, and k4opt lists them as it starts. The batch
-machines must see them, and a change stops the study until it is undone:
+**Not copied, and checked.** These stay where they are. k4opt names the Python code among them as it
+starts. Batch machines must see them, and a change stops the study until it is undone:
 
 - local builds of Key4hep packages (`k4_local_repo`), with their Python modules, and a local `K4GEO`;
 - a Python directory of more than 50,000 files, or with more than 1 GB of data beside its modules;
@@ -161,14 +161,14 @@ machines must see them, and a change stops the study until it is undone:
 
 **Not passed on:**
 
-- credentials: variables named like one (`HF_TOKEN`), and those whose value looks like one, which
-  k4opt names;
+- credentials: variables named like one (`HF_TOKEN`), which a study on this machine takes from the
+  shell you start or resume it in, and those whose value looks like one, which k4opt names;
 - what belongs to the login, the terminal, or a batch job or container you start k4opt in
   (`SSH_*`, `DISPLAY`, `SLURM_*`, `APPTAINER_*`), and functions defined in the shell;
 - directories on `PATH` that the batch machines do not see, which k4opt lists.
 
 **Resuming.** A study keeps what it was started with in `launch.json` and resumes on exactly that, from
-any shell, also with `--on local`. The values of the variables are not in the study, which others may
+any shell, on this machine or on a batch system, wherever it was started. The values of the variables are not in the study, which others may
 read. They are in a file only you can read, in `~/.config/k4opt/environments/`. A study can therefore
 be resumed only by the user who started it, and only while that file and the copies exist. Without
 them, start a new study with `--reuse`.

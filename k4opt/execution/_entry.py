@@ -56,6 +56,7 @@ from k4opt.execution._placement import jobs_directory, profile_directory, profil
 from k4opt.execution._snapshot import PAYLOAD_MARKER
 from k4opt.execution._supervise import supervise
 from k4opt.execution.batch import _relay, htcondor, slurm
+from k4opt.execution.batch._mounts import local_paths
 from k4opt.execution.batch._relay import RELAY
 from k4opt.execution.errors import RunError
 from k4opt.execution.profiles import (
@@ -398,6 +399,8 @@ def enter(
             Recipe(commands)  # refuses one that holds a secret, before any of it is written
     what = label(profile, recorded)
     directory, study = where_written(args), study_identity(args)
+    if recorded is not None:  # its lines hold what the shell's variables did: never by the output
+        directory = Path(recorded["environment"]["file"]).parent
     cwd = Path.cwd()
     if recorded is not None and recorded.get("cwd"):
         # where the study's recipe ran: its lines may name files from there (source ./setup.sh).
@@ -406,6 +409,10 @@ def enter(
         if not cwd.is_dir():
             raise RunError(f"{cwd}, where the study's software is set up from, is not there")
     writable(directory)
+    if container:
+        written_in = [profile.directory] if "directory" in (profile.settings or {}) else []
+        environments = _placement.environments(local_paths)
+        _placement.private_on_afs([environments, _placement.here("inline").directory, *written_in])
     ticket = Ticket.of_user() if container else None
     if ticket is not None:
         ticket.prepared()  # seen in the container: checked below

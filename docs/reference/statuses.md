@@ -44,8 +44,9 @@ retried twice; a trial whose evaluation is lost three times in one session stops
 `--resume` evaluates it again. If the study's directory cannot be written, the study stops at
 once. No trial counts towards `--trials` until it has a result.
 
-A study also stops when something all its trials run on changes: the software (a package you
-install meanwhile), an evaluator, a file the problem names. Undo the change and `--resume` evaluates
+A study also stops when something all its trials run on changes and was
+[not copied](../guides/large-studies.md#keep-working-while-it-runs): a C++ build, your own k4geo, a
+file outside the workspace. Undo the change and `--resume` evaluates
 the trials that were under way again; to keep the change, start a new study.
 
 ## Exit codes

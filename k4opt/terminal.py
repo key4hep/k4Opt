@@ -14,6 +14,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TextIO
 
+from k4opt.workspace import as_given
+
 
 class Style:
     """Tiny ANSI helper; every method returns the text unchanged when disabled."""
@@ -150,7 +152,7 @@ class Steps:
         """Say ``message`` as a warning, above the step under way. One of three lines is a block
         of its own: what is the matter, in a few words, what to do about it, and the command that
         does it, to be copied."""
-        first, *rest = [printable(line.strip()) for line in homed(message).split("\n")]
+        first, *rest = [printable(line.strip()) for line in homed(as_given(message)).split("\n")]
         if not self.live:
             said = f"{first}. {' '.join(rest)}" if rest else first
             print(f"k4opt: warning: {said}", file=self.stream, flush=True)
@@ -222,6 +224,7 @@ def error_text(message: str, stream: TextIO) -> str:
     """An error as a person reads it in the terminal ``stream``: ``✘`` and its first line, the
     rest of it indented below; a long line wrapped to the terminal. Piped or written to a file,
     ``k4opt: error: MESSAGE``, as it is."""
+    message = as_given(message)
     if not interactive(stream):
         return f"k4opt: error: {message}"
     style = Style(color(stream))

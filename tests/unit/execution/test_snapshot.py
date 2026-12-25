@@ -5,10 +5,12 @@ see it (no Key4hep, no HTCondor)."""
 from __future__ import annotations
 
 import argparse
+import importlib.machinery
 import io
 import json
 import os
 import pwd
+import re
 import shlex
 import shutil
 import subprocess
@@ -23,6 +25,7 @@ from typing import Any
 import pytest
 
 import k4opt
+from k4opt import revision
 from k4opt.execution import (
     RunError,
     _entry,
@@ -38,6 +41,7 @@ from k4opt.execution._environment import Frozen
 from k4opt.execution.profiles import Profile, ProfileError, profile_named
 from k4opt.software.recipe import Recipe, launcher
 from k4opt.terminal import Steps
+from k4opt.workspace import find_root
 from tests.support.batch import launch_of
 
 
@@ -76,20 +80,75 @@ def test_a_workspace_is_copied_without_its_caches_environments_and_outputs(tmp_p
     copy = tmp_path / "shared" / part.name
     assert part.name.startswith("workspace-") and len(part.name) == len("workspace-") + 16
     held = sorted(p.relative_to(copy).as_posix() for p in copy.rglob("*") if p.is_file())
-    assert held == sorted([*KEPT, "snapshot.json"])
+    assert held == sorted([*KEPT, _snapshot.MANIFEST])
     assert (copy / "evaluators/measure.py").read_text() == "class Measure: ...\n"
     assert (part.files, set(part.hashes)) == (4, set(KEPT))
     # named by what it holds: the same files are the same part, made once
-    stamp = (copy / "snapshot.json").stat().st_mtime_ns
+    stamp = (copy / _snapshot.MANIFEST).stat().st_mtime_ns
     assert _snapshot.make("workspace", files, tmp_path / "shared").name == part.name
-    assert (copy / "snapshot.json").stat().st_mtime_ns == stamp
+    assert (copy / _snapshot.MANIFEST).stat().st_mtime_ns == stamp
     assert [p.name for p in (tmp_path / "shared").iterdir()] == [part.name]  # nothing left aside
     (root / "evaluators/measure.py").write_text("class Measure:\n    scale = 2\n")
     other = _snapshot.make("workspace", _snapshot.workspace_files(root), tmp_path / "shared")
     assert other.name != part.name
-    assert _snapshot.changed(copy, _snapshot.workspace_files(root)) == 1
+    assert _snapshot.changed(copy, root) == 1
     (root / "evaluators/new.py").write_text("")
-    assert _snapshot.changed(copy, _snapshot.workspace_files(root)) == 2
+    assert _snapshot.changed(copy, root) == 2
+
+
+@pytest.mark.parametrize("inside", [False, True], ids=["workspace", "submodule"])
+def test_a_submodule_that_was_never_fetched_is_no_file_of_the_workspace(
+    tmp_path: Path, inside: bool
+) -> None:
+    root = workspace(tmp_path / "hub")
+    shutil.rmtree(root / ".git")
+    other = workspace(tmp_path / "other")
+    shutil.rmtree(other / ".git")
+    committed(other, ".")
+    (root / ".gitignore").write_text("py-venv/\nruns/\n__pycache__/\n")
+    committed(root, ".")
+    git = ("git", "-c", "protocol.file.allow=always", "-c", "user.name=t", "-c", "user.email=t@t")
+    subprocess.run([*git, "-C", str(root), "submodule", "add", "-q", str(other), "dep"], check=True)
+    subprocess.run([*git, "-C", str(root), "commit", "-qm", "dep"], check=True)
+    clone = tmp_path / "clone"
+    subprocess.run([*git, "clone", "-q", str(root), str(clone)], check=True)
+    if inside:  # git names the directory, not the file, which a study may read
+        (clone / "dep" / "own.py").write_text("")
+    held = [".gitignore", ".gitmodules", *KEPT, *(["dep/own.py"] if inside else [])]
+    assert sorted(_snapshot.workspace_files(clone)) == sorted(held)
+
+
+def test_the_copy_of_a_copy_is_the_same_part(tmp_path: Path) -> None:
+    """An evaluator that starts k4opt copies the workspace it runs from: a copy."""
+    root = workspace(tmp_path / "hub")
+    (root / "snapshot.json").write_text("{}")  # the user's own, copied as any file
+    copy = _placement.copied(root, tmp_path / "runs" / "scan", seen(), software=False)
+    at = copy.root / copy.workspace
+    for _ in range(2):  # made, then found
+        again = _placement.copied(at, tmp_path / "inner" / "scan", seen(), software=False)
+        assert again.workspace == copy.workspace
+    assert (again.root / again.workspace / "snapshot.json").read_text() == "{}"
+
+
+def test_a_copy_is_a_workspace_of_its_own_wherever_it_lies(tmp_path: Path) -> None:
+    """The output may lie in another workspace, whose files are not the study's."""
+    root = workspace(tmp_path / "hub")
+    (root / ".k4opt-root").unlink()
+    (tmp_path / "analysis").mkdir()
+    (tmp_path / "analysis" / ".k4opt-root").touch()
+    (root / "runs/scan/asked.yaml").write_text("")  # in the output of a study, but named
+    copy = _placement.copied(
+        root,
+        tmp_path / "analysis/scan",
+        seen(),
+        software=False,
+        named=[root / "runs/scan/asked.yaml"],
+    )
+    at = copy.root / copy.workspace
+    assert find_root(at / "problems" / "p.yaml") == Path(os.path.realpath(at))
+    assert _snapshot.changed(at, root) == 0  # neither is a change of the workspace
+    (root / "runs/scan/asked.yaml").write_text("edited")
+    assert _snapshot.changed(at, root) == 1
 
 
 @pytest.mark.parametrize("git", [False, True], ids=["walked", "git"])
@@ -140,13 +199,58 @@ def test_in_a_checkout_what_git_ignores_is_left_out_and_an_untracked_file_taken(
     assert list(_snapshot.workspace_files(root)) == [".gitignore", *KEPT]
 
 
+def committed(root: Path, *add: str) -> str:
+    """``root`` as a git repository whose commit has the files ``add``: its commit."""
+    git = ("git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t")
+    for command in (["init", "-q"], ["add", *add], ["commit", "-qm", "all"]):
+        subprocess.run([*git, "-c", "commit.gpgsign=false", *command], check=True)
+    done = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True)
+    return done.stdout.strip()
+
+
+@pytest.mark.parametrize("added", [False, True], ids=["clone", "submodule"])
+def test_a_repository_inside_the_workspace_is_copied_with_its_commit(
+    tmp_path: Path, added: bool
+) -> None:
+    """git names its directory alone, and without its files another module of the name is run."""
+    root = workspace(tmp_path / "hub")
+    shutil.rmtree(root / ".git")
+    for name, text in {"a.py": "", "data.bin": "", "new.py": "", ".gitignore": "*.bin"}.items():
+        (root / "tools").mkdir(exist_ok=True)
+        (root / "tools" / name).write_text(text)
+    inside = committed(root / "tools", "a.py", ".gitignore")
+    (root / ".gitignore").write_text("py-venv/\nruns/\n__pycache__/\n")
+    committed(root, "." if added else "studies")
+    held = [".gitignore", *KEPT, "tools/.gitignore", "tools/a.py", "tools/new.py"]
+    assert sorted(_snapshot.workspace_files(root)) == sorted(held)
+    copy = _placement.copied(root, tmp_path / "runs" / "scan", seen(), software=False)
+    assert copy.checkouts[f"{copy.workspace}/tools"].git.commit == inside
+    assert copy.checkouts[f"{copy.workspace}/tools"].new == ("new.py",)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)  # around the output
+    status = ["git", "-C", str(tmp_path), "status", "--porcelain", "-uall", "runs"]
+    assert subprocess.run(status, capture_output=True, check=True).stdout == b""
+
+
+def test_what_git_ignores_is_left_out_of_a_workspace_inside_a_checkout(tmp_path: Path) -> None:
+    root = workspace(tmp_path / "analysis" / "hub")
+    shutil.rmtree(root / ".git")
+    (root / "data").mkdir()
+    (root / "data" / "large").write_text("")
+    subprocess.run(["git", "init", "-q", str(tmp_path / "analysis")], check=True)
+    ignored = tmp_path / "analysis" / ".gitignore"
+    ignored.write_text("data/\n")
+    assert list(_snapshot.workspace_files(root)) == KEPT
+    ignored.write_text("hub/\n")  # all of it: git says nothing of what is in there
+    assert list(_snapshot.workspace_files(root)) == sorted([*KEPT, "data/large"])
+
+
 def test_a_part_names_no_place_and_is_whole_or_not_there(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = workspace(tmp_path / "hub")
     shutil.rmtree(root / ".git")
     part = _snapshot.make("workspace", _snapshot.workspace_files(root), tmp_path / "shared")
-    manifest = (tmp_path / "shared" / part.name / "snapshot.json").read_text()
+    manifest = (tmp_path / "shared" / part.name / _snapshot.MANIFEST).read_text()
     assert str(tmp_path) not in manifest and json.loads(manifest)["schema"] == "k4opt.snapshot/1"
     # a copy that fails midway leaves nothing under the part's name
     (root / "problems/p.yaml").write_text("name: other\n")
@@ -192,7 +296,10 @@ def test_a_part_is_what_its_manifest_says_or_it_is_refused(
     (copy / "evaluators/__pycache__").mkdir()  # what Python writes as it imports: no change
     (copy / "evaluators/__pycache__/measure.cpython-314.pyc").write_text("cache")
     assert _snapshot.verified(copy) == part.hashes
-    (copy / "problems/p.yaml").write_text("name: edited\n")  # snapshot.json as it was
+    (copy / "evaluators/cache.txt").write_text("")  # what an evaluator wrote beside its code
+    (copy / "evaluators/fit_C.so").write_text("")  # and ROOT, beside a macro
+    assert _snapshot.verified(copy) == part.hashes
+    (copy / "problems/p.yaml").write_text("name: edited\n")  # its manifest as it was
     for refused in (
         lambda: _snapshot.verified(copy),
         lambda: _snapshot.make("workspace", files, tmp_path / "shared"),
@@ -200,10 +307,12 @@ def test_a_part_is_what_its_manifest_says_or_it_is_refused(
         with pytest.raises(RunError, match=r"was changed since it was made \(problems/p.yaml\)"):
             refused()
     (copy / "problems/p.yaml").write_text("name: p\n")
-    (copy / "evaluators/added.py").write_text("")
-    with pytest.raises(RunError, match=r"\(evaluators/added.py\)"):
-        _snapshot.verified(copy)
-    (copy / "evaluators/added.py").unlink()
+    compiled_ = f"measure{importlib.machinery.EXTENSION_SUFFIXES[0]}"
+    for added in ("added.py", "measure.so", "added.pyc", compiled_):
+        (copy / "evaluators" / added).write_text("")  # may be imported in place of another
+        with pytest.raises(RunError, match=re.escape(f"(evaluators/{added})")):
+            _snapshot.verified(copy)
+        (copy / "evaluators" / added).unlink()
     (copy / "studies/scan.yaml").unlink()
     with pytest.raises(RunError, match=r"\(studies/scan.yaml\)"):
         _snapshot.verified(copy)
@@ -726,13 +835,19 @@ def test_a_k4opt_started_again_reads_what_was_settled_and_settles_nothing(
     args = argparse.Namespace(on="condor", workers=None, jobs=None, runtime=None, output="o")
     batch = cli.placed(args, 1)
     assert isinstance(batch, Batch) and batch.capacity == 40 and batch.profile == "condor"
-    assert batch.recipe.commands == ("export MARKER=made",) and batch.launch == launch
+    assert batch.recipe.commands == ("export MARKER=made",)
+    assert _where.launched_with() == launch  # which a study keeps
+    assert not {_placement.LAUNCH, _restart.UNDER} & set(os.environ)  # nor does what it runs
     assert batch.jobs.runtime == 7200 and batch.staging == "shared"
     assert batch.directory == tmp_path / "ops" / "sessions"
-    # a batch study resumed on this machine: its workers, under the study's recipe
-    path.write_text(json.dumps({**launch, _placement.LOCAL: {"workers": 3}}))
+    # on this machine: its workers
+    here = replace(_placement.here(3), environment=profile.environment)
+    path.write_text(json.dumps(launch_of(here, None)))
+    monkeypatch.setenv(_placement.LAUNCH, str(path))
+    monkeypatch.setenv(_restart.UNDER, profile.recipe.sha256)
     assert cli.placed(argparse.Namespace(on="local", workers=3, jobs=None, output="o"), 1) == 3
     path.write_text(json.dumps(launch))
+    monkeypatch.setenv(_placement.LAUNCH, str(path))
     monkeypatch.setenv(_restart.UNDER, "0" * 64)  # another's launch: never run as this one
     with pytest.raises(ProfileError, match="is not the one this k4opt was started under"):
         cli.placed(args, 1)
@@ -1067,26 +1182,25 @@ class _EnteredError(Exception):
 
 @pytest.mark.parametrize("managed", [False, True], ids=["own-ticket", "k5start"])
 @pytest.mark.parametrize(
-    ("runs_on", "output", "renewed"),
+    ("runs_on", "output"),
     [
-        ({}, "/eos/user/j/jdoe/out", True),
-        ({}, "/data/out", False),
-        ({"environment": ("true",)}, "/eos/user/j/jdoe/out", True),
-        ({"environment": ("true",)}, "/data/out", False),
-        ({"container": ("apptainer", "exec", "i.sif")}, "/eos/user/j/jdoe/out", False),  # the host
+        ({}, "/eos/user/j/jdoe/out"),
+        ({}, "/data/out"),
+        ({"environment": ("true",)}, "/eos/user/j/jdoe/out"),
+        ({"environment": ("true",)}, "/data/out"),
+        ({"container": ("apptainer", "exec", "i.sif")}, "/eos/user/j/jdoe/out"),
     ],
     ids=["here", "here-local-files", "software", "software-local-files", "container"],
 )
-def test_a_local_study_says_when_its_ticket_ends_once_and_renews_it_where_it_runs(
+def test_a_local_study_says_when_its_ticket_ends_once(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     runs_on: dict[str, Any],
     output: str,
-    renewed: bool,
     managed: bool,
 ) -> None:
-    """The output was not looked at, only the study file; and a profile's software, in which k4opt
-    starts again, ran the study on a ticket that was said to end and not renewed."""
+    """The output was not looked at, only the study file. The k4opt started again, which runs the
+    study, renews the ticket (below)."""
     study = tmp_path / "study.yaml"
     study.write_text("")
     profile = Profile("p", "local", **runs_on)
@@ -1113,21 +1227,20 @@ def test_a_local_study_says_when_its_ticket_ends_once_and_renews_it_where_it_run
         monkeypatch.setattr(_entry, "taken", lambda: None)
         with pytest.raises(_EnteredError):
             execution_cli.placed(args, 1, err)
-        assert not renewing  # this process is about to be another
         monkeypatch.setattr(_entry, "taken", lambda: _entry.Entry(profile, None))
     assert execution_cli.placed(args, 1, err) == 1
     needed = output.startswith("/eos/") and not managed
     assert err.getvalue().count("when your Kerberos ticket ends") == needed
-    assert len(renewing) == (renewed and not managed)
+    assert not renewing  # this process is about to be another
 
 
 @pytest.mark.parametrize("output", ["/eos/user/j/jdoe/out", "/data/out"])
-def test_a_batch_study_s_ticket_is_renewed_and_warned_of_only_where_it_is_needed(
+def test_a_study_s_ticket_is_renewed_and_warned_of_only_where_it_is_needed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: str
 ) -> None:
     """One whose files are all elsewhere was told, hours later, that it stops with the ticket."""
-    profile = Profile("p", "slurm", jobs=1, settings={"directory": "/data/jobs"})
-    launch = {"container": [], _placement.LOCAL: {"workers": 1}}
+    profile = replace(_placement.here(1), environment=("true",))
+    launch = {**launch_of(profile, None), "container": []}
     renewing: list[object] = []
     monkeypatch.setenv(_placement.LAUNCH, str(tmp_path / "launch.json"))
     monkeypatch.setenv(_restart.UNDER, "given")
@@ -1349,6 +1462,58 @@ def test_a_part_of_no_files_is_made_all_the_same(tmp_path: Path) -> None:
     assert part.files == 0 and _snapshot.verified(tmp_path / "shared" / part.name) == {}
 
 
+def test_a_resume_knows_of_the_copy_all_that_its_launch_says(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "hub"
+    (root / "data").mkdir(parents=True)
+    (root / "data" / "real.yaml").write_text("a: 1\n")
+    (root / "data" / "study.yaml").symlink_to("real.yaml")
+    (root / ".gitignore").write_text("data/\n")
+    who = ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false")
+    for command in (["init", "-q"], ["add", "."], ["commit", "-qm", "all"]):
+        subprocess.run(["git", "-C", str(root), *who, *command], check=True)
+    frozen = Frozen((), (), (), (), ("/home/me/project",))
+    monkeypatch.setattr(_environment, "frozen", lambda *_: frozen)
+    said = revision.Checkout(
+        revision.GitInfo("a" * 40, False), revision.Origin(None, "a" * 40, ".")
+    )
+    monkeypatch.setattr(_placement, "checkout_of", lambda at, files: said if at == root else None)
+    given = root / "data" / "study.yaml"
+    copy = _placement.copied(root, tmp_path / "runs" / "scan", seen(), software=True, named=[given])
+    launch = json.loads(json.dumps({"snapshot": copy.to_dict()}))
+    err = io.StringIO()
+    again = execution_cli._recorded_copy(launch, err)
+    assert again.to_dict() == copy.to_dict() and again.checkouts and again.kept
+    assert err.getvalue() == ""  # nothing changed
+    shutil.rmtree(root / ".git")
+    monkeypatch.setattr(_snapshot, "MOST", 1)  # what is in the workspace by now is not copied
+    assert execution_cli._recorded_copy(launch, err).to_dict() == copy.to_dict()
+    # a file git ignores that the command names by a link is there by that name
+    assert copy.workspace is not None
+    held = _placement.moved(given, copy)
+    assert held.read_text() == "a: 1\n" and held.resolve().is_relative_to(copy.root)
+
+
+@pytest.mark.parametrize("local", ["runs", "copies", "helpers", "lib/b.so", None])
+def test_a_study_of_this_machine_goes_on_as_jobs_only_where_they_see_all_of_it(
+    tmp_path: Path, local: str | None
+) -> None:
+    for name in ("runs", "copies", "helpers", "lib"):
+        (tmp_path / name).mkdir()
+    for name in ("lib/a.so", "lib/b.so"):
+        (tmp_path / name).touch()
+    snapshot = {"root": f"{tmp_path}/copies", "kept": [f"{tmp_path}/helpers"]}
+    environment = (f"export LD_PRELOAD='{tmp_path}/lib/a.so {tmp_path}/lib/b.so'",)
+    unseen = seen() if local is None else seen(tmp_path / local)
+    told = (tmp_path / "runs" / "scan", snapshot, environment, unseen)
+    if local is None:
+        _placement.check_seen(*told)
+        return
+    with pytest.raises(RunError, match=f"{local}.*, which the batch machines do not see: resume"):
+        _placement.check_seen(*told)
+
+
 def test_a_command_given_where_the_copy_holds_nothing_runs_from_the_copy_s_top(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1389,6 +1554,10 @@ def test_the_account_s_credentials_are_never_copied_for_a_job(
         path.write_text("x")
     if git:
         subprocess.run(["git", "init", "-q", str(root)], check=True)
+    if root == home and not git:  # not all of a home
+        with pytest.raises(RunError, match="the study is in your home directory"):
+            _snapshot.workspace_files(root)
+        return
     assert sorted(_snapshot.workspace_files(root)) == sorted(kept)
 
 
@@ -1431,4 +1600,5 @@ def test_a_home_reached_through_a_link_keeps_its_credentials_too(
     (real / ".ssh" / "id_rsa").write_text("x")
     (tmp_path / "home").symlink_to(real)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    subprocess.run(["git", "init", "-q", str(real)], check=True)
     assert _snapshot.workspace_files(real) == {}  # as a study's workspace is: by its real path

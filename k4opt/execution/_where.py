@@ -14,7 +14,7 @@ import os
 import sys
 from collections.abc import Collection, Mapping
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import k4opt
 from k4opt.execution._binding import _Binding, task_cpus
@@ -70,6 +70,20 @@ def contained(command: tuple[str, ...]) -> None:
 def container() -> tuple[str, ...]:
     """The command of the container this process runs in (:func:`contained`), empty if none."""
     return _CONTAINER[0]
+
+
+_LAUNCH: list[Mapping[str, Any] | None] = [None]
+
+
+def launched(launch: Mapping[str, Any] | None) -> None:
+    """Say what this process was started with, as a command line settled it (``launch.json``)."""
+    _LAUNCH[0] = launch
+
+
+def launched_with() -> Mapping[str, Any] | None:
+    """What the command line started this process with: its environment and where its code was
+    copied, which a study keeps to be resumed on. ``None`` in a process of someone's own."""
+    return _LAUNCH[0]
 
 
 def recorded(where: Where) -> Mapping[str, Json]:

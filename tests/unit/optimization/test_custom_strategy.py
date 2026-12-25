@@ -26,6 +26,7 @@ from k4opt.cli import main
 from k4opt.optimization import OptimizationError, load_results, load_strategy
 from k4opt.optimization._custom import Custom, differences
 from tests.support.evaluators import TRADE_OFF, candidate_check, cell_count, trade_off
+from tests.support.in_place import K4OPT
 from tests.support.stack import alive, eventually
 from tests.support.studies import optimize_problem, write_study
 from tests.unit.optimization.conftest import GUN, PROBE, RADIUS, endings, evaluator_from
@@ -271,7 +272,7 @@ def test_a_reopened_strategy_is_told_every_call_again_in_order_after_the_study_w
     study = write_study(problem, strategy=f"{code}:Recorder", settings=radii)
     probed = f"test.trade_off={tmp_path / 'evaluators' / 'probe.py'}:Probe"
     command = [
-        *(sys.executable, "-m", "k4opt", "optimize", str(study)),
+        *(*K4OPT, "optimize", str(study)),
         *("--evaluator", probed, "--output", str(output)),
         *("--trials", "6", "--workers", "2"),
     ]

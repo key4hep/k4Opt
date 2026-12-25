@@ -15,6 +15,7 @@ import textwrap
 import threading
 import time
 from collections.abc import Iterator, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -620,13 +621,12 @@ def test_the_host_going_is_watched_on_a_descriptor_no_other_file_can_take(
     assert stopped == [signal.SIGTERM]
 
 
-def test_a_study_run_here_after_entering_keeps_its_relay_to_itself(
+def test_a_study_run_here_keeps_its_relay_to_itself(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A local container profile with a relay (to remove a killed study's jobs) that runs the
-    study in this process, started again no more."""
+    """A study on this machine in a container, with a relay (to remove a killed study's jobs)."""
+    from k4opt.execution import _placement, _restart, _where
     from k4opt.execution.cli import placed
-    from k4opt.execution.profiles import PROFILES
 
     here, there = socket.socketpair()
     descriptor = there.detach()
@@ -637,17 +637,11 @@ def test_a_study_run_here_after_entering_keeps_its_relay_to_itself(
     monkeypatch.setattr(_relay, "_watch", lambda descriptor: None)
     study = tmp_path / "study.yaml"
     study.write_text("a study\n")
-    from k4opt.execution.profiles import load_profiles
-
-    file = tmp_path / "profiles.yaml"
-    file.write_text(
-        "schema_version: k4opt.profiles/v1alpha1\nprofiles:\n"
-        "  p: {backend: local, workers: 2, container: sh, environment: ['true']}\n"
-    )
-    profile = load_profiles(file)["p"]
-    entry = _entry.write_entry(profile, ("/bin/sh",), None, tmp_path)
-    monkeypatch.setenv(_entry.ENTRY, str(entry))
-    monkeypatch.setenv(PROFILES, str(tmp_path / "none.yaml"))
+    profile = replace(_placement.here(2), environment=("true",), container=("/bin/sh",))
+    launch = _placement.write_launch(launch_of(profile, None), tmp_path)
+    monkeypatch.setattr(_where, "_CONTAINER", [()])
+    monkeypatch.setenv(_placement.LAUNCH, str(launch))
+    monkeypatch.setenv(_restart.UNDER, profile.recipe.sha256)
     import argparse
 
     args = argparse.Namespace(
@@ -702,6 +696,7 @@ def test_what_slurm_checks_first_reads_the_directory_settled_for_the_jobs(
     assert asked[0]["directory"] == tmp_path / "home" / ".cache" / "k4opt" / "slurm"
 
 
+@pytest.mark.copies
 def test_a_resume_in_a_container_leaves_the_tickets_to_the_host(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -730,9 +725,9 @@ def test_a_resume_in_a_container_leaves_the_tickets_to_the_host(
     monkeypatch.setattr(_restart, "restart", lambda *args: None)
     study = tmp_path / "study.yaml"
     study.write_text("a study\n")
-    args = argparse.Namespace(command="optimize", study=str(study), output=str(output))
+    args = argparse.Namespace(command="optimize", study=str(study), output=str(output), resume=True)
     try:
-        execution_cli._resume_here(args, 2, sys.stderr, Steps(sys.stderr))
+        execution_cli._started_here(args, 2, sys.stderr, Steps(sys.stderr))
     finally:
         _where.contained(())
     assert asked == []

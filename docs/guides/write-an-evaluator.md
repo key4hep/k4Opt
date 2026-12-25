@@ -118,8 +118,9 @@ The evaluator finds it by that name:
 calibration = json.loads(request.data["calibration"].read_text())
 ```
 
-The study records the content of the file. It stops if the file changes while it runs, and is not
-resumed after a change, so all its trials are measured with one calibration.
+The study records the content of the file, so all its trials are measured with one calibration. A
+file of the workspace is copied when the study starts. If a file from elsewhere changes, the study
+stops and is not resumed.
 
 Only a file you name is certain to be watched. k4opt also notices most files you open in Python
 without naming them, and treats them the same way, and the Python modules you import, from

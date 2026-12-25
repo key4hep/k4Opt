@@ -18,6 +18,7 @@ from typing import Any
 
 from k4opt.errors import ConfigError
 from k4opt.evaluation import load_evaluator
+from k4opt.execution.batch import LAUNCH_NAME
 from k4opt.frozen import same_json
 from k4opt.jsonio import publish
 from k4opt.optimization._config import SCHEMA_VERSION, parse_study
@@ -130,6 +131,9 @@ def _check_same(
     with _open(checked, given, None, "inline", "none") as session:  # nothing runs
         session.check_events(checked.statistics, new_replicate(results))
         now = {**session.identity(), "statistics": checked.statistics.to_dict()}
+    here, there = ran_on(then), ran_on(now)
+    if _from_copies(results):  # where this shell's packages are copied too, once it is evaluated:
+        there = here[0], there[1]  # which says then if its software is other
     alike = {**now, "software": then["software"], "k4opt": then["k4opt"]}
     if changed := differences(then, alike):
         more = f"; and {len(changed) - _SHOWN} more" if len(changed) > _SHOWN else ""
@@ -137,10 +141,20 @@ def _check_same(
             "it would not check what the study measured: "
             + "; ".join(changed[:_SHOWN])
             + more
-            + (OTHER_STACK if ran_on(then)[0] != ran_on(now)[0] else "")
+            + (OTHER_STACK if here[0] != there[0] else "")
         )
-    for warning in other_software(ran_on(then), ran_on(now)):
+    for warning in other_software(here, there):
         warn(warning)
+
+
+def _from_copies(results: StudyResults) -> bool:
+    """Whether the study ran from copies of its software, as one started from the command line."""
+    if results.directory is None:
+        return False
+    top = Path(os.path.abspath(results.directory))
+    for _ in range(results.scope.level):  # a study of a level below: DIR/inner/trial-NNNNNN
+        top = top.parent.parent
+    return (top / LAUNCH_NAME).is_file()
 
 
 def write_check(

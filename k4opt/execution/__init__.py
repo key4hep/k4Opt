@@ -31,7 +31,7 @@ from k4opt.execution._preflight import Rejected
 from k4opt.execution._publish import RunOutcome
 from k4opt.execution._session import Evaluations, EvaluationSession, RunRequest
 from k4opt.execution._stages import Resolved
-from k4opt.execution._where import Workers
+from k4opt.execution._where import Workers, launched_with
 from k4opt.execution.errors import ProvenanceError, RunError
 
 __all__ = [
@@ -49,4 +49,5 @@ __all__ = [
     "StageCount",
     "Wait",
     "Workers",
+    "launched_with",
 ]

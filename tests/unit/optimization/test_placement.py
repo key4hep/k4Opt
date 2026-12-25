@@ -511,6 +511,7 @@ def test_a_study_of_a_local_workspace_is_started_from_a_copy_the_jobs_see(
         "workspace": copy.name,
         "software": ["k4opt-0123456789abcdef"],
         "origin": str(workspace),
+        "checkouts": {},
         "kept": [],
     }
     # its values are in the user's own file alone, in the home the jobs have
@@ -640,6 +641,7 @@ def test_a_study_that_is_not_there_is_refused_before_anything_is_copied_or_start
     assert not restarts and not (output.parent / ".k4opt").exists()
 
 
+@pytest.mark.copies
 def test_a_resume_runs_on_what_the_study_was_started_with_and_says_what_changed_since(
     unset: Path,
     restarts: list[tuple[Any, list[str], Path, Path]],
@@ -733,9 +735,9 @@ def test_a_resume_runs_on_what_the_study_was_started_with_and_says_what_changed_
     with pytest.raises(RestartedError):
         run(*argv[:-2], "--on", "local", "--workers", "2", "--resume")
     ((here, again, told, _),) = restarts
-    assert here.environment == started.environment and here.name == started.name
+    assert here.environment == started.environment and (here.name, here.workers) == ("local", 2)
     assert again[1] == str(copy / "studies" / "scan.yaml")
-    assert json.loads(told.read_text())[_placement.LOCAL] == {"workers": 2}
+    assert json.loads(told.read_text())["backend"] == "local"
     # the copy is gone: nothing else is run in its place
     shutil.rmtree(copy)
     code, err_text = run(*argv, "--resume")
@@ -771,8 +773,8 @@ def test_a_study_keeps_what_it_was_started_with(
         tmp_path / "batch",
         timing=FAST,
         preflight=False,
-        launch=launch,
     )
+    monkeypatch.setattr(_run, "launched_with", lambda: launch)
     # a start killed after it wrote its launch left one: taken over, never a crash
     (tmp_path / "s").mkdir()
     (tmp_path / "s" / LAUNCH_NAME).write_text('{"schema": "k4opt.launch/1", "left": true}')
@@ -784,7 +786,8 @@ def test_a_study_keeps_what_it_was_started_with(
     assert found == [True]
     summary = json.loads((tmp_path / "s" / "trial-000000" / "summary.json").read_text())
     assert summary["environment"]["observed"]["execution"]["staging"] == "shared"
-    # started on this machine over such a launch: none stays, which a resume would follow
+    monkeypatch.setattr(_run, "launched_with", lambda: None)
+    # started by a program over such a launch: none stays, which a resume would follow
     (tmp_path / "t").mkdir()
     (tmp_path / "t" / LAUNCH_NAME).write_text('{"schema": "k4opt.launch/1", "left": true}')
     optimize_problem(write_problem(), [trade_off()], tmp_path / "t", grid={RADIUS: [150.0]})

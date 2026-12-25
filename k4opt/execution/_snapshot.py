@@ -6,9 +6,9 @@ a *snapshot*, made of parts, each a directory named by what it holds (``workspac
 ``python-<digest>``), so that the same files are copied once however many studies run them, and a
 study keeps running what it was started with whatever is edited meanwhile.
 
-A part holds files and ``snapshot.json`` (the SHA-256 of the part and of each file), and nothing
-that names where it is: it can be moved, or sent elsewhere, as it is. Whoever uses one says where
-it is found: today a directory beside a study's output, on a filesystem the batch system's
+A part holds files and ``.k4opt-snapshot.json`` (the SHA-256 of the part and of each file), and
+nothing that names where it is: it can be moved, or sent elsewhere, as it is. Whoever uses one says
+where it is found: today a directory beside a study's output, on a filesystem the batch system's
 machines share.
 
 * ``workspace``: the files of a workspace. In a git checkout, the tracked files and those git
@@ -22,8 +22,11 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import importlib.machinery
+import itertools
 import json
 import os
+import re
 import secrets
 import shutil
 import stat
@@ -37,13 +40,18 @@ from k4opt.credentials import credentials_named, of_the_account
 from k4opt.execution.errors import RunError
 from k4opt.hashing import read_sha256
 from k4opt.jsonio import replace
+from k4opt.workspace import ROOT_MARKER
 
-MANIFEST = "snapshot.json"
+MANIFEST = ".k4opt-snapshot.json"
+"""What a part says of itself, under a name no file it is made of has."""
 SCHEMA = "k4opt.snapshot/1"
 
 LIMIT = 1024**3
 """The most a workspace's files may take to be copied, in bytes: data that large belongs outside
 the workspace, on a filesystem the batch system's machines see, named by its absolute path."""
+
+MOST = 50_000
+"""The most files a workspace without git may hold."""
 
 _SKIPPED = {
     ".git",
@@ -58,6 +66,9 @@ _SKIPPED = {
     ".k4opt",  # the copies k4opt makes beside an output (k4opt.execution._placement.SNAPSHOTS)
 }
 _WRITTEN = ("study.json", "summary.json")  # what a directory k4opt wrote holds
+_MODULE = tuple(importlib.machinery.all_suffixes())
+_OF_ROOT = re.compile(r"_(c|cc|cpp|cxx|c\+\+)\.so", re.I)
+"""How the library ends that ROOT compiles beside a macro (``.L macro.C+``: ``macro_C.so``)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,7 +93,17 @@ def workspace_files(root: Path, left: list[str] | None = None) -> dict[str, Path
     output, which others may read."""
     listed = _git_files(root)
     if listed is None:
-        listed = list(walked(root))
+        if os.path.realpath(root) == os.path.realpath(os.path.expanduser("~")):
+            raise RunError(
+                "the study is in your home directory, all of which would be copied; move it and "
+                "what it uses into a directory of its own"
+            )
+        listed = list(itertools.islice(walked(root), MOST + 1))
+        if len(listed) > MOST:
+            raise RunError(
+                f"{root} holds more than {MOST:,} files, all of which would be copied with the "
+                "study; move the study and what it uses into a directory of its own"
+            )
     else:
         none: dict[str, bool] = {}
         listed = [name for name in listed if not _generated(root, name, none)]
@@ -117,10 +138,10 @@ def _generated(root: Path, name: str, none: dict[str, bool]) -> bool:
 
 
 def _git_files(root: Path) -> list[str] | None:
-    """What git tracks in ``root`` and what it does not ignore there, ``None`` if ``root`` is no
-    git checkout of its own (or git is not there)."""
-    if not (root / ".git").exists():
-        return None
+    """What git tracks in ``root`` and what it does not ignore there, with the same of each
+    checkout inside (a submodule, a clone), of which git names the directory alone; ``None`` if
+    ``root`` lies in no git checkout, or in one that ignores all of it, or is the directory of a
+    submodule that was never fetched (or git is not there)."""
     try:
         done = subprocess.run(
             [
@@ -141,7 +162,21 @@ def _git_files(root: Path) -> list[str] | None:
         return None
     if done.returncode != 0:
         return None
-    return [os.fsdecode(name) for name in done.stdout.split(b"\0") if name]
+    listed = [os.fsdecode(name) for name in done.stdout.split(b"\0") if name]
+    if not listed and not (root / ".git").exists():
+        return None
+    if listed == ["./"]:  # what the checkout around it says of a submodule without files
+        return None
+    names: list[str] = []
+    for name in listed:
+        path = root / name
+        if path.is_dir() and not path.is_symlink():
+            inside = _git_files(path)
+            each = walked(path) if inside is None else inside
+            names += (f"{name.rstrip('/')}/{below}" for below in each)
+        else:
+            names.append(name)
+    return names
 
 
 def walked(root: Path) -> Iterator[str]:
@@ -155,6 +190,7 @@ def walked(root: Path) -> Iterator[str]:
             names[:] = []  # a virtual environment, or what k4opt wrote: none of the workspace
             continue
         names[:] = sorted(name for name in names if name not in _SKIPPED)
+        files = [name for name in files if name != MANIFEST]  # of a copy, copied in turn
         yield from ((here / name).relative_to(root).as_posix() for name in files)
 
 
@@ -226,14 +262,15 @@ def make(
     cannot be written."""
     links = links_of(files)  # once: what is named and what is copied are the same links
     try:
+        if limit is not None:  # before any is read
+            size = sum(path.stat().st_size for name, path in files.items() if name not in links)
+            if size > limit:
+                raise RunError(_too_large(files, size, limit))
         digest, hashes, size = digest_of(files, links)
     except OSError as exc:  # a file that went, or cannot be read: said, no traceback
         raise RunError(
-            f"{exc.filename or 'a file'} cannot be read to be copied for the batch system's "
-            f"machines: {exc.strerror or exc}"
+            f"{exc.filename or 'a file'} cannot be read to be copied: {exc.strerror or exc}"
         ) from None
-    if limit is not None and size > limit:
-        raise RunError(_too_large(files, size, limit))
     name = f"{kind}-{digest[:16]}"
     part = Part(name, len(files), size, hashes)
     target = into / name
@@ -258,8 +295,7 @@ def make(
                 written = copied.result()  # the first error stops the copy
                 if relative not in links and written != hashes[relative]:
                     raise RunError(
-                        f"{path} changed while it was copied for the batch system's machines; "
-                        "start again once nothing writes it"
+                        f"{path} changed while it was copied; start again once nothing writes it"
                     )
                 done += 1
                 if progress is not None:
@@ -273,7 +309,7 @@ def make(
                 raise
     except OSError as exc:
         raise RunError(
-            f"the files the jobs run cannot be copied to {into}: {exc.strerror or exc}"
+            f"what the study runs cannot be copied to {into}: {exc.strerror or exc}"
             + (f" ({exc.filename})" if exc.filename else "")
         ) from None
     finally:
@@ -304,15 +340,14 @@ def _copy(path: Path, copy: Path, link: str | None = None) -> str:
         os.symlink(link, copy)
         return ""  # what it is, where it leads, is what it was written as: nothing was read
     digest = hashlib.sha256()
-    # made private: readable by none but its owner while it is written, then as the original
-    handle = os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    # its permissions from the start, never wider, never a set-id or sticky bit: on EOS, setting
+    # them afterwards took as long as the copy
+    mode = stat.S_IMODE(path.stat().st_mode) & 0o777
+    handle = os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
     with path.open("rb") as source, os.fdopen(handle, "wb") as target_:
         for block in iter(lambda: source.read(1 << 20), b""):
             digest.update(block)
             target_.write(block)
-    copy.chmod(
-        stat.S_IMODE(path.stat().st_mode) & 0o777
-    )  # never a set-id or sticky bit  # never wider than the original
     return digest.hexdigest()
 
 
@@ -349,8 +384,9 @@ def recorded(part: Path) -> dict[str, str]:
 
 def verified(part: Path) -> dict[str, str]:
     """:func:`recorded`, once the files of the part in ``part`` were found to be those its
-    manifest names, with their content and whether they can be executed: no file changed, gone
-    or added since it was made (but ``__pycache__``, which Python writes as it imports). Raises
+    manifest names, with their content and whether they can be executed: no file changed or gone
+    since it was made, and no module added, which could be imported in place of another. Other files
+    may be there, the libraries of ROOT macros too: an evaluator may write beside its code. Raises
     :class:`~k4opt.execution.RunError` otherwise."""
     digest, then = _manifest(part)
     there: dict[str, Path] = {}
@@ -360,7 +396,8 @@ def verified(part: Path) -> dict[str, str]:
             here = Path(directory)
             for name in files:
                 relative = (here / name).relative_to(part).as_posix()
-                if relative != MANIFEST:
+                module = name.endswith(_MODULE) and _OF_ROOT.search(name) is None
+                if relative != MANIFEST and (relative in then or module):
                     there[relative] = here / name
         found, now, _ = digest_of(there)
     except OSError as exc:
@@ -370,7 +407,8 @@ def verified(part: Path) -> dict[str, str]:
         named = ", ".join(differ[:3]) or "whether files can be executed"
         raise RunError(
             f"{part} was changed since it was made ({named}{', ...' if len(differ) > 3 else ''})"
-            ": remove it, and start the study again"
+            ": undo that, or remove the copy and start a new study (those that run from it can "
+            "then not be resumed)"
         )
     return then
 
@@ -379,10 +417,15 @@ def _raise(error: OSError) -> None:
     raise error
 
 
-def changed(part: Path, files: Mapping[str, Path]) -> int:
-    """How many files differ between the part in ``part`` and ``files`` as they are now: other
-    bytes, added or gone."""
-    then = recorded(part)
+def changed(part: Path, workspace: Path) -> int:
+    """How many files differ between the part in ``part`` and the ``workspace`` it was made from, as
+    it is now: other bytes, added or gone."""
+    then, files = recorded(part), workspace_files(workspace)
+    for name in then:  # one the command named is copied though git ignores it
+        if (workspace / name).is_file():
+            files.setdefault(name, workspace / name)
+    if ROOT_MARKER not in files:  # every copy has one
+        then.pop(ROOT_MARKER, None)
     _, now, _ = digest_of(files)
     return sum(1 for name in {*then, *now} if then.get(name) != now.get(name))
 
@@ -398,6 +441,6 @@ def _too_large(files: Mapping[str, Path], size: int, limit: int) -> str:
     named = ", ".join(f"{name} ({size_ / 1024**2:.0f} MB)" for name, size_ in largest)
     return (
         f"the workspace holds {size / 1024**3:.1f} GB, more than the {limit / 1024**3:.0f} GB "
-        f"k4opt copies for the batch system's machines (the largest: {named}); keep data outside "
-        "the workspace, on a filesystem they see, and name it by its absolute path"
+        f"k4opt copies (the largest: {named}); keep data outside the workspace and name it by its "
+        "absolute path"
     )
