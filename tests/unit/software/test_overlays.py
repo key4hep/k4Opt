@@ -273,7 +273,19 @@ def test_a_link_back_up_the_tree_ends(tmp_path: Path, variable: str) -> None:
     assert entry.files >= 2
 
 
-@pytest.mark.parametrize("spelling", [".", "", "./python/.."])
+@pytest.mark.parametrize("value", ["", "/cvmfs/stack/python:", ":/cvmfs/stack/python"])
+def test_a_script_beside_the_study_is_not_what_an_empty_python_entry_leads_to(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    before = software(PYTHONPATH=value)
+    (tmp_path / "plots.py").write_text("draw()\n")
+    after = software(PYTHONPATH=value)
+    assert after.id == before.id
+    assert after.local == ()
+
+
+@pytest.mark.parametrize("spelling", [".", "./python/.."])
 def test_a_relative_entry_is_what_it_leads_to_from_where_k4opt_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spelling: str
 ) -> None:

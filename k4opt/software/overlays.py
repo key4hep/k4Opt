@@ -17,14 +17,17 @@ What can be loaded through an entry, by role:
   the registries and dictionaries ROOT, DD4hep and Gaudi read there (``.rootmap``, ``.components``,
   ``.pcm``);
 - ``headers``: every file below the directory, which an ``#include`` may name relative to it,
-  with any extension or none; but for an empty entry (which ``k4_local_repo`` leaves), which
-  ROOT skips;
+  with any extension or none;
 - ``python``: what Python can import from the directory: its modules (``.py``, ``.pyc``, ``.so``)
   and ``.pth`` files, every file of a regular package (one with an ``__init__``), with its data,
   the modules of a namespace package (a directory whose name is an identifier), and the package
   metadata (``*.dist-info``, ``*.egg-info``) that ``importlib.metadata`` reads, and the native
   libraries a wheel bundles (``*.libs``); never ``__pycache__``, which Python writes as it imports;
 - ``files``: each entry is a file (``MARLIN_DLL``, ``LD_PRELOAD``).
+
+An empty entry of ``headers`` or ``python`` (the trailing ``:`` ``k4_local_repo`` leaves) stays as
+it is: it would name the working directory, where any script beside a study would change what the
+study ran on. An entry ``.`` names it on purpose.
 
 An entry that is a file is its content, whatever its role (a ``.zip`` on ``PYTHONPATH``). An entry
 with more than :data:`MAX_FILES` files or :data:`MAX_BYTES` bytes is identified by each file's
@@ -188,9 +191,11 @@ def _replaced(
             # "" and "." are the current directory, as "./libpatch.so" is a file in it; a bare
             # library name (LD_PRELOAD=libpatch.so) is looked up on the library path instead
             entry = os.path.normpath(os.path.join(os.getcwd(), given))
-        if role == "headers" and not given:
-            # ROOT skips an empty entry, and looks in the working directory for an #include "..."
-            # anyway; "." does add it, for an #include <...> too: identified as any other
+        if role in ("headers", "python") and not given:
+            # a trailing ":" (k4_local_repo leaves one) is no choice of the working directory,
+            # where a study's plots and notes are written too. ROOT skips an empty entry; Python
+            # does search it, and what an evaluator imports from there is identified with the
+            # evaluator. "." is a choice: identified as any other
             kept.append(given)
             continue
         if not _is_local(entry):  # a relative one that leads nowhere: as written, wherever it is
