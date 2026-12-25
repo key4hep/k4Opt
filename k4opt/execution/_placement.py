@@ -298,8 +298,8 @@ def private(directory: Path) -> None:
         return
     mine = (pwd.getpwuid(os.getuid()).pw_name, "system:administrators")
     normal = listed.partition("Normal rights:")[2].partition("Negative rights:")[0]
-    given = [line.split() for line in normal.splitlines() if line.strip()]
-    others = [who for who, rights in given if "r" in rights and who not in mine]
+    given = [line.rpartition(" ") for line in map(str.strip, normal.splitlines())]
+    others = [who for who, _, rights in given if "r" in rights and who and who not in mine]
     if others:
         raise RunError(
             f"{directory} can be read by {', '.join(others)}, and k4opt keeps the values of your "

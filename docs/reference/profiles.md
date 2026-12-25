@@ -154,7 +154,7 @@ a minute for 1,500 files. So keep only code in such a directory.
 **Not copied, and checked.** These stay where they are, and k4opt lists them as it starts. The batch
 machines must see them, and a change stops the study until it is undone:
 
-- local builds that are not Python, and a local `K4GEO`;
+- local builds of Key4hep packages (`k4_local_repo`), with their Python modules, and a local `K4GEO`;
 - a Python directory of more than 50,000 files, or with more than 1 GB of data beside its modules;
 - a package installed with `pip install -e` whose copy Python might not use: one built with
   meson-python or scikit-build-core, a namespace package, or one of hatchling's `dev-mode-exact`.
