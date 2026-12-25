@@ -47,6 +47,9 @@ opens."""
 _OTHER = ("pyvenv.cfg", "conda-meta")  # what is no installation of one package holds
 
 
+TOO_LARGE = f"it holds more than {overlays.MAX_FILES:,} files or {_snapshot.LIMIT // 1024**3} GB"
+
+
 class StaysError(Exception):
     """A build or checkout is not copied; the message is why, for a person."""
 
@@ -88,19 +91,21 @@ def installation(prefix: str, scratch: Path) -> dict[str, Path]:
                 files[name] = _written(written / name, path, content)
             continue
         leads = os.path.realpath(path)
-        if leads.startswith(f"{real}/"):
+        if leads == real or leads.startswith(f"{real}/"):
             links[name] = os.path.relpath(leads, real)
         elif overlays.is_local(leads):  # into a build tree
             raise StaysError(f"{name} links to {leads}")
         else:
             files[name] = path
+    held = {name: path for name, path in files.items() if not path.is_symlink()}
     for name, leads in links.items():  # one file by two names is loaded once: it stays one
         found = files.get(leads)
         if found is None:  # a directory: where one of its files is
-            inside = next((each for each in files if each.startswith(f"{leads}/")), None)
-            if inside is None or not str(files[inside]).endswith(f"/{inside}"):
+            below = "" if leads == "." else f"{leads}/"
+            inside = next((each for each in held if each.startswith(below)), None)
+            if inside is None:
                 raise StaysError(f"{name} links to {leads}, which is not copied")
-            found = Path(str(files[inside]).removesuffix(inside.removeprefix(leads)))
+            found = Path(str(held[inside]).removesuffix(inside.removeprefix(below)))
         link = Path(tempfile.mkdtemp(dir=scratch)) / "link"
         link.symlink_to(found)
         files[name] = link
@@ -151,10 +156,7 @@ def _files(root: Path, names: Iterable[str]) -> list[str]:
         found.append(name)
         size += 0 if path.is_symlink() else path.stat().st_size
         if len(found) > overlays.MAX_FILES or size > _snapshot.LIMIT:
-            raise StaysError(
-                f"it holds more than {overlays.MAX_FILES:,} files or "
-                f"{_snapshot.LIMIT // 1024**3} GB"
-            )
+            raise StaysError(TOO_LARGE)
     return found
 
 
@@ -173,10 +175,13 @@ def moved(value: str, places: Mapping[str, str]) -> str:
     return re.sub(rf"(?<![^:;,\s=])({originals})((?:/[^:;,\s]*)?)(?![^:;,\s])", there, value)
 
 
-def loading_otherwise(places: Mapping[str, str], before: str, now: str) -> list[str]:
+def loading_otherwise(places: Mapping[str, str], before: str, now: str) -> dict[str, set[str]]:
     """The builds of ``places`` (where each is, and where it is copied: itself if it stays) of
     which a library or program loads, with ``now`` as ``LD_LIBRARY_PATH``, anything but the copies
-    of what the original loads with ``before``."""
+    of what the original loads with ``before``; with each, the builds whose files it loads
+    otherwise."""
+    # what is preloaded is itself of a build, or none's: its path says nothing of the others
+    variables = {name: value for name, value in os.environ.items() if name != "LD_PRELOAD"}
     compiled = [
         (original, os.path.relpath(path, original))
         for original, copy in places.items()
@@ -200,7 +205,7 @@ def loading_otherwise(places: Mapping[str, str], before: str, now: str) -> list[
 
         done = subprocess.run(
             ["ldd", path],
-            env={**os.environ, "LD_LIBRARY_PATH": library_path},
+            env={**variables, "LD_LIBRARY_PATH": library_path},
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -220,9 +225,14 @@ def loading_otherwise(places: Mapping[str, str], before: str, now: str) -> list[
         with ThreadPoolExecutor(16) as pool:
             found = list(pool.map(loaded, asked))
     except (OSError, subprocess.SubprocessError):
-        return list(places)
-    pairs = zip(compiled, found, found[len(compiled) :], strict=False)
-    return list(dict.fromkeys(path for (path, _), then, after in pairs if then != after))
+        return {path: set() for path in places}
+    differ: dict[str, set[str]] = {}
+    for (path, _), then, after in zip(compiled, found, found[len(compiled) :], strict=False):
+        if then != after:
+            others = {at for _, at in {*then[1]} - {*after[1]}}
+            named = {each for each in places if any(at.startswith(f"<{each}>/") for at in others)}
+            differ.setdefault(path, set()).update(named)
+    return differ
 
 
 # --- a file of a build

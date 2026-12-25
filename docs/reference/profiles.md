@@ -140,7 +140,7 @@ on a batch profile that leaves it out:
 | The environment | The variables of the shell you start k4opt in, so that every job runs what you would run there. |
 | Your Python code | Copies of k4opt, of the packages in your virtual environment and in `~/.local`, of the local directories on `PYTHONPATH`, and of the programs the packages installed. Python finds them in the same order as in your shell. |
 | Your builds of Key4hep packages | Copies of the installations `k4_local_repo` put in front of the stack, and of your own k4geo and CLDConfig (`K4GEO`, `CLDCONFIG`). Every variable that led to a build leads to its copy. |
-| `HOME` | Yours. For batch jobs, if the batch machines see it. Otherwise your home on the shared filesystem (at CERN: `/afs/cern.ch/user/<initial>/<user>`). Set for k4opt and every job, also before the lines of a profile's own `environment` that do not set it, so that all of them read the same files from it. |
+| `HOME` | Yours. For batch jobs, if the batch machines see it. Otherwise your home on the shared filesystem (at CERN: `/afs/cern.ch/user/<initial>/<user>`). Set for k4opt and every job, also before the lines of a profile's own `environment` that do not set it, so that all of them read the same files from it. A study started on this machine with a home the batch machines do not see resumes on this machine only. |
 | The workspace | A copy of its files: in a git checkout, what git tracks and does not ignore; otherwise everything but caches, virtual environments and k4opt outputs. Files named like credentials (`.env`, `.netrc`, `*.pem`, `*.key`, …) are left out, and k4opt says so. At most 1 GB. |
 
 You can edit, update, rebuild or delete what was copied while a study runs. Copies go to

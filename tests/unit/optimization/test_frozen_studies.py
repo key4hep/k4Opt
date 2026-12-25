@@ -4,7 +4,9 @@ with jobs run by the fake Slurm (:mod:`tests.support.fake_slurm`)."""
 
 from __future__ import annotations
 
+import argparse
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -15,6 +17,9 @@ from pathlib import Path
 
 import pytest
 
+from k4opt.execution import _placement
+from k4opt.execution.batch import _relay
+from k4opt.execution.cli import Steps, _started_here
 from tests.support.fake_slurm import FakeSlurm
 from tests.support.shell import Shell, write
 from tests.support.stack import FAKE_STACK
@@ -271,19 +276,44 @@ optimize(load_study({study!r}), {str(scan.output)!r}, trials=1, workers=1)
 """
     scan.shell.run("python3", "-P", "-c", start)
     said, _ = (refused := scan.start("slurm", "--resume")).communicate(timeout=60)
-    assert refused.returncode == 1 and "started from Python" in said, said
+    assert refused.returncode == 1 and "started without copies" in said, said
     said, _ = (resumed := scan.start("local", "--resume")).communicate(timeout=120)
     assert resumed.returncode == 0, said
     assert len(scan.ran()) == 3 and not (scan.output.parent / ".k4opt").exists()
 
 
+@pytest.mark.parametrize(
+    ("changed", "options", "expected"),
+    [
+        (("minimize", "smaller"), (), "smaller"),
+        ((), ("--trials", "0"), "trials must be a positive integer"),
+    ],
+)
 def test_a_mistake_in_the_study_is_said_before_anything_is_copied(
-    tmp_path: Path, slurm: FakeSlurm
+    tmp_path: Path,
+    slurm: FakeSlurm,
+    changed: tuple[str, ...],
+    options: tuple[str, ...],
+    expected: str,
 ) -> None:
     scan = Scan(tmp_path, slurm)
     study = scan.workspace / "studies" / "scan.yaml"
-    study.write_text(study.read_text().replace("minimize", "smaller"))
+    if changed:
+        study.write_text(study.read_text().replace(*changed))
     for on in ("local", "slurm"):
-        said, _ = (refused := scan.start(on)).communicate(timeout=60)
-        assert refused.returncode == 1 and "smaller" in said, said
+        said, _ = (refused := scan.start(on, *options)).communicate(timeout=60)
+        assert refused.returncode == 1 and expected in said, said
     assert not (scan.output.parent / ".k4opt").exists()
+
+
+def test_a_study_that_resumes_in_this_process_keeps_its_ticket_and_its_relay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    done: list[str] = []
+    monkeypatch.setattr(_placement, "needs_ticket", lambda profile, paths: True)
+    monkeypatch.setattr(_placement, "keep_credentials", lambda warn: done.append("ticket"))
+    monkeypatch.setattr(_relay, "claim", lambda: done.append("relay"))
+    write(tmp_path / "scan" / "study.json", "{}")
+    args = argparse.Namespace(study="scan.yaml", output=str(tmp_path / "scan"), resume=True)
+    assert _started_here(args, 2, io.StringIO(), Steps(io.StringIO())) == 2
+    assert sorted(done) == ["relay", "ticket"]

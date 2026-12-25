@@ -22,6 +22,7 @@ from k4opt.geometry.errors import SourceError
 from k4opt.geometry.includes import external_files
 from k4opt.geometry.overrides import Override, ResolvedOverride, resolve_overrides
 from k4opt.revision import GitInfo, copied_git, detect_git, git_toplevel, original
+from k4opt.workspace import as_given
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from k4opt.geometry.materialize import MaterializationResult
@@ -138,7 +139,8 @@ class GeometrySource:
     ) -> None:
         self._root, self._compact = resolve_geometry(compact, root)
         # what this process knows of a study's copy, and one this is sent to does not
-        self._copied = original(str(self._root)) != str(self._root)
+        root_ = str(self._root)
+        self._copied = original(root_) != root_ or as_given(root_) != root_
         self._git = copied_git(self._root)
 
     @property

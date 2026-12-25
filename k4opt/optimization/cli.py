@@ -367,16 +367,22 @@ def _planned(study: StudySpec, trials: int | None) -> int:
     return total
 
 
-def cmd_optimize(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    # first: on a batch profile, the rest runs where its software is
-    where = placed(args, 1, err, check=lambda: load_study(args.study))
-    implementations = given_classes(args.evaluator)
-    study = load_study(args.study)
-    if not study.optimizes:  # before anything is planned
+def _searched(path: str) -> StudySpec:
+    """The study in the file ``path``, which has to search something."""
+    study = load_study(path)
+    if not study.optimizes:
         raise OptimizationError(
             "the study searches nothing (it has no optimization): it evaluates one candidate; "
             "run it with k4opt evaluate"
         )
+    return study
+
+
+def cmd_optimize(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    # first: on a batch profile, the rest runs where its software is
+    where = placed(args, 1, err, check=lambda: _planned(_searched(args.study), args.trials))
+    implementations = given_classes(args.evaluator)
+    study = _searched(args.study)  # before anything is planned
     if args.resume:
         known = trials_of(args.output)
         total = study.trials if args.trials is None else args.trials

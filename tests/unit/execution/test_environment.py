@@ -269,6 +269,7 @@ def test_what_is_too_large_to_copy_stays_where_it_is(
         patch.setattr(_snapshot, "LIMIT", 5)
         large = copier()
         assert large.directory(helpers) == helpers and list(large.stay) == [helpers]
+        assert large.stay[helpers].startswith("it holds more than 50,000 files")
     monkeypatch.setattr(_environment.overlays, "importable", lambda entry: None)
     assert copier().directory(helpers) == helpers
 

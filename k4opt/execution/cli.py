@@ -117,7 +117,6 @@ def placed(
     :class:`~k4opt.execution.profiles.ProfileError` for a profile that is not there or options
     that do not fit it, and :class:`~k4opt.execution.RunError` where the jobs could not run."""
     from k4opt.execution import _entry, _kerberos, _placement, _restart, _where
-    from k4opt.execution.batch import _relay
     from k4opt.execution.profiles import ProfileError, batch_of, local_workers, profile_named
 
     err, stdin = err or sys.stderr, stdin or sys.stdin
@@ -147,13 +146,8 @@ def placed(
         del os.environ[_placement.LAUNCH], os.environ[_restart.UNDER]
         _where.launched(launch)
         _from_copies(launch)
-        _relay.claim()  # in a container: none of what runs the study is given its relay
         _where.contained(tuple(launch["container"]))
-        # a study may run longer than a ticket lasts: renewed while this process runs (in a
-        # container, by the host, where the ticket is)
-        if not _where.container():
-            needed = _placement.needs_ticket(profile, [study, given])
-            _placement.keep_credentials(steps.warn_amid if needed else None)
+        _runs_here(profile, [study, given], steps)
         if not profile.batch:
             assert profile.workers is not None
             return profile.workers
@@ -198,8 +192,8 @@ def placed(
     )
     if recorded is None and getattr(args, "resume", False) and (output / "study.json").is_file():
         raise RunError(
-            "the study was started from Python, without copies of what it runs: resume it on this "
-            "machine (--on local), or start a new study with --reuse"
+            "the study was started without copies of what it runs (from Python, or by an earlier "
+            "k4opt): resume it on this machine (--on local), or start a new study with --reuse"
         )
     before = None if recorded is None else _placement.profile_of(recorded)
     scheduler = profile.scheduler
@@ -251,6 +245,8 @@ def placed(
         # without a launch (one started on this machine alone) is set up as a new start is
         if not getattr(args, "resume", False):
             _check_output(args, output, unreachable)
+        if check is not None and not profile.environment:  # else its lines set the variables
+            check()
         if runtime is not None:
             profile = replace(profile, runtime=runtime)
         elif not profile.limited:
@@ -266,8 +262,6 @@ def placed(
             settled_in = {"directory": early.settings["directory"]}
             profile = replace(profile, settings={**(profile.settings or {}), **settled_in})
         _admitted(profile)  # before anything is copied: what a job asks for, as it will
-        if check is not None and not profile.environment:  # else its lines set the variables
-            check()
         copy = _placement.copied(
             find_root(args.study),
             output,
@@ -307,6 +301,19 @@ def placed(
     _restart.restart(profile, argv_of(relocated(args, copy, here)), path, there)
     # under its recipe already: as it was settled
     return batch_of(profile, capacity, output.name)
+
+
+def _runs_here(profile: Any, paths: Sequence[str | None], steps: Steps) -> None:
+    """Make this process the one that runs the study, which reads and writes ``paths``."""
+    from k4opt.execution import _placement, _where
+    from k4opt.execution.batch import _relay
+
+    _relay.claim()  # in a container: none of what runs the study is given its relay
+    # a study may run longer than a ticket lasts: renewed while this process runs (in a
+    # container, by the host, where the ticket is)
+    if not _where.container():
+        needed = _placement.needs_ticket(profile, paths)
+        _placement.keep_credentials(steps.warn_amid if needed else None)
 
 
 def _enter(profile: Any, args: argparse.Namespace, err: TextIO) -> None:
@@ -422,6 +429,7 @@ def _started_here(
         kept = recorded["environment"]
     else:
         if resume and (output / "study.json").is_file():
+            _runs_here(profile, [args.study, args.output], steps)
             return workers
         if not resume:
             _check_output(args, output, seen)

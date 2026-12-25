@@ -156,8 +156,11 @@ class _Copier:
         if os.path.isfile(entry):
             name = os.path.basename(entry)
             return str(self.part("python", {name: Path(real)}, entry) / name)
-        listed = None if _of_a_build(real) else overlays.importable(entry)
+        if _of_a_build(real):
+            return entry
+        listed = overlays.importable(entry)
         if listed is None:
+            self.stay[entry] = _builds.TOO_LARGE
             return entry
         installed = os.path.basename(real) in ("site-packages", "dist-packages")
         left_out = self.not_copied(entry)
@@ -179,6 +182,7 @@ class _Copier:
         else:
             beside = _beside(entry, files)
         if beside is None:
+            self.stay[entry] = _builds.TOO_LARGE
             return entry
         files |= {name: path for name, path in beside.items() if taken(name)}
         return str(self.part("python", files, entry))
@@ -217,7 +221,9 @@ class _Copier:
         for entry in dict.fromkeys(p for p in [*sys.path, *overlays.sites()] if p):
             if own := _own_metadata(entry):
                 metadata = overlays.packaged(os.path.join(entry, own[0]))
-                files |= {f"{own[0]}/{name}": Path(path) for name, path in metadata.items()}
+                files |= {
+                    f"{own[0]}/{name}": Path(os.path.realpath(p)) for name, p in metadata.items()
+                }
                 break
         copied = {f"{PACKAGES}/{name}": path for name, path in files.items()}
         return str(self.part("k4opt", copied, "k4opt") / PACKAGES)
@@ -342,10 +348,16 @@ class _Copier:
             differ = _builds.loading_otherwise(places, before, now)
             if not differ:
                 break
-            # one that stays and loads another's original: then none is copied
-            for prefix in [each for each in differ if each in self.builds] or list(self.builds):
+            why = dict.fromkeys(differ, "a library of it would load another file than now")
+            if not any(each in self.builds for each in why):  # one that stays loads an original
+                why = {
+                    each: f"{homed(user)}, which is not copied either, loads a library of it"
+                    for user, used in differ.items()
+                    for each in used
+                }
+            for prefix in [each for each in why if each in self.builds] or list(self.builds):
                 self.parts.pop(os.path.basename(self.builds.pop(prefix)), None)
-                self.stay[prefix] = "a library of it would load another file than now"
+                self.stay[prefix] = why.get(prefix, "what its libraries load cannot be compared")
         for name in _builds.CHECKOUTS:
             given = variables.get(name, "")
             if overlays.is_local(given) and _builds.moved(given, self.builds) == given:
@@ -383,7 +395,9 @@ class _Copier:
         kept = tuple(dict.fromkeys([*self.stay, *(each.project for each in self.kept)]))
         parts = tuple(self.parts.values())
         originals = {os.path.basename(copy): path for path, copy in self.builds.items()}
-        why = {path: reason for path, reason in self.stay.items() if reason}
+        hooked = "Python would not import a copy of what pip install -e put there"
+        why = {each.project: hooked for each in self.kept}
+        why |= {path: reason for path, reason in self.stay.items() if reason}
         return Frozen(tuple(lines), parts, tuple(secret), tuple(unseen), kept, originals, why)
 
 

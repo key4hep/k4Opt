@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from k4opt import revision
+from k4opt import revision, workspace
 from k4opt.execution import _builds, _snapshot
 from k4opt.geometry import GeometrySource
 from k4opt.software.source import origins
@@ -155,10 +155,28 @@ def test_a_build_that_stays_and_loads_another_keeps_that_one_too(tmp_path: Path)
     subprocess.run(command, cwd=tmp_path / "two", check=True)
     set_up(shell, first)
     shell.variables["PATH"] = f"{second}/bin:{shell.variables['PATH']}"
-    shell.variables["CMAKE_PREFIX_PATH"] = f"{second}:{first}"
+    third = tmp_path / "three" / "install"  # which has to do with neither
+    write(third / "bin" / "other", "#!/bin/sh\necho 3\n").chmod(0o755)
+    shell.variables["PATH"] = f"{third}/bin:{shell.variables['PATH']}"
+    shell.variables["CMAKE_PREFIX_PATH"] = f"{second}:{first}:{third}"
     parts, _, _ = shell.freeze()
-    assert shell.originals == {} and {str(first), str(second)} <= set(shell.kept)
-    assert not [part for part in parts if part.startswith("build-")]
+    assert list(shell.originals.values()) == [str(third)]
+    assert {str(first), str(second)} <= set(shell.kept) and str(third) not in shell.kept
+    assert len([part for part in parts if part.startswith("build-")]) == 1
+    assert shell.why[str(first)].endswith(
+        "two/install, which is not copied either, loads a library of it"
+    )
+
+
+def test_a_build_of_which_a_library_is_preloaded_is_copied(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prefix = compiled(tmp_path / "pkg", "one")
+    part = _snapshot.make("build", _builds.installation(str(prefix), tmp_path), tmp_path / "at")
+    copy = tmp_path / "at" / part.name
+    monkeypatch.setenv("LD_PRELOAD", f"{prefix}/lib/libhigh.so")
+    places = {str(prefix): str(copy)}
+    assert _builds.loading_otherwise(places, f"{prefix}/lib", f"{copy}/lib") == {}
 
 
 def test_a_build_with_links_to_its_directories_is_copied_with_them(tmp_path: Path) -> None:
@@ -166,11 +184,15 @@ def test_a_build_with_links_to_its_directories_is_copied_with_them(tmp_path: Pat
     prefix = compiled(checkout, "before")
     (prefix / "lib64").symlink_to("lib")  # of rewritten libraries
     (prefix / "tables").symlink_to(prefix / "share")  # of files as they are
+    (prefix / "share" / "top").symlink_to("..")
+    (prefix / "lib" / "a-first").symlink_to("/usr/bin/env")  # the system's: a link in the copy
     set_up(shell, prefix)
     libraries = shell.variables["LD_LIBRARY_PATH"]
     shell.variables["LD_LIBRARY_PATH"] = libraries.replace(f"{prefix}/lib:", "")
-    shell.freeze()
+    parts, _, _ = shell.freeze()
     assert shell.kept == []
+    (copy,) = [shell.into / part for part in parts if part.startswith("build-")]
+    assert (copy / "lib64").resolve() == copy / "lib" and (copy / "share/top").resolve() == copy
     shutil.rmtree(checkout)
     assert shell.frozen("tool") == "before\n"
     assert shell.frozen("sh", "-c", 'cat "$PKG_DIR/tables/table"') == "before"
@@ -183,11 +205,11 @@ def test_a_plain_copy_of_a_build_is_noticed_to_load_the_original(tmp_path: Path)
     part = _snapshot.make("build", files, fixed)
     shutil.copytree(prefix, plain, symlinks=True)
 
-    def differ(copy: Path) -> list[str]:
+    def differ(copy: Path) -> dict[str, set[str]]:
         places = {str(prefix): str(copy)}
         return _builds.loading_otherwise(places, f"{prefix}/lib", f"{copy}/lib")
 
-    assert differ(fixed / part.name) == [] and differ(plain) == [str(prefix)]
+    assert differ(fixed / part.name) == {} and differ(plain) == {str(prefix): {str(prefix)}}
 
 
 def test_only_an_installation_a_variable_leads_into_is_a_build(tmp_path: Path) -> None:
@@ -354,3 +376,15 @@ def test_a_copied_geometry_keeps_its_commit(
     revision.copied({})
     recorded = pickle.loads(sent).git_info()
     assert recorded is not None and recorded.dirty and recorded.commit == said.git.commit
+
+
+def test_a_geometry_of_a_workspace_without_git_has_no_commit_of_where_its_copy_lies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    copy = k4geo(tmp_path / "analysis") / "FCCee"  # the output of the study: in a checkout
+    monkeypatch.setattr(workspace, "_COPIES", {})
+    assert GeometrySource("CLD_v07/CLD.xml", copy).git_info() is not None
+    workspace.copied(copy, tmp_path / "mine")
+    sent = pickle.dumps(GeometrySource("CLD_v07/CLD.xml", copy))
+    monkeypatch.setattr(workspace, "_COPIES", {})
+    assert pickle.loads(sent).git_info() is None
