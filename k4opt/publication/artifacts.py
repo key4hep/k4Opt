@@ -793,9 +793,11 @@ def _options(cache: bytes) -> bytes:
         name, value = option[1], option[3]
         if name in _ELSEWHERE:
             continue
-        # every path of a list, however it is separated: a public one may be followed by another
+        # every path of the value, however it is separated: a public one may be followed by another
         public = all(
-            part.startswith(_PUBLIC_PATHS) for part in re.split(r"[;:,\s]+", value) if part
+            f"{os.path.normpath(part)}/".startswith(_PUBLIC_PATHS)
+            for part in re.split(r"[^\w./+@~-]+", value)
+            if "/" in part
         )
         if _SENSITIVE.search(name) or ("/" in value and not public):
             left += 1
