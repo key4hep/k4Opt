@@ -149,8 +149,11 @@ test("sorting moves the rows and never the selection", async ({ page }) => {
   await shows(page, EXAMPLE, 0);
   await page.locator("tbody tr").first().click();
   await shows(page, EXAMPLE, 1);
-  await points(page).first().hover({ force: true });
-  await expect(row(page, 0)).toHaveAttribute("data-hovered", "true");
+  await expect(async () => {
+    // again if the figure was being drawn for the new selection, which ends a hover
+    await points(page).first().hover({ force: true });
+    await expect(row(page, 0)).toHaveAttribute("data-hovered", "true", { timeout: 500 });
+  }).toPass({ timeout: 5000 });
   await points(page).first().click({ force: true });
   await shows(page, EXAMPLE, 0); // the point's own trial, not the first row
   await points(page).first().click({ force: true });
