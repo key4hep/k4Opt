@@ -85,7 +85,9 @@ if match is not None and not control.get("no_dump"):
     if not control.get("keep_maps"):
         maps: dict[str, dict[str, list[str]]] = {}
         for call in re.findall(r"^_set\((.*)\)$", mine, re.MULTILINE):
-            component, name, key, values = ast.literal_eval(f"({call})")
+            component, name, key, value = ast.literal_eval(f"({call})")
+            # as the parameters of a Marlin processor hold it: a list of texts
+            values = [str(item) for item in (value if isinstance(value, list) else [value])]
             maps.setdefault(f"{component}.{name}", {})[key] = values
         lines += [f"{name} = {held!r};" for name, held in maps.items()]
     seeded = re.search(r'\("RndmGenSvc\.Engine"\)\.Seeds = \[(\d+)\]', mine)

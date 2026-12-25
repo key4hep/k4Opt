@@ -247,11 +247,11 @@ def test_a_key_of_a_map_is_set_by_k4opt_s_options_file_and_must_be_held(
     assert done.error is None, done.error
     assert not any("Cut" in argument for argument in done.argv)  # no argument of the job
     written = done.files["options"].read_text()
-    assert "_set('Pandora', 'Parameters', 'Cut', ['2.0'])" in written
+    assert "_set('Pandora', 'Parameters', 'Cut', 2.0)" in written
     assert "DUMPFILE" in written
     install_k4run(monkeypatch, keep_maps=True)  # a job that sets its map again
     said = run(job, sim, tmp_path / "b", **key).error
-    assert said is not None and "Pandora.Parameters[Cut] is nothing, not ['2.0']" in said
+    assert said is not None and "Pandora.Parameters[Cut] is nothing, not 2.0" in said
 
 
 def test_the_stage_s_seed_is_given_to_the_job_s_random_numbers_and_must_be_held(
@@ -323,10 +323,20 @@ class Component:
     def getProperties(self) -> dict[str, Any]:  # noqa: N802  # as Gaudi names it
         return self.__dict__
 
+    def getType(self) -> str:  # noqa: N802
+        return "Processor"
 
-def configure(monkeypatch: pytest.MonkeyPatch, component: Component, **options: Any) -> None:
+
+def configure(
+    monkeypatch: pytest.MonkeyPatch, component: Component, declares: str = "", **options: Any
+) -> None:
     """Run what k4opt's options file adds for ``options`` in a job that has ``component``,
-    ``Pandora``."""
+    ``Pandora``, whose ``Map`` is of the C++ type ``declares``, if Gaudi says it."""
+    database = types.ModuleType("GaudiConfig2._db")
+    entry = {"properties": {"Map": (declares, {})}} if declares else {"properties": {}}
+    database._DB = {"Processor": entry}  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "GaudiConfig2", types.ModuleType("GaudiConfig2"))
+    monkeypatch.setitem(sys.modules, "GaudiConfig2._db", database)
     gaudi = types.ModuleType("Gaudi")
     configuration = types.ModuleType("Gaudi.Configuration")
     configuration.allConfigurables = {"Pandora": component}  # type: ignore[attr-defined]
@@ -362,10 +372,10 @@ def test_k4opt_s_options_file_changes_the_keys_it_sets_and_no_other(
             {"Parameters": {"Cut": ["1"]}},
             "Pandora.Parameters has no key Cutt; close: ['Cut']",
         ),
-        ("Pandora.Map[Cut]", {"Map": {"Cut": "text"}}, "holds 'text'; only a key that holds"),
-        ("Pandora.Map[Cut]", {"Map": {"Cut": True}}, "holds True; only a key that holds"),
-        ("Pandora.Map[Cut]", {"Map": {"Cut": 1.5}}, "holds 1.5; only a key that holds"),
-        ("Pandora.Map[Cut]", {"Map": {"Cut": [1, 2]}}, "holds [1, 2]; only a key that holds"),
+        ("Pandora.Map[Cut]", {"Map": {"Cut": "text"}}, "holds 'text', and Gaudi does not say"),
+        ("Pandora.Map[Cut]", {"Map": {"Cut": True}}, "holds True, and Gaudi does not say"),
+        ("Pandora.Map[Cut]", {"Map": {"Cut": 1.5}}, "holds 1.5, and Gaudi does not say"),
+        ("Pandora.Map[Cut]", {"Map": {"Cut": [1, 2]}}, "holds [1, 2], and Gaudi does not say"),
     ],
 )
 def test_what_k4opt_s_options_file_cannot_set_stops_the_job_saying_why(
@@ -376,6 +386,96 @@ def test_what_k4opt_s_options_file_cannot_set_stops_the_job_saying_why(
         configure(monkeypatch, Component(**properties), **{option: "2"})
     assert says in str(stopped.value)
     assert repr(properties) == before  # nothing was coerced
+
+
+def of(held: str) -> str:
+    """The type of a map of ``held`` as Gaudi's database writes it."""
+    pairs = f"std::allocator<std::pair<std::string const,{held}> >"
+    return f"std::map<std::string,{held},std::less<std::string>,{pairs} >"
+
+
+NUMBERS = "std::vector<float,std::allocator<float> >"
+
+
+@pytest.mark.parametrize(
+    ("held", "old", "value", "new"),
+    [
+        ("double", 1, 0.5, 0.5),  # the type decides, not that the job wrote 1
+        ("double", 1.5, 2, 2.0),
+        ("int", 1, 3, 3),
+        ("unsigned int", 1, 3.0, 3),
+        ("int", 1, -(2**31), -(2**31)),
+        ("long long", 1, 2**63 - 1, 2**63 - 1),
+        ("std::uint8_t", 1, 255, 255),
+        ("float", 1.0, 0.1, 0.1),
+        ("float", 1.0, 1e30, 1e30),
+        ("float", 1.0, 0.0, 0.0),
+        ("double", 1.0, 1e-50, 1e-50),
+        ("bool", True, False, False),
+        ("std::string", "a", "b", "b"),
+        ("std::string", "0.5", 0.25, "0.25"),
+        (NUMBERS, [-1, 2.5], [-0.5, 10], [-0.5, 10.0]),
+        (NUMBERS, [], 3, [3.0]),
+        ("std::vector<std::string,std::allocator<std::string> >", ["1"], [41, 0.5], ["41", "0.5"]),
+    ],
+)
+def test_a_key_is_set_to_what_the_type_of_its_map_holds(
+    monkeypatch: pytest.MonkeyPatch, held: str, old: Any, value: Any, new: Any
+) -> None:
+    entries = {"Key": old, "Other": old}
+    configure(monkeypatch, Component(Map=entries), of(held), **{"Pandora.Map[Key]": value})
+    assert repr(entries) == repr({"Key": new, "Other": old})
+
+
+@pytest.mark.parametrize(
+    ("held", "value", "says"),
+    [
+        ("int", 2.5, "Pandora.Map[Key] takes one int, not 2.5"),
+        ("int", "2", "takes one int, not '2'"),
+        ("unsigned int", -1, "takes one unsigned int, not -1"),
+        ("double", True, "takes one double, not True"),
+        ("double", 2**53 + 1, "takes one double, not 9007199254740993"),
+        ("float", 2**24 + 1, "takes one float, not 16777217"),
+        ("float", 2.0**24 + 1, "takes one float, not 16777217.0"),
+        ("float", 1e100, "takes one float, not 1e+100"),
+        ("float", 1e-50, "takes one float, not 1e-50"),
+        ("float", 1e-42, "takes one float, not 1e-42"),  # held, but not to its precision
+        ("double", 10**400, "takes one double, not 1000"),
+        ("short", 2**15, "takes one short, not 32768"),
+        ("unsigned short", 2**16, "not 65536"),
+        ("int", 2**31, "not 2147483648"),
+        ("int", -(2**31) - 1, "not -2147483649"),
+        ("long unsigned int", 2**64, "not 18446744073709551616"),
+        ("std::uint8_t", 256, "takes one std::uint8_t, not 256"),
+        ("std::int32_t", 2**31, "not 2147483648"),
+        ("std::size_t", -1, "takes one std::size_t, not -1"),
+        ("double", [1.0], "takes one double, not [1.0]"),
+        ("bool", "false", "takes one bool, not 'false'"),
+        ("bool", 0, "takes one bool, not 0"),
+        ("std::string", True, "not True (write a boolean as the text"),
+        (NUMBERS, [1.0, "2"], "takes a list of float, not [1.0, '2']"),
+        ("Gaudi::Histo1DDef", 1, "takes one Gaudi::Histo1DDef, not 1"),
+    ],
+)
+def test_a_value_the_type_of_a_map_does_not_hold_exactly_stops_the_job(
+    monkeypatch: pytest.MonkeyPatch, held: str, value: Any, says: str
+) -> None:
+    entries = {"Key": "old"}
+    with pytest.raises(SystemExit) as stopped:
+        configure(monkeypatch, Component(Map=entries), of(held), **{"Pandora.Map[Key]": value})
+    assert says in str(stopped.value)
+    assert entries == {"Key": "old"}
+
+
+def test_an_empty_list_of_a_type_k4opt_does_not_know_is_not_taken_for_texts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    held = "std::vector<std::pair<float,float>,std::allocator<std::pair<float,float> > >"
+    entries: dict[str, Any] = {"Key": []}
+    with pytest.raises(SystemExit) as stopped:
+        configure(monkeypatch, Component(Map=entries), of(held), **{"Pandora.Map[Key]": 1})
+    assert "holds [], and k4opt does not know its type" in str(stopped.value)
+    assert entries == {"Key": []}
 
 
 def test_the_files_of_a_job_s_directory_are_listed_by_their_relative_path(job: Path) -> None:

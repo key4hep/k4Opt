@@ -11,6 +11,7 @@ that draws no random numbers through it). Pure: the text is read by the caller.
 from __future__ import annotations
 
 import ast
+import math
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -53,9 +54,23 @@ def _shown(value: object) -> str:
     return "nothing" if value is None else repr(value)
 
 
-def _texts(value: object) -> list[str]:
-    """A value of a map as the texts k4opt sets it to."""
-    return [str(item) for item in (value if isinstance(value, (list, tuple)) else [value])]
+def _is(held: object, value: object) -> bool:
+    """Whether a map holds ``value`` as k4opt set it: a number as the text of it in a map of
+    texts, and in a map of numbers a whole one exactly and any other to the precision of a
+    ``float``; one value as a list of it."""
+    if isinstance(held, (list, tuple)):
+        values = value if isinstance(value, (list, tuple)) else [value]
+        return len(held) == len(values) and all(map(_is, held, values))
+    if isinstance(held, str):
+        return not isinstance(value, bool) and held == str(value)
+    if isinstance(held, bool) or isinstance(value, bool):
+        return held is value
+    if isinstance(held, (int, float)) and isinstance(value, (int, float)):
+        # Gaudi writes an integer in all its digits, and a float in up to nine
+        if isinstance(held, int) and value == int(value):
+            return held == value
+        return math.isclose(held, value, rel_tol=2e-7)
+    return False
 
 
 def verify(
@@ -66,7 +81,7 @@ def verify(
     output: Path,
     geometry: str | None = None,
     input_argument: str | None = None,
-    keys: Mapping[tuple[str, str], Sequence[str]] | None = None,
+    keys: Mapping[tuple[str, str], object] | None = None,
     seed: int | None = None,
 ) -> str | None:
     """Why the job whose resolved options are ``text`` did not read the candidate's geometry
@@ -100,11 +115,11 @@ def verify(
     written = found.get("IOSvc.Output")
     if not _same(written, output):
         problems.append(f"IOSvc.Output is {_shown(written)}, not {output}")
-    for (name, key), values in (keys or {}).items():
+    for (name, key), value in (keys or {}).items():
         held = found.get(name)
-        value = held.get(key) if isinstance(held, dict) else None
-        if value is None or _texts(value) != list(values):
-            problems.append(f"{name}[{key}] is {_shown(value)}, not {list(values)!r}")
+        entry = held.get(key) if isinstance(held, dict) else None
+        if not _is(entry, value):
+            problems.append(f"{name}[{key}] is {_shown(entry)}, not {value!r}")
     if seed is not None:
         for name, expected in (("RndmGenSvc.Engine.Seeds", [seed]), ("UniqueIDGenSvc.Seed", seed)):
             held = found.get(name)

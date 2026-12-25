@@ -22,10 +22,12 @@ Verified against the ``k4run`` of the Key4hep nightly 2026-10-20 (k4FWCore's ``b
   processors hold theirs in ``Parameters``, each a list of texts (``'ECalMipThreshold' : ['0.5']``),
   and an argument would replace the whole map. An option
   ``<component>.<property>[<key>]`` sets that key alone: k4opt's own options file, loaded after the
-  job's, changes it (:mod:`k4opt.k4run.run`). It refuses a key the job does not set, which a
-  processor would otherwise ignore, and one that holds anything but a list of texts, which k4opt
-  would have to convert. So the job's dry run says all this before anything is simulated. The
-  resolved options must show the value (:func:`k4opt.k4run.verify`).
+  job's, changes it (:mod:`k4opt.k4run.run`), to the value as the C++ type of the map holds it
+  (a list of texts, one ``double``), which Gaudi's database of components names. It refuses a
+  key the job does not set, which a processor would otherwise ignore, and a value the type does
+  not hold exactly (``2.5`` for an ``int``, ``'false'`` for a ``bool``). So the job's dry run
+  says all this before anything is simulated. The resolved options must show the value
+  (:func:`k4opt.k4run.verify`).
 * k4opt gives the job the candidate's geometry, the simulation's events and the file to write
   through k4FWCore's services (``GeoSvc.detectors``, ``IOSvc.Input``, ``IOSvc.Output``), or, for
   the geometry and the input, through the job's own argument the stage names (``geometry:
@@ -200,29 +202,32 @@ def _argument(key: str, value: Json) -> tuple[str, ...]:
     return (f"--{key}={_scalar(value, key)}",)
 
 
-def _map_values(key: str, value: Json) -> tuple[str, ...]:
-    """What ``value`` sets a key of a map to, as the texts a Marlin processor reads."""
-    items = list(value) if isinstance(value, (list, tuple)) else [value]
-    if not items:
-        raise _fail(key, "an empty list sets nothing; leave the option out")
-    if any(isinstance(item, bool) for item in items):
-        raise _fail(key, "write a boolean as the text the job's map holds ('true')")
-    many = isinstance(value, (list, tuple))
-    return tuple(
-        _scalar(item, f"{key}[{index}]" if many else key) for index, item in enumerate(items)
-    )
+def _map_value(key: str, value: Json) -> str | int | float | bool | list[Json]:
+    """What ``value`` sets a key of a map to: one value or a list, which the job's options turn
+    into what the map holds."""
+    if isinstance(value, (list, tuple)):
+        if not value:
+            raise _fail(key, "an empty list sets nothing; leave the option out")
+        for index, item in enumerate(value):
+            _scalar(item, f"{key}[{index}]")
+        return list(value)
+    _scalar(value, key)
+    assert isinstance(value, (str, int, float))
+    return value
 
 
-def map_keys(options: Mapping[str, Json]) -> dict[tuple[str, str], tuple[str, ...]]:
+def map_keys(
+    options: Mapping[str, Json],
+) -> dict[tuple[str, str], str | int | float | bool | list[Json]]:
     """The keys of map properties that the options of the stage set, in their order, by
-    ``(<component>.<property>, <key>)``: what each is set to, as texts; raises
-    :class:`K4runError` for one k4opt manages or cannot set."""
+    ``(<component>.<property>, <key>)``: what each is set to; raises :class:`K4runError` for one
+    k4opt manages or cannot set."""
     found = {}
     for name, value in options.items():
         entry = _MAP_KEY.fullmatch(name)
         if entry is not None and name not in EXECUTOR_KEYS:
             _check_name(name, name)
-            found[entry["property"], entry["key"]] = _map_values(name, value)
+            found[entry["property"], entry["key"]] = _map_value(name, value)
     return found
 
 

@@ -210,15 +210,70 @@ def _run_files(files: Sequence[Path], directory: Path | None) -> list[str]:
     ]
 
 
-_SET_KEY = """\
-# the keys of map properties the stage sets; a key the job does not set would be ignored
+_SET_KEY = r"""# the keys of map properties the stage sets; one the job does not is ignored
+import ctypes
+import re
 from collections.abc import MutableMapping
 from difflib import get_close_matches
 
 from Gaudi.Configuration import allConfigurables
 
+try:  # the types the components declare
+    from GaudiConfig2._db import _DB as declared
+except ImportError:
+    declared = {}
 
-def _set(component, name, key, values):
+
+def _type(settings, name):
+    # what the map holds, as its C++ type says: a list or one value, and of what; None if Gaudi
+    # does not say its type, False if it is one k4opt does not know
+    try:
+        kind = declared[settings.getType()]["properties"][name][0]
+    except (AttributeError, KeyError):
+        return None
+    held = re.match(r"[\w:]*[mM]ap<\s*std::string\s*,\s*(std::vector<)?\s*([\w: ]+?)\s*[,>]", kind)
+    return (held[1] is not None, held[2]) if held else False
+
+
+INF = float("inf")
+
+
+def _integer(kind):
+    # the C type of an integer type of C++, which wraps a value it does not hold; None for another
+    fixed = re.fullmatch(r"std::(u?int(?:8|16|32|64)_t|size_t)", kind)
+    if fixed:
+        return getattr(ctypes, "c_" + fixed[1].removesuffix("_t") + "_t" * (fixed[1] == "size_t"))
+    words = kind.split()
+    if not words or not set(words) <= {"signed", "unsigned", "short", "long", "int"}:
+        return None
+    size = "short" if "short" in words else "long" * words.count("long") or "int"
+    return getattr(ctypes, "c_" + "u" * ("unsigned" in words) + size)
+
+
+def _as(kind, value):
+    # the value as the type holds it exactly, None if it cannot
+    number = isinstance(value, (int, float)) and not isinstance(value, bool)
+    if kind == "std::string":
+        return str(value) if number or isinstance(value, str) else None
+    if kind == "bool":
+        return value if isinstance(value, bool) else None
+    if not number:
+        return None
+    if kind in ("float", "double"):
+        try:
+            real = float(value)
+        except OverflowError:
+            return None
+        held = ctypes.c_float(real).value if kind == "float" else real
+        # a float rounds 0.1, but no whole number a double holds; too large or small is lost
+        whole = isinstance(value, int) or (real.is_integer() and abs(real) < 2**53)
+        lost = held in (INF, -INF) or abs(held - real) > 1e-7 * abs(real)
+        return None if lost or (whole and held != value) else real
+    integer = _integer(kind)
+    return int(value) if integer and int(value) == value == integer(int(value)).value else None
+
+
+def _set(component, name, key, value):
     if component not in allConfigurables:
         close = get_close_matches(component, list(allConfigurables), 3)
         raise SystemExit(f"k4opt: the job has no component {component}; close: {close}")
@@ -232,12 +287,26 @@ def _set(component, name, key, values):
         close = get_close_matches(key, list(held), 3)
         raise SystemExit(f"k4opt: {component}.{name} has no key {key}; close: {close}")
     old = held[key]
-    if not isinstance(old, (list, tuple)) or not all(isinstance(item, str) for item in old):
+    texts = isinstance(old, (list, tuple)) and all(isinstance(item, str) for item in old)
+    found = _type(settings, name)
+    if found is None and texts:
+        found = True, "std::string"
+    if not found:
+        why = "k4opt does not know its type"
+        if found is None:
+            why = "Gaudi does not say of which type"
         raise SystemExit(
-            f"k4opt: {component}.{name}[{key}] holds {old!r}; only a key that holds a list of "
-            "texts, as those of a Marlin processor do, can be set"
+            f"k4opt: {component}.{name}[{key}] holds {old!r}, and {why}: k4opt cannot set it"
         )
-    held[key] = values
+    many, kind = found
+    values = value if isinstance(value, list) else [value]
+    made = [_as(kind, item) for item in values]
+    if None in made or (isinstance(value, list) and not many):
+        what = f"a list of {kind}" if many else f"one {kind}"
+        flag = kind == "std::string" and any(isinstance(item, bool) for item in values)
+        hint = " (write a boolean as the text the job reads, 'true')" if flag else ""
+        raise SystemExit(f"k4opt: {component}.{name}[{key}] takes {what}, not {value!r}{hint}")
+    held[key] = made if many else made[0]
 
 
 """
@@ -247,8 +316,8 @@ def _key_options(options: Mapping[str, Json]) -> str:
     """What k4opt's options file adds to set the keys of map properties ``options`` names."""
     keys = map_keys(options)
     calls = [
-        f"_set({name.rpartition('.')[0]!r}, {name.rpartition('.')[2]!r}, {key!r}, {list(values)!r})"
-        for (name, key), values in keys.items()
+        f"_set({name.rpartition('.')[0]!r}, {name.rpartition('.')[2]!r}, {key!r}, {value!r})"
+        for (name, key), value in keys.items()
     ]
     return "".join([_SET_KEY, *(f"{call}\n" for call in calls)]) if calls else ""
 

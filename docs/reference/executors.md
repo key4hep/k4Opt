@@ -91,7 +91,8 @@ reconstruction:
 
 A key of a map property is set with `Component.Property[key]`, for example
 `MyDDMarlinPandora_10ns.Parameters[ECalMipThreshold]: 2.0`. The key must be one the job already
-sets.
+sets, and the value one its type holds: for the overlay's time windows, a list of numbers
+(`OverlayTiming.TimeWindows[VertexBarrelCollection]: [-0.5, 10.0]`).
 
 Before anything is simulated, k4opt runs `k4run --dry-run` with each reconstruction's arguments
 (at both ends of every searched domain), so a value the job refuses stops the study at once. Each
