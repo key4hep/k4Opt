@@ -38,9 +38,9 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple, TextIO
 
 import k4opt
@@ -1001,6 +1001,8 @@ def copied(
     left: list[str] = []
     try:
         into.mkdir(parents=True, exist_ok=True)
+        if not (ignore := into.parent / ".gitignore").exists():
+            ignore.write_text("*\n")  # a checkout the output lies in has nothing to do with it
     except OSError as exc:
         raise RunError(f"cannot make {into}: {exc.strerror or exc}") from None
     files = _snapshot.workspace_files(workspace, left)
@@ -1013,10 +1015,14 @@ def copied(
     checkout = checkout_of(workspace, files)
     part = _snapshot.make("workspace", files, into, _snapshot.LIMIT, progress)
     checkouts = {} if checkout is None else {part.name: checkout}
+    for inside in _checkouts_in(workspace, files):
+        held = [name.removeprefix(f"{inside}/") for name in files if name.startswith(f"{inside}/")]
+        if (said := checkout_of(workspace / inside, held)) is not None:
+            checkouts[f"{part.name}/{inside}"] = said
     counts = {"workspace": (part.files, part.size)}
     if not software:
         return Copied(into, part.name, (), workspace, counts, tuple(left), checkouts)
-    made = _environment.frozen(into, _of_the_machine(unreachable), bar)
+    made = _environment.frozen(into, of_the_machine(unreachable), bar)
     python = [part for part in made.parts if part.name not in made.originals]
     counts["software"] = (sum(p.files for p in python), sum(p.size for p in python))
     names = tuple(each.name for each in made.parts)
@@ -1043,7 +1049,14 @@ def copied(
     )
 
 
-def _of_the_machine(unreachable: Unreachable) -> Unreachable:
+def _checkouts_in(workspace: Path, files: Iterable[str]) -> list[str]:
+    """The directories below ``workspace`` that hold some of ``files`` and are git checkouts of
+    their own (submodules, clones)."""
+    folders = {str(each) for name in files for each in PurePosixPath(name).parents} - {"."}
+    return sorted(each for each in folders if (workspace / each / ".git").exists())
+
+
+def of_the_machine(unreachable: Unreachable) -> Unreachable:
     """``unreachable`` for software: in a container, what its image holds is seen by every job,
     which runs in the same one."""
     from k4opt.execution import _where

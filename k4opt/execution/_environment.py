@@ -114,6 +114,7 @@ class _Copier:
         self.made: dict[str, str] = {}  # where each directory that was asked for is found
         self.stay: dict[str, str] = {}  # those not copied, in order, and why if known
         self.builds: dict[str, str] = {}  # the copy of each local build
+        self.refused: list[str] = []  # the local builds that stay, whole
         early = _asked_first()
         found = overlays.editables(overlays.sites())
         self.copied = [each for each in found if _certain(each, early)]
@@ -156,7 +157,9 @@ class _Copier:
         if os.path.isfile(entry):
             name = os.path.basename(entry)
             return str(self.part("python", {name: Path(real)}, entry) / name)
-        if _of_a_build(real):
+        if _of_a_build(real) or any(
+            real.startswith(f"{os.path.realpath(each)}/") for each in self.refused
+        ):
             return entry
         listed = overlays.importable(entry)
         if listed is None:
@@ -173,6 +176,7 @@ class _Copier:
             name: self.plain(entry, name, path) for name, path in listed.items() if taken(name)
         }
         if installed:
+            files |= _of_namespaces(entry, files)
             where = self.part(
                 "python", {f"{PACKAGES}/{n}": p for n, p in files.items()}, "the Python packages"
             )
@@ -318,6 +322,26 @@ class _Copier:
                 kept.append(entry)
         return os.pathsep.join(kept), unseen
 
+    def with_python(self, path: str) -> str:
+        """``path``, on which the first ``python3`` is of the version of this process's, whose
+        packages were copied: where it is not (a virtual environment made with a Python that is not
+        on it), with a link to this one in front."""
+        if (said := _other_python(path)) is None:
+            return path
+        # of a virtual environment, the Python it was made with: it may hold a copy of the program
+        python = os.path.realpath(getattr(sys, "_base_executable", None) or sys.executable)
+        if self.unreachable([Path(python)]):
+            raise RunError(
+                f"k4opt runs on {python}, which the batch machines do not see, and the Python the "
+                f"study would run on is another ({said}); make the virtual environment with the "
+                "Python of the Key4hep stack, once the stack is set up"
+            )
+        links = {}
+        for name in ("python3", "python"):
+            links[f"bin/{name}"] = Path(tempfile.mkdtemp(dir=self.scratch), name)
+            links[f"bin/{name}"].symlink_to(python)
+        return f"{self.part('bin', links) / 'bin'}{os.pathsep}{path}"
+
     def check_seen(self, name: str, entries: Sequence[str]) -> None:
         """Raise :class:`RunError` for one of ``entries``, to which ``name`` leads, that is local
         and neither copied nor seen by the batch machines."""
@@ -358,10 +382,12 @@ class _Copier:
             for prefix in [each for each in why if each in self.builds] or list(self.builds):
                 self.parts.pop(os.path.basename(self.builds.pop(prefix)), None)
                 self.stay[prefix] = why.get(prefix, "what its libraries load cannot be compared")
+        self.refused = [each for each in prefixes if each in self.stay]
         for name in _builds.CHECKOUTS:
             given = variables.get(name, "")
-            if overlays.is_local(given) and _builds.moved(given, self.builds) == given:
-                root = os.path.normpath(given)
+            root = os.path.normpath(given)
+            moved = _builds.moved(given, self.builds) != given
+            if overlays.is_local(given) and not moved and root not in self.stay:
                 self.build(root, partial(_builds.checkout, root, prefixes))
         return {name: _builds.moved(value, self.builds) for name, value in variables.items()}
 
@@ -390,7 +416,7 @@ class _Copier:
         variables["PYTHONPATH"] = os.pathsep.join([self.own(), *entries])
         variables["PYTHONUSERBASE"] = self.user_base()
         variables["PATH"], unseen = self.path(variables.get("PATH", os.defpath))
-        _check_python(variables["PATH"])
+        variables["PATH"] = self.with_python(variables["PATH"])
         lines = [f"export {name}={shlex.quote(value)}" for name, value in sorted(variables.items())]
         kept = tuple(dict.fromkeys([*self.stay, *(each.project for each in self.kept)]))
         parts = tuple(self.parts.values())
@@ -455,7 +481,9 @@ def _site_directories() -> list[str]:
         found = [d for d in site.getsitepackages() if os.path.realpath(d).startswith(inside)]
     if site.ENABLE_USER_SITE:
         found.append(site.getusersitepackages())
-    return [directory for directory in found if os.path.isdir(directory)]
+    # once each: lib64 may be a link to lib
+    by_place = {os.path.realpath(each): each for each in reversed(found) if os.path.isdir(each)}
+    return [each for each in found if by_place.get(os.path.realpath(each)) == each]
 
 
 def _of_a_build(entry: str) -> bool:
@@ -490,7 +518,7 @@ def _beside(entry: str, listed: Mapping[str, Path]) -> dict[str, Path] | None:
         path = root / name
         if name in listed or name.endswith(".pyc") or not path.is_file():
             continue
-        if credentials_named(name) or secret(path):
+        if credentials_named(name) or secret(path) or secret(os.path.realpath(path)):
             continue
         found[name] = Path(os.path.realpath(path))
         size += path.stat().st_size
@@ -501,6 +529,20 @@ def _beside(entry: str, listed: Mapping[str, Path]) -> dict[str, Path] | None:
 
 def _real(path: str) -> str:
     return os.path.realpath(path)
+
+
+def _of_namespaces(entry: str, listed: Mapping[str, Path]) -> dict[str, Path]:
+    """The other files of the packages without ``__init__.py`` in the site directory ``entry``, of
+    which modules alone are ``listed``: the libraries and data of a wheel (``nvidia/…``)."""
+    found = {}
+    for top in {name.split("/", 1)[0] for name in listed if "/" in name}:
+        directory = Path(entry, top)
+        if top.isidentifier() and not any(directory.glob("__init__.*")):
+            for name in _snapshot.walked(directory):
+                path = directory / name
+                if f"{top}/{name}" not in listed and path.is_file() and path.suffix != ".pyc":
+                    found[f"{top}/{name}"] = Path(os.path.realpath(path))
+    return found
 
 
 def _for_any_python(program: str, directory: str) -> bytes | None:
@@ -531,21 +573,16 @@ def _for_any_python(program: str, directory: str) -> bytes | None:
     return b"#!/usr/bin/env python3\n" + rest
 
 
-def _check_python(path: str) -> None:
-    """Raise :class:`RunError` unless the first ``python3`` on ``path``, which runs the study, is of
-    the version of this process's, whose packages were copied."""
+def _other_python(path: str) -> str | None:
+    """What the first ``python3`` on ``path``, which runs the study, is, if it is not of the version
+    of this process's; ``None`` if it is."""
     ours = f"{sys.version_info.major}.{sys.version_info.minor}"
     found = shutil.which("python3", path=path)
     if found is not None and os.path.realpath(found) == os.path.realpath(sys.executable):
-        return
+        return None
     said = "none"
     if found is not None:
         show = "import sys; print('%d.%d' % sys.version_info[:2])"
         done = subprocess.run([found, "-c", show], capture_output=True, text=True, check=False)
         said = done.stdout.strip() or f"{found}, which does not run"
-    if said != ours:
-        raise RunError(
-            f"k4opt runs on Python {ours} of a virtual environment, and the Python the study would "
-            f"run on is another ({said}); make the virtual environment with the Python of the "
-            "Key4hep stack, once the stack is set up"
-        )
+    return None if said == ours else said

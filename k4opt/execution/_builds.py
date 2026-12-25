@@ -70,9 +70,10 @@ def prefixes(variables: Mapping[str, str]) -> list[str]:
             continue
         if any(os.path.exists(os.path.join(prefix, name)) for name in _OTHER):
             continue
-        if any(entry.startswith(f"{prefix}/") and os.path.exists(entry) for entry in entries):
+        inside = (f"{prefix}/", f"{os.path.realpath(prefix)}/")
+        if any(entry.startswith(inside) and os.path.exists(entry) for entry in entries):
             found.append(prefix)
-    return list(dict.fromkeys(found))
+    return list({os.path.realpath(each): each for each in reversed(found)}.values())[::-1]
 
 
 def installation(prefix: str, scratch: Path) -> dict[str, Path]:
@@ -119,8 +120,10 @@ def checkout(root: str, without: Sequence[str]) -> dict[str, Path]:
     :class:`StaysError` if it cannot be copied, or holds nothing to copy."""
     top, real = Path(root), os.path.realpath(root)
     left = {os.path.realpath(each) for each in without}
-    listed = _snapshot._git_files(top)
-    names = sorted(listed) if listed else _snapshot.walked(top)
+    listed = _snapshot._git_files(top) if (top / ".git").exists() else None
+    names = sorted(listed) if listed else list(_snapshot.walked(top))
+    none: dict[str, bool] = {}  # nor what k4opt wrote there: the output of a study, these copies
+    names = [name for name in names if not _snapshot._generated(top, name, none)]
     build: dict[str, bool] = {}
 
     def of_a_build(directory: str) -> bool:
@@ -151,8 +154,6 @@ def _files(root: Path, names: Iterable[str]) -> list[str]:
         path = root / name
         if credentials_named(name) or secret(path) or not path.exists():
             continue
-        if path.is_dir() and not path.is_symlink():
-            raise StaysError(f"{name} is a git submodule")
         found.append(name)
         size += 0 if path.is_symlink() else path.stat().st_size
         if len(found) > overlays.MAX_FILES or size > _snapshot.LIMIT:
@@ -170,6 +171,8 @@ def moved(value: str, places: Mapping[str, str]) -> str:
         path = f"{places[found[1]]}{found[2]}"
         return found[0] if os.path.exists(found[0]) and not os.path.exists(path) else path
 
+    # a variable may name one where its links lead
+    places = {os.path.realpath(at): copy for at, copy in places.items()} | dict(places)
     # at once: a copy may lie below an original (the output of a study in a checkout)
     originals = "|".join(re.escape(each) for each in sorted(places, key=len, reverse=True))
     return re.sub(rf"(?<![^:;,\s=])({originals})((?:/[^:;,\s]*)?)(?![^:;,\s])", there, value)
@@ -198,7 +201,7 @@ def loading_otherwise(places: Mapping[str, str], before: str, now: str) -> dict[
 
         def of(at: str) -> str:
             real = os.path.realpath(at)
-            for root, build in builds.items():
+            for root, build in sorted(builds.items(), key=lambda each: -len(each[0])):
                 if real.startswith(f"{root}/"):
                     return build + real.removeprefix(root)
             return real
@@ -249,7 +252,8 @@ def _relocated(path: Path, prefix: str, name: str) -> bytes | None:
     """What the copy of the file ``path``, ``name`` in the build in ``prefix``, holds, ``None`` if
     it is what the file does. Raises :class:`StaysError` if it names a file of the build, or of
     the checkout it is of, or cannot be read as the program or library it is."""
-    if path.name.endswith(SETUP):
+    runs = path.name.endswith(".sh") and os.access(path, os.X_OK)  # a program, not sourced
+    if path.name.endswith(SETUP) and not runs:
         return None
     content = bytearray(path.read_bytes())
     names = f"{name} contains the path of the build"
@@ -266,11 +270,29 @@ def _relocated(path: Path, prefix: str, name: str) -> bytes | None:
     content[start:end] = bytes(end - start)
     if _names_a_file(content, prefix):
         raise StaysError(names)
-    content[start:end] = run_path
+    content[start:end] = leads = _run_path(bytes(run_path), prefix, name)
     if tag is None:
-        return None
+        return None if leads == run_path else bytes(content)
     struct.pack_into("<q", content, tag, _RUNPATH)
     return bytes(content)
+
+
+def _run_path(given: bytes, prefix: str, name: str) -> bytes:
+    """The run path ``given`` of the file ``name`` with each directory of the build in ``prefix`` as
+    it is seen from the file, so that the copy leads into itself; as long as before, padded with
+    ``/``, for the linker may have written another name into its end."""
+    entries = given.split(b":")
+    for index, entry in enumerate(entries):
+        path = os.fsdecode(entry)
+        for at in (prefix, os.path.realpath(prefix)):
+            if path == at or path.startswith(f"{at}/"):
+                inside = path.removeprefix(at).strip("/")
+                up = "../" * name.count("/")
+                room = len(entry) - len(os.fsencode(f"$ORIGIN/{up}{inside}"))
+                if room >= 0:
+                    entries[index] = os.fsencode(f"$ORIGIN/{'/' * room}{up}{inside}")
+                break
+    return b":".join(entries)
 
 
 def _names_a_file(content: bytes | bytearray, prefix: str) -> bool:

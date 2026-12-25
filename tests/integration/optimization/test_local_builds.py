@@ -201,5 +201,6 @@ def test_a_study_runs_on_its_copies_and_on_the_software_of_its_shell(tmp_path: P
         assert stages["reconstruction"]["events_read"] == EVENTS
         for stage, program in (("simulation", "ddsim"), ("reconstruction", "k4run")):
             at = output / f"trial-{number:06d}" / "samples" / "pi0_50gev" / stage
-            (said_by,) = at.rglob(f"{program}.stderr.log")
+            # of the trial that was interrupted, the log of each attempt: the last one ended
+            said_by = max(at.rglob(f"{program}.stderr.log"), key=lambda path: path.stat().st_mtime)
             assert LOADED in said_by.read_text(), f"{program} loaded another k4geo"

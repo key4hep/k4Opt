@@ -82,6 +82,12 @@ def test_a_study_goes_on_with_the_build_it_was_started_with(tmp_path: Path, tag:
     shell.freeze()
     assert shell.kept == [] and list(shell.originals.values()) == [str(prefix)]
     assert str(checkout) not in "\n".join(shell.lines)
+    (copy,) = [shell.into / name for name in shell.originals]
+    for name in ("lib/libhigh.so", "bin/tool"):  # nor where a plugin they load is looked for
+        assert os.fsencode(checkout) not in (copy / name).read_bytes()
+        bare = {"LD_LIBRARY_PATH": ""}
+        found = subprocess.run(["ldd", copy / name], env=bare, capture_output=True, text=True)
+        assert f"liblow.so.1 => {copy}/" in found.stdout.replace("lib//", "lib/"), found.stdout
     compiled(checkout, "after")
     assert shell.run("tool") == "after\n"
     for again in (False, True):
@@ -110,7 +116,9 @@ def test_two_builds_of_which_one_loads_the_other_are_copied_together(tmp_path: P
     shell.frozen("user")
 
 
-@pytest.mark.parametrize("names", ["library", "plugin", "script", "outside", "damaged"])
+@pytest.mark.parametrize(
+    "names", ["library", "plugin", "script", "wrapper.sh", "outside", "damaged"]
+)
 def test_a_build_whose_copy_would_read_the_original_stays_and_is_checked(
     tmp_path: Path, names: str
 ) -> None:
@@ -121,6 +129,8 @@ def test_a_build_whose_copy_would_read_the_original_stays_and_is_checked(
     prefix = compiled(checkout, "before", extra=table)
     if names == "script":
         write(prefix / "bin" / "run", f"#!/bin/sh\nexec {prefix}/bin/tool\n").chmod(0o755)
+    if names == "wrapper.sh":
+        write(prefix / "bin" / names, f"#!/bin/sh\nexec {prefix}/bin/tool\n").chmod(0o755)
     if names == "outside":  # into the build tree, as an installation of links is
         write(checkout / "build" / "table", "x")
         (prefix / "share" / "linked").symlink_to(checkout / "build" / "table")
@@ -132,6 +142,7 @@ def test_a_build_whose_copy_would_read_the_original_stays_and_is_checked(
     assert shell.why[str(prefix)].startswith(
         {
             "script": "bin/run contains the path",
+            "wrapper.sh": "bin/wrapper.sh contains the path",
             "outside": "share/linked links to",
             "damaged": "lib/cut.so is not a library",
         }.get(names, "lib/liblow.so.1.0 contains the path")
@@ -142,6 +153,28 @@ def test_a_build_whose_copy_would_read_the_original_stays_and_is_checked(
     assert "is not copied and which the batch machines do not see" in shell.refused(checkout)
     compiled(checkout, "after")
     assert shell.frozen("python", "-P", "-c", software) != then  # which stops the study
+
+
+def test_a_build_that_stays_stays_with_its_python_modules(tmp_path: Path) -> None:
+    shell, prefix = Shell(tmp_path), tmp_path / "pkg" / "install"
+    write(prefix / "python" / "steering.py", f"WHERE = {str(prefix)!r}\n")
+    shell.path.insert(0, str(prefix / "python"))
+    shell.variables["CMAKE_PREFIX_PATH"] = str(prefix)  # and no library on LD_LIBRARY_PATH
+    shell.freeze()
+    assert set(shell.kept) == {str(prefix), f"{prefix}/python"}
+    assert shell.frozen(*STEERING) == f"{prefix}\n"
+
+
+def test_a_build_named_through_a_link_is_copied_once_for_every_name(tmp_path: Path) -> None:
+    shell, prefix = Shell(tmp_path), compiled(tmp_path / "pkg", "before")
+    (tmp_path / "work").symlink_to(tmp_path / "pkg")
+    set_up(shell, tmp_path / "work" / "install")
+    shell.variables["CMAKE_PREFIX_PATH"] += str(prefix)
+    shell.path[0] = str(prefix / "python")
+    shell.freeze()
+    assert shell.kept == [] and len(shell.originals) == 1
+    shutil.rmtree(tmp_path / "pkg")
+    assert shell.frozen("tool") == "before\n" == shell.frozen(*STEERING)
 
 
 def test_a_build_that_stays_and_loads_another_keeps_that_one_too(tmp_path: Path) -> None:
@@ -275,6 +308,17 @@ def test_a_geometry_of_ones_own_is_copied_without_what_was_built_in_it(tmp_path:
     shutil.rmtree(prefix)
     show = 'cat "$K4GEO/FCCee/CLD_v06/CLD.xml"; test "$K4GEO" = "$LCGEO" && tool'
     assert shell.frozen("sh", "-c", show) == "<lccdd/>before\n"
+
+
+def test_a_geometry_is_copied_with_its_submodules_but_no_output_in_it(tmp_path: Path) -> None:
+    root = k4geo(tmp_path / "k4geo")
+    inside = write(root / "shared" / "fields" / "map.xml", "")
+    subprocess.run(["git", "init", "-q", str(inside.parent)], check=True)
+    write(root / "runs" / "scan" / "study.json", "{}")
+    write(root / "runs" / ".k4opt" / "snapshots" / "workspace-0" / "a.xml", "")
+    held = _builds.checkout(str(root), [])
+    assert "shared/fields/map.xml" in held
+    assert not [name for name in held if name.startswith("runs/")]
 
 
 def test_a_geometry_that_leads_elsewhere_or_holds_nothing_stays(tmp_path: Path) -> None:

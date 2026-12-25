@@ -250,9 +250,10 @@ def test_a_study_of_copies_is_one_of_its_workspace(tmp_path: Path, slurm: FakeSl
     write(problem, "nothing\n")
     check = scan.workspace / "checks" / "check.yaml"
     check.parent.mkdir()
-    scan.say("study", "check", output, "0", "--output", str(check))
+    said = scan.say("study", "check", output, "0", "--output", str(check))
     checked = str(tmp_path / "runs" / "checked")
-    scan.say("evaluate", str(check), "--workers", "1", "--output", checked)
+    said += scan.say("evaluate", str(check), "--workers", "1", "--output", checked)
+    assert "another software stack" not in said  # from the same shell
     logs = list((tmp_path / "runs" / "checked").rglob("evaluator.log"))
     assert [path.read_text().split()[1] for path in logs] == ["before"]
     # and nothing resumes on a copy that is not what it was
@@ -317,3 +318,49 @@ def test_a_study_that_resumes_in_this_process_keeps_its_ticket_and_its_relay(
     args = argparse.Namespace(study="scan.yaml", output=str(tmp_path / "scan"), resume=True)
     assert _started_here(args, 2, io.StringIO(), Steps(io.StringIO())) == 2
     assert sorted(done) == ["relay", "ticket"]
+
+
+def test_a_study_runs_the_code_of_a_clone_in_its_workspace_and_may_write_beside_it(
+    tmp_path: Path, slurm: FakeSlurm
+) -> None:
+    scan = Scan(tmp_path, slurm)
+    write(scan.workspace / "tools" / "helper2.py", "WHERE = 'mine'\n")
+    for at in (scan.workspace / "tools", scan.workspace):
+        subprocess.run(["git", "init", "-q", str(at)], check=True)
+    write(tmp_path / "other" / "helper2.py", "WHERE = 'another'\n")
+    scan.shell.path.append(str(tmp_path / "other"))
+    evaluator = scan.workspace / "evaluators" / "versions.py"
+    first = """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parents[1] / "tools"))
+import helper2
+assert helper2.WHERE == "mine"
+Path(__file__).with_name("cache.txt").write_text("")
+"""
+    write(evaluator, first + evaluator.read_text())
+    study = str(scan.workspace / "studies" / "scan.yaml")
+    start = ("optimize", study, "--output")
+    scan.say(*start, str(scan.output), "--trials", "1")
+    scan.say(*start, str(scan.output), "--resume", "--trials", "2")
+    scan.say(*start, str(scan.output.with_name("next")), "--trials", "1")
+    assert len(scan.ran()) == 2
+
+
+def test_a_study_runs_on_the_python_of_its_virtual_environment_where_path_has_another(
+    tmp_path: Path, slurm: FakeSlurm
+) -> None:
+    scan = Scan(tmp_path, slurm)
+    bin_ = tmp_path / "older"
+    write(bin_ / "python3", "#!/bin/sh\necho 3.9\n").chmod(0o755)
+    scan.shell.variables["PATH"] = f"{scan.shell.venv}/bin:{bin_}:/usr/bin:/bin"
+    said, _ = (done := scan.start("local", "--trials", "1")).communicate(timeout=120)
+    assert done.returncode == 0 and len(scan.ran()) == 1, said
+
+
+def test_a_resume_where_no_study_is_copies_nothing(tmp_path: Path, slurm: FakeSlurm) -> None:
+    scan = Scan(tmp_path, slurm)
+    for on in ("local", "slurm"):
+        said, _ = (refused := scan.start(on, "--resume")).communicate(timeout=60)
+        assert refused.returncode == 1 and "holds no study to resume" in said, said
+    assert not (scan.output.parent / ".k4opt").exists()

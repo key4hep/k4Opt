@@ -153,6 +153,11 @@ def placed(
             return profile.workers
         name = Path(args.output).name if getattr(args, "output", None) else None
         return batch_of(profile, args.jobs or int(launch["jobs"]), name)
+    if getattr(args, "resume", False) and isinstance(given, str) and not copied:
+        # said before anything is copied; one that was killed as it started may have jobs left
+        started = (Path(given).expanduser() / name for name in ("study.json", SCHEDULERS_NAME))
+        if not any(path.is_file() for path in started):
+            raise RunError(f"{given} holds no study to resume; without --resume, one starts there")
     entered = _entry.taken()
     if entered is not None:  # started again in what the profile runs on: as the host resolved it
         _entry.check_seen(entered)
@@ -210,7 +215,8 @@ def placed(
         profile = replace(profile, settings={**(profile.settings or {}), "directory": named})
     early = profile
     if recorded is not None and before is not None and not before.batch:
-        _placement.check_seen(output, recorded["snapshot"], before.environment, unreachable)
+        seen = _placement.of_the_machine(unreachable)
+        _placement.check_seen(output, recorded["snapshot"], before.environment, seen)
     if before is not None and not early.environment:  # its own: nothing of this shell's
         early = replace(early, environment=before.environment)
     # a new study's always: a home its jobs would not see is refused before anything is asked
@@ -287,8 +293,8 @@ def placed(
     )
     print(f"\n{shown}\n", file=err)
     here, there = _run_from(copy, output, unreachable)
-    if recorded is not None and recorded.get("cwd"):  # where its recipe ran, wherever given now
-        there = Path(recorded["cwd"])
+    if recorded is not None and recorded.get("cwd") and not unreachable([Path(recorded["cwd"])]):
+        there = Path(recorded["cwd"])  # where its recipe ran, wherever given now
     _placement.private(profile.directory)  # which the jobs read the environment from
     kept = (
         _placement.keep_environment(profile, unreachable)

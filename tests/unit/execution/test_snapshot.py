@@ -141,6 +141,51 @@ def test_in_a_checkout_what_git_ignores_is_left_out_and_an_untracked_file_taken(
     assert list(_snapshot.workspace_files(root)) == [".gitignore", *KEPT]
 
 
+def committed(root: Path, *add: str) -> str:
+    """``root`` as a git repository whose commit has the files ``add``: its commit."""
+    git = ("git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t")
+    for command in (["init", "-q"], ["add", *add], ["commit", "-qm", "all"]):
+        subprocess.run([*git, "-c", "commit.gpgsign=false", *command], check=True)
+    done = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True)
+    return done.stdout.strip()
+
+
+@pytest.mark.parametrize("added", [False, True], ids=["clone", "submodule"])
+def test_a_repository_inside_the_workspace_is_copied_with_its_commit(
+    tmp_path: Path, added: bool
+) -> None:
+    """git names its directory alone, and without its files another module of the name is run."""
+    root = workspace(tmp_path / "hub")
+    shutil.rmtree(root / ".git")
+    for name, text in {"a.py": "", "data.bin": "", "new.py": "", ".gitignore": "*.bin"}.items():
+        (root / "tools").mkdir(exist_ok=True)
+        (root / "tools" / name).write_text(text)
+    inside = committed(root / "tools", "a.py", ".gitignore")
+    (root / ".gitignore").write_text("py-venv/\nruns/\n__pycache__/\n")
+    committed(root, "." if added else "studies")
+    held = [".gitignore", *KEPT, "tools/.gitignore", "tools/a.py", "tools/new.py"]
+    assert sorted(_snapshot.workspace_files(root)) == sorted(held)
+    copy = _placement.copied(root, tmp_path / "runs" / "scan", seen(), software=False)
+    assert copy.checkouts[f"{copy.workspace}/tools"].git.commit == inside
+    assert copy.checkouts[f"{copy.workspace}/tools"].new == ("new.py",)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)  # around the output
+    status = ["git", "-C", str(tmp_path), "status", "--porcelain", "-uall", "runs"]
+    assert subprocess.run(status, capture_output=True, check=True).stdout == b""
+
+
+def test_what_git_ignores_is_left_out_of_a_workspace_inside_a_checkout(tmp_path: Path) -> None:
+    root = workspace(tmp_path / "analysis" / "hub")
+    shutil.rmtree(root / ".git")
+    (root / "data").mkdir()
+    (root / "data" / "large").write_text("")
+    subprocess.run(["git", "init", "-q", str(tmp_path / "analysis")], check=True)
+    ignored = tmp_path / "analysis" / ".gitignore"
+    ignored.write_text("data/\n")
+    assert list(_snapshot.workspace_files(root)) == KEPT
+    ignored.write_text("hub/\n")  # all of it: git says nothing of what is in there
+    assert list(_snapshot.workspace_files(root)) == sorted([*KEPT, "data/large"])
+
+
 def test_a_part_names_no_place_and_is_whole_or_not_there(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -193,6 +238,8 @@ def test_a_part_is_what_its_manifest_says_or_it_is_refused(
     (copy / "evaluators/__pycache__").mkdir()  # what Python writes as it imports: no change
     (copy / "evaluators/__pycache__/measure.cpython-314.pyc").write_text("cache")
     assert _snapshot.verified(copy) == part.hashes
+    (copy / "evaluators/cache.txt").write_text("")  # what an evaluator wrote beside its code
+    assert _snapshot.verified(copy) == part.hashes
     (copy / "problems/p.yaml").write_text("name: edited\n")  # snapshot.json as it was
     for refused in (
         lambda: _snapshot.verified(copy),
@@ -201,7 +248,7 @@ def test_a_part_is_what_its_manifest_says_or_it_is_refused(
         with pytest.raises(RunError, match=r"was changed since it was made \(problems/p.yaml\)"):
             refused()
     (copy / "problems/p.yaml").write_text("name: p\n")
-    (copy / "evaluators/added.py").write_text("")
+    (copy / "evaluators/added.py").write_text("")  # may be imported in place of another
     with pytest.raises(RunError, match=r"\(evaluators/added.py\)"):
         _snapshot.verified(copy)
     (copy / "evaluators/added.py").unlink()

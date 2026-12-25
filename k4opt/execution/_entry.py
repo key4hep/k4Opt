@@ -398,6 +398,8 @@ def enter(
             Recipe(commands)  # refuses one that holds a secret, before any of it is written
     what = label(profile, recorded)
     directory, study = where_written(args), study_identity(args)
+    if recorded is not None:  # its lines hold what the shell's variables did: never by the output
+        directory = Path(recorded["environment"]["file"]).parent
     cwd = Path.cwd()
     if recorded is not None and recorded.get("cwd"):
         # where the study's recipe ran: its lines may name files from there (source ./setup.sh).

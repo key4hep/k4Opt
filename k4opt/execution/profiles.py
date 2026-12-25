@@ -639,6 +639,12 @@ def resolve(
             "profile (runtime: 8h), or run the study from the command line, which asks "
             "(--runtime)"
         )
+    if not profile.environment:
+        raise ProfileError(
+            f"profile {profile.name!r} does not say what its jobs run on; say it in the profile "
+            "(environment: [...]), or run the study from the command line, which takes this "
+            "shell's"
+        )
     if not profile.complete:
         from k4opt.execution._placement import settled
 

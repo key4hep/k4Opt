@@ -131,10 +131,9 @@ def _generated(root: Path, name: str, none: dict[str, bool]) -> bool:
 
 
 def _git_files(root: Path) -> list[str] | None:
-    """What git tracks in ``root`` and what it does not ignore there, ``None`` if ``root`` is no
-    git checkout of its own (or git is not there)."""
-    if not (root / ".git").exists():
-        return None
+    """What git tracks in ``root`` and what it does not ignore there, with the same of each
+    checkout inside (a submodule, a clone), of which git names the directory alone; ``None`` if
+    ``root`` lies in no git checkout, or in one that ignores all of it (or git is not there)."""
     try:
         done = subprocess.run(
             [
@@ -155,7 +154,19 @@ def _git_files(root: Path) -> list[str] | None:
         return None
     if done.returncode != 0:
         return None
-    return [os.fsdecode(name) for name in done.stdout.split(b"\0") if name]
+    listed = [os.fsdecode(name) for name in done.stdout.split(b"\0") if name]
+    if not listed and not (root / ".git").exists():
+        return None
+    names: list[str] = []
+    for name in listed:
+        path = root / name
+        if path.is_dir() and not path.is_symlink():
+            inside = _git_files(path)
+            each = walked(path) if inside is None else inside
+            names += (f"{name.rstrip('/')}/{below}" for below in each)
+        else:
+            names.append(name)
+    return names
 
 
 def walked(root: Path) -> Iterator[str]:
@@ -369,8 +380,9 @@ def recorded(part: Path) -> dict[str, str]:
 
 def verified(part: Path) -> dict[str, str]:
     """:func:`recorded`, once the files of the part in ``part`` were found to be those its
-    manifest names, with their content and whether they can be executed: no file changed, gone
-    or added since it was made (but ``__pycache__``, which Python writes as it imports). Raises
+    manifest names, with their content and whether they can be executed: no file changed or gone
+    since it was made, and no module added, which could be imported in place of another. Other files
+    may be there: an evaluator may write beside its code. Raises
     :class:`~k4opt.execution.RunError` otherwise."""
     digest, then = _manifest(part)
     there: dict[str, Path] = {}
@@ -380,7 +392,7 @@ def verified(part: Path) -> dict[str, str]:
             here = Path(directory)
             for name in (*files, *(name for name in names if (here / name).is_symlink())):
                 relative = (here / name).relative_to(part).as_posix()
-                if relative != MANIFEST:
+                if relative != MANIFEST and (relative in then or name.endswith(".py")):
                     there[relative] = here / name
         found, now, _ = digest_of(there)
     except OSError as exc:
@@ -390,7 +402,8 @@ def verified(part: Path) -> dict[str, str]:
         named = ", ".join(differ[:3]) or "whether files can be executed"
         raise RunError(
             f"{part} was changed since it was made ({named}{', ...' if len(differ) > 3 else ''})"
-            ": remove it, and start the study again"
+            ": undo that, or remove the copy and start a new study (those that run from it can "
+            "then not be resumed)"
         )
     return then
 

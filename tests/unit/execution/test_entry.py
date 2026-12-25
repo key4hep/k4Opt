@@ -810,6 +810,8 @@ def test_a_resume_in_a_container_sets_up_from_where_the_study_did(
         for at, word in enumerate(command)
         if word == "/usr/bin/env" and command[at + 1].startswith(f"{_entry.ENTRY}=")
     )
+    # its recipe holds the values of the shell's variables: never beside the output
+    assert not list((output.parent / ".k4opt" / "entry").glob("recipe-*"))
     shown = [*command[:inner], "/bin/sh", "-c", "echo $SET_UP_FROM"]
     done = subprocess.run(shown, capture_output=True, text=True, check=False)
     assert (done.returncode, done.stdout) == (0, "ran\n"), done.stderr
