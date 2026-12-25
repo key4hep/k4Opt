@@ -18,7 +18,7 @@ implementations=(), warn=None, progress=None)`: `study` is a `StudySpec` or a pa
 `implementations` gives evaluator classes the problem names no file for
 (`{"calo.photon": load_evaluator("evaluators/photon.py:CaloPhoton")}`, from `k4opt.evaluation`);
 `progress` is called with each `TrialResult` as it ends. `evaluate(study, output, *, values=None,
-replicate=0, workers=None, on=None, jobs=None)` evaluates the single candidate of a study without
+replicate=0, implementations=(), workers=None, on=None, jobs=None)` evaluates the single candidate of a study without
 `optimization`.
 
 A study only takes evaluators loaded from a file, since a resume must know that their code is the

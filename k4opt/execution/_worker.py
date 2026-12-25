@@ -131,7 +131,7 @@ def session_spec(
                 "source its hash names (an import hook imported it, or a module it imports, "
                 "perhaps from a cached .pyc), so a worker process that loads it again could run "
                 "other code; load it from source files Python's path finder imports, or as "
-                "FILE.py:Class, or evaluate it inline (workers='inline')"
+                "FILE.py:Class, or evaluate a single candidate inline (workers='inline')"
             )
         implementations[cls] = Implementation(reference, FrozenMap(source))
     try:
