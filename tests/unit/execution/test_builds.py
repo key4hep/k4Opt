@@ -65,6 +65,7 @@ def set_up(shell: Shell, prefix: Path) -> None:
         "PATH": f"{prefix}/bin:{given['PATH']}",
         "LD_LIBRARY_PATH": f"{prefix}/lib:{prefix}/lib64:{given.get('LD_LIBRARY_PATH', '')}",
         "CMAKE_PREFIX_PATH": f"{prefix}:",
+        "PKG_CONFIG_PATH": f"{prefix}/lib/pkgconfig:{prefix}/lib64/pkgconfig:",  # there or not
         "PKG_DIR": str(prefix),
     }
     shell.path.insert(0, str(prefix / "python"))
