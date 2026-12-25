@@ -72,6 +72,7 @@ def names(found: Any) -> list[str]:
     return sorted(piece.label for piece in found if piece.owner in OURS)
 
 
+PACKED = b"Kc$`a2N(KM|O#vqW"  # "abc"
 PATCH = (
     b"diff --git a/src/a.cc b/src/a.cc\n"
     b"index 000..111 100644\n--- a/src/a.cc\n+++ b/src/a.cc\n"
@@ -79,7 +80,7 @@ PATCH = (
     b'diff --git "a/r\\303\\251sum b.txt" "b/r\\303\\251sum b.txt"\n'
     b"new file mode 100644\nindex 000..222\n--- /dev/null\n"
     b'+++ "b/r\\303\\251sum b.txt"\n@@ -0,0 +1 @@\n+diff --git not a header\n'
-    b"diff --git a/d.bin b/d.bin\nindex 000..333\nGIT binary patch\nliteral 3\nKc${NkWB>pF\n\n"
+    b"diff --git a/d.bin b/d.bin\nindex 000..333\nGIT binary patch\nliteral 3\n" + PACKED + b"\n\n"
 )
 
 
@@ -730,9 +731,25 @@ def test_the_scan_looks_into_the_binary_files_of_a_patch(tmp_path: Path, edited:
     assert [(each.label, each.what) for each in found] == [("mine/runs.db", "a GitHub token")]
 
 
-def test_a_binary_file_of_a_patch_that_cannot_be_read_is_not_passed_as_clean() -> None:
-    patch = PATCH.replace(b"literal 3", b"literal 4")
-    (found,) = scan([Piece("code", "mine", "mine.patch", patch, (), (), base="0" * 40)])
+@pytest.mark.parametrize(
+    ("then", "now"),
+    [
+        (b"literal 3", b"literal 4"),
+        (b"literal 3", b"literal 999999999999"),
+        (b"literal 3", b"delta 3"),
+        (b"literal 3", b"other 3"),
+        (b"\n\n", b"\n\nliteral 9\n?\n\n"),  # the other side
+        (PACKED, PACKED[:-5]),
+        (PACKED, b"H" + PACKED[1:-5]),  # cut within its checksum
+    ],
+)
+def test_a_binary_file_of_a_patch_that_cannot_be_read_is_not_passed_as_clean(
+    then: bytes, now: bytes
+) -> None:
+    piece = Piece("code", "mine", "mine.patch", PATCH, (), (), base="0" * 40)
+    assert scan([piece]) == []
+    assert PATCH.count(then) == 1
+    (found,) = scan([replace(piece, data=PATCH.replace(then, now))])
     assert (found.label, found.what) == ("mine/d.bin", "a binary file that cannot be looked into")
 
 

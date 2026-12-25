@@ -110,55 +110,90 @@ def sections(patch: bytes) -> list[Section]:
     return found
 
 
-_BINARY = re.compile(rb"^(literal|delta) (\d+)\n((?:[A-Za-z][!-~]+\n)+)", re.MULTILINE)
+_SIDE = re.compile(rb"(literal|delta) (\d+)\n((?:[A-Za-z][!-~]+\n)+)(?:\n|\Z)")
+MAX_UNPACKED = 256 << 20
+"""How large a binary file of a patch may be to be looked into: what is packed says nothing of
+what it takes unpacked."""
 
 
 def binaries(section: Section) -> list[bytes]:
     """What the ``GIT binary patch`` of ``section`` holds, as the file has it: each side whole, or
     of a side given as a delta what it does not take from the other one. Raises
-    :class:`ValueError` for one that is not as git writes it."""
-    start = section.data.find(b"\nGIT binary patch\n")
+    :class:`ValueError` for one that is not, from its first line to its last, as git writes it, or
+    is larger than :data:`MAX_UNPACKED`."""
+    mark = b"\nGIT binary patch\n"
+    start = section.data.find(mark)
     if not section.binary or start < 0:
         return []
-    found = []
-    for kind, size, lines in _BINARY.findall(section.data, start):
-        packed = b"".join(_unarmored(line) for line in lines.splitlines())
+    found: list[bytes] = []
+    at = start + len(mark)
+    while at < len(section.data) or not found:
+        side = _SIDE.match(section.data, at)
+        if side is None:
+            raise ValueError(f"{section.name}: a binary patch of no known form")
+        size = int(side[2])
+        if size > MAX_UNPACKED:
+            raise ValueError(f"{section.name}: too large to be looked into")
+        packed = b"".join(_unarmored(line) for line in side[3].splitlines())
         unpacking = zlib.decompressobj()
         try:
-            data = unpacking.decompress(packed, int(size) + 1)
+            data = unpacking.decompress(packed, size + 1)
         except zlib.error as exc:
             raise ValueError(f"{section.name}: {exc}") from exc
-        if len(data) != int(size):
+        if len(data) != size or not unpacking.eof or unpacking.unused_data:
             raise ValueError(f"{section.name}: not of the size it says")
-        found.append(data if kind == b"literal" else _inserted(data))
-    if not found:
-        raise ValueError(f"{section.name}: a binary patch of no known form")
+        found.append(data if side[1] == b"literal" else _inserted(data))
+        at = side.end()
     return found
 
 
 def _unarmored(line: bytes) -> bytes:
     """The bytes of a line of a binary patch: how many (``A`` is 1, ``z`` 52), then base 85."""
     count = line[0] - (64 if line[:1].isupper() else 70)
+    if len(line) - 1 != (count + 3) // 4 * 5:
+        raise ValueError("a line of a binary patch is not as long as it says")
     return base64.b85decode(line[1:])[:count]
 
 
 def _inserted(delta: bytes) -> bytes:
     """What git's ``delta`` adds to the file it starts from: text it inserts piece by piece
-    together, a zero byte where it copies from that file."""
-    at, found = 0, bytearray()
-    for _ in range(2):  # the sizes of the two files, 7 bits a byte
-        while delta[at] & 0x80:
+    together, a zero byte where it copies from that file (what a secret has in common with the
+    file before is not seen)."""
+    sizes: list[int] = []
+    at = 0
+    try:
+        for _ in range(2):  # the sizes of the two files, 7 bits a byte
+            size = shift = 0
+            while True:
+                byte = delta[at]
+                at += 1
+                size |= (byte & 0x7F) << shift
+                shift += 7
+                if not byte & 0x80:
+                    break
+            sizes.append(size)
+        found, made = bytearray(), 0
+        while at < len(delta):
+            code = delta[at]
             at += 1
-        at += 1
-    while at < len(delta):
-        code = delta[at]
-        at += 1
-        if code & 0x80:  # copy: a byte follows for each of the other bits
-            at += (code & 0x7F).bit_count()
-            found += b"\0"
-        else:
-            found += delta[at : at + code]
-            at += code
+            if code & 0x80:  # copy: a byte follows for each of the other bits, 4 of where, 3 of
+                given = 0  # how much
+                for bit in range(7):
+                    if code >> bit & 1:
+                        given |= delta[at] << 8 * bit
+                        at += 1
+                made += given >> 32 or 0x10000
+                found += b"\0"
+            else:
+                found += delta[at : at + code]
+                at += code
+                made += code
+                if not code:
+                    raise ValueError("a delta of no known form")
+    except IndexError:
+        raise ValueError("a delta that ends too early") from None
+    if at != len(delta) or made != sizes[1]:
+        raise ValueError("a delta that does not make the file it says")
     return bytes(found)
 
 
@@ -366,7 +401,7 @@ def scan(pieces: Iterable[Piece]) -> list[Finding]:
                 label = f"{piece.owner}/{section.name}"
                 try:
                     held = binaries(section)
-                except (ValueError, IndexError):  # none git writes: nothing is known of it
+                except ValueError:  # none git writes: nothing is known of it
                     findings.append(Finding(label, 1, "a binary file that cannot be looked into"))
                     continue
                 seen = dict.fromkeys(what for data in held for what, _, _ in secrets_in(data))
