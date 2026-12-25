@@ -6,6 +6,7 @@ import {
   escaped,
   firstAxes,
   quantitiesOf,
+  triedAxes,
 } from "../src/figure/draw";
 import { columnsOf } from "../src/results/columns";
 import { readResults } from "../src/results/read";
@@ -222,5 +223,114 @@ describe("what a reader chooses beyond that", () => {
       "&lt;a href=&quot;https://x.y&quot;&gt;a&lt;/a&gt; &amp; b",
     );
     expect(trace.hovertext[0]).not.toContain("<a");
+  });
+});
+
+describe("the settings tried for each trial", () => {
+  const results = readResults(nested);
+  const quantities = quantitiesOf(results);
+  const [radius, threshold] = ["parameter:radius", "parameter:threshold"];
+  const cells = quantities.find((q) => q.called === "Cells hit")?.key ?? "";
+  const cost = quantities.find((q) => q.called === "Cost")?.key ?? "";
+  const drawn = (choice: Choice, matching?: number[]) =>
+    draw(
+      results,
+      quantities,
+      choice,
+      color,
+      matching ? { matching: new Set(matching), showsExcluded: true } : null,
+      true,
+    );
+  const tried = (figure: ReturnType<typeof draw>): Any[] =>
+    figure.data.filter((trace) => String(trace.uid).startsWith("tried"));
+  const all = results.trials.flatMap((trial) => trial.inner?.trials ?? []);
+
+  it("are drawn below the trials, each at the value of the trial it was tried for", () => {
+    const figure = drawn(plain({ x: radius, y: cells }));
+    const traces = tried(figure);
+    expect(figure.data.slice(0, traces.length)).toEqual(traces);
+    const ended = all.filter((trial) => ["feasible", "infeasible"].includes(trial.outcome));
+    expect(traces.flatMap((trace) => trace.x)).toHaveLength(ended.length);
+    expect(new Set(traces.flatMap((trace) => trace.x))).toEqual(new Set([200, 300])); // none at 400 has a value
+    expect(traces.every((trace) => trace.customdata === undefined)).toBe(true); // no trial of its own
+    expect(traces[0].hovertext[0]).toMatch(/^<b>setting 0, tried for trial 0<\/b>: feasible/);
+    expect(figure.notes.at(-1)).toMatch(/^Small marks: the settings tried/);
+  });
+
+  it("are shaded on the scale of the trials", () => {
+    const { data, shades } = drawn(plain({ x: radius, y: threshold, color: cells }));
+    const [trace] = tried({ data } as Any);
+    expect(trace.marker.coloraxis).toBe("coloraxis");
+    expect(new Set(trace.y)).toEqual(new Set([0.5, 1]));
+    for (const value of trace.marker.color) {
+      if (!shades) break;
+      expect(value).toBeGreaterThanOrEqual(shades[0]);
+      expect(value).toBeLessThanOrEqual(shades[1]);
+    }
+  });
+
+  it.each([
+    ["with a unit", nested],
+    ["without one", JSON.parse(JSON.stringify(nested).replaceAll('"1/mm"', "null"))],
+  ])("have one color where only the trials above measure what shades them, %s", (_, data) => {
+    const above = readResults(data);
+    const choice = plain({ x: radius, y: threshold, color: cost });
+    const figure = draw(above, quantitiesOf(above), choice, color, null, true);
+    const traces = tried(figure);
+    expect(traces.length).toBeGreaterThan(0);
+    for (const { marker } of traces) {
+      expect(marker.color).toMatch(/^#/);
+      expect(marker.coloraxis).toBeUndefined();
+    }
+    const alone = draw(above, quantitiesOf(above), choice, color);
+    expect([figure.shades, figure.titles.color]).toEqual([alone.shades, alone.titles.color]);
+  });
+
+  it("follow the trial they were tried for when it is left out, and keep the axes", () => {
+    const whole = tried(drawn(plain({ x: radius, y: cells })));
+    const part = tried(drawn(plain({ x: radius, y: cells }), [0]));
+    expect(part.filter(isSeen).flatMap((trace) => trace.x)).toEqual([200, 200]);
+    const places = (traces: Any[]) => traces.flatMap((trace) => trace.x).sort();
+    expect(places(part)).toEqual(places(whole));
+  });
+
+  it("are not drawn unless asked for, nor on axes they have no value on", () => {
+    expect(tried(draw(results, quantities, plain({ x: radius, y: cells }), color))).toEqual([]);
+    const none = drawn(plain({ x: radius, y: cost }));
+    expect(tried(none)).toEqual([]);
+    expect(none.notes.at(-1)).toBe("No setting tried has values on these axes");
+  });
+
+  it("leave the place of a trial to the trial, where the axes are what it was set to", () => {
+    const at = (x: string, y: string, trial: Any) =>
+      [x, y].map((key) => quantities.find((q) => q.key === key)?.value(trial)).join();
+    const trials = new Set(results.trials.map((trial) => at(radius, threshold, trial)));
+    const traces = tried(drawn(plain({ x: radius, y: threshold })));
+    const places = traces.flatMap((t) => t.x.map((x: number, i: number) => `${x},${t.y[i]}`));
+    expect(places.length).toBeGreaterThan(0);
+    expect(places.filter((place) => trials.has(place))).toEqual([]);
+  });
+
+  it("are on no Pareto front of a single objective", () => {
+    const traces = tried(drawn(plain({ x: radius, y: cells })));
+    expect(traces.flatMap((trace) => trace.hovertext).join()).not.toContain("Pareto front");
+  });
+
+  it("keep the axis they have values on", () => {
+    const wanted = { x: radius, y: cells };
+    expect(triedAxes(results, quantities, { x: radius, y: cost })).toEqual(wanted);
+    expect(triedAxes(results, quantities, { x: cost, y: threshold })).toEqual({
+      x: radius,
+      y: threshold,
+    });
+  });
+
+  it("ask for axes they have values on", () => {
+    expect(triedAxes(results, quantities, { x: cells, y: cost })).toEqual({ x: radius, y: cells });
+    const kept = { x: threshold, y: cells };
+    expect(triedAxes(results, quantities, kept)).toEqual(kept);
+    const flat = readResults(quickstart);
+    const axes = firstAxes(quantitiesOf(flat));
+    expect(triedAxes(flat, quantitiesOf(flat), axes)).toEqual(axes);
   });
 });
