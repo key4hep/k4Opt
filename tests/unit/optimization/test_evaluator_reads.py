@@ -4,9 +4,11 @@ record names each with what it was, and a study never mixes trials that read two
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import re
+import shutil
 import sys
 import time
 from collections.abc import Callable
@@ -172,6 +174,37 @@ def test_a_study_keeps_to_the_modules_its_evaluator_imports_from_elsewhere(
     assert list(read) == [str(file)]  # the one beside it is part of its identity
     assert str(file) in {entry["path"] for entry in kept_inputs(output / "software")}
     file.write_text("SCALE = 3.0\n")
+    with pytest.raises(K4OptError, match=f"{file}, read by the study's trials, changed"):
+        study(problem, output, probe, resume=True, workers=workers)
+
+
+@pytest.mark.parametrize("workers", ["inline", 1])
+def test_a_study_keeps_to_the_compiled_modules_its_evaluator_imports(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    monkeypatch: pytest.MonkeyPatch,
+    workers: Any,
+) -> None:
+    built = importlib.util.find_spec("_bisect")
+    if built is None or not str(built.origin).endswith(".so"):
+        pytest.skip("no compiled module to take a copy of")
+    monkeypatch.setattr(sys, "path", [*sys.path])
+    package, beside = f"compiled_{workers}", f"beside_compiled_{workers}"
+    (tmp_path / "common" / package).mkdir(parents=True)
+    (tmp_path / "evaluators").mkdir()
+    (tmp_path / "evaluators" / f"{beside}.py").write_text("")
+    file = tmp_path / "common" / package / "_bisect.so"
+    shutil.copy(str(built.origin), file)
+    at_import = f"import {package}._bisect\n\nclass Scale:\n    SCALE = 1.0\n"
+    code = IMPORTING.format(module="Scale", beside=beside, at_import=at_import, inside="")
+    probe = evaluator_from(tmp_path / "evaluators", "compiled", code)
+    problem, output = write_problem(), tmp_path / "s"
+    study(problem, output, probe, workers=workers, trials=1)
+    read = summary(output, 0)["evaluations"]["test.trade_off"]["observed"]["undeclared"]
+    assert list(read) == [str(file)]
+    rebuilt = tmp_path / "rebuilt.so"
+    rebuilt.write_bytes(file.read_bytes() + b"\0")
+    rebuilt.replace(file)  # as a linker does: the one in memory stays whole
     with pytest.raises(K4OptError, match=f"{file}, read by the study's trials, changed"):
         study(problem, output, probe, resume=True, workers=workers)
 

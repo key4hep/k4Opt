@@ -569,9 +569,9 @@ def _code(
 
 
 def _strategy(store: Store, problems: list[str], strategy: Mapping[str, Any]) -> dict[str, Any]:
-    """A strategy of one's own (``name``, ``source`` and the ``files`` its settings name, as paths
-    by setting): its code as an evaluator's, and each file, with its SHA-256 and what it is kept
-    as (``None`` if it could not be kept)."""
+    """A strategy of one's own (``name``, ``source``, the ``files`` its settings name, as paths by
+    setting, and the modules it imports from ``elsewhere``, by name: path and identity): its code as
+    an evaluator's, and each file, with what it is kept as (``None`` if it could not be kept)."""
     what = f"strategy {strategy['name']}"
     found = {"name": strategy["name"], **_code(store, problems, what, strategy["source"])}
     settings: dict[str, Any] = {}
@@ -583,6 +583,15 @@ def _strategy(store: Store, problems: list[str], strategy: Mapping[str, Any]) ->
             problems.append(f"{what}: its {key} {path} not kept: {exc}")
         settings[key] = {"path": path, "kept": kept}
     found["settings"] = settings
+    found["elsewhere"] = {
+        module: {
+            "path": path,
+            "kept": None
+            if then is None
+            else _kept_file(store, problems, path, then.removeprefix(_SHA256)),
+        }
+        for module, (path, then) in (strategy.get("elsewhere") or {}).items()
+    }
     return found
 
 

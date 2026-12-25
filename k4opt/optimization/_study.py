@@ -96,6 +96,7 @@ _SOURCE: _Kept = {
     "bytes": True,
     "sha256": True,
     "helpers": True,
+    "elsewhere": True,  # a strategy's modules from other directories, by name
     "executed": True,
     "revision": True,
 }

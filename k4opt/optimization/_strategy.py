@@ -63,7 +63,7 @@ _KEYS: dict[str, tuple[str, ...]] = {
 }
 """The keys of a level record of each kind."""
 
-_IDENTITY = ("sha256", "helpers")
+_IDENTITY = ("sha256", "helpers", "elsewhere")
 """What of a class of one's own's source is its method; the rest (bytes, revision, how it was
 executed) only says where it came from."""
 

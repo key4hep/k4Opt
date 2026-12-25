@@ -16,7 +16,7 @@ import inspect
 import os
 import sys
 import traceback
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType
@@ -24,6 +24,7 @@ from weakref import WeakKeyDictionary
 
 from k4opt._imports import (
     executed,
+    found_file,
     imports_of,
     installed,
     local_modules,
@@ -259,43 +260,80 @@ def code_of(cls: type) -> list[str]:
 def imported_elsewhere(
     cls: type, read: Mapping[str, str | None] | None = None
 ) -> dict[str, str | None]:
-    """The source files of the modules this process holds that the code of ``cls`` imports,
-    directly or through one another, from elsewhere than its identity names (:func:`code_of`), by
-    path, each as it was when it was first seen here; none that the stack, an installation or
-    k4opt itself identifies. Found by the ``import`` statements and what Python imported for them,
-    so whoever imported a module first, and in which call: Python opens its file once. ``read`` are
-    the files the call that just ended opened (:func:`~k4opt.software.reads.inputs`): a module it
-    imported whose file changed meanwhile stays ``None`` in this process, which keeps running it."""
+    """The files of the modules this process holds, source or compiled, that the code of ``cls``
+    imports, directly or through one another, from elsewhere than its identity names
+    (:func:`code_of`), by path, each as it was when it was first seen here; none that the stack, an
+    installation or k4opt itself identifies. Found by the ``import`` statements and what Python
+    imported for them, so whoever imported a module first, and in which call: Python opens its file
+    once. ``read`` are the files the call that just ended opened
+    (:func:`~k4opt.software.reads.inputs`): a module it imported whose file changed meanwhile stays
+    ``None`` in this process, which keeps running it."""
+    return {file: _first_seen(module, file, read) for module, file in _elsewhere(cls, _held)}
+
+
+def modules_elsewhere(cls: type) -> dict[str, tuple[str, str | None]]:
+    """The modules :func:`imported_elsewhere` finds, by name, each with its file and what that was,
+    and those the code of ``cls`` imports only later, inside a function, as Python finds them now;
+    none of an installed distribution (in ``site-packages``)."""
+    return {
+        module: (
+            file,
+            _first_seen(module, file, None) if module in sys.modules else identity_of(file),
+        )
+        for module, file in _elsewhere(
+            cls,
+            lambda module: _held(module) if module in sys.modules else found_file(module),
+            lambda file: not {"site-packages", "dist-packages"}.intersection(Path(file).parts),
+        )
+    }
+
+
+def _held(module: str) -> str | None:
+    """The file this process imported ``module`` from, if it did."""
+    file = getattr(sys.modules.get(module), "__file__", None)
+    return file if isinstance(file, str) else None
+
+
+def _first_seen(module: str, file: str, read: Mapping[str, str | None] | None) -> str | None:
+    """What the ``file`` of ``module``, which this process holds, was when it was first seen."""
+    spec = getattr(sys.modules[module], "__spec__", None)
+    if module not in _ELSEWHERE or _ELSEWHERE[module][0] is not spec:
+        then = read[file] if read is not None and file in read else identity_of(file)
+        _ELSEWHERE[module] = spec, then
+    return _ELSEWHERE[module][1]
+
+
+def _elsewhere(
+    cls: type,
+    file_of: Callable[[str], str | None],
+    wanted: Callable[[str], bool] = lambda file: True,
+) -> Iterator[tuple[str, str]]:
+    """Each module the code of ``cls`` imports, directly or through one another, that nothing else
+    identifies, and its file, as ``file_of`` says it: those ``wanted``, and what they import."""
     entry = _ENTRIES.get(cls)
     if entry is None:
-        return {}
+        return
     named = entry[0].__name__
     pending: list[tuple[str, str | None]] = [
         (str(_SOURCES[cls]["path"]), None if named in _EXECUTED else named),
         *((str(path), module) for module, path in _HELPER_FILES[cls].values()),
     ]
     seen = {os.path.realpath(path) for path, _ in pending}
-    found: dict[str, str | None] = {}
     while pending:
         path, name = pending.pop()
         for module in imports_of(path, name, stat_of(path, strict=True)):
-            loaded = sys.modules.get(module)
-            file = getattr(loaded, "__file__", None)
-            if not isinstance(file, str) or not file.endswith(".py"):
+            file = file_of(module)
+            if file is None or not file.endswith((".py", ".so")):
                 continue
             file = os.path.abspath(file)
             if (real := os.path.realpath(file)) in seen:
                 continue
             seen.add(real)
-            if not unidentified(file):
+            if not unidentified(file) or not wanted(file):
                 continue
-            spec = getattr(loaded, "__spec__", None)
-            if module not in _ELSEWHERE or _ELSEWHERE[module][0] is not spec:
-                then = read[file] if read is not None and file in read else identity_of(file)
-                _ELSEWHERE[module] = spec, then
-            found[file] = _ELSEWHERE[module][1]
-            pending.append((file, module))
-    return found
+            yield module, file
+            if file.endswith(".py"):  # what a compiled one imports is not known
+                pending.append((file, module))
 
 
 def _identified(

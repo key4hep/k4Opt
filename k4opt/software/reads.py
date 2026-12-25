@@ -181,7 +181,7 @@ def unidentified(path: str) -> bool:
     hidden = tuple(os.path.join(at, ".") for at in (home, os.path.realpath(home)))
     return not any(
         at.startswith(hidden) or below(at, apart) or not undeclared(at)
-        for at in ({path, os.path.realpath(path)} if path.endswith(".py") else {path})
+        for at in ({path, os.path.realpath(path)} if path.endswith((".py", ".so")) else {path})
     )
 
 
