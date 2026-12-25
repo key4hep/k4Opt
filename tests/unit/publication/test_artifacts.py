@@ -1121,6 +1121,23 @@ def test_a_later_publication_trusts_only_an_earlier_sheet_that_is_intact(
     assert sheet is not None and sheet.first_checked.startswith("2026-11-20")
 
 
+def test_a_builds_options_name_neither_the_machine_nor_a_path_behind_a_public_one() -> None:
+    from k4opt.publication.artifacts import _options
+
+    public = b"CMAKE_PREFIX_PATH:PATH=/cvmfs/a:/cvmfs/b;/usr/lib64\nSCALE:STRING=1:2\n"
+    private = (
+        b"PATHS:STRING=/cvmfs/a/b:/home/j/jdoe/x\n"
+        b"FLAGS:STRING=/cvmfs/a/include /home/j/jdoe/include\n"
+    )
+    machine = b"SITE:STRING=node17.example.org\nBUILDNAME:STRING=Linux-c++\n"
+    assert _options(public + machine) == (
+        b"CMAKE_PREFIX_PATH=/cvmfs/a:/cvmfs/b;/usr/lib64\nSCALE=1:2\n"
+    )
+    text = _options(public + private + machine)
+    assert b"jdoe" not in text and b"node17" not in text
+    assert text.startswith(b"# 2 more options hold local paths or credentials")
+
+
 def test_options_left_out_make_a_builds_configuration_partial() -> None:
     from k4opt.publication.artifacts import _options
 

@@ -775,6 +775,11 @@ _SENSITIVE = re.compile(
 )
 
 
+_ELSEWHERE = frozenset({"CMAKE_INSTALL_PREFIX", "SITE", "BUILDNAME"})
+"""Settings of where a build was made, not of what: where it installs, which a rerun chooses, and
+the machine's name and its system, which CTest writes."""
+
+
 def _options(cache: bytes) -> bytes:
     """The options of a CMake cache that hold no path and whose name says no credential, an empty
     one too (it differs from none): what a rebuild needs of it, without where the build was made.
@@ -786,9 +791,12 @@ def _options(cache: bytes) -> bytes:
         if option is None:
             continue
         name, value = option[1], option[3]
-        if name == "CMAKE_INSTALL_PREFIX":  # where to install: a rerun chooses its own
+        if name in _ELSEWHERE:
             continue
-        public = all(part.startswith(_PUBLIC_PATHS) for part in value.split(";") if part)
+        # every path of a list, however it is separated: a public one may be followed by another
+        public = all(
+            part.startswith(_PUBLIC_PATHS) for part in re.split(r"[;:,\s]+", value) if part
+        )
         if _SENSITIVE.search(name) or ("/" in value and not public):
             left += 1
         else:
