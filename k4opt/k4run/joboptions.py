@@ -56,7 +56,8 @@ def _shown(value: object) -> str:
 
 def _is(held: object, value: object) -> bool:
     """Whether a map holds ``value`` as k4opt set it: a number as the text of it in a map of
-    texts, to the precision of a ``float`` in a map of numbers; one value as a list of it."""
+    texts, and in a map of numbers a whole one exactly and any other to the precision of a
+    ``float``; one value as a list of it."""
     if isinstance(held, (list, tuple)):
         values = value if isinstance(value, (list, tuple)) else [value]
         return len(held) == len(values) and all(map(_is, held, values))
@@ -65,6 +66,10 @@ def _is(held: object, value: object) -> bool:
     if isinstance(held, bool) or isinstance(value, bool):
         return held is value
     if isinstance(held, (int, float)) and isinstance(value, (int, float)):
+        # a float of C++ holds each whole number up to 2**24, and k4opt sets no larger int that
+        # it does not hold
+        if isinstance(value, int) or (value.is_integer() and abs(value) <= 2**24):
+            return held == value
         return math.isclose(held, value, rel_tol=1e-6)
     return False
 

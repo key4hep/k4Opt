@@ -428,6 +428,7 @@ def test_a_key_is_set_to_what_the_type_of_its_map_holds(
         ("unsigned int", -1, "takes one unsigned int, not -1"),
         ("double", True, "takes one double, not True"),
         ("double", 2**53 + 1, "takes one double, not 9007199254740993"),
+        ("float", 2**24 + 1, "takes one float, not 16777217"),
         ("double", [1.0], "takes one double, not [1.0]"),
         ("bool", "false", "takes one bool, not 'false'"),
         ("bool", 0, "takes one bool, not 0"),

@@ -213,6 +213,7 @@ def _run_files(files: Sequence[Path], directory: Path | None) -> list[str]:
 _SET_KEY = r"""# the keys of map properties the stage sets; one the job does not is ignored
 import re
 from collections.abc import MutableMapping
+from ctypes import c_float
 from difflib import get_close_matches
 
 from Gaudi.Configuration import allConfigurables
@@ -241,6 +242,8 @@ def _as(kind, value):
     if kind == "bool":
         return value if isinstance(value, bool) else None
     if not number:
+        return None
+    if kind == "float" and isinstance(value, int) and c_float(value).value != value:
         return None
     if kind in ("float", "double"):
         return float(value) if float(value) == value else None

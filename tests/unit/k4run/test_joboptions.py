@@ -77,6 +77,12 @@ def test_the_keys_of_maps_must_be_held_as_they_were_set() -> None:
         ("'0.5'", 0.5, True),
         ("0.100000001490116", 0.1, True),  # a float of C++
         ("0.11", 0.1, False),
+        ("1000000", 1000000, True),
+        ("1000001", 1000000, False),
+        ("1000001", 1000000.0, False),
+        ("1e+06", 1000000, True),  # as Gaudi writes it in a map of floats
+        ("123456792", 123456789.0, True),  # a float of C++ again
+        ("123456792", 123456789, False),
         ("[ -0.5 , 10 ]", [-0.5, 10.0], True),
         ("True", True, True),
         ("1", True, False),
