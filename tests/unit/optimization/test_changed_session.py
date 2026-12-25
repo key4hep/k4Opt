@@ -14,6 +14,7 @@ from k4opt.optimization import OptimizationError, _trials
 from tests.support import stack
 from tests.support.evaluators import candidate_check, cell_count, trade_off
 from tests.support.studies import optimize_problem
+from tests.support.tracing import needs_tracing
 from tests.unit.optimization.conftest import RADIUS
 from tests.unit.optimization.test_nested import nested_problem
 
@@ -77,3 +78,33 @@ def test_an_inner_study_does_not_choose_its_best_without_the_trial_that_was_unde
     report = optimize_problem(problem, evaluators, output, trials=1, resume=True, events=2)
     (trial,) = report.trials
     assert (trial.status, trial.candidate["x"]) == ("valid", 1.0)
+
+
+@needs_tracing
+def test_a_file_earlier_trials_did_not_find_leaves_the_trial_under_way_unfinished(
+    tmp_path: Path, write_problem: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    override = tmp_path / "override.json"  # an optional one: a ~/.rootrc, say
+    stack.install(monkeypatch, **{"*": {"read": [str(override)]}})
+    problem, output = nested_problem(write_problem), tmp_path / "s"
+    evaluators, report, ended = [cell_count(), candidate_check()], _trials.report, list[int]()
+
+    def reported(study: Any, number: int) -> Any:
+        told = report(study, number)
+        if study.scope.level == 0:
+            ended.append(number)
+        if len(ended) == 1:
+            override.write_text("{}")
+        return told
+
+    grid = {RADIUS: [200.0, 300.0], "x": [1.0]}
+    with monkeypatch.context() as patched:
+        patched.setattr(_trials, "report", reported)
+        with pytest.raises(OptimizationError, match=r"(?s)was left running.*override\.json"):
+            optimize_problem(problem, evaluators, output, trials=2, grid=grid, events=2)
+    override.unlink()
+    again = optimize_problem(problem, evaluators, output, trials=2, resume=True, events=2)
+    assert [(trial.status, trial.candidate[RADIUS]) for trial in again.trials] == [
+        ("valid", 200.0),
+        ("valid", 300.0),
+    ]

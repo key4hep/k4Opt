@@ -404,7 +404,10 @@ class Baseline:
                 f"{', '.join(changed)}, read by stages of this session, changed after a record "
                 "named it; the candidates of a session read the same files"
             )
-        self.check_looked(self._looked, made)
+        try:
+            self.check_looked(self._looked, made)
+        except ProvenanceError as exc:  # what earlier candidates looked for: of every candidate
+            raise ChangedError(str(exc)) from None
 
     def check_looked(self, looked: Iterable[tuple[str, str]], made: Collection[str] = ()) -> None:
         """Raise :class:`ProvenanceError` if a stage would now find one of the paths ``looked`` for

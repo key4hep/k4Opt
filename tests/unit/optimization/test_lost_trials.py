@@ -209,23 +209,23 @@ def test_a_filesystem_that_fails_as_a_trial_is_taken_up_again_does_not_end_the_t
 
 
 @pytest.mark.parametrize(
-    ("raised", "ends"),
+    ("raised", "losses"),
     [
-        (OSError(errno.ESTALE, "Stale file handle"), None),  # cannot say: still to be evaluated
-        (FileNotFoundError(errno.ENOENT, "No such file or directory"), None),  # went: changed
+        (OSError(errno.ESTALE, "Stale file handle"), 3),  # cannot say: tried again
+        (FileNotFoundError(errno.ENOENT, "No such file or directory"), 0),  # went: stops at once
     ],
 )
-def test_inputs_that_cannot_be_listed_end_a_trial_only_where_they_went(
+def test_a_trial_whose_inputs_cannot_be_listed_is_evaluated_again_on_resume(
     tmp_path: Path,
     write_problem: Callable[..., Path],
     losing: Callable[..., Any],
     monkeypatch: pytest.MonkeyPatch,
     raised: OSError,
-    ends: str | None,
+    losses: int,
 ) -> None:
     # the files the stages read are listed again before each candidate. A filesystem that
-    # cannot list them says nothing of them: the trial stays to be evaluated, and is once the
-    # filesystem is back. A directory that went is a change of what the session evaluates with
+    # cannot list them says nothing of them, and a directory that went says nothing of the
+    # candidate: the trial stays to be evaluated, and is once they are back
     from k4opt.execution._baseline import Baseline
 
     problem, output = write_problem(), tmp_path / "s"
@@ -243,11 +243,11 @@ def test_inputs_that_cannot_be_listed_end_a_trial_only_where_they_went(
         patched.setattr(Baseline, "verify_inputs", failing)
         with pytest.raises(OptimizationError, match=raised.strerror):
             optimize_problem(problem, [probe], output, trials=1, seed=1)
-    assert endings(output) == [ends]
-    if ends is None:
-        report = optimize_problem(problem, [probe], output, trials=1, seed=1, resume=True)
-        assert [t.status for t in report.trials] == ["valid"]
-        assert endings(output) == ["recorded"]
+    assert endings(output) == [None]
+    assert len(ledger(output).entries[0].lost) == losses
+    report = optimize_problem(problem, [probe], output, trials=1, seed=1, resume=True)
+    assert [t.status for t in report.trials] == ["valid"]
+    assert endings(output) == ["recorded"]
 
 
 def test_a_record_that_cannot_be_read_back_leaves_its_trial_running_and_is_kept_on_resume(
