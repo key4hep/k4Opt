@@ -334,7 +334,8 @@ def environment_of(launch: Mapping[str, Any]) -> tuple[str, ...]:
 def private(directory: Path) -> None:
     """Make ``directory``, for files with values of variables, or raise :class:`RunError` if it
     cannot be written, or if others can read what is in it: on AFS, the access list of a directory
-    says who can, whatever the mode of a file is."""
+    says who can, whatever the mode of a file is. Where nothing can tell (a container without
+    ``fs``), the host did (:func:`private_on_afs`)."""
     writable(directory)
     if not os.path.realpath(directory).startswith("/afs/"):
         return
@@ -360,6 +361,14 @@ def private(directory: Path) -> None:
             f"fs setacl {shlex.quote(str(directory))} "
             + " ".join(f"{shlex.quote(name)} none" for name in others)
         )
+
+
+def private_on_afs(directories: Iterable[Path | None]) -> None:
+    """:func:`private` for those of ``directories`` that are on AFS: before a container is started,
+    in which k4opt writes there and nothing may tell who can read it."""
+    for directory in directories:
+        if directory is not None and os.path.realpath(directory).startswith("/afs/"):
+            private(directory)
 
 
 # --- where jobs are submitted from

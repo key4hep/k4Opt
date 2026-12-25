@@ -281,6 +281,10 @@ Path(__file__).with_name("cache.txt").write_text("")
     study = str(scan.workspace / "studies" / "scan.yaml")
     start = ("optimize", study, "--output")
     scan.say(*start, str(scan.output), "--trials", "1")
+    launch = json.loads((scan.output / "launch.json").read_text())
+    assert Path(launch["cwd"]) == scan.shell.at
+    launch["cwd"] = str(tmp_path / "gone")  # where it was started, removed since
+    (scan.output / "launch.json").write_text(json.dumps(launch))
     scan.say(*start, str(scan.output), "--resume", "--trials", "2")
     scan.say(*start, str(scan.output.with_name("next")), "--trials", "1")
     assert len(scan.ran()) == 2

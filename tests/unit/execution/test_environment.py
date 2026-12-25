@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -384,11 +385,15 @@ def test_a_package_without_init_is_copied_with_its_libraries_and_data(tmp_path: 
     shell = Shell(tmp_path)
     for name in ("nvidia/cu/lib/libcu.so.12", "nvidia/cu/table.dat", "nvidia/cu/a.py"):
         write(shell.site / name, "x")
+    write(shell.site / "native" / "lib" / "libonly.so.1", "x")  # no module in it at all
     write(shell.site / "some.libs" / "libg.so.5.0", "x")
     parts, _, _ = shell.freeze()
     held = {name for part in parts for name in _snapshot.recorded(shell.into / part)}
     inside = f"{_environment.PACKAGES}/"
-    assert {name.removeprefix(inside) for name in held if "nvidia" in name or ".libs" in name} == {
+    assert {
+        name.removeprefix(inside) for name in held if re.search("nvidia|/native|[.]libs", name)
+    } == {
+        "native/lib/libonly.so.1",
         "nvidia/cu/lib/libcu.so.12",
         "nvidia/cu/table.dat",
         "nvidia/cu/a.py",
