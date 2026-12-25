@@ -155,6 +155,21 @@ def test_a_build_whose_copy_would_read_the_original_stays_and_is_checked(
     assert shell.frozen("python", "-P", "-c", software) != then  # which stops the study
 
 
+def test_a_run_path_leads_into_the_copy_or_the_build_stays(tmp_path: Path) -> None:
+    prefix = str(tmp_path / "pkg" / "install")
+    given = os.fsencode(f"{prefix}/lib:/cvmfs/stack/lib")
+    found = _builds._run_path(given, prefix, "lib/a.so")
+    own, stack = os.fsdecode(found).split(":")
+    assert len(found) == len(given) and stack == "/cvmfs/stack/lib"
+    assert os.path.normpath(own.replace("$ORIGIN", "/copy/lib")) == "/copy/lib"
+    with pytest.raises(_builds.StaysError, match="too short"):
+        _builds._run_path(b"/opt/k4/lib", "/opt/k4", "lib/a.so")
+    (tmp_path / "pkg" / ".git").mkdir(parents=True)
+    (tmp_path / "pkg" / "build" / "lib").mkdir(parents=True)
+    with pytest.raises(_builds.StaysError, match=r"build/lib, which is not copied"):
+        _builds._run_path(os.fsencode(f"{tmp_path}/pkg/build/lib:{prefix}/lib"), prefix, "lib/a.so")
+
+
 def test_a_build_that_stays_stays_with_its_python_modules(tmp_path: Path) -> None:
     shell, prefix = Shell(tmp_path), tmp_path / "pkg" / "install"
     write(prefix / "python" / "steering.py", f"WHERE = {str(prefix)!r}\n")

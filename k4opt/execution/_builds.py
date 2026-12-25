@@ -280,27 +280,40 @@ def _relocated(path: Path, prefix: str, name: str) -> bytes | None:
 def _run_path(given: bytes, prefix: str, name: str) -> bytes:
     """The run path ``given`` of the file ``name`` with each directory of the build in ``prefix`` as
     it is seen from the file, so that the copy leads into itself; as long as before, padded with
-    ``/``, for the linker may have written another name into its end."""
+    ``/``, for the linker may have written another name into its end. Raises :class:`StaysError` if
+    one has no room for that, or is of the checkout beside the build (its build tree)."""
     entries = given.split(b":")
     for index, entry in enumerate(entries):
         path = os.fsdecode(entry)
+        if os.path.isdir(path) and _in(path, _around(prefix)) and not _in(path, prefix):
+            raise StaysError(f"{name} looks for libraries in {path}, which is not copied")
         for at in (prefix, os.path.realpath(prefix)):
             if path == at or path.startswith(f"{at}/"):
                 inside = path.removeprefix(at).strip("/")
                 up = "../" * name.count("/")
                 room = len(entry) - len(os.fsencode(f"$ORIGIN/{up}{inside}"))
-                if room >= 0:
-                    entries[index] = os.fsencode(f"$ORIGIN/{'/' * room}{up}{inside}")
+                if room < 0:
+                    raise StaysError(f"{name} looks for libraries in {path}, too short to replace")
+                entries[index] = os.fsencode(f"$ORIGIN/{'/' * room}{up}{inside}")
                 break
     return b":".join(entries)
+
+
+def _around(prefix: str) -> str:
+    """The checkout the build in ``prefix`` is installed in, else ``prefix``."""
+    parent = os.path.dirname(prefix)
+    return parent if os.path.exists(os.path.join(parent, ".git")) else prefix
+
+
+def _in(path: str, prefix: str) -> bool:
+    return f"{os.path.realpath(path)}/".startswith(f"{os.path.realpath(prefix)}/")
 
 
 def _names_a_file(content: bytes | bytearray, prefix: str) -> bool:
     """Whether ``content`` names, by a fixed path, anything of the build in ``prefix`` or a file of
     the checkout it is installed in, but source code."""
     for at in {prefix, os.path.realpath(prefix)}:
-        parent = os.path.dirname(at)
-        around = parent if os.path.exists(os.path.join(parent, ".git")) else at
+        around = _around(at)
         for found in re.finditer(
             re.escape(os.fsencode(around)) + rb"(?![\w.+-])[^\0-\x20\"'`:;,<>()]*", content
         ):

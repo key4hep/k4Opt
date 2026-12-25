@@ -176,7 +176,8 @@ class _Copier:
             name: self.plain(entry, name, path) for name, path in listed.items() if taken(name)
         }
         if installed:
-            files |= _of_namespaces(entry, files)
+            others = _of_namespaces(entry)
+            files |= {name: path for name, path in others.items() if taken(name)} | files
             where = self.part(
                 "python", {f"{PACKAGES}/{n}": p for n, p in files.items()}, "the Python packages"
             )
@@ -531,16 +532,18 @@ def _real(path: str) -> str:
     return os.path.realpath(path)
 
 
-def _of_namespaces(entry: str, listed: Mapping[str, Path]) -> dict[str, Path]:
-    """The other files of the packages without ``__init__.py`` in the site directory ``entry``, of
-    which modules alone are ``listed``: the libraries and data of a wheel (``nvidia/…``)."""
+def _of_namespaces(entry: str) -> dict[str, Path]:
+    """The files of the packages without ``__init__.py`` in the site directory ``entry``: also the
+    libraries and data of a wheel (``nvidia/…``), which may hold no module at all."""
     found = {}
-    for top in {name.split("/", 1)[0] for name in listed if "/" in name}:
+    for top in os.listdir(entry):
         directory = Path(entry, top)
-        if top.isidentifier() and not any(directory.glob("__init__.*")):
+        if not top.isidentifier() or top == "__pycache__" or not directory.is_dir():
+            continue
+        if not any(directory.glob("__init__.*")):
             for name in _snapshot.walked(directory):
                 path = directory / name
-                if f"{top}/{name}" not in listed and path.is_file() and path.suffix != ".pyc":
+                if path.is_file() and path.suffix != ".pyc":
                     found[f"{top}/{name}"] = Path(os.path.realpath(path))
     return found
 

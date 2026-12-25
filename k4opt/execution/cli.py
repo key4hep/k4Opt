@@ -463,8 +463,8 @@ def _started_here(
                 steps.warn(f"the study can be resumed on this machine only: {exc}")
         kept = kept or _placement.keep_environment(profile, seen)
     here, there = _run_from(copy, output, seen)
-    if recorded is not None and recorded.get("cwd"):  # where its recipe ran
-        there = Path(recorded["cwd"])
+    if recorded is not None and recorded.get("cwd") and Path(recorded["cwd"]).is_dir():
+        there = Path(recorded["cwd"])  # where its recipe ran
     _placement.private(profile.directory)  # the environment is written there too
     launch = _placement.launch_of(profile, None, copy, kept, there)
     path = _placement.write_launch(launch, profile.directory)

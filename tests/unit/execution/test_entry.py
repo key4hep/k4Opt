@@ -796,6 +796,24 @@ def _resume(output: Path) -> None:
     placed(build_parser().parse_args(given), "inline")
 
 
+def test_who_can_read_on_afs_is_asked_before_the_container_which_may_have_no_fs(
+    resumed: tuple[Path, dict[str, Any], list[list[str]]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output, _, ran = resumed
+    asked: list[Path] = []
+
+    def readable(directory: Path) -> None:
+        asked.append(directory)
+        raise RunError("can be read by system:anyuser")
+
+    kept = Path("/afs/nowhere/environments")
+    monkeypatch.setattr(_placement, "environments", lambda unreachable: kept)
+    monkeypatch.setattr(_placement, "private", readable)
+    with pytest.raises(RunError, match="can be read by"):
+        _resume(output)
+    assert asked == [kept] and ran == []
+
+
 def test_a_resume_in_a_container_sets_up_from_where_the_study_did(
     resumed: tuple[Path, dict[str, Any], list[list[str]]],
 ) -> None:
