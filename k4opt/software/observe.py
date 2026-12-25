@@ -39,8 +39,8 @@ say which packages ran, not what else was read, so such a footprint never holds 
 
 from __future__ import annotations
 
-import contextlib
 import errno
+import functools
 import gzip
 import hashlib
 import json
@@ -56,7 +56,7 @@ from typing import cast
 
 from k4opt.errors import is_io_failure
 from k4opt.frozen import Json
-from k4opt.hashing import read_sha256, sha256_of
+from k4opt.hashing import read_sha256, sha256_of, stat_of
 from k4opt.jsonio import replace
 from k4opt.program import Observation
 from k4opt.software.errors import SoftwareError
@@ -550,10 +550,21 @@ def _importable(root: str, directories: Sequence[str]) -> bool:
         if not name.isidentifier():
             return False
         at = os.path.join(at, name)
-        with contextlib.suppress(OSError):
-            if any(each.startswith("__init__.") for each in os.listdir(at)):
-                return True
+        if _regular(at, stat_of(at)):
+            return True
     return True
+
+
+@functools.lru_cache(maxsize=4096)
+def _regular(directory: str, version: object) -> bool:
+    """Whether ``directory`` is a regular package; ``version`` is its stat, by which the answer is
+    kept."""
+    try:
+        return any(each.startswith("__init__.") for each in os.listdir(directory))
+    except OSError as exc:
+        if is_io_failure(exc) and exc.errno not in (errno.EACCES, errno.EPERM):
+            raise
+        return False
 
 
 def _roots(local: Sequence[Local]) -> dict[str, str]:

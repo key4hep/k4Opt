@@ -82,7 +82,7 @@ from k4opt.program import ended as how_ended
 from k4opt.record.results import DONE, PeakMemory, declined
 from k4opt.software.observe import covered, identity, observe
 from k4opt.software.reads import Opened, below, inputs, reading
-from k4opt.usercode import code_of, raised, read_at_import
+from k4opt.usercode import code_of, imported_elsewhere, raised, read_at_import
 
 LOG_NAME = "evaluator.log"
 """The file in an evaluation's own directory that holds what its evaluator prints."""
@@ -709,9 +709,9 @@ def _read_besides(
 ) -> dict[str, str]:
     """The files the evaluator of an evaluation read besides those ``given`` to it, by path, each
     with what it was, as the provenance of a stage says it (``undeclared``): those it ``opened`` as
-    it was called, and those its module read as it was imported, a module it imported from
-    elsewhere than beside it included. Not those of the run, nor of the local software, nor the
-    code its identity names.
+    it was called, those its module read as it was imported, and the modules it imports from
+    elsewhere than beside it, whichever call imported them. Not those of the run, nor of the local
+    software, nor the code its identity names.
 
     One that changed after it was opened, whoever changed it, is an
     :class:`~k4opt.execution.errors.InfrastructureLossError`: that says nothing of the candidate,
@@ -734,7 +734,8 @@ def _read_besides(
 
     try:
         read = besides(inputs(opened))
-        imported = besides(read_at_import(bound.implementation))
+        cls = bound.implementation
+        imported = besides(read_at_import(cls) | imported_elsewhere(cls))
         now = {path: read[path] if path in read else identity(path) for path in imported}
     except OSError as exc:
         raise as_loss(exc, f"{label}: a file it read cannot be identified") from exc

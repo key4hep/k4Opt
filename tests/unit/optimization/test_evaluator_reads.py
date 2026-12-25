@@ -176,6 +176,35 @@ def test_a_study_keeps_to_the_modules_its_evaluator_imports_from_elsewhere(
         study(problem, output, probe, resume=True, workers=workers)
 
 
+@pytest.mark.parametrize("workers", ["inline", 1])
+def test_every_trial_names_the_modules_its_evaluator_imports_whoever_imported_them_first(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    monkeypatch: pytest.MonkeyPatch,
+    workers: Any,
+) -> None:
+    """Python opens a module once in a process: for ``check``, or for an earlier trial."""
+    monkeypatch.setattr(sys, "path", [*sys.path])
+    module, inner, beside = (f"{each}_{workers}" for each in ("first", "inner", "beside_first"))
+    (tmp_path / "common").mkdir()
+    (tmp_path / "evaluators").mkdir()
+    (tmp_path / "evaluators" / f"{beside}.py").write_text("")
+    files = [tmp_path / "common" / f"{name}.py" for name in (module, inner)]
+    files[0].write_text(f"from {inner} import SCALE\n")
+    files[1].write_text("SCALE = 1.0\n")
+    code = IMPORTING.format(module=module, beside=beside, at_import="", inside=f"import {module}")
+    code += f"\n    @classmethod\n    def check(cls, request):\n        import {module}\n"
+    probe = evaluator_from(tmp_path / "evaluators", "checking", code)
+    problem, output = write_problem(), tmp_path / "s"
+    study(problem, output, probe, workers=workers, trials=2)
+    for number in (0, 1):
+        evaluated = summary(output, number)["evaluations"]["test.trade_off"]
+        assert sorted(evaluated["observed"]["undeclared"]) == sorted(map(str, files))
+    files[1].write_text("SCALE = 3.0\n")
+    with pytest.raises(K4OptError, match=f"{files[1]}, read by the study's trials, changed"):
+        study(problem, output, probe, resume=True, workers=workers)
+
+
 CHANGING = """
 import subprocess
 from pathlib import Path

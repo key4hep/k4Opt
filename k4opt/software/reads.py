@@ -152,14 +152,9 @@ def inputs(opened: Opened) -> dict[str, str | None]:
     not known. The two are compared with each other, never with the time: the clock of a
     filesystem is coarse, and that of a server another one. Raises the :class:`OSError` of a
     filesystem that cannot say what one is."""
-    apart = (*IGNORED, sys.prefix, sys.base_prefix, *site.getsitepackages())
-    apart = (*apart, site.getusersitepackages(), _K4OPT)
-    hidden = os.path.join(os.path.expanduser("~"), ".")
     found: dict[str, str | None] = {}
     for path, first in sorted(opened.read.items()):
-        if path.endswith(_NOT_READ) or path.startswith(hidden) or below(path, apart):
-            continue
-        if "/__pycache__/" in path or not undeclared(path):
+        if path.endswith(_NOT_READ) or "/__pycache__/" in path or not unidentified(path):
             continue
         now = identity(path)  # before its stat: the same stat then vouches for it
         found[path] = now if stat_of(path, strict=True) == first else None
@@ -174,6 +169,19 @@ def united(each: Iterable[Mapping[str, str | None]]) -> dict[str, str | None]:
         for path, then in files.items():
             found[path] = then if found.get(path, then) == then else None
     return found
+
+
+def unidentified(path: str) -> bool:
+    """Whether ``path`` is no file of the system, the stack, Python's packages or k4opt, nor hidden
+    in the home directory; a module neither by where its links lead (a prefix that is a link)."""
+    apart = (*IGNORED, sys.prefix, sys.base_prefix, *site.getsitepackages())
+    apart = (*apart, site.getusersitepackages(), _K4OPT)
+    apart = (*apart, *(os.path.realpath(root) for root in apart))
+    hidden = os.path.join(os.path.expanduser("~"), ".")
+    return not any(
+        at.startswith(hidden) or below(at, apart) or not undeclared(at)
+        for at in ({path, os.path.realpath(path)} if path.endswith(".py") else {path})
+    )
 
 
 def below(path: str, roots: Iterable[str]) -> bool:
