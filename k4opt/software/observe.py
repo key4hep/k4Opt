@@ -39,6 +39,7 @@ say which packages ran, not what else was read, so such a footprint never holds 
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import gzip
 import hashlib
@@ -532,10 +533,27 @@ def covered(path: str, local: Sequence[Local]) -> bool:
             if role == "libraries" and len(parts) == 1 and _LIBRARY.search(parts[0]):
                 return True
             if role == "python" and (
-                "__pycache__" in parts or parts[-1].endswith(_MODULES) or parts[0].endswith(_BESIDE)
+                "__pycache__" in parts
+                or parts[0].endswith(_BESIDE)
+                or (parts[-1].endswith(_MODULES) and _importable(root, parts[:-1]))
             ):
                 return True
     return False
+
+
+def _importable(root: str, directories: Sequence[str]) -> bool:
+    """Whether Python can import what is in ``directories``, each in the one before it, from
+    ``root``: every name is an identifier down to a regular package, of which the software lists
+    every file. A module in ``my-study/`` is reached only by another entry of ``sys.path``."""
+    at = root
+    for name in directories:
+        if not name.isidentifier():
+            return False
+        at = os.path.join(at, name)
+        with contextlib.suppress(OSError):
+            if any(each.startswith("__init__.") for each in os.listdir(at)):
+                return True
+    return True
 
 
 def _roots(local: Sequence[Local]) -> dict[str, str]:

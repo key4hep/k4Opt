@@ -231,13 +231,25 @@ def _reading(before: Collection[str]) -> Iterator[None]:
 def read_at_import(cls: type) -> dict[str, str | None]:
     """The files the module the reference of ``cls`` names, and the local modules it imports, read
     as they were imported, whatever class they were imported for, and that nothing else
-    identifies, by path, each as it was then (:func:`~k4opt.software.reads.inputs`); ``None`` for
-    one that changed meanwhile, which :func:`load_class` refuses."""
+    identifies (:func:`code_of`: a module imported from elsewhere is one of them), by path, each
+    as it was then (:func:`~k4opt.software.reads.inputs`); ``None`` for one that changed
+    meanwhile, which :func:`load_class` refuses."""
     entry = _ENTRIES.get(cls)
     if entry is None:
         return {}
     modules = [entry[0].__name__, *(module for module, _ in _HELPER_FILES[cls].values())]
-    return united(_READ.get(module, {}) for module in modules)
+    # of every class: a module both of two classes import was read with the code of the first
+    code = {os.path.realpath(path) for each in list(_SOURCES) for path in code_of(each)}
+    read = united(_READ.get(module, {}) for module in modules)
+    return {path: then for path, then in read.items() if os.path.realpath(path) not in code}
+
+
+def code_of(cls: type) -> list[str]:
+    """The files the identity of ``cls`` names (:func:`source_of`): the one that defines it and
+    the local modules it imports."""
+    if (known := _SOURCES.get(cls)) is None:
+        return []
+    return [str(known["path"]), *(str(path) for _, path in _HELPER_FILES[cls].values())]
 
 
 def _identified(

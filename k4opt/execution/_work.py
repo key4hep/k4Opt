@@ -82,7 +82,7 @@ from k4opt.program import ended as how_ended
 from k4opt.record.results import DONE, PeakMemory, declined
 from k4opt.software.observe import covered, identity, observe
 from k4opt.software.reads import Opened, below, inputs, reading
-from k4opt.usercode import raised, read_at_import
+from k4opt.usercode import code_of, raised, read_at_import
 
 LOG_NAME = "evaluator.log"
 """The file in an evaluation's own directory that holds what its evaluator prints."""
@@ -709,8 +709,9 @@ def _read_besides(
 ) -> dict[str, str]:
     """The files the evaluator of an evaluation read besides those ``given`` to it, by path, each
     with what it was, as the provenance of a stage says it (``undeclared``): those it ``opened`` as
-    it was called, and those its module read as it was imported. Not those of the run, nor of the
-    local software.
+    it was called, and those its module read as it was imported, a module it imported from
+    elsewhere than beside it included. Not those of the run, nor of the local software, nor the
+    code its identity names.
 
     One that changed after it was opened, whoever changed it, is an
     :class:`~k4opt.execution.errors.InfrastructureLossError`: that says nothing of the candidate,
@@ -720,12 +721,15 @@ def _read_besides(
     label = spec.task.id.label
     run = [str(path) for path in (root, spec.tree) if path is not None]
     named = [str(path) for path in given]  # watched by themselves
+    code = {os.path.realpath(path) for path in code_of(bound.implementation)}  # its identity
 
     def besides(files: Mapping[str, str | None]) -> dict[str, str | None]:
         return {
             path: then
             for path, then in files.items()
-            if not below(path, run) and not covered(path, context.local)
+            if not below(path, run)
+            and not covered(path, context.local)
+            and os.path.realpath(path) not in code
         }
 
     try:

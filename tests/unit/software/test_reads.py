@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import importlib
 import os
+import py_compile
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -145,7 +148,6 @@ def test_what_code_makes_itself_and_what_is_known_otherwise_is_no_input(data: Pa
             Path(made, "sub", "out").read_text()
         with pytest.raises(FileNotFoundError):
             (data / "absent.json").read_text()
-        (data / "code.py").read_text()
         (data / "__pycache__" / "mine.nbi").read_text()  # as numba keeps what it compiled
         (data / "old").mkdir(exist_ok=True)
         shutil.rmtree(data / "old")  # opens it
@@ -158,6 +160,23 @@ def test_what_code_makes_itself_and_what_is_known_otherwise_is_no_input(data: Pa
     with reading() as opened:
         shutil.rmtree(data / "old")
     assert inputs(opened) == {}
+
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_a_module_python_imports_is_an_input_by_its_source(
+    data: Path, monkeypatch: pytest.MonkeyPatch, cached: bool
+) -> None:
+    monkeypatch.setattr(sys, "path", [str(data), *sys.path])
+    name = f"imported_{cached}"
+    module = data / f"{name}.py"
+    module.write_text("SCALE = 1\n")
+    if cached:
+        py_compile.compile(str(module))
+    with reading() as opened:
+        importlib.import_module(name)
+    assert inputs(opened) == {
+        str(module): f"sha256:{hashlib.sha256(module.read_bytes()).hexdigest()}"
+    }
 
 
 def _made_anew(calib: Path) -> None:

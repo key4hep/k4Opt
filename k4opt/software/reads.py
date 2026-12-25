@@ -23,14 +23,17 @@ import sys
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from importlib.util import source_from_cache
 from pathlib import PurePath
 from typing import cast
 
 from k4opt.hashing import Stat, stat_of
 from k4opt.software.observe import IGNORED, identity, undeclared
 
-_CODE = (".py", ".pyc", ".pyi", ".so", ".pth")
-"""How the files of code end, which are identified as the evaluator's or the software's."""
+_NOT_READ = (".pyi", ".so", ".pth")
+"""How the files end that Python code does not read as data, nor imports as source."""
+_K4OPT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+"""k4opt's own code, identified by itself wherever it is installed."""
 
 
 @dataclass(slots=True)
@@ -87,6 +90,8 @@ def _event(name: str, args: tuple[object, ...]) -> None:
     else:  # to make it (O_EXCL) fails, as it is there
         anew = flags & os.O_TRUNC and not flags & os.O_EXCL and _writable(at)
         reads = not flags & (os.O_WRONLY | os.O_TRUNC | os.O_EXCL)
+        if reads and (cached := _source(at)) is not None:
+            at, now = cached
     for opened in _watching:
         if anew:
             opened.wrote.add(at)
@@ -110,6 +115,19 @@ def _stat(path: str) -> Stat | None:
         return None
 
 
+def _source(path: str) -> tuple[str, Stat] | None:
+    """The source file, with its stat, that the bytecode ``path`` in a ``__pycache__`` was made
+    from: what a module is that Python imports from its cache, without opening the source."""
+    if not path.endswith(".pyc"):
+        return None
+    try:
+        source = source_from_cache(path)
+    except (ValueError, NotImplementedError):  # no cached one: the module itself
+        return None
+    now = _stat(source)
+    return None if now is None else (source, now)
+
+
 @contextmanager
 def reading() -> Iterator[Opened]:
     """The files that are opened within it in this process, by any thread, as they are opened."""
@@ -127,18 +145,19 @@ def reading() -> Iterator[Opened]:
 
 def inputs(opened: Opened) -> dict[str, str | None]:
     """The files of ``opened`` that nothing else identifies, by path, each with what it is now: no
-    file of the system or the stack, no code, nothing of Python's packages, no settings or caches
-    (what is hidden in the home directory, and ``__pycache__``). ``None`` for one that is another
-    version of it now than when it was first opened, or went: what was read is not known. The two
-    are compared with each other, never with the time: the clock of a filesystem is coarse, and that
-    of a server another one. Raises the :class:`OSError` of a filesystem that cannot say what one
-    is."""
+    file of the system or the stack, nothing of Python's packages or of k4opt, no settings or
+    caches (what is hidden in the home directory, and ``__pycache__``). A Python module is one as
+    any file is: the caller leaves out those it identifies as the evaluator's code. ``None`` for
+    one that is another version of it now than when it was first opened, or went: what was read is
+    not known. The two are compared with each other, never with the time: the clock of a
+    filesystem is coarse, and that of a server another one. Raises the :class:`OSError` of a
+    filesystem that cannot say what one is."""
     apart = (*IGNORED, sys.prefix, sys.base_prefix, *site.getsitepackages())
-    apart = (*apart, site.getusersitepackages())
+    apart = (*apart, site.getusersitepackages(), _K4OPT)
     hidden = os.path.join(os.path.expanduser("~"), ".")
     found: dict[str, str | None] = {}
     for path, first in sorted(opened.read.items()):
-        if path.endswith(_CODE) or path.startswith(hidden) or below(path, apart):
+        if path.endswith(_NOT_READ) or path.startswith(hidden) or below(path, apart):
             continue
         if "/__pycache__/" in path or not undeclared(path):
             continue

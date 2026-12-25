@@ -778,6 +778,23 @@ def test_what_the_software_does_not_identify_is_undeclared_wherever_it_is(tmp_pa
     assert covered(paths[0], local) and covered(paths[2], local)
 
 
+def test_a_module_is_identified_where_python_finds_it_from_an_entry(tmp_path: Path) -> None:
+    """As the software lists them: what no import from the entry reaches is another's."""
+    from k4opt.software.overlays import identified
+
+    files = ("top.py", "space/mod.py", "pkg/__init__.py", "pkg/no-name/mod.py", "my-study/mod.py")
+    for name in files:
+        (tmp_path / name).parent.mkdir(exist_ok=True, parents=True)
+        (tmp_path / name).write_text("")
+    _, local = identified("PYTHONPATH", str(tmp_path))
+    assert [name for name in files if covered(str(tmp_path / name), local)] == [*files[:4]]
+    before = identified("PYTHONPATH", str(tmp_path))
+    (tmp_path / files[4]).write_text("X = 1\n")
+    assert identified("PYTHONPATH", str(tmp_path)) == before
+    (tmp_path / files[3]).write_text("X = 1\n")
+    assert identified("PYTHONPATH", str(tmp_path)) != before
+
+
 def test_a_local_entry_reached_through_a_link_is_named_as_the_variable_names_it(
     tmp_path: Path,
 ) -> None:

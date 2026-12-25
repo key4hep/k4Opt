@@ -122,7 +122,8 @@ The study records the content of the file. It stops if the file changes while it
 resumed after a change, so all its trials are measured with one calibration.
 
 Only a file you name is certain to be watched. k4opt also notices most files you open in Python
-without naming them, and treats them the same way. It cannot see a file that a C++ library (ROOT,
+without naming them, and treats them the same way, and the Python modules you import, from
+wherever they are. It cannot see a file that a C++ library (ROOT,
 ONNX Runtime) or a program you start opens itself.
 
 Write everything the evaluator makes to `request.workdir`, also the output of programs it starts.
