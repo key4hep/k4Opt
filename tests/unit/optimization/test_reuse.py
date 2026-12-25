@@ -173,7 +173,7 @@ def test_a_study_says_that_nothing_of_one_whose_files_were_not_observed_can_be_r
     fake = simulation.install(monkeypatch)
     said: list[str] = []
     _optimize(analysis_problem, tmp_path / "first", 1, seed=1, observe=observe)
-    given = {"reuse": [tmp_path / "first"], "warn": said.append}
+    given = {"reuse": [tmp_path / "first"], "warn": said.append, "observe": observe}
     _optimize(analysis_problem, tmp_path / "second", 1, seed=2, **given)
     assert len(fake.calls) == 2  # simulated again
     (why,) = [each for each in said if "reuse" in each]
