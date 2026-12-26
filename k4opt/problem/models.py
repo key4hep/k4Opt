@@ -48,6 +48,13 @@ def canonical_reference(reference: str) -> str:
     return reference if "." in reference else f"constants.{reference}"
 
 
+def by_reference(values: Mapping[str, str]) -> dict[str, str]:
+    """``values`` of a geometry in one order, by the reference each stands for: the order they are
+    written in means nothing, so equal problems are equal, and identity, overrides and records
+    agree."""
+    return dict(sorted(values.items(), key=lambda item: canonical_reference(item[0])))
+
+
 @dataclass(frozen=True, slots=True)
 class GeometryDestination:
     """The attribute of the geometry a parameter sets, by ``reference``: a constant by its name
@@ -636,6 +643,27 @@ def measured(criteria: Iterable[Criteria]) -> tuple[MetricRef, ...]:
 
 
 @dataclass(frozen=True, slots=True)
+class GeometryChange:
+    """One thing a problem changes in its geometry for every candidate, for a reader: what it is
+    (``title``), why and how (``description``), and the attributes it writes (``values``: text by
+    reference, ordered by reference). The words are the author's: k4opt does not check them."""
+
+    title: str
+    values: Mapping[str, str]
+    description: str | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "values", FrozenMap(self.values))
+
+    def to_dict(self) -> dict[str, object]:
+        data: dict[str, object] = {"title": self.title}
+        if self.description is not None:
+            data["description"] = self.description
+        data["set"] = dict(self.values)
+        return data
+
+
+@dataclass(frozen=True, slots=True)
 class ProblemSpec:
     """A validated problem definition (``k4opt.problem/v1alpha1``).
 
@@ -655,16 +683,25 @@ class ProblemSpec:
     name: str | None = None
     # seconds each stage that runs and each evaluation may take, unless it sets its own
     timeout: Number | None = None
-    # what the problem writes into the geometry for every candidate (``geometry.set``): the text
-    # of each attribute, by reference, ordered by reference (the file's order means nothing); a
-    # DD4hep expression is written as it is and evaluated by DD4hep, so it may follow the values
-    # the parameters set
+    # what the problem writes into the geometry for every candidate (``geometry.set``, or all that
+    # ``geometry_changes`` write): the text of each attribute, by reference, ordered by reference
+    # (the file's order means nothing); a DD4hep expression is written as it is and evaluated by
+    # DD4hep, so it may follow the values the parameters set
     geometry_set: Mapping[str, str] = field(default_factory=lambda: FrozenMap({}))
+    # what the author says of the detector the problem studies, and the same values of
+    # ``geometry_set`` explained in groups (``geometry.changes``), in the file's order; empty for a
+    # problem that uses ``geometry.set``
+    geometry_description: str | None = None
+    geometry_changes: tuple[GeometryChange, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "evaluators", tuple(self.evaluators))
         object.__setattr__(self, "samples", FrozenMap(self.samples))
-        object.__setattr__(self, "geometry_set", FrozenMap(self.geometry_set))
+        object.__setattr__(self, "geometry_changes", tuple(self.geometry_changes))
+        written = by_reference(
+            {key: text for change in self.geometry_changes for key, text in change.values.items()}
+        )
+        object.__setattr__(self, "geometry_set", FrozenMap(written or self.geometry_set))
         for sample in self.samples.values():
             for stage in sample.stages.values():
                 if stage.events is not None or stage.seed is not None or stage.edits:
@@ -688,6 +725,14 @@ class ProblemSpec:
         """The destinations in the geometry, with their parameters, in problem order: one
         attribute each, and one override each per candidate."""
         return tuple((p, d) for p, d in self.destinations if isinstance(d, GeometryDestination))
+
+    def geometry_place(self, reference: str) -> str:
+        """Where the problem writes ``reference`` of :attr:`geometry_set`: ``geometry.set``, or
+        ``geometry.changes[0].set``."""
+        for index, change in enumerate(self.geometry_changes):
+            if reference in change.values:
+                return f"geometry.changes[{index}].set"
+        return "geometry.set"
 
     def pending(self, sample: str) -> dict[str, frozenset[str]]:
         """The options of each stage of ``sample`` that parameters set, by stage: the stage does
@@ -718,11 +763,14 @@ class ProblemSpec:
             data["name"] = self.name
         if self.timeout is not None:
             data["timeout"] = self.timeout
-        data["geometry"] = (
-            {"file": self.geometry, "set": dict(self.geometry_set)}
-            if self.geometry_set
-            else self.geometry
-        )
+        geometry: dict[str, object] = {"file": self.geometry}
+        if self.geometry_description is not None:
+            geometry["description"] = self.geometry_description
+        if self.geometry_changes:
+            geometry["changes"] = [change.to_dict() for change in self.geometry_changes]
+        elif self.geometry_set:
+            geometry["set"] = dict(self.geometry_set)
+        data["geometry"] = geometry if len(geometry) > 1 else self.geometry
         data["parameters"] = {parameter.name: parameter.to_dict() for parameter in self.parameters}
         if self.samples:
             data["samples"] = {name: sample.to_dict() for name, sample in self.samples.items()}
@@ -788,13 +836,29 @@ def _untitled(item: object) -> object:
     return item
 
 
+def _written(geometry: object) -> object:
+    """The ``geometry`` of a definition without what its author says of it: its file and what is
+    written into it, as ``geometry.set`` would write it, or the file alone."""
+    if not isinstance(geometry, Mapping):
+        return geometry
+    written = geometry.get("set") or {}
+    if "changes" in geometry:
+        written = by_reference(
+            {key: text for change in geometry["changes"] for key, text in change["set"].items()}
+        )
+    return {"file": geometry["file"], "set": written} if written else geometry["file"]
+
+
 def essential(definition: Mapping[str, object]) -> dict[str, object]:
     """``definition`` (:meth:`ProblemSpec.to_dict` data) as two are compared: :func:`ordered`,
-    without what only names things for a reader, its ``name`` and every ``title``, and without
+    without what only names or explains things for a reader, its ``name``, every ``title`` and what
+    it says of the geometry (:func:`_written`), and without
     where the evaluators' classes are (``implementation``), which their identity covers. Two
     problems that differ only in those are one problem: a study goes on, and keeps its records."""
     found = ordered(definition)
     found.pop("name", None)
+    if "geometry" in found:
+        found["geometry"] = _written(found["geometry"])
     evaluators = found.get("evaluators")
     if isinstance(evaluators, list):  # ordered: [name, entry] pairs
         found["evaluators"] = [

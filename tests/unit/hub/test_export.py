@@ -128,7 +128,9 @@ schema_version: k4opt.problem/v1alpha1
 name: p
 geometry:
   file: FCCee/ALLEGRO/compact/ALLEGRO_o1_v03/ALLEGRO_o1_v03.xml
-  set: {Planes: 2*Angle, Active: true}
+  changes:
+    - {title: Plates, description: As many as fit., set: {Planes: 2*Angle}}
+    - {title: Energy in the absorber, set: {Active: true}}
 parameters:
   angle: {title: Angle, type: continuous, unit: deg, default: 50, targets: {geometry: Angle}}
 samples: !include samples/s.yaml
@@ -374,9 +376,10 @@ def test_a_problem_says_what_it_is_made_of(make: Make) -> None:
     problem = make().entry("problems", "problems/p.yaml")
     assert problem["name"] == "p" and problem["title"] == "How good is it?"
     assert problem["geometry"].endswith("/ALLEGRO_o1_v03.xml")
-    assert problem["rules"] == [
-        {"target": "Planes", "value": "2*Angle"},
-        {"target": "Active", "value": "true"},
+    geometry = problem["map"]["study"]["problem"]["definition"]["geometry"]
+    assert geometry["changes"] == [
+        {"title": "Plates", "description": "As many as fit.", "set": {"Planes": "2*Angle"}},
+        {"title": "Energy in the absorber", "set": {"Active": "true"}},
     ]
     assert problem["parameters"][0]["default"] == 50
     assert [m["file"] for m in problem["samples"]] == ["samples/s.yaml"] * 2

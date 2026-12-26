@@ -4,7 +4,7 @@ A study answers one detector design question. It consists of:
 
 | What | Where | Holds |
 | --- | --- | --- |
-| a problem | `problems/<detector>/<geometry version>/<name>.yaml` | the k4geo geometry, what is varied (with units), anything written into the geometry (`geometry.set`), the samples and the evaluators |
+| a problem | `problems/<detector>/<geometry version>/<name>.yaml` | the k4geo geometry, what is varied (with units), anything else changed in the geometry, and why (`geometry.changes`), the samples and the evaluators |
 | the study | `studies/<detector>/<geometry version>/<name>/` | the study files (what is scanned or optimized, how many events, the seed) and a `README.md` |
 | tests | `tests/` | tests of any new evaluator code |
 
@@ -21,6 +21,15 @@ values you can change with:
 ```bash
 k4opt geometry inspect FCCee/ALLEGRO/compact/ALLEGRO_o1_v03/ALLEGRO_o1_v03.xml --filter InclinationAngle
 ```
+
+Write what else changes with the parameters as
+[`geometry.changes`](../../reference/problem.md#geometry-changes). Studio shows their titles and
+descriptions to physicists who do not read the XML, so say for each:
+
+- what changes in the detector, and why;
+- what stays the same, and whether exactly or approximately. Give the range of the parameter for
+  which a tolerance was checked;
+- if it only affects what is recorded, not the detector.
 
 When a design change needs a change in the detector construction code, propose it to k4geo.
 

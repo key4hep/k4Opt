@@ -1638,6 +1638,53 @@ code {
 }
 
 /* What a problem writes into its geometry: on the page of the Hub and in the details of the map */
+.geometry-said {
+  container-type: inline-size;
+}
+.geometry-said p,
+.geometry-change > span {
+  max-width: 78ch;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.geometry-changes {
+  margin-top: 10px;
+}
+.geometry-heads {
+  display: none;
+}
+.geometry-changes > details {
+  padding: 2px 0;
+  border-top: 1px solid var(--border);
+}
+.geometry-change {
+  display: inline-grid;
+  width: calc(100% - 20px);
+  gap: 2px 28px;
+  vertical-align: top;
+}
+.geometry-change > b {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.geometry-change > span {
+  font-weight: 400;
+}
+@container (min-width: 620px) {
+  .geometry-heads,
+  .geometry-change {
+    grid-template-columns: minmax(160px, 1fr) 3fr;
+  }
+  .geometry-heads {
+    display: grid;
+    gap: 28px;
+    width: calc(100% - 20px);
+    margin-left: 14px;
+    padding-bottom: 6px;
+    opacity: 0.7;
+    font-size: 12px;
+  }
+}
 .geometry-settings > summary {
   padding: 6px 0;
   font-weight: 500;
@@ -1657,6 +1704,9 @@ details.geometry-settings :is(dt, dd) {
   margin: 0;
   font: 12px / 18px var(--mono);
   overflow-wrap: anywhere;
+}
+.geometry-changes details.geometry-settings dl {
+  padding: 4px 0 10px 14px;
 }
 details.geometry-settings dt {
   color: inherit;

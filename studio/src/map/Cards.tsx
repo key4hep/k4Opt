@@ -297,6 +297,9 @@ export function GeometryCard() {
       <div className="text">
         <b>{geometry.title}</b>
         <small>{varies}</small>
+        {geometry.changes.length > 0 && (
+          <small>{some(geometry.changes.length, "geometry modification")}</small>
+        )}
         {geometry.settings.length > 0 && <small>With geometry modifications</small>}
         {model.isSearched && (
           <small>

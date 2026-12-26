@@ -274,15 +274,16 @@ def _canonical(settings: Mapping[str, Json]) -> str:
 
 
 def _unused_constants(spec: ProblemSpec, catalog: Catalog | None) -> tuple[str, ...]:
-    """A warning for each constant that a parameter or ``geometry.set`` writes and nothing in the
+    """A warning for each constant that a parameter or the problem itself writes and nothing in the
     geometry's XML files uses (:meth:`~k4opt.geometry.Catalog.unused`): a scan of it would show
     that nothing depends on it, whatever it is called. Only a warning: detector code may read it."""
     if catalog is None:
         return ()
+    places = {canonical_reference(key): spec.geometry_place(key) for key in spec.geometry_set}
     fixed = {canonical_reference(target): value for target, value in spec.geometry_set.items()}
     unused = catalog.unused(fixed)
     written = [(f"parameter {p.name!r}", d.canonical_target) for p, d in spec.geometry_destinations]
-    written += [("geometry.set", target) for target in fixed]
+    written += [(place, target) for target, place in places.items()]
     return tuple(
         f"{who} sets {target}, which no XML file of the geometry uses: its value changes nothing "
         "unless detector code reads the constant by its name. Compare two values before a study"

@@ -1,6 +1,7 @@
 // Finding entries of the Hub by words. An entry is also found by what it is used with, and then says so.
 
 import { isCharged, namesOf, particlesOf as particlesNamed, symbolOf } from "../catalog/particles";
+import { mapOfPlan } from "../map/model";
 import { type Binding, type Entry, entriesOf, type Hub, type Sample } from "./read";
 import { detectorOf, metricName, problemsOf, samplesOf } from "./words";
 
@@ -158,6 +159,15 @@ export function indexHub(hub: Hub): Indexed[] {
       );
       add("Name", [entry.name], 5);
       add("Note", [entry.note], 1);
+      const geometry = entry.map && mapOfPlan(entry.map)?.geometry;
+      if (geometry) {
+        add("Geometry", [geometry.description, ...geometry.changes.map((c) => c.description)], 1);
+        add(
+          "Geometry",
+          geometry.changes.map(({ title }) => title),
+          3,
+        );
+      }
     } else if (entry.kind === "study") {
       const { configurations } = entry;
       add("Question", [entry.question], 3, true);

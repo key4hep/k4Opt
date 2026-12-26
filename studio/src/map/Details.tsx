@@ -5,7 +5,7 @@
 import { useEffect, useRef } from "react";
 import { exact, number, type Scalar } from "../results/format";
 import { evaluatorSays } from "./Cards";
-import { GeometrySettings } from "./GeometrySettings";
+import { GeometrySettings, isExplained } from "./GeometrySettings";
 import {
   bestOf,
   eventsOf,
@@ -321,7 +321,6 @@ export function Details({ model, thing, things, onSelect, onClose, way, onWay }:
   };
   // of an evaluator alone, what stands for the reader's own says nothing
   const said = rows.filter(([, v]) => v && !(model.isSketch && /\byours\b/.test(v)));
-  const settings = thing.geometry?.settings ?? [];
   const along = searched.length === 1 ? searched[0] : undefined;
   return (
     <aside ref={aside} className="details" aria-label="Details">
@@ -415,10 +414,10 @@ export function Details({ model, thing, things, onSelect, onClose, way, onWay }:
           )}
         </section>
       )}
-      {settings.length > 0 && (
+      {thing.geometry && isExplained(thing.geometry) && (
         <section>
-          <h3>Geometry modifications</h3>
-          <GeometrySettings settings={settings} />
+          <h3>Detector geometry</h3>
+          <GeometrySettings geometry={thing.geometry} />
         </section>
       )}
       {links("Depends on", linked("up"), "up")}

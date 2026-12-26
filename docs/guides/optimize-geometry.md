@@ -64,22 +64,32 @@ k4opt optimize examples/workspace/studies/cld-ecal-granularity.yaml --workers 8 
 ## When one value implies others
 
 Often a parameter cannot change alone: in the ALLEGRO ECAL, changing the absorber inclination
-changes how many plates fit and how long each readout layer is. `geometry.set` writes such rules
-into the geometry of every candidate, as DD4hep expressions of the parameters' constants:
+changes how many plates fit and how long each readout layer is. `geometry.changes` writes such
+values into the geometry of every candidate, as DD4hep expressions of the parameters' constants,
+and says what they are for:
 
 ```yaml
 geometry:
   file: FCCee/ALLEGRO/compact/ALLEGRO_o1_v03/ALLEGRO_o1_v03.xml
-  set:
-    ECalBarrelNumPlanes: 2*round(pi/asin((Pb_thickness + 0.1*mm + 0.1*mm + Sensitive_thickness + 1.2*mm)/(2*EMBarrel_rmin*cos(InclinationAngle)))/2)
-    EM_barrel.layers.layer[1].thickness: planeLength*2.33596/57.39372
+  description: For each inclination, the plates and readout layers are adapted to fit.
+  changes:
+    - title: Number of plates
+      description: As many as keep the liquid-argon gap at the inner radius close to nominal.
+      set:
+        ECalBarrelNumPlanes: 2*round(pi/asin((Pb_thickness + 0.1*mm + 0.1*mm + Sensitive_thickness + 1.2*mm)/(2*EMBarrel_rmin*cos(InclinationAngle)))/2)
+    - title: Readout layers
+      description: Each layer keeps its nominal share of the plate length.
+      set:
+        EM_barrel.layers.layer[1].thickness: planeLength*2.33596/57.39372
 parameters:
   ecal_plate_inclination: {type: continuous, unit: deg, default: 50.18, targets: {geometry: InclinationAngle}}
 ```
 
-The study then measures a *family* of designs defined by these rules, and its result is only as
-meaningful as they are: state them in the study's documentation. The complete example is the
-[ALLEGRO absorber inclination study](../hub/index.md) in k4OptHub.
+The study then measures a *family* of designs, and its result is only as meaningful as these
+choices. Say for each change why it is made, and whether what it preserves is preserved exactly or
+approximately: Studio shows this to everyone who opens the study. For a single value that needs no
+explanation, `set: {ECalBarrel_outer_radius: 2399*mm}` below `file` is enough. The complete example
+is the [ALLEGRO absorber inclination study](../hub/index.md) in k4OptHub.
 
 ## Reject geometries that do not work
 

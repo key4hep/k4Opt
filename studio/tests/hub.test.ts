@@ -124,6 +124,26 @@ describe("the search", () => {
     expect(keys(" ")).toEqual(entriesOf(hub).map(({ key }) => key));
   });
 
+  it("finds a problem by what its author says of the geometry", () => {
+    const explained = indexHub(
+      readHub(
+        changed((catalog) => {
+          const { definition } = catalog.problems[0].map.study.problem;
+          const { geometry } = definition;
+          definition.geometry = {
+            file: typeof geometry === "string" ? geometry : geometry.file,
+            description: "The cryostat stays.",
+            changes: [{ title: "Trapezoids", description: "Filled with xenon.", set: { a: "1" } }],
+          };
+        }),
+      ),
+    );
+    for (const word of ["cryostat", "trapezoids", "xenon"])
+      expect(search(explained, word).map(({ entry }) => entry.key)).toContain(
+        written.problems[0]?.key,
+      );
+  });
+
   it("puts an exact name first", () => {
     expect(keys("calo.photon")[0]).toBe("calo.photon");
     expect(keys("problems/cld-pi0.yaml")[0]).toBe("problems/cld-pi0.yaml");

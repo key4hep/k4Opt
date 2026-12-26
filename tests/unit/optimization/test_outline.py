@@ -15,8 +15,8 @@ import yaml
 
 from k4opt.cli import main
 from k4opt.optimization import StudySpec, load_study
-from k4opt.optimization._outline import render_outline
-from k4opt.problem import read_problem
+from k4opt.optimization._outline import render_outline, render_problem
+from k4opt.problem import parse_problem, read_problem
 from tests.support.evaluators import EXAMPLES, TRADE_OFF
 from tests.support.geometry import MINI_GEO
 from tests.support.problems import ABOUT
@@ -573,3 +573,30 @@ def test_samples_of_simulations_in_files_say_so(tmp_path: Path) -> None:
     lines = pictured(study, 4)
     assert "10 GeV γ, 50 GeV γ · events of a file" in lines
     assert "├── simulation file sim.edm4hep.root" in lines
+
+
+def test_explain_says_what_changes_in_the_geometry(tmp_path: Path) -> None:
+    file = "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml"
+    document = {
+        "schema_version": "k4opt.problem/v1alpha1",
+        "parameters": {
+            "cell": {"type": "continuous", "unit": "mm", "targets": {"geometry": "Cell"}}
+        },
+        "evaluators": {"check": {"implementation": "check.py:Check"}},
+    }
+
+    def said(geometry: object) -> list[str]:
+        out = io.StringIO()
+        render_problem(parse_problem(document | {"geometry": geometry}), out)
+        lines = [line.strip() for line in out.getvalue().splitlines()]
+        start = "Geometry · for every candidate"
+        if start not in lines:
+            return []
+        at = lines.index(start) + 1
+        return lines[at : lines.index("", at)]
+
+    change = {"title": "Outer radius", "set": {"ECalBarrel_outer_radius": "2399*mm"}}
+    assert said(file) == []
+    assert said({"file": file, "set": change["set"]}) == ["geometry.set writes 1 value"]
+    explained = {"file": file, "description": "A thicker\nECAL.", "changes": [change]}
+    assert said(explained) == ["A thicker ECAL.", "• Outer radius"]

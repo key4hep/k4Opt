@@ -21,11 +21,12 @@ from tests.unit.execution.session.conftest import RADIUS
 SET = {"world_side": "2*InnerTracker_Barrel_radius_1 + 1*m"}
 
 
-def with_set(problem_file: Path, values: dict[str, str]) -> Path:
-    """``problem_file`` with its geometry and ``values`` as its ``geometry.set``, in a file of
-    its own beside it."""
+def with_set(problem_file: Path, values: dict[str, str], title: str | None = None) -> Path:
+    """``problem_file`` with its geometry and ``values`` as its ``geometry.set``, or explained by a
+    ``title`` in ``geometry.changes``, in a file of its own beside it."""
     doc: dict[str, Any] = yaml.safe_load(problem_file.read_text())
-    doc["geometry"] = {"file": doc["geometry"], "set": values}
+    written = {"set": values} if title is None else {"changes": [{"title": title, "set": values}]}
+    doc["geometry"] = {"file": doc["geometry"], **written}
     path = problem_file.with_name(f"problem-{len(list(problem_file.parent.iterdir()))}.yaml")
     path.write_text(yaml.safe_dump(doc), encoding="utf-8")
     return path
@@ -71,10 +72,11 @@ def test_a_problem_without_set_records_none(
 
 
 @pytest.mark.parametrize(
-    ("other", "simulations"),
+    ("other", "title", "simulations"),
     [
-        (SET, 1),  # the same problem: its simulation is reused
-        ({"world_side": "2*InnerTracker_Barrel_radius_1 + 2*m"}, 2),  # another geometry
+        (SET, None, 1),  # the same problem: its simulation is reused
+        (SET, "World size", 1),  # also when its author explains it
+        ({"world_side": "2*InnerTracker_Barrel_radius_1 + 2*m"}, None, 2),  # another geometry
     ],
 )
 def test_a_simulation_is_reused_only_for_the_same_set(
@@ -82,12 +84,13 @@ def test_a_simulation_is_reused_only_for_the_same_set(
     problem_file: Path,
     fake: simulation.FakeDdsim,
     other: dict[str, str],
+    title: str | None,
     simulations: int,
 ) -> None:
     first = with_set(problem_file, SET)
     with EvaluationSession.open(first, [cell_count()]) as session:
         session.evaluate({RADIUS: 450.0}, tmp_path / "runs" / "a", statistics(session.spec))
-    second = with_set(problem_file, other)
+    second = with_set(problem_file, other, title)
     with EvaluationSession.open(second, [cell_count()]) as session:
         session.reuse([tmp_path / "runs"])
         session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
@@ -130,7 +133,10 @@ def test_a_record_of_a_problem_without_set_may_not_claim_one(
             CheckedRecord.from_summary(session.spec, record)
 
 
-def test_a_dry_run_shows_what_set_writes(problem_file: Path, fake: simulation.FakeDdsim) -> None:
+@pytest.mark.parametrize("title", [None, "World size"])
+def test_a_dry_run_shows_what_is_written(
+    problem_file: Path, fake: simulation.FakeDdsim, title: str | None
+) -> None:
     import io
 
     from k4opt.optimization import load_study
@@ -139,16 +145,17 @@ def test_a_dry_run_shows_what_set_writes(problem_file: Path, fake: simulation.Fa
     from tests.support.evaluators import implementations
     from tests.support.studies import evaluation_study
 
-    study = load_study(evaluation_study(with_set(problem_file, SET)))
+    study = load_study(evaluation_study(with_set(problem_file, SET, title)))
     out = io.StringIO()
     render_preview(
         preview(study, {RADIUS: 450.0}, implementations=implementations(cell_count())), out
     )
     text = out.getvalue()
-    assert "Written into the geometry of every candidate (geometry.set)\n" in text
     assert (
-        "constants.world_side (compact/det_v1/det_v1.xml)\n"
-        "  6100*mm -> 2*InnerTracker_Barrel_radius_1 + 1*m"
+        "Written into the geometry of every candidate\n\n"
+        f"{title or 'geometry.set'}\n"
+        "  constants.world_side (compact/det_v1/det_v1.xml)\n"
+        "    6100*mm -> 2*InnerTracker_Barrel_radius_1 + 1*m"
     ) in text
     assert not fake.calls  # a dry run simulates nothing
 
