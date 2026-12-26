@@ -191,6 +191,7 @@ export function Published() {
         onList={() => toList("results")}
         sections={sections}
         onAddress={note}
+        onGo={(search) => go(search, null)}
       />
     );
   const isLost = isHub ? Hub === "failed" : isStudy && page === "failed" && !isOut;

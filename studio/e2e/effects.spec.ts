@@ -48,6 +48,8 @@ async function serve(page: Page, files: Record<string, string>) {
   const asked: string[] = [];
   await page.route("**/data/**", (route) => {
     const path = new URL(route.request().url()).pathname.replace(/^.*\/data\//, "");
+    // a published study asks for it on its own, for the link to its recipe
+    if (path === "hub.json") return route.fulfill({ json: read("../tests/hub.json") });
     asked.push(path);
     const body = files[path];
     return route.fulfill(body ? { body, contentType: "application/json" } : { status: 404 });

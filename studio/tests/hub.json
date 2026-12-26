@@ -82,7 +82,6 @@
    "status": null,
    "authors": [],
    "topics": [],
-   "docs": "https://key4hep.github.io/k4Opt/hub/explore/studies/cld/",
    "configurations": [
     {
      "name": "cld-pi0-nested",

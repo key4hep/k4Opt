@@ -1,7 +1,7 @@
 # Reuse components
 
 k4OptHub's evaluators and samples are written to serve other studies than the one they came
-from. The [catalog](explore/evaluators.md) says what each measures and which detectors it
+from. [The Hub in k4Opt Studio](https://k4opt-dashboard.app.cern.ch/?hub&kind=evaluator) says what each measures and which detectors it
 applies to.
 
 ## In a problem

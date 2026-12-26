@@ -46,7 +46,6 @@ export interface Study extends Item {
   status: string | null;
   authors: string[];
   topics: string[];
-  docs: string;
   configurations: Configuration[];
 }
 
@@ -249,13 +248,6 @@ function configuration(value: unknown, where: string): Configuration {
   };
 }
 
-/** An address to link to. */
-function secure(value: unknown, where: string): string {
-  const address = text(value, where);
-  if (!address.startsWith("https://")) throw new ReadError(`${where} are at no https address`);
-  return address;
-}
-
 function study(value: unknown, where: string): Study {
   const held = fields(value, where);
   return {
@@ -265,7 +257,6 @@ function study(value: unknown, where: string): Study {
     status: optional(held.status, `${where}'s status`, text),
     authors: each(held, "authors", where, text),
     topics: each(held, "topics", where, text),
-    docs: secure(held.docs, `${where}'s docs`),
     configurations: each(held, "configurations", where, configuration),
   };
 }

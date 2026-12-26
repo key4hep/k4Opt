@@ -3,6 +3,7 @@ import { tokensOf } from "../src/hub/code";
 import { scaleOf } from "../src/hub/Hub";
 import { type HubLink, linkToHub, readHubLink } from "../src/hub/link";
 import { entriesOf, readHub, sourceOf } from "../src/hub/read";
+import { recipeOf } from "../src/hub/recipe";
 import { indexHub, search } from "../src/hub/search";
 import { usageOf } from "../src/hub/usage";
 import {
@@ -57,7 +58,6 @@ describe("the catalog k4Opt writes of a k4OptHub", () => {
     ["another format", (c: Any) => (c.format = "k4opt.hub/2")],
     ["no title", (c: Any) => delete c.evaluators[0].title],
     ["no list of problems", (c: Any) => delete c.problems],
-    ["documentation at no web address", (c: Any) => (c.studies[0].docs = "javascript:alert(1)")],
     ["a revision that is none", (c: Any) => (c.hub.revision = "../../x")],
     ["a repository elsewhere", (c: Any) => (c.hub.repository = "javascript:alert(1)")],
   ])("is refused with %s", (_, change) => {
@@ -68,6 +68,22 @@ describe("the catalog k4Opt writes of a k4OptHub", () => {
     expect(sourceOf(hub, "samples/a b.yaml")).toBe(
       `https://github.com/key4hep/k4OptHub/blob/${"0".repeat(40)}/samples/a%20b.yaml`,
     );
+  });
+});
+
+describe("the recipe of a published study", () => {
+  it("is the only study of its problem, or else the problem", () => {
+    expect(recipeOf(hub, "cld-pi0")).toBe("studies/cld");
+    expect(recipeOf(hub, "cld-ecal-pi0-rejection")).toBe("problems/cld-ecal-pi0-rejection.yaml");
+    const usedBy = ["studies/cld", "studies/other"];
+    const twice = { problems: [{ ...problem("problems/cld-pi0.yaml"), usedBy }] };
+    expect(recipeOf(twice, "cld-pi0")).toBe("problems/cld-pi0.yaml");
+  });
+
+  it("is not guessed", () => {
+    expect(recipeOf(hub, "trade")).toBeNull();
+    const namesake = { ...problem("problems/cld-pi0.yaml"), key: "problems/other.yaml" };
+    expect(recipeOf({ problems: [...hub.problems, namesake] }, "cld-pi0")).toBeNull();
   });
 });
 

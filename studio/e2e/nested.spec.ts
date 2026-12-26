@@ -41,6 +41,7 @@ async function publish(page: Page, bytes = file("../tests/fixtures/nested.json")
   };
   const files: Record<string, Buffer> = {
     "catalog.json": Buffer.from(JSON.stringify(catalog)),
+    "hub.json": file("../tests/hub.json"),
     [`studies/${TOP}/snapshots/${sha256.slice(0, 16)}.json`]: bytes,
     [`studies/${quickstart.id}/snapshots/${quickstart.snapshot.sha256.slice(0, 16)}.json`]: file(
       "../tests/fixtures/quickstart.json",
@@ -317,7 +318,8 @@ test("a link to an inner trial opens it, below any path, and Back and Forward as
   await page.reload();
   await shows(page, [1, 0], 0);
   const snapshot = `studies/${TOP}/snapshots/${SNAPSHOT.slice(0, 16)}.json`;
-  expect(asked).toEqual(["catalog.json", snapshot, "catalog.json", snapshot]);
+  const ofResults = asked.filter((path) => path !== "hub.json");
+  expect(ofResults).toEqual(["catalog.json", snapshot, "catalog.json", snapshot]);
   asked.length = 0;
 
   const before = await page.evaluate(() => history.length);

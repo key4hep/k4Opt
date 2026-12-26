@@ -442,7 +442,6 @@ def test_the_files_a_sample_file_includes_are_among_the_files(
 def test_a_study_says_what_it_runs(make: Make) -> None:
     study = make().entry("studies", "studies/det/s")
     assert study["authors"] == ["Ben", "Cleo", "Ada"]
-    assert study["docs"].endswith("/hub/explore/studies/det-s/")
     check, scan = study["configurations"]
     assert scan["note"] == "The scan."
     assert scan["events"] == {"low": 10, "high": 20}
@@ -498,7 +497,6 @@ def test_the_commands_parse_and_write_to_directories_of_their_own(make: Make) ->
             {"evaluators/thing.py": EVALUATOR.replace('"calo.thing", "1"', '"calo/thing", "1"')},
             ["evaluators/thing.py", "cannot use the name 'calo/thing'"],
         ),
-        ({"studies/det-s/README.md": README, "studies/det-s/scan.yaml": SCAN}, ["det-s"]),
         ({"studies/top.yaml": SCAN}, ["studies/top.yaml", "a directory of its own"]),
         (
             {

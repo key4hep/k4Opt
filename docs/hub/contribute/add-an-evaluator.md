@@ -24,13 +24,13 @@ Sampling calorimeters whose readout records the energy in the passive material.
 """
 ```
 
-The [catalog](../explore/evaluators.md) shows both. Without this section it says nothing about
+[The Hub in k4Opt Studio](https://k4opt-dashboard.app.cern.ch/?hub&kind=evaluator) shows both. Without this section it says nothing about
 where the evaluator applies. Describe the method in full in the docstring: selection, estimator,
 calibration, uncertainties, units.
 
 ## Say what it is
 
-A physicist who has never seen your code finds the evaluator in the catalog and fills in its
+A physicist who has never seen your code finds the evaluator in the Hub and fills in its
 settings. The class says what they need:
 
 ```python

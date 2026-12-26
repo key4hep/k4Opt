@@ -19,10 +19,14 @@ interface Props {
   /** The address of the list of studies as the reader left it, and how to go there. */
   list: string;
   onList: () => void;
+  /** The address of what k4OptHub holds of the study, if it does, and how to go there. */
+  recipe: string | null;
+  onRecipe: (search: string) => void;
 }
 
 /** The name of the study shown, after the way back to the list; it opens a search for another one. */
-export function StudyHeading({ title, studies, current, onChoose, list, onList }: Props) {
+export function StudyHeading(props: Props) {
+  const { title, studies, current, onChoose, list, onList, recipe, onRecipe } = props;
   const { panel, open } = useMenu();
   const [isOpen, setOpen] = useState(false);
   return (
@@ -49,6 +53,16 @@ export function StudyHeading({ title, studies, current, onChoose, list, onList }
           <Icon name="down" />
         </button>
       </h1>
+      {recipe !== null && (
+        <a
+          className="recipe"
+          href={recipe}
+          title="What k4OptHub holds for the same problem, by its name. It may have changed since this run."
+          onClick={(event) => isPlain(event) && follow(event, () => onRecipe(recipe))}
+        >
+          Recipe in k4OptHub
+        </a>
+      )}
       <div
         ref={panel}
         popover="auto"

@@ -1,7 +1,7 @@
 """What a k4OptHub checkout holds, as one document (``k4opt.hub/1``): its studies, problems, samples
-and evaluators, and how they are connected. k4opt Studio and the documentation show it; its fields
-are described in docs/contributing/documentation.md. What a source does not say is ``None``, never
-a guess, and a file that k4opt cannot read fails the export."""
+and evaluators, and how they are connected. k4opt Studio shows it; its fields are described
+in docs/contributing/documentation.md. What a source does not say is ``None``, never a guess, and a
+file that k4opt cannot read fails the export."""
 
 from __future__ import annotations
 
@@ -18,7 +18,6 @@ from k4opt.errors import K4OptError
 from k4opt.execution import named_files
 from k4opt.frozen import same_json, thaw
 from k4opt.hub.checkout import (
-    DOCS,
     FORMAT,
     REPOSITORY,
     Entry,
@@ -257,11 +256,6 @@ def _section(body: str, heading: str) -> str | None:
     return " ".join(found[1].split()) if found else None
 
 
-def slug(directory: str) -> str:
-    """``allegro-o1_v03-ecal_plate_inclination``: a study's directory as one name."""
-    return "-".join(Path(directory).parts[1:])
-
-
 def _domain(name: str, domain: Any) -> Entry:
     if domain.values is not None:
         return {"parameter": name, "values": list(domain.values)}
@@ -379,7 +373,6 @@ def _study(hub: Hub, readme: str) -> tuple[Entry, set[str]]:
         "status": " ".join(status[1].split()) if status else None,
         "authors": list(dict.fromkeys(authors)),
         "topics": [str(topic) for topic in topics] if isinstance(topics, list) else [],
-        "docs": f"{DOCS}/studies/{slug(directory)}/",
         "configurations": configurations,
     }, files
 
@@ -454,9 +447,6 @@ def inventory(hub: Hub) -> Entry:
         entry, read = _study(hub, path)
         studies.append(entry)
         files |= read
-    slugs = [slug(study["key"]) for study in studies]
-    if twice := sorted({each for each in slugs if slugs.count(each) > 1}):
-        raise HubError(f"two studies share the name {', '.join(twice)}: rename a directory")
     documented = {study["key"] for study in studies}
     for path in hub.files("studies", "*.yaml"):
         if str(Path(path).parent) not in documented:
