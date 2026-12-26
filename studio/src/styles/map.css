@@ -1450,7 +1450,10 @@
 .stack .loop-name svg {
   flex: none;
 }
-/* the page scrolls, and the cards may be many: the details stay in sight */
+/* the page scrolls, and the cards may be many: the details stay in sight, over the footer */
+.map[data-in-page]:has(> .stack ~ .details) {
+  z-index: 4;
+}
 .map[data-in-page] .stack ~ .details {
   position: fixed;
   z-index: 15;

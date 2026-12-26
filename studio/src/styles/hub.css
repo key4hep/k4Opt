@@ -5,7 +5,7 @@
 }
 .app:has(> .hub) .header {
   position: sticky;
-  z-index: 4;
+  z-index: 5;
   top: 0;
   flex: none;
 }

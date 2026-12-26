@@ -165,6 +165,22 @@ test("an entry keeps its open folds, and a scroll just before leaving it", async
   await expect.poll(() => scrolled(page)).toBe(y);
 });
 
+test("after Back, another search or tab starts at the top", async ({ page }) => {
+  await publish(page, { "hub.json": many(100) });
+  await page.goto("./?hub&kind=evaluator");
+  const opened = row(page, "made.up_60");
+  await opened.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await opened.click();
+  await page.goBack();
+  await expect.poll(() => scrolled(page)).toBeGreaterThan(500);
+  await search(page).fill("made");
+  await expect.poll(() => scrolled(page)).toBe(0);
+  await tab(page, "Evaluators").click();
+  await search(page).fill("");
+  await page.waitForTimeout(200);
+  expect(await scrolled(page)).toBe(0);
+});
+
 test("a study keeps the run that was chosen", async ({ page }) => {
   const [study] = hub.studies;
   const [first] = study.configurations.filter(({ map }: { map: unknown }) => map !== null);
