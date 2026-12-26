@@ -289,6 +289,34 @@ def test_a_part_names_no_place_and_is_whole_or_not_there(
         _snapshot.recorded(tmp_path / "shared" / "workspace-0000000000000000")
 
 
+def test_a_log_of_the_command_in_the_workspace_does_not_stop_the_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # k4opt optimize STUDY > run.log: what it says as it copies changes a file it copies
+    root = workspace(tmp_path / "hub")
+    shutil.rmtree(root / ".git")
+    real, said = _snapshot._copy, threading.Event()
+
+    def after_the_line(source: Path, target: Path, *rest: Any) -> str:
+        if source.name == "run.log":
+            assert said.wait(30)
+        return real(source, target, *rest)
+
+    monkeypatch.setattr(_snapshot, "_copy", after_the_line)
+    with (root / "run.log").open("w") as log:
+        show = _placement.progress_bar(log, tmp_path / "shared")("the workspace")
+
+        def progress(done: int, total: int) -> None:
+            show(done, total)
+            said.set()
+
+        files = _snapshot.workspace_files(root)
+        part = _snapshot.make("workspace", files, tmp_path / "shared", progress=progress)
+    copied = tmp_path / "shared" / part.name
+    assert (copied / "run.log").read_text() == (root / "run.log").read_text() != ""
+    assert [each.name for each in (tmp_path / "shared").iterdir()] == [part.name]
+
+
 def test_a_part_is_what_its_manifest_says_or_it_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -301,7 +329,7 @@ def test_a_part_is_what_its_manifest_says_or_it_is_refused(
 
     def written_meanwhile(source: Path, target: Path, *rest: Any) -> str:
         if source.name == "measure.py":
-            source.write_text("class Measure:\n    scale = 3\n")
+            source.write_text(source.read_text() + "# edited\n")
         return real(source, target, *rest)
 
     with monkeypatch.context() as patched:
