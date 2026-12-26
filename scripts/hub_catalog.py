@@ -84,9 +84,11 @@ def _absolute_links(body: str, directory: str, source: Source) -> str:
     def absolute(target: str, image: bool) -> str:
         if re.match(r"[a-z]+:|#|//", target):
             return target
-        path = posixpath.normpath(posixpath.join("/", directory, target))[1:]
-        depth = len(directory.split("/"))
-        if target.startswith("../" * (depth + 1)):  # outside the repository
+        if target.startswith("/"):
+            path = posixpath.normpath(target.lstrip("/"))
+        else:
+            path = posixpath.normpath(posixpath.join(directory, target))
+        if path.split("/")[0] == "..":  # outside the repository
             return target
         return source.file(path) if image else source.page(path)
 

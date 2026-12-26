@@ -363,7 +363,7 @@ def test_a_quantity_arrives_in_its_declared_unit_and_its_default_is_used() -> No
             r"threshold\.value \(Energy of a hit\): must be a finite number",
         ),
         ({"value": float("inf"), "unit": "keV"}, "finite number"),
-        ({"value": 10**320, "unit": "keV"}, r"threshold\.value: too large to express in GeV"),
+        ({"value": 10**320, "unit": "keV"}, r"threshold\.value \(Energy of a hit\): too large"),
         ({"value": 1e308, "unit": "TeV"}, "too large to express in GeV"),
         (
             {"value": 70, "unit": "mm"},
@@ -405,6 +405,14 @@ def test_a_quantity_too_small_to_express_is_refused(value: object) -> None:
     with pytest.raises(EvaluationContractError, match="too small to express in GeV"):
         with_defaults(Gated(), {"threshold": value})
     assert with_defaults(Gated(), {"threshold": {"value": 0, "unit": "keV"}})["threshold"] == 0.0
+
+
+@pytest.mark.parametrize("value", [1e308, 1e-320])
+def test_a_quantity_out_of_range_says_what_it_is(value: float) -> None:
+    energy = Quantity("eV" if value > 1 else "TeV", about="Least energy")
+    given = {"value": value, "unit": "TeV" if value > 1 else "eV"}
+    with pytest.raises(EvaluationContractError, match=r"e\.value \(Least energy\): .*to express"):
+        energy.convert(given, "e")
 
 
 def test_a_required_quantity_must_be_given_and_is_a_float() -> None:
@@ -615,9 +623,10 @@ def test_events_need_a_stage_collections_and_the_stage_file() -> None:
     [
         (Together, None, "needs an item of a role that reads a stage"),
         (Together, RoleInput("zz", "other"), "needs an item of a role that reads"),
+        (Together, RoleInput("zz", stage="simulation"), "simulation file is missing"),
         (Pairing, RoleInput("zz", stage="simulation"), "only a combined"),
     ],
-    ids=["no item", "an evaluation", "not combined"],
+    ids=["no item", "an evaluation", "without its file", "not combined"],
 )
 def test_events_of_an_item_are_those_a_role_reads_from_a_stage(
     evaluator: type[Evaluator], item: RoleInput | None, message: str
