@@ -1135,15 +1135,22 @@ def _entered(seen: _Seen) -> set[str]:
     """The directories the processes changed to, a ``..`` after a link kept (:func:`_named`). A
     relative one is taken from every directory a process was in, where it is one: the trace does
     not say from which. A link more than the run followed only makes a stage run again."""
+    found = {str(_named(given, None)) for given in seen.entered if os.path.isabs(given)}
+    relative = [given for given in seen.entered if not os.path.isabs(given)]
     places = {_descriptor(each) for each in seen.places} | ({seen.cwd} if seen.cwd else set())
-    found: set[str] = set()
-    for given in seen.entered:
-        for way in {_named(given, place) for place in places | {"/"}}:
-            if way is not None and os.path.isdir(way):
-                found.add(way)
-                places.add(os.path.realpath(way))  # the next may be from here
-            elif way is not None and os.path.isabs(given):  # it leads nowhere now
-                found.add(way)
+    todo = [*places, *map(os.path.realpath, found)] if relative else []
+    places.update(todo)
+    while todo:
+        place = todo.pop()
+        for given in relative:
+            way = os.path.join(place, given)
+            if not os.path.isdir(way):
+                continue
+            found.add(str(_named(given, place)))
+            real = os.path.realpath(way)
+            if real not in places:  # the next may be from here, also by the same name
+                places.add(real)
+                todo.append(real)
     return found
 
 

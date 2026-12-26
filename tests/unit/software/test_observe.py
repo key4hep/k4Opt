@@ -624,8 +624,9 @@ def test_every_link_of_a_chain_to_a_directory_is_an_input(
         (['chdir("current") = 0'], "v1/sub/file"),
         (['chdir("current/..") = 0'], "v1/file"),
         (['chdir("data") = 0', 'chdir("link") = 0'], "v1/sub/file"),
+        (['chdir("same") = 0', 'chdir("same") = 0'], "v1/sub/file"),
     ],
-    ids=["up", "relative", "relative-up", "one-after-another"],
+    ids=["up", "relative", "relative-up", "one-after-another", "by-the-same-name"],
 )
 @pytest.mark.parametrize("told", ["strace", "cwd"])
 def test_a_link_is_an_input_however_a_run_changed_directory_by_it(
@@ -636,7 +637,9 @@ def test_a_link_is_an_input_however_a_run_changed_directory_by_it(
         for each in ("file", "sub/file"):
             (tmp_path / name / each).write_text(name)
     (tmp_path / "data").mkdir()
+    (tmp_path / "same").mkdir()
     links = {tmp_path / "current": "{}/sub", tmp_path / "data" / "link": "../{}/sub"}
+    links[tmp_path / "same" / "same"] = "../{}/sub"
     for link, to in links.items():
         link.symlink_to(to.format("v1"))
     read = tmp_path / file
@@ -650,7 +653,8 @@ def test_a_link_is_an_input_however_a_run_changed_directory_by_it(
     for link, to in links.items():
         link.unlink()
         link.symlink_to(to.format("v2"))
-    used = tmp_path / ("data/link" if len(moves) > 1 else "current")
+    nested = "same/same" if "same" in moves[0] else "data/link"
+    used = tmp_path / (nested if len(moves) > 1 else "current")
     assert found.changes() == [f"{used} leads elsewhere"]
 
 
