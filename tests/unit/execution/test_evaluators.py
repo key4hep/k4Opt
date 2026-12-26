@@ -364,6 +364,26 @@ def test_an_evaluator_that_changes_its_class_in_any_way_is_refused(
         evaluate(problem(doc, "test.parameter_echo"), [Changing], tmp_path / "run", geometry)
 
 
+def test_an_evaluator_named_as_its_base_that_changes_its_class_is_refused(
+    doc: dict[str, Any], tmp_path: Path, geometry: Path
+) -> None:
+    # class Pooling(other.Pooling), each with a list of that name
+    class Pooling(Evaluator):
+        name, version = "test.parameter_echo", "1"
+        settings = {"x": Quantity("mm")}
+        metrics = {ECHO: "1"}
+        values: list[object] = []
+
+    def evaluated(self: Any, request: EvaluationRequest) -> Any:
+        self.values.append(request.settings["x"])
+        return {ECHO: 1.0}
+
+    body = {"values": [], "evaluate": evaluated, "__qualname__": Pooling.__qualname__}
+    own = type("Pooling", (Pooling,), body)
+    with pytest.raises(EvaluationContractError, match=r"changed .*Pooling\.values, which"):
+        evaluate(problem(doc, "test.parameter_echo"), [own], tmp_path / "run", geometry)
+
+
 class FileSize(Evaluator):
     """Reads only the generation stage: the size of the generation file."""
 

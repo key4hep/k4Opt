@@ -144,12 +144,12 @@ def _check_unchanged(bound: _Bound) -> None:
         )
 
 
-def held_by_class(cls: type) -> dict[str, str]:
-    """What each list, dict or set on the class ``cls`` or a base of it holds, by attribute, as
-    text: what every evaluation in one process shares. Not what the class declares, which
-    :func:`_check_unchanged` compares."""
+def held_by_class(cls: type) -> dict[tuple[type, str], str]:
+    """What each list, dict or set on the class ``cls`` or a base of it holds, by the class it is
+    on (a base may have the same name) and its attribute, as text: what every evaluation in one
+    process shares. Not what the class declares, which :func:`_check_unchanged` compares."""
     return {
-        f"{owner.__qualname__}.{name}": repr(value)
+        (owner, name): repr(value)
         for owner in cls.__mro__
         for name, value in vars(owner).items()
         if isinstance(value, (MutableSequence, MutableMapping, MutableSet))
@@ -158,12 +158,16 @@ def held_by_class(cls: type) -> dict[str, str]:
     }
 
 
-def check_kept_nothing(bound: _Bound, before: Mapping[str, str]) -> None:
+def check_kept_nothing(bound: _Bound, before: Mapping[tuple[type, str], str]) -> None:
     """Raise :class:`EvaluationContractError` if an evaluation, its ``__init__`` or its
     ``evaluate()``, changed, replaced or removed a list, dict or set of its class, which held
     ``before`` (:func:`held_by_class`): the next one would find the values of this one in it."""
     now = held_by_class(bound.implementation)
-    changed = [name for name in {**before, **now} if now.get(name) != before.get(name)]
+    changed = [
+        f"{owner.__qualname__}.{name}"
+        for owner, name in {**before, **now}
+        if now.get((owner, name)) != before.get((owner, name))
+    ]
     if changed:
         raise EvaluationContractError(
             f"evaluator {bound.entry.binding!r}: an evaluation changed {', '.join(changed)}, "
