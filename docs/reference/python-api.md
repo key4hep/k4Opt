@@ -16,7 +16,7 @@ results.pareto  # trial numbers on the Pareto front
 `optimize(study, output, *, trials=None, workers=None, on=None, jobs=None, resume=False, reuse=(),
 implementations=(), warn=None, progress=None)`: `study` is a `StudySpec` or a path;
 `implementations` gives evaluator classes the problem names no file for
-(`{"calo.photon": load_evaluator("evaluators/photon.py:CaloPhoton")}`, from `k4opt.evaluation`);
+(`{"calo.photon": load_evaluator("examples/workspace/evaluators/calo_photon.py:CaloPhoton")}`, from `k4opt.evaluation`);
 `progress` is called with each `TrialResult` as it ends. `evaluate(study, output, *, values=None,
 replicate=0, implementations=(), workers=None, on=None, jobs=None)` evaluates the single candidate of a study without
 `optimization`.

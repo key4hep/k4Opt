@@ -54,8 +54,11 @@ the declared unit. Units: energy `eV`, `keV`, `MeV`, `GeV`, `TeV`; length `um`, 
 
 Every evaluation gets a new instance, but one process runs many of them, one after another. So create
 the lists you fill in `evaluate`, not on the class or in the module, where the values of one candidate
-would count for the next. If the evaluator draws random numbers, seed them from `request.seed`, so
-that the study gives the same values again.
+would count for the next.
+
+If the evaluator draws random numbers, seed them from `request.seed`, so that the study gives the same
+values again. For a combined evaluator, one that reads no stage, or a stage given as a file, it is
+`None`, with which most generators give other values each time: use a fixed number there.
 
 Helpers of `Evaluator`:
 
@@ -75,7 +78,7 @@ Helpers of `Evaluator`:
 | `collections` | Role → collection name. |
 | `inputs` | Stage → path of its output (`inputs["simulation"]`), and `inputs["geometry"]`, the candidate's compact file. |
 | `workdir` | A directory to write artifacts in. |
-| `events`, `seed` | The events and seed of the stage it reads. |
+| `events`, `seed` | The events and seed of the stage it reads; `seed` is `None` if it reads none, or a stage given as a file. |
 | `properties` | The sample's `properties`. |
 | `roles` | For combined evaluators: role → tuple of `RoleInput` (`sample`, `measurements`, `artifacts`, `events`, `seed`, `settings`). |
 | `data` | Name → path of the `data` files the problem gives it. |
