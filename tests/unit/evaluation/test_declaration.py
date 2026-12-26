@@ -9,7 +9,19 @@ from typing import Any
 import pytest
 
 from k4opt.errors import K4OptError
-from k4opt.evaluation import Collection, Declaration, Evaluator, Quantity, Role, with_defaults
+from k4opt.evaluation import (
+    Collection,
+    Declaration,
+    EvaluationContractError,
+    Evaluator,
+    Quantity,
+    Role,
+    check_class,
+    collections_stage,
+    declared_collections,
+    declared_labels,
+    with_defaults,
+)
 from k4opt.frozen import thaw
 
 SELECTED = ("analysis", "selected.sum_weights")
@@ -115,6 +127,43 @@ def test_the_roles_of_a_declaration_keep_each_kind() -> None:
     assert roles["signal"] == Role(metrics=[SELECTED, GENERATED])
     assert roles["backgrounds"].many and roles["plots"].artifacts == ("histogram",)
     assert roles["events"].stage == "simulation"
+
+
+@pytest.mark.parametrize(
+    ("declared", "message"),
+    [
+        ({"title": " "}, "title must be a text"),
+        ({"title": 3}, "title must be a text"),
+        ({"labels": ["ECAL"]}, "declare a list for each group"),
+        ({"labels": {"Detector": "ECAL"}}, "declare a list for each group"),
+        ({"labels": {"Detector": [3]}}, "declare a list for each group"),
+        ({"labels": {" ": ["ECAL"]}}, "declare a list for each group"),
+    ],
+)
+def test_a_title_and_labels_that_cannot_be_read_are_refused(
+    declared: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(EvaluationContractError, match=message):
+        check_class(type("Titled", (Plain,), declared))
+
+
+def test_a_title_and_labels_are_not_of_the_recorded_contract() -> None:
+    titled = type("Titled", (Plain,), {"title": "Plain", "labels": {"Detector": ["ECAL"]}})
+    assert Declaration.of(titled) == Declaration.of(Plain)
+    assert declared_labels(titled) == {"Detector": ("ECAL",)}
+
+
+def test_the_collections_of_a_combined_evaluator_are_of_the_one_stage_its_roles_read() -> None:
+    hits = {"hits": Collection("SimCalorimeterHit")}
+    one = type("One", (Plain,), {"roles": {"a": Role(stage="simulation")}, "collections": hits})
+    assert collections_stage(one) == "simulation" and list(declared_collections(one)) == ["hits"]
+    results = type("Results", (Plain,), {"roles": {"a": Role()}, "collections": hits})
+    with pytest.raises(EvaluationContractError, match="read from the file of a stage"):
+        declared_collections(results)
+    roles = {"a": Role(stage="simulation"), "b": Role(stage="reconstruction")}
+    both = type("Both", (Plain,), {"roles": roles, "collections": hits})
+    with pytest.raises(EvaluationContractError, match="have the roles read one stage"):
+        declared_collections(both)
 
 
 class RefusedError(K4OptError):

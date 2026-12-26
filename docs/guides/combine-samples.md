@@ -2,8 +2,8 @@
 
 Some figures of merit need several samples at once: a rejection of background at a given signal
 efficiency, a resolution fitted over several energies, a significance from signal and background.
-A *combined evaluator* reads what other evaluators measured on each sample, after they ran, and
-measures the candidate as a whole.
+A *combined evaluator* measures the candidate as a whole. It reads what other evaluators measured on
+each sample, or the simulated events of the samples themselves.
 
 ## The example
 
@@ -73,11 +73,41 @@ sample's `properties` (for example a cross section). `Role(many=True)` accepts a
 inputs, such as one per energy of a resolution fit. The complete code is in
 [`evaluators/separation.py`](https://github.com/key4hep/k4Opt/blob/main/examples/workspace/evaluators/separation.py).
 
+## Reading the samples itself
+
+A combined evaluator can also read the simulated events of its samples, without another evaluator
+in between. Its problem then needs one entry only:
+
+```python
+class Resolution(Evaluator):
+    name, version = "calo.resolution", "1"
+    roles = {"energies": Role(many=True, stage="simulation")}
+    collections = {"hits": Collection("SimCalorimeterHit", about="Hits of the calorimeter")}
+    metrics = {("analysis", "resolution"): "%"}
+
+    def evaluate(self, request):
+        for item in request.roles["energies"]:  # one per sample
+            for event in self.events(request, item):
+                energy = sum(hit.getEnergy() for hit in event.hits)
+        ...
+```
+
+```yaml
+calo.resolution:
+  implementation: evaluators/resolution.py:Resolution
+  collections: {hits: ECalBarrelCollection}
+  roles:
+    energies: {samples: [gamma_1gev, gamma_10gev, gamma_100gev], stage: simulation}
+```
+
+Prefer this when nobody needs the results per sample on their own. With an evaluator in between,
+the samples can be read at the same time, and each has its own result, status and time limit.
+
 !!! note
 
-    This example is a simplified separation variable with a binned cut and no systematic
+    The example with photons and π⁰ is a simplified separation variable with a binned cut and no systematic
     uncertainties. k4OptHub's `calo.energy_resolution` is a production-quality combined evaluator:
-    a per-layer calibration and a resolution fit over many photon energies, with bootstrap
-    uncertainties.
+    it reads photons of many energies, calibrates each layer and fits the resolution, with
+    bootstrap uncertainties.
 
-A combined evaluator reads the results of evaluators on samples, not of other combined evaluators.
+A combined evaluator cannot read the results of another combined evaluator.

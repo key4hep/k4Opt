@@ -2,7 +2,8 @@
 
 ``settings = {"threshold": Quantity("GeV"), "cut": 0.5}`` declares an evaluator's settings: a
 type for a required key, a default value for an optional one, a :class:`Quantity` for a number
-with a unit. :func:`check_settings` rejects missing and unknown keys, wrong types and blank
+with a unit. ``Setting(int, about="Number of layers")`` also says what it is, which an error about
+it repeats. :func:`check_settings` rejects missing and unknown keys, wrong types and blank
 required text before anything runs; :func:`with_defaults` gives the settings as the evaluator
 receives them, the defaults included and each quantity as a float in its declared unit; and
 :func:`check_bound` says whether a parameter can set a setting. None of it needs a candidate or
@@ -18,6 +19,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from k4opt.evaluation import units
+from k4opt.evaluation.declaration import check_about, described
 from k4opt.evaluation.errors import EvaluationContractError
 from k4opt.frozen import Json
 
@@ -28,12 +30,15 @@ class Quantity:
     dimension, ``70`` and ``keV``); the evaluator receives a float in ``unit``: the value scaled
     exactly, then rounded once to the nearest float. A value whose float would be infinite, or
     zero or subnormal although it is not zero, is refused rather than handed on changed.
-    ``default``, if given, is in ``unit`` and makes the setting optional."""
+    ``default``, if given, is in ``unit`` and makes the setting optional. ``about`` says what it
+    is, for the one who has to give it."""
 
     unit: str
     default: float | None = None
+    about: str | None = None
 
     def __post_init__(self) -> None:
+        check_about("Quantity", self.about)
         default = self.default
         if default is not None and (
             isinstance(default, bool)
@@ -53,9 +58,10 @@ class Quantity:
         """``value``, ``{"value": ..., "unit": ...}`` as the problem writes it, in ``unit``."""
         name = units.dimension(self.unit)
         assert name is not None
+        what = f" ({self.about})" if self.about else ""
         if not isinstance(value, Mapping) or set(value) != {"value", "unit"}:
             raise EvaluationContractError(
-                f"{path}: needs value and unit, such as value: 70 and unit: {self.unit}; "
+                f"{path}{what}: needs value and unit, such as value: 70 and unit: {self.unit}; "
                 f"got {value!r}"
             )
         number, unit = value["value"], value["unit"]
@@ -64,20 +70,42 @@ class Quantity:
             or not isinstance(number, (int, float))
             or (isinstance(number, float) and not math.isfinite(number))  # an int is finite
         ):
-            raise EvaluationContractError(f"{path}.value: must be a finite number, got {number!r}")
+            raise EvaluationContractError(
+                f"{path}.value{what}: must be a finite number, got {number!r}"
+            )
         if not isinstance(unit, str) or units.dimension(unit) != name:
             raise EvaluationContractError(
-                f"{path}.unit: must be a unit of {name} ({', '.join(units.units(name))}), "
+                f"{path}.unit{what}: must be a unit of {name} ({', '.join(units.units(name))}), "
                 f"got {unit!r}"
             )
         converted = units.convert(number, unit, self.unit)
         if not math.isfinite(converted):
-            raise EvaluationContractError(f"{path}.value: too large to express in {self.unit}")
+            raise EvaluationContractError(
+                f"{path}.value{what}: too large to express in {self.unit}"
+            )
         if number != 0 and abs(converted) < sys.float_info.min:  # zero, or a subnormal float
             raise EvaluationContractError(
-                f"{path}.value: {number!r} {unit} is too small to express in {self.unit}"
+                f"{path}.value{what}: {number!r} {unit} is too small to express in {self.unit}"
             )
         return converted
+
+
+@dataclass(frozen=True, slots=True)
+class Setting:
+    """A setting without a unit, and what it is: ``Setting(int, about="Number of layers")`` is
+    required, ``Setting(11, about="Number of layers")`` optional. ``value`` is what the settings
+    hold without it, a type or a default."""
+
+    value: Any
+    about: str | None = None
+
+    def __post_init__(self) -> None:
+        check_about("Setting", self.about)
+        if isinstance(self.value, (Quantity, Setting)):
+            raise EvaluationContractError(
+                "Setting: give it a type or a default; a number with a unit is "
+                "Quantity(unit, about=...) itself"
+            )
 
 
 def _fits_float(number: int | float) -> bool:
@@ -115,7 +143,15 @@ def _settings(evaluator: object) -> Mapping[str, Any] | None:
             "settings: declare a mapping of key to a type, a default or a Quantity, such as "
             f"{{'threshold': Quantity('GeV'), 'cut': 0.5}}; got {declared!r}"
         )
-    return declared
+    if declared is None:
+        return None
+    return {k: each.value if isinstance(each, Setting) else each for k, each in declared.items()}
+
+
+def _about(evaluator: object) -> dict[str, str | None]:
+    """What each declared setting is, in the words of the evaluator."""
+    declared = getattr(evaluator, "settings", None) or {}
+    return {key: getattr(each, "about", None) for key, each in declared.items()}
 
 
 def _declared(evaluator: object) -> Mapping[str, Any]:
@@ -235,6 +271,7 @@ def check_settings(
     if declared is None:
         return
     kinds = {key: _kind(entry) for key, entry in declared.items()}
+    about = _about(evaluator)
     for key, kind in kinds.items():
         if kind not in _KINDS:
             raise EvaluationContractError(
@@ -249,13 +286,14 @@ def check_settings(
         raise EvaluationContractError(
             f"settings: expected {sorted(kinds)}"
             + (f", unknown {unknown}" if unknown else "")
-            + (f", missing {missing}" if missing else "")
+            + (f", missing {described(missing, about)}" if missing else "")
         )
     for key, value in settings.items():
+        what = f" ({about[key]})" if about[key] else ""
         if not _is(value, kinds[key]):
             raise EvaluationContractError(
-                f"settings.{key}: expected {kinds[key].__name__}, got {value!r}"
+                f"settings.{key}{what}: expected {kinds[key].__name__}, got {value!r}"
             )
         # a required text (a collection name, say) cannot be blank; an optional one may be
         if isinstance(value, str) and not value.strip() and declared[key] is str:
-            raise EvaluationContractError(f"settings.{key}: must not be blank")
+            raise EvaluationContractError(f"settings.{key}{what}: must not be blank")

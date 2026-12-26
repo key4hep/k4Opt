@@ -25,7 +25,8 @@ from __future__ import annotations
 import difflib
 import json
 import os
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -38,12 +39,13 @@ from k4opt.evaluation import (
     check_bound,
     check_settings,
     collection_names,
+    collections_stage,
     declared_collections,
     load_evaluator,
     with_defaults,
 )
 from k4opt.execution._conditions import StageContext
-from k4opt.execution._instances import _Bound, _Declared, _declared, _stage
+from k4opt.execution._instances import _Bound, _Declared, _declared
 from k4opt.execution._stages import (
     Resolved,
     check_stages,
@@ -288,6 +290,16 @@ def _unused_constants(spec: ProblemSpec, catalog: Catalog | None) -> tuple[str, 
     )
 
 
+def _files_read(entry: EvaluatorSpec, evaluator: type) -> tuple[str, list[str]] | None:
+    """The stage whose files ``evaluator`` reads its collections from and the samples ``entry``
+    has it read them of, itself or by its roles; ``None`` if it declares no collections."""
+    stage = collections_stage(evaluator)
+    if stage is None or not declared_collections(evaluator):
+        return None
+    of_roles = [item.sample for item in entry.reads if item.stage == stage]
+    return stage, list(dict.fromkeys([*entry.samples, *of_roles]))
+
+
 def _unexpected_collections(
     spec: ProblemSpec,
     catalog: Catalog | None,
@@ -306,10 +318,11 @@ def _unexpected_collections(
         return ()
     warnings: dict[str, None] = {}
     for entry, evaluator in evaluators:
-        read = _stage(evaluator)
-        if read is None:
+        files = _files_read(entry, evaluator)
+        if files is None:
             continue
-        for sample in entry.samples:
+        read, samples = files
+        for sample in samples:
             stage = spec.samples[sample].stages.get(read)
             # a supplied file is checked itself, before it is read
             if stage is None or stage_task(read, sample) in provided:
@@ -384,6 +397,15 @@ def _label(judging: Judging) -> str:
     return f"{', '.join(labels)}{'' if judging.diagnostics else ' (no diagnostics)'}"
 
 
+@contextmanager
+def _named(binding: str) -> Iterator[None]:
+    """A mistake about the evaluator ``binding``, as an error that names it."""
+    try:
+        yield
+    except EvaluationContractError as exc:
+        raise EvaluationContractError(f"evaluator {binding!r}: {exc}") from None
+
+
 def _bind_problem(
     spec: ProblemSpec,
     implementations: Mapping[str, type[EvaluatorProtocol]],
@@ -416,10 +438,12 @@ def _bind_problem(
     probed = _bind(spec, implementations)
     # what each entry declares: its class's declaration, with the metrics its settings add; and
     # each binding's, over its entries, which its record holds
-    entry_declarations = {
-        id(entry): Declaration.of(found.cls, [with_defaults(found.cls, entry.settings)])
-        for entry, found in probed
-    }
+    entry_declarations: dict[int, Declaration] = {}
+    for entry, found in probed:
+        with _named(entry.binding):
+            entry_declarations[id(entry)] = Declaration.of(
+                found.cls, [with_defaults(found.cls, entry.settings)]
+            )
     declarations = {
         binding: Declaration.of(
             found.cls,
@@ -437,11 +461,8 @@ def _bind_problem(
         given = {task.name: path for task, path in provided.items() if task.sample == sample}
         check_stages(context, *targets[sample], provided=given)
     for entry, evaluator in bound:
-        stage = _stage(evaluator)
-        for sample in (
-            entry.samples if stage is not None and declared_collections(evaluator) else ()
-        ):
-            assert stage is not None
+        stage, samples = _files_read(entry, evaluator) or ("", [])
+        for sample in samples:
             given = {task.name: path for task, path in provided.items() if task.sample == sample}
             reason = no_edm4hep_file(contexts[sample], stage, given)
             if reason is not None:
@@ -463,15 +484,13 @@ def _bind_problem(
                         f"parameters.{parameter.name}.targets.evaluators.{entry.binding}: setting "
                         f"{destination.setting!r} {exc}"
                     ) from None
-        try:
+        with _named(entry.binding):
             check_settings(
                 evaluator,
                 with_defaults(evaluator, entry.settings),
                 pending_settings(spec, entry.binding),
             )
-        except EvaluationContractError as exc:
-            raise EvaluationContractError(f"evaluator {entry.binding!r}: {exc}") from None
-        collection_names(evaluator, entry.collections)
+            collection_names(evaluator, entry.collections)
     judged = list(dict.fromkeys(judgings or [Judging()]))
     criteria = [j.criteria for j in judged if j.criteria is not None]
     demands = check_bindings(
@@ -501,9 +520,9 @@ def _bind_problem(
     }
     edits = _edits(spec, contexts, runs)
     sources: dict[str, dict[str, dict[str, Mapping[str, Json]]]] = {}
-    for found in edits:
-        sources.setdefault(found.sample, {}).setdefault(found.stage, {})[found.location.file] = (
-            found.source
+    for edit in edits:
+        sources.setdefault(edit.sample, {}).setdefault(edit.stage, {})[edit.location.file] = (
+            edit.source
         )
     contexts = {
         sample: replace(

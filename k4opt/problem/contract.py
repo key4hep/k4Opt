@@ -132,10 +132,12 @@ def check_bindings(
         unknown = [role for role in entry.roles if role not in declared]
         missing = [role for role in declared if role not in entry.roles]
         if unknown or missing:
+            what = "; ".join(f"{r}: {declared[r].about}" for r in missing if declared[r].about)
             raise error(
                 f"{where}: its roles are {', '.join(declared)}"
                 + (f"; unknown {', '.join(unknown)}" if unknown else "")
                 + (f"; missing {', '.join(missing)}" if missing else "")
+                + (f" ({what})" if what else "")
             )
         for name, role in declared.items():
             items, at = entry.roles[name], f"{where}: role {name!r}"

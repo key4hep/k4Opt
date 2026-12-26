@@ -20,6 +20,8 @@ from k4opt.evaluation import (
     Evaluator,
     Quantity,
     Role,
+    RoleInput,
+    Setting,
     Status,
     check_settings,
     collection_names,
@@ -334,7 +336,10 @@ def test_with_defaults_leaves_other_evaluators_alone() -> None:
 
 class Gated(Evaluator):
     name, version = "demo.gated", "1"
-    settings = {"threshold": Quantity("GeV"), "radius": Quantity("mm", default=1800.0)}
+    settings = {
+        "threshold": Quantity("GeV", about="Energy of a hit"),
+        "radius": Quantity("mm", default=1800.0),
+    }
 
 
 def test_a_quantity_arrives_in_its_declared_unit_and_its_default_is_used() -> None:
@@ -351,13 +356,19 @@ def test_a_quantity_arrives_in_its_declared_unit_and_its_default_is_used() -> No
 @pytest.mark.parametrize(
     ("threshold", "message"),
     [
-        (70, r"settings\.threshold: needs value and unit"),
+        (70, r"settings\.threshold \(Energy of a hit\): needs value and unit"),
         ({"value": 70, "unit": "keV", "extra": 1}, "needs value and unit"),
-        ({"value": True, "unit": "keV"}, r"threshold\.value: must be a finite number"),
+        (
+            {"value": True, "unit": "keV"},
+            r"threshold\.value \(Energy of a hit\): must be a finite number",
+        ),
         ({"value": float("inf"), "unit": "keV"}, "finite number"),
-        ({"value": 10**320, "unit": "keV"}, r"threshold\.value: too large to express in GeV"),
+        ({"value": 10**320, "unit": "keV"}, r"threshold\.value \(Energy of a hit\): too large"),
         ({"value": 1e308, "unit": "TeV"}, "too large to express in GeV"),
-        ({"value": 70, "unit": "mm"}, r"threshold\.unit: must be a unit of energy"),
+        (
+            {"value": 70, "unit": "mm"},
+            r"threshold\.unit \(Energy of a hit\): must be a unit of energy",
+        ),
         ({"value": 70, "unit": "kev"}, "must be a unit of energy"),
     ],
 )
@@ -396,11 +407,77 @@ def test_a_quantity_too_small_to_express_is_refused(value: object) -> None:
     assert with_defaults(Gated(), {"threshold": {"value": 0, "unit": "keV"}})["threshold"] == 0.0
 
 
+@pytest.mark.parametrize("value", [1e308, 1e-320])
+def test_a_quantity_out_of_range_says_what_it_is(value: float) -> None:
+    energy = Quantity("eV" if value > 1 else "TeV", about="Least energy")
+    given = {"value": value, "unit": "TeV" if value > 1 else "eV"}
+    with pytest.raises(EvaluationContractError, match=r"e\.value \(Least energy\): .*to express"):
+        energy.convert(given, "e")
+
+
 def test_a_required_quantity_must_be_given_and_is_a_float() -> None:
     with pytest.raises(EvaluationContractError, match=r"missing \['threshold'\]"):
         Gated().check(EvaluationRequest(settings={"radius": 1800.0}))
-    with pytest.raises(EvaluationContractError, match=r"settings\.threshold: expected float"):
+    with pytest.raises(
+        EvaluationContractError, match=r"settings\.threshold \(Energy of a hit\): expected float"
+    ):
         Gated().check(EvaluationRequest(settings={"threshold": "70 keV"}))
+
+
+class Said(Evaluator):
+    """Says what each of its settings and collections is."""
+
+    name, version, stage = "demo.said", "1", "simulation"
+    title = "Energy of each layer"
+    labels = {"Detector": ["ECAL"]}
+    settings = {
+        "layers": Setting(int, about="Number of layers"),
+        "field": Setting("layer", about="The field of the layer"),
+        "threshold": Quantity("GeV", about="Energy above which a cell fires"),
+    }
+    collections = {"hits": Collection("SimCalorimeterHit", about="Hits of the calorimeter")}
+
+    def evaluate(self, request: EvaluationRequest) -> Any:
+        return {}
+
+
+def test_a_setting_that_says_what_it_is_is_received_as_any_other() -> None:
+    given = {"layers": 11, "threshold": {"value": 70, "unit": "keV"}}
+    received = with_defaults(Said, given)
+    assert received == {"layers": 11, "field": "layer", "threshold": 70e-6}
+    check_settings(Said, received)
+
+
+def test_an_error_says_what_a_missing_or_wrong_setting_is() -> None:
+    with pytest.raises(
+        EvaluationContractError, match=r"missing \['layers'\] \(layers: Number of layers\)"
+    ):
+        check_settings(Said, {"threshold": 0.1})
+    with pytest.raises(
+        EvaluationContractError, match=r"settings\.layers \(Number of layers\): expected int"
+    ):
+        check_settings(Said, {"layers": "many", "threshold": 0.1})
+    with pytest.raises(EvaluationContractError, match=r"\(hits: Hits of the calorimeter\)"):
+        collection_names(Said, {})
+
+
+@pytest.mark.parametrize(
+    "declare",
+    [
+        lambda: Setting(int, about=" "),
+        lambda: Quantity("GeV", about=3),  # type: ignore[arg-type]
+        lambda: Collection("MCParticle", about=""),
+        lambda: Role(about=""),
+    ],
+)
+def test_what_something_is_is_a_text(declare: Any) -> None:
+    with pytest.raises(EvaluationContractError, match="about must be a text"):
+        declare()
+
+
+def test_a_quantity_says_itself_what_it_is() -> None:
+    with pytest.raises(EvaluationContractError, match=r"Quantity\(unit, about=\.\.\.\) itself"):
+        Setting(Quantity("GeV"), about="Threshold")
 
 
 def test_a_quantity_needs_a_known_unit() -> None:
@@ -495,7 +572,7 @@ def test_an_evaluator_without_collections_takes_none() -> None:
 @pytest.mark.parametrize(
     ("attributes", "message"),
     [
-        ({"stage": None}, "read from the file of the evaluator's stage"),
+        ({"stage": None}, "read from the file of a stage; set stage"),
         ({"collections": {"2hits": Collection("SimCalorimeterHit")}}, "Python identifier"),
         ({"collections": {"_hits": Collection("SimCalorimeterHit")}}, "Python identifier"),
         ({"collections": {"class": Collection("SimCalorimeterHit")}}, "Python identifier"),
@@ -528,11 +605,35 @@ def test_a_collection_type_is_qualified_as_podio_names_it() -> None:
     assert Collection("edm4hep::MCParticle").podio_type == "edm4hep::MCParticle"
 
 
+class Together(Evaluator):
+    name, version = "demo.together", "1"
+    roles = {"samples": Role(many=True, stage="simulation")}
+    collections = {"hits": Collection("SimCalorimeterHit")}
+
+
 def test_events_need_a_stage_collections_and_the_stage_file() -> None:
     with pytest.raises(EvaluationContractError, match=r"events\(\) needs stage"):
         Counter().events(EvaluationRequest())
     with pytest.raises(EvaluationContractError, match=r"inputs\['simulation'\] is missing"):
         Pairing().events(EvaluationRequest(collections={"hits": COLLECTION}))
+
+
+@pytest.mark.parametrize(
+    ("evaluator", "item", "message"),
+    [
+        (Together, None, "needs an item of a role that reads a stage"),
+        (Together, RoleInput("zz", "other"), "needs an item of a role that reads"),
+        (Together, RoleInput("zz", stage="simulation"), "simulation file is missing"),
+        (Pairing, RoleInput("zz", stage="simulation"), "only a combined"),
+    ],
+    ids=["no item", "an evaluation", "without its file", "not combined"],
+)
+def test_events_of_an_item_are_those_a_role_reads_from_a_stage(
+    evaluator: type[Evaluator], item: RoleInput | None, message: str
+) -> None:
+    request = EvaluationRequest(collections={"hits": COLLECTION})
+    with pytest.raises(EvaluationContractError, match=message):
+        evaluator().events(request, item)
 
 
 def test_an_empty_per_event_list_points_to_invalid() -> None:
