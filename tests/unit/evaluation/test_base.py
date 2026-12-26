@@ -363,7 +363,7 @@ def test_a_quantity_arrives_in_its_declared_unit_and_its_default_is_used() -> No
             r"threshold\.value \(Energy of a hit\): must be a finite number",
         ),
         ({"value": float("inf"), "unit": "keV"}, "finite number"),
-        ({"value": 10**320, "unit": "keV"}, r"threshold\.value: too large to express in GeV"),
+        ({"value": 10**320, "unit": "keV"}, r"threshold\.value \(Energy of a hit\): too large"),
         ({"value": 1e308, "unit": "TeV"}, "too large to express in GeV"),
         (
             {"value": 70, "unit": "mm"},
