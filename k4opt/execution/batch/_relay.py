@@ -91,6 +91,9 @@ class Relay:
                 with contextlib.suppress(OSError):
                     self._connection.close()
                 raise SchedulerError(self._broken) from None
+            except BaseException:  # interrupted, maybe after the answer was read: not waited for
+                self._due = None
+                raise
         if "error" in said:
             raise SchedulerError(str(said["error"]))
         return said

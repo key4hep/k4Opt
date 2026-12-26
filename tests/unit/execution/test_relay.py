@@ -185,6 +185,27 @@ def test_a_host_that_stalled_is_asked_again_and_its_late_answer_is_no_other_s(
     there.close()
 
 
+def test_an_answer_read_as_k4opt_was_interrupted_is_not_waited_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    here, there = socket.socketpair()
+    _relay.serve(here, {"slurm": lambda request: {"answers": request["what"]}})
+    relay, loads = _relay.Relay(there), json.loads
+
+    def interrupted(line: bytes) -> Any:
+        if threading.current_thread() is threading.main_thread():
+            raise KeyboardInterrupt
+        return loads(line)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(json, "loads", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            relay.ask("slurm", {"what": "first"}, 10.0)
+    monkeypatch.setattr(_relay, "MARGIN", 0.1)
+    assert relay.ask("slurm", {"what": "remove"}, 5.0)["answers"] == "remove"
+    there.close()
+
+
 def test_answers_are_matched_to_their_request(tmp_path: Path) -> None:
     here, there = socket.socketpair()
     relay = _relay.Relay(there)
