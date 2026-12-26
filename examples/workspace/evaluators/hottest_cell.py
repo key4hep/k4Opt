@@ -11,8 +11,9 @@ from k4opt.evaluation import Collection, Evaluator
 class HottestCell(Evaluator):
     name = "calo.hottest_cell"
     version = "1"
+    title = "Energy of the hottest cell"
     stage = "simulation"
-    collections = {"hits": Collection("SimCalorimeterHit")}
+    collections = {"hits": Collection("SimCalorimeterHit", about="Hits of the calorimeter")}
     metrics = {"ecal_barrel.hottest_cell_fraction": "1"}
 
     def evaluate(self, request):

@@ -309,11 +309,12 @@ def _check_pipeline(
     stage that runs.
     """
     for evaluator in evaluators:
-        if evaluator.collections and evaluator.stage is None:
+        reads_file = any(item.stage is not None for item in evaluator.reads)
+        if evaluator.collections and evaluator.stage is None and not reads_file:
             raise _fail(
                 f"evaluators.{evaluator.binding}.collections",
-                "collections are read from the file of the stage the evaluator reads; add its "
-                "stage",
+                "collections are read from the file of the stage the evaluator, or a role of it, "
+                "reads; add its stage",
             )
         for sample in evaluator.samples:
             if evaluator.stage not in samples[sample].stages:

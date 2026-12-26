@@ -38,12 +38,13 @@ from k4opt.evaluation import (
     check_bound,
     check_settings,
     collection_names,
+    collections_stage,
     declared_collections,
     load_evaluator,
     with_defaults,
 )
 from k4opt.execution._conditions import StageContext
-from k4opt.execution._instances import _Bound, _Declared, _declared, _stage
+from k4opt.execution._instances import _Bound, _Declared, _declared
 from k4opt.execution._stages import (
     Resolved,
     check_stages,
@@ -288,6 +289,16 @@ def _unused_constants(spec: ProblemSpec, catalog: Catalog | None) -> tuple[str, 
     )
 
 
+def _files_read(entry: EvaluatorSpec, evaluator: type) -> tuple[str, list[str]] | None:
+    """The stage whose files ``evaluator`` reads its collections from and the samples ``entry``
+    has it read them of, itself or by its roles; ``None`` if it declares no collections."""
+    stage = collections_stage(evaluator)
+    if stage is None or not declared_collections(evaluator):
+        return None
+    of_roles = [item.sample for item in entry.reads if item.stage == stage]
+    return stage, list(dict.fromkeys([*entry.samples, *of_roles]))
+
+
 def _unexpected_collections(
     spec: ProblemSpec,
     catalog: Catalog | None,
@@ -306,10 +317,11 @@ def _unexpected_collections(
         return ()
     warnings: dict[str, None] = {}
     for entry, evaluator in evaluators:
-        read = _stage(evaluator)
-        if read is None:
+        files = _files_read(entry, evaluator)
+        if files is None:
             continue
-        for sample in entry.samples:
+        read, samples = files
+        for sample in samples:
             stage = spec.samples[sample].stages.get(read)
             # a supplied file is checked itself, before it is read
             if stage is None or stage_task(read, sample) in provided:
@@ -437,11 +449,8 @@ def _bind_problem(
         given = {task.name: path for task, path in provided.items() if task.sample == sample}
         check_stages(context, *targets[sample], provided=given)
     for entry, evaluator in bound:
-        stage = _stage(evaluator)
-        for sample in (
-            entry.samples if stage is not None and declared_collections(evaluator) else ()
-        ):
-            assert stage is not None
+        stage, samples = _files_read(entry, evaluator) or ("", [])
+        for sample in samples:
             given = {task.name: path for task, path in provided.items() if task.sample == sample}
             reason = no_edm4hep_file(contexts[sample], stage, given)
             if reason is not None:

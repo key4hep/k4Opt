@@ -20,6 +20,7 @@ from k4opt.evaluation import (
     Evaluator,
     Quantity,
     Role,
+    Setting,
     Status,
     check_settings,
     collection_names,
@@ -403,6 +404,62 @@ def test_a_required_quantity_must_be_given_and_is_a_float() -> None:
         Gated().check(EvaluationRequest(settings={"threshold": "70 keV"}))
 
 
+class Said(Evaluator):
+    """Says what each of its settings and collections is."""
+
+    name, version, stage = "demo.said", "1", "simulation"
+    title = "Energy of each layer"
+    labels = {"Detector": ["ECAL"]}
+    settings = {
+        "layers": Setting(int, about="Number of layers"),
+        "field": Setting("layer", about="The field of the layer"),
+        "threshold": Quantity("GeV", about="Energy above which a cell fires"),
+    }
+    collections = {"hits": Collection("SimCalorimeterHit", about="Hits of the calorimeter")}
+
+    def evaluate(self, request: EvaluationRequest) -> Any:
+        return {}
+
+
+def test_a_setting_that_says_what_it_is_is_received_as_any_other() -> None:
+    given = {"layers": 11, "threshold": {"value": 70, "unit": "keV"}}
+    received = with_defaults(Said, given)
+    assert received == {"layers": 11, "field": "layer", "threshold": 70e-6}
+    check_settings(Said, received)
+
+
+def test_an_error_says_what_a_missing_or_wrong_setting_is() -> None:
+    with pytest.raises(
+        EvaluationContractError, match=r"missing \['layers'\] \(layers: Number of layers\)"
+    ):
+        check_settings(Said, {"threshold": 0.1})
+    with pytest.raises(
+        EvaluationContractError, match=r"settings\.layers \(Number of layers\): expected int"
+    ):
+        check_settings(Said, {"layers": "many", "threshold": 0.1})
+    with pytest.raises(EvaluationContractError, match=r"\(hits: Hits of the calorimeter\)"):
+        collection_names(Said, {})
+
+
+@pytest.mark.parametrize(
+    "declare",
+    [
+        lambda: Setting(int, about=" "),
+        lambda: Quantity("GeV", about=3),  # type: ignore[arg-type]
+        lambda: Collection("MCParticle", about=""),
+        lambda: Role(about=""),
+    ],
+)
+def test_what_something_is_is_a_text(declare: Any) -> None:
+    with pytest.raises(EvaluationContractError, match="about must be a text"):
+        declare()
+
+
+def test_a_quantity_says_itself_what_it_is() -> None:
+    with pytest.raises(EvaluationContractError, match=r"Quantity\(unit, about=\.\.\.\) itself"):
+        Setting(Quantity("GeV"), about="Threshold")
+
+
 def test_a_quantity_needs_a_known_unit() -> None:
     with pytest.raises(EvaluationContractError, match="Quantity: unit must be one of"):
         Quantity("furlong")
@@ -495,7 +552,7 @@ def test_an_evaluator_without_collections_takes_none() -> None:
 @pytest.mark.parametrize(
     ("attributes", "message"),
     [
-        ({"stage": None}, "read from the file of the evaluator's stage"),
+        ({"stage": None}, "read from the file of a stage; set stage"),
         ({"collections": {"2hits": Collection("SimCalorimeterHit")}}, "Python identifier"),
         ({"collections": {"_hits": Collection("SimCalorimeterHit")}}, "Python identifier"),
         ({"collections": {"class": Collection("SimCalorimeterHit")}}, "Python identifier"),

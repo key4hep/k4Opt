@@ -73,11 +73,41 @@ sample's `properties` (for example a cross section). `Role(many=True)` accepts a
 inputs, such as one per energy of a resolution fit. The complete code is in
 [`evaluators/separation.py`](https://github.com/key4hep/k4Opt/blob/main/examples/workspace/evaluators/separation.py).
 
+## Reading the samples itself
+
+A combined evaluator can also read the simulated events of its samples, without another evaluator
+in between. Its problem then needs one entry only:
+
+```python
+class Resolution(Evaluator):
+    name, version = "calo.resolution", "1"
+    roles = {"energies": Role(many=True, stage="simulation")}
+    collections = {"hits": Collection("SimCalorimeterHit", about="Hits of the calorimeter")}
+    metrics = {("analysis", "resolution"): "%"}
+
+    def evaluate(self, request):
+        for item in request.roles["energies"]:  # one per sample
+            for event in self.events(request, item):
+                energy = sum(hit.getEnergy() for hit in event.hits)
+        ...
+```
+
+```yaml
+calo.resolution:
+  implementation: evaluators/resolution.py:Resolution
+  collections: {hits: ECalBarrelCollection}
+  roles:
+    energies: {samples: [gamma_1gev, gamma_10gev, gamma_100gev], stage: simulation}
+```
+
+Prefer this when nobody needs the results per sample on their own. With an evaluator in between,
+each sample is read in a task of its own, and is not read again when only the combination changes.
+
 !!! note
 
-    This example is a simplified separation variable with a binned cut and no systematic
+    The example with photons and π⁰ is a simplified separation variable with a binned cut and no systematic
     uncertainties. k4OptHub's `calo.energy_resolution` is a production-quality combined evaluator:
-    a per-layer calibration and a resolution fit over many photon energies, with bootstrap
-    uncertainties.
+    it reads photons of many energies, calibrates each layer and fits the resolution, with
+    bootstrap uncertainties.
 
 A combined evaluator reads the results of evaluators on samples, not of other combined evaluators.
