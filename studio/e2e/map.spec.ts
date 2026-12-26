@@ -547,6 +547,26 @@ test("a shared card holds its rows and its arrow, open or folded, however long i
   expect(await outside()).toEqual([]);
 });
 
+for (const [where, study] of [
+  ["a card of its own", read("../tests/fixtures/quickstart.json")],
+  ["a card of alike samples", twinned()],
+] as const)
+  test(`the best value and its uncertainty are shown whole on ${where}`, async ({ page }) => {
+    for (const trial of study.trials)
+      for (const objective of trial.assessment?.objectives ?? [])
+        Object.assign(objective, { value: 123456.78912, uncertainty: 0.00123 });
+    await openFile(page, study);
+    const best = map(page).locator(".reached footer span", { hasText: "±" });
+    await expect(best.first()).toContainText("123.4567891 ± 1.2e-6 k");
+    const cut = await best.evaluateAll((all) =>
+      all.filter((e) => {
+        const line = (e.parentElement as Element).getBoundingClientRect();
+        return e.scrollWidth > e.clientWidth || e.getBoundingClientRect().right > line.right + 1;
+      }),
+    );
+    expect(cut).toHaveLength(0);
+  });
+
 for (const [how, name] of [
   ["its card", /^Collapse (?!all)/],
   ["everything", "Collapse all"],
