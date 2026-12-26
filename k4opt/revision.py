@@ -46,7 +46,7 @@ class GitInfo:
 def _git(args: list[str], cwd: Path, timeout: int = 30) -> str | None:
     try:
         result = subprocess.run(
-            ["git", "-C", str(cwd), *args],
+            ["git", "--no-optional-locks", "-C", str(cwd), *args],
             capture_output=True,
             text=True,
             timeout=timeout,

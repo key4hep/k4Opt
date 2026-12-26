@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 from pathlib import Path
 
@@ -70,6 +71,16 @@ def test_a_file_tracked_by_a_checkout_has_its_revision(tmp_path: Path) -> None:
     (tmp_path / "study" / "helper.py").write_text("changed = True\n")  # another tracked file
     revision = tracked_revision(tmp_path / "study" / "evaluator.py")
     assert revision is not None and revision.dirty
+
+
+@requires_git
+def test_a_revision_is_read_without_writing_to_the_checkout(tmp_path: Path) -> None:
+    git_checkout(tmp_path, {"evaluator.py": ""})
+    os.utime(tmp_path / "evaluator.py", (0, 0))  # git would note the new time in its index
+    index = (tmp_path / ".git" / "index").read_bytes()
+    revision = tracked_revision(tmp_path / "evaluator.py")
+    assert revision is not None and not revision.dirty
+    assert (tmp_path / ".git" / "index").read_bytes() == index
 
 
 @requires_git
