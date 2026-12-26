@@ -86,6 +86,10 @@
    "sha256": "59a7842b4149ccc2f19a12f077ed25b0ab662aa34413efb9bdb216ee6cf45aa6",
    "text": "# The settings of strategies/evolution.py:OnePlusOne: included by studies/cld-pi0-evolution.yaml,\n# recorded with the study, and the same again to resume it.\nseed: 7          # of the strategy's own random number generator\nsigma: 0.2       # the first step, a fraction of each parameter's range\nmin_sigma: 0.01  # nothing more to propose once the step is below this\n"
   },
+  "studies/README.md": {
+   "sha256": "e2ae01faacfaa571f8e55835ddf47758da34d86ecf5df18572cf861ee484e56e",
+   "text": "# CLD\n"
+  },
   "studies/cld-ecal-bindings.yaml": {
    "sha256": "318db79dcd1631f1c7fa471536d025f5900878038639e24436df86d579344b11",
    "text": "# cld-ecal-bindings: what to optimize of problems/cld-ecal-bindings.yaml, and how.\n#\n#   k4opt explain examples/workspace/studies/cld-ecal-bindings.yaml\n#   k4opt optimize examples/workspace/studies/cld-ecal-bindings.yaml --workers 8 --output runs/cld-ecal-bindings\n\nschema_version: k4opt.study/v1alpha1\ntitle: Cell size, range cut and cell threshold of the CLD ECAL\ndescription: >-\n  How well is the direction of 10 and 50 GeV photons measured when the cells, the range cut of the\n  simulation and the readout threshold change together?\ntopics: [calorimetry, simulation]\n\nproblem: problems/cld-ecal-bindings.yaml\n\n# what every candidate is evaluated with: the evaluation seed, from which each stage's\n# derives, and how many events of each sample\nseed: 42\nevents:\n  gamma_10gev: 1000\n  gamma_50gev: 1000\n\noptimization:\n  parameters:\n    ecal_cell_size:\n      range: [2.5, 20.0]\n    range_cut:\n      range: [0.1, 1.0]\n    cell_threshold:\n      range: [30.0, 150.0]\n\n  # The angular residual of each sample. The number of fired cells is not an objective here: with\n  # the threshold varied, raising the threshold alone would lower it, and the optimizer would\n  # find that rather than a better detector.\n  objectives:\n    - sample: gamma_10gev\n      stage: simulation\n      metric: ecal_barrel.angular_residual\n      title: Angular residual\n      direction: minimize\n\n    - sample: gamma_50gev\n      stage: simulation\n      metric: ecal_barrel.angular_residual\n      title: Angular residual\n      direction: minimize\n\n  strategy:\n    name: optuna\n    seed: 42\n\n  trials: 30\n"
@@ -8712,6 +8716,18 @@
       "hits": "ECalBarrelCollection"
      },
      "settings": {},
+     "metrics": [
+      {
+       "stage": "simulation",
+       "name": "ecal_barrel.angular_residual",
+       "unit": "mrad"
+      },
+      {
+       "stage": "simulation",
+       "name": "ecal_barrel.fired_cells",
+       "unit": "1"
+      }
+     ],
      "upstream": []
     }
    ],
@@ -9177,6 +9193,18 @@
        "unit": "keV"
       }
      },
+     "metrics": [
+      {
+       "stage": "simulation",
+       "name": "ecal_barrel.angular_residual",
+       "unit": "mrad"
+      },
+      {
+       "stage": "simulation",
+       "name": "ecal_barrel.fired_cells",
+       "unit": "1"
+      }
+     ],
      "upstream": []
     }
    ],
@@ -9462,6 +9490,18 @@
        "unit": "keV"
       }
      },
+     "metrics": [
+      {
+       "stage": "simulation",
+       "name": "ecal_barrel.angular_residual",
+       "unit": "mrad"
+      },
+      {
+       "stage": "simulation",
+       "name": "ecal_barrel.fired_cells",
+       "unit": "1"
+      }
+     ],
      "upstream": []
     },
     {
@@ -9476,6 +9516,13 @@
       "hits": "ECalBarrelCollection"
      },
      "settings": {},
+     "metrics": [
+      {
+       "stage": "simulation",
+       "name": "ecal_barrel.hottest_cell_fraction",
+       "unit": "1"
+      }
+     ],
      "upstream": []
     }
    ],
@@ -9840,6 +9887,18 @@
        "unit": "keV"
       }
      },
+     "metrics": [
+      {
+       "stage": "simulation",
+       "name": "ecal_barrel.angular_residual",
+       "unit": "mrad"
+      },
+      {
+       "stage": "simulation",
+       "name": "ecal_barrel.fired_cells",
+       "unit": "1"
+      }
+     ],
      "upstream": []
     }
    ],
@@ -10234,6 +10293,18 @@
        "unit": "GeV"
       }
      },
+     "metrics": [
+      {
+       "stage": "reconstruction",
+       "name": "pi0.resolved",
+       "unit": "1"
+      },
+      {
+       "stage": "reconstruction",
+       "name": "pi0.photons",
+       "unit": "1"
+      }
+     ],
      "upstream": []
     },
     {
@@ -10254,6 +10325,13 @@
        "unit": "mm"
       }
      },
+     "metrics": [
+      {
+       "stage": "geometry",
+       "name": "ecal_barrel.channels",
+       "unit": "1"
+      }
+     ],
      "upstream": []
     }
    ],
@@ -10671,6 +10749,13 @@
        "count": 1000
       }
      },
+     "metrics": [
+      {
+       "stage": "simulation",
+       "name": "ecal_barrel.halo_fraction",
+       "unit": "1"
+      }
+     ],
      "upstream": []
     },
     {
@@ -10686,6 +10771,23 @@
      "settings": {
       "signal_efficiency": 0.9
      },
+     "metrics": [
+      {
+       "stage": "analysis",
+       "name": "background_rejection",
+       "unit": "1"
+      },
+      {
+       "stage": "analysis",
+       "name": "signal_efficiency",
+       "unit": "1"
+      },
+      {
+       "stage": "analysis",
+       "name": "cut",
+       "unit": "1"
+      }
+     ],
      "upstream": [
       "calo.shower_shape"
      ]
@@ -10708,6 +10810,13 @@
        "unit": "mm"
       }
      },
+     "metrics": [
+      {
+       "stage": "geometry",
+       "name": "ecal_barrel.channels",
+       "unit": "1"
+      }
+     ],
      "upstream": []
     }
    ],
@@ -11225,6 +11334,18 @@
        "unit": "GeV"
       }
      },
+     "metrics": [
+      {
+       "stage": "reconstruction",
+       "name": "pi0.resolved",
+       "unit": "1"
+      },
+      {
+       "stage": "reconstruction",
+       "name": "pi0.photons",
+       "unit": "1"
+      }
+     ],
      "upstream": []
     }
    ],
@@ -11579,6 +11700,18 @@
        "unit": "GeV"
       }
      },
+     "metrics": [
+      {
+       "stage": "reconstruction",
+       "name": "pi0.resolved",
+       "unit": "1"
+      },
+      {
+       "stage": "reconstruction",
+       "name": "pi0.photons",
+       "unit": "1"
+      }
+     ],
      "upstream": []
     },
     {
@@ -11599,6 +11732,13 @@
        "unit": "mm"
       }
      },
+     "metrics": [
+      {
+       "stage": "geometry",
+       "name": "ecal_barrel.channels",
+       "unit": "1"
+      }
+     ],
      "upstream": []
     }
    ],
@@ -12011,8 +12151,8 @@
      "unit": "1"
     }
    ],
+   "namesMetrics": false,
    "artifacts": [],
-   "incomplete": [],
    "usedBy": [
     {
      "problem": "problems/cld-ecal-hottest-cell.yaml",
@@ -12242,8 +12382,8 @@
      "unit": "1"
     }
    ],
+   "namesMetrics": false,
    "artifacts": [],
-   "incomplete": [],
    "usedBy": [
     {
      "problem": "problems/cld-ecal-bindings.yaml",
@@ -12503,8 +12643,8 @@
      "unit": "1"
     }
    ],
+   "namesMetrics": false,
    "artifacts": [],
-   "incomplete": [],
    "usedBy": [
     {
      "problem": "problems/cld-ecal-pi0-rejection.yaml",
@@ -12583,16 +12723,6 @@
       "parameters": {}
      },
      "implementations": {
-      "calo.shower_shape": {
-       "class": "ShowerShape",
-       "metrics": [
-        {
-         "stage": "simulation",
-         "metric": "ecal_barrel.halo_fraction",
-         "unit": "1"
-        }
-       ]
-      },
       "calo.separation": {
        "class": "Separation",
        "metrics": [
@@ -12609,6 +12739,16 @@
         {
          "stage": "analysis",
          "metric": "cut",
+         "unit": "1"
+        }
+       ]
+      },
+      "calo.shower_shape": {
+       "class": "ShowerShape",
+       "metrics": [
+        {
+         "stage": "simulation",
+         "metric": "ecal_barrel.halo_fraction",
          "unit": "1"
         }
        ]
@@ -12887,13 +13027,13 @@
      "unit": "1"
     }
    ],
+   "namesMetrics": false,
    "artifacts": [
     {
      "name": "histogram",
      "about": "halo fractions: JSON edges, counts, underflow, overflow"
     }
    ],
-   "incomplete": [],
    "usedBy": [
     {
      "problem": "problems/cld-ecal-pi0-rejection.yaml",
@@ -13126,8 +13266,8 @@
      "unit": "1"
     }
    ],
+   "namesMetrics": false,
    "artifacts": [],
-   "incomplete": [],
    "usedBy": [
     {
      "problem": "problems/cld-ecal-pi0-reco.yaml",
@@ -13303,8 +13443,8 @@
      "unit": "1"
     }
    ],
+   "namesMetrics": false,
    "artifacts": [],
-   "incomplete": [],
    "usedBy": [
     {
      "problem": "problems/cld-ecal-pi0-reco.yaml",

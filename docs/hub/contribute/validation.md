@@ -6,6 +6,7 @@
 source setup.sh
 pre-commit run --all-files
 python -m pytest tests
+k4opt hub export   # what the catalog and k4opt Studio will show, in hub.json
 ```
 
 The tests read every problem and study as k4opt would run them: the schema, the composed files,

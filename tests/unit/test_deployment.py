@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 NAME, NAMESPACE, PORT, HEALTH = "k4opt-dashboard", "k4opt", 8080, "/healthz"
 IMAGE = "ghcr.io/key4hep/k4opt-dashboard"
 DATA = "https://k4opt-data.web.cern.ch"
-HUB = "https://key4hep.github.io/k4Opt/hub/hub.json"
+HUB = "https://key4hep.github.io/k4OptHub/hub.json"
 
 
 def manifest(name: str) -> dict[str, Any]:
@@ -191,8 +191,8 @@ def run_step(step: dict[str, Any], directory: Path, **environment: str) -> int:
         ("openshift/deployment.yaml", True),
         (".github/workflows/studio.yml", True),
         ("tests/unit/test_studio_container.py", True),
-        ("scripts/hub_inventory.py", True),
-        ("scripts/hub_catalog.py", True),
+        ("k4opt/hub/catalog.py", True),
+        ("scripts/hub_catalog.py", False),
         ("k4opt/execution/_work.py", False),
         ("docs/index.md", False),
         ("tests/unit/auth/test_cli.py", False),

@@ -7,16 +7,15 @@ These pages are built with [Zensical](https://zensical.org) from `docs/`, config
 
 ```bash
 pip install -r docs/requirements.txt
-pip install -e .
-git clone https://github.com/key4hep/k4OptHub.git ../k4OptHub
-python scripts/hub_catalog.py --hub ../k4OptHub   # the k4OptHub catalog
+pip install --no-deps -e .
+python scripts/hub_catalog.py   # the k4OptHub catalog, docs/hub/explore/
 zensical serve        # http://localhost:8000, rebuilt on every change
 zensical build --strict
 ```
 
 The build needs no Key4hep stack. The k4OptHub section's guides live here, in `docs/hub/`; its
-catalog is generated from a k4OptHub checkout and is not committed. The docs workflow generates it
-from k4OptHub's `main` on every build, and builds daily.
+catalog is generated from the file k4OptHub publishes and is not committed. The docs workflow
+generates it on every build, and builds daily.
 
 ## Where things go
 
@@ -50,34 +49,38 @@ figures shown in the docs come from real runs; say which stack and how many even
 python scripts/cli_reference.py
 ```
 
-### The k4OptHub catalog
+### k4OptHub as one file
 
-`scripts/hub_catalog.py` writes two things from the files git tracks in a k4OptHub checkout:
+`k4opt hub export` writes what a k4OptHub checkout holds to `hub.json`. k4OptHub's CI runs it for
+every change with the k4opt it pins, and publishes the file at
+[key4hep.github.io/k4OptHub/hub.json](https://key4hep.github.io/k4OptHub/hub.json). The catalog here
+and k4Opt Studio show that file. To see the catalog of your own checkout:
 
-- the pages in `docs/hub/explore/`;
-- `docs/hub/hub.json`, the same content for k4Opt Studio, published as
-  [`hub/hub.json`](https://key4hep.github.io/k4Opt/hub/hub.json).
+```bash
+k4opt hub export ../k4OptHub --output hub.json
+python scripts/hub_catalog.py hub.json
+```
 
-Problems, samples and studies are read with k4opt, evaluators from their source: nothing of
-k4OptHub is imported or run. `hub.json` (`k4opt.hub/1`) holds:
+It loads the evaluators, as a study does, and reads the problems and studies. Nothing is simulated,
+and only files that git tracks are read. The file (`k4opt.hub/1`) holds:
 
 | Key | Holds |
 | --- | --- |
 | `hub`, `k4opt` | the k4OptHub commit it describes, whether the checkout was `modified`, and the k4opt commit k4OptHub pins |
-| `files` | the SHA-256 of every file the entries are made of, and their text |
+| `labels` | the groups of labels, in the order they are shown |
+| `files` | the SHA-256 and the text of every file the entries are made of |
 | `studies` | question, status and topics, and each configuration with its commands |
-| `problems` | geometry, rules, parameters, samples, and each evaluator with what the problem gives it |
+| `problems` | geometry, rules, parameters, samples, and each evaluator with its settings and its metrics |
 | `samples` | what each sample file fires, and which stages run |
 | `evaluators` | what each evaluator says it measures, where it applies, and what it declares |
 
 - `null` means that the source does not say.
-- `map` of a problem, a configuration and an evaluator is what Studio draws, as `k4opt` makes it for
-  recorded results. An evaluator is shown in the smallest problem that can use it.
-- `incomplete` lists what an evaluator declares in a way that only running it could tell, such as
-  metrics named by its settings.
-- `error` says why this k4opt cannot read a file. k4OptHub pins a k4opt that may be older, so this
-  is a warning. The files must load with the pinned k4opt, which the k4OptHub tests check.
-- Two evaluators of one name, or a reference to a file that is not there, fail the build.
+- `map` of a problem, a configuration and an evaluator is what Studio draws, as for recorded
+  results. An evaluator is shown in the smallest problem that can use it.
+- `namesMetrics` says that an evaluator has further metrics, which its settings name. Those of a
+  problem are in the problem's `bindings`.
+- A file that k4opt cannot read or load, two evaluators of one name, and a reference to a file that
+  is not there fail the export.
 
 ## What is checked
 

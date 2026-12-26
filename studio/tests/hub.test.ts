@@ -40,7 +40,6 @@ describe("the catalog k4Opt writes of a k4OptHub", () => {
         written.evaluators.length,
     );
     expect(new Set(entriesOf(hub).map(({ key }) => key)).size).toBe(entriesOf(hub).length);
-    expect(entriesOf(hub).filter(({ error }) => error !== null)).toEqual([]);
     const [pi0] = problem("problems/cld-pi0.yaml").samples;
     expect(pi0).toMatchObject({ particle: "pi0", energy: { value: 50, unit: "GeV" } });
   });

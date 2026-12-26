@@ -19,7 +19,7 @@ if ! is_address "${publication}"; then
   echo "STUDIO_PUBLICATION is no http(s) address of a publication" >&2
   exit 1
 fi
-hub=${STUDIO_HUB:-https://key4hep.github.io/k4Opt/hub/hub.json}
+hub=${STUDIO_HUB:-https://key4hep.github.io/k4OptHub/hub.json}
 if ! is_address "${hub}" || [ "${hub%.json}" = "${hub}" ]; then
   echo "STUDIO_HUB is no http(s) address of a .json file" >&2
   exit 1

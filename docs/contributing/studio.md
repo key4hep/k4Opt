@@ -121,7 +121,7 @@ K4OPT_WRITE_STUDIO=1 python -m pytest tests/unit/visualization/test_studio.py
 Without the variable, the same test fails while that is not current.
 
 `studio/tests/hub.json`, the catalog of a k4OptHub, is written in the same way by
-`tests/unit/docs/test_hub_catalog.py`, after a change of `scripts/hub_inventory.py` or of `examples/workspace`.
+`tests/unit/hub/test_export.py`, after a change of `k4opt/hub` or of `examples/workspace`.
 
 ## The container
 
@@ -141,8 +141,8 @@ effects. It asks for
 them by their names alone, without anything of the reader's request, and keeps those it read at hand while
 the publication does not answer. `STUDIO_PUBLICATION` names another publication, by its address.
 
-It passes on the catalog of k4OptHub in the same way, as `/data/hub.json`. This documentation publishes that file
-([The k4OptHub catalog](documentation.md)); `STUDIO_HUB` names another one, by the full address of the file.
+It passes on the catalog of k4OptHub in the same way, as `/data/hub.json`. k4OptHub publishes that file
+([k4OptHub as one file](documentation.md#k4opthub-as-one-file)); `STUDIO_HUB` names another one, by the full address of the file.
 
 ## Deployment on CERN OpenShift
 

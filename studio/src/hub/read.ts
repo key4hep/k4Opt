@@ -40,8 +40,6 @@ interface Item {
   /** What it is found by: the name an evaluator declares, the path of anything else. */
   key: string;
   title: string;
-  /** Why the k4opt that made the catalog could not read it. */
-  error: string | null;
 }
 
 export interface Study extends Item {
@@ -73,7 +71,6 @@ export interface Configuration {
   objectives: { binding: string; metric: string; title: string | null; direction: string }[];
   commands: string[];
   map: Plan | null;
-  error: string | null;
 }
 
 export interface Problem extends Item {
@@ -98,12 +95,20 @@ export interface Parameter {
   default: Scalar | { from: "geometry" } | null;
 }
 
+export interface Metric {
+  stage: string | null;
+  name: string;
+  unit: string;
+}
+
 export interface Binding {
   binding: string;
   /** The key of its evaluator; `null` for one that is not in k4OptHub. */
   evaluator: string | null;
   implementation: string;
   samples: string[];
+  /** With those its settings add. */
+  metrics: Metric[];
   upstream: string[];
 }
 
@@ -149,10 +154,10 @@ export interface Evaluator extends Item {
     about: string | null;
   }[];
   settings: Setting[];
-  metrics: { stage: string | null; name: string; unit: string }[];
+  metrics: Metric[];
   artifacts: { name: string; about: string }[];
-  /** What it declares in a way that only running it could tell in full. */
-  incomplete: string[];
+  /** Whether its settings add further metrics: those of a problem are in its bindings. */
+  namesMetrics: boolean;
   usedBy: { problem: string; binding: string }[];
 }
 
@@ -182,7 +187,6 @@ function item(held: Fields, where: string) {
   return {
     key: text(held.key, `${where}'s key`),
     title: text(held.title, `${where}'s title`),
-    error: optional(held.error, `${where}'s error`, text),
   };
 }
 
@@ -242,7 +246,6 @@ function configuration(value: unknown, where: string): Configuration {
       };
     }),
     commands: each(held, "commands", where, text),
-    error: maybe("error"),
   };
 }
 
@@ -303,6 +306,7 @@ function binding(value: unknown, where: string): Binding {
     evaluator: optional(held.evaluator, `${where}'s evaluator`, text),
     implementation: text(held.implementation, `${where}'s implementation`),
     samples: each(held, "samples", where, text),
+    metrics: each(held, "metrics", where, metric),
     upstream: each(held, "upstream", where, text),
   };
 }
@@ -336,6 +340,15 @@ function sampleFile(value: unknown, where: string): SampleFile {
     note: optional(held.note, `${where}'s note`, text),
     members: each(held, "members", where, sample),
     usedBy: each(held, "usedBy", where, text),
+  };
+}
+
+function metric(value: unknown, where: string): Metric {
+  const held = fields(value, where);
+  return {
+    stage: optional(held.stage, where, text),
+    name: text(held.name, where),
+    unit: text(held.unit, where),
   };
 }
 
@@ -389,19 +402,12 @@ function evaluator(value: unknown, where: string): Evaluator {
           given === undefined ? null : typeof given === "string" ? given : JSON.stringify(given),
       };
     }),
-    metrics: each(held, "metrics", where, (metric, at) => {
-      const found = fields(metric, at);
-      return {
-        stage: optional(found.stage, at, text),
-        name: text(found.name, at),
-        unit: text(found.unit, at),
-      };
-    }),
+    metrics: each(held, "metrics", where, metric),
     artifacts: each(held, "artifacts", where, (artifact, at) => {
       const found = fields(artifact, at);
       return { name: text(found.name, at), about: text(found.about, at) };
     }),
-    incomplete: each(held, "incomplete", where, text),
+    namesMetrics: flag(held.namesMetrics),
     usedBy: each(held, "usedBy", where, (use, at) => {
       const found = fields(use, at);
       return { problem: text(found.problem, at), binding: text(found.binding, at) };
