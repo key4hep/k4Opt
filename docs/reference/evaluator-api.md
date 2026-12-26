@@ -52,6 +52,11 @@ the declared unit. Units: energy `eV`, `keV`, `MeV`, `GeV`, `TeV`; length `um`, 
 | `check(cls, request)` | Optional classmethod, called before anything of a candidate runs. Call `cls.reject("why")` to reject a candidate it cannot measure; raise `EvaluationContractError` for a mistake in the problem. Must be cheap: no files, no physics. |
 | `metrics_for(cls, settings)` | Optional classmethod: more `{metric: unit}`, for metric names that depend on settings (a resolution at each listed energy). |
 
+Every evaluation gets a new instance, but one process runs many of them, one after another. So create
+the lists you fill in `evaluate`, not on the class or in the module, where the values of one candidate
+would count for the next. If the evaluator draws random numbers, seed them from `request.seed`, so
+that the study gives the same values again.
+
 Helpers of `Evaluator`:
 
 | Helper | Meaning |
@@ -89,6 +94,9 @@ return {
     "ecal.channels": 91_500_000,           # a number: itself
 }
 ```
+
+For a value with an uncertainty of your own, return a `Measurement`. A pair `(0.95, 0.01)` would be
+averaged as the values of two events:
 
 ```python
 from k4opt.evaluation import EvaluationResult, Measurement

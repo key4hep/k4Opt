@@ -60,7 +60,7 @@ what sets what and what is measured by what.
 ```python
 from k4opt.optimization import load_study, planned_runs, study_map
 
-map_ = study_map(load_study("studies/cld-pi0-nested.yaml"))
+map_ = study_map(load_study("examples/workspace/studies/cld-pi0-nested.yaml"))
 map_.node("1/pi0_50gev/simulation").fresh  # 0: one simulation for each cell size
 planned_runs(map_)  # how often each task runs at most, if every stage succeeds
 map_.to_dict()  # plain JSON
