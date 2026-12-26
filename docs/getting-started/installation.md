@@ -50,9 +50,10 @@ git pull
 source setup.sh
 ```
 
-A study that is running goes on with the version it was started with
-([why](../guides/large-studies.md#keep-working-while-it-runs)). One that was interrupted may not
-resume after an update: finish it first, or clone the new version into another directory.
+A study started with `k4opt optimize` goes on with the version it was started with
+([why](../guides/large-studies.md#keep-working-while-it-runs)). Do not update while a study started
+from Python runs. A study that was interrupted may not resume after an update: finish it first, or
+clone the new version into another directory.
 
 ## Without CVMFS
 
