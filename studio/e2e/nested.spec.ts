@@ -185,6 +185,23 @@ test("a plot left while the pointer is on the selected trial looks for no mark a
   await page.clock.runFor(1000);
 });
 
+test("a plot left as it is first drawn is not finished any more", async ({ page }) => {
+  await publish(page);
+  // before Plotly is told that its drawing is done, as a key pressed at that moment can be
+  await page.addInitScript(() => {
+    const left = new MutationObserver(() => {
+      if (!document.querySelector(".plot .main-svg")) return;
+      left.disconnect();
+      for (const button of document.querySelectorAll("button"))
+        if (/^See the \d+ settings? tried$/.test(button.textContent ?? "")) button.click();
+    });
+    left.observe(document, { childList: true, subtree: true });
+  });
+  await page.goto(address([], 1));
+  await shows(page, [1], 0);
+  await expect(page.locator(".plot .main-svg").first()).toBeVisible();
+});
+
 test("what the optimization selected stays so, and its two measurements apart", async ({
   page,
 }) => {
