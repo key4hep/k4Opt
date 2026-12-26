@@ -289,6 +289,17 @@ describe("what is said of an entry", () => {
     expect(text).not.toContain("ECalBarrelCollection");
     expect(blanks).toHaveLength(text.match(/<[^>]+>/g)?.length ?? 0);
 
+    // one that should decide whether a candidate is valid says so
+    expect(text).not.toContain("required");
+    const deciding = readHub(
+      changed((catalog) => {
+        catalog.evaluators.find((e: Any) => e.key === "calo.shower_shape").required = true;
+      }),
+    );
+    expect(of("calo.shower_shape", deciding).text).toMatch(
+      /implementation: .*\n {4}required: true\n/,
+    );
+
     // each role that takes several samples has its own
     const changedRoles = readHub(
       changed((catalog) => {

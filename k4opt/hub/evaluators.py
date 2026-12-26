@@ -143,6 +143,7 @@ def evaluator_entry(hub: Hub, reference: str, cls: Any) -> Entry:
         "summary": summary or None,
         "applies": applicability(docstring),
         "labels": labels,
+        "required": getattr(cls, "required", False),
         "stage": declaration.stage,
         "collections": [
             {"name": role, "type": each.type, "default": each.default, "about": each.about}

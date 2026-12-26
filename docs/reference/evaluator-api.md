@@ -36,6 +36,7 @@ the helpers below. Attributes must be plain data on the class.
 | `version` | The version of what the metrics mean. Change it when their definition changes. |
 | `title` | The measurement in a few words, for people who look for one. |
 | `labels` | Group → list of labels, such as `{"Detector": ["ECAL"]}`. What k4OptHub sorts evaluators by; k4opt itself takes any. |
+| `required` | `True` for a check that should decide whether a candidate is valid, such as one for overlaps. k4OptHub then shows it with `required: true`; k4opt itself goes by the problem file. |
 | `stage` | The stage it reads (`simulation`, `reconstruction`). Omit for an evaluator that reads no stage. |
 | `collections` | Role → `Collection(type, default=None)`. The type is an EDM4hep type without `edm4hep::` (`"SimCalorimeterHit"`), or a link (`"Link<ReconstructedParticle,MCParticle>"`). The problem names the collection of each role; a `default` makes that optional. For a combined evaluator, the collections of the stage its roles read. |
 | `settings` | Key → a type (`str`, `int`, `float`, `bool`, `list`, `dict`) for a required setting, a default value for an optional one, or `Quantity(unit, default=...)` for a number with a unit. `Setting(type or default, about="...")` also says what it is. |

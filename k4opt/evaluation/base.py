@@ -9,6 +9,8 @@ anyway:
 * ``title`` names the measurement in words, and ``labels = {"Detector": ["ECAL"]}`` says what it is
   for; a :class:`~k4opt.evaluation.Setting`, a ``Quantity``, a ``Collection`` and a ``Role`` take
   ``about``, what each is: for those who look for an evaluator and have to fill these in;
+* ``required = True`` says that a problem should mark it ``required: true``, as for a check whose
+  failure makes a candidate useless; the problem decides, and k4OptHub shows it with the mark;
 * ``collections = {"hits": Collection("SimCalorimeterHit")}`` declares the EDM4hep collections
   the evaluator reads from the file of its stage, by role: the problem names each one (or a
   ``default`` does), and ``self.events(request)`` yields every event with them as attributes
@@ -149,6 +151,7 @@ class Evaluator:
     version: str
     title: str | None = None
     labels: Mapping[str, Sequence[str]] | None = None
+    required: bool = False
     stage: str | None = None
     collections: Mapping[str, Collection] | None = None
     settings: Mapping[str, object] | None = None

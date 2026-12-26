@@ -322,6 +322,7 @@ def test_the_title_of_a_problem_comes_from_titles_yaml(make: Make) -> None:
 SAID = EVALUATOR.replace(
     '    collections = {"hits": Collection("SimCalorimeterHit", default="Hits")}\n',
     """    title = "A thing"
+    required = True
     labels = {"Events": ["Photons"], "Detector": ["ECAL"]}
     collections = {"hits": Collection("SimCalorimeterHit", default="Hits", about="The hits")}
 """,
@@ -332,7 +333,7 @@ LABELS = "Detector: [ECAL, Tracker]\nEvents: [Photons]\n"
 def test_an_evaluator_says_its_title_and_labels_and_what_to_fill_in(make: Make) -> None:
     made = make({"labels.yaml": LABELS, "evaluators/thing.py": SAID})
     thing = made.entry("evaluators", "calo.thing")
-    assert thing["title"] == "A thing"
+    assert thing["title"] == "A thing" and thing["required"] is True
     assert made.json["labels"] == ["Detector", "Events"]
     assert thing["labels"] == [  # in the order of labels.yaml
         {"group": "Detector", "labels": ["ECAL"]},
@@ -351,6 +352,7 @@ def test_an_evaluator_says_its_title_and_labels_and_what_to_fill_in(make: Make) 
 def test_an_evaluator_that_says_nothing_of_itself_is_listed_too(make: Make) -> None:
     thing = make().entry("evaluators", "calo.thing")
     assert thing["title"] == "A measurement" and thing["labels"] == []
+    assert thing["required"] is False
 
 
 @pytest.mark.parametrize(

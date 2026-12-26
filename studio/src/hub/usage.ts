@@ -91,6 +91,7 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
   };
   const lines = [
     `implementation: ${file}:${evaluator.class}`,
+    ...(evaluator.required ? ["required: true"] : []),
     ...(stage === null ? [] : [`stage: ${stage}`, samples()]),
     ...mapping(
       "collections",

@@ -134,6 +134,8 @@ def test_the_roles_of_a_declaration_keep_each_kind() -> None:
     [
         ({"title": " "}, "title must be a text"),
         ({"title": 3}, "title must be a text"),
+        ({"required": "yes"}, "required must be True or False"),
+        ({"required": None}, "required must be True or False"),
         ({"labels": ["ECAL"]}, "declare a list for each group"),
         ({"labels": {"Detector": "ECAL"}}, "declare a list for each group"),
         ({"labels": {"Detector": [3]}}, "declare a list for each group"),

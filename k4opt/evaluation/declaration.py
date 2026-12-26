@@ -34,7 +34,7 @@ from k4opt.frozen import FrozenMap, Json
 from k4opt.usercode import raised
 
 DECLARED = (
-    "name", "version", "title", "labels", "stage", "collections", "settings", "metrics",
+    "name", "version", "title", "labels", "required", "stage", "collections", "settings", "metrics",
     "artifacts", "roles",
 )  # fmt: skip
 """What an evaluator class declares, as plain data on the class."""
@@ -442,6 +442,9 @@ def check_class(cls: object) -> type:
     title = getattr(cls, "title", None)
     if title is not None and (not isinstance(title, str) or not title.strip()):
         raise EvaluationContractError(f"{label}.title must be a text, got {title!r}")
+    required = getattr(cls, "required", False)
+    if not isinstance(required, bool):
+        raise EvaluationContractError(f"{label}.required must be True or False, got {required!r}")
     try:
         declared_labels(cls)
     except EvaluationContractError as exc:
