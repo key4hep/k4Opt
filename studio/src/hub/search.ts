@@ -68,7 +68,7 @@ export function indexHub(hub: Hub): Indexed[] {
           : problems.flatMap((problem) => problem.samples);
     const terms: Term[] = [
       { what: "Name", text: entry.title, isShown: true, weight: 8 },
-      { what: "Name", text: entry.key, isShown: entry.kind === "evaluator", weight: 6 },
+      { what: "Name", text: entry.key, isShown: false, weight: 6 },
       ...detectors.map(({ model }) => ({
         what: "Detector",
         text: model,
@@ -86,7 +86,7 @@ export function indexHub(hub: Hub): Indexed[] {
       true,
     );
     if (entry.kind === "evaluator") {
-      add("Text", [entry.summary], 3, true);
+      add("Measures", [entry.summary], 3);
       entry.metrics.forEach(({ name }, i) => {
         add("Metric", [metricName(name)], 5, i < SHOWN_METRICS);
       });
@@ -111,8 +111,6 @@ export function indexHub(hub: Hub): Indexed[] {
       add(
         "Configuration",
         configurations.map(({ name }) => name),
-        2,
-        true,
       );
       add("Author", entry.authors);
       add(

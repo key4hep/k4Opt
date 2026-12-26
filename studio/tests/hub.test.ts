@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { linkToHub, readHubLink } from "../src/hub/link";
+import { type HubLink, linkToHub, readHubLink } from "../src/hub/link";
 import { entriesOf, readHub, sourceOf } from "../src/hub/read";
 import { indexHub, search } from "../src/hub/search";
-import { chainOf, closingQuestion, detectorOf, energiesOf, samplesOf } from "../src/hub/words";
+import {
+  applicability,
+  chainOf,
+  closingQuestion,
+  detectorOf,
+  energiesOf,
+  samplesOf,
+} from "../src/hub/words";
 import written from "./hub.json";
 
 // biome-ignore lint/suspicious/noExplicitAny: a test changes any part of a catalog
@@ -61,9 +68,12 @@ describe("an address of the Hub", () => {
   it.each([
     ["", null],
     ["?q=photon", null],
-    ["?hub", { query: "" }],
-    ["?hub=", { query: "" }],
-    ["?hub&q=photon+energy", { query: "photon energy" }],
+    ["?hub", { query: "", kind: "study" }],
+    ["?hub=", { query: "", kind: "study" }],
+    ["?hub&kind=samples", { query: "", kind: "samples" }],
+    ["?hub&kind=other", { query: "", kind: "study" }],
+    ["?hub&q=photon+energy", { query: "photon energy", kind: null }],
+    ["?hub&q=photon&kind=study", { query: "photon", kind: "study" }],
     ["?hub=calo.photon", { key: "calo.photon" }],
     ["?hub=studies%2Fcld%2Fpi0", { key: "studies/cld/pi0" }],
     ["?study=x&hub=calo.photon", null], // links to results stay what they are
@@ -72,8 +82,14 @@ describe("an address of the Hub", () => {
   });
 
   it("is written as it is read", () => {
-    for (const link of [{ query: "" }, { query: "γ & π⁰ 50%" }, { key: "problems/a+b.yaml" }])
-      expect(readHubLink(linkToHub(link))).toEqual(link);
+    const links: HubLink[] = [
+      { query: "", kind: "study" },
+      { query: "", kind: "evaluator" },
+      { query: "γ & π⁰ 50%", kind: null },
+      { query: "photon", kind: "study" },
+      { key: "problems/a+b.yaml" },
+    ];
+    for (const link of links) expect(readHubLink(linkToHub(link))).toEqual(link);
   });
 });
 
@@ -142,5 +158,11 @@ describe("what is said of an entry", () => {
       "What about others?",
     );
     expect(closingQuestion("No question.")).toBe("No question.");
+  });
+
+  it("keeps where an evaluator does not apply when it shortens the text", () => {
+    const text =
+      "**For which.** Layered ones, e.g. ALLEGRO. More of it. It does not apply to CLD. End.";
+    expect(applicability(text)).toBe("Layered ones, e.g. ALLEGRO. It does not apply to CLD.");
   });
 });

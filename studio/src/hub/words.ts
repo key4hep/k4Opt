@@ -5,14 +5,14 @@ import { exact, type Scalar, shownUnit } from "../results/format";
 import type { Binding, Hub, Kind, Parameter, Problem, Reach, Sample, Study } from "./read";
 
 export const KINDS: Record<Kind, { one: string; many: string; about: string }> = {
-  study: { one: "Study", many: "Studies", about: "One design question each, ready to run" },
+  study: { one: "Study", many: "Studies", about: "Design questions, ready to run" },
   problem: {
     one: "Problem",
     many: "Problems",
-    about: "A detector, what varies, how it is measured",
+    about: "What can vary in a detector, and how it is measured",
   },
   samples: { one: "Samples", many: "Samples", about: "Particles to simulate" },
-  evaluator: { one: "Evaluator", many: "Evaluators", about: "Measurements made on each design" },
+  evaluator: { one: "Evaluator", many: "Evaluators", about: "Measurements of a design" },
 };
 
 const distinct = <T>(items: T[]) => [...new Set(items)];
@@ -64,6 +64,18 @@ export function directionOf(samples: Sample[]): string | null {
 /** The question a text ends with, which its first sentences lead to. */
 export const closingQuestion = (text: string) =>
   /(?:^|[.!?]\s+)([^.!?]*(?:\.\d[^.!?]*)*\?)$/.exec(text)?.[1] ?? text;
+
+const sentences = (text: string) =>
+  text.replace(/\s+/g, " ").split(/(?<=[.!?])(?<!\b(?:e\.g|i\.e|vs)\.) (?=[A-Z`*])/);
+
+/** The first sentence of a text. */
+export const firstSentence = (text: string) => sentences(text)[0] ?? text;
+
+/** What a text on applicability says first, and where it says that it does not apply. */
+export const applicability = (text: string) =>
+  sentences(text.replace(/^\*\*[^*]+\*\*\s*/, ""))
+    .filter((each, i) => i === 0 || /\bnot apply\b/.test(each))
+    .join(" ");
 
 /** `% sqrt(GeV)` as `% √GeV`; nothing for a number without a unit. */
 export const unitText = (unit: string) => (shownUnit(unit) ?? "").replace("sqrt(GeV)", "√GeV");
