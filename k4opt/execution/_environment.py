@@ -41,6 +41,7 @@ import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from functools import partial
 from pathlib import Path
+from types import MappingProxyType
 from typing import NamedTuple
 
 import k4opt
@@ -85,7 +86,8 @@ class Frozen(NamedTuple):
     of; the variables left out because their values look like ``secrets``; the entries of ``PATH``
     left out because the batch machines do not see them (``unseen``); where the software lies that
     could have been copied and stays in place (``kept``); what the copies of builds, by their
-    names, were made from (``originals``); and ``why`` software is kept, where that is known."""
+    names, were made from (``originals``); ``why`` software is kept, where that is known; and
+    what the copies of directories of Python ``code`` were made from."""
 
     lines: tuple[str, ...]
     parts: tuple[Part, ...]
@@ -94,6 +96,7 @@ class Frozen(NamedTuple):
     kept: tuple[str, ...]
     originals: Mapping[str, str]
     why: Mapping[str, str]
+    code: Mapping[str, str] = MappingProxyType({})
 
 
 def frozen(into: Path, unreachable: Unreachable, bar: Bar | None = None) -> Frozen:
@@ -114,6 +117,7 @@ class _Copier:
         self.made: dict[str, str] = {}  # where each directory that was asked for is found
         self.stay: dict[str, str] = {}  # those not copied, in order, and why if known
         self.builds: dict[str, str] = {}  # the copy of each local build
+        self.code: dict[str, str] = {}  # what each copy of a directory of modules was made from
         self.refused: list[str] = []  # the local builds that stay, whole
         early = _asked_first()
         found = overlays.editables(overlays.sites())
@@ -190,7 +194,9 @@ class _Copier:
             self.stay[entry] = _builds.TOO_LARGE
             return entry
         files |= {name: path for name, path in beside.items() if taken(name)}
-        return str(self.part("python", files, entry))
+        copy = self.part("python", files, entry)
+        self.code[copy.name] = real
+        return str(copy)
 
     def not_copied(self, entry: str) -> set[str]:
         """The top-level names of ``entry`` that are not copied with it: k4opt, which is copied
@@ -432,7 +438,8 @@ class _Copier:
         hooked = "Python would not import a copy of what pip install -e put there"
         why = {each.project: hooked for each in self.kept}
         why |= {path: reason for path, reason in self.stay.items() if reason}
-        return Frozen(tuple(lines), parts, tuple(secret), tuple(unseen), kept, originals, why)
+        left_out = (tuple(secret), tuple(unseen))
+        return Frozen(tuple(lines), parts, *left_out, kept, originals, why, self.code)
 
 
 def _same(one: str | Path, other: str | Path) -> bool:

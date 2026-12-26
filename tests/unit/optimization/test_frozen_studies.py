@@ -438,7 +438,10 @@ def test_a_study_elsewhere_reuses_a_stage_unless_a_file_it_read_changed(
     """Each study has copies of its own, and those of the first never change: what a job read there
     is compared with this study's copy of the same file, a module Python has compiled included."""
     scan = Scan(tmp_path, slurm)
-    scan.shell.path.insert(0, str(FAKE_STACK / "python"))
+    tools = tmp_path / "tools"
+    write(tools / "mytool.py", "A = 1\n")
+    write(tools / "notes.txt", "one\n")
+    scan.shell.path[:0] = [str(FAKE_STACK / "python"), str(tools)]
     fake = FAKE_STACK / "bin" / "k4run"
     runs_the_job = f"""\
         #!/usr/bin/env python3
@@ -492,6 +495,7 @@ def test_a_study_elsewhere_reuses_a_stage_unless_a_file_it_read_changed(
         return {name: "reused" in stages[name] for name in ("simulation", "reconstruction")}
 
     write(scan.workspace / "evaluators" / "helper.py", "WHERE = 'after'\n")  # which neither read
+    write(tools / "notes.txt", "two\n")  # nor this, beside a module
     assert reused("same") == {"simulation": True, "reconstruction": True}
     write(scan.workspace / "reco" / "calibration.txt", "2\n")
     assert reused("calibration") == {"simulation": True, "reconstruction": False}

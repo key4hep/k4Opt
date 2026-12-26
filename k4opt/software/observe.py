@@ -48,6 +48,7 @@ import os
 import re
 import shutil
 import stat
+import sys
 import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -113,8 +114,8 @@ _PACKAGE = re.compile(
 directory links to when the build is shared, ``ROOT/6.40.04-edf55``): the package's name and
 version."""
 
-_COMPILED = re.compile(r"/__pycache__/([^/]+)\.(?!opt-)[^/.]+(?:\.opt-[^/.]+)?\.pyc$")
-"""What Python compiled of the module ``\\1.py`` one directory up."""
+_COMPILED = re.compile(r"/([^/]+)\.(?!opt-)[^/.]+(?:\.opt-[^/.]+)?\.pyc$")
+"""What Python compiled of the module ``\\1.py``, by its name."""
 _REGISTRY = (".rootmap", ".components")
 """Files every package on the library path has read, whether its code runs or not: the registries
 ROOT and Gaudi look a plugin up in."""
@@ -973,8 +974,8 @@ def footprint(
     these, wherever it is, unless a process read it before that process wrote it: then it was
     there before the run, which changed it, and is read with no identity. A path it failed to
     find stays missing though it exists now, unless it made it: another process may have, while
-    it ran. Only ``__pycache__`` is never missing: Python
-    checks what it finds there against the source, whoever wrote it.
+    it ran. Only what Python keeps of the modules it compiled (:func:`_compiled`) is never missing:
+    it checks what it finds there against the source, whoever wrote it.
     Traces in which no program started are incomplete, whatever they say: every run starts one,
     so they are what a tracer that died or a full disk left. A path relative to the working
     directory of a process, which the trace does not place (``access("name")``), is taken from
@@ -983,11 +984,28 @@ def footprint(
     return _footprint(trace, level, own, since, cwd)[0]
 
 
+def _compiled(path: str) -> str | None:
+    """Where ``path``, which Python keeps of what it compiled, would be beside the modules: without
+    its ``__pycache__``, or the directory ``PYTHONPYCACHEPREFIX`` names, which holds the
+    directories of all modules; ``None`` for any other path."""
+    prefix = sys.pycache_prefix or os.environ.get("PYTHONPYCACHEPREFIX")
+    for root in () if not prefix else (os.path.abspath(prefix), os.path.realpath(prefix)):
+        if _under(path, [root]):
+            return path.removeprefix(root.rstrip("/"))
+    parts = path.split("/")
+    if "__pycache__" not in parts:
+        return None
+    return "/".join(part for part in parts if part != "__pycache__")
+
+
 def source_of(path: str) -> str:
     """The module that ``path`` is the compiled file of (``__pycache__/x.cpython-314.pyc``), if it
     is there, else ``path``: Python compiles an edited module at its next import, so until then the
     compiled file says nothing of the edit."""
-    source = _COMPILED.sub(r"/\1.py", path)
+    beside = _compiled(path)
+    if beside is None or not _COMPILED.search(beside):
+        return path
+    source = _COMPILED.sub(r"/\1.py", beside)
     return source if os.path.exists(source) else path
 
 
@@ -1013,9 +1031,9 @@ def _footprint(
 
     read = {path: identity(path, since) for path in map(source_of, kept(seen.read))}
     # read before the process that read it wrote it, by it or another: what it held before the
-    # run cannot be told now, so the footprint never holds (Python checks its __pycache__)
+    # run cannot be told now, so the footprint never holds (Python checks what it compiled)
     for path in seen.early:
-        exempt = _under(path, skipped) or "__pycache__" in path.split("/")
+        exempt = _under(path, skipped) or _compiled(path) is not None
         if path in seen.written and not exempt:
             read[path] = None
     for path in kept(seen.ran):  # a program started through a link retargeted since: not known
@@ -1027,7 +1045,7 @@ def _footprint(
             continue
         path = source_of(name)
         read[path] = identity(path, since) if _steady(name, reached, since) else None
-    absent = [path for path in kept(seen.missing) if "__pycache__" not in path.split("/")]
+    absent = [path for path in kept(seen.missing) if _compiled(path) is None]
     absent += [path for path in seen.sockets if path not in seen.written and path not in absent]
     made = [path for path in sorted(seen.written) if not _under(path, skipped)]
     # found by looking, not opened: the file read, if it was, says more than that it is there
@@ -1036,7 +1054,7 @@ def _footprint(
     there = {
         path: tuple(how for how in seen.looked[path] if how not in _FOUND or path not in read)
         for path in sorted(kept(seen.looked))
-        if "__pycache__" not in path.split("/")
+        if _compiled(path) is None
     }
     there = {path: asked for path, asked in there.items() if asked}
     found = Footprint(

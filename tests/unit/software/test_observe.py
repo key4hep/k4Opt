@@ -705,6 +705,23 @@ def test_a_compiled_module_that_was_read_is_compared_by_its_source(
     assert set(footprint(run, "files", []).read) == {str(real / cached), str(link / cached)}
 
 
+def test_a_module_compiled_in_a_directory_of_one_s_own_is_compared_by_its_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prefix = tmp_path / "pyc"
+    monkeypatch.setattr(sys, "pycache_prefix", str(prefix))  # PYTHONPYCACHEPREFIX
+    source = tmp_path / "helper.v2.py"
+    source.write_text("LOW = 1\n")
+    cached = Path(f"{prefix}{tmp_path}", "helper.v2.cpython-314.pyc")
+    cached.parent.mkdir(parents=True)
+    cached.write_bytes(b"compiled")
+    other = cached.with_name("other.cpython-314.pyc")
+    found = footprint(traces(tmp_path / "raw", opened(cached), failed(other)), "files", [])
+    assert set(found.read) == {str(source)} and found.missing == ()
+    source.write_text("LOW = 2\n")
+    assert found.changes() == [f"{source} changed"]
+
+
 def test_what_could_not_be_identified_never_holds(tmp_path: Path) -> None:
     gone = tmp_path / "gone"
     found = footprint(traces(tmp_path / "raw", opened(gone)), "files", [])

@@ -136,10 +136,10 @@ def _of_this_study(footprint: Footprint, before: Mapping[str, Any]) -> tuple[Foo
     whatever became of the files it was made from. Also the paths that are so of this study, on
     whatever machine the stage ran.
 
-    A study has one copy of its workspace. A build is the one now copied from the same directory;
-    other software is the same only in a copy of the same name, which is that of its content. What
-    is in none of these is read with no identity, so that the footprint does not hold; so is a file
-    that two of its paths lead to, if they were not alike."""
+    A study has one copy of its workspace. A build, or a directory of modules, is the one now copied
+    from the same directory; other software is the same only in a copy of the same name, which is
+    that of its content. What is in none of these is read with no identity, so that the footprint
+    does not hold; so is a file that two of its paths lead to, if they were not alike."""
     from k4opt.execution._where import launched_with
 
     copies = (launched_with() or {}).get("snapshot") or {}

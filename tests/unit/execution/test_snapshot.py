@@ -1691,7 +1691,7 @@ def test_what_a_stage_read_in_another_study_s_copies_is_looked_for_in_this_one_s
     # beside an output of any name, and on another machine, whose own disks are not looked at here
     old, new = (tmp_path / each / ".k4opt" / "snapshots" for each in ("x=1, a;b", "new"))
     monkeypatch.setattr(_reuse, "checkable_here", lambda ran: lambda path: False)
-    a, b, c, d = (f"{digit * 16}" for digit in "abcd")
+    a, b, c, d, e = (f"{digit * 16}" for digit in "abcde")
     run = tmp_path / "x=1, a;b" / "scan" / "trial"
 
     def held(files: dict[str, str], missing: tuple[str, ...] = ()) -> str | None:
@@ -1712,11 +1712,14 @@ def test_what_a_stage_read_in_another_study_s_copies_is_looked_for_in_this_one_s
         return None if why is None else why.removeprefix("what its stage read differs now: ")
 
     # the build in /one was edited, the one in /two was not; both have a table
-    launch = {"snapshot": {"originals": {f"build-{a}": "/one", f"build-{b}": "/two"}}}
+    made = {f"build-{a}": "/one", f"build-{b}": "/two", f"python-{d}": "/tools"}
+    launch = {"snapshot": {"originals": made}}
     write(run.parent / "launch.json", json.dumps(launch))
     for name, text in {
         f"workspace-{b}/calib": "1",
         f"python-{a}/pkg.py": "1",
+        f"python-{e}/cuts.txt": "2",
+        f"python-{e}/tool.py": "1",
         f"build-{c}/table": "1",
         f"build-{c}/edited": "2",
         f"build-{b}/table": "2",
@@ -1725,14 +1728,15 @@ def test_what_a_stage_read_in_another_study_s_copies_is_looked_for_in_this_one_s
     snapshot = {
         "root": str(new),
         "workspace": f"workspace-{b}",
-        "software": [f"python-{a}", f"build-{b}", f"build-{c}"],
-        "originals": {f"build-{c}": "/one", f"build-{b}": "/two"},
+        "software": [f"python-{a}", f"python-{e}", f"build-{b}", f"build-{c}"],
+        "originals": {f"build-{c}": "/one", f"build-{b}": "/two", f"python-{e}": "/tools"},
     }
     monkeypatch.setattr(_where, "_LAUNCH", [{"snapshot": snapshot}])
     same = {f"workspace-{a}/calib": "1", f"python-{a}/pkg.py": "1"}
-    same |= {f"build-{a}/table": "1", f"build-{b}/table": "2"}
+    same |= {f"build-{a}/table": "1", f"build-{b}/table": "2", f"python-{d}/tool.py": "1"}
     assert held(same, (f"build-{a}/lib/libY.so",)) is None
     assert held({f"workspace-{a}/calib": "0"}) == f"{new}/workspace-{b}/calib changed"
+    assert held({f"python-{d}/cuts.txt": "1"}) == f"{new}/python-{e}/cuts.txt changed"
     assert held({f"build-{a}/edited": "1"}) == f"{new}/build-{c}/edited changed"
     assert held({}, (f"build-{a}/table",)) == f"{new}/build-{c}/table appeared"
     # other packages, or a build of another directory: where the file would be is not known
