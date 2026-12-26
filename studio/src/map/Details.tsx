@@ -2,7 +2,7 @@
 // and what it depends on and influences: every dependency, also one another path implies and the
 // map does not draw.
 
-import { number } from "../results/format";
+import { exact, number, type Scalar } from "../results/format";
 import { evaluatorSays } from "./Cards";
 import {
   bestOf,
@@ -40,7 +40,7 @@ function shown(value: unknown): string {
       .map(([name, each]) => `${name} ${shown(each)}`)
       .join("; ");
   }
-  return String(value);
+  return exact(value as Scalar);
 }
 
 const KIND_NAMES: Record<Thing["kind"], string> = {
@@ -381,7 +381,7 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
                   <td>{t.n}</td>
                   <td>
                     {t.at
-                      .map((v) => (typeof v === "number" ? +v.toPrecision(4) : String(v)))
+                      .map((v) => (typeof v === "number" ? +v.toPrecision(4) : exact(v as Scalar)))
                       .join(", ")}
                   </td>
                   <td>

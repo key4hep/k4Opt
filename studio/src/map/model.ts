@@ -2,6 +2,7 @@
 // what its trials recorded. No scientific rule is decided here: which tasks exist, what they read,
 // how often they run anew and which samples are alike come from the map (map/read.ts).
 
+import { exact, type Scalar } from "../results/format";
 import { type Measured, measured, titled } from "../results/names";
 import { fields, list, ReadError, type Results, text } from "../results/read";
 import { type MapData, type MapEdge, type MapNode, readMap, resolve } from "./read";
@@ -225,6 +226,9 @@ function make(results: Results): { model: Model } | { problem: string } {
 const number = (value: unknown) =>
   typeof value === "number" ? String(+value.toPrecision(6)) : String(value);
 
+/** A value to choose from, or a fixed one, as the results write it: rounded, it could be another's. */
+const exactly = (value: unknown) => exact(value as Scalar);
+
 /** A unit as it is written beside a value; none for a pure number. */
 export function unitOf(unit: unknown): string {
   return typeof unit !== "string" || unit === "1" ? "" : unit.replace("sqrt(GeV)", "√GeV");
@@ -344,11 +348,11 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
         title: typeof held.title === "string" ? held.title : name,
         unit: unitOf(held.unit),
         level,
-        values: domain?.values === undefined ? null : list(domain.values, name).map(number),
+        values: domain?.values === undefined ? null : list(domain.values, name).map(exactly),
         domain: domain?.values === undefined ? null : list(domain.values, name),
         range: range === null ? null : [number(range[0]), number(range[1])],
         bounds: range === null ? null : [Number(range[0]), Number(range[1])],
-        fixed: Object.hasOwn(fixed, name) ? number(fixed[name]) : null,
+        fixed: Object.hasOwn(fixed, name) ? exactly(fixed[name]) : null,
         sets: [
           ...new Set(
             edges.flatMap((e) => (e.kind === "sets" && e.parameter === name ? [e.what ?? ""] : [])),

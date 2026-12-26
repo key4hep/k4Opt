@@ -269,12 +269,16 @@
   margin-top: auto;
 }
 .map .values span {
+  overflow: hidden;
+  max-width: 100%;
   padding: 2px 7px;
   border-radius: 7px;
   background: var(--map-card-2);
   box-shadow: inset 0 0 0 1px var(--map-edge);
   font-size: 11.5px;
   font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .map .values .quiet {
   background: none;
@@ -736,7 +740,7 @@
   gap: 2px;
   padding-right: 8px;
 }
-.map .alike .name small {
+.map .outcome header small {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -864,6 +868,7 @@
 }
 .chosen span {
   flex: 1;
+  min-width: 0;
   text-align: center;
 }
 .chosen i {
@@ -872,8 +877,11 @@
   background: color-mix(in srgb, var(--c) 80%, transparent);
 }
 .map .chosen small {
+  overflow: hidden;
   margin-top: 3px;
   font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .chosen em {
   color: var(--map-muted);

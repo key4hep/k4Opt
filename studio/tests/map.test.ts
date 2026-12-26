@@ -1373,3 +1373,30 @@ describe("the model of a detector", () => {
     expect(detectorOf("CLD_o2_v09.xml")).toBeUndefined();
   });
 });
+
+describe("the values a parameter is chosen from", () => {
+  const withValues = (values: unknown[]) => {
+    const data: Any = structuredClone(grid);
+    const [name = ""] = Object.keys(data.study.optimization.parameters);
+    data.study.optimization.parameters[name] = { values };
+    delete data.study.problem.definition.parameters[name].unit;
+    const model = modelOf(data);
+    const box = layDeck(model, NO_FOLDS).boxes.find((b) => b.key === `parameter:${name}`);
+    return { h: box?.h ?? 0, values: model.params.find((p) => p.name === name)?.values };
+  };
+
+  it("are written as the results write them", () => {
+    expect(withValues([true, false, 1234567, 10.0000001]).values).toEqual([
+      "True",
+      "False",
+      "1234567",
+      "10.0000001",
+    ]);
+  });
+
+  it("have a card as high as the lines they take", () => {
+    const one = withValues(["Pb", "W"]).h;
+    expect(withValues(["Tungsten", "Steel", "Lead", "Copper alloy"]).h).toBe(one + 24);
+    expect(withValues(["Pb", "x".repeat(90)]).h).toBe(one + 24); // cut off, on a line of its own
+  });
+});
