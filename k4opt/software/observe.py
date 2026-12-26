@@ -1014,6 +1014,36 @@ def source_of(path: str) -> str:
     return source if os.path.exists(source) else path
 
 
+def _identified_by(path: str) -> tuple[str, ...]:
+    """The files that say what a stage that read ``path`` read: the source, of a compiled module
+    (:func:`source_of`), and the compiled file too if it may be of an earlier source."""
+    source = source_of(path)
+    return (source, path) if source != path and _outdated(path, source) else (source,)
+
+
+def _outdated(path: str, source: str) -> bool:
+    """Whether Python takes the compiled file ``path`` for that of ``source`` though the source
+    changed after it was compiled. Python compares the time of the source in whole seconds and its
+    size, so an edit that keeps both goes unnoticed, or nothing at all (``unchecked-hash``). Files
+    copied with their times look the same: the compiled file is then one more file to compare."""
+    if not _undeclared(path):  # the stack's or the system's, which nobody edits
+        return False
+    try:
+        made, of = os.stat(path), os.stat(source)
+        if max(of.st_mtime_ns, of.st_ctime_ns) < made.st_mtime_ns:
+            return False
+        with open(path, "rb") as file:
+            head = file.read(16)
+    except OSError as exc:
+        if is_io_failure(exc):
+            raise
+        return False
+    flags, seconds, size = (int.from_bytes(head[at : at + 4], "little") for at in (4, 8, 12))
+    if len(head) < 16 or flags:
+        return flags == 1  # by a hash, not checked; 3: checked at each import
+    return (seconds, size) == (int(of.st_mtime) & 0xFFFFFFFF, of.st_size & 0xFFFFFFFF)
+
+
 def _footprint(
     trace: Path, level: Observation, own: Sequence[Path], since: int | None, cwd: Path | None
 ) -> tuple[Footprint, _Seen]:
@@ -1034,7 +1064,8 @@ def _footprint(
         if len(seen.unreadable) < _UNREADABLE:
             seen.unreadable.append(f"opened by a path relative to an unknown directory: {path}")
 
-    read = {path: identity(path, since) for path in map(source_of, kept(seen.read))}
+    inputs = (each for path in kept(seen.read) for each in _identified_by(path))
+    read = {path: identity(path, since) for path in inputs}
     # read before the process that read it wrote it, by it or another: what it held before the
     # run cannot be told now, so the footprint never holds (Python checks what it compiled)
     for path in seen.early:
@@ -1048,8 +1079,8 @@ def _footprint(
         reached = seen.aliases[name]
         if reached in seen.written or _under(reached, IGNORED) or name in read:
             continue
-        path = source_of(name)
-        read[path] = identity(path, since) if _steady(name, reached, since) else None
+        for path in _identified_by(name):
+            read[path] = identity(path, since) if _steady(name, reached, since) else None
     absent = [path for path in kept(seen.missing) if _compiled(path) is None]
     absent += [path for path in seen.sockets if path not in seen.written and path not in absent]
     made = [path for path in sorted(seen.written) if not _under(path, skipped)]

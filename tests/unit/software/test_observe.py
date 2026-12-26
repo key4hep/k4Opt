@@ -8,6 +8,8 @@ import gzip
 import hashlib
 import json
 import os
+import py_compile
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -720,6 +722,32 @@ def test_a_module_compiled_in_a_directory_of_one_s_own_is_compared_by_its_source
     assert set(found.read) == {str(source)} and found.missing == ()
     source.write_text("LOW = 2\n")
     assert found.changes() == [f"{source} changed"]
+
+
+@pytest.mark.parametrize("mode", list(py_compile.PycInvalidationMode))
+def test_a_module_that_ran_as_compiled_from_an_earlier_source_is_known_by_that_too(
+    tmp_path: Path, mode: py_compile.PycInvalidationMode
+) -> None:
+    source = tmp_path / "helper.py"
+    source.write_text("LOW = 1\n")
+    os.utime(source, (10**9, 10**9))
+    cached = Path(str(py_compile.compile(str(source), invalidation_mode=mode)))
+    raw = traces(tmp_path / "raw", STARTED, opened(cached))
+    before = footprint(raw, "files", [])
+    time.sleep(0.05)  # past a tick of the kernel's clock
+    source.write_text("LOW = 2\n")  # of the same size and time
+    os.utime(source, (10**9, 10**9))
+    run = [sys.executable, "-c", "import helper; print(helper.LOW)"]
+    ran = subprocess.run(run, cwd=tmp_path, capture_output=True, text=True, check=True).stdout
+    unnoticed = mode is not py_compile.PycInvalidationMode.CHECKED_HASH
+    assert ran == ("1\n" if unnoticed else "2\n")  # what Python itself does
+    found = footprint(raw, "files", [])
+    assert before.changes() == [f"{source} changed"]
+    assert (str(cached) in found.read) is unnoticed and str(source) in found.read
+    if unnoticed:  # compiled again, it is another module
+        assert found.changes() == []
+        cached.unlink()
+        assert found.changes() == [f"{cached} went"]
 
 
 def test_any_other_file_where_modules_are_compiled_is_an_input(
