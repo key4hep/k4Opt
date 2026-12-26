@@ -1,5 +1,5 @@
-"""How a value reads: four significant digits, a count by its SI prefix, no unit of ``1``, times in
-UTC as dates read."""
+"""How a value reads: four significant digits or those its uncertainty needs, a count by its
+SI prefix, no unit of ``1``, times in UTC as dates read."""
 
 from __future__ import annotations
 
@@ -20,6 +20,12 @@ from k4opt.visualization.text import choice, duration, number, when
         (15360309.9, "mm", None, "1.536e7 mm"),
         (2.5e-6, "m", None, "2.5e-6 m"),
         (42, "events", None, "42 events"),
+        (91.18763, "GeV", 0.00214, "91.1876 ± 0.0021 GeV"),
+        (1234.5678, "GeV", 0.012, "1234.568 ± 0.012 GeV"),
+        (99.99996, "GeV", 0.01, "100 ± 0.01 GeV"),
+        (16827574.8, None, 1200.0, "16.8276 ± 0.0012 M"),
+        (0.12345, None, 0.5, "0.1235 ± 0.5"),
+        (0.0, "mm", 0.2, "0 ± 0.2 mm"),
         (12345, "mm", None, "12345 mm"),
         (12345.0, "mm", None, "12345 mm"),  # JSON read in a browser tells no 1.0 from 1
         (12340, None, None, "12.34 k"),
@@ -32,7 +38,7 @@ from k4opt.visualization.text import choice, duration, number, when
         (True, None, None, "True"),
     ],
 )
-def test_a_number_is_worded_to_four_significant_digits(
+def test_a_number_has_four_significant_digits_or_those_its_uncertainty_needs(
     value: object, unit: str | None, uncertainty: float | None, shown: str
 ) -> None:
     assert number(value, unit, uncertainty) == shown

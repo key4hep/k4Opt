@@ -72,6 +72,11 @@ NUMBERS: list[tuple[object, str | None, float | None]] = [
     (0, "mm", 0),
     (0.5, "mm", 0.125),
     (3, None, 0.35),
+    (91.18763, "GeV", 0.00214),
+    (1234.5678, "GeV", 0.012),
+    (99.99996, "GeV", 0.0995),
+    (16827574.8, None, 1200.0),
+    (1 / 3, "mm", 1e-20),
     ("tungsten", None, None),
     (True, None, None),
 ]
