@@ -2,7 +2,17 @@
 
 import { symbolOf } from "../catalog/particles";
 import { exact, type Scalar, shownUnit } from "../results/format";
-import type { Binding, Hub, Kind, Parameter, Problem, Reach, Sample, Study } from "./read";
+import type {
+  Binding,
+  Evaluator,
+  Hub,
+  Kind,
+  Parameter,
+  Problem,
+  Reach,
+  Sample,
+  Study,
+} from "./read";
 
 export const KINDS: Record<Kind, { one: string; many: string; about: string }> = {
   study: { one: "Study", many: "Studies", about: "Design questions, ready to run" },
@@ -133,3 +143,24 @@ export function eventsText(events: Map<string, number>): string {
     ? `${first.toLocaleString("en-US")} per sample`
     : `${total.toLocaleString("en-US")} in ${events.size} samples`;
 }
+
+/** The evaluators `evaluator` can read from, those whose files each of its roles asks for, and those
+ * these read from: each after those it reads. */
+export function readsFrom(hub: Hub, evaluator: Evaluator, above: Evaluator[] = []): Evaluator[] {
+  const direct = evaluator.roles.flatMap(({ artifacts }) =>
+    artifacts.length === 0
+      ? []
+      : hub.evaluators.filter(
+          (each) =>
+            each !== evaluator &&
+            !above.includes(each) &&
+            artifacts.every((name) => each.artifacts.some((artifact) => artifact.name === name)),
+        ),
+  );
+  return distinct(direct.flatMap((each) => [...readsFrom(hub, each, [...above, evaluator]), each]));
+}
+
+/** The stage of the events an evaluator measures, itself or through those it reads from; `null` for
+ * one that measures the geometry alone. */
+export const stageOf = (hub: Hub, evaluator: Evaluator): string | null =>
+  [evaluator, ...readsFrom(hub, evaluator)].find(({ stage }) => stage !== null)?.stage ?? null;

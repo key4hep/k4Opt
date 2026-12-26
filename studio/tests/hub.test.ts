@@ -8,7 +8,9 @@ import {
   closingQuestion,
   detectorOf,
   energiesOf,
+  readsFrom,
   samplesOf,
+  stageOf,
 } from "../src/hub/words";
 import written from "./hub.json";
 
@@ -144,6 +146,20 @@ describe("what is said of an entry", () => {
     ]);
     const particles = samplesOf(rejection, binding).map(({ particle }) => particle);
     expect(new Set(particles)).toEqual(new Set(["gamma", "pi0"]));
+  });
+
+  it("finds what an evaluator reads from by what it declares, not by a problem", () => {
+    const of = (key: string) => {
+      const found = hub.evaluators.find((each) => each.key === key);
+      if (!found) throw new Error(`no ${key}`);
+      return found;
+    };
+    expect(readsFrom(hub, of("calo.separation")).map(({ key }) => key)).toEqual([
+      "calo.shower_shape",
+    ]);
+    expect(stageOf(hub, of("calo.separation"))).toBe("simulation");
+    expect(readsFrom(hub, of("calo.photon"))).toEqual([]);
+    expect(stageOf(hub, of("ecal.channels"))).toBeNull();
   });
 
   it("does not make up the energies of a spectrum", () => {
