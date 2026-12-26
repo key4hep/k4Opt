@@ -23,13 +23,32 @@
 # the pure-Python packages k4opt brings into Key4hep's own Python (.k4opt/payload-*). With
 # --container, Key4hep is also set up once in that container, to show now what would fail later.
 
+# Run instead of sourced, all of this would end with its own shell
+if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
+    echo "❌ Source this script: source setup.sh"
+    exit 1
+fi
+
 K4OPT_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"  # through links: as Python says it
 export K4OPT_REPO
 
-# Leave an active venv (this one, or another) before the stack is sourced: deactivating it later
-# would restore the PATH from before it, without the stack.
-if declare -F deactivate > /dev/null; then
-    deactivate
+# Leave an active venv (this one, or another). Deactivating it restores the paths from before it:
+# those of a stack sourced since are kept. A shell started from one with an active venv has its
+# paths, but no deactivate.
+if [ -n "${VIRTUAL_ENV:-}" ]; then
+    _without_venv() { tr ':' '\n' <<< "$1" | grep -vF "${VIRTUAL_ENV}/" | paste -sd: -; }
+    _path="$(_without_venv "${PATH}")"
+    _pythonpath="$(_without_venv "${PYTHONPATH:-}")"
+    _pythonhome="${PYTHONHOME:-}"
+    if declare -F deactivate > /dev/null; then
+        deactivate
+    fi
+    unset VIRTUAL_ENV PYTHONPATH
+    export PATH="${_path}"
+    [ -z "${_pythonpath}" ] || export PYTHONPATH="${_pythonpath}"
+    [ -z "${_pythonhome}" ] || export PYTHONHOME="${_pythonhome}"
+    unset -f _without_venv
+    unset _path _pythonpath _pythonhome
 fi
 
 # Only its own options are read: sourced without any, it is given those of the script it is
@@ -95,7 +114,8 @@ echo "✅ Key4hep stack: ${KEY4HEP_STACK%/setup.sh}"
 mkdir -p ~/.local/bin
 export PATH=~/.local/bin:"${PATH}"
 
-if [ ! -f ~/.local/bin/cvmfs-venv ]; then
+# Made executable once it is complete: an interrupted download is tried again
+if [ ! -x ~/.local/bin/cvmfs-venv ]; then
     curl -fsSL --retry 5 https://raw.githubusercontent.com/jbeirer/cvmfs-venv/main/cvmfs-venv.sh -o ~/.local/bin/cvmfs-venv || {
         rm -f ~/.local/bin/cvmfs-venv
         echo "❌ Could not download cvmfs-venv."

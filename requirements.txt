@@ -12,14 +12,15 @@ python-discovery==1.9.14
 distlib==0.4.5
 filelock==4.6.1
 platformdirs==4.15.1
+packaging==26.4
 codespell==2.4.3
 pyyaml==6.0.5
-# The default strategy of k4opt optimize, Optuna's TPE sampler. Its dependencies (numpy, PyYAML,
-# packaging, tqdm, colorlog) come from the Key4hep stack.
+# The default strategy of k4opt optimize, Optuna's TPE sampler. Its dependencies (numpy, tqdm,
+# colorlog) come from the Key4hep stack.
 optuna==5.1.0
 # pytest and pytest-cov, pinned like the rest rather than taken from the nightly, which has shipped
 # an unusable pytest and a pytest-cov older than pyproject.toml asks for. Their other dependencies
-# (packaging, Pygments) come from the Key4hep stack, and so does coverage: installed here it adds
+# (Pygments) come from the Key4hep stack, and so does coverage: installed here it adds
 # a .pth file to the venv, which k4opt refuses to take to a batch system's machines.
 pytest==9.2.0
 pluggy==1.7.0
