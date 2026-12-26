@@ -1112,8 +1112,10 @@ def moved(path: Path, copy: Copied | None) -> Path:
 def progress_bar(err: TextIO, into: Path) -> Callable[[str], Callable[[int, int], None]]:
     """What draws, on ``err``, the copy of each part into ``into`` as it goes: on a terminal, a
     step redrawn in place with how many files were copied, done (``✔``) with how many and how long
-    it took (:func:`~k4opt.terminal.step_done`); a line at its start and end otherwise."""
+    it took (:func:`~k4opt.terminal.step_done`); otherwise one line in all, as the first part
+    is copied."""
     drawn = interactive(err)
+    said = [False]
     style = Style(color(err))
 
     def of(what: str) -> Callable[[int, int], None]:
@@ -1122,9 +1124,10 @@ def progress_bar(err: TextIO, into: Path) -> Callable[[str], Callable[[int, int]
 
         def show(done: int, total: int) -> None:
             if not drawn:
-                if done == 1 or done == total:
-                    word = "copied" if done == total else "copying"
-                    print(f"k4opt: {word} {what} to {into} ({done}/{total} files)", file=err)
+                if not said[0]:
+                    said[0] = True
+                    print(f"k4opt: copying what the study runs to {homed(str(into))}", file=err)
+                    err.flush()
                 return
             percent = done * 100 // max(total, 1)
             if percent == told[0] and done != total:
