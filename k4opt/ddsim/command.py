@@ -527,6 +527,12 @@ def check_particle_gun(particle_gun: Json, pending: Collection[str] = ()) -> Non
     _gun(particle_gun, pending)
 
 
+def check_partial_gun(particle_gun: Mapping[str, Json]) -> None:
+    """Raise :class:`DdsimError` for a key of ``particle_gun`` that is unknown or has a wrong value;
+    one that is missing is no error."""
+    _gun(particle_gun, [key for key in _GUN_REQUIRED if key not in particle_gun])
+
+
 def check_options(options: Mapping[str, Json], pending: Collection[str] = ()) -> None:
     """Raise :class:`DdsimError` if ``options`` (ddsim option names mapped to values) cannot be
     passed to ddsim faithfully, or set what k4opt manages; the options in ``pending``, which

@@ -30,6 +30,7 @@ Candidates of a problem are evaluated by :class:`k4opt.execution.EvaluationSessi
 their records say is read back by :mod:`k4opt.record`.
 """
 
+from k4opt.problem._samples import parse_samples
 from k4opt.problem.config import load_problem, parse_problem, read_problem, resolve_problem
 from k4opt.problem.errors import CandidateError, ProblemConfigError
 from k4opt.problem.models import (
@@ -79,6 +80,7 @@ __all__ = [
     "load_problem",
     "names",
     "parse_problem",
+    "parse_samples",
     "read_problem",
     "resolve_problem",
 ]
