@@ -82,6 +82,7 @@
 /* Within a page: as high as what it shows (StudyMap.tsx) */
 .map[data-in-page] {
   z-index: 1; /* its tools stay below the header of the page */
+  overflow: clip; /* hidden would keep its details from staying in sight */
   border: 1px solid var(--border);
   border-radius: 12px;
 }
@@ -339,6 +340,9 @@
   opacity: 0;
   touch-action: none;
   transition: opacity 0.3s;
+}
+.map[data-in-page] .geometry .picture canvas {
+  touch-action: pan-y;
 }
 .geometry .picture[data-state="shown"] canvas {
   opacity: 1;
@@ -1450,18 +1454,15 @@
 .stack .loop-name svg {
   flex: none;
 }
-/* the page scrolls, and the cards may be many: the details stay in sight, over the footer */
-.map[data-in-page]:has(> .stack ~ .details) {
-  z-index: 4;
-}
+/* the page scrolls, and the cards may be many: the details stay in sight as long as the map is */
 .map[data-in-page] .stack ~ .details {
-  position: fixed;
-  z-index: 15;
-  inset: auto 8px 8px;
+  position: sticky;
+  inset: auto;
+  bottom: calc(var(--footer) + 8px);
   width: auto;
   max-width: 560px;
   max-height: 54dvh;
-  margin: 0 auto;
+  margin: 0 auto 8px;
 }
 .map .stack .loop-name h2 {
   font-size: 16px;

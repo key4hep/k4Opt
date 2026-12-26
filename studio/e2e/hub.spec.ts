@@ -230,8 +230,39 @@ test("the header stays above a map, and a small window shows the map as a list",
   await page.setViewportSize({ width: 820, height: 900 });
   await expect(page.locator(".map .stack")).toBeVisible();
   await page.locator(".map .stack button").first().click();
-  await expect(page.locator(".map .details")).toBeInViewport({ ratio: 1 });
+  const details = page.locator(".map .details");
+  await expect(details).toBeInViewport({ ratio: 1 });
+  // they leave with the map
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect(details).not.toBeInViewport();
 });
+
+for (const width of [820, 1440])
+  test(`the details of a map lead on by keyboard at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(`./?hub=${PROBLEM}`);
+    const details = page.locator(".map .details");
+    const pressed = page.locator('.map .card[aria-pressed="true"]').first();
+    await page.locator(".map .card.geometry").click();
+    await expect(details).toBeVisible();
+    await expect(pressed).toBeInViewport();
+    const last = details.locator("li button").last();
+    const name = (await last.textContent()) ?? "";
+    await last.click();
+    await expect(details.locator("h2")).toHaveText(name);
+    await expect(details.locator("h2")).toBeFocused();
+    expect(await details.evaluate((element) => element.scrollTop)).toBe(0);
+    await page.keyboard.press("Escape");
+    await expect(details).toBeHidden();
+    await page.locator(".map .card.geometry").click();
+    await details.getByRole("button", { name: "Close" }).click();
+    await expect(page.locator(".map .card.geometry")).toBeFocused();
+    // also when the keyboard is elsewhere on the page
+    await page.locator(".map .card.geometry").click();
+    await page.getByRole("heading", { level: 1 }).last().click();
+    await page.keyboard.press("Escape");
+    await expect(details).toBeHidden();
+  });
 
 test("the list is where it was also after the browser's Back", async ({ page }) => {
   await publish(page, { "catalog.json": catalog, "hub.json": many(100) });
