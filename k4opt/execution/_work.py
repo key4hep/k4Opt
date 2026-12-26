@@ -51,7 +51,12 @@ from k4opt.execution._files import (
     portable_artifact,
     unless_read_lost,
 )
-from k4opt.execution._instances import _Bound, _instance
+from k4opt.execution._instances import (
+    _Bound,
+    _instance,
+    check_kept_nothing,
+    held_by_class,
+)
 from k4opt.execution._stages import make_stage
 from k4opt.execution._tasks import (
     Measuring,
@@ -617,10 +622,11 @@ def _evaluation(
             ) from None
     request = replace(request, workdir=workdir)
     surrounding = contextlib.nullcontext() if output is None or workdir is None else output(workdir)
-    started = None
+    started, held = None, {}
     try:
         # what its __init__ prints goes where its evaluate() prints
         with surrounding, reading() as opened:
+            held = held_by_class(bound.implementation)
             evaluator = _instance(bound)
             started = time.perf_counter()
             logged = None if output is None or workdir is None else portable(workdir, root)
@@ -650,6 +656,7 @@ def _evaluation(
         ) from exc
     assert started is not None  # an instance that cannot be created raises
     elapsed = time.perf_counter() - started
+    check_kept_nothing(bound, held)  # whatever its verdict: the next one runs all the same
     _check_result(context, task, measuring, result)
     made = artifacts(task, result, workdir)
     besides = _read_besides(context, spec, root, bound, opened, made_as)

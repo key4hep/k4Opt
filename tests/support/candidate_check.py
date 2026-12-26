@@ -2,10 +2,12 @@
 problem sets, in every request its ``check()`` (in ``CandidateCheck.checked``) and ``evaluate()``
 see, and rejects in ``check()`` a value equal to its ``reject`` setting (raises an
 ``EvaluationContractError`` for one equal to its ``refuse`` setting), for the optimizer's tests.
-It reads no stage, so it needs no simulation. Every instance is kept, in order, in
-``CandidateCheck.instances``."""
+It reads no stage, so it needs no simulation. ``CandidateCheck.instances()`` gives every instance,
+in order."""
 
 from k4opt.evaluation import EvaluationContractError, Evaluator
+
+_INSTANCES = []  # not on the class, which an evaluation must not change
 
 
 class CandidateCheck(Evaluator):
@@ -14,12 +16,15 @@ class CandidateCheck(Evaluator):
     settings = {"x": float, "reject": -1.0, "refuse": -1.0}
     metrics = {("analysis", "seen"): "1"}
 
-    instances = []
     checked = []
 
     def __init__(self):
         self.evaluated = []
-        CandidateCheck.instances.append(self)
+        _INSTANCES.append(self)
+
+    @staticmethod
+    def instances():
+        return _INSTANCES
 
     @classmethod
     def check(cls, request):
