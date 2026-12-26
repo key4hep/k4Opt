@@ -108,6 +108,7 @@ test("Back returns to the list as it was", async ({ page }) => {
   await page.goBack();
   await expect(opened).toBeFocused();
   await expect.poll(() => scrolled(page)).toBe(y);
+  await page.waitForTimeout(200); // coming back to the place is no scrolling of the reader's
   await page.goForward();
   await expect(heading(page)).toHaveText("Made up 60");
   await page.getByRole("link", { name: "Hub", exact: true }).last().click();

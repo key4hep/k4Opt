@@ -84,14 +84,18 @@ export function Hub({ hub, entries, at, onMove: moveTo, onPlace, onOpen }: Props
     let timer = 0;
     const scrolled = () => {
       clearTimeout(timer);
-      timer = window.setTimeout(() => onPlace(placeNow()), 100);
+      timer = window.setTimeout(() => {
+        const now = placeNow();
+        // coming back to the place is no scrolling of the reader's
+        onPlace(now.y === left.y ? left : now);
+      }, 100);
     };
     window.addEventListener("scroll", scrolled);
     return () => {
       clearTimeout(timer);
       window.removeEventListener("scroll", scrolled);
     };
-  }, [onPlace]);
+  }, [onPlace, left]);
   useSlash(field);
   const onMove = (to: ListLink) => {
     moveTo(to);
