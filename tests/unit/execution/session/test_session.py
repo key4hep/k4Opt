@@ -794,8 +794,8 @@ def test_a_check_that_ends_otherwise_than_rejecting_stops_the_session_s_evaluati
             raise ending("cannot tell")
 
     session = EvaluationSession.open(problem_file, [Broken])
-    expected = ValueError if ending is ValueError else EvaluationContractError
-    with pytest.raises(expected, match="cannot tell"):  # a bug, not a candidate's verdict
+    # a bug, not a candidate's verdict
+    with pytest.raises(EvaluationContractError, match="cannot tell"):
         session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert not (tmp_path / "a").exists() and fake.calls == []
 

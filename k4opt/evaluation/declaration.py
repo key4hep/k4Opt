@@ -30,6 +30,7 @@ from k4opt.errors import K4OptError
 from k4opt.evaluation.errors import EvaluationContractError
 from k4opt.evaluation.models import ARTIFACT_NAME
 from k4opt.frozen import FrozenMap, Json
+from k4opt.usercode import raised
 
 DECLARED = ("name", "version", "stage", "collections", "settings", "metrics", "artifacts", "roles")
 """What an evaluator class declares, as plain data on the class."""
@@ -258,7 +259,16 @@ def metric_units(
     more = getattr(evaluator, "metrics_for", None)
     if settings is None or more is None:
         return units
-    extra = _units(evaluator, more(settings), "metrics_for")
+    try:
+        declared_more = more(settings)
+    except K4OptError:
+        raise
+    except Exception as exc:
+        cls = evaluator if isinstance(evaluator, type) else type(evaluator)
+        raise EvaluationContractError(
+            f"{cls.__qualname__}.metrics_for() failed: {raised(exc, cls)}"
+        ) from exc
+    extra = _units(evaluator, declared_more, "metrics_for")
     clash = sorted(
         f"{stage}/{metric}" for stage, metric in extra if (stage, metric) in (units or {})
     )
@@ -348,6 +358,14 @@ def check_class(cls: object) -> type:
             f"{label} is not an evaluator: needs name, version and an evaluate() method"
             + (f" (missing {', '.join(missing)})" if missing else "")
         )
+    for attribute in ("name", "version"):
+        value = inspect.getattr_static(cls, attribute)
+        if not hasattr(type(value), "__get__") and (
+            not isinstance(value, str) or not value.strip()
+        ):
+            raise EvaluationContractError(
+                f"{label}.{attribute} must be a text in quotes that is not blank, got {value!r}"
+            )
     if getattr(evaluate, "__isabstractmethod__", False):
         raise EvaluationContractError(
             f"{label} does not implement evaluate(): it inherits the abstract one of its base"
