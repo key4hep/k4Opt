@@ -1630,6 +1630,52 @@ def test_a_job_the_batch_system_takes_no_more_of_for_now_waits_however_long_and_
     assert not set(names[3:]) & backend._sweep and backend.waits() == ()
 
 
+def test_a_job_that_cannot_be_asked_for_waits_as_for_a_batch_system_that_is_down(
+    scripted: tuple[Any, Scripted, Clock], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # HTCondor takes a job only with the user's Kerberos ticket, and the service that keeps the
+    # tickets may be down while the queue answers: no job of the attempt is there to look for
+    from k4opt.execution.batch.htcondor import HTCondorJobs, HTCondorSettings
+
+    backend, system, clock = scripted
+    htcondor = HTCondorJobs(HTCondorSettings(tmp_path / "ops"))
+    submit, down = system.submit, True
+
+    def call(op: str, given: Any) -> Any:
+        if op == "credential" and down:
+            raise _batch.SchedulerError("no credential service")
+        return {"cluster": 1}
+
+    def asked(request: JobRequest) -> str:
+        htcondor.submit(request)
+        return submit(request)
+
+    monkeypatch.setattr(htcondor, "_call", call)
+    system.submit = asked  # type: ignore[method-assign]
+    first, second = (backend.submit(_attempt(number), Observations()) for number in (1, 2))
+    for _ in range(9):  # 90 s of a patience of 100 s
+        clock.now += 10.0
+        assert backend._poll() == []
+    assert backend.waits() == (
+        "HTCondor could not be given your Kerberos ticket (no credential service)",
+    )
+    down = False
+    assert backend._poll() == [] and len(system.known) == 2 and backend.waits() == ()
+    # submitted: an outage that starts now has the whole patience
+    system.down = True
+    for _ in range(9):
+        clock.now += 10.0
+        assert backend._poll() == []
+    system.down, down = False, True
+    backend.cancel([first, second])
+    htcondor._credential = float("-inf")
+    third = backend.submit(_attempt(3), Observations())
+    clock.now += 100.0
+    ((handle, lost, _),) = backend._poll()
+    assert handle == third and not lost.final
+    assert "could not be submitted for 100 s: HTCondor could not be given" in str(lost)
+
+
 def test_a_refusal_that_may_never_pass_is_waited_for_while_a_job_could_make_room_and_no_longer(
     scripted: tuple[Any, Scripted, Clock],
 ) -> None:

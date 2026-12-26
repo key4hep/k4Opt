@@ -17,7 +17,8 @@ killed: none is left waiting):
   study), the workspace and task of the candidate, and its attempt, so that it can be found by
   them alone. A submission that raises may have created the job all the same (an answer that
   never came): nothing is known, and the backend finds out by the attempt's tag; unless it raises
-  :class:`SubmissionRefusedError`, by which the batch system said that it took none;
+  :class:`SubmissionRefusedError`, by which the batch system said that it took none, or
+  :class:`NotSubmittedError`, for a submission that was never asked for;
 * :meth:`JobManager.query` what became of jobs, by id: from the queue, then, for those no longer
   in it, from the history;
 * :meth:`JobManager.find` the live jobs of an owner (queued, running or held: the queue alone;
@@ -71,6 +72,12 @@ class SubmissionRefusedError(SchedulerError):
     def __init__(self, message: str, *, passes: bool | None) -> None:
         super().__init__(message)
         self.passes = passes
+
+
+class NotSubmittedError(SchedulerError):
+    """The batch system was not asked for the job, since what a submission needs first (a
+    credential, a directory) could not be had: no job of it is there, and it may be asked for
+    later."""
 
 
 @dataclass(frozen=True, slots=True)
