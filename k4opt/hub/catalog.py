@@ -308,6 +308,8 @@ def _configuration(hub: Hub, path: str) -> tuple[Entry, set[str]]:
     problem = composed.data.get("problem") if isinstance(composed.data, dict) else None
     if problem not in hub.tracked:
         raise HubError(f"{path}: its problem {problem!r} is no file of k4OptHub")
+    if problem not in hub.files("problems", "*.yaml"):
+        raise HubError(f"{path}: its problem {problem!r} must be a .yaml file in problems/")
     if (about := study.about) is None:
         raise HubError(f"{path}: give it a title, a description, topics and authors")
     output = f"runs/{Path(path).relative_to('studies').with_suffix('')}"
@@ -440,6 +442,9 @@ def inventory(hub: Hub) -> Entry:
         problems.append(entry)
         files |= read
     kept = {str(Path(path).parent) for path in hub.files("studies", "*.yaml")}
+    for path in hub.files("studies", "*.yaml"):
+        if str(Path(path).parent) == "studies":
+            raise HubError(f"{path}: give the study a directory of its own in studies/")
     for path in hub.files("studies", "README.md"):
         if str(Path(path).parent) not in kept:
             hub.warnings.append(f"{path} is left out: there is no study file (.yaml) beside it")

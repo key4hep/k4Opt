@@ -72,8 +72,12 @@ def map_alone(entry: Entry, evaluators: Iterable[Entry]) -> Entry | None:
         if stage is None:
             writers = [
                 each for each in evaluators
-                if each["stage"] and role["artifacts"]
+                if each["stage"] and (role["artifacts"] or role["metrics"])
                 and set(role["artifacts"]) <= {a["name"] for a in each["artifacts"]}
+                and all(
+                    any((m["stage"], m["name"]) == (n["stage"], n["name"]) for n in each["metrics"])
+                    for m in role["metrics"]
+                )
             ]  # fmt: skip
             if not writers:
                 return None
