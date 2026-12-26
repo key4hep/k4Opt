@@ -1194,7 +1194,10 @@ def profile_of(launch: Mapping[str, Any]) -> Profile:
         backend = str(launch["backend"])
         if backend != LOCAL and backend not in kinds():
             raise ValueError(f"backend {backend!r}, which this k4opt does not know")
-        _ = [launch["snapshot"][each] for each in ("software", "checkouts", "kept", "originals")]
+        copy = launch["snapshot"]
+        _ = [copy[each] for each in ("software", "checkouts", "kept", "originals")]
+        _ = [Path(each) for each in (copy["root"], copy["workspace"], copy["origin"])]
+        _ = Path(launch["cwd"])
         settings = dict(launch[backend])
         settings["directory"] = Path(settings["directory"])
         return Profile(

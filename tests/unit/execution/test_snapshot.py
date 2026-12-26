@@ -823,6 +823,13 @@ def test_a_launch_says_its_batch_system(tmp_path: Path) -> None:
     assert back == profile
     with pytest.raises(RunError, match="backend 'pbs', which this k4opt does not know"):
         _placement.profile_of({**launch, "backend": "pbs"})
+    # a record that was damaged or edited
+    for name in ("root", "workspace", "origin"):
+        copy = {**launch["snapshot"], name: None}
+        with pytest.raises(RunError, match=r"cannot be read .*start a new study"):
+            _placement.profile_of({**launch, "snapshot": copy})
+    with pytest.raises(RunError, match=r"cannot be read .*start a new study"):
+        _placement.profile_of({**launch, "cwd": None})
 
 
 @pytest.mark.parametrize(

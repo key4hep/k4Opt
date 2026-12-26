@@ -516,8 +516,7 @@ def _from_copies(launch: Mapping[str, Any]) -> None:
     )
     for copy, original in originals.items():
         workspace.copied(Path(copy), Path(original))
-    if said["workspace"] is not None and said["origin"] is not None:
-        workspace.copied(root / said["workspace"], Path(said["origin"]))
+    workspace.copied(root / said["workspace"], Path(said["origin"]))
 
 
 def _run_from(
