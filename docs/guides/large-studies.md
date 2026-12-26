@@ -94,6 +94,8 @@ Not everything is copied:
   path. They are read where they are.
 - **Input files outside the workspace**, such as event files. They can be too large to copy.
   Changing one stops the study.
+- **The software of a batch profile with its own `environment`**. Only your workspace is copied.
+  Changing k4opt, a package or a build that the study uses stops it.
 - **A few local builds**, whose copy might still use the original. k4opt names them as it starts.
   Changing one stops the study, so install a rebuild into another directory while it runs.
 - **Credentials.** A variable such as `HF_TOKEN` stays set, but k4opt never writes it down.

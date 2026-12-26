@@ -29,9 +29,12 @@ path.
 ## Strict resume
 
 A study resumes only with exactly what it was made with: the same problem and study content, the
-same evaluator code, the same input files and the same software. A resume that would mix results
-of two setups is refused, with what changed. To continue after a change, start a new study; use
-`--reuse` to keep what still applies.
+same code, the same input files and the same software. `k4opt optimize` therefore runs a study from
+[copies of your code](../guides/large-studies.md#keep-working-while-it-runs) and resumes it from
+them: what you edit meanwhile takes effect in the next study. What is not copied, such as the
+Key4hep stack and event files, must not have changed: a resume that would mix results of two setups
+is refused, with what changed. To continue after a change, start a new study; use `--reuse` to keep
+what still applies.
 
 ## Rerunning
 

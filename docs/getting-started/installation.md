@@ -50,8 +50,10 @@ git pull
 source setup.sh
 ```
 
-Do this when no study is running, and finish a study before you update: a study does not resume with
-another version of k4opt. To keep it, clone the version you need for the next one into another
+A study started with `k4opt optimize` goes on with the version it was started with
+([why](../guides/large-studies.md#keep-working-while-it-runs)). Do not update while a study runs that
+was started from Python or on a batch profile with its own `environment`. A study that was
+interrupted may not resume after an update: finish it first, or clone the new version into another
 directory.
 
 ## Without CVMFS
