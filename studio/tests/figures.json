@@ -13,6 +13,7 @@
     "traces": [
      {
       "name": "Pareto front",
+      "rank": null,
       "mode": "lines",
       "trials": [],
       "x": [
@@ -33,6 +34,7 @@
      },
      {
       "name": "on the Pareto front",
+      "rank": 1,
       "mode": "markers",
       "trials": [
        0,
@@ -81,6 +83,7 @@
     "traces": [
      {
       "name": "on the Pareto front",
+      "rank": 1,
       "mode": "markers",
       "trials": [
        0,
@@ -124,6 +127,7 @@
     "traces": [
      {
       "name": "Pareto front",
+      "rank": null,
       "mode": "lines",
       "trials": [],
       "x": [
@@ -144,6 +148,7 @@
      },
      {
       "name": "on the Pareto front",
+      "rank": 1,
       "mode": "markers",
       "trials": [
        0,
@@ -192,6 +197,7 @@
     "traces": [
      {
       "name": "on the Pareto front",
+      "rank": 1,
       "mode": "markers",
       "trials": [
        0,
@@ -237,6 +243,7 @@
     "traces": [
      {
       "name": "on the Pareto front",
+      "rank": 1,
       "mode": "markers",
       "trials": [
        0,
@@ -282,6 +289,7 @@
     "traces": [
      {
       "name": "on the Pareto front",
+      "rank": 1,
       "mode": "markers",
       "trials": [
        0,
@@ -325,6 +333,7 @@
     "traces": [
      {
       "name": "Pareto front",
+      "rank": null,
       "mode": "lines",
       "trials": [],
       "x": [
@@ -345,6 +354,7 @@
      },
      {
       "name": "on the Pareto front",
+      "rank": 1,
       "mode": "markers",
       "trials": [
        0,
@@ -394,6 +404,7 @@
     "traces": [
      {
       "name": "Pareto front",
+      "rank": null,
       "mode": "lines",
       "trials": [],
       "x": [
@@ -414,6 +425,7 @@
      },
      {
       "name": "on the Pareto front",
+      "rank": 1,
       "mode": "markers",
       "trials": [
        0,
@@ -463,6 +475,7 @@
     "traces": [
      {
       "name": "Pareto front",
+      "rank": null,
       "mode": "lines",
       "trials": [],
       "x": [
@@ -483,6 +496,7 @@
      },
      {
       "name": "on the Pareto front",
+      "rank": 1,
       "mode": "markers",
       "trials": [
        0,
@@ -532,6 +546,7 @@
     "traces": [
      {
       "name": "Pareto front",
+      "rank": null,
       "mode": "lines",
       "trials": [],
       "x": [
@@ -552,6 +567,7 @@
      },
      {
       "name": "on the Pareto front",
+      "rank": 1,
       "mode": "markers",
       "trials": [
        0,
@@ -603,6 +619,7 @@
     "traces": [
      {
       "name": "Pareto front",
+      "rank": null,
       "mode": "lines",
       "trials": [],
       "x": [
@@ -623,6 +640,7 @@
      },
      {
       "name": "on the Pareto front",
+      "rank": 1,
       "mode": "markers",
       "trials": [
        0,
@@ -674,6 +692,7 @@
     "traces": [
      {
       "name": "Pareto front",
+      "rank": null,
       "mode": "lines",
       "trials": [],
       "x": [
@@ -694,6 +713,7 @@
      },
      {
       "name": "on the Pareto front",
+      "rank": 1,
       "mode": "markers",
       "trials": [
        0,
@@ -750,6 +770,7 @@
     "traces": [
      {
       "name": "Pareto front",
+      "rank": null,
       "mode": "lines",
       "trials": [],
       "x": [
@@ -771,7 +792,64 @@
       "hover": null
      },
      {
+      "name": "infeasible (a limit violated)",
+      "rank": 3,
+      "mode": "markers",
+      "trials": [
+       1,
+       5
+      ],
+      "x": [
+       500,
+       450
+      ],
+      "y": [
+       0.002,
+       0.0022222222222222222
+      ],
+      "error_x": [
+       0,
+       null
+      ],
+      "error_y": [
+       null,
+       0.0001
+      ],
+      "shape": null,
+      "symbol": "x-thin-open",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: infeasible<br>radius = 500<br>a = 500 ± 0 mm<br>b = 0.002 1/mm<br>violates a max 400 mm by 100 mm",
+       "<b>trial 5</b>: infeasible<br>radius = 450<br>a = 450 mm<br>b = 0.002222 ± 0.0001 1/mm<br>violates a max 400 mm by 50 mm"
+      ]
+     },
+     {
+      "name": "feasible",
+      "rank": 2,
+      "mode": "markers",
+      "trials": [
+       7
+      ],
+      "x": [
+       400
+      ],
+      "y": [
+       0.0035
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
+      ]
+     },
+     {
       "name": "on the Pareto front",
+      "rank": 1,
       "mode": "markers",
       "trials": [
        0,
@@ -807,60 +885,6 @@
        "<b>trial 4</b>: feasible, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
        "<b>trial 6</b>: feasible, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
       ]
-     },
-     {
-      "name": "feasible",
-      "mode": "markers",
-      "trials": [
-       7
-      ],
-      "x": [
-       400
-      ],
-      "y": [
-       0.0035
-      ],
-      "error_x": null,
-      "error_y": null,
-      "shape": null,
-      "symbol": "circle",
-      "shade": null,
-      "opacity": null,
-      "hover": [
-       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
-      ]
-     },
-     {
-      "name": "infeasible (a limit violated)",
-      "mode": "markers",
-      "trials": [
-       1,
-       5
-      ],
-      "x": [
-       500,
-       450
-      ],
-      "y": [
-       0.002,
-       0.0022222222222222222
-      ],
-      "error_x": [
-       0,
-       null
-      ],
-      "error_y": [
-       null,
-       0.0001
-      ],
-      "shape": null,
-      "symbol": "x-thin-open",
-      "shade": null,
-      "opacity": null,
-      "hover": [
-       "<b>trial 1</b>: infeasible<br>radius = 500<br>a = 500 ± 0 mm<br>b = 0.002 1/mm<br>violates a max 400 mm by 100 mm",
-       "<b>trial 5</b>: infeasible<br>radius = 450<br>a = 450 mm<br>b = 0.002222 ± 0.0001 1/mm<br>violates a max 400 mm by 50 mm"
-      ]
      }
     ]
    }
@@ -880,7 +904,61 @@
     ],
     "traces": [
      {
+      "name": "infeasible (a limit violated)",
+      "rank": 3,
+      "mode": "markers",
+      "trials": [
+       1,
+       5
+      ],
+      "x": [
+       500,
+       450
+      ],
+      "y": [
+       500,
+       450
+      ],
+      "error_x": [
+       0,
+       null
+      ],
+      "error_y": null,
+      "shape": null,
+      "symbol": "x-thin-open",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: infeasible<br>radius = 500<br>a = 500 ± 0 mm<br>b = 0.002 1/mm<br>violates a max 400 mm by 100 mm",
+       "<b>trial 5</b>: infeasible<br>radius = 450<br>a = 450 mm<br>b = 0.002222 ± 0.0001 1/mm<br>violates a max 400 mm by 50 mm"
+      ]
+     },
+     {
+      "name": "feasible",
+      "rank": 2,
+      "mode": "markers",
+      "trials": [
+       7
+      ],
+      "x": [
+       400
+      ],
+      "y": [
+       400
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
+      ]
+     },
+     {
       "name": "on the Pareto front",
+      "rank": 1,
       "mode": "markers",
       "trials": [
        0,
@@ -912,57 +990,6 @@
        "<b>trial 4</b>: feasible, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
        "<b>trial 6</b>: feasible, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
       ]
-     },
-     {
-      "name": "feasible",
-      "mode": "markers",
-      "trials": [
-       7
-      ],
-      "x": [
-       400
-      ],
-      "y": [
-       400
-      ],
-      "error_x": null,
-      "error_y": null,
-      "shape": null,
-      "symbol": "circle",
-      "shade": null,
-      "opacity": null,
-      "hover": [
-       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
-      ]
-     },
-     {
-      "name": "infeasible (a limit violated)",
-      "mode": "markers",
-      "trials": [
-       1,
-       5
-      ],
-      "x": [
-       500,
-       450
-      ],
-      "y": [
-       500,
-       450
-      ],
-      "error_x": [
-       0,
-       null
-      ],
-      "error_y": null,
-      "shape": null,
-      "symbol": "x-thin-open",
-      "shade": null,
-      "opacity": null,
-      "hover": [
-       "<b>trial 1</b>: infeasible<br>radius = 500<br>a = 500 ± 0 mm<br>b = 0.002 1/mm<br>violates a max 400 mm by 100 mm",
-       "<b>trial 5</b>: infeasible<br>radius = 450<br>a = 450 mm<br>b = 0.002222 ± 0.0001 1/mm<br>violates a max 400 mm by 50 mm"
-      ]
      }
     ]
    }
@@ -982,6 +1009,7 @@
     "traces": [
      {
       "name": "Pareto front",
+      "rank": null,
       "mode": "lines",
       "trials": [],
       "x": [
@@ -1003,7 +1031,64 @@
       "hover": null
      },
      {
+      "name": "infeasible (a limit violated)",
+      "rank": 3,
+      "mode": "markers",
+      "trials": [
+       1,
+       5
+      ],
+      "x": [
+       0.002,
+       0.0022222222222222222
+      ],
+      "y": [
+       500,
+       450
+      ],
+      "error_x": [
+       null,
+       0.0001
+      ],
+      "error_y": [
+       0,
+       null
+      ],
+      "shape": null,
+      "symbol": "x-thin-open",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: infeasible<br>radius = 500<br>a = 500 ± 0 mm<br>b = 0.002 1/mm<br>violates a max 400 mm by 100 mm",
+       "<b>trial 5</b>: infeasible<br>radius = 450<br>a = 450 mm<br>b = 0.002222 ± 0.0001 1/mm<br>violates a max 400 mm by 50 mm"
+      ]
+     },
+     {
+      "name": "feasible",
+      "rank": 2,
+      "mode": "markers",
+      "trials": [
+       7
+      ],
+      "x": [
+       0.0035
+      ],
+      "y": [
+       400
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
+      ]
+     },
+     {
       "name": "on the Pareto front",
+      "rank": 1,
       "mode": "markers",
       "trials": [
        0,
@@ -1038,60 +1123,6 @@
        "<b>trial 0</b>: feasible, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
        "<b>trial 4</b>: feasible, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
        "<b>trial 6</b>: feasible, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
-      ]
-     },
-     {
-      "name": "feasible",
-      "mode": "markers",
-      "trials": [
-       7
-      ],
-      "x": [
-       0.0035
-      ],
-      "y": [
-       400
-      ],
-      "error_x": null,
-      "error_y": null,
-      "shape": null,
-      "symbol": "circle",
-      "shade": null,
-      "opacity": null,
-      "hover": [
-       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
-      ]
-     },
-     {
-      "name": "infeasible (a limit violated)",
-      "mode": "markers",
-      "trials": [
-       1,
-       5
-      ],
-      "x": [
-       0.002,
-       0.0022222222222222222
-      ],
-      "y": [
-       500,
-       450
-      ],
-      "error_x": [
-       null,
-       0.0001
-      ],
-      "error_y": [
-       0,
-       null
-      ],
-      "shape": null,
-      "symbol": "x-thin-open",
-      "shade": null,
-      "opacity": null,
-      "hover": [
-       "<b>trial 1</b>: infeasible<br>radius = 500<br>a = 500 ± 0 mm<br>b = 0.002 1/mm<br>violates a max 400 mm by 100 mm",
-       "<b>trial 5</b>: infeasible<br>radius = 450<br>a = 450 mm<br>b = 0.002222 ± 0.0001 1/mm<br>violates a max 400 mm by 50 mm"
       ]
      }
     ]
@@ -1112,7 +1143,61 @@
     ],
     "traces": [
      {
+      "name": "infeasible (a limit violated)",
+      "rank": 3,
+      "mode": "markers",
+      "trials": [
+       1,
+       5
+      ],
+      "x": [
+       0.002,
+       0.0022222222222222222
+      ],
+      "y": [
+       500,
+       450
+      ],
+      "error_x": [
+       null,
+       0.0001
+      ],
+      "error_y": null,
+      "shape": null,
+      "symbol": "x-thin-open",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: infeasible<br>radius = 500<br>a = 500 ± 0 mm<br>b = 0.002 1/mm<br>violates a max 400 mm by 100 mm",
+       "<b>trial 5</b>: infeasible<br>radius = 450<br>a = 450 mm<br>b = 0.002222 ± 0.0001 1/mm<br>violates a max 400 mm by 50 mm"
+      ]
+     },
+     {
+      "name": "feasible",
+      "rank": 2,
+      "mode": "markers",
+      "trials": [
+       7
+      ],
+      "x": [
+       0.0035
+      ],
+      "y": [
+       400
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
+      ]
+     },
+     {
       "name": "on the Pareto front",
+      "rank": 1,
       "mode": "markers",
       "trials": [
        0,
@@ -1144,57 +1229,6 @@
        "<b>trial 4</b>: feasible, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
        "<b>trial 6</b>: feasible, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
       ]
-     },
-     {
-      "name": "feasible",
-      "mode": "markers",
-      "trials": [
-       7
-      ],
-      "x": [
-       0.0035
-      ],
-      "y": [
-       400
-      ],
-      "error_x": null,
-      "error_y": null,
-      "shape": null,
-      "symbol": "circle",
-      "shade": null,
-      "opacity": null,
-      "hover": [
-       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
-      ]
-     },
-     {
-      "name": "infeasible (a limit violated)",
-      "mode": "markers",
-      "trials": [
-       1,
-       5
-      ],
-      "x": [
-       0.002,
-       0.0022222222222222222
-      ],
-      "y": [
-       500,
-       450
-      ],
-      "error_x": [
-       null,
-       0.0001
-      ],
-      "error_y": null,
-      "shape": null,
-      "symbol": "x-thin-open",
-      "shade": null,
-      "opacity": null,
-      "hover": [
-       "<b>trial 1</b>: infeasible<br>radius = 500<br>a = 500 ± 0 mm<br>b = 0.002 1/mm<br>violates a max 400 mm by 100 mm",
-       "<b>trial 5</b>: infeasible<br>radius = 450<br>a = 450 mm<br>b = 0.002222 ± 0.0001 1/mm<br>violates a max 400 mm by 50 mm"
-      ]
      }
     ]
    }
@@ -1214,7 +1248,61 @@
     ],
     "traces": [
      {
+      "name": "infeasible (a limit violated)",
+      "rank": 3,
+      "mode": "markers",
+      "trials": [
+       1,
+       5
+      ],
+      "x": [
+       500,
+       450
+      ],
+      "y": [
+       500,
+       450
+      ],
+      "error_x": null,
+      "error_y": [
+       0,
+       null
+      ],
+      "shape": null,
+      "symbol": "x-thin-open",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: infeasible<br>radius = 500<br>a = 500 ± 0 mm<br>b = 0.002 1/mm<br>violates a max 400 mm by 100 mm",
+       "<b>trial 5</b>: infeasible<br>radius = 450<br>a = 450 mm<br>b = 0.002222 ± 0.0001 1/mm<br>violates a max 400 mm by 50 mm"
+      ]
+     },
+     {
+      "name": "feasible",
+      "rank": 2,
+      "mode": "markers",
+      "trials": [
+       7
+      ],
+      "x": [
+       400
+      ],
+      "y": [
+       400
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
+      ]
+     },
+     {
       "name": "on the Pareto front",
+      "rank": 1,
       "mode": "markers",
       "trials": [
        0,
@@ -1246,57 +1334,6 @@
        "<b>trial 4</b>: feasible, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
        "<b>trial 6</b>: feasible, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
       ]
-     },
-     {
-      "name": "feasible",
-      "mode": "markers",
-      "trials": [
-       7
-      ],
-      "x": [
-       400
-      ],
-      "y": [
-       400
-      ],
-      "error_x": null,
-      "error_y": null,
-      "shape": null,
-      "symbol": "circle",
-      "shade": null,
-      "opacity": null,
-      "hover": [
-       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
-      ]
-     },
-     {
-      "name": "infeasible (a limit violated)",
-      "mode": "markers",
-      "trials": [
-       1,
-       5
-      ],
-      "x": [
-       500,
-       450
-      ],
-      "y": [
-       500,
-       450
-      ],
-      "error_x": null,
-      "error_y": [
-       0,
-       null
-      ],
-      "shape": null,
-      "symbol": "x-thin-open",
-      "shade": null,
-      "opacity": null,
-      "hover": [
-       "<b>trial 1</b>: infeasible<br>radius = 500<br>a = 500 ± 0 mm<br>b = 0.002 1/mm<br>violates a max 400 mm by 100 mm",
-       "<b>trial 5</b>: infeasible<br>radius = 450<br>a = 450 mm<br>b = 0.002222 ± 0.0001 1/mm<br>violates a max 400 mm by 50 mm"
-      ]
      }
     ]
    }
@@ -1316,7 +1353,61 @@
     ],
     "traces": [
      {
+      "name": "infeasible (a limit violated)",
+      "rank": 3,
+      "mode": "markers",
+      "trials": [
+       1,
+       5
+      ],
+      "x": [
+       500,
+       450
+      ],
+      "y": [
+       0.002,
+       0.0022222222222222222
+      ],
+      "error_x": null,
+      "error_y": [
+       null,
+       0.0001
+      ],
+      "shape": null,
+      "symbol": "x-thin-open",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: infeasible<br>radius = 500<br>a = 500 ± 0 mm<br>b = 0.002 1/mm<br>violates a max 400 mm by 100 mm",
+       "<b>trial 5</b>: infeasible<br>radius = 450<br>a = 450 mm<br>b = 0.002222 ± 0.0001 1/mm<br>violates a max 400 mm by 50 mm"
+      ]
+     },
+     {
+      "name": "feasible",
+      "rank": 2,
+      "mode": "markers",
+      "trials": [
+       7
+      ],
+      "x": [
+       400
+      ],
+      "y": [
+       0.0035
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
+      ]
+     },
+     {
       "name": "on the Pareto front",
+      "rank": 1,
       "mode": "markers",
       "trials": [
        0,
@@ -1347,57 +1438,6 @@
        "<b>trial 0</b>: feasible, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
        "<b>trial 4</b>: feasible, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
        "<b>trial 6</b>: feasible, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
-      ]
-     },
-     {
-      "name": "feasible",
-      "mode": "markers",
-      "trials": [
-       7
-      ],
-      "x": [
-       400
-      ],
-      "y": [
-       0.0035
-      ],
-      "error_x": null,
-      "error_y": null,
-      "shape": null,
-      "symbol": "circle",
-      "shade": null,
-      "opacity": null,
-      "hover": [
-       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
-      ]
-     },
-     {
-      "name": "infeasible (a limit violated)",
-      "mode": "markers",
-      "trials": [
-       1,
-       5
-      ],
-      "x": [
-       500,
-       450
-      ],
-      "y": [
-       0.002,
-       0.0022222222222222222
-      ],
-      "error_x": null,
-      "error_y": [
-       null,
-       0.0001
-      ],
-      "shape": null,
-      "symbol": "x-thin-open",
-      "shade": null,
-      "opacity": null,
-      "hover": [
-       "<b>trial 1</b>: infeasible<br>radius = 500<br>a = 500 ± 0 mm<br>b = 0.002 1/mm<br>violates a max 400 mm by 100 mm",
-       "<b>trial 5</b>: infeasible<br>radius = 450<br>a = 450 mm<br>b = 0.002222 ± 0.0001 1/mm<br>violates a max 400 mm by 50 mm"
       ]
      }
     ]
@@ -1418,6 +1458,7 @@
     "traces": [
      {
       "name": "Pareto front",
+      "rank": null,
       "mode": "lines",
       "trials": [],
       "x": [
@@ -1439,7 +1480,66 @@
       "hover": null
      },
      {
+      "name": "infeasible (a limit violated)",
+      "rank": 3,
+      "mode": "markers",
+      "trials": [
+       1,
+       5
+      ],
+      "x": [
+       500,
+       450
+      ],
+      "y": [
+       0.002,
+       0.0022222222222222222
+      ],
+      "error_x": [
+       0,
+       null
+      ],
+      "error_y": [
+       null,
+       0.0001
+      ],
+      "shape": null,
+      "symbol": "x-thin-open",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: infeasible<br>radius = 500<br>a = 500 ± 0 mm<br>b = 0.002 1/mm<br>violates a max 400 mm by 100 mm",
+       "<b>trial 5</b>: infeasible<br>radius = 450<br>a = 450 mm<br>b = 0.002222 ± 0.0001 1/mm<br>violates a max 400 mm by 50 mm"
+      ]
+     },
+     {
+      "name": "feasible",
+      "rank": 2,
+      "mode": "markers",
+      "trials": [
+       7
+      ],
+      "x": [
+       400
+      ],
+      "y": [
+       0.0035
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": [
+       7
+      ],
+      "opacity": null,
+      "hover": [
+       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
+      ]
+     },
+     {
       "name": "on the Pareto front",
+      "rank": 1,
       "mode": "markers",
       "trials": [
        0,
@@ -1478,62 +1578,6 @@
        "<b>trial 0</b>: feasible, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
        "<b>trial 4</b>: feasible, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
        "<b>trial 6</b>: feasible, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
-      ]
-     },
-     {
-      "name": "feasible",
-      "mode": "markers",
-      "trials": [
-       7
-      ],
-      "x": [
-       400
-      ],
-      "y": [
-       0.0035
-      ],
-      "error_x": null,
-      "error_y": null,
-      "shape": null,
-      "symbol": "circle",
-      "shade": [
-       7
-      ],
-      "opacity": null,
-      "hover": [
-       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
-      ]
-     },
-     {
-      "name": "infeasible (a limit violated)",
-      "mode": "markers",
-      "trials": [
-       1,
-       5
-      ],
-      "x": [
-       500,
-       450
-      ],
-      "y": [
-       0.002,
-       0.0022222222222222222
-      ],
-      "error_x": [
-       0,
-       null
-      ],
-      "error_y": [
-       null,
-       0.0001
-      ],
-      "shape": null,
-      "symbol": "x-thin-open",
-      "shade": null,
-      "opacity": null,
-      "hover": [
-       "<b>trial 1</b>: infeasible<br>radius = 500<br>a = 500 ± 0 mm<br>b = 0.002 1/mm<br>violates a max 400 mm by 100 mm",
-       "<b>trial 5</b>: infeasible<br>radius = 450<br>a = 450 mm<br>b = 0.002222 ± 0.0001 1/mm<br>violates a max 400 mm by 50 mm"
       ]
      }
     ]
@@ -1554,6 +1598,7 @@
     "traces": [
      {
       "name": "Pareto front",
+      "rank": null,
       "mode": "lines",
       "trials": [],
       "x": [
@@ -1575,7 +1620,66 @@
       "hover": null
      },
      {
+      "name": "infeasible (a limit violated)",
+      "rank": 3,
+      "mode": "markers",
+      "trials": [
+       1,
+       5
+      ],
+      "x": [
+       500,
+       450
+      ],
+      "y": [
+       0.002,
+       0.0022222222222222222
+      ],
+      "error_x": [
+       0,
+       null
+      ],
+      "error_y": [
+       null,
+       0.0001
+      ],
+      "shape": null,
+      "symbol": "x-thin-open",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: infeasible<br>radius = 500<br>a = 500 ± 0 mm<br>b = 0.002 1/mm<br>violates a max 400 mm by 100 mm",
+       "<b>trial 5</b>: infeasible<br>radius = 450<br>a = 450 mm<br>b = 0.002222 ± 0.0001 1/mm<br>violates a max 400 mm by 50 mm"
+      ]
+     },
+     {
+      "name": "feasible",
+      "rank": 2,
+      "mode": "markers",
+      "trials": [
+       7
+      ],
+      "x": [
+       400
+      ],
+      "y": [
+       0.0035
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": [
+       400
+      ],
+      "opacity": null,
+      "hover": [
+       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
+      ]
+     },
+     {
       "name": "on the Pareto front",
+      "rank": 1,
       "mode": "markers",
       "trials": [
        0,
@@ -1614,62 +1718,6 @@
        "<b>trial 0</b>: feasible, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
        "<b>trial 4</b>: feasible, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
        "<b>trial 6</b>: feasible, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
-      ]
-     },
-     {
-      "name": "feasible",
-      "mode": "markers",
-      "trials": [
-       7
-      ],
-      "x": [
-       400
-      ],
-      "y": [
-       0.0035
-      ],
-      "error_x": null,
-      "error_y": null,
-      "shape": null,
-      "symbol": "circle",
-      "shade": [
-       400
-      ],
-      "opacity": null,
-      "hover": [
-       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
-      ]
-     },
-     {
-      "name": "infeasible (a limit violated)",
-      "mode": "markers",
-      "trials": [
-       1,
-       5
-      ],
-      "x": [
-       500,
-       450
-      ],
-      "y": [
-       0.002,
-       0.0022222222222222222
-      ],
-      "error_x": [
-       0,
-       null
-      ],
-      "error_y": [
-       null,
-       0.0001
-      ],
-      "shape": null,
-      "symbol": "x-thin-open",
-      "shade": null,
-      "opacity": null,
-      "hover": [
-       "<b>trial 1</b>: infeasible<br>radius = 500<br>a = 500 ± 0 mm<br>b = 0.002 1/mm<br>violates a max 400 mm by 100 mm",
-       "<b>trial 5</b>: infeasible<br>radius = 450<br>a = 450 mm<br>b = 0.002222 ± 0.0001 1/mm<br>violates a max 400 mm by 50 mm"
       ]
      }
     ]
@@ -1690,6 +1738,7 @@
     "traces": [
      {
       "name": "Pareto front",
+      "rank": null,
       "mode": "lines",
       "trials": [],
       "x": [
@@ -1711,7 +1760,66 @@
       "hover": null
      },
      {
+      "name": "infeasible (a limit violated)",
+      "rank": 3,
+      "mode": "markers",
+      "trials": [
+       1,
+       5
+      ],
+      "x": [
+       500,
+       450
+      ],
+      "y": [
+       0.002,
+       0.0022222222222222222
+      ],
+      "error_x": [
+       0,
+       null
+      ],
+      "error_y": [
+       null,
+       0.0001
+      ],
+      "shape": null,
+      "symbol": "x-thin-open",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: infeasible<br>radius = 500<br>a = 500 ± 0 mm<br>b = 0.002 1/mm<br>violates a max 400 mm by 100 mm",
+       "<b>trial 5</b>: infeasible<br>radius = 450<br>a = 450 mm<br>b = 0.002222 ± 0.0001 1/mm<br>violates a max 400 mm by 50 mm"
+      ]
+     },
+     {
+      "name": "feasible",
+      "rank": 2,
+      "mode": "markers",
+      "trials": [
+       7
+      ],
+      "x": [
+       400
+      ],
+      "y": [
+       0.0035
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": [
+       0.0035
+      ],
+      "opacity": null,
+      "hover": [
+       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
+      ]
+     },
+     {
       "name": "on the Pareto front",
+      "rank": 1,
       "mode": "markers",
       "trials": [
        0,
@@ -1750,62 +1858,6 @@
        "<b>trial 0</b>: feasible, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
        "<b>trial 4</b>: feasible, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
        "<b>trial 6</b>: feasible, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
-      ]
-     },
-     {
-      "name": "feasible",
-      "mode": "markers",
-      "trials": [
-       7
-      ],
-      "x": [
-       400
-      ],
-      "y": [
-       0.0035
-      ],
-      "error_x": null,
-      "error_y": null,
-      "shape": null,
-      "symbol": "circle",
-      "shade": [
-       0.0035
-      ],
-      "opacity": null,
-      "hover": [
-       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
-      ]
-     },
-     {
-      "name": "infeasible (a limit violated)",
-      "mode": "markers",
-      "trials": [
-       1,
-       5
-      ],
-      "x": [
-       500,
-       450
-      ],
-      "y": [
-       0.002,
-       0.0022222222222222222
-      ],
-      "error_x": [
-       0,
-       null
-      ],
-      "error_y": [
-       null,
-       0.0001
-      ],
-      "shape": null,
-      "symbol": "x-thin-open",
-      "shade": null,
-      "opacity": null,
-      "hover": [
-       "<b>trial 1</b>: infeasible<br>radius = 500<br>a = 500 ± 0 mm<br>b = 0.002 1/mm<br>violates a max 400 mm by 100 mm",
-       "<b>trial 5</b>: infeasible<br>radius = 450<br>a = 450 mm<br>b = 0.002222 ± 0.0001 1/mm<br>violates a max 400 mm by 50 mm"
       ]
      }
     ]
@@ -1831,6 +1883,7 @@
     "traces": [
      {
       "name": "Pareto front",
+      "rank": null,
       "mode": "lines",
       "trials": [],
       "x": [
@@ -1852,7 +1905,63 @@
       "hover": null
      },
      {
+      "name": "infeasible (a limit violated)",
+      "rank": 3,
+      "mode": "markers",
+      "trials": [
+       1,
+       5
+      ],
+      "x": [
+       500,
+       450
+      ],
+      "y": [
+       0.002,
+       0.0022222222222222222
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "x-thin-open",
+      "shade": null,
+      "opacity": [
+       0.18,
+       0.18
+      ],
+      "hover": [
+       "<b>trial 1</b>: infeasible<br>radius = 500<br>a = 500 ± 0 mm<br>b = 0.002 1/mm<br>violates a max 400 mm by 100 mm",
+       "<b>trial 5</b>: infeasible<br>radius = 450<br>a = 450 mm<br>b = 0.002222 ± 0.0001 1/mm<br>violates a max 400 mm by 50 mm"
+      ]
+     },
+     {
+      "name": "feasible",
+      "rank": 2,
+      "mode": "markers",
+      "trials": [
+       7
+      ],
+      "x": [
+       400
+      ],
+      "y": [
+       0.0035
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": [
+       0.18
+      ],
+      "hover": [
+       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
+      ]
+     },
+     {
       "name": "on the Pareto front",
+      "rank": 1,
       "mode": "markers",
       "trials": [
        0,
@@ -1892,33 +2001,54 @@
        "<b>trial 4</b>: feasible, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
        "<b>trial 6</b>: feasible, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
       ]
-     },
+     }
+    ]
+   }
+  },
+  {
+   "x": "objective:test.trade_off/analysis/a",
+   "y": "objective:test.trade_off/analysis/b",
+   "color": "trial",
+   "highlight": [
+    0,
+    2,
+    4,
+    6
+   ],
+   "figure": {
+    "x": "a [mm], minimize",
+    "y": "b [1/mm], minimize",
+    "color": "trial",
+    "notes": [
+     "Not shown, without a value on these axes: 1 failed, 1 invalid"
+    ],
+    "traces": [
      {
-      "name": "feasible",
-      "mode": "markers",
-      "trials": [
-       7
-      ],
+      "name": "Pareto front",
+      "rank": null,
+      "mode": "lines",
+      "trials": [],
       "x": [
-       400
+       250,
+       300,
+       350
       ],
       "y": [
-       0.0035
+       0.004,
+       0.0033333333333333335,
+       0.002857142857142857
       ],
       "error_x": null,
       "error_y": null,
-      "shape": null,
-      "symbol": "circle",
+      "shape": "hv",
+      "symbol": null,
       "shade": null,
-      "opacity": [
-       0.18
-      ],
-      "hover": [
-       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
-      ]
+      "opacity": null,
+      "hover": null
      },
      {
       "name": "infeasible (a limit violated)",
+      "rank": 3,
       "mode": "markers",
       "trials": [
        1,
@@ -1945,52 +2075,37 @@
        "<b>trial 1</b>: infeasible<br>radius = 500<br>a = 500 ± 0 mm<br>b = 0.002 1/mm<br>violates a max 400 mm by 100 mm",
        "<b>trial 5</b>: infeasible<br>radius = 450<br>a = 450 mm<br>b = 0.002222 ± 0.0001 1/mm<br>violates a max 400 mm by 50 mm"
       ]
-     }
-    ]
-   }
-  },
-  {
-   "x": "objective:test.trade_off/analysis/a",
-   "y": "objective:test.trade_off/analysis/b",
-   "color": "trial",
-   "highlight": [
-    0,
-    2,
-    4,
-    6
-   ],
-   "figure": {
-    "x": "a [mm], minimize",
-    "y": "b [1/mm], minimize",
-    "color": "trial",
-    "notes": [
-     "Not shown, without a value on these axes: 1 failed, 1 invalid"
-    ],
-    "traces": [
+     },
      {
-      "name": "Pareto front",
-      "mode": "lines",
-      "trials": [],
+      "name": "feasible",
+      "rank": 2,
+      "mode": "markers",
+      "trials": [
+       7
+      ],
       "x": [
-       250,
-       300,
-       350
+       400
       ],
       "y": [
-       0.004,
-       0.0033333333333333335,
-       0.002857142857142857
+       0.0035
       ],
       "error_x": null,
       "error_y": null,
-      "shape": "hv",
-      "symbol": null,
-      "shade": null,
-      "opacity": null,
-      "hover": null
+      "shape": null,
+      "symbol": "circle",
+      "shade": [
+       7
+      ],
+      "opacity": [
+       0.18
+      ],
+      "hover": [
+       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
+      ]
      },
      {
       "name": "on the Pareto front",
+      "rank": 1,
       "mode": "markers",
       "trials": [
        0,
@@ -2033,61 +2148,6 @@
        "<b>trial 0</b>: feasible, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
        "<b>trial 4</b>: feasible, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
        "<b>trial 6</b>: feasible, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
-      ]
-     },
-     {
-      "name": "feasible",
-      "mode": "markers",
-      "trials": [
-       7
-      ],
-      "x": [
-       400
-      ],
-      "y": [
-       0.0035
-      ],
-      "error_x": null,
-      "error_y": null,
-      "shape": null,
-      "symbol": "circle",
-      "shade": [
-       7
-      ],
-      "opacity": [
-       0.18
-      ],
-      "hover": [
-       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
-      ]
-     },
-     {
-      "name": "infeasible (a limit violated)",
-      "mode": "markers",
-      "trials": [
-       1,
-       5
-      ],
-      "x": [
-       500,
-       450
-      ],
-      "y": [
-       0.002,
-       0.0022222222222222222
-      ],
-      "error_x": null,
-      "error_y": null,
-      "shape": null,
-      "symbol": "x-thin-open",
-      "shade": null,
-      "opacity": [
-       0.18,
-       0.18
-      ],
-      "hover": [
-       "<b>trial 1</b>: infeasible<br>radius = 500<br>a = 500 ± 0 mm<br>b = 0.002 1/mm<br>violates a max 400 mm by 100 mm",
-       "<b>trial 5</b>: infeasible<br>radius = 450<br>a = 450 mm<br>b = 0.002222 ± 0.0001 1/mm<br>violates a max 400 mm by 50 mm"
       ]
      }
     ]
@@ -2109,31 +2169,8 @@
     ],
     "traces": [
      {
-      "name": "on the Pareto front",
-      "mode": "markers",
-      "trials": [
-       1
-      ],
-      "x": [
-       31.0
-      ],
-      "y": [
-       1.0
-      ],
-      "error_x": [
-       0.9128709291752769
-      ],
-      "error_y": null,
-      "shape": null,
-      "symbol": "circle",
-      "shade": null,
-      "opacity": null,
-      "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
-      ]
-     },
-     {
       "name": "feasible",
+      "rank": 2,
       "mode": "markers",
       "trials": [
        0
@@ -2154,6 +2191,31 @@
       "opacity": null,
       "hover": [
        "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     },
+     {
+      "name": "on the Pareto front",
+      "rank": 1,
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       31.0
+      ],
+      "y": [
+       1.0
+      ],
+      "error_x": [
+       0.9128709291752769
+      ],
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
       ]
      }
     ]
@@ -2173,31 +2235,8 @@
     ],
     "traces": [
      {
-      "name": "on the Pareto front",
-      "mode": "markers",
-      "trials": [
-       1
-      ],
-      "x": [
-       31.0
-      ],
-      "y": [
-       200.0
-      ],
-      "error_x": [
-       0.9128709291752769
-      ],
-      "error_y": null,
-      "shape": null,
-      "symbol": "circle",
-      "shade": null,
-      "opacity": null,
-      "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
-      ]
-     },
-     {
       "name": "feasible",
+      "rank": 2,
       "mode": "markers",
       "trials": [
        0
@@ -2218,6 +2257,31 @@
       "opacity": null,
       "hover": [
        "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     },
+     {
+      "name": "on the Pareto front",
+      "rank": 1,
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       31.0
+      ],
+      "y": [
+       200.0
+      ],
+      "error_x": [
+       0.9128709291752769
+      ],
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
       ]
      }
     ]
@@ -2237,31 +2301,8 @@
     ],
     "traces": [
      {
-      "name": "on the Pareto front",
-      "mode": "markers",
-      "trials": [
-       1
-      ],
-      "x": [
-       31.0
-      ],
-      "y": [
-       5.0
-      ],
-      "error_x": [
-       0.9128709291752769
-      ],
-      "error_y": null,
-      "shape": null,
-      "symbol": "circle",
-      "shade": null,
-      "opacity": null,
-      "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
-      ]
-     },
-     {
       "name": "feasible",
+      "rank": 2,
       "mode": "markers",
       "trials": [
        0
@@ -2283,6 +2324,31 @@
       "hover": [
        "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
       ]
+     },
+     {
+      "name": "on the Pareto front",
+      "rank": 1,
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       31.0
+      ],
+      "y": [
+       5.0
+      ],
+      "error_x": [
+       0.9128709291752769
+      ],
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
      }
     ]
    }
@@ -2301,31 +2367,8 @@
     ],
     "traces": [
      {
-      "name": "on the Pareto front",
-      "mode": "markers",
-      "trials": [
-       1
-      ],
-      "x": [
-       1.0
-      ],
-      "y": [
-       31.0
-      ],
-      "error_x": null,
-      "error_y": [
-       0.9128709291752769
-      ],
-      "shape": null,
-      "symbol": "circle",
-      "shade": null,
-      "opacity": null,
-      "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
-      ]
-     },
-     {
       "name": "feasible",
+      "rank": 2,
       "mode": "markers",
       "trials": [
        0
@@ -2346,6 +2389,31 @@
       "opacity": null,
       "hover": [
        "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     },
+     {
+      "name": "on the Pareto front",
+      "rank": 1,
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       1.0
+      ],
+      "y": [
+       31.0
+      ],
+      "error_x": null,
+      "error_y": [
+       0.9128709291752769
+      ],
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
       ]
      }
     ]
@@ -2365,29 +2433,8 @@
     ],
     "traces": [
      {
-      "name": "on the Pareto front",
-      "mode": "markers",
-      "trials": [
-       1
-      ],
-      "x": [
-       1.0
-      ],
-      "y": [
-       200.0
-      ],
-      "error_x": null,
-      "error_y": null,
-      "shape": null,
-      "symbol": "circle",
-      "shade": null,
-      "opacity": null,
-      "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
-      ]
-     },
-     {
       "name": "feasible",
+      "rank": 2,
       "mode": "markers",
       "trials": [
        0
@@ -2406,6 +2453,29 @@
       "opacity": null,
       "hover": [
        "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     },
+     {
+      "name": "on the Pareto front",
+      "rank": 1,
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       1.0
+      ],
+      "y": [
+       200.0
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
       ]
      }
     ]
@@ -2425,29 +2495,8 @@
     ],
     "traces": [
      {
-      "name": "on the Pareto front",
-      "mode": "markers",
-      "trials": [
-       1
-      ],
-      "x": [
-       1.0
-      ],
-      "y": [
-       5.0
-      ],
-      "error_x": null,
-      "error_y": null,
-      "shape": null,
-      "symbol": "circle",
-      "shade": null,
-      "opacity": null,
-      "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
-      ]
-     },
-     {
       "name": "feasible",
+      "rank": 2,
       "mode": "markers",
       "trials": [
        0
@@ -2467,6 +2516,29 @@
       "hover": [
        "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
       ]
+     },
+     {
+      "name": "on the Pareto front",
+      "rank": 1,
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       1.0
+      ],
+      "y": [
+       5.0
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
      }
     ]
    }
@@ -2485,31 +2557,8 @@
     ],
     "traces": [
      {
-      "name": "on the Pareto front",
-      "mode": "markers",
-      "trials": [
-       1
-      ],
-      "x": [
-       200.0
-      ],
-      "y": [
-       31.0
-      ],
-      "error_x": null,
-      "error_y": [
-       0.9128709291752769
-      ],
-      "shape": null,
-      "symbol": "circle",
-      "shade": null,
-      "opacity": null,
-      "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
-      ]
-     },
-     {
       "name": "feasible",
+      "rank": 2,
       "mode": "markers",
       "trials": [
        0
@@ -2531,6 +2580,31 @@
       "hover": [
        "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
       ]
+     },
+     {
+      "name": "on the Pareto front",
+      "rank": 1,
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       200.0
+      ],
+      "y": [
+       31.0
+      ],
+      "error_x": null,
+      "error_y": [
+       0.9128709291752769
+      ],
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
      }
     ]
    }
@@ -2549,29 +2623,8 @@
     ],
     "traces": [
      {
-      "name": "on the Pareto front",
-      "mode": "markers",
-      "trials": [
-       1
-      ],
-      "x": [
-       200.0
-      ],
-      "y": [
-       1.0
-      ],
-      "error_x": null,
-      "error_y": null,
-      "shape": null,
-      "symbol": "circle",
-      "shade": null,
-      "opacity": null,
-      "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
-      ]
-     },
-     {
       "name": "feasible",
+      "rank": 2,
       "mode": "markers",
       "trials": [
        0
@@ -2590,6 +2643,29 @@
       "opacity": null,
       "hover": [
        "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     },
+     {
+      "name": "on the Pareto front",
+      "rank": 1,
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       200.0
+      ],
+      "y": [
+       1.0
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
       ]
      }
     ]
@@ -2609,29 +2685,8 @@
     ],
     "traces": [
      {
-      "name": "on the Pareto front",
-      "mode": "markers",
-      "trials": [
-       1
-      ],
-      "x": [
-       200.0
-      ],
-      "y": [
-       5.0
-      ],
-      "error_x": null,
-      "error_y": null,
-      "shape": null,
-      "symbol": "circle",
-      "shade": null,
-      "opacity": null,
-      "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
-      ]
-     },
-     {
       "name": "feasible",
+      "rank": 2,
       "mode": "markers",
       "trials": [
        0
@@ -2651,6 +2706,29 @@
       "hover": [
        "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
       ]
+     },
+     {
+      "name": "on the Pareto front",
+      "rank": 1,
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       200.0
+      ],
+      "y": [
+       5.0
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
      }
     ]
    }
@@ -2669,31 +2747,8 @@
     ],
     "traces": [
      {
-      "name": "on the Pareto front",
-      "mode": "markers",
-      "trials": [
-       1
-      ],
-      "x": [
-       5.0
-      ],
-      "y": [
-       31.0
-      ],
-      "error_x": null,
-      "error_y": [
-       0.9128709291752769
-      ],
-      "shape": null,
-      "symbol": "circle",
-      "shade": null,
-      "opacity": null,
-      "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
-      ]
-     },
-     {
       "name": "feasible",
+      "rank": 2,
       "mode": "markers",
       "trials": [
        0
@@ -2715,6 +2770,31 @@
       "hover": [
        "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
       ]
+     },
+     {
+      "name": "on the Pareto front",
+      "rank": 1,
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       5.0
+      ],
+      "y": [
+       31.0
+      ],
+      "error_x": null,
+      "error_y": [
+       0.9128709291752769
+      ],
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
      }
     ]
    }
@@ -2733,29 +2813,8 @@
     ],
     "traces": [
      {
-      "name": "on the Pareto front",
-      "mode": "markers",
-      "trials": [
-       1
-      ],
-      "x": [
-       5.0
-      ],
-      "y": [
-       1.0
-      ],
-      "error_x": null,
-      "error_y": null,
-      "shape": null,
-      "symbol": "circle",
-      "shade": null,
-      "opacity": null,
-      "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
-      ]
-     },
-     {
       "name": "feasible",
+      "rank": 2,
       "mode": "markers",
       "trials": [
        0
@@ -2775,6 +2834,29 @@
       "hover": [
        "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
       ]
+     },
+     {
+      "name": "on the Pareto front",
+      "rank": 1,
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       5.0
+      ],
+      "y": [
+       1.0
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
      }
     ]
    }
@@ -2793,29 +2875,8 @@
     ],
     "traces": [
      {
-      "name": "on the Pareto front",
-      "mode": "markers",
-      "trials": [
-       1
-      ],
-      "x": [
-       5.0
-      ],
-      "y": [
-       200.0
-      ],
-      "error_x": null,
-      "error_y": null,
-      "shape": null,
-      "symbol": "circle",
-      "shade": null,
-      "opacity": null,
-      "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
-      ]
-     },
-     {
       "name": "feasible",
+      "rank": 2,
       "mode": "markers",
       "trials": [
        0
@@ -2834,6 +2895,29 @@
       "opacity": null,
       "hover": [
        "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     },
+     {
+      "name": "on the Pareto front",
+      "rank": 1,
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       5.0
+      ],
+      "y": [
+       200.0
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
       ]
      }
     ]
@@ -2853,7 +2937,35 @@
     ],
     "traces": [
      {
+      "name": "feasible",
+      "rank": 2,
+      "mode": "markers",
+      "trials": [
+       0
+      ],
+      "x": [
+       0.5
+      ],
+      "y": [
+       36.0
+      ],
+      "error_x": null,
+      "error_y": [
+       1.2909944487358056
+      ],
+      "shape": null,
+      "symbol": "circle",
+      "shade": [
+       0
+      ],
+      "opacity": null,
+      "hover": [
+       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     },
+     {
       "name": "on the Pareto front",
+      "rank": 1,
       "mode": "markers",
       "trials": [
        1
@@ -2876,32 +2988,6 @@
       "opacity": null,
       "hover": [
        "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
-      ]
-     },
-     {
-      "name": "feasible",
-      "mode": "markers",
-      "trials": [
-       0
-      ],
-      "x": [
-       0.5
-      ],
-      "y": [
-       36.0
-      ],
-      "error_x": null,
-      "error_y": [
-       1.2909944487358056
-      ],
-      "shape": null,
-      "symbol": "circle",
-      "shade": [
-       0
-      ],
-      "opacity": null,
-      "hover": [
-       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
       ]
      }
     ]
@@ -2921,33 +3007,8 @@
     ],
     "traces": [
      {
-      "name": "on the Pareto front",
-      "mode": "markers",
-      "trials": [
-       1
-      ],
-      "x": [
-       1.0
-      ],
-      "y": [
-       31.0
-      ],
-      "error_x": null,
-      "error_y": [
-       0.9128709291752769
-      ],
-      "shape": null,
-      "symbol": "diamond",
-      "shade": [
-       31.0
-      ],
-      "opacity": null,
-      "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
-      ]
-     },
-     {
       "name": "feasible",
+      "rank": 2,
       "mode": "markers",
       "trials": [
        0
@@ -2970,6 +3031,33 @@
       "opacity": null,
       "hover": [
        "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     },
+     {
+      "name": "on the Pareto front",
+      "rank": 1,
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       1.0
+      ],
+      "y": [
+       31.0
+      ],
+      "error_x": null,
+      "error_y": [
+       0.9128709291752769
+      ],
+      "shape": null,
+      "symbol": "diamond",
+      "shade": [
+       31.0
+      ],
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
       ]
      }
     ]
@@ -2989,33 +3077,8 @@
     ],
     "traces": [
      {
-      "name": "on the Pareto front",
-      "mode": "markers",
-      "trials": [
-       1
-      ],
-      "x": [
-       1.0
-      ],
-      "y": [
-       31.0
-      ],
-      "error_x": null,
-      "error_y": [
-       0.9128709291752769
-      ],
-      "shape": null,
-      "symbol": "diamond",
-      "shade": [
-       1.0
-      ],
-      "opacity": null,
-      "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
-      ]
-     },
-     {
       "name": "feasible",
+      "rank": 2,
       "mode": "markers",
       "trials": [
        0
@@ -3038,6 +3101,33 @@
       "opacity": null,
       "hover": [
        "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     },
+     {
+      "name": "on the Pareto front",
+      "rank": 1,
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       1.0
+      ],
+      "y": [
+       31.0
+      ],
+      "error_x": null,
+      "error_y": [
+       0.9128709291752769
+      ],
+      "shape": null,
+      "symbol": "diamond",
+      "shade": [
+       1.0
+      ],
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
       ]
      }
     ]
@@ -3057,33 +3147,8 @@
     ],
     "traces": [
      {
-      "name": "on the Pareto front",
-      "mode": "markers",
-      "trials": [
-       1
-      ],
-      "x": [
-       1.0
-      ],
-      "y": [
-       31.0
-      ],
-      "error_x": null,
-      "error_y": [
-       0.9128709291752769
-      ],
-      "shape": null,
-      "symbol": "diamond",
-      "shade": [
-       200.0
-      ],
-      "opacity": null,
-      "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
-      ]
-     },
-     {
       "name": "feasible",
+      "rank": 2,
       "mode": "markers",
       "trials": [
        0
@@ -3107,6 +3172,33 @@
       "hover": [
        "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
       ]
+     },
+     {
+      "name": "on the Pareto front",
+      "rank": 1,
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       1.0
+      ],
+      "y": [
+       31.0
+      ],
+      "error_x": null,
+      "error_y": [
+       0.9128709291752769
+      ],
+      "shape": null,
+      "symbol": "diamond",
+      "shade": [
+       200.0
+      ],
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
      }
     ]
    }
@@ -3125,33 +3217,8 @@
     ],
     "traces": [
      {
-      "name": "on the Pareto front",
-      "mode": "markers",
-      "trials": [
-       1
-      ],
-      "x": [
-       1.0
-      ],
-      "y": [
-       31.0
-      ],
-      "error_x": null,
-      "error_y": [
-       0.9128709291752769
-      ],
-      "shape": null,
-      "symbol": "diamond",
-      "shade": [
-       5.0
-      ],
-      "opacity": null,
-      "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
-      ]
-     },
-     {
       "name": "feasible",
+      "rank": 2,
       "mode": "markers",
       "trials": [
        0
@@ -3175,6 +3242,33 @@
       "hover": [
        "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
       ]
+     },
+     {
+      "name": "on the Pareto front",
+      "rank": 1,
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       1.0
+      ],
+      "y": [
+       31.0
+      ],
+      "error_x": null,
+      "error_y": [
+       0.9128709291752769
+      ],
+      "shape": null,
+      "symbol": "diamond",
+      "shade": [
+       5.0
+      ],
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
      }
     ]
    }
@@ -3195,31 +3289,8 @@
     ],
     "traces": [
      {
-      "name": "on the Pareto front",
-      "mode": "markers",
-      "trials": [
-       1
-      ],
-      "x": [
-       1.0
-      ],
-      "y": [
-       31.0
-      ],
-      "error_x": null,
-      "error_y": null,
-      "shape": null,
-      "symbol": "circle",
-      "shade": null,
-      "opacity": [
-       0.18
-      ],
-      "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
-      ]
-     },
-     {
       "name": "feasible",
+      "rank": 2,
       "mode": "markers",
       "trials": [
        0
@@ -3243,6 +3314,31 @@
       "hover": [
        "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
       ]
+     },
+     {
+      "name": "on the Pareto front",
+      "rank": 1,
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       1.0
+      ],
+      "y": [
+       31.0
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": [
+       0.18
+      ],
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
      }
     ]
    }
@@ -3263,7 +3359,37 @@
     ],
     "traces": [
      {
+      "name": "feasible",
+      "rank": 2,
+      "mode": "markers",
+      "trials": [
+       0
+      ],
+      "x": [
+       0.5
+      ],
+      "y": [
+       36.0
+      ],
+      "error_x": null,
+      "error_y": [
+       1.2909944487358056
+      ],
+      "shape": null,
+      "symbol": "circle",
+      "shade": [
+       0
+      ],
+      "opacity": [
+       1.0
+      ],
+      "hover": [
+       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     },
+     {
       "name": "on the Pareto front",
+      "rank": 1,
       "mode": "markers",
       "trials": [
        1
@@ -3286,34 +3412,6 @@
       ],
       "hover": [
        "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
-      ]
-     },
-     {
-      "name": "feasible",
-      "mode": "markers",
-      "trials": [
-       0
-      ],
-      "x": [
-       0.5
-      ],
-      "y": [
-       36.0
-      ],
-      "error_x": null,
-      "error_y": [
-       1.2909944487358056
-      ],
-      "shape": null,
-      "symbol": "circle",
-      "shade": [
-       0
-      ],
-      "opacity": [
-       1.0
-      ],
-      "hover": [
-       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
       ]
      }
     ]

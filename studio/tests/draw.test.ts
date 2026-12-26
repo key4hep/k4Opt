@@ -51,6 +51,7 @@ describe.each([
         expect(
           found.data.filter(isSeen).map((trace: Any) => ({
             name: trace.name,
+            rank: trace.legendrank ?? null,
             mode: trace.mode,
             trials: (trace.customdata ?? []).map(([study, number]: [string, number]) => {
               expect(study).toBe(results.id);

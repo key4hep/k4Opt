@@ -143,6 +143,7 @@ def _figure(figure: Any) -> dict[str, object]:
         "traces": [
             {
                 "name": trace["name"],
+                "rank": trace.get("legendrank"),
                 "mode": trace["mode"],
                 "trials": [number for _, number in trace.get("customdata", [])],
                 "x": trace["x"],
