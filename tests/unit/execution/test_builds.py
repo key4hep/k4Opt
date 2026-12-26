@@ -335,7 +335,7 @@ def test_a_geometry_is_copied_with_its_submodules_but_no_output_in_it(tmp_path: 
     root = k4geo(tmp_path / "k4geo")
     inside = write(root / "shared" / "fields" / "map.xml", "")
     subprocess.run(["git", "init", "-q", str(inside.parent)], check=True)
-    write(root / "runs" / "scan" / "study.json", "{}")
+    write(root / "runs" / "scan" / "study.json", '{\n  "schema": "k4opt.study/1"\n}\n')
     write(root / "runs" / ".k4opt" / "snapshots" / "workspace-0" / "a.xml", "")
     held = _builds.checkout(str(root), [])
     assert "shared/fields/map.xml" in held

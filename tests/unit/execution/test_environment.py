@@ -209,7 +209,7 @@ def test_a_directory_of_modules_is_copied_with_the_files_they_read_but_credentia
     write(helpers / ".env", "KEY=x")
     write(shell.home / ".ssh" / "id_rsa", "KEY=y")
     (helpers / "data" / "id").symlink_to(shell.home / ".ssh" / "id_rsa")
-    write(helpers / "runs" / "study.json", "{}")
+    write(helpers / "runs" / "study.json", '{\n  "schema": "k4opt.study/1"\n}\n')
     write(helpers / "web" / "node_modules" / "tool.js", "")
     shell.path.append(f"./{helpers.name}/")  # relative to where k4opt is started
     parts, _, _ = shell.freeze()

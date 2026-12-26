@@ -65,7 +65,8 @@ _SKIPPED = {
     "node_modules",
     ".k4opt",  # the copies k4opt makes beside an output (k4opt.execution._placement.SNAPSHOTS)
 }
-_WRITTEN = ("study.json", "summary.json")  # what a directory k4opt wrote holds
+_WRITTEN = ("study.json", "summary.json")  # what a directory k4opt wrote holds,
+_BEGINS = b'{\n  "schema": "k4opt.'  # and how each of them begins: a user's file may be named so
 _MODULE = tuple(importlib.machinery.all_suffixes())
 _OF_ROOT = re.compile(r"_(c|cc|cpp|cxx|c\+\+)\.so", re.I)
 """How the library ends that ROOT compiles beside a macro (``.L macro.C+``: ``macro_C.so``)."""
@@ -128,12 +129,19 @@ def _generated(root: Path, name: str, none: dict[str, bool]) -> bool:
         if directory not in none:
             here = root / directory
             none[directory] = (
-                parts[depth - 1] in _SKIPPED
-                or (here / "pyvenv.cfg").exists()
-                or any((here / written).exists() for written in _WRITTEN)
+                parts[depth - 1] in _SKIPPED or (here / "pyvenv.cfg").exists() or _wrote(here)
             )
         if none[directory]:
             return True
+    return False
+
+
+def _wrote(directory: Path) -> bool:
+    """Whether k4opt wrote ``directory``: that of a study or of a candidate."""
+    for name in _WRITTEN:
+        with contextlib.suppress(OSError), open(directory / name, "rb") as file:
+            if file.read(len(_BEGINS)) == _BEGINS:
+                return True
     return False
 
 
@@ -184,9 +192,7 @@ def walked(root: Path) -> Iterator[str]:
     copy holds: version control, caches, virtual environments and what k4opt wrote."""
     for directory, names, files in os.walk(root):
         here = Path(directory)
-        if here != root and (
-            (here / "pyvenv.cfg").exists() or any((here / name).exists() for name in _WRITTEN)
-        ):
+        if here != root and ((here / "pyvenv.cfg").exists() or _wrote(here)):
             names[:] = []  # a virtual environment, or what k4opt wrote: none of the workspace
             continue
         names[:] = sorted(name for name in names if name not in _SKIPPED)

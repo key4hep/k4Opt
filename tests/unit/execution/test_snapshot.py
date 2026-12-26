@@ -44,6 +44,9 @@ from k4opt.terminal import Steps
 from k4opt.workspace import find_root
 from tests.support.batch import launch_of
 
+STUDY = '{\n  "schema": "k4opt.study/1",\n  "id": "1"\n}\n'
+CANDIDATE = '{\n  "schema": "k4opt.run/1",\n  "id": "2"\n}\n'
+
 
 def workspace(root: Path) -> Path:
     """A small workspace: a study, a problem, an evaluator, and what is none of it."""
@@ -55,8 +58,10 @@ def workspace(root: Path) -> Path:
         "evaluators/__pycache__/measure.cpython-314.pyc": "cache",
         "py-venv/pyvenv.cfg": "home = /usr/bin\n",
         "py-venv/lib/site.py": "",
-        "runs/scan/study.json": "{}",
-        "runs/scan/trial-000000/summary.json": "{}",
+        "runs/scan/study.json": STUDY,
+        "runs/scan/trial-000000/summary.json": CANDIDATE,
+        "runs/one/summary.json": CANDIDATE,
+        "runs/one/geometry/det.xml": "<a/>",
         ".git/HEAD": "ref: refs/heads/main\n",
     }.items():
         path = root / name
@@ -194,9 +199,24 @@ def test_in_a_checkout_what_git_ignores_is_left_out_and_an_untracked_file_taken(
         "other-venv/lib/x.py",
     ):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
-        (root / name).write_text("{}")
+        (root / name).write_text(STUDY if name.endswith("study.json") else CANDIDATE)
     (root / ".gitignore").write_text("__pycache__/\n")  # neither runs/ nor py-venv/ ignored
     assert list(_snapshot.workspace_files(root)) == [".gitignore", *KEPT]
+
+
+@pytest.mark.parametrize("git", [False, True])
+def test_a_file_of_ones_own_named_as_k4opt_s_does_not_hide_its_directory(
+    tmp_path: Path, git: bool
+) -> None:
+    root = workspace(tmp_path / "hub")
+    shutil.rmtree(root / ".git")
+    own = ["calib/study.json", "calib/summary.json", "calib/table.txt"]
+    for name in own:
+        (root / name).parent.mkdir(exist_ok=True)
+        (root / name).write_text('{"schema": "mine"}')
+    if git:
+        committed(root, "studies", "problems", "evaluators/measure.py", ".k4opt-root", "calib")
+    assert list(_snapshot.workspace_files(root)) == sorted([*KEPT, *own])
 
 
 def committed(root: Path, *add: str) -> str:

@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from k4opt.execution import _placement
+from k4opt.execution import _placement, _snapshot
 from k4opt.execution.batch import _relay
 from k4opt.execution.cli import Steps, _started_here
 from tests.support.fake_slurm import FakeSlurm
@@ -257,6 +257,8 @@ def test_a_study_of_copies_is_one_of_its_workspace(tmp_path: Path, slurm: FakeSl
     assert "another software stack" not in said  # from the same shell
     logs = list((tmp_path / "runs" / "checked").rglob("evaluator.log"))
     assert [path.read_text().split()[1] for path in logs] == ["before"]
+    # none of these outputs is taken for a file of a workspace
+    assert list(_snapshot.workspace_files(tmp_path / "runs")) == []
     # and nothing resumes on a copy that is not what it was
     kept = json.loads((scan.output / "launch.json").read_text())["snapshot"]
     copy = Path(kept["root"], kept["workspace"], "evaluators", "helper.py")
