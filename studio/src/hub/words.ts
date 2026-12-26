@@ -38,8 +38,14 @@ export function detectorOf(
   return { concept: concept.split("_")[0] ?? concept, model };
 }
 
-/** `stochastic_term` as `stochastic term`. */
-export const metricName = (name: string) => name.replace(/[_.]+/g, " ");
+/** `stochastic_term` as `stochastic term`, `resolution_at_45p6gev` as `resolution at 45.6 GeV`. */
+export const metricName = (name: string) =>
+  name
+    .replace(/[_.]+/g, " ")
+    .replace(
+      /\b(\d+)(?:p(\d+))?gev\b/g,
+      (_, whole, part) => `${part ? `${whole}.${part}` : whole} GeV`,
+    );
 
 export const parameterName = (parameter: Parameter) =>
   parameter.title ?? metricName(parameter.name);

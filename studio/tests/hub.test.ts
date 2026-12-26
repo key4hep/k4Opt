@@ -10,6 +10,7 @@ import {
   detectorOf,
   energiesOf,
   inputsOf,
+  metricName,
   samplesOf,
   writersOf,
 } from "../src/hub/words";
@@ -276,6 +277,14 @@ describe("code in colors", () => {
       const tokens = tokensOf(text, file.endsWith(".py") ? "python" : "yaml");
       expect(tokens.map(({ text }) => text).join("")).toBe(text);
     }
+  });
+});
+
+describe("the name of a metric", () => {
+  it("is in words, an energy with its unit", () => {
+    expect(metricName("stochastic_term")).toBe("stochastic term");
+    expect(metricName("resolution_at_45p6gev")).toBe("resolution at 45.6 GeV");
+    expect(metricName("resolution_at_10gev")).toBe("resolution at 10 GeV");
   });
 });
 
