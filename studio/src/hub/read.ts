@@ -138,6 +138,8 @@ export interface Evaluator extends Item {
   map: Plan | null;
   /** Its labels, by group, in the order of the groups. */
   labels: { group: string; labels: string[] }[];
+  /** Whether a problem should mark it `required: true`. */
+  required: boolean;
   stage: string | null;
   /** `about`, here and below: what to put there, in the words of the evaluator. */
   collections: { name: string; type: string; default: string | null; about: string | null }[];
@@ -376,6 +378,7 @@ function evaluator(value: unknown, where: string): Evaluator {
       const found = fields(given, at);
       return { group: text(found.group, at), labels: each(found, "labels", at, text) };
     }),
+    required: flag(held.required),
     stage: maybe("stage"),
     collections: each(held, "collections", where, (collection, at) => {
       const found = fields(collection, at);
