@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -13,6 +14,7 @@ from k4opt import geometry, revision
 from k4opt.revision import (
     GitInfo,
     Origin,
+    checkout_of,
     code_fingerprint,
     code_identity,
     code_unchanged,
@@ -74,13 +76,40 @@ def test_a_file_tracked_by_a_checkout_has_its_revision(tmp_path: Path) -> None:
 
 
 @requires_git
-def test_a_revision_is_read_without_writing_to_the_checkout(tmp_path: Path) -> None:
-    git_checkout(tmp_path, {"evaluator.py": ""})
-    os.utime(tmp_path / "evaluator.py", (0, 0))  # git would note the new time in its index
+@pytest.mark.parametrize("asked", ["tracked_revision", "origin_of", "checkout_of"])
+def test_a_checkout_is_read_without_writing_to_its_index(tmp_path: Path, asked: str) -> None:
+    names = ("a.py", "b.root", "c.py")
+    git_checkout(tmp_path, dict.fromkeys(names, "\0 as binary data\n"))
+    for name in names:
+        os.utime(tmp_path / name, (0, 0))  # git would note the new time in its index
+    (tmp_path / "c.py").write_text("edited\n")
     index = (tmp_path / ".git" / "index").read_bytes()
-    revision = tracked_revision(tmp_path / "evaluator.py")
-    assert revision is not None and not revision.dirty
+    if asked == "tracked_revision":
+        found = tracked_revision(tmp_path / "a.py")
+        assert found is not None and found.dirty
+    elif asked == "origin_of":
+        origin = origin_of(tmp_path, files_of(tmp_path, *names))
+        assert origin is not None and origin.changed == ("c.py",)
+    else:
+        said = checkout_of(tmp_path, names)
+        assert said is not None and said.origin.changed == ("c.py",)
     assert (tmp_path / ".git" / "index").read_bytes() == index
+
+
+@requires_git
+def test_an_edit_as_late_as_the_index_is_seen(tmp_path: Path) -> None:
+    # of the same size and time: git reads such a file again, by the time of its index
+    write_tree(tmp_path, {"a.yaml": "x: 1\n"})
+    os.utime(tmp_path / "a.yaml", (10**9, 10**9))
+    git(tmp_path, "init", "--quiet")
+    git(tmp_path, "config", "core.trustctime", "false")
+    git(tmp_path, "add", "a.yaml")
+    git(tmp_path, "commit", "--quiet", "--message", "a")
+    (tmp_path / "a.yaml").write_text("x: 2\n")
+    for each in ("a.yaml", ".git/index"):
+        os.utime(tmp_path / each, (10**9, 10**9))
+    origin = origin_of(tmp_path, files_of(tmp_path, "a.yaml"))
+    assert origin is not None and origin.changed == ("a.yaml",)
 
 
 @requires_git
@@ -170,8 +199,8 @@ def test_a_commit_made_meanwhile_is_not_taken_for_the_one_recorded(
     commit = git_checkout(tmp_path, {"a.yaml": "old\n"})
     real = revision._git
 
-    def then_commit(args: list[str], cwd: Path, timeout: int = 30) -> str | None:
-        said = real(args, cwd, timeout)
+    def then_commit(args: list[str], cwd: Path, **options: Any) -> str | None:
+        said = real(args, cwd, **options)
         if args[0] == "rev-parse" and "HEAD" in args:
             (tmp_path / "a.yaml").write_text("new\n")
             git(tmp_path, "commit", "--quiet", "--all", "--message", "meanwhile")

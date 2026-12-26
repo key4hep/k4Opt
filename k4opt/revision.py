@@ -10,12 +10,15 @@ git or on where the package is installed.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 import urllib.parse
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -43,7 +46,7 @@ class GitInfo:
         return f"GitInfo(commit={self.commit!r}, dirty={self.dirty!r})"
 
 
-def _git(args: list[str], cwd: Path, timeout: int = 30) -> str | None:
+def _git(args: list[str], cwd: Path, timeout: int = 30, index: str | None = None) -> str | None:
     try:
         result = subprocess.run(
             ["git", "--no-optional-locks", "-C", str(cwd), *args],
@@ -51,10 +54,31 @@ def _git(args: list[str], cwd: Path, timeout: int = 30) -> str | None:
             text=True,
             timeout=timeout,
             check=False,
+            env=None if index is None else {**os.environ, "GIT_INDEX_FILE": index},
         )
     except (OSError, subprocess.SubprocessError):
         return None
     return result.stdout if result.returncode == 0 else None
+
+
+def _changed(commit: str, names: Iterable[str], cwd: Path, *options: str) -> set[str] | None:
+    """The files ``names`` that are not as the ``commit`` has them. ``git diff`` locks and updates
+    the index whatever it is told: it gets a copy, whose time is the index's, since git reads a
+    file changed as late as that again."""
+    index = _git(["rev-parse", "--git-path", "index"], cwd)
+    if index is None:
+        return None
+    try:
+        with tempfile.TemporaryDirectory(prefix="k4opt-index-") as scratch:
+            copy = os.path.join(scratch, "index")
+            # a checkout without one: git takes that for an empty one
+            with contextlib.suppress(FileNotFoundError):
+                shutil.copy2(cwd / index.removesuffix("\n"), copy)
+            diff = [*options, "--name-only", "--no-renames", "-z", commit, "--", *names]
+            changes = _git(["--literal-pathspecs", "diff", *diff], cwd, index=copy)
+    except OSError:
+        return None
+    return None if changes is None else set(changes.split("\0"))
 
 
 def detect_git(root: Path) -> GitInfo | None:
@@ -150,12 +174,10 @@ def checkout_of(folder: Path, names: Iterable[str]) -> Checkout | None:
     if git is None or top is None:
         return None
     listing = _git(["ls-tree", "-r", "-z", "--name-only", git.commit, "--", "."], folder)
-    changes = _git(
-        ["diff", "--name-only", "--no-renames", "--relative", "-z", git.commit, "--", "."], folder
-    )
-    if listing is None or changes is None:
+    changed = _changed(git.commit, ["."], folder, "--relative")
+    if listing is None or changed is None:
         return None
-    held, changed = set(listing.split("\0")), set(changes.split("\0"))
+    held = set(listing.split("\0"))
     given = sorted(names)
     new = tuple(name for name in given if name not in held)
     if len(new) == len(given):
@@ -290,14 +312,13 @@ def origin_of(folder: Path, files: Mapping[str, str]) -> Origin | None:
         return None
     asked = sorted({path for steps in paths.values() for path in steps})
     known = _git(["ls-tree", "-r", "-z", "--name-only", commit, "--", *asked], top)
-    diff = ["--literal-pathspecs", "diff", "--name-only", "--no-renames", "-z"]
-    changes = _git([*diff, commit, "--", *asked], top)
-    if known is None or changes is None:
+    differ = _changed(commit, asked, top)
+    if known is None or differ is None:
         return None
     held = set(known.split("\0"))
     if not held.issuperset(first):
         return None
-    same = held - set(changes.split("\0"))
+    same = held - differ
     changed = tuple(
         name for name, steps in paths.items() if not steps or not same.issuperset(steps)
     )
