@@ -2,8 +2,8 @@
 
 Some figures of merit need several samples at once: a rejection of background at a given signal
 efficiency, a resolution fitted over several energies, a significance from signal and background.
-A *combined evaluator* reads what other evaluators measured on each sample, after they ran, and
-measures the candidate as a whole.
+A *combined evaluator* measures the candidate as a whole. It reads what other evaluators measured on
+each sample, or the simulated events of the samples themselves.
 
 ## The example
 
@@ -101,7 +101,7 @@ calo.resolution:
 ```
 
 Prefer this when nobody needs the results per sample on their own. With an evaluator in between,
-each sample is read in a task of its own, and is not read again when only the combination changes.
+the samples can be read at the same time, and each has its own result, status and time limit.
 
 !!! note
 
@@ -110,4 +110,4 @@ each sample is read in a task of its own, and is not read again when only the co
     it reads photons of many energies, calibrates each layer and fits the resolution, with
     bootstrap uncertainties.
 
-A combined evaluator reads the results of evaluators on samples, not of other combined evaluators.
+A combined evaluator cannot read the results of another combined evaluator.

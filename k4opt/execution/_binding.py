@@ -25,7 +25,8 @@ from __future__ import annotations
 import difflib
 import json
 import os
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -43,7 +44,7 @@ from k4opt.evaluation import (
     load_evaluator,
     with_defaults,
 )
-from k4opt.execution._conditions import StageContext
+from k4opt.execution._conditions import StageContext, stage_paths
 from k4opt.execution._instances import _Bound, _Declared, _declared
 from k4opt.execution._stages import (
     Resolved,
@@ -59,6 +60,7 @@ from k4opt.frozen import FrozenMap, Json, freeze, thaw
 from k4opt.geometry import Catalog, GeometrySource
 from k4opt.problem.contract import MetricKey, check_bindings, check_entries
 from k4opt.problem.models import (
+    Criteria,
     EvaluatorSpec,
     FileDestination,
     Parameter,
@@ -396,6 +398,82 @@ def _label(judging: Judging) -> str:
     return f"{', '.join(labels)}{'' if judging.diagnostics else ' (no diagnostics)'}"
 
 
+@contextmanager
+def _named(binding: str) -> Iterator[None]:
+    """A mistake about the evaluator ``binding``, as an error that names it."""
+    try:
+        yield
+    except EvaluationContractError as exc:
+        raise EvaluationContractError(f"evaluator {binding!r}: {exc}") from None
+
+
+type _Entries = list[tuple[EvaluatorSpec, _Declared]]
+
+
+def _declarations(
+    spec: ProblemSpec, probed: _Entries
+) -> tuple[dict[int, Declaration], dict[str, Declaration], dict[TaskId, Declaration]]:
+    """What each entry declares (by ``id``): its class's declaration, with the metrics its settings
+    add; each binding's, over its entries, which its record holds; and each evaluation's."""
+    of_entry: dict[int, Declaration] = {}
+    for entry, found in probed:
+        with _named(entry.binding):
+            of_entry[id(entry)] = Declaration.of(
+                found.cls, [with_defaults(found.cls, entry.settings)]
+            )
+    of_binding = {
+        binding: Declaration.of(
+            found.cls,
+            [with_defaults(found.cls, e.settings) for e, _ in probed if e.binding == binding],
+        )
+        for binding, found in {entry.binding: found for entry, found in probed}.items()
+    }
+    of_task = {
+        task: of_entry[id(entry)] for task, entry in evaluations(spec.samples, spec.evaluators)
+    }
+    return of_entry, of_binding, of_task
+
+
+def _check_entry(spec: ProblemSpec, entry: EvaluatorSpec, evaluator: type) -> None:
+    """Check the settings and collections of ``entry``, and the parameters that set its settings,
+    against what ``evaluator`` declares: what needs no candidate, before any."""
+    # a setting a parameter sets, first, so that a refusal names that parameter
+    for parameter, destination in spec.destinations:
+        if isinstance(destination, SettingDestination) and destination.evaluator == entry.binding:
+            try:
+                check_bound(evaluator, destination.setting, _values(parameter), parameter.unit)
+            except EvaluationContractError as exc:
+                raise EvaluationContractError(
+                    f"parameters.{parameter.name}.targets.evaluators.{entry.binding}: setting "
+                    f"{destination.setting!r} {exc}"
+                ) from None
+    with _named(entry.binding):
+        check_settings(
+            evaluator,
+            with_defaults(evaluator, entry.settings),
+            pending_settings(spec, entry.binding),
+        )
+        collection_names(evaluator, entry.collections)
+
+
+def check_evaluators(
+    spec: ProblemSpec,
+    implementations: Mapping[str, type[EvaluatorProtocol]],
+    criteria: Sequence[Criteria] = (),
+) -> dict[str, Declaration]:
+    """Check each evaluator of the problem against what its class declares, and that the metrics
+    ``criteria`` name are measured, as a session does before its first candidate, but without the
+    stages, the geometry and the files of the problem. Returns what each binding declares, with the
+    metrics its settings add. Raises :class:`~k4opt.evaluation.EvaluationContractError`."""
+    probed = _bind(spec, implementations)
+    _, declarations, of_task = _declarations(spec, probed)
+    check_entries(spec, declarations, EvaluationContractError)
+    for entry, found in probed:
+        _check_entry(spec, entry, found.cls)
+    check_bindings(spec, declarations, EvaluationContractError, criteria, of_task)
+    return declarations
+
+
 def _bind_problem(
     spec: ProblemSpec,
     implementations: Mapping[str, type[EvaluatorProtocol]],
@@ -426,23 +504,7 @@ def _bind_problem(
     contexts = {name: StageContext.of(spec, name, root) for name in spec.samples}
     targets = {sample: read_stages(sample, spec.evaluators) for sample in spec.samples}
     probed = _bind(spec, implementations)
-    # what each entry declares: its class's declaration, with the metrics its settings add; and
-    # each binding's, over its entries, which its record holds
-    entry_declarations = {
-        id(entry): Declaration.of(found.cls, [with_defaults(found.cls, entry.settings)])
-        for entry, found in probed
-    }
-    declarations = {
-        binding: Declaration.of(
-            found.cls,
-            [with_defaults(found.cls, e.settings) for e, _ in probed if e.binding == binding],
-        )
-        for binding, found in {entry.binding: found for entry, found in probed}.items()
-    }
-    task_declarations = {
-        task: entry_declarations[id(entry)]
-        for task, entry in evaluations(spec.samples, spec.evaluators)
-    }
+    entry_declarations, declarations, task_declarations = _declarations(spec, probed)
     check_entries(spec, declarations, EvaluationContractError)
     bound: list[tuple[EvaluatorSpec, type]] = [(entry, found.cls) for entry, found in probed]
     for sample, context in contexts.items():
@@ -458,29 +520,8 @@ def _bind_problem(
                     f"evaluator {entry.binding!r} reads collections from the {stage!r} stage of "
                     f"{sample}, but {reason}"
                 )
-        # what needs no candidate is checked before any: a check() may depend on the candidate;
-        # a setting a parameter sets, first, so that a refusal names that parameter
-        for parameter, destination in spec.destinations:
-            if (
-                isinstance(destination, SettingDestination)
-                and destination.evaluator == entry.binding
-            ):
-                try:
-                    check_bound(evaluator, destination.setting, _values(parameter), parameter.unit)
-                except EvaluationContractError as exc:
-                    raise EvaluationContractError(
-                        f"parameters.{parameter.name}.targets.evaluators.{entry.binding}: setting "
-                        f"{destination.setting!r} {exc}"
-                    ) from None
-        try:
-            check_settings(
-                evaluator,
-                with_defaults(evaluator, entry.settings),
-                pending_settings(spec, entry.binding),
-            )
-        except EvaluationContractError as exc:
-            raise EvaluationContractError(f"evaluator {entry.binding!r}: {exc}") from None
-        collection_names(evaluator, entry.collections)
+        # before any candidate: a check() may depend on it
+        _check_entry(spec, entry, evaluator)
     judged = list(dict.fromkeys(judgings or [Judging()]))
     criteria = [j.criteria for j in judged if j.criteria is not None]
     demands = check_bindings(
@@ -510,9 +551,9 @@ def _bind_problem(
     }
     edits = _edits(spec, contexts, runs)
     sources: dict[str, dict[str, dict[str, Mapping[str, Json]]]] = {}
-    for found in edits:
-        sources.setdefault(found.sample, {}).setdefault(found.stage, {})[found.location.file] = (
-            found.source
+    for edit in edits:
+        sources.setdefault(edit.sample, {}).setdefault(edit.stage, {})[edit.location.file] = (
+            edit.source
         )
     contexts = {
         sample: replace(
@@ -540,16 +581,39 @@ def _bind_problem(
     )
 
 
+def named_files(spec: ProblemSpec, root: Path) -> dict[str, Path]:
+    """Every file or directory the problem names for its stages and evaluators, whether it is there
+    or not, by where it is named, relative paths taken from the workspace ``root``. A path with an
+    environment variable that is not set is left out."""
+    named: dict[str, Path] = {}
+    for sample in spec.samples:
+        context = StageContext.of(spec, sample, root)
+        for name, stage in context.stages.items():
+            for text in stage_paths(stage):
+                path = context.path(text, variables=stage.executor == "k4run")
+                if "$" not in str(path):
+                    named[f"samples.{sample}.{name}: {text}"] = path
+    for entry in spec.evaluators:
+        for name, value in entry.data.items():
+            path = _data_path(value, root)
+            if "$" not in str(path):
+                named[f"evaluators.{entry.binding}.data.{name}"] = path
+    return named
+
+
+def _data_path(value: str, root: Path | None) -> Path:
+    """The path ``value`` of an evaluator's ``data`` stands for now."""
+    path = Path(os.path.expandvars(os.path.expanduser(value)))
+    return Path(os.path.abspath(path if path.is_absolute() else (root or Path.cwd()) / path))
+
+
 def _evaluator_data(entry: EvaluatorSpec, root: Path | None) -> FrozenMap[str, Path]:
     """The absolute path of each file or directory the ``data`` of ``entry`` names, by name: a
     relative one from the workspace ``root``, ``~`` and ``$VARIABLE`` expanded as they are now.
     Raises :class:`EvaluationContractError` for one that is not there."""
     found = {}
     for name, value in entry.data.items():
-        path = Path(os.path.expandvars(os.path.expanduser(value)))
-        if not path.is_absolute():
-            path = (root or Path.cwd()) / path
-        path = Path(os.path.abspath(path))
+        path = _data_path(value, root)
         if not path.exists():
             raise EvaluationContractError(
                 f"evaluators.{entry.binding}.data.{name}: {path} is no file or directory"

@@ -9,7 +9,7 @@ import os
 import re
 import shutil
 import subprocess
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from itertools import count
 from pathlib import Path
 from typing import Any
@@ -169,7 +169,13 @@ seed: 1
 events: {low: 1, high: 1}
 """
 
-FILES = {
+STRATEGY = """class Mine:
+    def propose(self): ...
+    def proposed(self): ...
+    def tell(self): ...
+"""
+
+FILES: dict[str, str] = {
     ".k4opt-root": "",
     "requirements.txt": "k4opt @ git+https://github.com/key4hep/k4Opt@abcdef1\n",
     "studies/det/s/README.md": README,
@@ -225,7 +231,9 @@ class Made:
 def make(tmp_path: Path) -> Make:
     """Makes the catalog of a k4OptHub of ``FILES``, with ``changes`` (``None``: without a file)."""
 
-    def made(changes: Mapping[str, str | None] | None = None) -> Made:
+    def made(
+        changes: Mapping[str, str | None] | None = None, untracked: Sequence[str] = ()
+    ) -> Made:
         hub, n = tmp_path / "hub", next(HELPERS)
         named = lambda text: re.sub(r"\b(near|far)(?=\.py$|\n)", rf"\1_{n}", text)  # noqa: E731
         for path, text in {**FILES, **(changes or {})}.items():
@@ -234,6 +242,9 @@ def make(tmp_path: Path) -> Make:
                 file.parent.mkdir(parents=True, exist_ok=True)
                 file.write_text(named(text) if path.endswith(".py") else text)
         commit(hub)
+        if untracked:
+            git(hub, "rm", "-q", "--cached", *untracked)
+            git(hub, "commit", "-q", "-m", "without", "--no-verify")
         return Made(hub)
 
     return made
@@ -414,7 +425,7 @@ def test_the_commands_parse_and_write_to_directories_of_their_own(make: Make) ->
         if "--output" in command:
             outputs.append(str(given.output))
     assert len(outputs) == 4 == len(set(outputs))
-    assert "runs/det-s-scan" in outputs
+    assert "runs/det/s/scan" in outputs
 
 
 # --------------------------------------------------------------------------- what cannot be read
@@ -440,7 +451,66 @@ def test_the_commands_parse_and_write_to_directories_of_their_own(make: Make) ->
             {"evaluators/thing.py": EVALUATOR.replace('"calo.thing", "1"', '"calo/thing", "1"')},
             ["evaluators/thing.py", "without '/'"],
         ),
-        ({"studies/det-s/README.md": README}, ["det-s"]),
+        ({"studies/det-s/README.md": README, "studies/det-s/scan.yaml": SCAN}, ["det-s"]),
+        ({"titles.yaml": "a: [b"}, ["titles.yaml"]),
+        ({"titles.yaml": "problems/p.yaml: 3"}, ["titles.yaml", "its title"]),
+        ({"labels.yaml": "a: [b"}, ["labels.yaml"]),
+        ({"studies/det/s/README.md": "---\n- a\n---\n# S\n"}, ["det/s/README.md", "topics"]),
+        ({"studies/det/s/README.md": "---\na: [b\n---\n# S\n"}, ["det/s/README.md"]),
+        ({"samples/more.yaml": "[1, 2]"}, ["samples/more.yaml", "by name"]),
+        (
+            {"samples/more.yaml": SAMPLES.replace("{value: 1, unit: GeV}", "{value: ten}")},
+            ["samples/more.yaml", "energy"],
+        ),
+        *(
+            (
+                {"evaluators/thing.py": EVALUATOR.replace('"window": 2.0', f'"window": {default}')},
+                ["evaluators/thing.py", said],
+            )
+            for default, said in (
+                ("float('nan')", "finite number"),
+                ("[{1, 2}]", "finite number"),
+                ("(1, 2)", "settings.window: cannot declare tuple"),
+            )
+        ),
+        # what the problem and the study give an evaluator, as a session checks it
+        (
+            {"problems/p.yaml": PROBLEM.replace("{layers: 3}", "{}")},
+            ["problems/p.yaml", "'thing'", "missing ['layers']"],
+        ),
+        (
+            {"problems/p.yaml": PROBLEM.replace("layers: 3", "layers: 3, wide: 1")},
+            ["unknown ['wide']"],
+        ),
+        (
+            {
+                "problems/p.yaml": PROBLEM.replace(
+                    "settings: {layers", "collections: {hit: A}\n    settings: {layers"
+                )
+            },
+            ["problems/p.yaml", "'thing'", "unknown ['hit']"],
+        ),
+        (
+            {"studies/det/s/scan.yaml": SCAN.replace("metric: sum", "metric: smu")},
+            ["det/s/scan.yaml", "does not measure analysis/smu"],
+        ),
+        (
+            {
+                "problems/p.yaml": PROBLEM.replace(
+                    "    implementation: evaluators/thing.py:Thing\n", ""
+                )
+            },
+            ["problems/p.yaml, line", "thing: say which class measures it"],
+        ),
+        (
+            {
+                "problems/p.yaml": PROBLEM.replace(
+                    "    settings: {layers: 3}",
+                    "    settings: {layers: 3}\n    data: {reference: data/none.txt}",
+                )
+            },
+            ["problems/p.yaml", "evaluators.thing.data.reference is no file of k4OptHub"],
+        ),
         ({"problems/p.yaml": PROBLEM + "unheard_of: 1\n"}, ["problems/p.yaml", "unheard_of"]),
         ({"studies/det/s/scan.yaml": SCAN + "unheard_of: 1\n"}, ["det/s/scan.yaml", "unheard_of"]),
         ({"samples/s.yaml": SAMPLES + "low: {}\n"}, ["samples/s.yaml", "low"]),
@@ -468,6 +538,81 @@ def test_only_what_git_tracks_is_read(make: Make, capsys: pytest.CaptureFixture[
     assert [p["key"] for p in made.json["problems"]] == ["problems/p.yaml"]
     assert made.json["hub"]["modified"] is False
     assert "problems/draft.yaml" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("path", "text", "use"),
+    [
+        ("evaluators/later.py", "", ("evaluators/thing.py", "import near", "import later")),
+        ("samples/late.yaml", SAMPLES, ("problems/p.yaml", "samples/s.yaml", "samples/late.yaml")),
+        ("data/late.txt", "1",
+         ("problems/p.yaml", "    settings", "    data: {a: data/late.txt}\n    settings")),
+        ("evaluators/late.py", EVALUATOR.replace("calo.thing", "calo.late"),
+         ("problems/p.yaml", "evaluators/thing.py", "evaluators/late.py")),
+        ("strategies/late.py", STRATEGY,
+         ("studies/det/s/scan.yaml", "{name: grid}", "{implementation: strategies/late.py:Mine}")),
+    ],
+    ids=["helper", "included samples", "data", "evaluator", "strategy"],
+)  # fmt: skip
+def test_a_file_that_is_used_but_not_tracked_is_refused(
+    make: Make, capsys: pytest.CaptureFixture[str], path: str, text: str, use: tuple[str, str, str]
+) -> None:
+    """The catalog names a commit, which must hold everything it is made from."""
+    user, old, new = use
+    hub = make({user: FILES[user].replace(old, new, 1), path: text}, untracked=[path]).hub
+    error = capsys.readouterr().err
+    assert Made(hub).status == 1
+    assert path in error and "git does not track" in error and "git add" in error
+
+
+def test_a_strategy_of_ones_own_is_among_the_files(make: Make) -> None:
+    study = SCAN.replace("{name: grid}", "{implementation: strategies/mine.py:Mine}")
+    made = make({"studies/det/s/scan.yaml": study, "strategies/mine.py": STRATEGY})
+    assert made.json["files"]["strategies/mine.py"]["text"] == STRATEGY
+
+
+def test_what_is_left_out_is_said_also_when_the_export_fails(
+    make: Make, capsys: pytest.CaptureFixture[str]
+) -> None:
+    changes = {
+        "studies/README.md": "# Studies\n",
+        "studies/det/s/other.yml": "",
+        "titles.yaml": "problems/gone.yaml: Gone\n",
+    }
+    made = make(changes)
+    said = capsys.readouterr().err
+    assert [study["key"] for study in made.json["studies"]] == ["studies/det/s"]
+    assert "studies/README.md is left out" in said and "studies/det/s/other.yml" in said
+    assert "problems/gone.yaml is no problem" in said
+    (made.hub / "problems" / "p.yaml").write_text("not: a problem\n")
+    assert Made(made.hub).status == 1
+    assert "studies/det/s/other.yml" in capsys.readouterr().err
+
+
+def test_what_differs_between_samples_is_kept(make: Make) -> None:
+    each = """    samples:
+      low: {collections: {hits: Barrel}, settings: {window: 1}}
+      high: {collections: {hits: Endcap}, settings: {window: 3}}
+"""
+    problem = PROBLEM.replace("    samples: &both [low, high]\n", each).replace(
+        "*both", "[low, high]"
+    )
+    thing = make({"problems/p.yaml": problem}).entry("problems", "problems/p.yaml")["bindings"][0]
+    assert thing["samples"] == ["low", "high"]
+    assert (thing["collections"], thing["settings"]) == ({}, {"layers": 3})
+    assert thing["bySample"] == [
+        {"samples": ["low"], "collections": {"hits": "Barrel"}, "settings": {"window": 1}},
+        {"samples": ["high"], "collections": {"hits": "Endcap"}, "settings": {"window": 3}},
+    ]
+
+
+def test_the_properties_of_a_sample_are_no_stage(make: Make) -> None:
+    samples = SAMPLES.replace("low:\n", "low:\n  properties: {process: Zbb}\n")
+    made = make({"samples/s.yaml": samples})
+    for kind, key in (("problems", "problems/p.yaml"), ("samples", "samples/s.yaml")):
+        found = made.entry(kind, key)
+        members = found["samples"] if kind == "problems" else found["members"]
+        assert [m["stages"] for m in members] == [["generation", "simulation"]] * 2
 
 
 def test_changes_that_are_not_committed_are_said(

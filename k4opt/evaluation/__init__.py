@@ -72,7 +72,14 @@ from k4opt.evaluation.models import (
     Status,
 )
 from k4opt.evaluation.protocol import EvaluatorProtocol
-from k4opt.evaluation.settings import Quantity, Setting, check_bound, check_settings, with_defaults
+from k4opt.evaluation.settings import (
+    Quantity,
+    Setting,
+    check_bound,
+    check_settings,
+    declared_settings,
+    with_defaults,
+)
 
 __all__ = [
     "ARTIFACT_NAME",
@@ -112,6 +119,7 @@ __all__ = [
     "declared_collections",
     "declared_labels",
     "declared_roles",
+    "declared_settings",
     "ends_empty",
     "load_evaluator",
     "metric_units",

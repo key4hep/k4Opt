@@ -58,9 +58,10 @@ class Quantity:
         """``value``, ``{"value": ..., "unit": ...}`` as the problem writes it, in ``unit``."""
         name = units.dimension(self.unit)
         assert name is not None
+        what = f" ({self.about})" if self.about else ""
         if not isinstance(value, Mapping) or set(value) != {"value", "unit"}:
             raise EvaluationContractError(
-                f"{path}: needs value and unit, such as value: 70 and unit: {self.unit}; "
+                f"{path}{what}: needs value and unit, such as value: 70 and unit: {self.unit}; "
                 f"got {value!r}"
             )
         number, unit = value["value"], value["unit"]
@@ -69,10 +70,12 @@ class Quantity:
             or not isinstance(number, (int, float))
             or (isinstance(number, float) and not math.isfinite(number))  # an int is finite
         ):
-            raise EvaluationContractError(f"{path}.value: must be a finite number, got {number!r}")
+            raise EvaluationContractError(
+                f"{path}.value{what}: must be a finite number, got {number!r}"
+            )
         if not isinstance(unit, str) or units.dimension(unit) != name:
             raise EvaluationContractError(
-                f"{path}.unit: must be a unit of {name} ({', '.join(units.units(name))}), "
+                f"{path}.unit{what}: must be a unit of {name} ({', '.join(units.units(name))}), "
                 f"got {unit!r}"
             )
         converted = units.convert(number, unit, self.unit)
@@ -240,6 +243,25 @@ def check_bound(evaluator: object, key: str, kind: type, unit: str | None) -> No
 _KIND_NAMES = {float: "a number", int: "an integer", str: "a string", bool: "a boolean"}
 
 
+def _kinds(declared: Mapping[str, Any]) -> dict[str, type]:
+    """The type of each setting ``declared``; raises for one no problem could give."""
+    kinds = {key: _kind(entry) for key, entry in declared.items()}
+    for key, kind in kinds.items():
+        if kind not in _KINDS:
+            raise EvaluationContractError(
+                f"settings.{key}: cannot declare {kind.__name__}; use str, int, float, bool, "
+                "list or dict (or a default of one of them), or Quantity(unit)"
+            )
+    return kinds
+
+
+def declared_settings(evaluator: object) -> dict[str, object]:
+    """The ``settings`` ``evaluator`` declares, by key, as it writes them; raises
+    :class:`EvaluationContractError` for one that cannot be given."""
+    _kinds(_declared(evaluator))
+    return dict(getattr(evaluator, "settings", None) or {})
+
+
 def check_settings(
     evaluator: object,
     settings: Mapping[str, Json],
@@ -265,14 +287,8 @@ def check_settings(
             raise EvaluationContractError(f"settings.{key}: {exc}") from None
     if declared is None:
         return
-    kinds = {key: _kind(entry) for key, entry in declared.items()}
+    kinds = _kinds(declared)
     about = _about(evaluator)
-    for key, kind in kinds.items():
-        if kind not in _KINDS:
-            raise EvaluationContractError(
-                f"settings.{key}: cannot declare {kind.__name__}; use str, int, float, bool, "
-                "list or dict (or a default of one of them), or Quantity(unit)"
-            )
     unknown = [key for key in settings if key not in kinds]
     missing = [
         k for k, d in declared.items() if _required(d) and k not in settings and k not in pending
@@ -284,11 +300,11 @@ def check_settings(
             + (f", missing {described(missing, about)}" if missing else "")
         )
     for key, value in settings.items():
+        what = f" ({about[key]})" if about[key] else ""
         if not _is(value, kinds[key]):
-            what = f" ({about[key]})" if about[key] else ""
             raise EvaluationContractError(
                 f"settings.{key}{what}: expected {kinds[key].__name__}, got {value!r}"
             )
         # a required text (a collection name, say) cannot be blank; an optional one may be
         if isinstance(value, str) and not value.strip() and declared[key] is str:
-            raise EvaluationContractError(f"settings.{key}: must not be blank")
+            raise EvaluationContractError(f"settings.{key}{what}: must not be blank")

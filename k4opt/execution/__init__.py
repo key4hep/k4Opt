@@ -25,7 +25,12 @@ Typical use::
     outcome.assessment.feasible  # True, False or None (not assessed)
 """
 
-from k4opt.execution._binding import Implementations
+from k4opt.execution._binding import (
+    Implementations,
+    check_evaluators,
+    implementations_of,
+    named_files,
+)
 from k4opt.execution._drive import WAIT, Activity, StageCount, Wait
 from k4opt.execution._preflight import Rejected
 from k4opt.execution._publish import RunOutcome
@@ -49,6 +54,9 @@ __all__ = [
     "StageCount",
     "Wait",
     "Workers",
+    "check_evaluators",
     "check_ready",
+    "implementations_of",
     "launched_with",
+    "named_files",
 ]

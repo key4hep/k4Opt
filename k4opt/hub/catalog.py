@@ -6,16 +6,17 @@ a guess, and a file that k4opt cannot read fails the export."""
 from __future__ import annotations
 
 import hashlib
+import json
 import re
-from collections.abc import Iterable, Iterator, Mapping
+import shlex
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from k4opt.errors import K4OptError
+from k4opt.execution import named_files
+from k4opt.frozen import thaw
 from k4opt.hub.checkout import (
     DOCS,
     FORMAT,
@@ -26,22 +27,17 @@ from k4opt.hub.checkout import (
     first_sentence,
     note,
     pin,
+    read_yaml,
 )
-from k4opt.hub.evaluators import evaluator_entry, implementations, load_evaluators
+from k4opt.hub.evaluators import code_files, evaluator_entry, implementations, load_evaluators
 from k4opt.hub.maps import map_alone, map_of
-from k4opt.optimization import StudySpec, load_study
+from k4opt.optimization import StrategySpec, StudySpec, load_strategy, load_study
 from k4opt.optimization.studymap import study_map
-from k4opt.problem import read_problem
+from k4opt.problem import ProblemSpec, Sample, parse_problem, read_problem
 from k4opt.yamlio import Composed, compose
 
-
-@dataclass(frozen=True)
-class Known:
-    """The evaluators of k4OptHub, by the ``FILE.py:Class`` a problem names: their classes, and
-    the names they declare."""
-
-    classes: Mapping[str, type]
-    keys: Mapping[str, str]
+type Names = Mapping[str, str]
+"""The name of each evaluator of k4OptHub, by the ``FILE.py:Class`` a problem gives."""
 
 
 # ------------------------------------------------------------------------------------------ samples
@@ -53,20 +49,18 @@ _PARTICLES = {
 }  # fmt: skip
 
 
-def _member(name: str, stages: Any, file: str | None) -> Entry:
+def _member(sample: Sample, file: str | None) -> Entry:
     """One sample: what is fired, and the stages that run."""
-    stages = stages if isinstance(stages, dict) else {}
-    generation = stages.get("generation")
-    generation = generation if isinstance(generation, dict) else {}
+    generation: Any = sample.to_dict().get("generation") or {}
     return {
-        "name": name,
-        "title": stages.get("title"),
+        "name": sample.name,
+        "title": sample.title,
         "file": file,
         "particle": generation.get("particle"),
         "energy": generation.get("energy"),
         "direction": generation.get("direction"),
         "input": generation.get("file"),
-        "stages": [stage for stage, given in stages.items() if isinstance(given, dict)],
+        "stages": list(sample.stages),
     }
 
 
@@ -92,6 +86,31 @@ def _samples_title(members: list[Entry]) -> str | None:
     return text[:1].upper() + text[1:] + (f", {energies}" if energies else "")
 
 
+def _parsed_samples(data: Any) -> list[Sample]:
+    """The samples a file of them holds, read as those of a problem that measures each."""
+    if not isinstance(data, dict) or not data:
+        raise HubError("must hold samples by name")
+    measured = {
+        f"any_{index}": {
+            "implementation": "any.py:Any",
+            "stage": "reconstruction" if "reconstruction" in (stages or {}) else "simulation",
+            "samples": [name],
+        }
+        for index, (name, stages) in enumerate(data.items())
+    }
+    problem = parse_problem(
+        {
+            "schema_version": "k4opt.problem/v1alpha1",
+            "name": "samples",
+            "geometry": "any",
+            "parameters": {"any": {"type": "continuous", "targets": {"geometry": "any"}}},
+            "samples": data,
+            "evaluators": measured,
+        }
+    )
+    return list(problem.samples.values())
+
+
 def _samples(hub: Hub) -> list[Entry]:
     found = []
     for path in hub.files("samples", "*.yaml"):
@@ -99,8 +118,7 @@ def _samples(hub: Hub) -> list[Entry]:
         entry |= {"members": [], "usedBy": []}
         with _naming(hub, path):
             data = compose(hub.root / path, hub.root).data
-        data = data if isinstance(data, dict) else {}
-        entry["members"] = [_member(str(name), given, path) for name, given in data.items()]
+            entry["members"] = [_member(sample, path) for sample in _parsed_samples(data)]
         entry["title"] = (
             hub.titles.get(path)
             or _samples_title(entry["members"])
@@ -115,8 +133,6 @@ def _naming(hub: Hub, path: str) -> Iterator[None]:
     """What k4opt refuses while it reads the file ``path``, as a failure that names the file."""
     try:
         yield
-    except HubError:
-        raise
     except K4OptError as exc:
         reason = str(exc).replace(f"{hub.root}/", "")
         raise HubError(reason if path in reason else f"{path}: {reason}") from exc
@@ -125,38 +141,60 @@ def _naming(hub: Hub, path: str) -> Iterator[None]:
 # ----------------------------------------------------------------------------------------- problems
 
 
-def _upstream(definition: Mapping[str, Any]) -> list[str]:
-    """The bindings whose results a combined evaluator reads."""
-    items = [i for each in (definition.get("roles") or {}).values() for i in _listed(each)]
-    return sorted({item["evaluator"] for item in items if item.get("evaluator")})
-
-
-def _listed(items: Any) -> list[Any]:
-    return list(items) if isinstance(items, (list, tuple)) else [items]
-
-
-def _binding(hub: Hub, composed: Composed, plain: Entry, name: str, known: Known) -> Entry:
-    definition = plain["evaluators"][name]
-    where = composed.origin(f"evaluators.{name}") or (composed.sources[0].name, 1)
-    implementation = definition["implementation"]
+def _no_evaluator(hub: Hub, implementation: str | None) -> str:
+    """Why the evaluators of k4OptHub do not hold ``implementation``."""
+    if implementation is None:
+        return "say which class measures it (implementation: evaluators/FILE.py:Class)"
     file, _, cls = implementation.rpartition(":")
-    evaluator = known.keys.get(implementation)
-    if evaluator is None and file.endswith(".py"):
-        wrong = f"{file} has no evaluator {cls}" if file in hub.tracked else f"{file} is no file"
-        raise HubError(f"{where[0]}, line {where[1]}: {name}: {wrong} of k4OptHub")
-    items = [i for each in (definition.get("roles") or {}).values() for i in _listed(each)]
-    samples = [*(definition.get("samples") or ()), *(i["sample"] for i in items if "sample" in i)]
+    if file not in hub.tracked:
+        there = (hub.root / file).is_file()
+        return f"git does not track {file}; 'git add' it" if there else f"{file} is no file"
+    if not file.startswith("evaluators/"):
+        return f"{file}: the evaluators of k4OptHub are in evaluators/"
+    return f"{file} has no evaluator {cls}, a class with a name and an evaluate() method"
+
+
+def _binding(hub: Hub, composed: Composed, spec: ProblemSpec, name: str, keys: Names) -> Entry:
+    entries = [entry for entry in spec.evaluators if entry.binding == name]
+    where = composed.origin(f"evaluators.{name}") or (composed.sources[0].name, 1)
+    implementation = entries[0].implementation
+    evaluator = keys.get(implementation or "")
+    if evaluator is None and (implementation is None or ".py:" in implementation):
+        wrong = _no_evaluator(hub, implementation)
+        raise HubError(f"{where[0]}, line {where[1]}: {name}: {wrong}")
+    items = [item for entry in entries for role in entry.roles.values() for item in role]
+    samples = [sample for entry in entries for sample in entry.samples]
+    samples += [item.sample for item in items]
+    collections, own_collections = _shared([entry.collections for entry in entries])
+    settings, own_settings = _shared([thaw(entry.settings) for entry in entries])
     return {
         "binding": name,
         "evaluator": evaluator,
         "implementation": implementation,
-        "required": bool(definition.get("required")),
+        "required": entries[0].required,
         "samples": list(dict.fromkeys(samples)),
-        "collections": definition.get("collections") or {},
-        "settings": definition.get("settings") or {},
+        "collections": collections,
+        "settings": settings,
+        # what only some samples have, where the problem gives them collections or settings
+        "bySample": [
+            {"samples": list(entry.samples), "collections": theirs, "settings": given}
+            for entry, theirs, given in zip(entries, own_collections, own_settings, strict=True)
+            if theirs or given
+        ],
         "metrics": [],
-        "upstream": _upstream(definition),
+        "upstream": sorted({item.evaluator for item in items if item.evaluator}),
     }
+
+
+def _shared(given: Sequence[Any]) -> tuple[Entry, list[Entry]]:
+    """What all of the mappings ``given`` hold alike, and what each holds besides."""
+    first, *others = given
+    alike = {
+        key: value
+        for key, value in first.items()
+        if all(key in each and each[key] == value for each in others)
+    }
+    return alike, [{k: v for k, v in each.items() if k not in alike} for each in given]
 
 
 def _parameter(name: str, given: Mapping[str, Any]) -> Entry:
@@ -176,7 +214,7 @@ def _compact_file(geometry: Any) -> str | None:
     return file if isinstance(file, str) else None
 
 
-def _problem(hub: Hub, path: str, known: Known) -> tuple[Entry, set[str]]:
+def _problem(hub: Hub, path: str, keys: Names) -> tuple[Entry, set[str]]:
     """The entry of the problem ``path``, and every file it is written in."""
     said = note(hub.text(path))
     entry: Entry = {
@@ -188,29 +226,31 @@ def _problem(hub: Hub, path: str, known: Known) -> tuple[Entry, set[str]]:
         composed = compose(hub.root / path, hub.root)
         spec = read_problem(hub.root / path, hub.root)
         plain: Any = spec.to_dict()
-    files = {path, *(source.name for source in composed.sources)}
+    written = {path, *(source.name for source in composed.sources)}
+    files = set(written)
     data: Any = composed.data
-    if lost := sorted(files - hub.tracked):
-        raise HubError(f"{path} includes {', '.join(lost)}, which git does not track")
+    hub.check_tracked(files, f"{path} includes files")
+    for what, named in named_files(spec, hub.root).items():
+        files |= set(hub.part(named, f"{path}: {what}"))
     geometry = data["geometry"]
     rules = (geometry.get("set") or {}) if isinstance(geometry, dict) else {}
     parsed = plain["geometry"]["set"] if rules else {}
     members = []
-    for name, stages in plain["samples"].items():
+    for name, sample in spec.samples.items():
         file, _ = composed.origin(f"samples.{name}") or (path, 1)
-        members.append(_member(name, stages, file if file.startswith("samples/") else None))
-    bindings = [_binding(hub, composed, plain, name, known) for name in plain["evaluators"]]
+        members.append(_member(sample, file if file.startswith("samples/") else None))
+    bindings = [_binding(hub, composed, spec, name, keys) for name in plain["evaluators"]]
     with _naming(hub, path):
-        own = implementations(spec, known.classes)
+        own = implementations(hub, spec)
     for binding in bindings:
-        binding["metrics"] = own.get(binding["binding"], {}).get("metrics", [])
+        binding["metrics"] = own[binding["binding"]]["metrics"]
     entry |= {
         "name": plain["name"],
         "geometry": _compact_file(geometry),
         "rules": [{"target": key, "value": str(parsed.get(key, rules[key]))} for key in rules],
         "parameters": [_parameter(name, given) for name, given in plain["parameters"].items()],
         "samples": members,
-        "includes": sorted(f for f in files - {path} if not f.startswith("samples/")),
+        "includes": sorted(f for f in written - {path} if not f.startswith("samples/")),
         "bindings": bindings,
         "map": map_of(StudySpec.flat(spec), own),
     }
@@ -220,10 +260,13 @@ def _problem(hub: Hub, path: str, known: Known) -> tuple[Entry, set[str]]:
 # ------------------------------------------------------------------------------------------ studies
 
 
-def front_matter(text: str) -> tuple[dict[str, Any], str]:
+def front_matter(text: str, path: str) -> tuple[dict[str, Any], str]:
     if text.startswith("---\n"):
         head, _, body = text[4:].partition("\n---\n")
-        return yaml.safe_load(head) or {}, body.lstrip("\n")
+        said = read_yaml(head, path)
+        if not isinstance(said, dict):
+            raise HubError(f"{path}: the lines between --- must be keys, such as topics: [...]")
+        return said, body.lstrip("\n")
     return {}, text
 
 
@@ -243,12 +286,25 @@ def _domain(name: str, domain: Any) -> Entry:
     return {"parameter": name, "range": list(domain.range)}
 
 
+def _strategy_files(hub: Hub, spec: StrategySpec, path: str) -> set[str]:
+    """The files of a strategy of the study's own: its code, and those its settings name."""
+    if spec.implementation is None:
+        return set()
+    cls = load_strategy(spec.implementation)
+    files = set(code_files(hub, cls, path))
+    for name in getattr(cls, "files", ()):
+        if isinstance(value := spec.settings.get(name), str):
+            named = Path(value).expanduser()
+            files |= set(hub.part(hub.root / named, f"{path}: strategy setting {name}"))
+    return files
+
+
 def _strategy(hub: Hub, spec: Any) -> str | None:
     own: str | None = spec.implementation
     return own.replace(f"{hub.root}/", "") if own else str(spec.name)
 
 
-def _configuration(hub: Hub, path: str, directory: str, known: Known) -> tuple[Entry, set[str]]:
+def _configuration(hub: Hub, path: str) -> tuple[Entry, set[str]]:
     """The entry of the study file ``path``, and every file it is written in."""
     name = Path(path).stem
     entry: Entry = {
@@ -261,13 +317,18 @@ def _configuration(hub: Hub, path: str, directory: str, known: Known) -> tuple[E
         composed = compose(hub.root / path, hub.root)
         study = load_study(hub.root / path)
         planned = study_map(study).levels
-        own = implementations(study.problem, known.classes)
-    files = {path, *(source.name for source in composed.sources)}
+        criteria = [judging.criteria for judging in study.judgings if judging.criteria]
+        own = implementations(hub, study.problem, criteria)
+        files = {path, *(source.name for source in composed.sources)}
+        hub.check_tracked(files, f"{path} includes files")
+        for level in study.levels if study.optimizes else ():
+            files |= _strategy_files(hub, level.strategy, path)
     problem = composed.data.get("problem") if isinstance(composed.data, dict) else None
     if problem not in hub.tracked:
         raise HubError(f"{path}: its problem {problem!r} is no file of k4OptHub")
     if (about := study.about) is None:
         raise HubError(f"{path}: give it a title, a description, topics and authors")
+    output = f"runs/{Path(path).relative_to('studies').with_suffix('')}"
     command = "optimize" if study.optimizes else "evaluate"
     levels = zip(study.levels, planned, strict=True) if study.optimizes else ()
     entry |= {
@@ -304,18 +365,18 @@ def _configuration(hub: Hub, path: str, directory: str, known: Known) -> tuple[E
             for each in study.constraints
         ],
         "commands": [
-            f"k4opt explain {path}",
+            shlex.join(["k4opt", "explain", path]),
             # a directory of its own for each study: many have a scan.yaml
-            f"k4opt {command} {path} --output runs/{slug(directory)}-{name}",
+            shlex.join(["k4opt", command, path, "--output", output]),
         ],
         "map": map_of(study, own),
     }  # fmt: skip
     return entry, files
 
 
-def _study(hub: Hub, readme: str, known: Known) -> tuple[Entry, set[str]]:
+def _study(hub: Hub, readme: str) -> tuple[Entry, set[str]]:
     directory = str(Path(readme).parent)
-    meta, body = front_matter(hub.text(readme))
+    meta, body = front_matter(hub.text(readme), readme)
     title = re.search(r"^# (.+)$", body, re.M)
     status = re.search(r"^\*\*Status:\*\*\s*(.+?)(?:\n\n|\Z)", body, re.M | re.S)
     topics = meta.get("topics")
@@ -323,7 +384,7 @@ def _study(hub: Hub, readme: str, known: Known) -> tuple[Entry, set[str]]:
     configurations = []
     for path in hub.files(directory, "*.yaml"):
         if str(Path(path).parent) == directory:
-            entry, read = _configuration(hub, path, directory, known)
+            entry, read = _configuration(hub, path)
             configurations.append(entry)
             files |= read
     authors = (author for each in configurations for author in each["authors"])
@@ -345,11 +406,18 @@ def _study(hub: Hub, readme: str, known: Known) -> tuple[Entry, set[str]]:
 def _file(hub: Hub, path: str) -> Entry:
     content = (hub.root / path).read_bytes()
     entry: Entry = {"sha256": hashlib.sha256(content).hexdigest()}
-    return (
-        entry | {"text": content.decode("utf-8")}
-        if path.endswith((".yaml", ".py", ".md"))
-        else entry
-    )
+    return entry | {"text": hub.text(path)} if path.endswith((".yaml", ".py", ".md")) else entry
+
+
+def _check_json(entry: Entry) -> None:
+    """Refuse a value of ``entry`` that JSON cannot hold, such as an evaluator's default."""
+    try:
+        json.dumps(entry, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise HubError(
+            f"{entry.get('file', entry['key'])}: holds a value that is no text, finite number, "
+            f"list or mapping: {exc}"
+        ) from exc
 
 
 def _connect(studies: list[Entry], problems: list[Entry], samples: list[Entry],
@@ -378,7 +446,7 @@ def inventory(hub: Hub) -> Entry:
     entries = {
         reference: evaluator_entry(hub, reference, cls) for reference, cls in classes.items()
     }
-    known = Known(classes, {reference: entry["key"] for reference, entry in entries.items()})
+    keys = {reference: entry["key"] for reference, entry in entries.items()}
     evaluators = sorted(entries.values(), key=lambda entry: entry["key"])
     for each in evaluators:
         each["map"] = map_alone(each, evaluators)
@@ -387,11 +455,15 @@ def inventory(hub: Hub) -> Entry:
     files |= {sample["key"] for sample in samples}
     problems, studies = [], []
     for path in hub.files("problems", "*.yaml"):
-        entry, read = _problem(hub, path, known)
+        entry, read = _problem(hub, path, keys)
         problems.append(entry)
         files |= read
+    kept = {str(Path(path).parent) for path in hub.files("studies", "*.yaml")}
     for path in hub.files("studies", "README.md"):
-        entry, read = _study(hub, path, known)
+        if str(Path(path).parent) not in kept:
+            hub.warnings.append(f"{path} is left out: there is no study file (.yaml) beside it")
+            continue
+        entry, read = _study(hub, path)
         studies.append(entry)
         files |= read
     slugs = [slug(study["key"]) for study in studies]
@@ -401,6 +473,10 @@ def inventory(hub: Hub) -> Entry:
     for path in hub.files("studies", "*.yaml"):
         if str(Path(path).parent) not in documented:
             hub.warnings.append(f"{path} is left out: its directory has no README.md")
+    for key in sorted(hub.titles.keys() - {each["key"] for each in (*problems, *samples)}):
+        hub.warnings.append(f"titles.yaml: {key} is no problem or samples file")
+    for entry in (*studies, *problems, *samples, *evaluators):
+        _check_json(entry)
     _connect(studies, problems, samples, evaluators)
     return {
         "format": FORMAT,

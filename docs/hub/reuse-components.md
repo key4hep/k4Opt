@@ -16,13 +16,13 @@ evaluators:
   calo.layer_energies:
     implementation: evaluators/calorimetry/layer_energies.py:LayerEnergies
     stage: simulation
+    samples: [gamma_1gev, gamma_2gev, gamma_5gev, gamma_10gev, gamma_20gev, gamma_50gev, gamma_100gev, gamma_150gev]
     collections: {hits: ECalBarrelModuleThetaMerged}
-    settings: {cell_id_encoding: "system:4,cryo:1,type:3,subtype:3,layer:8,module:11,theta:10", layers: 11}
 ```
 
-Detector specifics (collection names, cell ID encodings, numbers of layers) are settings of the
-problem, never constants in the evaluator, so the same evaluator serves another detector by its
-settings.
+What depends on the detector, such as the name of a collection, is given in the problem or read
+from the simulated file, never a constant in the evaluator. So the same evaluator serves another
+detector.
 
 ## Check that it applies
 

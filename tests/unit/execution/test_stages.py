@@ -1698,6 +1698,7 @@ def test_a_file_that_goes_while_an_evaluation_reads_it_is_no_verdict(tmp_path: P
     request = EvaluationRequest.__new__(EvaluationRequest)
     object.__setattr__(request, "inputs", {"simulation": supplied})
     object.__setattr__(request, "collections", {"hits": "ECalBarrelCollection"})
+    object.__setattr__(request, "roles", {})
     patched = pytest.MonkeyPatch()
     patched.setattr(_work, "inspected", vanishing)
     patched.setattr(_work, "declared_collections", lambda evaluator: {"hits": object()})
