@@ -254,8 +254,11 @@ def test_the_threshold_is_received_in_gev(threshold: dict[str, Any], received: f
     [
         (7e-05, "needs value and unit"),
         ({"value": 70}, "needs value and unit"),
-        ({"value": 70, "unit": "mm"}, r"unit: must be a unit of energy \(eV, keV, MeV, GeV, TeV\)"),
-        ({"value": "70", "unit": "keV"}, "value: must be a finite number"),
+        (
+            {"value": 70, "unit": "mm"},
+            r"unit .*must be a unit of energy \(eV, keV, MeV, GeV, TeV\)",
+        ),
+        ({"value": "70", "unit": "keV"}, "value .*must be a finite number"),
     ],
 )
 def test_a_threshold_without_an_energy_unit_is_refused(threshold: Any, message: str) -> None:
