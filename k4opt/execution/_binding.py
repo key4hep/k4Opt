@@ -25,7 +25,8 @@ from __future__ import annotations
 import difflib
 import json
 import os
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -396,6 +397,15 @@ def _label(judging: Judging) -> str:
     return f"{', '.join(labels)}{'' if judging.diagnostics else ' (no diagnostics)'}"
 
 
+@contextmanager
+def _named(binding: str) -> Iterator[None]:
+    """A mistake about the evaluator ``binding``, as an error that names it."""
+    try:
+        yield
+    except EvaluationContractError as exc:
+        raise EvaluationContractError(f"evaluator {binding!r}: {exc}") from None
+
+
 def _bind_problem(
     spec: ProblemSpec,
     implementations: Mapping[str, type[EvaluatorProtocol]],
@@ -428,10 +438,12 @@ def _bind_problem(
     probed = _bind(spec, implementations)
     # what each entry declares: its class's declaration, with the metrics its settings add; and
     # each binding's, over its entries, which its record holds
-    entry_declarations = {
-        id(entry): Declaration.of(found.cls, [with_defaults(found.cls, entry.settings)])
-        for entry, found in probed
-    }
+    entry_declarations: dict[int, Declaration] = {}
+    for entry, found in probed:
+        with _named(entry.binding):
+            entry_declarations[id(entry)] = Declaration.of(
+                found.cls, [with_defaults(found.cls, entry.settings)]
+            )
     declarations = {
         binding: Declaration.of(
             found.cls,
@@ -472,15 +484,13 @@ def _bind_problem(
                         f"parameters.{parameter.name}.targets.evaluators.{entry.binding}: setting "
                         f"{destination.setting!r} {exc}"
                     ) from None
-        try:
+        with _named(entry.binding):
             check_settings(
                 evaluator,
                 with_defaults(evaluator, entry.settings),
                 pending_settings(spec, entry.binding),
             )
-        except EvaluationContractError as exc:
-            raise EvaluationContractError(f"evaluator {entry.binding!r}: {exc}") from None
-        collection_names(evaluator, entry.collections)
+            collection_names(evaluator, entry.collections)
     judged = list(dict.fromkeys(judgings or [Judging()]))
     criteria = [j.criteria for j in judged if j.criteria is not None]
     demands = check_bindings(
@@ -510,9 +520,9 @@ def _bind_problem(
     }
     edits = _edits(spec, contexts, runs)
     sources: dict[str, dict[str, dict[str, Mapping[str, Json]]]] = {}
-    for found in edits:
-        sources.setdefault(found.sample, {}).setdefault(found.stage, {})[found.location.file] = (
-            found.source
+    for edit in edits:
+        sources.setdefault(edit.sample, {}).setdefault(edit.stage, {})[edit.location.file] = (
+            edit.source
         )
     contexts = {
         sample: replace(

@@ -58,9 +58,10 @@ class Quantity:
         """``value``, ``{"value": ..., "unit": ...}`` as the problem writes it, in ``unit``."""
         name = units.dimension(self.unit)
         assert name is not None
+        what = f" ({self.about})" if self.about else ""
         if not isinstance(value, Mapping) or set(value) != {"value", "unit"}:
             raise EvaluationContractError(
-                f"{path}: needs value and unit, such as value: 70 and unit: {self.unit}; "
+                f"{path}{what}: needs value and unit, such as value: 70 and unit: {self.unit}; "
                 f"got {value!r}"
             )
         number, unit = value["value"], value["unit"]
@@ -69,10 +70,12 @@ class Quantity:
             or not isinstance(number, (int, float))
             or (isinstance(number, float) and not math.isfinite(number))  # an int is finite
         ):
-            raise EvaluationContractError(f"{path}.value: must be a finite number, got {number!r}")
+            raise EvaluationContractError(
+                f"{path}.value{what}: must be a finite number, got {number!r}"
+            )
         if not isinstance(unit, str) or units.dimension(unit) != name:
             raise EvaluationContractError(
-                f"{path}.unit: must be a unit of {name} ({', '.join(units.units(name))}), "
+                f"{path}.unit{what}: must be a unit of {name} ({', '.join(units.units(name))}), "
                 f"got {unit!r}"
             )
         converted = units.convert(number, unit, self.unit)
@@ -284,11 +287,11 @@ def check_settings(
             + (f", missing {described(missing, about)}" if missing else "")
         )
     for key, value in settings.items():
+        what = f" ({about[key]})" if about[key] else ""
         if not _is(value, kinds[key]):
-            what = f" ({about[key]})" if about[key] else ""
             raise EvaluationContractError(
                 f"settings.{key}{what}: expected {kinds[key].__name__}, got {value!r}"
             )
         # a required text (a collection name, say) cannot be blank; an optional one may be
         if isinstance(value, str) and not value.strip() and declared[key] is str:
-            raise EvaluationContractError(f"settings.{key}: must not be blank")
+            raise EvaluationContractError(f"settings.{key}{what}: must not be blank")
