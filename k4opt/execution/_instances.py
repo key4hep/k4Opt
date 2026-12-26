@@ -159,14 +159,14 @@ def held_by_class(cls: type) -> dict[str, str]:
 
 
 def check_kept_nothing(bound: _Bound, before: Mapping[str, str]) -> None:
-    """Raise :class:`EvaluationContractError` if ``evaluate()`` changed a list, dict or set of its
-    class, which held ``before`` (:func:`held_by_class`): the next one would find the values of
-    this one in it."""
+    """Raise :class:`EvaluationContractError` if an evaluation, its ``__init__`` or its
+    ``evaluate()``, changed, replaced or removed a list, dict or set of its class, which held
+    ``before`` (:func:`held_by_class`): the next one would find the values of this one in it."""
     now = held_by_class(bound.implementation)
-    changed = [name for name in now if now[name] != before.get(name)]
+    changed = [name for name in {**before, **now} if now.get(name) != before.get(name)]
     if changed:
         raise EvaluationContractError(
-            f"evaluator {bound.entry.binding!r}: evaluate() changed {', '.join(changed)}, which "
-            "belongs to the class, so the values of one candidate would count for the next; "
+            f"evaluator {bound.entry.binding!r}: an evaluation changed {', '.join(changed)}, "
+            "which belongs to the class, so the values of one candidate would count for the next; "
             "create it in evaluate() instead"
         )

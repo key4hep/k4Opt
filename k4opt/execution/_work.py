@@ -626,8 +626,8 @@ def _evaluation(
     try:
         # what its __init__ prints goes where its evaluate() prints
         with surrounding, reading() as opened:
-            evaluator = _instance(bound)
             held = held_by_class(bound.implementation)
+            evaluator = _instance(bound)
             started = time.perf_counter()
             logged = None if output is None or workdir is None else portable(workdir, root)
             answer = _called(bound, evaluator, request, logged)

@@ -339,6 +339,31 @@ def test_an_evaluator_that_keeps_values_of_a_candidate_it_gives_up_is_refused(
         evaluate(problem(doc, "test.parameter_echo"), [GivingUp], tmp_path / "run", geometry)
 
 
+@pytest.mark.parametrize("way", ["__init__", "removed", "replaced"])
+def test_an_evaluator_that_changes_its_class_in_any_way_is_refused(
+    doc: dict[str, Any], tmp_path: Path, geometry: Path, way: str
+) -> None:
+    class Changing(Evaluator):
+        name, version = "test.parameter_echo", "1"
+        settings = {"x": Quantity("mm")}
+        metrics = {ECHO: "1"}
+        values: Any = [1.0]
+
+        def __init__(self) -> None:
+            if way == "__init__":
+                self.values.append(2.0)
+
+        def evaluate(self, request: EvaluationRequest) -> Any:
+            if way == "removed":
+                del type(self).values
+            elif way == "replaced":
+                type(self).values = (1.0, 2.0)
+            return {ECHO: 1.0}
+
+    with pytest.raises(EvaluationContractError, match=r"changed .*Changing\.values, which"):
+        evaluate(problem(doc, "test.parameter_echo"), [Changing], tmp_path / "run", geometry)
+
+
 class FileSize(Evaluator):
     """Reads only the generation stage: the size of the generation file."""
 
@@ -1032,6 +1057,8 @@ def test_a_collection_no_evaluator_reads_cannot_fail_the_ones_that_read_the_file
 
 BUSY = ("simulation", "ecal_barrel.busy_events")
 
+CREATED: list[Any] = []  # every instance of Threshold: not on the class, which stays as it is
+
 
 class Threshold(Evaluator):
     """The events with at least ``min_hits`` hits; one instance per binding and candidate."""
@@ -1042,10 +1069,9 @@ class Threshold(Evaluator):
     collections = {"hits": Collection("SimCalorimeterHit")}
     settings = {"min_hits": 1}
     metrics = {BUSY: "1"}
-    created: list[Threshold] = []
 
     def __init__(self) -> None:
-        Threshold.created.append(self)
+        CREATED.append(self)
         self.asked: list[int] = []
 
     def evaluate(self, request: EvaluationRequest) -> Any:
@@ -1078,7 +1104,7 @@ def bound(spec: ProblemSpec, cls: type[Any]) -> dict[str, type[Any]]:
 def test_two_bindings_of_one_implementation_read_one_simulation_with_their_own_settings(
     doc: dict[str, Any], tmp_path: Path, geometry: Path, log: list[str]
 ) -> None:
-    Threshold.created.clear()
+    CREATED.clear()
     spec = thresholds(doc, {"min_hits": 1}, {"min_hits": 3})
     assert spec.to_dict()["evaluators"]["t1"] == {
         "stage": "simulation",
@@ -1099,7 +1125,7 @@ def test_two_bindings_of_one_implementation_read_one_simulation_with_their_own_s
         "t1": ("geometry", "gamma/generation", "gamma/simulation"),
     }
     # no probe: an instance of each binding of its own, each asked once
-    first, second = Threshold.created
+    first, second = CREATED
     assert (first.asked, second.asked) == ([1], [3])
     assert sorted(
         p.name for p in (tmp_path / "run" / "samples" / "gamma" / "evaluators").iterdir()

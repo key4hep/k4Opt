@@ -54,8 +54,8 @@ the declared unit. Units: energy `eV`, `keV`, `MeV`, `GeV`, `TeV`; length `um`, 
 
 Every evaluation gets a new instance, but one process runs many of them, one after another. So create
 the lists you fill in `evaluate`, not on the class or in the module, where the values of one candidate
-would count for the next. k4opt stops a study whose evaluator changes a list, dict or set of its class;
-it does not check the module's own variables.
+would count for the next. k4opt stops a study whose evaluator changes a list, dict or set of its class.
+It does not check numbers or other objects on the class, such as histograms, nor the module's own variables.
 
 If the evaluator draws random numbers, seed them from `request.seed`, so that the study gives the same
 values again. For a combined evaluator, one that reads no stage, or a stage given as a file, it is

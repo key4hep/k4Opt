@@ -262,7 +262,7 @@ def test_check_and_evaluate_see_each_trials_own_candidate(
         objectives=[("analysis", "seen", "minimize")],
     )
     checking = candidate_check()
-    checking.instances.clear()  # type: ignore[attr-defined]  # those of earlier tests
+    checking.instances().clear()  # type: ignore[attr-defined]  # those of earlier tests
     checking.checked.clear()  # type: ignore[attr-defined]
     report = study(problem, tmp_path / "s", trials=4, evaluators=[checking], strategy=strategy)
     proposed = [dict(t.candidate) for t in report.trials]
@@ -270,7 +270,7 @@ def test_check_and_evaluate_see_each_trials_own_candidate(
     # and each trial creates one new instance, which evaluates that trial's values only
     values = [c[RADIUS] for c in proposed]
     assert checking.checked == values  # type: ignore[attr-defined]
-    assert [i.evaluated for i in checking.instances] == [[v] for v in values]  # type: ignore[attr-defined]
+    assert [i.evaluated for i in checking.instances()] == [[v] for v in values]  # type: ignore[attr-defined]
     assert len(set(map(str, proposed))) == 4
 
 
