@@ -12,10 +12,30 @@ detector by its settings.
 
 ## Say where it applies
 
-The module docstring opens with what the evaluator measures, then a paragraph starting with
-**For which ...** stating which detectors it applies to and what it assumes of them. The
-[catalog](../explore/evaluators.md) shows both. Describe the method in full in the docstring:
-selection, estimator, calibration, uncertainties, units.
+The module docstring opens with what the evaluator measures. A section `Applicability` says which
+detectors it applies to and what it assumes of them:
+
+```python
+"""``calo.energy_resolution``: the energy resolution of a sampling calorimeter.
+
+Applicability
+-------------
+Sampling calorimeters whose readout records the energy in the passive material.
+"""
+```
+
+The [catalog](../explore/evaluators.md) shows both. Without this section it says nothing about
+where the evaluator applies. Describe the method in full in the docstring: selection, estimator,
+calibration, uncertainties, units.
+
+## Give it a title
+
+Add a line to `titles.yaml` in the root of k4OptHub, with the evaluator's name and a title a
+physicist understands without knowing the code:
+
+```yaml
+calo.energy_resolution: Calorimeter energy resolution
+```
 
 ## Report what it could not measure
 

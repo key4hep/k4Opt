@@ -44,11 +44,16 @@ jobs:
       - name: The command-line reference is current
         run: python scripts/cli_reference.py --check
 
+      # its pages here, and hub.json, which Studio reads
       - name: k4OptHub's catalog
-        run: python scripts/hub_catalog.py --hub k4OptHub
+        run: |
+          set -o pipefail
+          python scripts/hub_catalog.py --hub k4OptHub | tee -a "${GITHUB_STEP_SUMMARY}"
 
       - name: Build (strict)
-        run: zensical build --strict
+        run: |
+          zensical build --strict
+          cmp docs/hub/hub.json site/hub/hub.json
 
       # k4OptHub's pages here are written for the k4opt k4OptHub pins, which may be older than
       # this one: their commands and YAML are checked against it, as k4OptHub's own CI does
@@ -61,7 +66,8 @@ jobs:
           python -m venv "${RUNNER_TEMP}/pinned"
           "${RUNNER_TEMP}/pinned/bin/pip" install --quiet "$(grep '^k4opt @' k4OptHub/requirements.txt)" pytest
           cd k4OptHub
-          K4OPTHUB_GUIDES=../docs/hub "${RUNNER_TEMP}/pinned/bin/python" -m pytest --noconftest tests/test_readmes.py
+          export K4OPTHUB_GUIDES=../docs/hub K4OPTHUB_CATALOG=../docs/hub/hub.json
+          "${RUNNER_TEMP}/pinned/bin/python" -m pytest --noconftest tests/test_readmes.py
 
       - uses: actions/upload-pages-artifact@v5
         if: github.event_name != 'pull_request'
