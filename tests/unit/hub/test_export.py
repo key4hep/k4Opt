@@ -495,6 +495,14 @@ def test_the_commands_parse_and_write_to_directories_of_their_own(make: Make) ->
             ["evaluators/thing.py", "without '/'"],
         ),
         ({"studies/det-s/README.md": README, "studies/det-s/scan.yaml": SCAN}, ["det-s"]),
+        ({"studies/top.yaml": SCAN}, ["studies/top.yaml", "a directory of its own"]),
+        (
+            {
+                "elsewhere/p.yaml": PROBLEM,
+                "studies/det/s/scan.yaml": SCAN.replace("problems/p.yaml", "elsewhere/p.yaml"),
+            },
+            ["studies/det/s/scan.yaml", "elsewhere/p.yaml", "in problems/"],
+        ),
         ({"titles.yaml": "a: [b"}, ["titles.yaml"]),
         ({"titles.yaml": "problems/p.yaml: 3"}, ["titles.yaml", "its title"]),
         ({"labels.yaml": "a: [b"}, ["labels.yaml"]),
@@ -692,7 +700,10 @@ def cld(tmp_path_factory: pytest.TempPathFactory) -> Made:
     """examples/workspace as if it were a k4OptHub."""
     hub = tmp_path_factory.mktemp("of") / "cld"
     shutil.copytree(ROOT / "examples" / "workspace", hub, ignore=shutil.ignore_patterns("runs"))
-    (hub / "studies" / "README.md").write_text("# CLD\n")
+    (hub / "studies").rename(hub / "cld")
+    (hub / "studies").mkdir()
+    (hub / "cld").rename(hub / "studies" / "cld")
+    (hub / "studies" / "cld" / "README.md").write_text("# CLD\n")
     commit(hub)
     made = Made(hub)
     assert made.status == 0
@@ -740,3 +751,38 @@ def test_each_problem_run_and_evaluator_has_its_map(make: Make) -> None:
     total = made.entry("evaluators", "calo.sum")["map"]["study"]["problem"]["definition"]
     assert sorted(total["evaluators"]) == ["calo.sum", "calo.thing"]
     assert [s["title"] for s in total["samples"].values()] == ["Your samples"]
+
+
+@pytest.mark.parametrize(
+    ("role", "writer"),
+    [
+        ('metrics=(("simulation", "energy"),)', "calo.thing"),
+        ('metrics=(("simulation", "depth"),)', "calo.zz"),
+        ('metrics=(("simulation", "depth"),), artifacts=("table",)', "calo.zz"),
+        ('metrics=(("simulation", "nothing"),), artifacts=("table",)', None),
+    ],
+)
+def test_an_evaluator_is_shown_with_one_that_has_what_it_reads(
+    make: Make, role: str, writer: str | None
+) -> None:
+    other = EVALUATOR.replace("calo.thing", "calo.zz").replace('"energy": "GeV"', '"depth": "mm"')
+    combined = COMBINED.replace('artifacts=("table",)', role)
+    problem = PROBLEM.split("  sum:\n")[0]
+    study = SCAN.replace(
+        "evaluator: sum, stage: analysis, metric: sum",
+        "evaluator: thing, sample: low, stage: simulation, metric: energy",
+    )
+    made = make(
+        {
+            "evaluators/combined.py": combined,
+            "evaluators/zz.py": other,
+            "problems/p.yaml": problem,
+            "studies/det/s/scan.yaml": study,
+        }
+    )
+    drawn = made.entry("evaluators", "calo.sum")["map"]
+    if writer is None:
+        assert drawn is None
+    else:
+        shown = drawn["study"]["problem"]["definition"]["evaluators"]
+        assert sorted(shown) == sorted(["calo.sum", writer])
