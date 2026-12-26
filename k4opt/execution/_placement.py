@@ -102,9 +102,9 @@ class Copied:
     and, as it is made, the environment of the ``software``."""
 
     root: Path
-    workspace: str | None
+    workspace: str
     software: tuple[str, ...]
-    origin: Path | None
+    origin: Path
     counts: Mapping[str, tuple[int, int]]
     left: tuple[str, ...] = ()
     checkouts: Mapping[str, Checkout] = field(default_factory=dict)
@@ -123,7 +123,7 @@ class Copied:
             "root": str(self.root),
             "workspace": self.workspace,
             "software": list(self.software),
-            "origin": None if self.origin is None else str(self.origin),
+            "origin": str(self.origin),
             "checkouts": {name: said.to_dict() for name, said in self.checkouts.items()},
             "kept": list(self.kept),
             "originals": dict(self.originals),
@@ -144,20 +144,18 @@ def seen_as(path: Path, unreachable: Unreachable) -> Path:
     return path if unreachable([leads]) else leads
 
 
-def shared_home(unreachable: Unreachable) -> tuple[Path, bool]:
-    """The home directory the jobs have, and whether a recipe must say it: this process's, if the
-    batch system's machines see it (:func:`seen_as`); otherwise the first there is of the sites'
-    conventions (:data:`HOMES`). Raises :class:`~k4opt.execution.profiles.ProfileError` if none
-    is found."""
-    given = Path(os.path.expanduser("~"))
-    home = seen_as(given, unreachable)
+def shared_home(unreachable: Unreachable) -> Path:
+    """The home directory the jobs have: this process's, if the batch system's machines see it
+    (:func:`seen_as`); otherwise the first there is of the sites' conventions (:data:`HOMES`).
+    Raises :class:`~k4opt.execution.profiles.ProfileError` if none is found."""
+    home = seen_as(Path(os.path.expanduser("~")), unreachable)
     if not unreachable([home]):
-        return home, home != given
+        return home
     user = pwd.getpwuid(os.getuid()).pw_name
     for pattern in HOMES:
         candidate = Path(pattern.format(user=user, initial=user[:1]))
         if candidate.is_dir() and not unreachable([candidate]):
-            return candidate, True
+            return candidate
     raise ProfileError(
         f"your home directory, {home}, is on a disk of this machine, which the batch machines do "
         "not see; start k4opt with a directory of yours that they see as HOME: HOME=/shared/path "
@@ -185,7 +183,7 @@ def settled(
     environment = list(profile.environment)
     homed = any(line.startswith("export HOME=") for line in environment)
     if not environment or "directory" not in settings or not homed:
-        home, _ = shared_home(unreachable)
+        home = shared_home(unreachable)
         if not environment:
             if not os.environ.get("KEY4HEP_STACK"):
                 raise ProfileError(
@@ -293,7 +291,7 @@ def environments(unreachable: Unreachable) -> Path | None:
     if given and not unreachable([Path(given)]):
         return Path(os.path.abspath(given)) / ENVIRONMENTS
     try:
-        return shared_home(unreachable)[0] / ".config" / ENVIRONMENTS
+        return shared_home(unreachable) / ".config" / ENVIRONMENTS
     except ProfileError:
         return None
 
@@ -704,7 +702,7 @@ def jobs_directory(profile: Profile) -> Path | None:
     from k4opt.execution.batch._mounts import local_paths
 
     try:
-        home, _ = shared_home(local_paths)
+        home = shared_home(local_paths)
     except ProfileError:
         return None
     found = profile.scheduler.defaults(home).get("directory")
@@ -1099,7 +1097,7 @@ def _seen_through(files: Mapping[str, Path], unreachable: Unreachable) -> None:
 def moved(path: Path, copy: Copied | None) -> Path:
     """``path`` (absolute) where the copy holds it, if it lies in the workspace that was copied;
     itself otherwise."""
-    if copy is None or copy.workspace is None or copy.origin is None:
+    if copy is None:
         return path
     for form in (path, Path(os.path.realpath(path))):
         try:
@@ -1152,9 +1150,9 @@ def progress_bar(err: TextIO, into: Path) -> Callable[[str], Callable[[int, int]
 def launch_of(
     profile: Profile,
     jobs: int | None,
-    copy: Copied | None,
+    copy: Copied,
     environment: Mapping[str, Any],
-    cwd: Path | None = None,
+    cwd: Path,
 ) -> dict[str, Any]:
     """What was settled for a command on ``profile``, a :attr:`~Profile.complete` batch profile or
     this machine (:func:`here`), as it is written down: what a study runs (its environment, its
@@ -1181,8 +1179,8 @@ def launch_of(
         "poll": profile.poll,
         "patience": profile.patience,
         profile.backend: settings,
-        "snapshot": None if copy is None else copy.to_dict(),
-        "cwd": None if cwd is None else str(cwd),
+        "snapshot": copy.to_dict(),
+        "cwd": str(cwd),
         # the container its jobs run their launcher in, if any
         "container": list(profile.container),
     }
@@ -1196,8 +1194,10 @@ def profile_of(launch: Mapping[str, Any]) -> Profile:
         backend = str(launch["backend"])
         if backend != LOCAL and backend not in kinds():
             raise ValueError(f"backend {backend!r}, which this k4opt does not know")
-        if (copy := launch["snapshot"]) is not None:
-            _ = [copy[each] for each in ("software", "checkouts", "kept", "originals")]
+        copy = launch["snapshot"]
+        _ = [copy[each] for each in ("software", "checkouts", "kept", "originals")]
+        _ = [Path(each) for each in (copy["root"], copy["workspace"], copy["origin"])]
+        _ = Path(launch["cwd"])
         settings = dict(launch[backend])
         settings["directory"] = Path(settings["directory"])
         return Profile(
@@ -1283,7 +1283,7 @@ def directory_of(profile: Profile) -> Path:
 def described(
     profile: Profile,
     jobs: int,
-    copy: Copied | None,
+    copy: Copied,
     reused: bool = False,
     style: Style | None = None,
     output: Path | None = None,
@@ -1330,15 +1330,13 @@ def described(
     if reused:
         lines.append(blank + style.dim("(as the study was started: it resumes on what it ran)"))
     lines.append(label("k4opt") + k4opt_origin())
-    if copy is not None:
-        if copy.workspace is not None and copy.origin is not None:
-            said = style.dim(_counted(copy.counts.get("workspace")))
-            lines.append(label("code") + f"{homed(str(copy.origin))}{said}, copied")
-            if copy.left:
-                shown = ", ".join(copy.left[:3])
-                more = f" and {len(copy.left) - 3} more" if len(copy.left) > 3 else ""
-                lines.append(blank + style.dim(f"without {shown}{more}: named like credentials"))
-        lines.append(label("copies") + homed(str(copy.root)))
+    said = style.dim(_counted(copy.counts.get("workspace")))
+    lines.append(label("code") + f"{homed(str(copy.origin))}{said}, copied")
+    if copy.left:
+        shown = ", ".join(copy.left[:3])
+        more = f" and {len(copy.left) - 3} more" if len(copy.left) > 3 else ""
+        lines.append(blank + style.dim(f"without {shown}{more}: named like credentials"))
+    lines.append(label("copies") + homed(str(copy.root)))
     for what, text, note in scheduler.described(profile.settings):
         lines.append(label(what) + homed(text) + (style.dim(f"  ({note})") if note else ""))
     return "\n".join(lines)
@@ -1377,14 +1375,14 @@ def used_in_place(environment: Sequence[str], copy: Copied) -> list[tuple[str, s
     return list(dict.fromkeys(used))
 
 
-def _software(environment: Sequence[str], copy: Copied | None, style: Style) -> list[str]:
+def _software(environment: Sequence[str], copy: Copied, style: Style) -> list[str]:
     """The software of ``environment`` as a person reads it: for that of the shell k4opt was
     started from (it comes with copies), the stack by its build, the local software used where it
     is, by the variable that leads to it, and what was copied and left out, never a value; a
     profile's own lines as they are, but ``HOME`` and the variables k4opt names itself."""
     from k4opt.software.identity import CONTEXT
 
-    if copy is None or not copy.software:
+    if not copy.software:
         own = tuple(f"export {name}=" for name in ("HOME", CONTEXT))
         lines = [(line, _VIEW.match(line)) for line in environment if not line.startswith(own)]
         return [f"Key4hep {view.group(2)}" if view else homed(line) for line, view in lines]

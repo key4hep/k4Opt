@@ -51,6 +51,9 @@ def test_bytes_altered_on_disk_are_never_given_back(tmp_path: Path) -> None:
         store.get(sha256)
     store.path(sha256).write_bytes(b"not gzip")
     assert store.state(sha256) == "altered"
+    whole = gzip.compress(b"original")
+    store.path(sha256).write_bytes(whole[:10] + b"\xff" + whole[11:])  # a damaged block
+    assert store.state(sha256) == "altered"
 
 
 def test_a_study_keeps_no_more_than_its_cap(

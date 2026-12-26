@@ -760,6 +760,7 @@ def resumed(
     module = tmp_path / "helper.py"
     module.write_text("VALUE = 1\n")
     part = _snapshot.make("python", {f"{PACKAGES}/helper.py": module}, snapshots)
+    code = _snapshot.make("workspace", {"helper.py": module}, snapshots)
     profile = Profile(
         "batch",
         "slurm",
@@ -768,7 +769,7 @@ def resumed(
         settings={"directory": tmp_path / "ops"},
         runtime=3600,
     )
-    copy = _placement.Copied(snapshots, None, (part.name,), None, {})
+    copy = _placement.Copied(snapshots, code.name, (part.name,), tmp_path, {})
     output = tmp_path / "runs" / "s"
     output.mkdir()
     launch = launch_of(profile, 1, copy, ran_in)

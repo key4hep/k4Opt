@@ -22,7 +22,15 @@ from typing import Any
 import pytest
 
 from k4opt.execution import _entry, _restart
-from k4opt.execution.batch import Batch, JobState, SchedulerError, _mounts, _relay, slurm
+from k4opt.execution.batch import (
+    Batch,
+    JobState,
+    NotSubmittedError,
+    SchedulerError,
+    _mounts,
+    _relay,
+    slurm,
+)
 from k4opt.execution.batch.slurm import SlurmJobs, SlurmSettings
 from k4opt.execution.errors import RunError
 from k4opt.execution.profiles import Profile
@@ -177,8 +185,10 @@ def test_a_host_that_stalled_is_asked_again_and_its_late_answer_is_no_other_s(
     monkeypatch.setattr(_relay, "MARGIN", 0.1)
     relay = _relay.Relay(there)
     for what in ("first", "second"):  # it stalls still: nothing is left there to be done later
-        with pytest.raises(SchedulerError, match="did not answer"):
+        with pytest.raises(SchedulerError, match="did not answer") as said:
             relay.ask("slurm", {"what": what}, 0.1)
+        # a job asked for in the second is not there, and may be asked for again
+        assert isinstance(said.value, NotSubmittedError) == (what == "second")
     stalled.set()
     assert relay.ask("slurm", {"what": "third"}, 10.0)["answers"] == "third"
     assert asked == ["first", "third"]
@@ -724,7 +734,7 @@ def test_a_resume_in_a_container_leaves_the_tickets_to_the_host(
 ) -> None:
     import argparse
 
-    from k4opt.execution import _placement, _restart, _where
+    from k4opt.execution import _placement, _restart, _snapshot, _where
     from k4opt.execution import cli as execution_cli
     from k4opt.terminal import Steps
 
@@ -738,7 +748,10 @@ def test_a_resume_in_a_container_leaves_the_tickets_to_the_host(
     )
     output = tmp_path / "s"
     output.mkdir()
-    (output / "launch.json").write_text(json.dumps(launch_of(profile, 1)))
+    (tmp_path / "helper.py").touch()
+    code = _snapshot.make("workspace", {"helper.py": tmp_path / "helper.py"}, tmp_path / "copies")
+    copy = _placement.Copied(tmp_path / "copies", code.name, (), tmp_path / "gone", {})
+    (output / "launch.json").write_text(json.dumps(launch_of(profile, 1, copy)))
     _where.contained(("/usr/bin/apptainer",))
     asked: list[bool] = []
     monkeypatch.setattr(_placement, "ensure_credentials", lambda afs: asked.append(afs))

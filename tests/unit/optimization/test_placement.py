@@ -271,7 +271,8 @@ def test_a_third_kind_of_batch_system_needs_its_module_and_one_line_nothing_else
         profiles_module.load_profiles()
     path.write_text(yaml.safe_dump(document))
     # what a person reads, and what a study keeps and resumes with
-    said = _placement.described(profile, 2, None)
+    copy = _placement.Copied(tmp_path / "copies", "workspace-0", (), tmp_path, {})
+    said = _placement.described(profile, 2, copy)
     assert "Running on Fake (profile mine" in said and f"schedd     {schedd}  (a fake one)" in said
     launch = launch_of(profile, 2)
     assert launch["backend"] == "fake" and _placement.profile_of(json.loads(json.dumps(launch)))
@@ -828,7 +829,7 @@ def test_an_input_file_is_read_from_the_copy_where_it_holds_it(tmp_path: Path) -
     held = root / "workspace-0123456789abcdef"
     (held / "data").mkdir(parents=True)
     (held / "data" / "events.root").write_text("")  # in the copy
-    copy = Copied(root, held.name, None, workspace, {})
+    copy = Copied(root, held.name, (), workspace, {})
     args = argparse.Namespace(
         study=str(workspace / "s.yaml"),
         output="o",
