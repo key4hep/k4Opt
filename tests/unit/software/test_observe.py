@@ -617,6 +617,43 @@ def test_every_link_of_a_chain_to_a_directory_is_an_input(
     assert f"{stable} leads elsewhere" in found.changes()
 
 
+@pytest.mark.parametrize(
+    ("moves", "file"),
+    [
+        (['chdir("{top}/current/..") = 0'], "v1/file"),
+        (['chdir("current") = 0'], "v1/sub/file"),
+        (['chdir("current/..") = 0'], "v1/file"),
+        (['chdir("data") = 0', 'chdir("link") = 0'], "v1/sub/file"),
+    ],
+    ids=["up", "relative", "relative-up", "one-after-another"],
+)
+@pytest.mark.parametrize("told", ["strace", "cwd"])
+def test_a_link_is_an_input_however_a_run_changed_directory_by_it(
+    tmp_path: Path, moves: list[str], file: str, told: str
+) -> None:
+    for name in ("v1", "v2"):
+        (tmp_path / name / "sub").mkdir(parents=True)
+        for each in ("file", "sub/file"):
+            (tmp_path / name / each).write_text(name)
+    (tmp_path / "data").mkdir()
+    links = {tmp_path / "current": "{}/sub", tmp_path / "data" / "link": "../{}/sub"}
+    for link, to in links.items():
+        link.symlink_to(to.format("v1"))
+    read = tmp_path / file
+    lines = [each.format(top=tmp_path) for each in moves]
+    lines.append(f'openat(AT_FDCWD<{read.parent}>, "file", O_RDONLY) = 3<{read}>')
+    if told == "strace":  # what the program's loader opens says where it started
+        lines.insert(0, f'openat(AT_FDCWD<{tmp_path}>, "/etc/none", O_RDONLY) = -1 ENOENT (No)')
+    cwd = tmp_path if told == "cwd" else None
+    found = footprint(traces(tmp_path / "raw", STARTED, *lines), "files", [], cwd=cwd)
+    assert found.complete and found.changes() == []
+    for link, to in links.items():
+        link.unlink()
+        link.symlink_to(to.format("v2"))
+    used = tmp_path / ("data/link" if len(moves) > 1 else "current")
+    assert found.changes() == [f"{used} leads elsewhere"]
+
+
 def test_a_loop_of_links_a_run_came_by_ends(tmp_path: Path) -> None:
     link = tmp_path / "loop"  # made one since the run
     link.symlink_to("loop")

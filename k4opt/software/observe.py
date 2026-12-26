@@ -132,6 +132,9 @@ _LOOKS = frozenset(
 """The calls by which a program looks whether a path is there (and what it may do with it, or
 where a link leads) without opening it: ``os.path.exists``, ``access(path, R_OK)``,
 ``os.path.realpath``."""
+_AT = b"AT_FDCWD<"
+"""What a call that may name a path from the working directory of its process starts with, before
+that directory."""
 _MOVES = frozenset((b"chdir", b"fchdir"))
 """The calls by which a process changes its working directory, from which a path the trace does
 not place is relative (``access("name")``)."""
@@ -653,7 +656,11 @@ class _Seen:
     # found there without opening it: what each call asked and was granted
     looked: dict[str, dict[str, None]] = field(default_factory=dict)
     links: dict[str, None] = field(default_factory=dict)  # the links it read, as realpath does
-    entered: dict[str, None] = field(default_factory=dict)  # the directories it changed to
+    # the directories it changed to, as it named them; and every directory a process is said to have
+    # been in, as strace writes it: a relative one is from one of these (its own, or the one its
+    # parent was in as it started it)
+    entered: dict[str, None] = field(default_factory=dict)
+    places: set[bytes] = field(default_factory=set)
     # what the process whose trace is read wrote or made so far, and the paths a process read
     # before it wrote them itself: a file that was there before the run, if the run wrote it too
     mine: set[str] = field(default_factory=set)
@@ -952,6 +959,8 @@ def _line(seen: _Seen, line: bytes) -> None:
     if match is None:
         seen.unread += 1
         return
+    if args.startswith(_AT):
+        seen.places.add(args[len(_AT) : args.find(b">, ")])
     if call.startswith(b"open"):
         _opened(seen, call, args, match)
     elif call.startswith(b"execve"):
@@ -965,8 +974,8 @@ def _line(seen: _Seen, line: bytes) -> None:
     elif call in _MOVES:
         seen.moved |= match["errno"] is None  # moved, or killed while it may have
         found = _PATH.match(args)
-        if found is not None and match["ret"] == b"0" and args.startswith(b'"/'):
-            seen.entered[os.path.normpath(_unescape(found.group(1)))] = None
+        if found is not None and match["ret"] == b"0":
+            seen.entered[_unescape(found.group(1))] = None
     else:  # a connection, or a datagram that says where it goes
         _connected(seen, args, match)
 
@@ -1057,9 +1066,11 @@ def _footprint(
     there = {path: asked for path, asked in there.items() if asked}
     # the links it read, and those to a directory, below which it names files without them; but not
     # one in a directory it made. Each as it is now, unless it was made anew since the run began
-    ways = {*seen.entered, *(name for name, at in seen.aliases.items() if os.path.isdir(at))}
+    ways = {*_entered(seen), *(name for name, at in seen.aliases.items() if os.path.isdir(at))}
     said: dict[str, str | None] = {}
-    links = {*seen.links, *(each for way in kept(ways) for each in _links_to(way, said))}
+    # those on the way to the stage's own directories are no inputs, a .. out of one leaves it
+    ways = {way for way in ways if kept([os.path.normpath(way)])}
+    links = {*seen.links, *(each for way in ways for each in _links_to(way, said))}
     for path in sorted(kept(links)):
         if any(parent in seen.written for parent in _above(path)):
             continue
@@ -1118,6 +1129,22 @@ def _above(path: str) -> Iterator[str]:
     while (up := os.path.dirname(path)) != path:
         yield up
         path = up
+
+
+def _entered(seen: _Seen) -> set[str]:
+    """The directories the processes changed to, a ``..`` after a link kept (:func:`_named`). A
+    relative one is taken from every directory a process was in, where it is one: the trace does
+    not say from which. A link more than the run followed only makes a stage run again."""
+    places = {_descriptor(each) for each in seen.places} | ({seen.cwd} if seen.cwd else set())
+    found: set[str] = set()
+    for given in seen.entered:
+        for way in {_named(given, place) for place in places | {"/"}}:
+            if way is not None and os.path.isdir(way):
+                found.add(way)
+                places.add(os.path.realpath(way))  # the next may be from here
+            elif way is not None and os.path.isabs(given):  # it leads nowhere now
+                found.add(way)
+    return found
 
 
 def _links_to(path: str, said: dict[str, str | None]) -> list[str]:
