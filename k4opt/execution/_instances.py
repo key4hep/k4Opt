@@ -5,13 +5,14 @@ creating it or running its code (:func:`~k4opt.evaluation.check_class`). Every r
 that, in the session's own process. An instance is created only where an evaluation runs (the
 session's process, or a worker that loaded the implementation again), once per evaluation, right
 before its ``evaluate()`` (:func:`_instance`), and must declare what the class declared when the
-session bound it.
+session bound it. One process runs many evaluations, so none may leave values on the class
+(:func:`check_kept_nothing`).
 """
 
 from __future__ import annotations
 
 import traceback
-from collections.abc import Mapping
+from collections.abc import Mapping, MutableMapping, MutableSequence, MutableSet
 from copy import deepcopy
 from dataclasses import dataclass
 
@@ -140,4 +141,32 @@ def _check_unchanged(bound: _Bound) -> None:
         raise EvaluationContractError(
             f"evaluator {bound.entry.binding!r}: {cls.__qualname__} now declares "
             f"{'; '.join(changed)}; what a class declares must not change once the session bound it"
+        )
+
+
+def held_by_class(cls: type) -> dict[str, str]:
+    """What each list, dict or set on the class ``cls`` or a base of it holds, by attribute, as
+    text: what every evaluation in one process shares. Not what the class declares, which
+    :func:`_check_unchanged` compares."""
+    return {
+        f"{owner.__qualname__}.{name}": repr(value)
+        for owner in cls.__mro__
+        for name, value in vars(owner).items()
+        if isinstance(value, (MutableSequence, MutableMapping, MutableSet))
+        and name not in DECLARED
+        and not name.startswith("__")
+    }
+
+
+def check_kept_nothing(bound: _Bound, before: Mapping[str, str]) -> None:
+    """Raise :class:`EvaluationContractError` if ``evaluate()`` changed a list, dict or set of its
+    class, which held ``before`` (:func:`held_by_class`): the next one would find the values of
+    this one in it."""
+    now = held_by_class(bound.implementation)
+    changed = [name for name in now if now[name] != before.get(name)]
+    if changed:
+        raise EvaluationContractError(
+            f"evaluator {bound.entry.binding!r}: evaluate() changed {', '.join(changed)}, which "
+            "belongs to the class, so the values of one candidate would count for the next; "
+            "create it in evaluate() instead"
         )

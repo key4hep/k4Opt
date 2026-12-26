@@ -20,6 +20,7 @@ from k4opt.evaluation import (
     EvaluationResult,
     Evaluator,
     Measurement,
+    Quantity,
     Role,
     Status,
 )
@@ -288,6 +289,32 @@ def test_an_evaluator_that_reads_no_stage_runs_no_simulation(
     assert log == [] and not (tmp_path / "run" / "simulation").exists()
     assert stages(candidate) == [] and reads(candidate) == {"test.parameter_echo": ("geometry",)}
     assert candidate.status is Status.VALID and measured(candidate, ECHO).value == 6
+
+
+def test_an_evaluator_that_keeps_values_on_its_class_is_refused(
+    doc: dict[str, Any], tmp_path: Path, geometry: Path
+) -> None:
+    # the next candidate would be measured on the values of this one too
+    class Base(Evaluator):
+        name, version = "test.parameter_echo", "1"
+        settings = {"x": Quantity("mm")}
+        metrics = {ECHO: "1"}
+        values: dict[str, list[float]] = {"x": []}
+
+    class Pooling(Base):
+        def evaluate(self, request: EvaluationRequest) -> Any:
+            self.values["x"].append(request.settings["x"])  # type: ignore[arg-type]
+            return {ECHO: self.values["x"]}
+
+    class Own(Base):
+        def evaluate(self, request: EvaluationRequest) -> Any:
+            self.values = {"x": [request.settings["x"]]}  # type: ignore[list-item]
+            return {ECHO: self.values["x"]}
+
+    spec = problem(doc, "test.parameter_echo")
+    with pytest.raises(EvaluationContractError, match=r"changed .*Base\.values, which belongs to"):
+        evaluate(spec, [Pooling], tmp_path / "pooling", geometry)
+    assert measured(evaluate(spec, [Own], tmp_path / "own", geometry), ECHO).value == 6
 
 
 class FileSize(Evaluator):

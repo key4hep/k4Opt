@@ -51,7 +51,12 @@ from k4opt.execution._files import (
     portable_artifact,
     unless_read_lost,
 )
-from k4opt.execution._instances import _Bound, _instance
+from k4opt.execution._instances import (
+    _Bound,
+    _instance,
+    check_kept_nothing,
+    held_by_class,
+)
 from k4opt.execution._stages import make_stage
 from k4opt.execution._tasks import (
     Measuring,
@@ -622,10 +627,12 @@ def _evaluation(
         # what its __init__ prints goes where its evaluate() prints
         with surrounding, reading() as opened:
             evaluator = _instance(bound)
+            held = held_by_class(bound.implementation)
             started = time.perf_counter()
             logged = None if output is None or workdir is None else portable(workdir, root)
             answer = _called(bound, evaluator, request, logged)
             result = result_from(evaluator, answer, measuring.declaration)
+            check_kept_nothing(bound, held)
     except (EvaluationFailed, EvaluationInvalid) as exc:
         # k4opt's EDM4hep reader, which the evaluator read with, cannot be loaded here or was
         # failed by the filesystem: the machine's failure, never the evaluator's verdict on the
