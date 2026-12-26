@@ -37,9 +37,10 @@ optimization:
   strategy: {name: grid}
 ```
 
-`k4opt explain` prints the grid and how many simulations it needs. Here only the cell size
-changes the simulation, so the 12 points need 4 simulations: candidates that differ only in the
-reconstruction reuse the same simulated events ([Reuse](../concepts/reuse.md)).
+Only the cell size changes the simulation, so the 12 points need 4 simulations: candidates that
+differ only in the reconstruction reuse the same simulated events ([Reuse](../concepts/reuse.md)).
+`k4opt explain` prints the grid and, for each task, an upper limit of one run per point (12
+simulations here) and the parameters that make it run again.
 
 A grid of more than 10 000 points is refused.
 

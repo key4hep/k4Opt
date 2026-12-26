@@ -48,7 +48,7 @@ Others find the study by its title, description, topics and authors. To change t
 run, edit the study file and publish again:
 
 ```bash
-k4opt publish runs/cell-size-scan --output published/ --about studies/cell-size-scan.yaml
+k4opt publish runs/cell-size-scan --output published/ --about examples/workspace/studies/cld-ecal-cell-size-scan.yaml
 ```
 
 The correction is kept in the study directory as `about.json`, and every later `publish` and

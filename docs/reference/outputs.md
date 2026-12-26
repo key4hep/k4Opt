@@ -65,8 +65,9 @@ from pathlib import Path
 from k4opt.problem import read_problem
 from k4opt.record import CheckedRecord
 
+problem = read_problem("examples/workspace/problems/cld-ecal-granularity.yaml")
 summary = json.loads(Path("runs/cell-size-scan/trial-000000/summary.json").read_text())
-record = CheckedRecord.from_summary(read_problem("problems/cld-ecal-granularity.yaml"), summary)
+record = CheckedRecord.from_summary(problem, summary)
 record.measurements    # every measurement of each valid evaluation
 ```
 
