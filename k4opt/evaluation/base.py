@@ -195,6 +195,8 @@ class Evaluator:
                     "events() of a combined evaluator needs an item of a role that reads a stage: "
                     "self.events(request, item)"
                 )
+            if item.stage not in item.artifacts:
+                raise EvaluationContractError(f"{item.label}: its {item.stage} file is missing")
             path = item.artifacts[item.stage].path
         elif item is not None:
             raise EvaluationContractError("events(): only a combined evaluator reads items")

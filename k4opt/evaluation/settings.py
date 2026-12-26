@@ -80,10 +80,12 @@ class Quantity:
             )
         converted = units.convert(number, unit, self.unit)
         if not math.isfinite(converted):
-            raise EvaluationContractError(f"{path}.value: too large to express in {self.unit}")
+            raise EvaluationContractError(
+                f"{path}.value{what}: too large to express in {self.unit}"
+            )
         if number != 0 and abs(converted) < sys.float_info.min:  # zero, or a subnormal float
             raise EvaluationContractError(
-                f"{path}.value: {number!r} {unit} is too small to express in {self.unit}"
+                f"{path}.value{what}: {number!r} {unit} is too small to express in {self.unit}"
             )
         return converted
 
