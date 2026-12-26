@@ -4,7 +4,7 @@ Skipped without ``$K4GEO``, ``ddsim`` and ``podio``. Runs two candidates of a fe
 one more with two evaluators that share its simulation, and one of two samples (photons of 10 and
 50 GeV); about a minute per simulation, mostly ddsim start-up. Verify by hand with::
 
-    source setup.sh && pytest tests/integration/problem -m integration -s
+    source setup.sh && pytest tests/integration/execution/test_evaluate_ddsim.py -m integration -s
 """
 
 from __future__ import annotations
