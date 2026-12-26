@@ -84,6 +84,9 @@ and only files that git tracks are read. The file (`k4opt.hub/1`) holds:
   settings, collections or metrics that an evaluator does not declare, and a file that is used but
   not there or not tracked by git.
 
+To add a field, in this order: write it here, update the k4opt that k4OptHub pins, then show it in
+`scripts/hub_catalog.py` or Studio. Remove one in the reverse order.
+
 ## What is checked
 
 `tests/unit/docs/` checks, without the Key4hep stack:

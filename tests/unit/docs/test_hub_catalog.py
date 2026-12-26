@@ -5,6 +5,7 @@ relative to the README) arrives intact."""
 from __future__ import annotations
 
 import importlib.util
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -27,9 +28,13 @@ topics: ["calorimetry: noble liquid", 'say "hi"', geometry]
 
 ## Question
 
-How does the resolution change?
+How does the resolution change with [the angle](../../../problems/p.yaml)?
 
 See [the problem](../../../problems/p.yaml) and [elsewhere](../../../../outside.md).
+
+See [this](/samples/s.yaml "samples") [from the root](/samples/s.yaml) and [that][named].
+
+[named]: check.yaml
 
 ![Resolution](resolution.png)
 """
@@ -39,12 +44,14 @@ EVALUATOR = '''"""``calo.thing``: a measurement.
 **For which calorimeters.** Any.
 """
 
-from k4opt.evaluation import Evaluator
+from k4opt.evaluation import Collection, Evaluator, Setting
 
 
 class Thing(Evaluator):
     name, version, stage = "calo.thing", "1", "simulation"
-    settings = {"layers": int}
+    title = "A thing"
+    collections = {"hits": Collection("SimCalorimeterHit", default="Hits", about="The hits")}
+    settings = {"layers": int, "names": Setting(["a|b"], about="Two\\nlines"), "on": True}
     metrics = {"energy": "GeV"}
 
     def evaluate(self, request):
@@ -117,25 +124,35 @@ def catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[ModuleType
     return module, tmp_path / "explore"
 
 
+def revision(explore: Path) -> str:
+    held = json.loads((explore.parent / "hub.json").read_text())
+    return str(held["hub"]["revision"])
+
+
 def test_a_study_page_keeps_its_topics_as_tags(catalog: tuple[ModuleType, Path]) -> None:
     _, explore = catalog
     page = (explore / "studies" / "det-s.md").read_text()
     head, _, body = page.removeprefix("---\n").partition("\n---\n")
     tags = yaml.safe_load(head)["tags"]
     assert tags == ["ALLEGRO o1_v03", "calorimetry: noble liquid", 'say "hi"', "geometry"]
-    assert "https://github.com/key4hep/k4OptHub/blob/main/problems/p.yaml" in body
+    at = revision(explore)
+    blob = f"https://github.com/key4hep/k4OptHub/blob/{at}"
+    assert f"[the problem]({blob}/problems/p.yaml)" in body
+    assert f"[from the root]({blob}/samples/s.yaml)" in body
+    assert f"[named]: {blob}/studies/det/s/check.yaml" in body
     assert "[elsewhere](../../../../outside.md)" in body  # outside the repository: left as written
     # a figure of the study: the file itself, which an image needs, not its page on GitHub
     assert (
-        "![Resolution](https://raw.githubusercontent.com/key4hep/k4OptHub/main/studies/det/s/resolution.png)"
-        in body
+        "![Resolution](https://raw.githubusercontent.com/key4hep/k4OptHub/"
+        f"{at}/studies/det/s/resolution.png)" in body
     )
 
 
 def test_the_index_shows_the_question_and_the_pin(catalog: tuple[ModuleType, Path]) -> None:
     _, explore = catalog
     index = (explore / "index.md").read_text()
-    assert "How does the resolution change?" in index
+    blob = f"https://github.com/key4hep/k4OptHub/blob/{revision(explore)}"
+    assert f"How does the resolution change with [the angle]({blob}/problems/p.yaml)?" in index
     assert "abcdef1" in index
 
 
@@ -145,7 +162,23 @@ def test_evaluators_and_samples_are_listed(catalog: tuple[ModuleType, Path]) -> 
     assert "## `calo.thing`" in evaluators
     assert "**For which calorimeters.** Any." in evaluators
     assert "| `energy` | GeV |" in evaluators
+    assert "**A thing**" in evaluators
+    assert "| `hits` | The hits, `SimCalorimeterHit`, default `Hits` |" in evaluators
+    assert '| `names` | `["a\\|b"]` | Two lines |' in evaluators
+    assert "| `on` | `true` |  |" in evaluators
     assert "| `g` | gamma | 1 GeV |" in (explore / "samples.md").read_text()
+
+
+def test_a_file_of_another_k4opt_says_what_it_lacks(
+    catalog: tuple[ModuleType, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    script, explore = catalog
+    held = json.loads((tmp_path / "hub.json").read_text())
+    del held["evaluators"][0]["labels"]
+    (tmp_path / "older.json").write_text(json.dumps(held))
+    assert script.main([str(tmp_path / "older.json")]) == 1
+    assert "holds no 'labels': it was written by another k4opt" in capsys.readouterr().err
+    assert (explore / "index.md").exists()
 
 
 def test_another_file_is_refused_and_the_pages_stay(
