@@ -108,6 +108,38 @@ def test_python_is_identified_by_what_it_can_import(tmp_path: Path) -> None:
     assert software(PYTHONPATH=str(root)).id != before.id
 
 
+def test_which_of_two_directories_of_the_same_modules_comes_first_counts(tmp_path: Path) -> None:
+    # the module reads the table beside it, which is no part of what Python can import
+    def paths(root: Path) -> list[str]:
+        for name, cut in (("a", "1"), ("b", "2")):
+            (root / name).mkdir(parents=True)
+            (root / name / "tool.py").write_text("CUT = open(__file__[:-7] + 'cut.txt').read()\n")
+            (root / name / "cut.txt").write_text(cut)
+        return [str(root / "a"), str(root / "b")]
+
+    def said(*entries: str) -> str:
+        return identified("PYTHONPATH", ":".join(entries))[0]
+
+    a, b = paths(tmp_path / "one")
+    assert said(a, b) != said(b, a)
+    link = tmp_path / "link"
+    link.symlink_to(a)
+    assert said(a, link.as_posix()) == said(link.as_posix(), a)  # one directory
+    # in the copies of a study, wherever they are
+    c, d = f"python-{'c' * 16}", f"python-{'d' * 16}"
+    roots = [tmp_path / each / ".k4opt" / "snapshots" for each in ("x", "y")]
+    for root in roots:
+        for path, name in zip(paths(root), (c, d), strict=True):
+            Path(path).rename(root / name)
+
+    def digest(root: Path, *names: str) -> str:
+        value = ":".join(str(root / name) for name in names)
+        return Software.now({"PYTHONPATH": value}, []).variables["PYTHONPATH"]
+
+    first, second = roots
+    assert digest(first, c, d) == digest(second, c, d) != digest(second, d, c)
+
+
 def test_a_namespace_package_is_identified_by_its_modules(tmp_path: Path) -> None:
     root = tmp_path / "python"
     (root / "space" / "inner").mkdir(parents=True)
