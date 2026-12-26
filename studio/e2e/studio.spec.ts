@@ -430,7 +430,7 @@ test("a file of one's own is drawn and shown like any other", async ({ page }) =
   await expect(points(page)).toHaveCount(6);
   await shows(page, "synthetic", 0);
   await expect(page.getByText("Your file, not checked by k4Opt")).toBeVisible();
-  await points(page).nth(1).click({ force: true });
+  await points(page).nth(4).click({ force: true }); // the front, on top: trials 0, 4 and 6
   await shows(page, "synthetic", 4);
   await page.getByRole("link", { name: "k4Opt Studio" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Detector studies");

@@ -135,6 +135,9 @@ def test_two_objectives_show_the_front_and_its_step_line_in_their_directions(
     ordered = sorted(points[:4])  # by the first objective, to be minimized
     assert list(line.x) == [signs[0] * p[0] for p in ordered]
     assert list(line.y) == [signs[1] * p[1] for p in ordered]
+    names = [trace.name for trace in figure.data if trace.mode == "markers"]
+    assert names == ["feasible", "on the Pareto front"]  # the front on top, not hidden
+    assert shown["on the Pareto front"].legendrank < shown["feasible"].legendrank
     assert not notes(figure)  # the whole front, no projection
 
 
@@ -485,7 +488,7 @@ def test_every_error_bar_is_on_the_trial_its_point_names(options: dict[str, Any]
     study = study_of(("minimize", "minimize"), trials, constraint=10, uncertainties=recorded)
     figure = trials_figure(study, **options)
     marks = [trace for trace in figure.data if trace.customdata is not None]
-    assert [numbers(trace) for trace in marks] == [[0, 4, 7], [2, 6], [1, 5]]
+    assert [numbers(trace) for trace in marks] == [[1, 5], [2, 6], [0, 4, 7]]
     for trace in marks:
         points = zip(
             trace.customdata, trace.x, trace.y, bars(trace, "x"), bars(trace, "y"), strict=True

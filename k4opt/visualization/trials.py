@@ -426,7 +426,8 @@ def _mark(
 ) -> None:
     """A trace of markers for each group of trials, against their number if ``x`` is ``None``, with
     the recorded uncertainties as error bars; the front and the feasible trials shaded by
-    ``shade``, if any; every trial not in ``highlight``, if given, faint and without error bars."""
+    ``shade``, if any; every trial not in ``highlight``, if given, faint and without error bars.
+    The front is drawn last, on top, and named first."""
     colors = _COLORS[dark]
     numbers = set(results.pareto)
     called = results.names
@@ -436,7 +437,7 @@ def _mark(
         "infeasible": ("infeasible (a limit violated)", "x-thin-open", 9, colors["infeasible"]),
         "none": ("no result", "circle-open", 8, colors["muted"]),
     }
-    for group, (name, symbol, size, color) in styles.items():
+    for rank, (group, (name, symbol, size, color)) in reversed([*enumerate(styles.items(), 1)]):
         trials = groups[group]
         if not trials:
             continue
@@ -464,6 +465,7 @@ def _mark(
                 error_y=_bars(y, trials, bar, highlight),
                 mode="markers",
                 name=name,
+                legendrank=rank,
                 marker=marker,
                 customdata=_identities(results, trials),
                 hovertext=[_hover(results, t, numbers, called) for t in trials],

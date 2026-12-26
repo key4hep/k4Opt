@@ -142,7 +142,7 @@ test("the trials 0 of two inner studies are two trials, each with its own values
   await isAt(page, [0], 0);
   await expect(measured(page, "Cells hit")).toHaveText(cellsHit([0], 0));
   await row(page, 1).click();
-  const mark = points(page).nth(1); // the marks: the front first, then trial 0
+  const mark = points(page).first(); // the marks: trial 0, then the front, on top
   // Plotly's click is on what it last found under the pointer, which it looks for as that moves
   await expect(async () => {
     await page.mouse.move(700, 20);
