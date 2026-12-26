@@ -162,6 +162,27 @@ def test_only_links_are_rewritten(catalog: tuple[ModuleType, Path]) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("target", "path"),
+    [
+        ("./scan.yaml#L3", "studies/a/scan.yaml#L3"),
+        ("../b/", "studies/b"),
+        ("/samples/s.yaml", "samples/s.yaml"),
+        ("../../../outside.md", None),
+        ("./../../../outside.md", None),
+        ("figures/../../../../outside.md", None),
+    ],
+)
+def test_a_link_that_leaves_the_repository_stays(
+    catalog: tuple[ModuleType, Path], target: str, path: str | None
+) -> None:
+    module, _ = catalog
+    page = "https://github.com/key4hep/k4OptHub/blob/abc/"
+    expected = target if path is None else page + path
+    found = module._absolute_links(f"[a]({target})", "studies/a", module.Source("abc"))
+    assert found == f"[a]({expected})"
+
+
 def test_the_index_shows_the_question_and_the_pin(catalog: tuple[ModuleType, Path]) -> None:
     _, explore = catalog
     index = (explore / "index.md").read_text()
