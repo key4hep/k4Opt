@@ -201,8 +201,6 @@ def test_a_signal_stops_the_study_once_however_it_is_sent(
     """Sent to the process the person started (a program that cancels it), or to each process of
     its group (a terminal, ``timeout``): a second one would stop the study as it cleans up. Also
     with the host of a container between, which passes on no ``SIGINT``."""
-    if where == "container" and group and sent == signal.SIGTERM:
-        pytest.skip("the container's host passes that on again, with or without k5start")
     code, _, logged = _ran(started, "counts", where, sent=sent, group=group)
     assert code == 7
     assert logged[-1]["interrupts"] + logged[-1]["stops"] == 1

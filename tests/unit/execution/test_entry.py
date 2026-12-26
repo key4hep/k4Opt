@@ -427,6 +427,48 @@ def test_ctrl_c_is_left_to_the_terminal_which_reaches_the_container_itself(
     assert host.returncode == 5  # the container's own answer, not the host's
 
 
+STOPPING = """\
+import signal, sys, time
+def stop(signum, frame):  # as k4opt: gives back what it holds, which a second signal interrupts
+    print(signal.Signals(signum).name, file=sys.stderr, flush=True)
+    if signum == signal.SIGHUP:
+        signal.signal(signum, signal.SIG_IGN)
+    time.sleep(1)
+    sys.exit(5)
+for signum in (signal.SIGTERM, signal.SIGHUP):
+    if signal.getsignal(signum) is not signal.SIG_IGN:
+        signal.signal(signum, stop)
+"""
+
+
+@pytest.mark.parametrize(
+    ("signum", "times"), [(signal.SIGTERM, 1), (signal.SIGHUP, 1), (signal.SIGHUP, 2)]
+)
+def test_a_signal_to_the_whole_group_asks_the_container_to_stop_once(
+    tmp_path: Path, signum: signal.Signals, times: int
+) -> None:
+    # ``timeout`` and ``kill %1`` signal the group; for a terminal that closes, the shell and the
+    # kernel both do
+    host = _supervised(tmp_path, STOPPING)
+    for _ in range(times):
+        os.killpg(host.pid, signum)
+        time.sleep(0.02)
+    _, err = host.communicate(timeout=30)
+    assert err.splitlines() == [signum.name]  # neither stopped again nor killed
+    assert host.returncode == 5
+
+
+def test_a_container_started_with_nohup_outlives_its_terminal(tmp_path: Path) -> None:
+    before = signal.signal(signal.SIGHUP, signal.SIG_IGN)  # as nohup does
+    try:
+        host = _supervised(tmp_path, STOPPING, then="time.sleep(1); sys.exit(7)")
+    finally:
+        signal.signal(signal.SIGHUP, before)
+    os.killpg(host.pid, signal.SIGHUP)
+    _, err = host.communicate(timeout=30)
+    assert (host.returncode, err) == (7, "")
+
+
 WRAPPER = """\
 import os, signal, subprocess, sys, time
 kind, beat, held = sys.argv[1:]
