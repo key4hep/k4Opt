@@ -7,7 +7,8 @@ run on: they see as much memory as any number of workers needs, unless one says 
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from typing import Any
 
 import pytest
 
@@ -40,8 +41,24 @@ def no_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_placement, "needs_ticket", lambda profile, paths: False)
 
 
+@pytest.fixture(scope="session", autouse=True)
+def from_copies() -> Iterator[Callable[..., Any]]:
+    """What starts k4opt from copies, taken out for the whole session: also for a fixture that a
+    module or session shares, which runs before those of its first test (:func:`in_place`)."""
+    from k4opt.execution import cli
+
+    starts: Callable[..., Any] = cli._started_here
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(cli, "_started_here", lambda args, workers, *rest: workers)
+        yield starts
+
+
 @pytest.fixture(autouse=True)
-def in_place(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+def in_place(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    from_copies: Callable[..., Any],
+) -> None:
     """A command a test gives in its own process runs there, as a program that calls k4opt does: it
     does not become the k4opt started from copies, which ends the test. A test marked ``copies``
     looks at that start itself (tests/unit/optimization/test_frozen_studies.py runs it whole)."""
@@ -53,5 +70,5 @@ def in_place(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(_where, "_CONTAINER", [()])
     monkeypatch.setattr(revision, "_COPIES", {})
     monkeypatch.setattr(workspace, "_COPIES", {})
-    if request.node.get_closest_marker("copies") is None:
-        monkeypatch.setattr(cli, "_started_here", lambda args, workers, *rest: workers)
+    if request.node.get_closest_marker("copies") is not None:
+        monkeypatch.setattr(cli, "_started_here", from_copies)
