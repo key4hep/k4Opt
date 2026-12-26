@@ -8,9 +8,9 @@ import {
   closingQuestion,
   detectorOf,
   energiesOf,
-  readsFrom,
+  inputsOf,
   samplesOf,
-  stageOf,
+  writersOf,
 } from "../src/hub/words";
 import written from "./hub.json";
 
@@ -148,18 +148,12 @@ describe("what is said of an entry", () => {
     expect(new Set(particles)).toEqual(new Set(["gamma", "pi0"]));
   });
 
-  it("finds what an evaluator reads from by what it declares, not by a problem", () => {
-    const of = (key: string) => {
-      const found = hub.evaluators.find((each) => each.key === key);
-      if (!found) throw new Error(`no ${key}`);
-      return found;
-    };
-    expect(readsFrom(hub, of("calo.separation")).map(({ key }) => key)).toEqual([
-      "calo.shower_shape",
-    ]);
-    expect(stageOf(hub, of("calo.separation"))).toBe("simulation");
-    expect(readsFrom(hub, of("calo.photon"))).toEqual([]);
-    expect(stageOf(hub, of("ecal.channels"))).toBeNull();
+  it("finds who writes what an evaluator reads by what they declare, not by a problem", () => {
+    const separation = hub.evaluators.find(({ key }) => key === "calo.separation");
+    if (!separation) throw new Error("no calo.separation");
+    expect(inputsOf(separation)).toEqual(["histogram"]);
+    expect(writersOf(hub, ["histogram"]).map(({ key }) => key)).toEqual(["calo.shower_shape"]);
+    expect(writersOf(hub, [])).toEqual([]);
   });
 
   it("does not make up the energies of a spectrum", () => {
@@ -179,11 +173,9 @@ describe("what is said of an entry", () => {
   it("writes how to use an evaluator with nothing of a problem", () => {
     const separation = hub.evaluators.find(({ key }) => key === "calo.separation");
     if (!separation) throw new Error("no calo.separation");
-    const usage = usageOf(hub, separation);
-    expect(usage).toContain("  calo.shower_shape:\n    implementation: evaluators/");
+    const usage = usageOf(separation);
     expect(usage).toContain("      signal:\n        sample: <your signal sample>\n");
-    expect(usage).toContain("        evaluator: calo.shower_shape\n");
-    expect(usage).toContain("hits: <your SimCalorimeterHit collection>");
-    expect(usage).not.toMatch(/gamma|pi0|ECalBarrel/);
+    expect(usage).toContain("        evaluator: <one that writes histogram>\n");
+    expect(usage).not.toMatch(/gamma|pi0_50gev|shower_shape/);
   });
 });

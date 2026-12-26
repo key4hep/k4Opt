@@ -2,7 +2,7 @@
 
 import { isCharged, namesOf, particlesOf as particlesNamed, symbolOf } from "../catalog/particles";
 import { type Entry, entriesOf, type Hub, type Sample } from "./read";
-import { detectorOf, labelsOf, metricName, problemOf, samplesOf } from "./words";
+import { detectorOf, metricName, problemOf, samplesOf } from "./words";
 
 /** What an entry is found by: some words that stand for `what`, which the list shows or not. */
 interface Term {
@@ -90,7 +90,7 @@ export function indexHub(hub: Hub): Indexed[] {
       entry.metrics.forEach(({ name }, i) => {
         add("Metric", [metricName(name)], 5, i < SHOWN_METRICS);
       });
-      const { detector, samples: measured, needs } = labelsOf(hub, entry);
+      const { detector, samples: measured, needs } = entry.labels;
       add("Label", [...detector, ...measured, ...needs], 4);
     } else if (entry.kind === "problem") {
       add(

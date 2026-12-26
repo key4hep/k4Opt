@@ -2,18 +2,16 @@
 
 import { symbolOf } from "../catalog/particles";
 import { exact, type Scalar, shownUnit } from "../results/format";
-import {
-  type Binding,
-  type Evaluator,
-  type Hub,
-  type Kind,
-  LABELS,
-  type Labels,
-  type Parameter,
-  type Problem,
-  type Reach,
-  type Sample,
-  type Study,
+import type {
+  Binding,
+  Evaluator,
+  Hub,
+  Kind,
+  Parameter,
+  Problem,
+  Reach,
+  Sample,
+  Study,
 } from "./read";
 
 export const KINDS: Record<Kind, { one: string; many: string; about: string }> = {
@@ -140,30 +138,14 @@ export function eventsText(events: Map<string, number>): string {
     : `${total.toLocaleString("en-US")} in ${events.size} samples`;
 }
 
-/** The evaluators `evaluator` can read from, those whose files each of its roles asks for, and those
- * these read from: each after those it reads. */
-export function readsFrom(hub: Hub, evaluator: Evaluator, above: Evaluator[] = []): Evaluator[] {
-  const direct = evaluator.roles.flatMap(({ artifacts }) =>
-    artifacts.length === 0
-      ? []
-      : hub.evaluators.filter(
-          (each) =>
-            each !== evaluator &&
-            !above.includes(each) &&
-            artifacts.every((name) => each.artifacts.some((artifact) => artifact.name === name)),
-        ),
-  );
-  return distinct(direct.flatMap((each) => [...readsFrom(hub, each, [...above, evaluator]), each]));
-}
+/** The evaluators that write all of `artifacts`, for one that reads them. */
+export const writersOf = (hub: Hub, artifacts: string[]): Evaluator[] =>
+  artifacts.length === 0
+    ? []
+    : hub.evaluators.filter((each) =>
+        artifacts.every((name) => each.artifacts.some((artifact) => artifact.name === name)),
+      );
 
-/** The stage of the events an evaluator measures, itself or through those it reads from; `null` for
- * one that measures the geometry alone. */
-export const stageOf = (hub: Hub, evaluator: Evaluator): string | null =>
-  [evaluator, ...readsFrom(hub, evaluator)].find(({ stage }) => stage !== null)?.stage ?? null;
-
-/** What `evaluator` applies to, with what those it reads from add. */
-export function labelsOf(hub: Hub, evaluator: Evaluator): Labels {
-  const all = [evaluator, ...readsFrom(hub, evaluator)];
-  const of = (name: keyof Labels) => distinct(all.flatMap(({ labels }) => labels[name]));
-  return Object.fromEntries(LABELS.map((name) => [name, of(name)])) as Labels;
-}
+/** The files `evaluator` reads of others, by name. */
+export const inputsOf = (evaluator: Evaluator): string[] =>
+  distinct(evaluator.roles.flatMap(({ artifacts }) => artifacts));
