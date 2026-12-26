@@ -22,6 +22,8 @@ and holds everything needed to answer it again, with its assumptions, validation
 
 ## Find something
 
+- [The Hub in k4Opt Studio](https://k4opt-dashboard.app.cern.ch/?hub): search everything, see how it works, and
+  copy what you need.
 - [Explore the studies](explore/index.md), by scientific question, detector and topic.
 - [Evaluators](explore/evaluators.md) and [samples](explore/samples.md) to use in a study of
   your own.

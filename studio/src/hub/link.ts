@@ -1,0 +1,33 @@
+// The addresses of the Hub: a tab of its list, a search in it, and the page of one of its entries.
+
+import type { Kind } from "./read";
+
+export const ORDER: Kind[] = ["study", "problem", "samples", "evaluator"];
+
+/** The list: one kind of entry, or with `null`, what `query` finds among all. */
+export interface ListLink {
+  query: string;
+  kind: Kind | null;
+}
+export type HubLink = { key: string } | ListLink;
+
+/** What `search`, the query of an address, shows of the Hub; `null` if it is not of the Hub. A link to
+ * a study's results is one, whatever else it says. */
+export function readHubLink(search: string): HubLink | null {
+  const asked = new URLSearchParams(search);
+  const key = asked.get("hub");
+  if (key === null || asked.has("study")) return null;
+  if (key !== "") return { key };
+  const query = asked.get("q") ?? "";
+  const kind = ORDER.find((each) => each === asked.get("kind")) ?? null;
+  return { query, kind: kind ?? (query.trim() === "" ? "study" : null) };
+}
+
+export function linkToHub(link: HubLink): string {
+  if ("key" in link) return `?${new URLSearchParams({ hub: link.key })}`;
+  const { query, kind } = link;
+  const said = new URLSearchParams();
+  if (query !== "") said.set("q", query);
+  if (kind !== null && (kind !== "study" || query.trim() !== "")) said.set("kind", kind);
+  return said.size === 0 ? "?hub" : `?hub&${said}`;
+}

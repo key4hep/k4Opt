@@ -1,0 +1,473 @@
+import { describe, expect, it } from "vitest";
+import { tokensOf } from "../src/hub/code";
+import { scaleOf } from "../src/hub/Hub";
+import { type HubLink, linkToHub, readHubLink } from "../src/hub/link";
+import { entriesOf, readHub, sourceOf } from "../src/hub/read";
+import { indexHub, search } from "../src/hub/search";
+import { usageOf } from "../src/hub/usage";
+import {
+  chainOf,
+  closingQuestion,
+  detectorOf,
+  energiesOf,
+  metricName,
+  problemsOf,
+  samplesOf,
+} from "../src/hub/words";
+import { layDeck, NO_FOLDS } from "../src/map/layout";
+import { mapOfPlan } from "../src/map/model";
+import written from "./hub.json";
+
+// biome-ignore lint/suspicious/noExplicitAny: a test changes any part of a catalog
+type Any = any;
+const changed = (change: (catalog: Any) => void) => {
+  const catalog: Any = structuredClone(written);
+  change(catalog);
+  return catalog;
+};
+const hub = readHub(written);
+const problem = (key: string) => {
+  const found = hub.problems.find((each) => each.key === key);
+  if (!found) throw new Error(`no ${key}`);
+  return found;
+};
+
+describe("the catalog k4Opt writes of a k4OptHub", () => {
+  it("is read with all it lists", () => {
+    expect(entriesOf(hub)).toHaveLength(
+      written.studies.length +
+        written.problems.length +
+        written.samples.length +
+        written.evaluators.length,
+    );
+    expect(new Set(entriesOf(hub).map(({ key }) => key)).size).toBe(entriesOf(hub).length);
+    const [pi0] = problem("problems/cld-pi0.yaml").samples;
+    expect(pi0).toMatchObject({ particle: "pi0", energy: { value: 50, unit: "GeV" } });
+  });
+
+  it("may say more than Studio knows", () => {
+    const more = changed((catalog) => {
+      catalog.later = true;
+      catalog.problems[0].later = { of: 1 };
+    });
+    expect(readHub(more)).toEqual(hub);
+  });
+
+  it.each([
+    ["another format", (c: Any) => (c.format = "k4opt.hub/2")],
+    ["no title", (c: Any) => delete c.evaluators[0].title],
+    ["no list of problems", (c: Any) => delete c.problems],
+    ["documentation at no web address", (c: Any) => (c.studies[0].docs = "javascript:alert(1)")],
+    ["a revision that is none", (c: Any) => (c.hub.revision = "../../x")],
+    ["a repository elsewhere", (c: Any) => (c.hub.repository = "javascript:alert(1)")],
+  ])("is refused with %s", (_, change) => {
+    expect(() => readHub(changed(change))).toThrow();
+  });
+
+  it("leads to the files as they were read", () => {
+    expect(sourceOf(hub, "samples/a b.yaml")).toBe(
+      `https://github.com/key4hep/k4OptHub/blob/${"0".repeat(40)}/samples/a%20b.yaml`,
+    );
+  });
+});
+
+describe("an address of the Hub", () => {
+  it.each([
+    ["", null],
+    ["?q=photon", null],
+    ["?hub", { query: "", kind: "study" }],
+    ["?hub=", { query: "", kind: "study" }],
+    ["?hub&kind=samples", { query: "", kind: "samples" }],
+    ["?hub&kind=other", { query: "", kind: "study" }],
+    ["?hub&q=photon+energy", { query: "photon energy", kind: null }],
+    ["?hub&q=photon&kind=study", { query: "photon", kind: "study" }],
+    ["?hub=calo.photon", { key: "calo.photon" }],
+    ["?hub=studies%2Fcld%2Fpi0", { key: "studies/cld/pi0" }],
+    ["?study=x&hub=calo.photon", null], // links to results stay what they are
+  ])("%s", (address, link) => {
+    expect(readHubLink(address)).toEqual(link);
+  });
+
+  it("is written as it is read", () => {
+    const links: HubLink[] = [
+      { query: "", kind: "study" },
+      { query: "", kind: "evaluator" },
+      { query: "γ & π⁰ 50%", kind: null },
+      { query: "photon", kind: "study" },
+      { key: "problems/a+b.yaml" },
+    ];
+    for (const link of links) expect(readHubLink(linkToHub(link))).toEqual(link);
+  });
+});
+
+describe("the search", () => {
+  const entries = indexHub(hub);
+  const keys = (query: string) => search(entries, query).map(({ entry }) => entry.key);
+
+  it("shows everything in its order without a word", () => {
+    expect(keys(" ")).toEqual(entriesOf(hub).map(({ key }) => key));
+  });
+
+  it("puts an exact name first", () => {
+    expect(keys("calo.photon")[0]).toBe("calo.photon");
+    expect(keys("problems/cld-pi0.yaml")[0]).toBe("problems/cld-pi0.yaml");
+  });
+
+  it("finds an evaluator by the particles it is used with, however they are written", () => {
+    for (const query of ["pi0", "π⁰", "neutral pion", "Pio"])
+      expect(keys(query)).toContain("pfo.pi0");
+    expect(keys("photon")).toContain("calo.hottest_cell");
+    expect(keys("e-")).toEqual([]);
+    for (const query of ["γ", "pi0", "π⁰", "pion"]) expect(keys(query)).toContain("studies/cld");
+  });
+
+  it("says why it found an entry whose row does not show it", () => {
+    const why = (query: string, key: string) =>
+      search(entries, query).find(({ entry }) => entry.key === key)?.why;
+    expect(why("angular residual", "calo.photon")).toBeNull(); // among its metrics
+    expect(why("photon", "calo.hottest_cell")).toBe("Used with samples of: γ");
+    expect(why("photon", "problems/cld-ecal-granularity.yaml")).toBeNull();
+    expect(why("ecal.channels", "problems/cld-pi0.yaml")).toBe("Evaluator: ecal.channels");
+  });
+
+  it("finds samples by their energy and name, and metrics by the name to write", () => {
+    for (const query of ["50 GeV", "pi0_50gev", "pions, 50 GeV", "(pi0)"])
+      expect(keys(query)).toContain("samples/pi0.yaml");
+    expect(keys("20 GeV")).not.toContain("samples/pi0.yaml");
+    expect(keys("ecal_barrel_angular_residual")).toContain("calo.photon");
+    // one that only the settings of a problem name
+    const named = readHub(
+      changed((catalog) => {
+        const { bindings } = catalog.problems.find((p: Any) =>
+          p.bindings.some((b: Any) => b.evaluator === "calo.photon"),
+        );
+        bindings
+          .find((b: Any) => b.evaluator === "calo.photon")
+          .metrics.push({ stage: "simulation", name: "resolution_at_10gev", unit: "%" });
+      }),
+    );
+    for (const query of ["resolution_at_10gev", "resolution at 10 GeV"])
+      expect(search(indexHub(named), query).map(({ entry }) => entry.key)).toContain("calo.photon");
+  });
+
+  it("takes a number whole, with its unit", () => {
+    const of = (value: number) =>
+      indexHub(
+        readHub(
+          changed((catalog) => {
+            for (const each of catalog.samples)
+              for (const member of each.members) member.energy = { value, unit: "GeV" };
+          }),
+        ),
+      );
+    const finds = (query: string, value: number) =>
+      search(of(value), query).some(({ entry }) => entry.kind === "samples");
+    for (const query of ["45.6 GeV", "45.6GeV", "45.6 gev"]) expect(finds(query, 45.6)).toBe(true);
+    for (const query of ["5 GeV", "15 GeV", "5"]) expect(finds(query, 50)).toBe(false);
+    for (const [query, value] of [
+      ["5.0 GeV", 5],
+      [".5 GeV", 0.5],
+      ["500 MeV", 0.5],
+      ["1 TeV", 1000],
+    ] as const)
+      expect(finds(query, value)).toBe(true);
+    expect(finds(".5 GeV", 5)).toBe(false);
+    expect(finds("1 GeV", 10)).toBe(false);
+    expect(finds("0.5 GeV", 5)).toBe(false);
+    expect(finds("5 GeV", 0.5)).toBe(false);
+    expect(finds("6 GeV", 45.6)).toBe(false);
+  });
+
+  it("takes a range of energies as its two ends", () => {
+    for (const query of ["50-50 GeV", "50 – 50 GeV"]) expect(keys(query)).toEqual(keys("50 GeV"));
+    expect(keys("5-50 GeV")).toEqual(keys("5 GeV 50 GeV"));
+  });
+
+  it("finds an evaluator by its class and file, and by one of several particles", () => {
+    const { key, class: name, file } = hub.evaluators[0] ?? { key: "", class: "", file: "" };
+    for (const query of [name, file, file.split("/").at(-1) ?? ""])
+      expect(keys(query)).toContain(key);
+    for (const query of ["γ/π⁰", "gamma/pi0"])
+      expect(keys(query)).toEqual(keys(query.replace("/", " ")));
+    expect(keys("samples/pi0.yaml")).toContain("samples/pi0.yaml");
+  });
+
+  it("does not look for the small words of a sentence", () => {
+    expect(keys("the photon in my CLD")).toEqual(keys("photon CLD"));
+    expect(keys("of")).not.toEqual(keys("")); // a query of its own is still one
+    for (const query of ["?", "---", "()"]) expect(keys(query)).toEqual([]);
+  });
+
+  it("wants every word", () => {
+    expect(keys("CLD banana")).toEqual([]);
+  });
+});
+
+describe("what is said of an entry", () => {
+  it("names the detector by its folder", () => {
+    expect(detectorOf("$K4GEO/FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml")).toEqual({
+      concept: "CLD",
+      model: "CLD_o2_v09",
+    });
+    expect(detectorOf("my/own.xml")).toEqual({ concept: null, model: "own.xml" });
+    expect(detectorOf(null)).toBeNull();
+  });
+
+  it("follows an evaluator to those it reads from, and to their samples", () => {
+    const rejection = problem("problems/cld-ecal-pi0-rejection.yaml");
+    const binding = rejection.bindings.find((each) => each.binding === "pi0_rejection");
+    if (!binding) throw new Error("no pi0_rejection");
+    expect(chainOf(rejection, binding).map((each) => each.binding)).toEqual([
+      "calo.shower_shape",
+      "pi0_rejection",
+    ]);
+    const particles = samplesOf(rejection, binding).map(({ particle }) => particle);
+    expect(new Set(particles)).toEqual(new Set(["gamma", "pi0"]));
+  });
+
+  it("knows every problem of a study whose configurations differ in it", () => {
+    const [study] = hub.studies;
+    if (!study) throw new Error("no study");
+    expect(problemsOf(hub, study).map(({ key }) => key)).toEqual([
+      "problems/cld-pi0.yaml",
+      "problems/cld-ecal-hottest-cell.yaml",
+      "problems/cld-ecal-granularity.yaml",
+    ]);
+  });
+
+  it("ends for evaluators that read each other", () => {
+    const rejection = structuredClone(problem("problems/cld-ecal-pi0-rejection.yaml"));
+    for (const each of rejection.bindings)
+      each.upstream = rejection.bindings.map(({ binding }) => binding);
+    for (const each of rejection.bindings)
+      expect(chainOf(rejection, each)).toHaveLength(rejection.bindings.length);
+  });
+
+  it("shows energies on a scale that holds them all", () => {
+    expect(scaleOf(hub)).toEqual([0.1, 1, 10, 100, 1000]);
+    const wide = changed((catalog) => {
+      const [first] = catalog.samples[0].members;
+      catalog.samples[0].members = [0.05, 1500].map((value) => ({
+        ...first,
+        energy: { value, unit: "GeV" },
+      }));
+    });
+    expect(scaleOf(readHub(wide))).toEqual([0.01, 0.1, 1, 10, 100, 1000, 10000]);
+  });
+
+  it("does not make up the energies of a spectrum", () => {
+    const [pi0] = problem("problems/cld-pi0.yaml").samples;
+    if (!pi0) throw new Error("no samples");
+    expect(energiesOf([pi0])).toBe("50 GeV");
+    expect(energiesOf([pi0, { ...pi0, energy: null }])).toBeNull();
+  });
+
+  it("takes the question from the end of its text", () => {
+    expect(closingQuestion("The plates are at 50.18°. What about others?")).toBe(
+      "What about others?",
+    );
+    expect(closingQuestion("No question.")).toBe("No question.");
+  });
+
+  it("writes how to use an evaluator, and what goes in the blanks", () => {
+    const of = (name: string, in_ = hub) => {
+      const found = in_.evaluators.find(({ key }) => key === name);
+      if (!found) throw new Error(`no ${name}`);
+      return usageOf(in_, found);
+    };
+    const usage = of("calo.separation");
+    expect(usage.text).toContain("      signal:\n        sample: <your signal sample>\n");
+    expect(usage.text).toContain("        evaluator: calo.shower_shape\n");
+    expect(usage.reads.map(({ key }) => key)).toEqual(["calo.shower_shape"]);
+    expect(usage.text).not.toMatch(/gamma|pi0_50gev/);
+
+    const { text, blanks } = of("calo.shower_shape");
+    expect(blanks.find(({ name }) => name === "hits")).toMatchObject({
+      type: "Collection of",
+      holds: "edm4hep::SimCalorimeterHit",
+    });
+    expect(text).not.toContain("ECalBarrelCollection");
+    expect(blanks).toHaveLength(text.match(/<[^>]+>/g)?.length ?? 0);
+
+    // each role that takes several samples has its own
+    const changedRoles = readHub(
+      changed((catalog) => {
+        const separation = catalog.evaluators.find((e: Any) => e.key === "calo.separation");
+        for (const role of separation.roles) role.many = true;
+      }),
+    );
+    expect(of("calo.separation", changedRoles).text).toContain("samples: [<your signal samples>]");
+
+    // two that need different evaluators say so of each
+    const apart = readHub(
+      changed((catalog) => {
+        const { roles } = catalog.evaluators.find((e: Any) => e.key === "calo.separation");
+        for (const [i, role] of roles.entries()) {
+          role.evaluator = null;
+          role.artifacts = [`file ${i}`];
+        }
+      }),
+    );
+    const needs = of("calo.separation", apart).blanks.filter(({ name }) => /evaluator/.test(name));
+    expect(needs.map(({ name }) => name)).toEqual(["signal: evaluator", "background: evaluator"]);
+    expect(needs.map(({ about }) => about).join()).toMatch(/file 0.*file 1/);
+
+    // a name that YAML would not read as text is in quotes, wherever it is written
+    for (const name of ["123", "1e3", "on", "null", "2026-01-01"]) {
+      const named = readHub(
+        changed((catalog) => {
+          for (const each of catalog.evaluators) {
+            if (each.key === "calo.shower_shape") each.key = name;
+            for (const role of each.roles)
+              if (role.evaluator === "calo.shower_shape") role.evaluator = name;
+          }
+        }),
+      );
+      expect(of(name, named).text).toContain(`  "${name}":\n`);
+      expect(of("calo.separation", named).text).toContain(`evaluator: "${name}"\n`);
+    }
+
+    const words = readHub(
+      changed((catalog) => {
+        const { roles } = catalog.evaluators.find((e: Any) => e.key === "calo.separation");
+        roles[0].name = "on";
+      }),
+    );
+    expect(of("calo.separation", words).text).toContain('      "on":\n');
+
+    // no evaluator writes what it reads: the blank says what to look for
+    const without = readHub(
+      changed((catalog) => {
+        for (const each of catalog.evaluators)
+          for (const role of each.roles) {
+            role.evaluator = null;
+            role.metrics = [{ stage: "simulation", name: "shower_width" }];
+          }
+      }),
+    );
+    const alone = of("calo.separation", without);
+    expect(alone.text).toContain("evaluator: <an evaluator>");
+    expect(alone.blanks.map(({ about }) => about)).toContain(
+      "An evaluator that writes “histogram” and measures “shower_width” after simulation",
+    );
+  });
+});
+
+describe("labels", () => {
+  const labeled = readHub(
+    changed((catalog) => {
+      catalog.labels = ["Part", "Made of"];
+      catalog.evaluators[0].labels = [
+        { group: "Part", labels: ["Muon system"] },
+        { group: "Made of", labels: ["RPC"] },
+      ];
+    }),
+  );
+
+  it("are in the groups that k4OptHub gives", () => {
+    expect(labeled.groups).toEqual(["Part", "Made of"]);
+    expect(labeled.evaluators[1]?.labels).toEqual([]);
+  });
+
+  it("find the evaluators that have them", () => {
+    for (const label of ["Muon system", "RPC"])
+      expect(search(indexHub(labeled), label).map(({ entry }) => entry.key)).toEqual([
+        labeled.evaluators[0]?.key,
+      ]);
+  });
+});
+
+describe("code in colors", () => {
+  const parts = (text: string, language: "python" | "yaml") =>
+    tokensOf(text, language)
+      .filter(({ part }) => part !== null)
+      .map(({ part, text }) => `${part} ${text}`);
+
+  it("tells the parts of Python apart", () => {
+    const text = `@classmethod\ndef read(self, n=0.5):  # "half"\n    """One\n    def two."""\n    return rf"a#{n}"`;
+    expect(parts(text, "python")).toEqual([
+      "name @classmethod",
+      "word def",
+      "name read",
+      "word self",
+      "number 0.5",
+      `comment # "half"`,
+      `comment """One\n    def two."""`,
+      "word return",
+      `text rf"a#{n}"`,
+    ]);
+  });
+
+  it("tells the parts of YAML apart", () => {
+    const text = `# why\nhits: <your collection>\nset: {a.b[1]: 2*pi, n: -3, on: true, unit: "%"}  # all\nsamples: !include x/y.yaml`;
+    expect(parts(text, "yaml")).toEqual([
+      "comment # why",
+      "key hits",
+      "blank <your collection>",
+      "key set",
+      "key a.b[1]",
+      "key n",
+      "number -3",
+      "key on",
+      "word true",
+      "key unit",
+      `text "%"`,
+      "comment # all",
+      "key samples",
+      "word !include",
+    ]);
+  });
+
+  it("loses nothing of a file", () => {
+    for (const [file, text] of hub.texts) {
+      const tokens = tokensOf(text, file.endsWith(".py") ? "python" : "yaml");
+      expect(tokens.map(({ text }) => text).join("")).toBe(text);
+    }
+  });
+});
+
+describe("the name of a metric", () => {
+  it("is in words, an energy with its unit", () => {
+    expect(metricName("stochastic_term")).toBe("stochastic term");
+    expect(metricName("resolution_at_45p6gev")).toBe("resolution at 45.6 GeV");
+    expect(metricName("resolution_at_10gev")).toBe("resolution at 10 GeV");
+  });
+});
+
+describe("the maps", () => {
+  const drawn = (plan: Parameters<typeof mapOfPlan>[0] | null) => {
+    const model = plan && mapOfPlan(plan);
+    if (!model) throw new Error("no map");
+    return { model, heads: layDeck(model, NO_FOLDS).heads.map(({ text }) => text) };
+  };
+
+  it("draws every problem, configuration and evaluator", () => {
+    const plans = [
+      ...hub.problems.map(({ map }) => map),
+      ...hub.evaluators.map(({ map }) => map),
+      ...hub.studies.flatMap(({ configurations }) => configurations.map(({ map }) => map)),
+    ];
+    expect(plans.length).toBeGreaterThan(5);
+    for (const plan of plans) expect(drawn(plan).model.passes.length).toBeGreaterThan(0);
+  });
+
+  it("decides nothing where nothing is searched", () => {
+    const { model, heads } = drawn(problem("problems/cld-pi0.yaml").map);
+    expect(model.isSearched).toBe(false);
+    expect(heads).not.toContain("Decide");
+    expect(model.params.map(({ held, fixed }) => [held, fixed])).toEqual([
+      ["from the geometry", null],
+      ["default", "0.5"],
+    ]);
+    const stages = model.passes.flatMap(({ strips }) => strips.flatMap(({ stages }) => stages));
+    expect(stages.map(({ planned }) => planned).filter((says) => says === "once, for all")).toEqual(
+      [],
+    );
+  });
+
+  it("leaves out one it cannot read, and keeps the entry", () => {
+    const broken = readHub(changed((c) => (c.problems[0].map.map = { format: "another" })));
+    const [first] = broken.problems;
+    expect(first?.map && mapOfPlan(first.map)).toBeNull();
+  });
+});

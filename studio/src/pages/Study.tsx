@@ -4,6 +4,7 @@ import type { Indexed } from "../catalog/search";
 import type { Asked } from "../components/Explorer";
 import type { View as Figure } from "../components/FigurePanel";
 import { PublishedPage } from "../components/PublishedPage";
+import type { Sections } from "../components/Sections";
 import { StudyHeading } from "../components/StudyHeading";
 import { StudyView } from "../components/StudyView";
 import type { Theme } from "../figure/figure";
@@ -79,12 +80,15 @@ interface Props {
   /** The address of the list of studies as the reader left it, and how to go there. */
   list: string;
   onList: () => void;
+  sections: Sections;
+  /** The address names now what is shown. */
+  onAddress: () => void;
 }
 
 /** A published study. The address names it, the inner study of it the reader is in, and the selected
  * trial, so that it can be passed on. One that names a snapshot keeps showing what it showed, whatever
  * is published later; one that names none shows the latest. */
-export function Study({ studies, theme, onTheme, list, onList }: Props) {
+export function Study({ studies, theme, onTheme, list, onList, sections, onAddress }: Props) {
   const { shown, now, problem, setProblem, isBusy, open, go, see, select, close } =
     useOpening<About>();
   const hasFailed = useRef(false); // also once its message is put away
@@ -129,7 +133,8 @@ export function Study({ studies, theme, onTheme, list, onList }: Props) {
     if (link === null) return;
     if (!named || linkTo(named) !== link || saysNone() !== (state !== null))
       history.replaceState(state, "", link);
-  }, [linkShown, stateShown]);
+    onAddress();
+  }, [linkShown, stateShown, onAddress]);
 
   /** Show a study chosen on the page, and name it in the address once it is there: as the one before
    * it is shown, by its map or its results. */
@@ -147,15 +152,16 @@ export function Study({ studies, theme, onTheme, list, onList }: Props) {
         trial: null,
         view,
       });
-      if (went === "opened")
+      if (went === "opened") {
         history.pushState(
           null,
           "",
           linkTo({ id: entry.id, snapshot: null, inner: null, trial: null, effects: null, view }),
         );
-      else if (went === "failed") nameShown(); // as after a Back whose study did not come
+        onAddress();
+      } else if (went === "failed") nameShown(); // as after a Back whose study did not come
     },
-    [now, open, nameShown],
+    [now, open, nameShown, onAddress],
   );
 
   /** Show what the address names. If that fails, nothing else stays in its place: the address always
@@ -230,9 +236,11 @@ export function Study({ studies, theme, onTheme, list, onList }: Props) {
       // on the way in, the trial left is the one gone into, also while no other selection is taken
       if (at && above?.level === at.level) select([at.level.results.id, above.trial.number]);
       if (isNamed()) nameShown();
-      if (go(id, trial)) history.pushState(stateShown(), "", linkShown());
+      if (!go(id, trial)) return;
+      history.pushState(stateShown(), "", linkShown());
+      onAddress();
     },
-    [now, select, isNamed, nameShown, go, linkShown, stateShown],
+    [now, select, isNamed, nameShown, go, linkShown, stateShown, onAddress],
   );
   /** Show the map of the study or its results: a step of its own for Back and Forward. */
   const switchTo = useCallback(
@@ -242,8 +250,9 @@ export function Study({ studies, theme, onTheme, list, onList }: Props) {
       nameShown();
       see(view);
       history.pushState(stateShown(), "", linkShown());
+      onAddress();
     },
-    [now, isBusy, nameShown, see, linkShown, stateShown],
+    [now, isBusy, nameShown, see, linkShown, stateShown, onAddress],
   );
   /** The figure shown, which the address names if it is of averages. */
   const seeFigure = useCallback(
@@ -280,6 +289,7 @@ export function Study({ studies, theme, onTheme, list, onList }: Props) {
   );
   return (
     <PublishedPage
+      sections={sections}
       theme={theme}
       onTheme={onTheme}
       isBusy={isBusy}

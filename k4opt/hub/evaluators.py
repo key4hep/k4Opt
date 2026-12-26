@@ -31,7 +31,9 @@ from k4opt.hub.checkout import (
     paragraphs,
     without_example,
 )
-from k4opt.problem import Criteria, ProblemSpec
+from k4opt.problem import Criteria, ProblemSpec, is_binding_name
+from k4opt.problem.plan import RESERVED_NAMES
+from k4opt.problem.stages import STAGE_TYPES
 from k4opt.usercode import code_of, load_class
 
 
@@ -64,8 +66,11 @@ def load_evaluators(hub: Hub) -> dict[str, type]:
                 name = str(getattr(check_class(cls), "name", ""))
             except K4OptError as exc:
                 raise HubError(f"{path}: {exc}") from exc
-            if "/" in name:
-                raise HubError(f"{path}: the name of {node.name} must be a text without '/'")
+            if not is_binding_name(name) or name in RESERVED_NAMES:
+                raise HubError(
+                    f"{path}: a problem cannot use the name {name!r} of {node.name}: take letters, "
+                    "digits, '.', '_' and '-', and not the name of a stage"
+                )
             if other := names.get(name):
                 raise HubError(
                     f"{other} and {reference} both declare the evaluator {name!r}: "
@@ -117,6 +122,12 @@ def evaluator_entry(hub: Hub, reference: str, cls: Any) -> Entry:
         raise
     except K4OptError as exc:
         raise HubError(f"{path}: {exc}") from exc
+    for stage in (declaration.stage, *(role.stage for role in (declaration.roles or {}).values())):
+        if stage is not None and stage not in STAGE_TYPES:
+            raise HubError(
+                f"{path}: {name} reads the stage {stage!r}, which no problem has; "
+                f"the stages are {', '.join(STAGE_TYPES)}"
+            )
     docstring = sys.modules[cls.__module__].__doc__ or cls.__doc__ or ""
     described = paragraphs(docstring)
     summary = re.sub(r"^(`[^`]+`|[\w.]+):\s+", "", described[0]) if described else ""

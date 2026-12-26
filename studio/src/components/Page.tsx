@@ -1,11 +1,14 @@
 import type { ReactNode } from "react";
 import type { Theme } from "../figure/figure";
+import { follow, isPlain } from "../links";
 import { Footer } from "./Footer";
 import { Icon } from "./Icon";
+import { SectionLinks, type Sections } from "./Sections";
 
 interface Props {
   theme: Theme;
   onTheme: (theme: Theme) => void;
+  sections: Sections;
   /** What the page offers to open. */
   action: ReactNode;
   /** Whether another study is on its way: what is shown is then marked as the one before. */
@@ -17,12 +20,19 @@ interface Props {
 
 /** What both pages of Studio have in common: the header, why something was not opened, and the footer. */
 export function Page(props: Props) {
-  const { theme, onTheme, action, isBusy = false, problem, onDismiss, children } = props;
+  const { theme, onTheme, sections, action, isBusy = false, problem, onDismiss, children } = props;
   const other = theme === "dark" ? "light" : "dark";
   return (
     <div className="app" aria-busy={isBusy}>
       <header className="header">
-        <a className="brand" href="./" title="The published studies">
+        <a
+          className="brand"
+          href="./"
+          title="The published studies"
+          onClick={(event) => {
+            if (sections.onHome && isPlain(event)) follow(event, sections.onHome);
+          }}
+        >
           <svg viewBox="-46 -74 136 136" aria-hidden="true">
             <path
               transform="scale(.8)"
@@ -35,6 +45,7 @@ export function Page(props: Props) {
             k4<b>Opt</b> Studio
           </span>
         </a>
+        <SectionLinks sections={sections} />
         <div className="actions">
           <a
             className="button quiet"

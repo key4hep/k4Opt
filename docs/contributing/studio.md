@@ -12,7 +12,7 @@ needs any of it, and developing Studio needs neither the Key4hep stack nor CERN.
 
 | Page | Shows | May connect to |
 | --- | --- | --- |
-| `index.html` | the published studies | its own server, for the catalog, the snapshots and the parameter effects |
+| `index.html` | the published studies (Results) and k4OptHub (Hub) | its own server, for the catalog, the snapshots, the parameter effects and the catalog of k4OptHub |
 | `local.html` | results someone opens from their disk | nothing, not even its own server |
 
 The browser enforces this: each page has a content security policy of its own, written into it by the
@@ -41,6 +41,20 @@ Without `study`, the address is that of the list, and says what is searched, fil
 - **Back** returns to the same place: typing and filtering replace the entry of the browser's history, which also
   holds how far the reader scrolled.
 - The list loads neither Plotly nor React Flow. They come with the first study.
+
+## The Hub
+
+`?hub` lists what k4OptHub offers, with a tab for each kind (`&kind=evaluator`) and one search for all
+(`&q=photon`). `?hub=KEY` opens an entry, by the name of an evaluator, the file of a problem or of samples, or the
+directory of a study.
+
+- **Everything comes from `hub.json`**, which [k4OptHub publishes](documentation.md#k4opthub-as-one-file) with each
+  merge into its `main`. A new entry is in Studio soon after, without a change here.
+- **It is apart from Results.** Neither asks for the files of the other, and either works while the other is out of
+  reach. The links in the header lead back to what was shown last in each: a list, a study or an entry.
+- The map of an entry is the map of a study without results, drawn by the same code (`mapOfPlan` in
+  `src/map/model.ts`).
+- "Published studies with this name" compares names alone. The code of the evaluator may have changed since.
 
 ## The map of a study
 
@@ -120,6 +134,9 @@ K4OPT_WRITE_STUDIO=1 python -m pytest tests/unit/visualization/test_studio.py
 
 Without the variable, the same test fails while that is not current.
 
+`studio/tests/hub.json`, the catalog of a k4OptHub, is written in the same way by
+`tests/unit/hub/test_export.py`, after a change of `k4opt/hub` or of `examples/workspace`.
+
 ## The container
 
 ```bash
@@ -137,6 +154,9 @@ Nginx passes on three kinds of files, below `/data/`: the catalog, the snapshots
 effects. It asks for
 them by their names alone, without anything of the reader's request, and keeps those it read at hand while
 the publication does not answer. `STUDIO_PUBLICATION` names another publication, by its address.
+
+It passes on the catalog of k4OptHub in the same way, as `/data/hub.json`. k4OptHub publishes that file
+([k4OptHub as one file](documentation.md#k4opthub-as-one-file)); `STUDIO_HUB` names another one, by the full address of the file.
 
 ## Deployment on CERN OpenShift
 

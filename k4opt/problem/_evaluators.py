@@ -44,10 +44,15 @@ _KEYS = (
 _OWN = ("settings", "collections")  # what a sample of a binding may give of its own
 
 
+def is_binding_name(name: str) -> bool:
+    """Whether ``name`` can be the name of a binding, unless it is one of ``RESERVED_NAMES``."""
+    return _EVALUATOR_NAME.fullmatch(name) is not None
+
+
 def _name(value: object, path: str) -> str:
     """A binding's name: letters, digits, ``.``, ``_`` and ``-``."""
     name = _text(value, path)
-    if not _EVALUATOR_NAME.fullmatch(name):
+    if not is_binding_name(name):
         raise _fail(
             path,
             f"{_show(name)} must start with a letter or digit and hold only letters, digits, '.', "

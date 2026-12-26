@@ -54,6 +54,7 @@ class Publication(http.server.ThreadingHTTPServer):
 
             def end_headers(self) -> None:
                 self.send_header("Set-Cookie", "session=1")
+                self.send_header("Strict-Transport-Security", "max-age=1")
                 super().end_headers()
 
         super().__init__(("127.0.0.1", 0), functools.partial(Handler, directory=str(directory)))
@@ -66,12 +67,12 @@ class Publication(http.server.ThreadingHTTPServer):
 
 
 @contextmanager
-def container(publication: str) -> Iterator[None]:
+def container(publication: str, hub: str) -> Iterator[None]:
     """The image run by an arbitrary user with nothing writable but ``/tmp``, once it answers."""
     name = f"k4opt-studio-{uuid.uuid4()}"
     options = ["--network", "host", "--user", "54321:0", "--read-only", "--tmpfs", "/tmp"]
     options += ["--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
-    options += ["-e", f"STUDIO_PUBLICATION={publication}"]
+    options += ["-e", f"STUDIO_PUBLICATION={publication}", "-e", f"STUDIO_HUB={hub}"]
     try:
         subprocess.run(["docker", "run", "-d", "--name", name, *options, str(IMAGE)], check=True)
         for _ in range(60):
@@ -109,9 +110,12 @@ def test_the_container_serves_studio_and_passes_on_the_publication_alone(tmp_pat
     for name, text in files.items():
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_text(text)
-    publication = Publication(tmp_path)
+    (tmp_path / "docs" / "of").mkdir(parents=True)
+    (tmp_path / "docs" / "of" / "catalog.json").write_text('{"the": "hub"}')
+    publication, docs = Publication(tmp_path), Publication(tmp_path / "docs")
+    addresses = [f"http://127.0.0.1:{server.server_port}" for server in (publication, docs)]
     try:
-        with container(f"http://127.0.0.1:{publication.server_port}"):
+        with container(addresses[0], f"{addresses[1]}/of/catalog.json"):
             assert [ask(page)[0] for page in ("/", "/local.html")] == [200, 200]
 
             # nothing of the reader reaches the publication, and no cookie of it the reader
@@ -146,8 +150,30 @@ def test_the_container_serves_studio_and_passes_on_the_publication_alone(tmp_pat
             for method, name in (("POST", "catalog.json"), ("PUT", snapshot)):
                 assert ask(f"/data/{name}", method)[0] == 403, method
 
+            # the catalog of k4OptHub, from where that is: asked for as little of the reader, not
+            # kept while something else comes in its place, and read while the publication is down
+            publication.down = 200
+            for down in (302, 200):
+                docs.down = down
+                status, text, headers = ask("/data/hub.json")
+                assert (status, text) == (down, "down") and "Location" not in headers
+            docs.down = None
+            docs.asked.clear()
+            found = ask("/data/hub.json?reader=1", Cookie="reader=1", Authorization="reader")
+            assert found[:2] == (200, '{"the": "hub"}') and "Set-Cookie" not in found[2]
+            assert found[2]["Cache-Control"] == "no-cache"
+            assert "Strict-Transport-Security" not in found[2]
+            ((path, names),) = docs.asked
+            assert path == "/of/catalog.json" and names <= {"host", "user-agent", "connection"}
+            assert ask("/data/hub.json", "POST")[0] == 403
+            publication.down = None
+            docs.stop()  # the publication does not need it
+            assert ask("/data/catalog.json")[:2] == (200, "{}")
+
             publication.stop()  # what was read stays at hand, and the rest of Studio works
             assert ask(f"/data/{snapshot}")[:2] == (200, files[snapshot])
+            assert ask("/data/hub.json")[:2] == (200, '{"the": "hub"}')
             assert ask("/local.html")[0] == 200
     finally:
         publication.stop()
+        docs.stop()

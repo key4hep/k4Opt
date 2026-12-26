@@ -24,6 +24,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { Theme } from "../figure/figure";
+import { useEscape } from "../useEscape";
 import {
   EndCard,
   EndsCard,
@@ -66,7 +67,10 @@ import {
 } from "./model";
 
 const phone = window.matchMedia("(max-width: 760px)");
+// within a page, also where the canvas would be too small to read, or a swipe on it held the page
+const small = window.matchMedia("(max-width: 1000px), (pointer: coarse)");
 const still = window.matchMedia("(prefers-reduced-motion: reduce)");
+const HEADER = 100; // what the header of a page covers of it, and some room
 const DETAILS = 366; // what the details cover of the canvas, from its right
 
 /** How long a move of the canvas takes: none for a reader who asks for less motion. */
@@ -87,11 +91,13 @@ interface Props {
   theme: Theme;
   /** Whether the view is on screen: a hidden one keeps its place and is not fitted again. */
   isShown: boolean;
+  /** Within a page that scrolls: as high as the study needs, and the wheel moves the page. */
+  isInPage?: boolean;
 }
 
 /** The map of a study, and the details of what is selected on it. */
-export function StudyMap({ model, theme, isShown }: Props) {
-  const isPhone = useMatch(phone);
+export function StudyMap({ model, theme, isShown, isInPage = false }: Props) {
+  const isPhone = useMatch(isInPage ? small : phone);
   const [selected, setSelected] = useState<string | null>(null);
   const [way, setWay] = useState<Way>("both");
   const things = useMemo(() => thingsOf(model), [model]);
@@ -101,10 +107,39 @@ export function StudyMap({ model, theme, isShown }: Props) {
     setSelected(key);
     setWay("both");
   }, []);
+  const map = useRef<HTMLElement>(null);
+  /** The card of what is selected. */
+  const cardOf = (key: string) =>
+    map.current?.querySelector<HTMLElement>(
+      `[data-key="${CSS.escape(key)}"], .stack [aria-pressed="true"]`,
+    );
+  const close = () => {
+    const card = selected === null ? null : cardOf(selected);
+    select(null);
+    card?.focus({ preventScroll: true });
+  };
+  useEscape("window", map, isInPage && selected !== null ? () => select(null) : null);
+  // the details over the cards of a page do not cover the one selected
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once for each that is selected
+  useEffect(() => {
+    if (!isInPage || !isPhone || selected === null) return;
+    const card = cardOf(selected)?.getBoundingClientRect();
+    const details = map.current?.querySelector(".details");
+    if (!card || !details) return;
+    // they rise with the map as the page scrolls, up to their place in the window
+    const { top: now, height } = details.getBoundingClientRect();
+    const pinned =
+      window.innerHeight - Number.parseFloat(getComputedStyle(details).bottom) - height;
+    const top = card.top - HEADER;
+    const by = top < 0 ? top : Math.min(top, Math.max(0, card.bottom + 10 - Math.min(now, pinned)));
+    if (by !== 0) window.scrollBy({ top: by, behavior: still.matches ? "auto" : "smooth" });
+  }, [selected, isInPage, isPhone]);
   return (
     // Escape lets go of what is selected in it
     <section
+      ref={map}
       className="map"
+      data-in-page={isInPage || undefined}
       aria-label="Map of the study"
       onKeyDown={(event) => {
         if (event.key === "Escape") select(null);
@@ -121,6 +156,7 @@ export function StudyMap({ model, theme, isShown }: Props) {
             onSelect={select}
             theme={theme}
             isShown={isShown}
+            isInPage={isInPage}
           />
         </ReactFlowProvider>
       )}
@@ -130,6 +166,7 @@ export function StudyMap({ model, theme, isShown }: Props) {
           thing={thing}
           things={things}
           onSelect={select}
+          onClose={close}
           way={way}
           onWay={setWay}
         />
@@ -208,7 +245,7 @@ function Stack({ model, lit, selected, onSelect }: Selection) {
             {pass.evaluators.map((evaluator) => (
               <EvaluatorPart key={evaluator.key} evaluator={evaluator} className="card" />
             ))}
-            <h3>Decide</h3>
+            {pass.ends.length > 0 && <h3>Decide</h3>}
             {decidersOf(pass, folds).map((item) =>
               "ends" in item ? (
                 <EndsCard key={item.key} group={item} />
@@ -223,7 +260,7 @@ function Stack({ model, lit, selected, onSelect }: Selection) {
   };
   const varied = (
     <>
-      <h3>Vary</h3>
+      {model.outer.length > 0 && <h3>Vary</h3>}
       {model.outer.map((param) => (
         <ParamCard key={param.key} param={param} />
       ))}
@@ -314,7 +351,7 @@ function FlatPipeline({ strip }: { strip: Strip }) {
                 </span>
                 <Uses params={pass ? setBeside(live.model, pass, stage, live.hasArrows) : []} />
               </div>
-              <mark data-level={stage.fresh ?? "none"}>{stage.planned}</mark>
+              {stage.planned && <mark data-level={stage.fresh ?? "none"}>{stage.planned}</mark>}
             </button>
           ))}
           {strip.evaluators.map((evaluator) => (
@@ -463,9 +500,15 @@ interface Frame {
 interface CanvasProps extends Selection {
   theme: Theme;
   isShown: boolean;
+  isInPage: boolean;
 }
 
-function Canvas({ model, lit, selected, onSelect, theme, isShown }: CanvasProps) {
+/** Above and below what the canvas shows: its columns' names, and its tools. */
+const MARGIN = { top: 56, bottom: 76 };
+/** How high the canvas is within a page. */
+const IN_PAGE = { least: 330, most: 640 };
+
+function Canvas({ model, lit, selected, onSelect, theme, isShown, isInPage }: CanvasProps) {
   const flow = useReactFlow();
   const frame = useRef<HTMLDivElement>(null);
   const [folds, setFolds, toggle] = useFolds(() => NO_FOLDS);
@@ -480,17 +523,23 @@ function Canvas({ model, lit, selected, onSelect, theme, isShown }: CanvasProps)
   useLayoutEffect(() => {
     const r = frame.current?.getBoundingClientRect();
     if (!r || r.width === 0 || !isFirst || !isShown) return;
-    setFolds(firstFolds(model, r.width, r.height));
+    const first = firstFolds(model, r.width, isInPage ? IN_PAGE.most : r.height);
+    if (isInPage && frame.current) {
+      const { x, y, w, h } = layDeck(model, first);
+      const zoom = Math.min(1, (r.width - 56) / (w - x));
+      const high = (h - y + 10) * zoom + MARGIN.top + MARGIN.bottom;
+      frame.current.style.height = `${Math.min(IN_PAGE.most, Math.max(IN_PAGE.least, high))}px`;
+    }
+    setFolds(first);
     setFirst(false);
-  }, [model, isFirst, isShown, setFolds]);
+  }, [model, isFirst, isShown, isInPage, setFolds]);
   const deck = useMemo(() => (isFirst ? null : layDeck(model, folds)), [model, folds, isFirst]);
 
   const show = useCallback(
-    (b: Frame, ms: number, most = 1.3, right = 0) => {
+    (b: Frame, ms: number, most = isInPage ? 1 : 1.3, right = 0) => {
       const r = frame.current?.getBoundingClientRect();
       if (!r || r.width === 0) return;
-      const top = 56;
-      const bottom = 76;
+      const { top, bottom } = MARGIN;
       const W = r.width - 56 - right;
       const H = r.height - top - bottom;
       const z = Math.max(0.3, Math.min(most, W / b.w, H / b.h));
@@ -503,7 +552,7 @@ function Canvas({ model, lit, selected, onSelect, theme, isShown }: CanvasProps)
         { duration: duration(ms) },
       );
     },
-    [flow],
+    [flow, isInPage],
   );
   const whole = useCallback(
     (d: Deck, ms: number) => show({ x: d.x, y: d.y - 10, w: d.w - d.x, h: d.h - d.y + 10 }, ms),
@@ -787,8 +836,9 @@ function Canvas({ model, lit, selected, onSelect, theme, isShown }: CanvasProps)
             nodesFocusable={false}
             elementsSelectable={false}
             zoomOnDoubleClick={false}
-            preventScrolling
-            panOnScroll
+            preventScrolling={!isInPage}
+            panOnScroll={!isInPage}
+            zoomOnScroll={!isInPage}
             disableKeyboardA11y
             forceColorMode={theme}
             onPaneClick={() => onSelect(null)}

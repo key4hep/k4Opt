@@ -168,13 +168,26 @@ export function stageNamesOf(model: Model): string[] {
   ];
 }
 
+/** Whether anything is evaluated beside what runs, and not only of several results at once. */
+const evaluates = (model: Model) =>
+  model.passes.some(
+    (pass) =>
+      pass.strips.some((strip) => strip.evaluators.length > 0) ||
+      pass.evaluators.some((e) => e.gathers === 0),
+  );
+
 /** How wide what runs is: its tiles, and the cards that stand over it. */
 export function runWidth(model: Model): number {
   const names = stageNamesOf(model);
   const tiles = names.length * (SIZE.tile + SIZE.gap);
   // past the name of a sample, where arrows come down beside several evaluators
   const isDeep = model.passes.some((pass) => pass.strips.some((s) => s.evaluators.length > 1));
-  const own = 2 * SIZE.pad + Math.max(tiles, isDeep ? 212 : 0) + SIZE.evaluator;
+  // without an evaluator beside its tiles, still as wide as the heading of a pipeline
+  const own =
+    2 * SIZE.pad +
+    (evaluates(model)
+      ? Math.max(tiles, isDeep ? 212 : 0) + SIZE.evaluator
+      : Math.max(tiles - SIZE.gap, 344));
   // the controls that stand over a pass, side by side after the pass's heading
   const over = model.passes.length > 1 ? [] : model.outer.filter((p) => skipsGeometry(model, p));
   return Math.max(
@@ -340,7 +353,7 @@ function wrapped(param: Param): number {
   if (param.range) return 0;
   const room = SIZE.param - 28;
   const widths = chipsOf(param).map((text) => widthOf(text, 11.5, 600) + 14);
-  if (param.values === null) widths.unshift(widthOf("fixed", 11.5) + 14);
+  if (param.values === null) widths.unshift(widthOf(param.held, 11.5) + 14);
   if (param.unit) widths.push(widthOf(param.unit, 11.5, 400));
   let [lines, used] = [1, 0];
   for (const width of widths.map((each) => Math.min(room, Math.ceil(each)))) {
@@ -353,7 +366,8 @@ function wrapped(param: Param): number {
 const heightOf = {
   param: (p: Param) => (p.title.length > 19 ? 114 : 98) + wrapped(p),
   control: (p: Param) => (p.title.length > 19 ? 94 : 84) + (p.range ? 12 : 0) + wrapped(p),
-  geometry: (model: Model) => pictureHeight(model) + 84 + (model.geometry.rules.length ? 22 : 0),
+  geometry: (model: Model) =>
+    pictureHeight(model) + (model.isSearched ? 84 : 64) + (model.geometry.rules.length ? 22 : 0),
   end: (model: Model, end: End, isFolded: boolean) => {
     if (end.kind === "choice")
       return 98 + end.within.length * 18 + (hasHistogram(end) && !isFolded ? 70 : 0);
@@ -424,7 +438,10 @@ export function layDeck(model: Model, folds: Folds): Deck {
   const xCombine = xRun + pipeW + 52;
   const xDecide = gathers ? xCombine + SIZE.gather + 52 : xCombine;
   const passX = xRun - inset;
-  const passW = xDecide + SIZE.end + inset - passX;
+  const decides = model.passes.some((pass) => pass.ends.length > 0);
+  // where nothing is decided, the map ends at what is measured
+  const xEnd = decides ? xDecide + SIZE.end : gathers ? xCombine + SIZE.gather : xRun + pipeW;
+  const passW = xEnd + inset - passX;
 
   const put = <B extends Box>(box: B): B => {
     boxes.push(box);
@@ -962,7 +979,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
     });
   }
   // the outermost loop is around everything, and goes from what decides back to what varies
-  const right = Math.max(xDecide + SIZE.end + inset, ...boxes.map((b) => b.x + b.w));
+  const right = Math.max(xEnd + inset, ...boxes.map((b) => b.x + b.w));
   const [outermost] = model.loops;
   let again: Deck["again"] = null;
   const x = outermost ? xVary - 40 : 0;
@@ -1012,9 +1029,9 @@ export function layDeck(model: Model, folds: Folds): Deck {
       ...(beside.length > 0 ? [{ text: "Vary", x: xVary }] : []),
       { text: "Build", x: xBuild },
       ...(names.length > 0 ? [{ text: "Run", x: xRun + pad }] : []),
-      { text: "Evaluate", x: xRun + pipeW - pad - SIZE.evaluator },
+      ...(evaluates(model) ? [{ text: "Evaluate", x: xRun + pipeW - pad - SIZE.evaluator }] : []),
       ...(gathers ? [{ text: "Combine", x: xCombine }] : []),
-      { text: "Decide", x: xDecide },
+      ...(decides ? [{ text: "Decide", x: xDecide }] : []),
     ],
   };
 }

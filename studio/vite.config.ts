@@ -37,6 +37,9 @@ const contentSecurityPolicy: Plugin = {
 // itself (nginx.conf)
 const publication = process.env.STUDIO_PUBLICATION ?? "https://k4opt-data.web.cern.ch";
 
+// the catalog of k4OptHub, by the address of the file
+const hub = new URL(process.env.STUDIO_HUB || "https://key4hep.github.io/k4OptHub/hub.json");
+
 /** The commit Studio is built from: given to the container's build, asked of git elsewhere. */
 function revision(): string {
   if (process.env.STUDIO_REVISION) return process.env.STUDIO_REVISION;
@@ -57,6 +60,11 @@ export default defineConfig({
   json: { namedExports: false, stringify: true },
   server: {
     proxy: {
+      "/data/hub.json": {
+        target: hub.origin,
+        changeOrigin: true,
+        rewrite: () => hub.pathname,
+      },
       "/data": {
         target: publication,
         changeOrigin: true,

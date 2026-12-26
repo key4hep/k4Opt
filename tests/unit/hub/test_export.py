@@ -5,6 +5,7 @@ not made up. CLD's problems (examples/workspace) stand in for a second detector.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -19,6 +20,7 @@ from k4opt.cli import build_parser, main
 from k4opt.hub.catalog import _shared
 
 ROOT = Path(__file__).resolve().parents[3]
+STUDIO = ROOT / "studio" / "tests" / "hub.json"
 
 README = """---
 topics: ["calorimetry: noble liquid", 'say "hi"', geometry]
@@ -492,7 +494,7 @@ def test_the_commands_parse_and_write_to_directories_of_their_own(make: Make) ->
         ),
         (
             {"evaluators/thing.py": EVALUATOR.replace('"calo.thing", "1"', '"calo/thing", "1"')},
-            ["evaluators/thing.py", "without '/'"],
+            ["evaluators/thing.py", "cannot use the name 'calo/thing'"],
         ),
         ({"studies/det-s/README.md": README, "studies/det-s/scan.yaml": SCAN}, ["det-s"]),
         ({"studies/top.yaml": SCAN}, ["studies/top.yaml", "a directory of its own"]),
@@ -695,11 +697,15 @@ def test_another_directory_is_refused(tmp_path: Path, capsys: pytest.CaptureFixt
 # -------------------------------------------------------------------------------------------- CLD
 
 
-@pytest.fixture(scope="module")
-def cld(tmp_path_factory: pytest.TempPathFactory) -> Made:
-    """examples/workspace as if it were a k4OptHub."""
-    hub = tmp_path_factory.mktemp("of") / "cld"
+def export_cld(directory: Path, only: Mapping[str, Sequence[str]] | None = None) -> Made:
+    """examples/workspace as if it were a k4OptHub, with ``only`` these files of a directory."""
+    hub = directory / "cld"
     shutil.copytree(ROOT / "examples" / "workspace", hub, ignore=shutil.ignore_patterns("runs"))
+    for kind, names in (only or {}).items():
+        assert not set(names) - {file.stem for file in (hub / kind).iterdir()}
+        for file in (hub / kind).iterdir():
+            if file.stem not in names:
+                file.unlink()
     (hub / "studies").rename(hub / "cld")
     (hub / "studies").mkdir()
     (hub / "cld").rename(hub / "studies" / "cld")
@@ -708,6 +714,11 @@ def cld(tmp_path_factory: pytest.TempPathFactory) -> Made:
     made = Made(hub)
     assert made.status == 0
     return made
+
+
+@pytest.fixture(scope="module")
+def cld(tmp_path_factory: pytest.TempPathFactory) -> Made:
+    return export_cld(tmp_path_factory.mktemp("of"))
 
 
 def test_every_problem_and_study_of_the_examples_is_read(cld: Made) -> None:
@@ -780,9 +791,85 @@ def test_an_evaluator_is_shown_with_one_that_has_what_it_reads(
             "studies/det/s/scan.yaml": study,
         }
     )
-    drawn = made.entry("evaluators", "calo.sum")["map"]
+    found = made.entry("evaluators", "calo.sum")
+    assert [each["evaluator"] for each in found["roles"]] == [writer]
+    drawn = found["map"]
     if writer is None:
         assert drawn is None
     else:
         shown = drawn["study"]["problem"]["definition"]["evaluators"]
         assert sorted(shown) == sorted(["calo.sum", writer])
+
+
+def test_which_of_two_evaluators_is_meant_is_not_guessed(make: Make) -> None:
+    made = make({"evaluators/zz.py": EVALUATOR.replace("calo.thing", "calo.zz")})
+    (role,) = made.entry("evaluators", "calo.sum")["roles"]
+    assert role["evaluator"] is None
+
+
+@pytest.mark.parametrize("name", ["Photon resolution", "_x", "a/b", "simulation"])
+def test_an_evaluator_whose_name_no_problem_can_use_is_refused(
+    make: Make, name: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    made = make({"evaluators/zz.py": EVALUATOR.replace("calo.thing", name)})
+    assert made.status == 1
+    assert f"evaluators/zz.py: a problem cannot use the name {name!r}" in capsys.readouterr().err
+
+
+def test_an_evaluator_of_a_stage_no_problem_has_is_refused(
+    make: Make, capsys: pytest.CaptureFixture[str]
+) -> None:
+    changed = EVALUATOR.replace('"calo.thing", "1", "simulation"', '"calo.zz", "1", "geometry"')
+    assert make({"evaluators/zz.py": changed}).status == 1
+    assert "reads the stage 'geometry', which no problem has" in capsys.readouterr().err
+
+
+def test_a_role_of_a_stage_no_problem_has_is_refused(
+    make: Make, capsys: pytest.CaptureFixture[str]
+) -> None:
+    combined = (
+        "from k4opt.evaluation import Evaluator, Role\n\n\n"
+        "class Both(Evaluator):\n"
+        '    name, version = "calo.both", "1"\n'
+        '    roles = {"signal": Role(stage="geometry")}\n\n'
+        "    def evaluate(self, request):\n"
+        "        return {}\n"
+    )
+    assert make({"evaluators/zz.py": combined}).status == 1
+    assert "Both reads the stage 'geometry', which no problem has" in capsys.readouterr().err
+
+
+def as_text(value: Any, indent: str = "") -> str:
+    """``value`` as JSON, with what is short on one line."""
+    line = json.dumps(value, ensure_ascii=False)
+    if len(indent + line) <= 100 or not isinstance(value, dict | list):
+        return line
+    inner = indent + " "
+    if isinstance(value, dict):
+        parts = [f"{json.dumps(key)}: {as_text(each, inner)}" for key, each in value.items()]
+    else:
+        parts = [as_text(each, inner) for each in value]
+    opened, closed = "{}" if isinstance(value, dict) else "[]"
+    return f"{opened}\n{inner}" + f",\n{inner}".join(parts) + f"\n{indent}{closed}"
+
+
+def test_studio_is_tested_with_what_the_command_writes(tmp_path: Path) -> None:
+    """studio/tests/hub.json, of a few studies and problems that differ in kind; after a change that
+    is meant: K4OPT_WRITE_STUDIO=1 python -m pytest tests/unit/hub/test_export.py"""
+    few = export_cld(
+        tmp_path,
+        {
+            "studies": ["quickstart", "cld-pi0-nested", "hottest-cell-check"],
+            "problems": [
+                "cld-ecal-granularity",
+                "cld-ecal-hottest-cell",
+                "cld-ecal-pi0-rejection",
+                "cld-pi0",
+            ],
+        },
+    )
+    revision = few.json["hub"]["revision"]
+    text = as_text(few.json).replace(revision, "0" * 40) + "\n"
+    if os.environ.get("K4OPT_WRITE_STUDIO"):
+        STUDIO.write_text(text)
+    assert STUDIO.read_text() == text
