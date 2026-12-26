@@ -443,10 +443,7 @@ def _same(one: str | Path, other: str | Path) -> bool:
 def _absolute(name: str, value: str) -> str:
     """The ``value`` of the variable ``name`` with each relative entry that is there made absolute:
     it is read from the directory k4opt was started in, and the study runs in another."""
-    if (
-        name not in ("PATH", "CMAKE_PREFIX_PATH", *_builds.CHECKOUTS)
-        and overlays.role_of(name) is None
-    ):
+    if not _builds.searched(name) and name not in _builds.CHECKOUTS:
         return value
 
     def there(found: re.Match[str]) -> str:
