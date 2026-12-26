@@ -40,8 +40,11 @@ a second time would stop giving back what it holds (its lock, its jobs)."""
 KILL_WAIT = 10.0
 """How long killed processes may take to go, in seconds, before they are said to be left."""
 
-_TICK = 0.1
+ALONE = 1.0
+"""How long the process that started the reaper has to say, in seconds, that it got a signal the
+reaper got, before the reaper takes it for one sent to itself alone."""
 
+_TICK = 0.1
 
 HANDLED = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
@@ -67,29 +70,26 @@ def supervise(
     ``N``).
 
     It shares this process's group, so that a terminal's Ctrl-C reaches it as it reaches any
-    command. A ``SIGTERM`` or ``SIGHUP`` sent to this process alone is passed on to it once; one
-    sent to the group reached it already, and is one request to stop, however many processes got
-    it. So is a terminal that closes, for which the kernel and the shell may each send a
-    ``SIGHUP``. Asked again to stop (a second signal), it is told to stop (``SIGTERM``); a third
-    time, or ``wait`` seconds later, it is killed. Once it ended, stopped or killed, so is what it
-    left running: given ``settle`` seconds to end by itself, then told to stop, then killed. What
-    a command that ended by itself leaves is its own. A signal this process was started to ignore
-    (``nohup``) stays ignored, by the command too. ``given`` is a socket the command inherits,
-    closed here once it started: its other end then sees it gone when the command is."""
+    command. A signal that did not reach it, sent to this process alone, or to the group before the
+    command was started or after it left the group (``setsid``), is passed on to it once. One sent
+    to the group is one request to stop, however many processes got it. So is a terminal that
+    closes, for which the kernel and the shell may each send a ``SIGHUP``. Asked again to stop (a
+    second signal), it is told to stop (``SIGTERM``); a third time, or ``wait`` seconds later, it
+    is killed. Once it ended, stopped or killed, so is what it left running: given ``settle``
+    seconds to end by itself, then told to stop, then killed. What a command that ended by itself
+    leaves is its own. A signal this process was started to ignore (``nohup``) stays ignored, by
+    the command too. ``given`` is a socket the command inherits, closed here once it started: its
+    other end then sees it gone when the command is."""
     import sys
 
     fds = () if given is None else (given.fileno(),)
     told, tell = os.pipe()
     reaper = [sys.executable, "-I", "-S", __file__, str(wait), str(settle), str(told)]
     reaper += [",".join(map(str, fds)), "--", *command]
-    closed = False  # the terminal
 
     def asked(signum: int, _: object) -> None:
-        nonlocal closed
-        if signum == signal.SIGINT or (signum == signal.SIGHUP and closed):
-            return  # a terminal's Ctrl-C reached the reaper already
-        closed = closed or signum == signal.SIGHUP
-        os.write(tell, bytes([signum]))  # ``told`` stays open here: never a broken pipe
+        if signum != signal.SIGINT:  # a terminal's Ctrl-C reached the reaper already
+            os.write(tell, bytes([signum]))  # ``told`` stays open here: never a broken pipe
 
     before = _handle(asked)
     try:
@@ -119,14 +119,16 @@ def _reap(
     _handle(lambda signum, _: got.append(signum))
     os.set_blocking(told, False)
     child = subprocess.Popen(list(command), pass_fds=tuple(fds))
+    early = len(got)  # signals the command did not get: it was not there yet
     for descriptor in fds:
         os.close(descriptor)
-    return _ended(child, got, told, set(), err, wait, settle)
+    return _ended(child, got, early, told, set(), err, wait, settle)
 
 
 def _ended(
     child: subprocess.Popen[bytes],
     got: list[int],
+    early: int,
     told: int,
     others: set[int],
     err: TextIO,
@@ -134,9 +136,9 @@ def _ended(
     settle: float,
 ) -> int:
     """The exit status of ``child``, once nothing of it is left that must not be. ``got`` holds
-    the signals this process got itself, as they come: sent to its group, so that the command got
-    them too. The pipe ``told`` says each request to stop but a terminal's Ctrl-C, which is in
-    ``got`` alone. ``others`` are the children it had before."""
+    the signals this process got itself, as they come, the first ``early`` before the command was
+    started. The pipe ``told`` says those the process that started this one got, but ``SIGINT``.
+    ``others`` are the children it had before."""
     status: int | None = None
     # when the child ended, and what is left of the command was told to stop, then killed
     ended: float | None = None
@@ -144,6 +146,7 @@ def _ended(
     killing: float | None = None
     stopped: set[int] = set()
     asked: list[int] = []
+    alone: float | None = None  # since when this process has a signal that the other has not
     passed = False
     while True:
         if status is None:
@@ -154,7 +157,8 @@ def _ended(
             time.sleep(_TICK)
         with contextlib.suppress(BlockingIOError):
             asked += os.read(told, 64)
-        requests = len(asked) + got.count(signal.SIGINT)
+        # what was sent to the group is in both
+        requests = max(_requests(asked), _requests(got)) + got.count(signal.SIGINT)
         now = time.monotonic()
         roots = {child.pid}
         if status is not None:
@@ -164,10 +168,17 @@ def _ended(
             roots = _reaped(set(_children()) - others)
             if not roots:
                 return _status(status)
-        if asked and not passed:
-            passed = True
-            if asked[0] not in got and status is None:
-                _send({child.pid}, asked[0])
+        if got and alone is None:
+            alone = now
+        if not passed and status is None:
+            if asked or signal.SIGINT in got:
+                passed = True
+                first = asked[0] if asked else signal.SIGINT
+                if first not in got[early:] or _left_group(child.pid):
+                    _send({child.pid}, first)
+            elif alone is not None and now > alone + ALONE:
+                passed = True
+                _send({child.pid}, got[0])
         settled = ended is not None and now > ended + settle
         overdue = stopping is not None and now > stopping + wait
         if killing is not None or requests > 2 or overdue:
@@ -186,6 +197,21 @@ def _ended(
                 _say("stopping the container", err)
             _send(roots - stopped, signal.SIGTERM)  # each once, also one orphaned since
             stopped |= roots
+
+
+def _requests(signals: Sequence[int]) -> int:
+    """How many requests to stop ``signals`` are, without ``SIGINT``: a terminal that closes may
+    send several ``SIGHUP``."""
+    return signals.count(signal.SIGTERM) + (signal.SIGHUP in signals)
+
+
+def _left_group(pid: int) -> bool:
+    """Whether the process ``pid`` is in another process group than this one, whose signals it
+    does not get."""
+    try:
+        return os.getpgid(pid) != os.getpgrp()
+    except ProcessLookupError:
+        return False
 
 
 def _say(message: str, err: TextIO) -> None:

@@ -458,6 +458,47 @@ def test_a_signal_to_the_whole_group_asks_the_container_to_stop_once(
     assert host.returncode == 5
 
 
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP, signal.SIGINT])
+def test_a_container_that_left_the_group_is_asked_to_stop_once_too(
+    tmp_path: Path, signum: signal.Signals
+) -> None:
+    # started by a script that ends in ``exec setsid`` or ``exec timeout``
+    stopping = STOPPING.replace("signal.SIGHUP):\n    if", "signal.SIGHUP, signal.SIGINT):\n    if")
+    host = _supervised(tmp_path, f"import os\nos.setsid()\n{stopping}")
+    os.killpg(host.pid, signum)
+    _, err = host.communicate(timeout=30)
+    assert (host.returncode, err.splitlines()) == (5, [signum.name])
+
+
+def test_a_signal_to_the_reaper_alone_is_passed_on(tmp_path: Path) -> None:
+    host = _supervised(tmp_path, STOPPING)
+    children = Path(f"/proc/{host.pid}/task/{host.pid}/children").read_text().split()
+    os.kill(int(children[0]), signal.SIGTERM)
+    _, err = host.communicate(timeout=30)
+    assert (host.returncode, err.splitlines()) == (5, ["SIGTERM"])
+
+
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGINT])
+def test_a_signal_that_comes_before_the_container_was_started_stops_it(
+    signum: signal.Signals,
+) -> None:
+    code = f"""if True:
+        import os, subprocess, sys
+        from k4opt.execution import _supervise
+        told, tell = os.pipe()
+        start = subprocess.Popen
+        def late(*args, **kwargs):
+            if {signum:d} != {signal.SIGINT:d}:  # the host says that it got it
+                os.write(tell, bytes([{signum:d}]))
+            os.kill(os.getpid(), {signum:d})
+            return start(*args, **kwargs)
+        subprocess.Popen = late
+        sys.exit(_supervise._reap(["/bin/sleep", "20"], (), told, sys.stderr, 30.0, 1.0))"""
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(REPO), *sys.path[1:]])}
+    done = subprocess.run([sys.executable, "-c", code], env=env, timeout=30, check=False)
+    assert done.returncode == 128 + signum
+
+
 def test_a_container_started_with_nohup_outlives_its_terminal(tmp_path: Path) -> None:
     before = signal.signal(signal.SIGHUP, signal.SIG_IGN)  # as nohup does
     try:
