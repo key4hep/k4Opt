@@ -516,8 +516,10 @@ export function PipelineCard({ strip }: { strip: Strip }) {
 
 /** What an evaluator does, in a few words. */
 export function evaluatorSays(model: Model, evaluator: Evaluator): string {
-  if (evaluator.gathers > 0)
-    return `reads ${some(evaluator.gathers, "result")}${evaluator.roles.length ? ` as ${evaluator.roles.join(", ")}` : ""}`;
+  if (evaluator.gathers > 0) {
+    const inputs = some(evaluator.gathers, evaluator.samples ? "sample" : "result");
+    return `reads ${inputs}${evaluator.roles.length ? ` as ${evaluator.roles.join(", ")}` : ""}`;
+  }
   if (evaluator.role === "diagnostic") return "diagnostic only";
   if (evaluator.role === "required" && !evaluator.feeds && evaluator.node.sample !== null)
     return "must succeed";

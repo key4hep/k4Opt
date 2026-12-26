@@ -78,13 +78,25 @@
    "sha256": "806cae17a0241d620020e97da6d1eb42b65767a189f560e1ff62ee28e9686dc0",
    "text": "# 50 GeV neutral pions in the CLD barrel, simulated (ddsim, the default) and reconstructed with\n# CLD's own reconstruction (k4run, the default). How many of them a candidate is evaluated on, and\n# from which seed, is each study's (seed:, events: {pi0_50gev: N}): the sample says only what the\n# events are.\n\npi0_50gev:\n  title: 50 GeV π⁰\n  generation:\n    particle: pi0\n    energy:\n      value: 50\n      unit: GeV\n    direction:\n      distribution: uniform\n      theta: [80, 100]\n      phi: [0, 360]\n      unit: deg\n  simulation:\n    physics.list: FTFP_BERT\n  reconstruction:\n    # CLD's reconstruction runs only from (a copy of) its own directory\n    directory: $CLDCONFIG/share/CLDConfig\n    options: CLDReconstruction.py\n    # it takes the geometry as an argument of its own, not only through GeoSvc\n    geometry: compactFile\n    cms: 240\n    truthTracking: true  # the photons need no pattern recognition\n"
   },
+  "strategies/compass.py": {
+   "sha256": "4a2be1c780ea540210af5a053e638bf372087339646217945a7a40903779119d",
+   "text": "\"\"\"A strategy of your own: compass search on the numeric parameters a study searches.\n\nIt measures the middle of the domain, then all its neighbors one step away along each parameter\nat once (a batch: it waits until every one of them ended), moves to the best of them if it\nimproves on the center, and halves the step otherwise; once the step is below ``min_step`` it has\nnothing more to propose. Steps are fractions of each parameter's range, and an integer parameter\nmoves by one integer at least, so that a narrow range is searched whole. It learns only from\nmeasured values: a trial without one (invalid, failed, rejected, malformed, interrupted) or one\nthat misses a limit (infeasible) is never compared, and a point measured once is not proposed\nagain.\n\nIt can also weigh a measurement other than its objective (another objective, or a metric the problem\ndoes not name at all), by one fixed rule: with ``resolution`` the objective counts in steps of that\nsize (in its unit: values within one step are taken as equal), and among points in the same step the\none with the better value of the measurement ``prefer`` wins (``prefer_direction``, ``minimize`` by\ndefault), read from what each trial measured (``feedback.result.measurement``). A point whose\nevaluation did not measure it ranks after any that did: a missing value is not 0. For the CLD study,\na cell size whose angular residual is as good to 0.05 mrad, but that fires fewer cells, is the\nbetter one::\n\n    resolution: 0.05\n    prefer: gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells\n\nIt decides in ``propose`` and remembers in ``proposed`` and ``tell``, so that a study made again\nfrom its ledger (a resume) tells it everything it was told before, in the same order, and it goes\non exactly where it was::\n\n    k4opt optimize examples/workspace/studies/cld-pi0-compass.yaml \\\\\n      --trials 12 --workers 2 --output runs/cld-pi0-compass\n\nA study names it as its strategy (``strategy: {implementation: strategies/compass.py:CompassSearch,\nsettings: ...}``); the settings are the keyword arguments below.\n\"\"\"\n\nfrom __future__ import annotations\n\nimport math\n\nfrom k4opt.optimization import EXHAUSTED, WAITING, Answer, Feedback, Proposal, StudyContext\n\ntype Score = tuple[float, ...]\n\"\"\"How good a point is, lower being better, compared element by element.\"\"\"\n\n\nclass CompassSearch:\n    \"\"\"Compass search: settings ``step`` (the first step, a fraction of each range), ``min_step``\n    (exhausted below it), ``objective`` (its label; the first objective by default) and, to weigh\n    another measurement, ``resolution`` (the objective's step, in its unit), ``prefer`` (the label\n    of the measurement that decides within a step) and ``prefer_direction``.\"\"\"\n\n    def __init__(\n        self,\n        study: StudyContext,\n        *,\n        step: float = 0.25,\n        min_step: float = 0.02,\n        objective: str | None = None,\n        resolution: float | None = None,\n        prefer: str | None = None,\n        prefer_direction: str = \"minimize\",\n    ) -> None:\n        # the interval each parameter is searched in: its domain's range (study.domains)\n        self.ranges = {name: domain.range for name, domain in study.domains.items()}\n        if any(interval is None for interval in self.ranges.values()):\n            raise ValueError(\n                \"it searches parameters in a range only; give each searched parameter a range: \"\n                \"[low, high] in the study, or fix it\"\n            )\n        labels = [o.label for o in study.objectives]\n        if objective is not None and objective not in labels:\n            raise ValueError(f\"objective {objective!r} is none of {labels}\")\n        if resolution is not None and not (resolution > 0 and math.isfinite(resolution)):\n            raise ValueError(f\"resolution {resolution!r} is no positive step of the objective\")\n        if prefer_direction not in (\"minimize\", \"maximize\"):\n            raise ValueError(f\"prefer_direction {prefer_direction!r} is no direction\")\n        self.index = labels.index(objective) if objective is not None else 0\n        self.sign = 1 if study.objectives[self.index].direction == \"minimize\" else -1\n        self.resolution, self.prefer = resolution, prefer\n        self.prefer_sign = 1 if prefer_direction == \"minimize\" else -1\n        self.parameters = study.parameters\n        self.step, self.min_step = step, min_step\n        self.center = self._point(\n            {p.name: (self._low(p.name) + self._high(p.name)) / 2 for p in study.parameters}\n        )\n        self.best: Score | None = None  # the score of the center, once measured\n        self.round = [self.center]  # the points of this round\n        self.queue = [self.center]  # those of them still to propose\n        self.open: dict[int, dict[str, float | int]] = {}  # trial -> point, under way\n        self.scores: dict[tuple[float | int, ...], Score | None] = {}  # None: no value\n\n    def propose(self, trial: int) -> Proposal | Answer:\n        if self.queue:\n            return Proposal(self.queue[0], {\"step\": self.step})\n        return WAITING if self.open else EXHAUSTED\n\n    def proposed(self, trial: int, proposal: Proposal) -> None:\n        point = dict(proposal.values)\n        if point in self.queue:\n            self.queue.remove(point)\n        self.open[trial] = point\n\n    def tell(self, trial: int, feedback: Feedback) -> None:\n        point = self.open.pop(trial)\n        measured = feedback.status == \"valid\" and feedback.feasible and feedback.values\n        self.scores[self._key(point)] = self._score(feedback) if measured else None\n        if not self.open and not self.queue:\n            self._next_round()\n\n    def _score(self, feedback: Feedback) -> Score:\n        \"\"\"How good a feasible valid trial is, lower being better: its objective (in steps of\n        ``resolution``, if given), then the measurement it prefers (missing: worst).\"\"\"\n        assert feedback.values is not None\n        value = self.sign * feedback.values[self.index]\n        if self.resolution is None:\n            score: Score = (value,)\n        else:\n            steps = value / self.resolution\n            if not math.isfinite(steps):  # a step too small for the value: no float holds it\n                too = f\"resolution {self.resolution!r} is too small\"\n                raise ValueError(f\"{too} for the objective's value {value!r}\")\n            score = (math.floor(steps),)\n        if self.prefer is not None:\n            other = feedback.result.measurement(self.prefer)\n            score += (math.inf if other is None else self.prefer_sign * other.value,)\n        return score\n\n    @property\n    def exhausted(self) -> bool:\n        return not (self.queue or self.open)\n\n    def _next_round(self) -> None:\n        \"\"\"Move to the best point of the round that improves on the center, or halve the step;\n        then the neighbors of the center not measured yet, or, if all are, decide again.\"\"\"\n        while self.step >= self.min_step:\n            known = [\n                (score, index, point)\n                for index, point in enumerate(self.round)\n                if (score := self.scores.get(self._key(point))) is not None\n            ]\n            if known and (self.best is None or min(known)[0] < self.best):\n                self.best, _, self.center = min(known)\n            elif self.round != [self.center]:\n                self.step /= 2\n            self.round = self._neighbors()\n            self.queue = [p for p in self.round if self._key(p) not in self.scores]\n            if self.queue:\n                return\n        self.round, self.queue = [], []\n\n    def _low(self, name: str) -> float:\n        interval = self.ranges[name]\n        assert interval is not None  # checked when it was made\n        return interval[0]\n\n    def _high(self, name: str) -> float:\n        interval = self.ranges[name]\n        assert interval is not None\n        return interval[1]\n\n    def _neighbors(self) -> list[dict[str, float | int]]:\n        found = []\n        for parameter in self.parameters:\n            low, high = self._low(parameter.name), self._high(parameter.name)\n            step = self.step * (high - low)\n            if parameter.kind == \"integer\":  # at least to the next integer, however small the step\n                step = max(round(step), 1)\n            for sign in (-1, 1):\n                moved = dict(self.center)\n                moved[parameter.name] = min(max(moved[parameter.name] + sign * step, low), high)\n                point = self._point(moved)\n                if point != self.center and point not in found:\n                    found.append(point)\n        return found\n\n    def _point(self, values: dict[str, float]) -> dict[str, float | int]:\n        return {\n            p.name: round(values[p.name]) if p.kind == \"integer\" else float(values[p.name])\n            for p in self.parameters\n        }\n\n    def _key(self, point: dict[str, float | int]) -> tuple[float | int, ...]:\n        return tuple(point[p.name] for p in self.parameters)\n"
+  },
   "strategies/compass.yaml": {
    "sha256": "071af2cf74288767a09b24e94f30a0e2f34197e44cacec5b92c98ea8adcf6112",
    "text": "# The settings of strategies/compass.py:CompassSearch: included by studies/cld-pi0-compass.yaml,\n# recorded with the study, and the same again to resume it.\nstep: 0.25      # the first step, a fraction of each parameter's range\nmin_step: 0.02  # nothing more to propose once the step is below this\n# To weigh another measurement within steps of the objective (see compass.py), for instance:\n# resolution: 0.05  # mrad: angular residuals this close are taken as equal\n# prefer: gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells  # then fewer cells win\n"
   },
+  "strategies/evolution.py": {
+   "sha256": "86d504f60290190a99e8961ca55e2411945ddc7e7b6eafe7bdbb31687882353c",
+   "text": "\"\"\"A strategy that keeps a state of its own: a (1+1) evolution strategy on the numeric parameters a\nstudy searches.\n\nIt keeps a center, the best point measured so far (the middle of the domain at first), and draws\none offspring from it at a time from a random number generator of its own: one Gaussian step per\nparameter, ``sigma`` times the parameter's range, reflected once at a bound and clipped, an\ninteger parameter rounded. It proposes the next only once the last ended (it answers ``WAITING``\nmeanwhile, so with more workers the others stay idle): a trial that improves on the center moves\nthe center there and widens the step, one that does not narrows it (the one-fifth rule: the step\nholds still when one trial in five succeeds). It never compares a trial without a measured value,\nor one that misses a limit, and ends its search once the step is below ``min_sigma``.\n\nIts generator advances as it proposes, by draws the proposals' values do not show, so a strategy\nmade again from the study's ledger alone would draw its first steps again after a resume. It\nhands its state to the study instead (``checkpoint``), which commits it with each decision and\nafter each call, and gives it back when the study is resumed (``restore``): it goes on with the\nnext draws of its generator::\n\n    k4opt optimize examples/workspace/studies/cld-pi0-evolution.yaml \\\\\n      --trials 12 --output runs/cld-pi0-evolution\n    # stopped (Ctrl-C) after a few trials; then, the study unchanged, to 18 trials in all:\n    k4opt optimize examples/workspace/studies/cld-pi0-evolution.yaml \\\\\n      --trials 18 --output runs/cld-pi0-evolution --resume\n\"\"\"\n\nfrom __future__ import annotations\n\nimport random\nfrom typing import Any\n\nfrom k4opt.optimization import EXHAUSTED, WAITING, Answer, Feedback, Proposal, StudyContext\n\n\nclass OnePlusOne:\n    \"\"\"A (1+1) evolution strategy: settings ``seed`` (of its generator), ``sigma`` (the first\n    step, a fraction of each range), ``min_sigma`` (exhausted below it) and ``objective`` (its\n    label; the first objective by default).\"\"\"\n\n    def __init__(\n        self,\n        study: StudyContext,\n        *,\n        seed: int,\n        sigma: float = 0.2,\n        min_sigma: float = 0.01,\n        objective: str | None = None,\n    ) -> None:\n        labels = [o.label for o in study.objectives]\n        if objective is not None and objective not in labels:\n            raise ValueError(f\"objective {objective!r} is none of {labels}\")\n        if not 0 < min_sigma < sigma <= 0.5:\n            raise ValueError(\n                f\"sigma {sigma} and min_sigma {min_sigma} are no steps: give \"\n                \"0 < min_sigma < sigma <= 0.5 (fractions of each range)\"\n            )\n        self.index = labels.index(objective) if objective is not None else 0\n        self.sign = 1 if study.objectives[self.index].direction == \"minimize\" else -1\n        self.parameters = study.parameters\n        # the interval each parameter is searched in: its domain's range (study.domains)\n        self.ranges = {name: domain.range for name, domain in study.domains.items()}\n        if any(interval is None for interval in self.ranges.values()):\n            raise ValueError(\n                \"it searches parameters in a range only; give each searched parameter a range: \"\n                \"[low, high] in the study, or fix it\"\n            )\n        self.min_sigma = min_sigma\n        self.rng = random.Random(seed)\n        self.sigma = sigma\n        self.center = {\n            p.name: self._value(p, sum(self.ranges[p.name] or (0, 0)) / 2) for p in study.parameters\n        }\n        self.best: float | None = None  # the score of the center, once measured\n        self.started = False  # whether the center itself was proposed\n        self.open: dict[int, dict[str, Any]] = {}  # trial -> point, under way\n\n    def propose(self, trial: int) -> Proposal | Answer:\n        if self.open:  # one offspring at a time: the next is drawn from what this one shows\n            return WAITING\n        if self.sigma < self.min_sigma:\n            return EXHAUSTED\n        if not self.started:\n            self.started = True\n            return Proposal(dict(self.center), {\"sigma\": self.sigma})\n        return Proposal(self._step(), {\"sigma\": self.sigma})\n\n    def proposed(self, trial: int, proposal: Proposal) -> None:\n        self.open[trial] = dict(proposal.values)\n\n    def tell(self, trial: int, feedback: Feedback) -> None:\n        point = self.open.pop(trial)\n        measured = feedback.status == \"valid\" and feedback.feasible and feedback.values\n        score = self.sign * feedback.values[self.index] if measured and feedback.values else None\n        if score is not None and (self.best is None or score < self.best):\n            improved = self.best is not None  # the first value measured improves on nothing\n            self.center, self.best = point, score\n            if improved:\n                self.sigma = min(self.sigma * 1.5, 0.5)\n        else:\n            self.sigma *= 1.5**-0.25\n\n    @property\n    def exhausted(self) -> bool:\n        return self.sigma < self.min_sigma and not self.open\n\n    def checkpoint(self) -> dict[str, Any]:\n        \"\"\"All it needs to go on, plain JSON: its generator's state above all.\"\"\"\n        version, internal, gauss = self.rng.getstate()\n        return {\n            \"rng\": [version, list(internal), gauss],\n            \"sigma\": self.sigma,\n            \"center\": self.center,\n            \"best\": self.best,\n            \"started\": self.started,\n            \"open\": {str(trial): point for trial, point in self.open.items()},\n        }\n\n    def restore(self, state: dict[str, Any]) -> None:\n        version, internal, gauss = state[\"rng\"]\n        self.rng.setstate((version, tuple(internal), gauss))\n        self.sigma, self.center, self.best = state[\"sigma\"], state[\"center\"], state[\"best\"]\n        self.started = state[\"started\"]\n        self.open = {int(trial): point for trial, point in state[\"open\"].items()}\n\n    def _step(self) -> dict[str, Any]:\n        \"\"\"A point one Gaussian step from the center: reflected once at a bound, then clipped.\"\"\"\n        point = {}\n        for parameter in self.parameters:\n            low, high = self.ranges[parameter.name] or (0, 0)\n            value = self.center[parameter.name] + self.rng.gauss(0.0, self.sigma * (high - low))\n            if value < low:\n                value = 2 * low - value\n            elif value > high:\n                value = 2 * high - value\n            point[parameter.name] = self._value(parameter, min(max(value, low), high))\n        return point\n\n    @staticmethod\n    def _value(parameter: Any, value: float) -> float | int:\n        return round(value) if parameter.kind == \"integer\" else float(value)\n"
+  },
   "strategies/evolution.yaml": {
    "sha256": "59a7842b4149ccc2f19a12f077ed25b0ab662aa34413efb9bdb216ee6cf45aa6",
    "text": "# The settings of strategies/evolution.py:OnePlusOne: included by studies/cld-pi0-evolution.yaml,\n# recorded with the study, and the same again to resume it.\nseed: 7          # of the strategy's own random number generator\nsigma: 0.2       # the first step, a fraction of each parameter's range\nmin_sigma: 0.01  # nothing more to propose once the step is below this\n"
+  },
+  "strategies/random_search.py": {
+   "sha256": "e7ea63d5fe7d7bd8192f365e7035f148fc6dc89411b573bcc5b41490a1e715ac",
+   "text": "\"\"\"A strategy of your own, as small as it gets: every searched parameter drawn uniformly from its\nrange, from a seed derived from the study's and the trial's number.\n\nThe guide \"Write a search strategy\" explains it. Each draw depends only on the seed and the trial,\nso a resumed study proposes what an uninterrupted one would have.\n\"\"\"\n\nimport random\n\nfrom k4opt.optimization import Proposal\n\n\nclass RandomSearch:\n    def __init__(self, study):\n        self.seed = study.seed\n        self.ranges = {name: domain.range for name, domain in study.domains.items()}\n        if None in self.ranges.values():\n            raise ValueError(\"give every searched parameter a range: [low, high]\")\n\n    def propose(self, trial):\n        draw = random.Random(f\"{self.seed}/{trial}\")\n        return Proposal({name: draw.uniform(*bounds) for name, bounds in self.ranges.items()}, {})\n\n    def proposed(self, trial, proposal):\n        pass  # nothing to remember: every proposal follows from the seed and the trial\n\n    def tell(self, trial, feedback):\n        pass  # it does not learn: feedback.values holds the objectives of a valid trial\n"
   },
   "studies/README.md": {
    "sha256": "e2ae01faacfaa571f8e55835ddf47758da34d86ecf5df18572cf861ee484e56e",
@@ -250,7 +262,7 @@
      "constraints": [],
      "commands": [
       "k4opt explain studies/cld-ecal-bindings.yaml",
-      "k4opt optimize studies/cld-ecal-bindings.yaml --output runs/-cld-ecal-bindings"
+      "k4opt optimize studies/cld-ecal-bindings.yaml --output runs/cld-ecal-bindings"
      ],
      "map": {
       "study": {
@@ -772,7 +784,7 @@
      "constraints": [],
      "commands": [
       "k4opt explain studies/cld-ecal-cell-size-scan.yaml",
-      "k4opt optimize studies/cld-ecal-cell-size-scan.yaml --output runs/-cld-ecal-cell-size-scan"
+      "k4opt optimize studies/cld-ecal-cell-size-scan.yaml --output runs/cld-ecal-cell-size-scan"
      ],
      "map": {
       "study": {
@@ -1101,7 +1113,7 @@
      "constraints": [],
      "commands": [
       "k4opt explain studies/cld-ecal-granularity.yaml",
-      "k4opt optimize studies/cld-ecal-granularity.yaml --output runs/-cld-ecal-granularity"
+      "k4opt optimize studies/cld-ecal-granularity.yaml --output runs/cld-ecal-granularity"
      ],
      "map": {
       "study": {
@@ -1437,7 +1449,7 @@
      "constraints": [],
      "commands": [
       "k4opt explain studies/cld-ecal-photon-energies.yaml",
-      "k4opt optimize studies/cld-ecal-photon-energies.yaml --output runs/-cld-ecal-photon-energies"
+      "k4opt optimize studies/cld-ecal-photon-energies.yaml --output runs/cld-ecal-photon-energies"
      ],
      "map": {
       "study": {
@@ -1892,7 +1904,7 @@
      "constraints": [],
      "commands": [
       "k4opt explain studies/cld-ecal-pi0-reco.yaml",
-      "k4opt optimize studies/cld-ecal-pi0-reco.yaml --output runs/-cld-ecal-pi0-reco"
+      "k4opt optimize studies/cld-ecal-pi0-reco.yaml --output runs/cld-ecal-pi0-reco"
      ],
      "map": {
       "study": {
@@ -2312,7 +2324,7 @@
      "constraints": [],
      "commands": [
       "k4opt explain studies/cld-ecal-pi0-rejection.yaml",
-      "k4opt optimize studies/cld-ecal-pi0-rejection.yaml --output runs/-cld-ecal-pi0-rejection"
+      "k4opt optimize studies/cld-ecal-pi0-rejection.yaml --output runs/cld-ecal-pi0-rejection"
      ],
      "map": {
       "study": {
@@ -2865,7 +2877,7 @@
      "constraints": [],
      "commands": [
       "k4opt explain studies/cld-ecal-random-search.yaml",
-      "k4opt optimize studies/cld-ecal-random-search.yaml --output runs/-cld-ecal-random-search"
+      "k4opt optimize studies/cld-ecal-random-search.yaml --output runs/cld-ecal-random-search"
      ],
      "map": {
       "study": {
@@ -3163,7 +3175,7 @@
      "constraints": [],
      "commands": [
       "k4opt explain studies/cld-pi0-check.yaml",
-      "k4opt evaluate studies/cld-pi0-check.yaml --output runs/-cld-pi0-check"
+      "k4opt evaluate studies/cld-pi0-check.yaml --output runs/cld-pi0-check"
      ],
      "map": {
       "study": {
@@ -3558,7 +3570,7 @@
      "constraints": [],
      "commands": [
       "k4opt explain studies/cld-pi0-compass.yaml",
-      "k4opt optimize studies/cld-pi0-compass.yaml --output runs/-cld-pi0-compass"
+      "k4opt optimize studies/cld-pi0-compass.yaml --output runs/cld-pi0-compass"
      ],
      "map": {
       "study": {
@@ -3997,7 +4009,7 @@
      ],
      "commands": [
       "k4opt explain studies/cld-pi0-cost.yaml",
-      "k4opt optimize studies/cld-pi0-cost.yaml --output runs/-cld-pi0-cost"
+      "k4opt optimize studies/cld-pi0-cost.yaml --output runs/cld-pi0-cost"
      ],
      "map": {
       "study": {
@@ -4449,7 +4461,7 @@
      "constraints": [],
      "commands": [
       "k4opt explain studies/cld-pi0-evolution.yaml",
-      "k4opt optimize studies/cld-pi0-evolution.yaml --output runs/-cld-pi0-evolution"
+      "k4opt optimize studies/cld-pi0-evolution.yaml --output runs/cld-pi0-evolution"
      ],
      "map": {
       "study": {
@@ -4891,7 +4903,7 @@
      "constraints": [],
      "commands": [
       "k4opt explain studies/cld-pi0-explore.yaml",
-      "k4opt optimize studies/cld-pi0-explore.yaml --output runs/-cld-pi0-explore"
+      "k4opt optimize studies/cld-pi0-explore.yaml --output runs/cld-pi0-explore"
      ],
      "map": {
       "study": {
@@ -5355,7 +5367,7 @@
      "constraints": [],
      "commands": [
       "k4opt explain studies/cld-pi0-focused.yaml",
-      "k4opt optimize studies/cld-pi0-focused.yaml --output runs/-cld-pi0-focused"
+      "k4opt optimize studies/cld-pi0-focused.yaml --output runs/cld-pi0-focused"
      ],
      "map": {
       "study": {
@@ -5822,7 +5834,7 @@
      "constraints": [],
      "commands": [
       "k4opt explain studies/cld-pi0-grid.yaml",
-      "k4opt optimize studies/cld-pi0-grid.yaml --output runs/-cld-pi0-grid"
+      "k4opt optimize studies/cld-pi0-grid.yaml --output runs/cld-pi0-grid"
      ],
      "map": {
       "study": {
@@ -6306,7 +6318,7 @@
      "constraints": [],
      "commands": [
       "k4opt explain studies/cld-pi0-nested.yaml",
-      "k4opt optimize studies/cld-pi0-nested.yaml --output runs/-cld-pi0-nested"
+      "k4opt optimize studies/cld-pi0-nested.yaml --output runs/cld-pi0-nested"
      ],
      "map": {
       "study": {
@@ -6931,7 +6943,7 @@
      "constraints": [],
      "commands": [
       "k4opt explain studies/cld-pi0-pandora.yaml",
-      "k4opt optimize studies/cld-pi0-pandora.yaml --output runs/-cld-pi0-pandora"
+      "k4opt optimize studies/cld-pi0-pandora.yaml --output runs/cld-pi0-pandora"
      ],
      "map": {
       "study": {
@@ -7274,7 +7286,7 @@
      "constraints": [],
      "commands": [
       "k4opt explain studies/cld-pi0-physics.yaml",
-      "k4opt optimize studies/cld-pi0-physics.yaml --output runs/-cld-pi0-physics"
+      "k4opt optimize studies/cld-pi0-physics.yaml --output runs/cld-pi0-physics"
      ],
      "map": {
       "study": {
@@ -7673,7 +7685,7 @@
      "constraints": [],
      "commands": [
       "k4opt explain studies/hottest-cell-check.yaml",
-      "k4opt evaluate studies/hottest-cell-check.yaml --output runs/-hottest-cell-check"
+      "k4opt evaluate studies/hottest-cell-check.yaml --output runs/hottest-cell-check"
      ],
      "map": {
       "study": {
@@ -7992,7 +8004,7 @@
      "constraints": [],
      "commands": [
       "k4opt explain studies/htcondor-check.yaml",
-      "k4opt optimize studies/htcondor-check.yaml --output runs/-htcondor-check"
+      "k4opt optimize studies/htcondor-check.yaml --output runs/htcondor-check"
      ],
      "map": {
       "study": {
@@ -8318,7 +8330,7 @@
      "constraints": [],
      "commands": [
       "k4opt explain studies/quickstart.yaml",
-      "k4opt optimize studies/quickstart.yaml --output runs/-quickstart"
+      "k4opt optimize studies/quickstart.yaml --output runs/quickstart"
      ],
      "map": {
       "study": {
@@ -8716,6 +8728,7 @@
       "hits": "ECalBarrelCollection"
      },
      "settings": {},
+     "bySample": [],
      "metrics": [
       {
        "stage": "simulation",
@@ -9193,6 +9206,7 @@
        "unit": "keV"
       }
      },
+     "bySample": [],
      "metrics": [
       {
        "stage": "simulation",
@@ -9490,6 +9504,7 @@
        "unit": "keV"
       }
      },
+     "bySample": [],
      "metrics": [
       {
        "stage": "simulation",
@@ -9516,6 +9531,7 @@
       "hits": "ECalBarrelCollection"
      },
      "settings": {},
+     "bySample": [],
      "metrics": [
       {
        "stage": "simulation",
@@ -9887,6 +9903,7 @@
        "unit": "keV"
       }
      },
+     "bySample": [],
      "metrics": [
       {
        "stage": "simulation",
@@ -10293,6 +10310,7 @@
        "unit": "GeV"
       }
      },
+     "bySample": [],
      "metrics": [
       {
        "stage": "reconstruction",
@@ -10325,6 +10343,7 @@
        "unit": "mm"
       }
      },
+     "bySample": [],
      "metrics": [
       {
        "stage": "geometry",
@@ -10749,6 +10768,7 @@
        "count": 1000
       }
      },
+     "bySample": [],
      "metrics": [
       {
        "stage": "simulation",
@@ -10771,6 +10791,7 @@
      "settings": {
       "signal_efficiency": 0.9
      },
+     "bySample": [],
      "metrics": [
       {
        "stage": "analysis",
@@ -10810,6 +10831,7 @@
        "unit": "mm"
       }
      },
+     "bySample": [],
      "metrics": [
       {
        "stage": "geometry",
@@ -11334,6 +11356,7 @@
        "unit": "GeV"
       }
      },
+     "bySample": [],
      "metrics": [
       {
        "stage": "reconstruction",
@@ -11700,6 +11723,7 @@
        "unit": "GeV"
       }
      },
+     "bySample": [],
      "metrics": [
       {
        "stage": "reconstruction",
@@ -11732,6 +11756,7 @@
        "unit": "mm"
       }
      },
+     "bySample": [],
      "metrics": [
       {
        "stage": "geometry",

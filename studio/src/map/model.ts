@@ -64,8 +64,10 @@ export interface Evaluator {
   role: "judged" | "required" | "diagnostic";
   /** The inputs it reads by role, as `em + had`, where it names them. */
   roles: string[];
-  /** How many results of other evaluators it reads, if it combines them. */
+  /** How many inputs it reads, if it combines several: results of other evaluators, or samples. */
   gathers: number;
+  /** Whether those are samples themselves, not what other evaluators measured on them. */
+  samples: boolean;
   /** The stage of its own sample whose output it reads. */
   reads: string | null;
   /** Whether a later evaluator reads what it measures. */
@@ -458,6 +460,7 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
       role: judged.has(id) ? "judged" : node.required ? "required" : "diagnostic",
       roles: [...new Set(reads.flatMap((e) => (e.role ? [e.role] : [])))],
       gathers: node.sample ? 0 : reads.length,
+      samples: reads.every((e) => nodes.get(e.source)?.kind === "stage"),
       reads: node.sample ? (nodes.get(drawn[0]?.source ?? "")?.name ?? null) : null,
       feeds: edges.some((e) => e.kind === "reads" && !e.implied && e.source === id),
       node,

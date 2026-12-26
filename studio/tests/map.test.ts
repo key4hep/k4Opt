@@ -1343,6 +1343,8 @@ describe("an evaluator that combines others", () => {
       .passes.at(-1)
       ?.evaluators.find((e) => e.key === "0/combined");
     expect([combined?.gathers, combined?.roles]).toEqual([2, ["raw", "summary"]]);
+    // of a sample itself and of a result: "2 results"; of samples alone, "samples"
+    expect(combined?.samples).toBe(false);
   });
 });
 

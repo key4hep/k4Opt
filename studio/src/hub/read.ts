@@ -1,5 +1,5 @@
-// What k4OptHub holds (`hub.json`, which k4Opt's documentation publishes): studies, problems, samples
-// and evaluators to reuse, and how they are connected. Made by k4Opt's scripts/hub_inventory.py.
+// What k4OptHub holds (`hub.json`, which k4OptHub publishes): studies, problems, samples and
+// evaluators to reuse, and how they are connected. Written by `k4opt hub export`.
 //
 // What Studio needs is checked here, and what it does not know is ignored. `null` means that the
 // source does not say.
