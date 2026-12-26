@@ -67,14 +67,19 @@ export function Plot(props: Props) {
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the theme changes the page's colors, which are read here
   useEffect(() => {
-    if (plotly === null || node.current === null) return;
+    const plot = node.current;
+    if (plotly === null || plot === null) return;
     const color = pageColors();
-    void plotly.react(
-      node.current,
-      withRoom(withSelection(figure.data, selected, color("text"), figure.excluded)),
-      layoutOf(figure, { color, dragmode, revision }),
-      { displayModeBar: false, scrollZoom: true, doubleClick: "reset", showTips: false },
-    );
+    plotly
+      .react(
+        plot,
+        withRoom(withSelection(figure.data, selected, color("text"), figure.excluded)),
+        layoutOf(figure, { color, dragmode, revision }),
+        { displayModeBar: false, scrollZoom: true, doubleClick: "reset", showTips: false },
+      )
+      .catch((error: unknown) => {
+        if (plot.isConnected) throw error; // else purged before Plotly was done, which it fails on
+      });
   }, [plotly, figure, selected, theme, dragmode, revision]);
 
   // after the first drawing: what the user does in the plot, its size, and its end
