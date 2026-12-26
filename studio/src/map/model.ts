@@ -229,6 +229,10 @@ const number = (value: unknown) =>
 /** A value to choose from, or a fixed one, as the results write it: rounded, it could be another's. */
 const exactly = (value: unknown) => exact(value as Scalar);
 
+/** What a trial has of `param`: rounded if it is of a range, but one of the values listed as it is. */
+export const triedText = (param: Param, value: unknown): string =>
+  param.range && typeof value === "number" ? String(+value.toPrecision(4)) : exactly(value);
+
 /** A unit as it is written beside a value; none for a pure number. */
 export function unitOf(unit: unknown): string {
   return typeof unit !== "string" || unit === "1" ? "" : unit.replace("sqrt(GeV)", "√GeV");

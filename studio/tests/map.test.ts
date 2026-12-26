@@ -1,4 +1,7 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { Details } from "../src/map/Details";
 import { modelOf as detectorOf } from "../src/map/detectors";
 import {
   arrowEnds,
@@ -1392,6 +1395,23 @@ describe("the values a parameter is chosen from", () => {
       "1234567",
       "10.0000001",
     ]);
+  });
+
+  it("stay as they are in what the trials recorded, where those of a range are rounded", () => {
+    const recorded = (domain: Any) => {
+      const data: Any = structuredClone(synthetic);
+      data.study.optimization.parameters.radius = domain;
+      for (const trial of data.trials) trial.candidate.radius = 1234567 + (trial.number % 2);
+      const model = modelOf(data);
+      const things = thingsOf(model);
+      const thing = [...things.values()].find((t) => t.end?.kind === "objective") as Any;
+      const said = { model, thing, things, way: "both", onSelect: () => {}, onWay: () => {} };
+      const page = renderToStaticMarkup(createElement(Details, said as Any));
+      const cells = [...page.matchAll(/<tr><td>\d+<\/td><td>([^<]*)</g)].map(([, text]) => text);
+      return [...new Set(cells)];
+    };
+    expect(recorded({ values: [1234567, 1234568] })).toEqual(["1234567", "1234568"]);
+    expect(recorded({ range: [1000000, 2000000] })).toEqual(["1235000"]);
   });
 
   it("have a card as high as the lines they take", () => {

@@ -15,6 +15,7 @@ import {
   some,
   type Thing,
   traceOf,
+  triedText,
 } from "./model";
 import { resolve } from "./read";
 
@@ -242,6 +243,7 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
           .map((t) => ({
             n: t.number,
             at: searched.map((p) => t.candidate.get(p.name)),
+            texts: searched.map((p) => triedText(p, t.candidate.get(p.name))),
             got: t.objectives.get(end.label),
             outcome: t.outcome,
           }))
@@ -379,11 +381,7 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
               {trials.slice(0, 14).map((t) => (
                 <tr key={t.n}>
                   <td>{t.n}</td>
-                  <td>
-                    {t.at
-                      .map((v) => (typeof v === "number" ? +v.toPrecision(4) : exact(v as Scalar)))
-                      .join(", ")}
-                  </td>
+                  <td>{t.texts.join(", ")}</td>
                   <td>
                     {t.got ? number(t.got.value, null, t.got.uncertainty) : t.outcome}
                     {t.got && t.outcome !== "feasible" && <small> · {t.outcome}</small>}

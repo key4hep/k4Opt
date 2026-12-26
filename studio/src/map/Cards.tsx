@@ -677,7 +677,7 @@ function Chosen({ end }: { end: End }) {
     <div className="chosen">
       <div>
         {param.values.map((value, i) => (
-          <span key={value} title={`chosen ${some(counts[i] ?? 0, "time")}`}>
+          <span key={value} title={`${value}: chosen ${some(counts[i] ?? 0, "time")}`}>
             <i style={{ height: `${counts[i] ? 10 + ((counts[i] ?? 0) / most) * 22 : 2}px` }} />
             <small>{value}</small>
           </span>
