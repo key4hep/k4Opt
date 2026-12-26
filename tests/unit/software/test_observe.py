@@ -561,6 +561,51 @@ def test_a_link_a_run_resolved_itself_is_an_input(tmp_path: Path, line: str) -> 
     assert changes(looked) == [f"{link}: was there, is gone now"]
 
 
+@pytest.mark.parametrize(
+    "way",
+    [
+        'chdir("{link}") = 0',
+        'openat(AT_FDCWD</work>, "{link}", O_RDONLY|O_DIRECTORY) = 3<{real}>',
+    ],
+    ids=["cd", "open"],
+)
+def test_a_link_to_a_directory_whose_files_a_run_named_without_it_is_an_input(
+    tmp_path: Path, way: str
+) -> None:
+    # cd current && cat file: the file is opened from the directory the link leads to
+    for name in ("v1", "v2"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "file").write_text(name)
+    link, file = tmp_path / "current", tmp_path / "v1" / "file"
+    link.symlink_to("v1")
+    line = f'openat(AT_FDCWD<{tmp_path}/v1>, "file", O_RDONLY) = 3<{file}>'
+    raw = traces(tmp_path / "raw", STARTED, way.format(link=link, real=tmp_path / "v1"), line)
+    found = footprint(raw, "files", [])
+    assert found.complete and found.changes() == []
+    link.unlink()
+    link.symlink_to("v2")
+    assert f"{link} leads elsewhere" in found.changes()
+
+
+def test_a_link_the_run_made_is_no_input_however_it_is_named(tmp_path: Path) -> None:
+    # made below home, which is a link, and resolved: the kernel says home by where it leads
+    real, home = tmp_path / "real", tmp_path / "home"
+    (real / "kept").mkdir(parents=True)
+    home.symlink_to("real")
+    for link in (real / "latest", real / "kept" / "link"):
+        link.symlink_to("data")
+    raw = traces(
+        tmp_path / "raw",
+        STARTED,
+        f'symlink("data", "{home}/latest") = 0',
+        f'readlink("{real}/latest", "data", 4096) = 4',
+        f'rename("{home}/unfinished", "{home}/kept") = 0',  # a directory, with a link in it
+        f'readlink("{real}/kept/link", "data", 4096) = 4',
+    )
+    found = footprint(raw, "files", [], since=0)
+    assert set(found.read) == {"/usr/bin/true"} and not found.found
+
+
 def test_a_link_retargeted_while_the_run_read_it_vouches_for_nothing(tmp_path: Path) -> None:
     link = tmp_path / "current"
     link.symlink_to("v1")

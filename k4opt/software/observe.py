@@ -28,7 +28,8 @@ Whether a path is there, looked at without opening it (``stat``, ``access``), is
 still be there, one not found must still not be, each as the call
 looked (a link followed, or the link itself: one that leads nowhere is not there, but is there as
 named), what an ``access`` was granted or refused must still be, and a link the run read (as
-``realpath`` does, which then opens the file by its own name) must still say the same. A file a
+``realpath`` does, which then opens the file by its own name) or changed its directory by must still
+say the same. A file a
 process read before it emptied it or made it anew was there before the run, which changed it: it
 never holds. That is not every dependency of the run: what was decided from a file's size or time,
 and an import that failed in Python, which answers from a listing it keeps, are not in it. With the
@@ -652,6 +653,7 @@ class _Seen:
     # found there without opening it: what each call asked and was granted
     looked: dict[str, dict[str, None]] = field(default_factory=dict)
     links: dict[str, None] = field(default_factory=dict)  # the links it read, as realpath does
+    entered: dict[str, None] = field(default_factory=dict)  # the directories it changed to
     # what the process whose trace is read wrote or made so far, and the paths a process read
     # before it wrote them itself: a file that was there before the run, if the run wrote it too
     mine: set[str] = field(default_factory=set)
@@ -813,7 +815,9 @@ def _made(seen: _Seen, args: bytes, match: re.Match[bytes]) -> None:
     base = None if named.group(1) is None else _descriptor(named.group(1))
     path = _resolved(seen, _unescape(named.group(2)), base, _here(named))
     if path is not None:
-        for each in (path, os.path.normpath(path)):
+        directory, name = os.path.split(os.path.normpath(path))
+        # also as realpath names it, where its directory is reached through a link
+        for each in (path, f"{directory}/{name}", os.path.join(os.path.realpath(directory), name)):
             seen.written.add(each)
             seen.mine.add(each)
 
@@ -960,6 +964,9 @@ def _line(seen: _Seen, line: bytes) -> None:
         _looked(seen, call, args, match)
     elif call in _MOVES:
         seen.moved |= match["errno"] is None  # moved, or killed while it may have
+        found = _PATH.match(args)
+        if found is not None and match["ret"] == b"0" and args.startswith(b'"/'):
+            seen.entered[os.path.normpath(_unescape(found.group(1)))] = None
     else:  # a connection, or a datagram that says where it goes
         _connected(seen, args, match)
 
@@ -1048,7 +1055,14 @@ def _footprint(
         if "__pycache__" not in path.split("/")
     }
     there = {path: asked for path, asked in there.items() if asked}
-    for path in kept(seen.links):  # what it says now, unless it was made anew since the run began
+    # the links it read, and those to a directory, below which it names files without them; but not
+    # one in a directory it made. Each as it is now, unless it was made anew since the run began
+    ways = {*seen.entered, *(name for name, at in seen.aliases.items() if os.path.isdir(at))}
+    on_the_way = {each for way in kept(ways) for each in (way, *_above(way))}
+    links = {*seen.links, *(each for each in on_the_way if _link(each) is not None)}
+    for path in sorted(kept(links)):
+        if any(parent in seen.written for parent in _above(path)):
+            continue
         says = _link(path) if _steady(path, None, since) else None
         if says is None:
             read[path] = None
@@ -1097,6 +1111,13 @@ def _steady(name: str, reached: str | None, since: int | None) -> bool:
         if stat.S_ISLNK(status.st_mode) and max(status.st_mtime_ns, status.st_ctime_ns) >= since:
             return False
     return True
+
+
+def _above(path: str) -> Iterator[str]:
+    """The directories ``path`` lies in, by its own words, from the innermost."""
+    while (up := os.path.dirname(path)) != path:
+        yield up
+        path = up
 
 
 def _link(path: str) -> str | None:
