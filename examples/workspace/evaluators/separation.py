@@ -25,6 +25,7 @@ from k4opt.evaluation import (
     Evaluator,
     Measurement,
     Role,
+    Setting,
 )
 
 REPLICAS = 400  # how often the signal is drawn again: the uncertainty is good to 4 %
@@ -47,8 +48,12 @@ def counted(passed, total):
 
 class Separation(Evaluator):
     name, version = "calo.separation", "1"
-    roles = {"signal": Role(artifacts=("histogram",)), "background": Role(artifacts=("histogram",))}
-    settings = {"signal_efficiency": float}
+    title = "Background rejection at a fixed signal efficiency"
+    roles = {
+        "signal": Role(artifacts=("histogram",), about="The sample to keep"),
+        "background": Role(artifacts=("histogram",), about="The sample to reject"),
+    }
+    settings = {"signal_efficiency": Setting(float, about="Share of the signal to keep, 0 to 1")}
     metrics = {
         ("analysis", "background_rejection"): "1",
         ("analysis", "signal_efficiency"): "1",

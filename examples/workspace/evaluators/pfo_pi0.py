@@ -72,16 +72,17 @@ def main_origin(shares):
 class PfoPi0(Evaluator):
     name = "pfo.pi0"
     version = "1"
+    title = "Photons resolved from neutral pions"
     stage = "reconstruction"
     # the particle-flow objects the problem names; the generated particles and the links between
     # the two, which CLD's reconstruction writes under these names
     collections = {
-        "pfos": Collection("ReconstructedParticle"),
+        "pfos": Collection("ReconstructedParticle", about="Particle-flow objects"),
         "particles": Collection("MCParticle", default="MCParticles"),
         "links": Collection("Link<ReconstructedParticle,MCParticle>", default="RecoMCTruthLink"),
     }
     # a photon below this energy, generated or reconstructed, is not one of the pair asked about
-    settings = {"min_energy": Quantity("GeV")}
+    settings = {"min_energy": Quantity("GeV", about="Photons below this energy are left out")}
     metrics = {"pi0.resolved": "1", "pi0.photons": "1"}
 
     def evaluate(self, request):

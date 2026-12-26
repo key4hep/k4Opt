@@ -91,7 +91,7 @@ def _binding(binding: str, raw: object, path: str, samples: list[str]) -> list[E
     """The entries of one binding: one, or one per sample that has settings of its own."""
     m = _mapping(raw, path, _KEYS)
     if "roles" in m:
-        others = [key for key in ("stage", "samples", "collections") if key in m]
+        others = [key for key in ("stage", "samples") if key in m]
         if others:
             raise _fail(
                 path,

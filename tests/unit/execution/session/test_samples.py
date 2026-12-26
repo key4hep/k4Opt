@@ -17,6 +17,7 @@ import yaml
 from k4opt import program
 from k4opt.cli import main
 from k4opt.evaluation import (
+    Collection,
     EvaluationContractError,
     EvaluationRequest,
     EvaluationResult,
@@ -842,6 +843,65 @@ def test_a_role_that_reads_a_stage_gets_its_file_hashed_once(
     ]
     assert list(summary["samples"]["zz"]["evaluations"]) == []
     CheckedRecord.from_summary(session.spec, summary)
+
+
+def reads_all(problem_file: Path, hits: str) -> tuple[type[Evaluator], Judging]:
+    """An evaluator that reads the hits, the collection ``hits``, of two samples together."""
+
+    class All(Evaluator):
+        name, version = "test.all", "1"
+        roles = {"events": Role(many=True, stage="simulation")}
+        collections = {"hits": Collection("SimCalorimeterHit")}
+        metrics = {("analysis", "events"): "1"}
+
+        def evaluate(self, request: EvaluationRequest) -> Any:
+            items = request.roles["events"]
+            counts = [sum(1 for e in self.events(request, i) if len(e.hits) >= 0) for i in items]
+            return {("analysis", "events"): sum(counts)}
+
+    doc = combined(problem_file)
+    doc["evaluators"]["test.yields"]["samples"] = ["sig"]
+    del doc["evaluators"]["significance"]
+    doc["evaluators"]["test.all"] = {
+        "collections": {"hits": hits},
+        "roles": {"events": {"samples": ["zz", "ww"], "stage": "simulation"}},
+    }
+    problem_file.write_text(yaml.safe_dump(doc, sort_keys=False))
+    events = {"evaluator": "test.all", "stage": "analysis", "metric": "events"}
+    return All, judged(problem_file, [events | {"direction": "minimize"}])
+
+
+def test_one_evaluator_reads_the_collections_of_several_samples(
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    cls, judging = reads_all(problem_file, COLLECTION)
+    session = EvaluationSession.open(problem_file, [cls, yields()], judgings=[judging])
+    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    assert outcome.candidate.status == "valid"
+    summary = json.loads(outcome.summary_path.read_text())
+    recorded = summary["evaluations"]["test.all"]
+    assert recorded["collections"] == {"hits": COLLECTION}
+    assert recorded["measurements"][0]["value"] == 2 * EVENTS
+    CheckedRecord.from_summary(session.spec, summary)
+
+
+def test_a_collection_missing_in_a_sample_of_a_role_fails_and_names_the_sample(
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    cls, judging = reads_all(problem_file, "InnerTrackerBarelCollection")
+    session = EvaluationSession.open(problem_file, [cls, yields()], judgings=[judging])
+    assert any(
+        "'test.all': ddsim is not expected to write the collection 'InnerTrackerBarelCollection'"
+        in warning
+        for warning in session.warnings
+    )
+    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    summary = json.loads(outcome.summary_path.read_text())
+    recorded = summary["evaluations"]["test.all"]
+    assert recorded["status"] == "failed"
+    assert recorded["message"].startswith(
+        "zz/simulation: collection 'InnerTrackerBarelCollection' (hits) is not in"
+    )
 
 
 def test_a_record_whose_roles_disagree_with_its_problem_is_refused(

@@ -35,10 +35,12 @@ from k4opt.evaluation import (
     Status,
     available_collections,
     collection_types,
+    collections_stage,
     declared_collections,
     result_from,
 )
 from k4opt.evaluation.base import Values
+from k4opt.evaluation.declaration import Collection as Declared
 from k4opt.execution._conditions import StageOutcome
 from k4opt.execution._files import (
     Made,
@@ -828,21 +830,42 @@ def collection_error(
     listed: dict[tuple[Path, Stat], tuple[str, ...] | str],
     made_as: Mapping[Path, str | None] | None = None,
 ) -> str | None:
-    """Why the file of the evaluator's stage lacks a collection it declares, or holds it with
-    another type; ``None`` if every one is there. Only the declared collections are read, so one
-    the evaluator does not read cannot fail it. ``listed`` keeps the collection names of each file
-    (or why they cannot be listed), so a file read by several evaluators is listed once.
+    """Why the file of the evaluator's stage, or one that a role of a combined evaluator reads,
+    lacks a collection it declares, or holds it with another type; ``None`` if every one is there.
+    Only the declared collections are read, so one the evaluator does not read cannot fail it.
+    ``listed`` keeps the collection names of each file (or why they cannot be listed), so a file
+    read by several evaluators is listed once.
 
     This is k4opt's own look into the file, before the evaluator is called: a file the
     filesystem cannot give now, or gives with other bytes than its task made (``made_as``: the
     SHA-256 of each file a task made, by its path), raises an
     :class:`~k4opt.execution.errors.InfrastructureLossError` and is never a reason
     (:func:`~k4opt.execution._files.inspected`)."""
-    declared = declared_collections(evaluator)
-    stage: str | None = getattr(evaluator, "stage", None)
-    if not declared or stage is None or stage not in request.inputs:
+    declared, stage = declared_collections(evaluator), collections_stage(evaluator)
+    if not declared or stage is None:
         return None
-    path = request.inputs[stage]
+    paths = {request.inputs[stage]: ""} if stage in request.inputs else {}
+    for items in request.roles.values():
+        paths |= {
+            item.artifacts[stage].path: f"{item.label}: " for item in items if item.stage == stage
+        }
+    names = {role: request.collections[role] for role in declared}
+    for path, whose in paths.items():
+        error = _file_error(path, declared, names, listed, made_as)
+        if error is not None:
+            return f"{whose}{error}"
+    return None
+
+
+def _file_error(
+    path: Path,
+    declared: Mapping[str, Declared],
+    names: Mapping[str, str],
+    listed: dict[tuple[Path, Stat], tuple[str, ...] | str],
+    made_as: Mapping[Path, str | None] | None,
+) -> str | None:
+    """:func:`collection_error` for the one file ``path``, of the collections ``declared``, which
+    the request calls ``names``."""
     sha256 = (made_as or {}).get(path)
     try:
         status = stat_of(path, strict=True)
@@ -866,7 +889,6 @@ def collection_error(
         listed[(path, status)] = available
     if isinstance(available, str):
         return available
-    names = {role: request.collections[role] for role in declared}
     for role, name in names.items():
         if name not in available:
             listing = ", ".join(available) or "no collections"

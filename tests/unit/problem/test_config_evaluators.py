@@ -207,8 +207,14 @@ def test_a_sample_only_a_role_reads_is_used(doc: dict[str, Any]) -> None:
         ),
         (
             {"signal": {"sample": "gamma", "evaluator": SHOWER}},
-            {"samples": ["gamma"], "collections": {"hits": "X"}},
-            "so it takes no samples, collections",
+            {"samples": ["gamma"]},
+            "so it takes no samples",
+        ),
+        (
+            {"signal": {"sample": "gamma", "evaluator": SHOWER}},
+            {"collections": {"hits": "X"}},
+            "evaluators.sep.collections: collections are read from the file of the stage the "
+            "evaluator, or a role of it, reads",
         ),
     ],
 )
