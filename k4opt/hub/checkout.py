@@ -16,7 +16,6 @@ from k4opt.errors import K4OptError
 
 FORMAT = "k4opt.hub/1"
 REPOSITORY = "https://github.com/key4hep/k4OptHub"
-DOCS = "https://key4hep.github.io/k4Opt/hub/explore"
 HOLDS = ("evaluators", "problems", "samples", "studies")
 """The directories whose every file is of the catalog; what they refer to may be elsewhere."""
 

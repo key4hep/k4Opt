@@ -18,7 +18,7 @@ optimization:
     ecal_plate_inclination: {values: [40, 45, 50.18, 55]}
 ```
 
-More events give smaller uncertainties; the study's page says how the cost grows with events. Check
+More events give smaller uncertainties; the study's README says how the cost grows with events. Check
 every change with `k4opt explain` before running it. The keys are described in the
 [k4Opt study file reference](../reference/study.md).
 

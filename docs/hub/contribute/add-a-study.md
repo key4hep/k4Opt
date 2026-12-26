@@ -26,7 +26,8 @@ When a design change needs a change in the detector construction code, propose i
 
 ## The README
 
-The README is the study's page in the [catalog](../explore/index.md). Start it with its topics,
+[The Hub in k4Opt Studio](https://k4opt-dashboard.app.cern.ch/?hub) shows the study's title, question and status
+from the README, and links to the rest. Start it with its topics,
 its title and its status:
 
 ```markdown
@@ -41,20 +42,22 @@ topics: [calorimetry, energy resolution, geometry]
 
 Then, in sections:
 
-1. **Question**: one paragraph, ending with the question itself. The catalog shows it.
+1. **Question**: one paragraph, ending with the question itself. The Hub shows it.
 2. **What is varied, what is kept fixed**: the design family the study explores, and everything
    that changes along with the parameter.
 3. **What is measured**: the samples, the reconstruction and calibration, and exactly what the
    numbers are (for example "simulation level, no electronic noise").
 4. **Checks done so far**: how the geometry, the evaluators and the chain were validated.
 5. **Running**: the commands, how long it takes and how much disk it needs.
-6. **Results**: the numbers, with the events behind them, or what remains to be run.
+6. **Results**: a link to the published study in k4Opt Studio, and how to read its numbers: which
+   differences are significant, which trials not to use. Do not copy the numbers, which another run
+   changes. If it has not been run, say what remains.
 7. **Open questions**, for the experts of the detector.
 
 Mention earlier results the study relates to. Report unexpected results as they are; never adjust
 the code to match an expected answer.
 
-The [ALLEGRO absorber inclination study](../explore/studies/allegro-o1_v03-ecal_plate_inclination.md)
+The [ALLEGRO absorber inclination study](https://github.com/key4hep/k4OptHub/blob/main/studies/allegro/o1_v03/ecal_plate_inclination/README.md)
 is a complete example.
 
 ## Names and units
@@ -66,4 +69,5 @@ versions only after checking that they are comparable.
 
 ## What not to commit
 
-Simulated events and study outputs (`runs/`). Share results by `k4opt publish` and in the README.
+Simulated events and study outputs (`runs/`). Share results with `k4opt publish`
+and link to them from the README.

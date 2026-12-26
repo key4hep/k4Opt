@@ -192,7 +192,7 @@ def run_step(step: dict[str, Any], directory: Path, **environment: str) -> int:
         (".github/workflows/studio.yml", True),
         ("tests/unit/test_studio_container.py", True),
         ("k4opt/hub/catalog.py", True),
-        ("scripts/hub_catalog.py", False),
+        ("scripts/docs_figure.py", False),
         ("k4opt/execution/_work.py", False),
         ("docs/index.md", False),
         ("tests/unit/auth/test_cli.py", False),

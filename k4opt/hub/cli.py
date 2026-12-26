@@ -30,8 +30,8 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         "export",
         help="write its studies, problems, samples and evaluators to one file",
         description=(
-            "Write what a k4OptHub checkout holds to one JSON file, which k4opt Studio and the "
-            "documentation show. Evaluators are loaded, which runs their files; nothing is "
+            "Write what a k4OptHub checkout holds to one JSON file, which k4opt Studio "
+            "shows. Evaluators are loaded, which runs their files; nothing is "
             "simulated. Only files that git tracks are read. k4OptHub's CI runs this for every "
             "change; run it yourself to check a contribution."
         ),

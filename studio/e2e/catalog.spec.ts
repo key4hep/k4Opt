@@ -44,6 +44,7 @@ async function publish(page: Page, listed: object = catalog) {
   await page.unroute("**/data/**");
   const files: Record<string, Buffer> = {
     "catalog.json": Buffer.from(JSON.stringify(listed)),
+    "hub.json": file("../tests/hub.json"),
     ...Object.fromEntries(
       [
         [quickstart, "quickstart"],

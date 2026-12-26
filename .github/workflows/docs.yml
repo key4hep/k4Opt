@@ -1,16 +1,16 @@
 name: Documentation
 
 # Builds the site strictly on every pull request (broken links and anchors fail it) and publishes
-# it to GitHub Pages from main, with the catalog of k4OptHub made from what it publishes. Daily,
-# so that what is merged in k4OptHub appears within a day. Needs no Key4hep stack. Pages must be
-# enabled in the repository's settings with "GitHub Actions" as its source.
+# it to GitHub Pages from main. Daily too, since links to other sites break and k4OptHub changes
+# its k4opt. Needs no Key4hep stack. Pages must be enabled in the repository's settings with
+# "GitHub Actions" as its source.
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
   schedule:
-    - cron: "0 6 * * *"  # daily: k4OptHub's catalog (and, in a job of its own, external links)
+    - cron: "0 6 * * *"  # daily: k4OptHub's pages and, in a job of its own, external links
   workflow_dispatch:
 
 permissions:
@@ -39,21 +39,12 @@ jobs:
       - name: The command-line reference is current
         run: python scripts/cli_reference.py --check
 
-      - name: k4OptHub's catalog
-        id: hub
-        run: |
-          curl --fail --silent --show-error --retry 5 --retry-all-errors \
-            --output "${RUNNER_TEMP}/hub.json" https://key4hep.github.io/k4OptHub/hub.json
-          python scripts/hub_catalog.py "${RUNNER_TEMP}/hub.json"
-          echo "revision=$(jq -r .hub.revision "${RUNNER_TEMP}/hub.json")" >> "${GITHUB_OUTPUT}"
-
       - name: Build (strict)
         run: zensical build --strict
 
       - uses: actions/checkout@v7
         with:
           repository: key4hep/k4OptHub
-          ref: ${{ steps.hub.outputs.revision }}
           path: k4OptHub
 
       # k4OptHub's pages here are written for the k4opt k4OptHub pins, which may be older than

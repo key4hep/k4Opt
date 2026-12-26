@@ -50,11 +50,13 @@ directory of a study.
 
 - **Everything comes from `hub.json`**, which [k4OptHub publishes](documentation.md#k4opthub-as-one-file) with each
   merge into its `main`. A new entry is in Studio soon after, without a change here.
-- **It is apart from Results.** Neither asks for the files of the other, and either works while the other is out of
-  reach. The links in the header lead back to what was shown last in each: a list, a study or an entry.
+- **It is apart from Results.** Either works while the other is out of reach, and neither list asks for the files of
+  the other. Only a published study asks for `hub.json`, once it is shown, for its link "Recipe in k4OptHub"
+  (`src/hub/recipe.ts`). The links in the header lead back to what was shown last in each: a list, a study or an entry.
 - The map of an entry is the map of a study without results, drawn by the same code (`mapOfPlan` in
   `src/map/model.ts`).
-- "Published studies with this name" compares names alone. The code of the evaluator may have changed since.
+- The links between the two compare names alone: of the evaluator, or of the problem. The code may have changed
+  since.
 
 ## The map of a study
 

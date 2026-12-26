@@ -23,6 +23,7 @@ test.beforeEach(async ({ page }) => {
   );
   const files: Record<string, Buffer> = {
     "catalog.json": file("../tests/catalog.json"),
+    "hub.json": file("../tests/hub.json"),
     [`studies/${quickstart.id}/snapshots/${quickstart.snapshot}.json`]: file(
       "../tests/fixtures/quickstart.json",
     ),

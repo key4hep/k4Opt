@@ -11,22 +11,20 @@ title: k4OptHub
 studies done with k4Opt, and of the reusable components they are built from: evaluators that
 measure physics performance, particle samples and detector problems. Each study asks one
 question, such as how the energy resolution of a calorimeter changes with its absorber geometry,
-and holds everything needed to answer it again, with its assumptions, validation and results.
+and holds everything needed to answer it again, with its assumptions and validation. The numbers of
+its runs are in [k4Opt Studio](https://k4opt-dashboard.app.cern.ch/).
 
 !!! note "Which k4opt"
 
-    k4OptHub runs with the k4opt version its `setup.sh` installs, pinned in its `requirements.txt`
-    and shown at the bottom of [Explore](explore/index.md). This documentation describes the latest
-    k4opt. The commands on the k4OptHub pages are checked against the pinned version; where the
+    k4OptHub runs with the k4opt version its `setup.sh` installs, pinned in its
+    [`requirements.txt`](https://github.com/key4hep/k4OptHub/blob/main/requirements.txt).
+    This documentation describes the latest k4opt. The commands on the k4OptHub pages are checked against the pinned version; where the
     reference pages describe something newer, the pinned version is what a study runs with.
 
 ## Find something
 
-- [The Hub in k4Opt Studio](https://k4opt-dashboard.app.cern.ch/?hub): search everything, see how it works, and
-  copy what you need.
-- [Explore the studies](explore/index.md), by scientific question, detector and topic.
-- [Evaluators](explore/evaluators.md) and [samples](explore/samples.md) to use in a study of
-  your own.
+[The Hub in k4Opt Studio](https://k4opt-dashboard.app.cern.ch/?hub) shows its studies, problems, samples and
+evaluators: search them, see how they work, and copy what you need.
 
 ## Run a study
 

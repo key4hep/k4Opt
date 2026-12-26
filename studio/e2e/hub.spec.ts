@@ -435,6 +435,41 @@ test("an evaluator is copied into a problem, and leads to its results", async ({
   await expect(page.getByRole("combobox", { name: "Search the studies" })).toBeVisible();
 });
 
+test("a study of the Hub and its results lead to each other", async ({ page }) => {
+  const [{ id, snapshot }] = catalog.studies;
+  const files = {
+    "catalog.json": catalog,
+    [`studies/${id}/snapshots/${snapshot.sha256.slice(0, 16)}.json`]: "quickstart" as const,
+  };
+  await publish(page, { ...files, "hub.json": hub });
+  const [{ key, title }] = hub.studies;
+  await page.goto(`./?hub=${key}`);
+  await expect(page.getByRole("link", { name: "Method and checks" })).toHaveAttribute(
+    "href",
+    `${hub.hub.repository}/blob/${hub.hub.revision}/${key}/README.md`,
+  );
+  await page.getByRole("link", { name: "Published studies", exact: true }).click();
+  await expect(page.locator("[data-study]")).toHaveCount(1);
+  await page.locator(`[data-study="${id}"]`).click();
+  await page.getByRole("link", { name: "Recipe in k4OptHub" }).click();
+  await expect(heading(page)).toHaveText(title);
+  await page.goBack();
+  await expect(page.getByRole("link", { name: "Recipe in k4OptHub" })).toBeVisible();
+
+  // one whose problem is not in the Hub has no such link, nor has any while the Hub is out of reach
+  await publish(page, { ...files, "hub.json": { ...hub, problems: [], studies: [] } });
+  await page.goto(`./?study=${id}`);
+  await expect(page.getByRole("button", { name: "Provenance" })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await expect(page.getByRole("link", { name: "Recipe in k4OptHub" })).toHaveCount(0);
+  await publish(page, files);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Provenance" })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await expect(page.getByRole("link", { name: "Recipe in k4OptHub" })).toHaveCount(0);
+  problems.length = 0; // the browser's own words on the 404
+});
+
 test("one part works while the other is out of reach", async ({ page }) => {
   await publish(page, { "catalog.json": catalog });
   await page.goto("./?hub");

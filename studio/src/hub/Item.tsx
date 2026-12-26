@@ -119,7 +119,7 @@ export function Item({ hub, entry, theme, list, onList, onPlace, onGo }: Props) 
               {entry.title}
             </h1>
           </div>
-          <Lead hub={hub} entry={entry} />
+          <Lead hub={hub} entry={entry} onGo={onGo} />
           {entry.kind === "problem" && <Varies problem={entry} />}
         </header>
         {geometry !== null && <Nominal key={geometry} geometry={geometry} />}
@@ -163,7 +163,8 @@ function Nominal({ geometry }: { geometry: string }) {
   );
 }
 
-function Lead({ hub, entry }: { hub: Hub; entry: Entry }) {
+function Lead(props: { hub: Hub; entry: Entry; onGo: (search: string) => void }) {
+  const { hub, entry, onGo } = props;
   switch (entry.kind) {
     case "evaluator":
       return (
@@ -200,11 +201,15 @@ function Lead({ hub, entry }: { hub: Hub; entry: Entry }) {
               </Named>
             )}
             {entry.authors.length > 0 && <Named name="By">{listed(entry.authors)}</Named>}
-            <Named name="Docs">
-              <a href={entry.docs} target="_blank" rel="noreferrer">
-                Method and results
+            <Named name="README">
+              <a href={sourceOf(hub, `${entry.key}/README.md`)} target="_blank" rel="noreferrer">
+                Method and checks
               </a>
             </Named>
+            <PublishedResults
+              names={problemsOf(hub, entry).flatMap(({ name }) => name ?? [])}
+              onGo={onGo}
+            />
           </Facts>
         </>
       );
@@ -238,6 +243,29 @@ function Lead({ hub, entry }: { hub: Hub; entry: Entry }) {
       );
   }
 }
+
+/** Leads from a study to the published ones of the problems it is about, by their `names`. */
+function PublishedResults({ names, onGo }: { names: string[]; onGo: (search: string) => void }) {
+  if (names.length === 0) return null;
+  const to = resultsWith("problem", names);
+  return (
+    <Named name="Results">
+      <a
+        href={to}
+        title="Published studies of the same problem, by its name. Their code may differ."
+        onClick={(event) => {
+          if (isPlain(event)) follow(event, () => onGo(to));
+        }}
+      >
+        Published studies
+      </a>
+    </Named>
+  );
+}
+
+/** The address of the published studies that say they used one of `names`. */
+const resultsWith = (facet: "evaluator" | "problem", names: string[]) =>
+  writeAsked({ query: "", chosen: { [facet]: names }, sort: null, as: "table" });
 
 /** `text` as code, with a button that copies it. */
 function CodeToCopy({ text, name }: { text: string; name: string }) {
@@ -385,7 +413,7 @@ function Results(props: {
   onGo: (search: string) => void;
 }) {
   const { facet, name, onGo } = props;
-  const to = writeAsked({ query: "", chosen: { [facet]: [name] }, sort: null, as: "table" });
+  const to = resultsWith(facet, [name]);
   return (
     <Section title="Results">
       <a

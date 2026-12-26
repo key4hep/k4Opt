@@ -8,14 +8,12 @@ These pages are built with [Zensical](https://zensical.org) from `docs/`, config
 ```bash
 pip install -r docs/requirements.txt
 pip install --no-deps -e .
-python scripts/hub_catalog.py   # the k4OptHub catalog, docs/hub/explore/
 zensical serve        # http://localhost:8000, rebuilt on every change
 zensical build --strict
 ```
 
-The build needs no Key4hep stack. The k4OptHub section's guides live here, in `docs/hub/`; its
-catalog is generated from the file k4OptHub publishes and is not committed. The docs workflow
-generates it on every build, and builds daily.
+The build needs no Key4hep stack. The guides to k4OptHub live here, in `docs/hub/`. What k4OptHub
+holds is shown in k4Opt Studio alone.
 
 ## Where things go
 
@@ -53,12 +51,11 @@ python scripts/cli_reference.py
 
 `k4opt hub export` writes what a k4OptHub checkout holds to `hub.json`. k4OptHub's CI runs it for
 every change with the k4opt it pins, and publishes the file at
-[key4hep.github.io/k4OptHub/hub.json](https://key4hep.github.io/k4OptHub/hub.json). The catalog here
-and k4Opt Studio show that file. To see the catalog of your own checkout:
+[key4hep.github.io/k4OptHub/hub.json](https://key4hep.github.io/k4OptHub/hub.json). k4Opt
+Studio shows that file. To write it from your own checkout:
 
 ```bash
 k4opt hub export ../k4OptHub --output hub.json
-python scripts/hub_catalog.py hub.json
 ```
 
 It loads the evaluators, as a study does, and reads the problems and studies. Nothing is simulated,
@@ -86,7 +83,7 @@ and only files that git tracks are read. The file (`k4opt.hub/1`) holds:
   not there or not tracked by git.
 
 To add a field, in this order: write it here, update the k4opt that k4OptHub pins, then show it in
-`scripts/hub_catalog.py` or Studio. Remove one in the reverse order.
+Studio. Remove one in the reverse order.
 
 ## What is checked
 

@@ -8,6 +8,8 @@ import type { Sections } from "../components/Sections";
 import { StudyHeading } from "../components/StudyHeading";
 import { StudyView } from "../components/StudyView";
 import type { Theme } from "../figure/figure";
+import { linkToHub } from "../hub/link";
+import { findRecipe } from "../hub/recipe";
 import { follow as followLink, isPlain } from "../links";
 import {
   fetchEffects,
@@ -68,6 +70,21 @@ function useAverages(
   return held.averages.state === "there" ? { ...held.averages, newer } : held.averages;
 }
 
+/** The address of what k4OptHub holds of the problem named `problem`, once it is known to hold it. */
+function useRecipe(problem: string | null): string | null {
+  const [found, setFound] = useState<{ problem: string; key: string | null } | null>(null);
+  useEffect(() => {
+    if (problem === null) return;
+    let isWanted = true;
+    void findRecipe(problem).then((key) => isWanted && setFound({ problem, key }));
+    return () => {
+      isWanted = false;
+    };
+  }, [problem]);
+  if (found === null || found.key === null || found.problem !== problem) return null;
+  return linkToHub({ key: found.key });
+}
+
 /** What an entry of the history says beside its address, where the reader left no trial selected: the
  * address alone, as a link is passed on, leaves open which one is. */
 const NONE = { selected: "none" };
@@ -83,12 +100,15 @@ interface Props {
   sections: Sections;
   /** The address names now what is shown. */
   onAddress: () => void;
+  /** Go to an address of Studio. */
+  onGo: (search: string) => void;
 }
 
 /** A published study. The address names it, the inner study of it the reader is in, and the selected
  * trial, so that it can be passed on. One that names a snapshot keeps showing what it showed, whatever
  * is published later; one that names none shows the latest. */
-export function Study({ studies, theme, onTheme, list, onList, sections, onAddress }: Props) {
+export function Study(props: Props) {
+  const { studies, theme, onTheme, list, onList, sections, onAddress, onGo } = props;
   const { shown, now, problem, setProblem, isBusy, open, go, see, select, close } =
     useOpening<About>();
   const hasFailed = useRef(false); // also once its message is put away
@@ -266,6 +286,7 @@ export function Study({ studies, theme, onTheme, list, onList, sections, onAddre
 
   const current = entryOf(shown?.about.id);
   const title = shown && (current?.title ?? shortName(shown.top));
+  const recipe = useRecipe(shown ? (current?.problem ?? null) : null);
   useEffect(() => {
     if (title === null) return;
     const before = document.title;
@@ -318,6 +339,8 @@ export function Study({ studies, theme, onTheme, list, onList, sections, onAddre
               onChoose={(entry) => void show(entry)}
               list={list}
               onList={onList}
+              recipe={recipe}
+              onRecipe={onGo}
             />
           }
           origin={{

@@ -1481,6 +1481,15 @@ code {
   }
 }
 
+/* From a published study to what k4OptHub holds of it */
+.recipe {
+  color: var(--muted);
+  font-size: 13px;
+  text-underline-offset: 2px;
+}
+.recipe:hover {
+  color: var(--accent);
+}
 /* The choice of a study */
 .chooser {
   display: inline-flex;
