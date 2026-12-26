@@ -201,7 +201,7 @@ class ProcessBackend:
             try:
                 worker.connection.send(message)
             except OSError as exc:
-                # without its traceback, which holds the message half sent: freeing that later says
+                # without its traceback, which holds the message: freeing that later says
                 # "Exception ignored in: <_io.BytesIO ...>" on the terminal
                 worker.lost = exc.with_traceback(None)
 

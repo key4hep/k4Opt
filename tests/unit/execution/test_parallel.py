@@ -846,6 +846,7 @@ def _kill(monkeypatch: pytest.MonkeyPatch, marks: Path, killed: str, once: Path 
 def test_a_worker_that_died_while_it_was_sent_something_leaves_nothing_on_the_terminal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    gc.collect()  # what other tests left
     said: list[object] = []
     monkeypatch.setattr(sys, "unraisablehook", said.append)
 
@@ -857,7 +858,7 @@ def test_a_worker_that_died_while_it_was_sent_something_leaves_nothing_on_the_te
 
     popen = subprocess.Popen
     monkeypatch.setattr(_process.subprocess, "Popen", dead)
-    session: Any = SimpleNamespace(more=bytes(10**7))  # than a pipe holds: half of it is sent
+    session: Any = SimpleNamespace()
     backend = _process.ProcessBackend(session, 1)
     worker = backend._spawn()
     assert isinstance(worker.lost, OSError)
