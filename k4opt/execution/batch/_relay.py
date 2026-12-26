@@ -15,8 +15,8 @@ named by :data:`RELAY` (its descriptor): one request at a time, each a line of J
 is asked; nothing in it is an environment, a program to run or shell text. A request that is not
 answered in time, or a relay that is gone, is a :class:`~k4opt.execution.batch.SchedulerError`,
 as a command that does not answer is: a submission so cut off is uncertain, as any is
-(:mod:`k4opt.execution.batch._backend`), never made again. Once one request went unanswered the
-relay is not asked again: its late answer would be taken for the next one's.
+(:mod:`k4opt.execution.batch._backend`), never made again. The answer to a request that was no
+longer waited for is taken, and dropped, before the next request is made.
 """
 
 from __future__ import annotations
@@ -57,6 +57,7 @@ class Relay:
         self._connection = connection
         self._lock = threading.Lock()
         self._next = 0
+        self._due: int | None = None  # the request made last, until its answer came
         self._buffer = b""
         self._broken: str | None = None
 
@@ -67,13 +68,22 @@ class Relay:
         with self._lock:
             if self._broken is not None:
                 raise SchedulerError(self._broken)
-            self._next += 1
-            number = self._next
-            line = json.dumps({**request, "id": number, "client": client}) + "\n"
+            deadline = time.monotonic() + timeout + MARGIN
             try:
+                if self._due is not None:  # no request waits there behind another
+                    self._answer(self._due, deadline)
+                self._next += 1
+                line = json.dumps({**request, "id": self._next, "client": client}) + "\n"
+                self._connection.settimeout(max(deadline - time.monotonic(), 1.0))
                 self._connection.sendall(line.encode())
-                said = self._answer(number, time.monotonic() + timeout + MARGIN)
+                self._due = self._next
+                said = self._answer(self._due, deadline)
             except (OSError, ValueError) as exc:
+                if isinstance(exc, TimeoutError) and self._due is not None:
+                    raise SchedulerError(
+                        "the machine that runs the batch system's commands did not answer within "
+                        f"{timeout + MARGIN:g} s"
+                    ) from None
                 self._broken = (
                     "lost the connection to the machine that runs the batch system's commands "
                     f"({exc}): a submission under way may have been made"
@@ -94,6 +104,7 @@ class Relay:
                 if not isinstance(said, dict):
                     raise ValueError("an answer that is no object")
                 if said.get("id") == number:
+                    self._due = None
                     return said
                 continue  # an earlier request's, which no one waits for any more
             if len(self._buffer) > MAX_LINE:
@@ -147,7 +158,7 @@ def claim() -> None:
     if relay is not None and not _CLAIMED:
         _CLAIMED.append(True)
         os.set_inheritable(relay._connection.fileno(), False)
-        # its own descriptor of the socket: one the relay closes (a request that went unanswered)
+        # its own descriptor of the socket: one the relay closes (a connection that was lost)
         # may be reused for another file, which it would watch instead
         watched = os.dup(relay._connection.fileno())
         threading.Thread(

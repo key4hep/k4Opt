@@ -161,27 +161,28 @@ def test_a_submission_whose_answer_was_lost_is_uncertain_and_its_job_found(
     assert len(fake.jobs.all()) == 1
 
 
-def test_an_answer_that_comes_too_late_is_never_taken_for_the_next(
-    tmp_path: Path, fake: FakeSlurm, monkeypatch: pytest.MonkeyPatch
+def test_a_host_that_stalled_is_asked_again_and_its_late_answer_is_no_other_s(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     here, there = socket.socketpair()
-    allowed = {None, str(fake.bin)}
-    slow = threading.Event()
+    stalled, asked = threading.Event(), []
 
-    def late(asked: Mapping[str, Any]) -> dict[str, Any]:
-        if not slow.is_set():
-            slow.set()
-            time.sleep(1.0)
-        return slurm.answer(asked, allowed)
+    def host(request: Mapping[str, Any]) -> dict[str, Any]:
+        asked.append(request["what"])
+        if request["what"] == "first":
+            stalled.wait(30.0)
+        return {"answers": request["what"]}
 
-    _relay.serve(here, {"slurm": late})
+    _relay.serve(here, {"slurm": host})
     monkeypatch.setattr(_relay, "MARGIN", 0.1)
-    relay = _relay.Relay(there)  # closed once it lost its connection
-    asked = {"program": "sbatch", "args": ["--version"], "commands": str(fake.bin)}
-    with pytest.raises(SchedulerError, match="lost the connection"):
-        relay.ask("slurm", {**asked, "timeout": 0.2}, 0.2)
-    with pytest.raises(SchedulerError, match="lost the connection"):
-        relay.ask("slurm", {**asked, "timeout": 10.0}, 10.0)
+    relay = _relay.Relay(there)
+    for what in ("first", "second"):  # it stalls still: nothing is left there to be done later
+        with pytest.raises(SchedulerError, match="did not answer"):
+            relay.ask("slurm", {"what": what}, 0.1)
+    stalled.set()
+    assert relay.ask("slurm", {"what": "third"}, 10.0)["answers"] == "third"
+    assert asked == ["first", "third"]
+    there.close()
 
 
 def test_answers_are_matched_to_their_request(tmp_path: Path) -> None:
