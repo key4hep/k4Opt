@@ -50,6 +50,7 @@ from k4opt.execution.batch import (
     JobRequest,
     JobState,
     JobTags,
+    NotSubmittedError,
     Scheduler,
     SchedulerError,
     _relay,
@@ -444,12 +445,17 @@ class HTCondorJobs:
         try:  # where HTCondor writes what it keeps of the job
             self._logs(tags).mkdir(parents=True, exist_ok=True)
         except OSError as exc:  # nothing was asked of the schedd: no job of it can be there
-            raise SchedulerError(
+            raise NotSubmittedError(
                 f"the directory of the job's HTCondor logs cannot be made: {exc.strerror or exc} "
                 f"({exc.filename})"
             ) from None
         self._submitted[f"attempt:{tags.attempt}"] = time.time()
-        self._given_credential(required=True)
+        try:
+            self._given_credential(required=True)
+        except SchedulerError as exc:
+            raise NotSubmittedError(
+                f"HTCondor could not be given your Kerberos ticket ({exc})"
+            ) from None
         answer = self._call("submit", {"description": description})
         cluster = answer.get("cluster") if isinstance(answer, dict) else None
         if not isinstance(cluster, int) or isinstance(cluster, bool):

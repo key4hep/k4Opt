@@ -21,7 +21,9 @@ An attempt goes through these states, from what the batch system says (:meth:`Ba
   look (unless the batch system cannot be reached then), and lost if it could not be for
   :attr:`~k4opt.execution.batch.Timing.patience`. An outage so costs one unanswered submission per
   look, never one per free slot (each as long as the batch system's calls may take) before
-  anything is looked at. An attempt whose job the batch system answered that it takes no more of
+  anything is looked at. One that could not be asked for
+  (:class:`~k4opt.execution.batch.NotSubmittedError`) is deferred in the same way. An attempt
+  whose job the batch system answered that it takes no more of
   for now (:class:`~k4opt.execution.batch.SubmissionRefusedError`) stays deferred too, as long as
   it says so, as a job waits in the queue: jobs that end make room. If it does not say that this
   passes, and no job of the owner is under way that could make room, it stays so for
@@ -93,6 +95,7 @@ from k4opt.execution.batch import (
     JobRequest,
     JobState,
     JobTags,
+    NotSubmittedError,
     SchedulerError,
     SubmissionRefusedError,
     Timing,
@@ -184,6 +187,8 @@ class BatchBackend:
         self._swept = 0.0  # when the owner's jobs were last searched for those
         # when a submission last had no answer, or was refused for now
         self._unanswered: float | None = None
+        # why the last submission could not be asked for (no credential), if it could not
+        self._unasked: str | None = None
         # since when it refuses every job, not saying that this passes, with none of them under way
         self._refused: float | None = None
         self._polled = 0.0
@@ -514,18 +519,25 @@ class BatchBackend:
                     "account, partition and QOS of the profile, and --runtime and --memory"
                 )
                 return self._lost(attempt, RefusedLossError(said))
-            self._unanswered = now
+            self._unanswered, self._unasked = now, None
             attempt.waits, attempt.unknown = str(exc), None
             return None
+        except NotSubmittedError as exc:  # no job of it is there: asked for again, for patience
+            attempt.request = request
+            self._unanswered = time.monotonic()
+            self._unasked = attempt.waits = str(exc)
+            if attempt.unknown is None:
+                attempt.unknown = self._unanswered
+            return None
         except SchedulerError as exc:
-            attempt.waits = None
+            attempt.waits = self._unasked = None
             # submitted or not: looked for by its tag, never submitted again. From when it had
             # no answer: a call may take longer than the time between looks
             self._unanswered = attempt.since = time.monotonic()
             attempt.looked = 0
             attempt.unanswered = str(exc)
             return None
-        self._unanswered = self._refused = attempt.waits = None
+        self._unanswered = self._refused = self._unasked = attempt.waits = attempt.unknown = None
         self._states[attempt.handle] = JobState.QUEUED  # until the batch system says otherwise
         self._rehandle(attempt)
         return None
@@ -616,9 +628,10 @@ class BatchBackend:
                 if refused is not None:
                     ended.append(refused)
                     continue
-                full = attempt.request is not None
                 asking = attempt.job is not None  # uncertain: looked for from now on
-                continue
+                full = attempt.request is not None and attempt.unknown is None
+                if full or attempt.request is None:
+                    continue
             if full:
                 attempt.unknown = None
                 continue
@@ -629,8 +642,8 @@ class BatchBackend:
                         attempt.handle,
                         InfrastructureLossError(
                             f"{attempt.spec.task.id.label}: attempt {attempt.spec.attempt} could "
-                            f"not be submitted for {self._batch.timing.patience:g} s: the batch "
-                            "system did not answer"
+                            f"not be submitted for {self._batch.timing.patience:g} s: "
+                            f"{self._unasked or 'the batch system did not answer'}"
                         ),
                         Observations(),
                     )
