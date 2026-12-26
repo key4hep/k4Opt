@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -26,9 +27,17 @@ class HubError(K4OptError):
     """The checkout holds something no catalog can be made from; the message names the file."""
 
 
+def read_yaml(text: str, path: str) -> Any:
+    """The YAML ``text`` of the file ``path``, ``{}`` for an empty one."""
+    try:
+        return yaml.safe_load(text) or {}
+    except (yaml.YAMLError, ValueError) as exc:  # a date that is none is a ValueError
+        raise HubError(f"{path}: {exc}") from exc
+
+
 def read_labels(text: str) -> dict[str, list[str]]:
     """The labels an evaluator may have, by group: labels.yaml."""
-    held = yaml.safe_load(text) or {}
+    held = read_yaml(text, "labels.yaml")
     if not isinstance(held, dict) or not all(isinstance(each, list) for each in held.values()):
         raise HubError("labels.yaml: must hold a list of labels for each group")
     return {str(group): [str(label) for label in labels] for group, labels in held.items()}
@@ -42,8 +51,8 @@ class Hub:
     revision: str
     modified: bool  # tracked files differ from the revision: it does not describe them
     tracked: frozenset[str]
-    titles: Mapping[str, str]
-    labels: Mapping[str, list[str]]
+    titles: Mapping[str, str] = field(default_factory=dict)
+    labels: Mapping[str, list[str]] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
 
     def files(self, directory: str, name: str) -> list[str]:
@@ -52,7 +61,28 @@ class Hub:
         return sorted(path for path in below if Path(path).match(name))
 
     def text(self, path: str) -> str:
-        return (self.root / path).read_text(encoding="utf-8")
+        try:
+            return (self.root / path).read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            raise HubError(f"{path}: must be text in UTF-8: {exc}") from exc
+
+    def part(self, path: Path, what: str) -> list[str]:
+        """The files of the checkout that ``path`` names, itself or those of a directory; none for
+        a path elsewhere. Refuses one that is not there or that git does not track: a catalog of a
+        revision must not depend on it. ``what`` names it in the message."""
+        path = Path(os.path.abspath(path))
+        if not path.is_relative_to(self.root):
+            return []
+        if not path.exists():
+            raise HubError(f"{what} is no file of k4OptHub")
+        inside = (p for p in path.rglob("*") if p.is_file() and p.suffix != ".pyc")
+        files = [p.relative_to(self.root).as_posix() for p in (inside if path.is_dir() else [path])]
+        self.check_tracked(files, what)
+        return sorted(files)
+
+    def check_tracked(self, files: Iterable[str], what: str) -> None:
+        if lost := sorted(set(files) - self.tracked):
+            raise HubError(f"{what}: git does not track {', '.join(lost)}; 'git add' it")
 
 
 def _git(root: Path, *arguments: str) -> str:
@@ -76,18 +106,25 @@ def open_hub(root: Path) -> Hub:
     listed = _git(root, "ls-files", "-z").split("\0")
     others = _git(root, "ls-files", "-z", "--others", "--exclude-standard", "--", *HOLDS)
     unknown = sorted(path for path in others.split("\0") if path)
+    below = tuple(f"{directory}/" for directory in HOLDS)
     tracked = frozenset(path for path in listed if path and (root / path).is_file())
-    titles = yaml.safe_load((root / "titles.yaml").read_text()) if "titles.yaml" in tracked else {}
-    if not isinstance(titles, dict):
-        raise HubError("titles.yaml: must map the path of a problem to its title")
     hub = Hub(
         root=root,
         revision=_git(root, "rev-parse", "HEAD").strip(),
         modified=bool(_git(root, "status", "--porcelain", "--untracked-files=no")),
         tracked=tracked,
-        titles={str(key): str(title) for key, title in titles.items()},
-        labels=read_labels((root / "labels.yaml").read_text()) if "labels.yaml" in tracked else {},
     )
+    if "titles.yaml" in tracked:
+        titles = read_yaml(hub.text("titles.yaml"), "titles.yaml")
+        if not isinstance(titles, dict) or not all(isinstance(t, str) for t in titles.values()):
+            raise HubError("titles.yaml: must map the path of a problem to its title")
+        hub.titles = titles
+    if "labels.yaml" in tracked:
+        hub.labels = read_labels(hub.text("labels.yaml"))
+    if other := [
+        path for path in sorted(tracked) if path.startswith(below) and path.endswith(".yml")
+    ]:
+        hub.warnings.append(f"left out: {', '.join(other)}: name a study or a problem .yaml")
     if hub.modified:
         hub.warnings.append(f"the checkout has changes that are not in {hub.revision[:7]}")
     if unknown:

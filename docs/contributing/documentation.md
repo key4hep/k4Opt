@@ -79,8 +79,10 @@ and only files that git tracks are read. The file (`k4opt.hub/1`) holds:
   results. An evaluator is shown in the smallest problem that can use it.
 - `namesMetrics` says that an evaluator has further metrics, which its settings name. Those of a
   problem are in the problem's `bindings`.
-- A file that k4opt cannot read or load, two evaluators of one name, and a reference to a file that
-  is not there fail the export.
+- `bySample` of a binding holds the collections and settings that only some of its samples have.
+- These fail the export: a file that k4opt cannot read or load, two evaluators of one name,
+  settings, collections or metrics that an evaluator does not declare, and a file that is used but
+  not there or not tracked by git.
 
 ## What is checked
 

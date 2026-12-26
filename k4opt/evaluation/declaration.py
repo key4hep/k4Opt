@@ -441,7 +441,10 @@ def check_class(cls: object) -> type:
     title = getattr(cls, "title", None)
     if title is not None and (not isinstance(title, str) or not title.strip()):
         raise EvaluationContractError(f"{label}.title must be a text, got {title!r}")
-    declared_labels(cls)
+    try:
+        declared_labels(cls)
+    except EvaluationContractError as exc:
+        raise EvaluationContractError(f"{label}.{exc}") from None
     check = inspect.getattr_static(cls, "check", None)
     if check is not None and not isinstance(check, (classmethod, staticmethod)):
         raise EvaluationContractError(

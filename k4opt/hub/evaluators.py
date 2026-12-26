@@ -19,8 +19,9 @@ from k4opt.evaluation import (
     declared_artifacts,
     declared_collections,
     declared_labels,
-    with_defaults,
+    declared_settings,
 )
+from k4opt.execution import check_evaluators, implementations_of
 from k4opt.hub.checkout import (
     Entry,
     Hub,
@@ -30,8 +31,7 @@ from k4opt.hub.checkout import (
     paragraphs,
     without_example,
 )
-from k4opt.problem import ProblemSpec
-from k4opt.problem.models import EvaluatorSpec
+from k4opt.problem import Criteria, ProblemSpec
 from k4opt.usercode import code_of, load_class
 
 
@@ -46,7 +46,7 @@ def load_evaluators(hub: Hub) -> dict[str, type]:
         except SyntaxError as exc:
             raise HubError(f"{path}, line {exc.lineno}: {exc.msg}") from None
         for node in module.body:
-            if not isinstance(node, ast.ClassDef) or not node.bases:
+            if not isinstance(node, ast.ClassDef) or not (node.bases or _evaluates(node)):
                 continue
             reference = f"{path}:{node.name}"
             try:
@@ -75,6 +75,10 @@ def load_evaluators(hub: Hub) -> dict[str, type]:
     return found
 
 
+def _evaluates(node: ast.ClassDef) -> bool:
+    return any(isinstance(each, ast.FunctionDef) and each.name == "evaluate" for each in node.body)
+
+
 def metrics_of(declaration: Declaration) -> list[Entry]:
     return [
         {"stage": stage, "name": metric, "unit": unit}
@@ -82,19 +86,24 @@ def metrics_of(declaration: Declaration) -> list[Entry]:
     ]
 
 
-def implementations(problem: ProblemSpec, classes: Mapping[str, type]) -> dict[str, Entry]:
+def implementations(
+    hub: Hub, problem: ProblemSpec, criteria: Sequence[Criteria] = ()
+) -> dict[str, Entry]:
     """The class each binding of ``problem`` names, with the metrics it has with the settings the
-    problem gives it, by binding; without a binding of another package's class."""
-    given: dict[str, list[EvaluatorSpec]] = {}
-    for entry in problem.evaluators:
-        given.setdefault(entry.binding, []).append(entry)
-    found = {}
-    for binding, entries in given.items():
-        if (cls := classes.get(str(entries[0].implementation))) is not None:
-            settings = [with_defaults(cls, entry.settings) for entry in entries]
-            metrics = metrics_of(Declaration.of(cls, settings))
-            found[binding] = {"class": cls.__name__, "metrics": metrics}
-    return found
+    problem gives it, by binding. The problem's settings, collections and roles, and the metrics
+    ``criteria`` name, are checked as before a study runs."""
+    classes = implementations_of(problem, hub.root)
+    return {
+        binding: {"class": classes[binding].__name__, "metrics": metrics_of(declaration)}
+        for binding, declaration in check_evaluators(problem, classes, criteria).items()
+    }
+
+
+def code_files(hub: Hub, cls: type, path: str) -> list[str]:
+    """The files of k4OptHub that the class ``cls`` of the file ``path`` runs: that file and the
+    local modules it imports."""
+    held = {each for file in code_of(cls) for each in hub.part(Path(file).resolve(), path)}
+    return sorted(held)
 
 
 def evaluator_entry(hub: Hub, reference: str, cls: Any) -> Entry:
@@ -103,6 +112,7 @@ def evaluator_entry(hub: Hub, reference: str, cls: Any) -> Entry:
         declaration = Declaration.of(cls)
         labels = _labels(hub, path, declared_labels(cls))
         collections, artifacts = declared_collections(cls), declared_artifacts(cls) or {}
+        settings = [_setting(key, each) for key, each in declared_settings(cls).items()]
     except HubError:
         raise
     except K4OptError as exc:
@@ -112,15 +122,13 @@ def evaluator_entry(hub: Hub, reference: str, cls: Any) -> Entry:
     summary = re.sub(r"^(`[^`]+`|[\w.]+):\s+", "", described[0]) if described else ""
     summary = without_example(summary) or summary
     summary = summary[:1].upper() + summary[1:]
-    helpers = {Path(file).resolve() for file in code_of(cls)} - {(hub.root / path).resolve()}
-    beside = {f.relative_to(hub.root).as_posix() for f in helpers if f.is_relative_to(hub.root)}
     return {
         "key": declaration.name,
-        "title": cls.title or first_sentence(summary) or declaration.name,
+        "title": getattr(cls, "title", None) or first_sentence(summary) or declaration.name,
         "version": declaration.version,
         "file": path,
         "class": name,
-        "helpers": sorted(beside & hub.tracked),
+        "helpers": [each for each in code_files(hub, cls, path) if each != path],
         "summary": summary or None,
         "applies": applicability(docstring),
         "labels": labels,
@@ -130,7 +138,7 @@ def evaluator_entry(hub: Hub, reference: str, cls: Any) -> Entry:
             for role, each in collections.items()
         ],
         "roles": [_role(role, each) for role, each in (declaration.roles or {}).items()],
-        "settings": [_setting(key, each) for key, each in (cls.settings or {}).items()],
+        "settings": settings,
         "metrics": metrics_of(declaration),
         # whether its settings name further ones: those of a problem are with its binding
         "namesMetrics": hasattr(cls, "metrics_for"),
