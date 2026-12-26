@@ -419,6 +419,28 @@ def test_an_interaction_no_curve_shows_is_in_the_surface_and_an_idle_parameter_i
     assert 1 - ((mean - truth)[there] ** 2).sum() / ((truth[there] - 1.5) ** 2).sum() > 0.8
 
 
+def test_the_model_uses_one_core(monkeypatch: pytest.MonkeyPatch) -> None:
+    # on a machine others work on too, it kept every core busy and took as long
+    pytest.importorskip("sklearn")
+    from threadpoolctl import threadpool_info, threadpool_limits
+
+    from k4opt.optimization import _surrogate
+
+    used: list[int] = []
+    folds = _surrogate.folds
+
+    def looked(*given: Any) -> Any:
+        used.extend(pool["num_threads"] for pool in threadpool_info())
+        return folds(*given)
+
+    monkeypatch.setattr(_surrogate, "folds", looked)
+    with threadpool_limits(limits=4):
+        before = [pool["num_threads"] for pool in threadpool_info()]
+        averaged(of(unit(2), scattered(20, 2), lambda x, y: x + y))
+        assert [pool["num_threads"] for pool in threadpool_info()] == before
+    assert used and set(used) == {1}
+
+
 def test_noise_is_not_averaged() -> None:
     pytest.importorskip("sklearn")
     import numpy as np
