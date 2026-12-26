@@ -644,6 +644,23 @@ def test_numbers_are_in_their_order_however_they_are_listed() -> None:
     assert (b["grid"], c["grid"]) == (["z", "a"], [1, 2, 4])
 
 
+def test_listed_numbers_are_equally_far_apart() -> None:
+    """Else 0.001 is as good as 1 where the list goes on to 10, and their averages are mixed up."""
+    pytest.importorskip("sklearn")
+    decades = (0.001, 0.01, 0.1, 1, 10)
+    axis = Axis("a", Domain(values=decades[::-1]))
+    assert [axis.place(value) for value in decades] == [0, 0.25, 0.5, 0.75, 1]
+    points = [(decades[i % 5], b) for i, (b,) in enumerate(scattered(60, 1))]
+    found = averaged(of((axis, *unit(1)), points, lambda a, b: math.log10(a) + b))
+    curve = found["one"][0]
+    assert (found["status"], curve["support"]) == ("predicted", "sssss")
+    assert curve["mean"] == pytest.approx([-2.5, -1.5, -0.5, 0.5, 1.5], abs=0.1)
+    # those tried at 1 say nothing of 0.001
+    untried = [(a, b) for a, b in points if a != 0.001]
+    found = averaged(of((axis, *unit(1)), untried, lambda a, b: math.log10(a) + b))
+    assert found["one"][0]["support"][0] == "n"
+
+
 @pytest.mark.parametrize("limit", ["MOST_PAIRED", "MOST_CELLS"])
 def test_a_study_of_many_parameters_has_curves_alone(
     monkeypatch: pytest.MonkeyPatch, limit: str

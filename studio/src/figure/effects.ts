@@ -563,11 +563,16 @@ const bandText = (band: Band, matrix: Matrix) =>
   band &&
   `${bandCalled(matrix)}: ${number(band[0], matrix.unit)} to ${number(band[1], matrix.unit)}`;
 
-/** How far two values are from each other, as a share of what is searched. */
+/** How far two values are from each other, as a share of what is searched. Listed numbers are equally far
+ * apart, as in k4opt/optimization/effects.py. */
 function distance({ listed, low, high }: Axis, one: Scalar | undefined, two: Scalar): number {
   if (typeof one !== "number" || typeof two !== "number") return Number.POSITIVE_INFINITY;
-  const [from, to] = listed ? [Number(listed[0]), Number(listed.at(-1))] : [low, high];
-  return to > from ? Math.abs(one - two) / (to - from) : 0;
+  if (listed) {
+    const numbers = numbersOf(listed);
+    const apart = Math.abs((numbers.get(one) ?? Number.NaN) - (numbers.get(two) ?? Number.NaN));
+    return listed.length > 1 ? apart / (listed.length - 1) : 0;
+  }
+  return high > low ? Math.abs(one - two) / (high - low) : 0;
 }
 
 /** The parameters whose curve spans less than a tenth of the scale it is drawn on. */

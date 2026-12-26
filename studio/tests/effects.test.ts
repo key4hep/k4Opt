@@ -312,6 +312,19 @@ describe("a range of whole numbers", () => {
     expect(at(false)?.map((mark) => mark.trial.number)).toEqual([5, 4, 6]);
   });
 
+  it("takes listed numbers as equally far apart", () => {
+    const listed = numbers.map((n) => 2 ** n);
+    const matrix: Any = ranged("s".repeat(11));
+    matrix.axes[0].listed = listed;
+    matrix.panels[0].average.grids = [listed];
+    for (const mark of matrix.marks) {
+      mark.trial.candidate = new Map([["n", listed[mark.trial.number]]]);
+      mark.places = [placeOn(matrix.axes[0], 2 ** mark.trial.number)];
+    }
+    const at = readingOf(matrix, { panel: "n", across: 5, up: 0 })?.nearby;
+    expect(at?.map((mark) => mark.trial.number)).toEqual([5, 4, 6]);
+  });
+
   it("has no trial without a value behind an exact average", () => {
     const matrix = ranged("s".repeat(11));
     const [mark] = matrix.marks.slice(5);
