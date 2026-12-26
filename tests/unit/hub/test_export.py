@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from k4opt.cli import build_parser, main
+from k4opt.hub.catalog import _shared
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -390,6 +391,50 @@ def test_samples_are_named_by_what_is_fired(make: Make) -> None:
     assert samples["usedBy"] == ["problems/p.yaml"]
 
 
+def test_a_sample_file_may_leave_the_rest_to_the_problem(make: Make) -> None:
+    """The shared ``stages`` of docs/reference/problem.md: other problems simulate otherwise."""
+    samples = """gamma_10gev: {generation: {energy: {value: 10, unit: GeV}}}
+gamma_50gev: {generation: {energy: {value: 50, unit: GeV}}}
+of_a_file: {generation: {file: events.hepmc}, simulation: {inherit: false}}
+all_shared: {title: As the problem says}
+"""
+    stages = """stages:
+  generation: {particle: gamma, direction: {distribution: uniform, theta: [80, 100], phi: [0, 360], unit: deg}}
+  simulation: {physics.list: FTFP_BERT}
+"""  # noqa: E501
+    problem = PROBLEM.replace("samples/s.yaml", "samples/bare.yaml").replace("[low, high]", "[g]")
+    problem = problem.replace("[g]", "[gamma_10gev, gamma_50gev]") + stages
+    two = "".join(samples.splitlines(keepends=True)[:2])
+    made = make(
+        {"samples/more.yaml": samples, "samples/bare.yaml": two, "problems/q.yaml": problem}
+    )
+    alone = made.entry("samples", "samples/more.yaml")
+    assert [m["stages"] for m in alone["members"]] == [
+        ["generation"], ["generation"], ["generation", "simulation"], [],
+    ]  # fmt: skip
+    first = alone["members"][0]
+    assert (first["particle"], first["direction"]) == (None, None)
+    assert first["energy"] == {"value": 10, "unit": "GeV"}
+    whole = made.entry("problems", "problems/q.yaml")["samples"][0]
+    assert (whole["particle"], whole["stages"]) == ("gamma", ["generation", "simulation"])
+    assert whole["file"] == "samples/bare.yaml"
+
+
+def test_the_files_a_sample_file_includes_are_among_the_files(
+    make: Make, capsys: pytest.CaptureFixture[str]
+) -> None:
+    changes = {
+        "samples/more.yaml": "low: {generation: !include parts/gun.yaml, simulation: {}}\n",
+        "parts/gun.yaml": "particle: gamma\nenergy: {value: 3, unit: GeV}\n",
+    }
+    made = make(changes)
+    assert "parts/gun.yaml" in made.json["files"]
+    git(made.hub, "rm", "-q", "--cached", "parts/gun.yaml")
+    assert Made(made.hub).status == 1
+    error = capsys.readouterr().err
+    assert "samples/more.yaml" in error and "git does not track parts/gun.yaml" in error
+
+
 def test_a_study_says_what_it_runs(make: Make) -> None:
     study = make().entry("studies", "studies/det/s")
     assert study["authors"] == ["Ben", "Cleo", "Ada"]
@@ -602,6 +647,11 @@ def test_what_differs_between_samples_is_kept(make: Make) -> None:
         {"samples": ["low"], "collections": {"hits": "Barrel"}, "settings": {"window": 1}},
         {"samples": ["high"], "collections": {"hits": "Endcap"}, "settings": {"window": 3}},
     ]
+
+
+def test_values_that_only_python_takes_for_equal_differ() -> None:
+    alike, own = _shared([{"a": {"b": True}, "c": 1}, {"a": {"b": 1}, "c": 1}])
+    assert alike == {"c": 1} and repr(own) == "[{'a': {'b': True}}, {'a': {'b': 1}}]"
 
 
 def test_the_properties_of_a_sample_are_no_stage(make: Make) -> None:

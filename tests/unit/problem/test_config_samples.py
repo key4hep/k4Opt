@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt.problem import ProblemConfigError, parse_problem
+from k4opt.problem import ProblemConfigError, parse_problem, parse_samples
 from k4opt.problem.config import objectives_of
 from tests.support.problems import two_samples
 
@@ -846,3 +846,37 @@ def test_a_shared_stage_a_sample_does_not_use_says_where_it_comes_from(
         "reads it, no role, and no stage that runs; every sample takes stages.simulation, so "
         "define simulation in the samples that use it instead",
     )
+
+
+# --- samples of a file on its own ------------------------------------------------------
+
+
+def test_samples_on_their_own_may_leave_out_what_a_problem_gives() -> None:
+    samples = parse_samples(
+        {
+            "gamma": {"generation": {"energy": {"value": 10, "unit": "GeV"}}},
+            "own": {"simulation": {"inherit": False, "physics.list": "FTFP_BERT"}},
+            "job": {"reconstruction": {"some_argument": 3}},
+            "bare": {},
+        }
+    )
+    assert [list(sample.stages) for sample in samples.values()] == [
+        ["generation"], ["simulation"], ["reconstruction"], [],
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("sample", "message"),
+    [
+        (
+            {"generation": {"energy": {"value": "ten", "unit": "GeV"}}},
+            "samples.a.generation.energy",
+        ),
+        ({"generation": {"particel": "gamma"}}, "particel"),
+        ({"simulation": {"events": 3}}, "is a study's"),
+        ({"digitization": {}}, "digitization"),
+    ],
+)
+def test_what_samples_on_their_own_say_is_checked(sample: dict[str, Any], message: str) -> None:
+    with pytest.raises(ProblemConfigError, match=message):
+        parse_samples({"a": sample})
