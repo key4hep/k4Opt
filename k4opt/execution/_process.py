@@ -55,6 +55,11 @@ _MAIN = (
 _GRACE = 5.0  # seconds a worker has to end after SIGTERM before it is killed
 
 
+# seconds a killed worker may take to be gone; one that waits for a filesystem that does not
+# respond ends only once that wait does, and is left behind
+_KILLED = 10.0
+
+
 # seconds a worker has to set up the session (import, load the evaluators) before it is stopped
 _SETUP = 300.0
 
@@ -278,19 +283,24 @@ class ProcessBackend:
         """End ``workers``, whose tasks ran longer than their time limit, as :meth:`cancel` does. An
         evaluation fails, naming its limit, with what it left. A geometry, and a stage, which
         stops its program itself at its limit, are lost: only k4opt's own work on their files
-        takes that long, on a filesystem that stalls."""
-        for worker in workers:
-            _signal(worker, signal.SIGTERM)
-        deadline = time.monotonic() + _GRACE
+        takes that long, on a filesystem that stalls. So is an evaluation whose worker does not
+        end though it was killed."""
+        self._stop(workers)
         ended: list[Completion] = []
         for worker in workers:
             assert worker.running is not None
             assert worker.began is not None
             handle, spec = worker.running
-            self._end(worker, terminate=False, deadline=deadline)
             elapsed = time.monotonic() - worker.began
             assert spec.timeout is not None
             task, root = spec.task.id, self._roots.get(spec.workspace)
+            if worker.process.returncode is None:
+                lost = InfrastructureLossError(
+                    f"{task.label}: its worker process could not be stopped: it waits for a "
+                    "filesystem that does not respond"
+                )
+                ended.append((handle, lost, Observations()))
+                continue
             if task.kind is not Kind.EVALUATOR:
                 beyond = f"{spec.timeout:g} s"
                 if task.kind is Kind.STAGE:
@@ -374,51 +384,47 @@ class ProcessBackend:
 
     def cancel(self, handles: Collection[Handle]) -> None:
         stopped = set(handles)
-        workers = [w for w in self._workers if w.running and w.running[0] in stopped]
-        for worker in workers:
-            _signal(worker, signal.SIGTERM)
-        deadline = time.monotonic() + _GRACE
-        for worker in workers:
-            self._end(worker, terminate=False, deadline=deadline)
+        self._stop([w for w in self._workers if w.running and w.running[0] in stopped])
 
-    def _end(self, worker: _Worker, terminate: bool = True, deadline: float | None = None) -> int:
-        """End ``worker`` (SIGTERM first if ``terminate``, SIGKILL after the grace period or at
-        ``deadline``), then every process group its task started and its own; its exit status.
-        A worker already ended is left as it is."""
-        if worker not in self._workers:
-            return worker.process.returncode
+    def _end(self, worker: _Worker, terminate: bool = True) -> int:
+        """End ``worker`` as :meth:`_stop` does, unless it ended already; its exit status, that of
+        SIGKILL for one left behind."""
+        if worker in self._workers:
+            self._stop([worker], terminate)
+        status = worker.process.returncode
+        return -signal.SIGKILL if status is None else status
+
+    def _stop(self, workers: Collection[_Worker], terminate: bool = True) -> None:
+        """End ``workers`` at once (SIGTERM first if ``terminate``, SIGKILL after the grace
+        period), then every process group their tasks started and their own. One that is not gone
+        :data:`_KILLED` seconds after SIGKILL is left behind: it does nothing more, since it ends
+        as soon as what it waits for does."""
         if terminate:
-            _signal(worker, signal.SIGTERM)
-        left = _GRACE if deadline is None else max(deadline - time.monotonic(), 0.0)
-        try:
-            worker.process.wait(timeout=left)
-        except subprocess.TimeoutExpired:
-            worker.process.kill()
-            worker.process.wait()
-        with contextlib.suppress(Exception):  # the groups it reported before it ended
-            while worker.connection.poll():
-                message = worker.connection.recv()
-                if message[0] == "started":
-                    worker.groups.add(message[1])
-        # a group outlives its leader while a member lives, so its id is not reused meanwhile
-        for group in (*worker.groups, worker.process.pid):
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(group, signal.SIGKILL)
-        worker.connection.close()
-        self._workers.remove(worker)
-        return worker.process.returncode
+            for worker in workers:
+                _signal(worker, signal.SIGTERM)
+        _await(workers, _GRACE)
+        for worker in workers:
+            _signal(worker, signal.SIGKILL)
+        _await(workers, _KILLED)
+        for worker in workers:
+            with contextlib.suppress(Exception):  # the groups it reported before it ended
+                while worker.connection.poll():
+                    message = worker.connection.recv()
+                    if message[0] == "started":
+                        worker.groups.add(message[1])
+            # a group outlives its leader while a member lives, so its id is not reused meanwhile
+            for group in (*worker.groups, worker.process.pid):
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(group, signal.SIGKILL)
+            worker.connection.close()
+            self._workers.remove(worker)
 
     def close_workspace(self, workspace: str) -> None:
         self._roots.pop(workspace, None)
 
     def close(self) -> None:
         """Stop every worker; the next task starts new ones."""
-        workers = list(self._workers)
-        for worker in workers:
-            _signal(worker, signal.SIGTERM)
-        deadline = time.monotonic() + _GRACE
-        for worker in workers:
-            self._end(worker, terminate=False, deadline=deadline)
+        self._stop(list(self._workers))
         self._roots.clear()
         self._unsent.clear()
 
@@ -441,6 +447,14 @@ def _signal(worker: _Worker, signum: int) -> None:
     if worker.process.poll() is None:
         with contextlib.suppress(ProcessLookupError):
             worker.process.send_signal(signum)
+
+
+def _await(workers: Collection[_Worker], seconds: float) -> None:
+    """Wait until ``workers`` ended, for ``seconds`` at most."""
+    deadline = time.monotonic() + seconds
+    for worker in workers:
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            worker.process.wait(timeout=max(deadline - time.monotonic(), 0.0))
 
 
 def _ended(status: int) -> str:

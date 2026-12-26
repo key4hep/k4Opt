@@ -158,8 +158,9 @@ Put the output on a disk with enough space: each trial of the
 ## Time limits
 
 `timeout` (seconds) in a problem limits every stage and evaluation; a stage or evaluator can set
-its own. A candidate that exceeds it ends as `failed`, and the study goes on. Time limits need
-worker processes.
+its own. A candidate that exceeds it ends as `failed`, and the study goes on. An evaluation that
+cannot be stopped, since it waits for a filesystem that does not respond, is tried again instead.
+Time limits need worker processes.
 
 ## Use a batch system
 

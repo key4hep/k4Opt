@@ -8,6 +8,9 @@ what a test cannot see directly is bounded (:func:`~tests.support.stack.eventual
 from __future__ import annotations
 
 import json
+import os
+import signal
+import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -140,6 +143,45 @@ def test_a_worker_that_ignores_sigterm_is_killed(
     outcome = evaluated(session(evaluator=1.0), tmp_path / "a")
     assert outcome.candidate.status == Status.FAILED
     assert eventually(lambda: not alive(int((marks / "pid").read_text())))
+
+
+def test_a_worker_that_does_not_end_though_it_was_killed_holds_up_no_other(
+    tmp_path: Path, session: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # it waits for a filesystem that does not respond, which no signal ends: its evaluation is
+    # lost, never the candidate's failure, and the session goes on and closes without it
+    stuck: list[subprocess.Popen[bytes]] = []
+
+    class Stuck(subprocess.Popen[bytes]):
+        """A process that, if it is a worker, no signal ends."""
+
+        def send_signal(self, sig: int) -> None:
+            if _process._MAIN not in self.args:
+                super().send_signal(sig)
+            elif self not in stuck:
+                stuck.append(self)
+
+        def wait(self, timeout: float | None = None) -> int:
+            assert timeout is not None or self not in stuck, "it is waited for without end"
+            return super().wait(timeout)
+
+    monkeypatch.setattr(_process, "_KILLED", 0.2, raising=False)
+    monkeypatch.setattr(_process, "_GRACE", 0.2)
+    monkeypatch.setattr(_process.os, "killpg", lambda group, signum: None)
+    probe(monkeypatch, **{"a.p": {"sleep": 600}, "b.p": {}})
+    with monkeypatch.context() as patched:
+        patched.setattr(_process.subprocess, "Popen", Stuck)
+        opened = session(evaluator=0.5)
+        try:
+            says = "gamma/p: its worker process could not be stopped"
+            with pytest.raises(InfrastructureLossError, match=says):
+                evaluated(opened, tmp_path / "a")
+            assert not (tmp_path / "a" / SUMMARY_NAME).exists()  # no verdict
+        finally:
+            for process in stuck:
+                os.kill(process.pid, signal.SIGKILL)
+                subprocess.Popen.wait(process, 10.0)
+    assert evaluated(opened, tmp_path / "b").candidate.status == Status.VALID
 
 
 def test_what_a_task_started_is_stopped_with_it(
