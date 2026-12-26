@@ -622,7 +622,7 @@ def _evaluation(
             ) from None
     request = replace(request, workdir=workdir)
     surrounding = contextlib.nullcontext() if output is None or workdir is None else output(workdir)
-    started = None
+    started, held = None, {}
     try:
         # what its __init__ prints goes where its evaluate() prints
         with surrounding, reading() as opened:
@@ -632,7 +632,6 @@ def _evaluation(
             logged = None if output is None or workdir is None else portable(workdir, root)
             answer = _called(bound, evaluator, request, logged)
             result = result_from(evaluator, answer, measuring.declaration)
-            check_kept_nothing(bound, held)
     except (EvaluationFailed, EvaluationInvalid) as exc:
         # k4opt's EDM4hep reader, which the evaluator read with, cannot be loaded here or was
         # failed by the filesystem: the machine's failure, never the evaluator's verdict on the
@@ -657,6 +656,7 @@ def _evaluation(
         ) from exc
     assert started is not None  # an instance that cannot be created raises
     elapsed = time.perf_counter() - started
+    check_kept_nothing(bound, held)  # whatever its verdict: the next one runs all the same
     _check_result(context, task, measuring, result)
     made = artifacts(task, result, workdir)
     besides = _read_besides(context, spec, root, bound, opened, made_as)

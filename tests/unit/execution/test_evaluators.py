@@ -16,6 +16,7 @@ from k4opt import program
 from k4opt.evaluation import (
     Collection,
     EvaluationContractError,
+    EvaluationFailed,
     EvaluationRequest,
     EvaluationResult,
     Evaluator,
@@ -315,6 +316,27 @@ def test_an_evaluator_that_keeps_values_on_its_class_is_refused(
     with pytest.raises(EvaluationContractError, match=r"changed .*Base\.values, which belongs to"):
         evaluate(spec, [Pooling], tmp_path / "pooling", geometry)
     assert measured(evaluate(spec, [Own], tmp_path / "own", geometry), ECHO).value == 6
+
+
+@pytest.mark.parametrize("verdict", ["invalid", "failed"])
+def test_an_evaluator_that_keeps_values_of_a_candidate_it_gives_up_is_refused(
+    doc: dict[str, Any], tmp_path: Path, geometry: Path, verdict: str
+) -> None:
+    # it changes its class on this way alone: no later candidate would show it
+    class GivingUp(Evaluator):
+        name, version = "test.parameter_echo", "1"
+        settings = {"x": Quantity("mm")}
+        metrics = {ECHO: "1"}
+        values: list[object] = []
+
+        def evaluate(self, request: EvaluationRequest) -> Any:
+            self.values.append(request.settings["x"])
+            if verdict == "invalid":
+                self.invalid("too few events")
+            raise EvaluationFailed("no fit")
+
+    with pytest.raises(EvaluationContractError, match=r"changed .*GivingUp\.values, which"):
+        evaluate(problem(doc, "test.parameter_echo"), [GivingUp], tmp_path / "run", geometry)
 
 
 class FileSize(Evaluator):
