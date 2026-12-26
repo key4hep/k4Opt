@@ -53,7 +53,6 @@ from typing import Any, NoReturn, TextIO
 
 from k4opt.execution import _placement
 from k4opt.execution._placement import jobs_directory, profile_directory, profile_of, writable
-from k4opt.execution._snapshot import PAYLOAD_MARKER
 from k4opt.execution._supervise import supervise
 from k4opt.execution.batch import _relay, htcondor, slurm
 from k4opt.execution.batch._mounts import local_paths
@@ -84,8 +83,9 @@ PROTOCOL = 2
 PAYLOAD = Path(".k4opt") / "payload"
 """The file, in k4opt's checkout, that names its current payload directory (beside it)."""
 
-MARKER = PAYLOAD_MARKER
-"""The file that marks a directory as a payload of k4opt."""
+MARKER = ".k4opt-payload"
+"""The file that marks a directory as a payload of k4opt: the packages the stack lacks, which
+``setup.sh --host`` made."""
 
 DESCRIPTORS = Path("/proc/self/fd")
 """Where a process finds the files it has open, by number, also those that have no name."""
@@ -402,7 +402,7 @@ def enter(
     if recorded is not None:  # its lines hold what the shell's variables did: never by the output
         directory = Path(recorded["environment"]["file"]).parent
     cwd = Path.cwd()
-    if recorded is not None and recorded.get("cwd"):
+    if recorded is not None:
         # where the study's recipe ran: its lines may name files from there (source ./setup.sh).
         # The command's own paths are absolute already
         cwd = Path(recorded["cwd"])
@@ -437,8 +437,7 @@ def enter(
         if recorded is not None:  # where the study keeps its code, and what its jobs were given
             kept = [profile_of(recorded).directory]
             kept.append(Path(recorded["environment"]["file"]))
-            if recorded.get("snapshot") is not None:
-                kept.append(Path(recorded["snapshot"]["root"]))
+            kept.append(Path(recorded["snapshot"]["root"]))
             needed += [path for path in kept if path.exists()]
         elif profile.software is not None:
             needed += [profile.software.script, payload()]
