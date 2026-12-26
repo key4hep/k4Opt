@@ -372,6 +372,8 @@ def test_an_example_holds_all_it_reads_from_and_says_what_else_it_needs(make: Ma
     assert example["sum"]["roles"]["points"] == {"samples": ["low", "high"], "evaluator": "thing"}
     assert "*" not in combined["example"]["yaml"]  # no alias to an anchor that is not there
     assert combined["example"]["needs"] == {"rules": True, "parameters": []}
+    lines = [line.strip() for line in combined["example"]["yaml"].splitlines()]
+    assert "samples: [low, high]" in lines  # short lists stay on one line
 
 
 def test_samples_are_named_by_what_is_fired(make: Make) -> None:

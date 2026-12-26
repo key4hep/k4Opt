@@ -323,7 +323,7 @@ def _evaluator(hub: Hub, path: str, node: ast.ClassDef, module: ast.Module) -> E
     docstring = ast.get_docstring(module) or ast.get_docstring(node) or ""
     stage = declared.one("stage")
     described = paragraphs(docstring)
-    summary = re.sub(r"^`[^`]+`:\s*", "", described[0]) if described else ""
+    summary = re.sub(r"^(`[^`]+`|[\w.]+):\s+", "", described[0]) if described else ""
     summary = _without_example(summary) or summary
     metrics = [
         {"stage": key[0], "name": key[1], "unit": unit}
@@ -473,8 +473,10 @@ class _ExampleDumper(_Dumper):
 
     def _compact(self, node: yaml.CollectionNode, items: list[yaml.Node]) -> yaml.Node:
         plain = all(isinstance(i, yaml.ScalarNode) or i.flow_style for i in items)
-        length = len(yaml.serialize(node, Dumper=yaml.SafeDumper, width=10**6)) if plain else 0
-        node.flow_style = plain and length <= self.WIDTH
+        node.flow_style = plain  # as it would be on one line, to measure it
+        if plain:
+            line = yaml.serialize(node, Dumper=yaml.SafeDumper, width=10**6)
+            node.flow_style = len(line) <= self.WIDTH
         return node
 
     def represent_sequence(self, tag: str, sequence: Any, flow_style: Any = None) -> yaml.Node:
