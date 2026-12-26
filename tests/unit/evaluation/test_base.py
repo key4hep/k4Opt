@@ -410,7 +410,9 @@ def test_a_quantity_too_small_to_express_is_refused(value: object) -> None:
 def test_a_required_quantity_must_be_given_and_is_a_float() -> None:
     with pytest.raises(EvaluationContractError, match=r"missing \['threshold'\]"):
         Gated().check(EvaluationRequest(settings={"radius": 1800.0}))
-    with pytest.raises(EvaluationContractError, match=r"settings\.threshold: expected float"):
+    with pytest.raises(
+        EvaluationContractError, match=r"settings\.threshold \(Energy of a hit\): expected float"
+    ):
         Gated().check(EvaluationRequest(settings={"threshold": "70 keV"}))
 
 
