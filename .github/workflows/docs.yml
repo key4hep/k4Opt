@@ -72,6 +72,11 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: docs
     runs-on: ubuntu-latest
+    # Pages takes one deployment at a time and refuses another: merges close together wait in line,
+    # and of those that wait only the newest is published
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
     permissions:
       pages: write
       id-token: write
