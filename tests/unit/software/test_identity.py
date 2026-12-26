@@ -349,3 +349,20 @@ def test_what_is_not_a_build_is_refused(key: str, value: Any, message: str) -> N
     data = {**Build.of(None).to_dict(), key: value}
     with pytest.raises(SoftwareError, match=message):
         Build.from_dict(data)
+
+
+def test_a_path_into_the_copies_of_a_study_is_compared_without_where_they_are() -> None:
+    def digests(output: str = "/eos/runs", **variables: str) -> dict[str, str]:
+        given = {n: v.replace("@", f"{output}/.k4opt/snapshots/") for n, v in variables.items()}
+        return dict(Software.now(given, []).variables)
+
+    one, two, new = (f"@build-{digit * 16}" for digit in "012")
+    given = {"PATH": f"{one}/bin:{two}/bin", "MINE": f"a={one}/x", "CLDCONFIG": f"{new}/CLDConfig"}
+    first = digests(**given)
+    assert digests("/tmp/other/runs", **given) == first
+    # which build a variable leads to, and which comes first
+    assert digests(**given | {"MINE": f"a={two}/x"})["MINE"] != first["MINE"]
+    assert digests(**given | {"PATH": f"{two}/bin:{one}/bin"})["PATH"] != first["PATH"]
+    # an edit in a CLDConfig that nothing else leads to: the files read say it
+    edited = digests(**given | {"CLDCONFIG": f"@build-{'3' * 16}/CLDConfig"})
+    assert edited == first != digests(**given | {"CLDCONFIG": f"{one}/CLDConfig"})

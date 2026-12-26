@@ -5,8 +5,11 @@ see it (no Key4hep, no HTCondor)."""
 from __future__ import annotations
 
 import argparse
+import gzip
+import hashlib
 import importlib.machinery
 import io
+import itertools
 import json
 import os
 import pwd
@@ -32,6 +35,7 @@ from k4opt.execution import (
     _environment,
     _placement,
     _restart,
+    _reuse,
     _snapshot,
     _where,
     profiles,
@@ -39,10 +43,12 @@ from k4opt.execution import (
 from k4opt.execution import cli as execution_cli
 from k4opt.execution._environment import Frozen
 from k4opt.execution.profiles import Profile, ProfileError, profile_named
+from k4opt.software.observe import Footprint, identity
 from k4opt.software.recipe import Recipe, launcher
 from k4opt.terminal import Steps
 from k4opt.workspace import find_root
 from tests.support.batch import launch_of
+from tests.support.shell import write
 
 STUDY = '{\n  "schema": "k4opt.study/1",\n  "id": "1"\n}\n'
 CANDIDATE = '{\n  "schema": "k4opt.run/1",\n  "id": "2"\n}\n'
@@ -1713,3 +1719,71 @@ def test_who_can_read_the_values_is_looked_at_also_where_the_user_is_not_known(
     done.stdout = f"{rights}  system:anyuser rl\n"
     with pytest.raises(RunError, match="can be read by system:anyuser, "):
         _placement.private(where)
+
+
+def test_what_a_stage_read_in_another_study_s_copies_is_looked_for_in_this_one_s(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # beside an output of any name, and on another machine, whose own disks are not looked at here
+    old, new = (tmp_path / each / ".k4opt" / "snapshots" for each in ("x=1, a;b", "new"))
+    monkeypatch.setattr(_reuse, "checkable_here", lambda ran: lambda path: False)
+    a, b, c, d, e = (f"{digit * 16}" for digit in "abcde")
+    run = tmp_path / "x=1, a;b" / "scan" / "trial"
+    checks = itertools.count()
+
+    def held(files: dict[str, str], missing: tuple[str, ...] = ()) -> str | None:
+        """Why a stage that read ``files`` of the first study does not stand in, less what is
+        said of every one."""
+        for name, text in files.items():
+            write(old / name, text)
+        read = {str(old / name): identity(str(old / name)) for name in files}
+        said = Footprint("files", read, tuple(str(old / name) for name in missing)).to_dict()
+        # of its own: a file written again within a tick of the kernel's clock is not told apart
+        path = run / f"footprint-{next(checks)}"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(gzip.compress(json.dumps(said).encode()))
+        footprint = (path, hashlib.sha256(path.read_bytes()).hexdigest())
+        observed = {"level": "files", "complete": True}
+        why = _reuse.Source(
+            path, 1, "", "", "", run, None, observed, footprint, True, True, ran={"host": "other"}
+        ).refused()
+        return None if why is None else why.removeprefix("what its stage read differs now: ")
+
+    # the build in /one was edited, the one in /two was not; both have a table
+    made = {f"build-{a}": "/one", f"build-{b}": "/two", f"python-{d}": "/tools"}
+    launch = {"schema": _placement.SCHEMA, "snapshot": {"originals": made}}
+    write(run.parent.parent / "launch.json", json.dumps(launch))
+    # nearer ones of other programs
+    write(run / "launch.json", "// an editor's\n{}")
+    write(run.parent / "launch.json", '{"version": "0.2.0"}')
+    for name, text in {
+        f"workspace-{b}/calib": "1",
+        f"python-{a}/pkg.py": "1",
+        f"python-{e}/cuts.txt": "2",
+        f"python-{e}/tool.py": "1",
+        f"build-{c}/table": "1",
+        f"build-{c}/edited": "2",
+        f"build-{b}/table": "2",
+    }.items():
+        write(new / name, text)
+    snapshot = {
+        "root": str(new),
+        "workspace": f"workspace-{b}",
+        "software": [f"python-{a}", f"python-{e}", f"build-{b}", f"build-{c}"],
+        "originals": {f"build-{c}": "/one", f"build-{b}": "/two", f"python-{e}": "/tools"},
+    }
+    monkeypatch.setattr(_where, "_LAUNCH", [{"snapshot": snapshot}])
+    same = {f"workspace-{a}/calib": "1", f"python-{a}/pkg.py": "1"}
+    same |= {f"build-{a}/table": "1", f"build-{b}/table": "2", f"python-{d}/tool.py": "1"}
+    assert held(same, (f"build-{a}/lib/libY.so",)) is None
+    assert held({f"workspace-{a}/calib": "0"}) == f"{new}/workspace-{b}/calib changed"
+    assert held({f"python-{d}/cuts.txt": "1"}) == f"{new}/python-{e}/cuts.txt changed"
+    assert held({f"build-{a}/edited": "1"}) == f"{new}/build-{c}/edited changed"
+    assert held({}, (f"build-{a}/table",)) == f"{new}/build-{c}/table appeared"
+    # other packages, or a build of another directory: where the file would be is not known
+    for other in (f"python-{b}/pkg.py", f"build-{d}/table"):
+        assert held({other: "1"}) == f"{old}/{other} could not be identified"
+    # two files that are one now: not both can be what they were
+    both = {f"workspace-{a}/calib": "1", f"workspace-{c}/calib": "0"}
+    for files in (both, dict(reversed(both.items()))):
+        assert held(files) == f"{new}/workspace-{b}/calib could not be identified"

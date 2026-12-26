@@ -24,6 +24,7 @@ from k4opt.execution.cli import Steps, _started_here
 from tests.support.fake_slurm import FakeSlurm
 from tests.support.shell import Shell, write
 from tests.support.stack import FAKE_STACK
+from tests.support.tracing import needs_tracing
 
 GEOMETRY = Path(__file__).parents[2] / "fixtures" / "geometry" / "mini_geo"
 MARKER = "a-value-no-one-else-may-read"
@@ -428,3 +429,76 @@ def test_a_resume_where_no_study_is_copies_nothing(tmp_path: Path, slurm: FakeSl
         said, _ = (refused := scan.start(on, "--resume")).communicate(timeout=60)
         assert refused.returncode == 1 and "holds no study to resume" in said, said
     assert not (scan.output.parent / ".k4opt").exists()
+
+
+@needs_tracing
+def test_a_study_elsewhere_reuses_a_stage_unless_a_file_it_read_changed(
+    tmp_path: Path, slurm: FakeSlurm
+) -> None:
+    """Each study has copies of its own, and those of the first never change: what a job read there
+    is compared with this study's copy of the same file, a module Python has compiled included."""
+    scan = Scan(tmp_path, slurm)
+    tools = tmp_path / "tools"
+    write(tools / "mytool.py", "A = 1\n")
+    write(tools / "notes.txt", "one\n")
+    scan.shell.path[:0] = [str(FAKE_STACK / "python"), str(tools)]
+    fake = FAKE_STACK / "bin" / "k4run"
+    runs_the_job = f"""\
+        #!/usr/bin/env python3
+        import runpy, sys
+        if "--dry-run" not in sys.argv:
+            runpy.run_path(sys.argv[1])
+        runpy.run_path({str(fake)!r}, run_name="__main__")
+        """
+    write(tmp_path / "stack" / "k4run", runs_the_job).chmod(0o755)
+    path = scan.shell.variables["PATH"]
+    scan.shell.variables["PATH"] = f"{tmp_path / 'stack'}:{FAKE_STACK / 'bin'}:{path}"
+    study, problem = scan.workspace / "studies" / "scan.yaml", scan.workspace / "problems/p.yaml"
+    text = study.read_text().replace("stage: analysis", "sample: gamma, stage: reconstruction")
+    write(study, text + "seed: 42\nevents: {gamma: 2}\n")
+    versions = '"evaluators/versions.py:Versions"'
+    text = problem.read_text().replace(
+        versions, f"{versions}, stage: reconstruction, samples: [gamma]"
+    )
+    write(problem, text + SAMPLE + "    reconstruction: {executor: k4run, options: reco/job.py}\n")
+    evaluator = scan.workspace / "evaluators" / "versions.py"
+    code = evaluator.read_text().replace(
+        '{("analysis", "a"): "mm"}', '{"a": "mm"}; stage = "reconstruction"'
+    )
+    given = 'return {("analysis", "a"): request.settings["x"]}'
+    write(evaluator, code.replace(given, 'return {"a": [request.settings["x"]] * 2}'))
+    job = """
+        import sys
+        from pathlib import Path
+        here = Path(__file__).parent
+        sys.path.insert(0, str(here))
+        import thresholds
+        print((here / "calibration.txt").read_text())
+        """
+    write(scan.workspace / "reco" / "job.py", job)
+    write(scan.workspace / "reco" / "thresholds.py", "LOW = 1\n")
+    write(scan.workspace / "reco" / "calibration.txt", "1\n")
+    # the outputs are reached through a link, as a home's directory on EOS is
+    link = tmp_path / "link"
+    link.symlink_to(scan.output.parent.parent)
+    first = link / scan.output.parent.name / scan.output.name
+    # the second trial's job reads what the first's made Python keep of the module
+    scan.say("optimize", str(study), "--output", str(first), "--trials", "2")
+
+    def reused(name: str) -> dict[str, bool]:
+        output = link / name / "scan"
+        output.parent.mkdir()
+        options = ("--reuse", str(first), "--trials", "2")
+        scan.say("optimize", str(study), "--output", str(output), *options)
+        summary = json.loads((output / "trial-000001" / "summary.json").read_text())
+        stages = summary["samples"]["gamma"]["stages"]
+        return {name: "reused" in stages[name] for name in ("simulation", "reconstruction")}
+
+    write(scan.workspace / "evaluators" / "helper.py", "WHERE = 'after'\n")  # which neither read
+    write(tools / "notes.txt", "two\n")  # nor this, beside a module
+    assert reused("same") == {"simulation": True, "reconstruction": True}
+    write(scan.workspace / "reco" / "calibration.txt", "2\n")
+    assert reused("calibration") == {"simulation": True, "reconstruction": False}
+    write(scan.workspace / "reco" / "calibration.txt", "1\n")
+    write(scan.workspace / "reco" / "thresholds.py", "LOW = 2\n")
+    assert reused("module") == {"simulation": True, "reconstruction": False}

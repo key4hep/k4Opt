@@ -75,6 +75,8 @@ from k4opt.errors import K4OptError, is_file, is_io_failure
 from k4opt.evaluation import Artifact
 from k4opt.execution._files import Made, Observed, snapshot
 from k4opt.execution._kept import KEPT, KeptStage, read_stage, stage_files
+from k4opt.execution.batch import LAUNCH_NAME
+from k4opt.execution.errors import RunError
 from k4opt.frozen import FrozenMap, Json
 from k4opt.hashing import Stat, sha256_of
 from k4opt.problem.config import parse_problem
@@ -85,7 +87,8 @@ from k4opt.record.results import DONE, TaskResult
 from k4opt.record.signature import SIGNATURE, digest
 from k4opt.record.write import SUMMARY_NAME
 from k4opt.software import SoftwareError
-from k4opt.software.observe import load
+from k4opt.software.identity import IN_COPY
+from k4opt.software.observe import Footprint, load
 
 REUSED = "reused"
 """Where a reused stage's provenance says where its output comes from."""
@@ -114,6 +117,84 @@ def checkable_here(ran: object, mountinfo: str | None = None) -> Callable[[str],
         return undeclared(path) and not (told and local_paths([Path(path)], told))
 
     return here
+
+
+def _launched(footprint: Path) -> Mapping[str, Any]:
+    """The copies (``snapshot``) of the study whose stage the file ``footprint`` is of, as its
+    ``launch.json`` says; empty for one that ran without. That is in the study's directory, any
+    number of levels up (``inner/trial-000000`` of a nested one). A file of that name that is not
+    k4opt's says nothing."""
+    from k4opt.execution._placement import SCHEMA, read_launch
+
+    for directory in footprint.parents:
+        try:
+            launch = read_launch(directory / LAUNCH_NAME)
+        except RunError:  # another program's; without its own, a stage in a copy may run again
+            continue
+        if launch is not None and launch.get("schema") == SCHEMA:
+            return launch.get("snapshot") or {}
+    return {}
+
+
+def _of_this_study(footprint: Footprint, before: Mapping[str, Any]) -> tuple[Footprint, set[str]]:
+    """``footprint``, of a study that ran from the copies ``before``, with each path in a copy
+    (:mod:`k4opt.execution._snapshot`) as the same path in this study's: that copy never changes,
+    whatever became of the files it was made from. Also the paths that are so of this study, on
+    whatever machine the stage ran.
+
+    A study has one copy of its workspace. A build, or a directory of modules, is the one now copied
+    from the same directory; other software is the same only in a copy of the same name, which is
+    that of its content. What is in none of these is read with no identity, so that the footprint
+    does not hold; so is a file that two of its paths lead to, if they were not alike."""
+    from k4opt.execution._where import launched_with
+
+    copies = (launched_with() or {}).get("snapshot") or {}
+    originals = before.get("originals") or {}
+    built = {original: name for name, original in (copies.get("originals") or {}).items()}
+    read: dict[str, str | None] = {}
+    ours: set[str] = set()
+
+    def note(path: str, then: str | None) -> None:
+        read[path] = then if read.get(path, then) == then else None
+
+    def now(path: str) -> str | None:
+        """Where ``path`` is in this study, ``None`` if nowhere, or if it is not compared."""
+        found = IN_COPY.match(path)
+        if found is None:
+            return path
+        name, below = found["name"], path[found.end() :]
+        if found["kind"] == "workspace":
+            to = copies.get("workspace")
+        else:
+            same = name if name in copies.get("software", ()) else None
+            to = built.get(originals.get(name), same)
+        at = None if to is None else f"{copies['root']}/{to}{below}"
+        if at is None:
+            note(path, None)
+        ours.add(at or path)
+        return at
+
+    paths = {*footprint.read, *footprint.missing, *footprint.found, *footprint.denied}
+    at = {path: there for path in sorted(paths) if (there := now(path)) is not None}
+
+    def asked(of: Mapping[str, tuple[str, ...]]) -> dict[str, tuple[str, ...]]:
+        said: dict[str, tuple[str, ...]] = {}
+        for path, how in of.items():
+            if path in at:
+                said[at[path]] = tuple(dict.fromkeys([*said.get(at[path], ()), *how]))
+        return said
+
+    for path, then in footprint.read.items():
+        if path in at:
+            note(at[path], then)
+    moved = replace(
+        footprint,
+        read=read,
+        missing=tuple(at[path] for path in footprint.missing if path in at),
+        found=asked(footprint.found),
+        denied=asked(footprint.denied),
+    )
+    return moved, ours
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,8 +256,12 @@ class Source:
                 return f"its footprint {path} is not the file its record names"
             # what its stage read where it ran: on another machine, what lies on its own disks
             # and its system's files are that machine's, not to be found the same here
-            changes = load(path).changes(where=checkable_here(self.ran))
-        except (OSError, SoftwareError) as exc:
+            here = checkable_here(self.ran)
+            footprint, ours = _of_this_study(load(path), _launched(path))
+            changes = footprint.changes(
+                where=None if here is None else lambda each: each in ours or here(each)
+            )
+        except (OSError, RunError, SoftwareError) as exc:
             return f"its footprint cannot be read: {exc}"
         if changes:
             return f"what its stage read differs now: {'; '.join(changes)}"

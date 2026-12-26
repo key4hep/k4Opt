@@ -32,6 +32,9 @@ An empty entry of ``headers`` or ``python`` (the trailing ``:`` ``k4_local_repo`
 it is: it would name the working directory, where any script beside a study would change what the
 study ran on. An entry ``.`` names it on purpose.
 
+Two directories on ``PYTHONPATH`` with the same modules may differ in the data beside them (a table
+a module reads), so each of them is identified by where it is too: which comes first counts.
+
 An entry that is a file is its content, whatever its role (a ``.zip`` on ``PYTHONPATH``). An entry
 with more than :data:`MAX_FILES` files or :data:`MAX_BYTES` bytes is identified by each file's
 size and mtime rather than by its content, which would be read on every session; :class:`Local`
@@ -351,6 +354,9 @@ def _replaced(
 ) -> tuple[str, tuple[Local, ...]]:
     kept: list[str] = []
     local: list[Local] = []
+    # directories of the same modules may hold other data beside them, which no content here says:
+    # which of them comes first then counts, so each is named by its place too
+    places: dict[str, dict[int, str]] = {}
     for given in entries:
         entry = given
         if not os.path.isabs(given) and (role != "files" or "/" in given):
@@ -372,6 +378,12 @@ def _replaced(
         found = replace(seen[(role, entry)], variable=variable)
         local.append(found)
         kept.append(_TOKEN.format(found.sha256))
+        if variable == "PYTHONPATH":
+            places.setdefault(found.sha256, {})[len(kept) - 1] = entry
+    for alike in places.values():
+        if len({os.path.realpath(entry) for entry in alike.values()}) > 1:
+            for at, entry in alike.items():
+                kept[at] += f"={entry}"
     return os.pathsep.join(kept), tuple(local)
 
 

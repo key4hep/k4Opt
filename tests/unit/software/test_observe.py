@@ -8,6 +8,8 @@ import gzip
 import hashlib
 import json
 import os
+import py_compile
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -680,6 +682,121 @@ def test_python_s_own_cache_is_no_name_of_a_directory(tmp_path: Path) -> None:
 def test_a_compiled_module_is_never_missing_whoever_makes_it(tmp_path: Path) -> None:
     cached = tmp_path / "__pycache__" / "helper.cpython-314.pyc"
     assert footprint(traces(tmp_path / "raw", failed(cached)), "files", []).missing == ()
+
+
+@pytest.mark.parametrize("compiled", ["helper", "helper.v2"])
+@pytest.mark.parametrize("optimized", ["", ".opt-1"])
+def test_a_compiled_module_that_was_read_is_compared_by_its_source(
+    tmp_path: Path, compiled: str, optimized: str
+) -> None:
+    """Also under the name it was opened by, through a link."""
+    real, link = tmp_path / "real", tmp_path / "link"
+    (real / "__pycache__").mkdir(parents=True)
+    link.symlink_to(real)
+    name = f"{compiled}.py"
+    (real / name).write_text("LOW = 1\n")
+    cached = Path("__pycache__") / f"{compiled}.cpython-314{optimized}.pyc"
+    (real / cached).write_bytes(b"compiled")
+    by_link = f'openat(AT_FDCWD</work>, "{link / cached}", O_RDONLY) = 3<{real / cached}>'
+    run = traces(tmp_path / "raw", by_link)
+    found = footprint(run, "files", [])
+    assert set(found.read) == {str(real / name), str(link / name)} and not found.changes()
+    (real / name).write_text("LOW = 2\n")  # Python compiles it at the next import, not now
+    assert sorted(found.changes()) == [f"{link / name} changed", f"{real / name} changed"]
+    (real / name).unlink()  # a module that is there only compiled
+    assert set(footprint(run, "files", []).read) == {str(real / cached), str(link / cached)}
+
+
+def test_a_module_compiled_in_a_directory_of_one_s_own_is_compared_by_its_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prefix = tmp_path / "pyc"
+    monkeypatch.setattr(sys, "pycache_prefix", str(prefix))  # PYTHONPYCACHEPREFIX
+    source = tmp_path / "helper.v2.py"
+    source.write_text("LOW = 1\n")
+    cached = Path(f"{prefix}{tmp_path}", "helper.v2.cpython-314.pyc")
+    cached.parent.mkdir(parents=True)
+    cached.write_bytes(b"compiled")
+    other = cached.with_name("other.cpython-314.pyc")
+    found = footprint(traces(tmp_path / "raw", opened(cached), failed(other)), "files", [])
+    assert set(found.read) == {str(source)} and found.missing == ()
+    source.write_text("LOW = 2\n")
+    assert found.changes() == [f"{source} changed"]
+
+
+@pytest.mark.parametrize("mode", list(py_compile.PycInvalidationMode))
+def test_a_module_that_ran_as_compiled_from_an_earlier_source_is_known_by_that_too(
+    tmp_path: Path, mode: py_compile.PycInvalidationMode
+) -> None:
+    source = tmp_path / "helper.py"
+    source.write_text("LOW = 1\n")
+    os.utime(source, (10**9, 10**9))
+    cached = Path(str(py_compile.compile(str(source), invalidation_mode=mode)))
+    raw = traces(tmp_path / "raw", STARTED, opened(cached))
+    before = footprint(raw, "files", [])
+    time.sleep(0.05)  # past a tick of the kernel's clock
+    source.write_text("LOW = 2\n")  # of the same size and time
+    os.utime(source, (10**9, 10**9))
+    run = [sys.executable, "-c", "import helper; print(helper.LOW)"]
+    ran = subprocess.run(run, cwd=tmp_path, capture_output=True, text=True, check=True).stdout
+    unnoticed = mode is not py_compile.PycInvalidationMode.CHECKED_HASH
+    assert ran == ("1\n" if unnoticed else "2\n")  # what Python itself does
+    found = footprint(raw, "files", [])
+    assert before.changes() == [f"{source} changed"]
+    assert (str(cached) in found.read) is unnoticed and str(source) in found.read
+    if unnoticed:  # compiled again, it is another module
+        assert found.changes() == []
+        cached.unlink()
+        assert found.changes() == [f"{cached} went"]
+
+
+def test_a_module_compiled_unchecked_is_known_by_that_however_late_it_was_made(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "helper.py"
+    source.write_text("LOW = 1\n")
+    never = py_compile.PycInvalidationMode.UNCHECKED_HASH
+    cached = Path(str(py_compile.compile(str(source), invalidation_mode=never)))
+    source.write_text("LOW = 2\n")
+    os.utime(cached, (2**32, 2**32))  # copied since, say
+    found = footprint(traces(tmp_path / "raw", STARTED, opened(cached)), "files", [])
+    assert {str(source), str(cached)} <= set(found.read)
+
+
+def test_a_module_the_run_changed_stays_unknown_where_its_compiled_file_is_elsewhere(
+    tmp_path: Path,
+) -> None:
+    package, cache = tmp_path / "package", tmp_path / "cache"
+    package.mkdir()
+    cache.mkdir()
+    (package / "__pycache__").symlink_to(cache)
+    source, name = package / "helper.py", "helper.cpython-314.pyc"
+    source.write_text("LOW = 2\n")
+    (cache / name).write_bytes(b"compiled")
+    raw = traces(
+        tmp_path / "raw",
+        STARTED,
+        opened(source),
+        f'openat(AT_FDCWD</work>, "{source}", O_WRONLY|O_TRUNC) = 3<{source}>',
+        f'openat(AT_FDCWD</work>, "{package}/__pycache__/{name}", O_RDONLY) = 3<{cache / name}>',
+    )
+    assert f"{source} could not be identified" in footprint(raw, "files", []).changes()
+
+
+def test_any_other_file_where_modules_are_compiled_is_an_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prefix, modules = tmp_path / "pyc", tmp_path / "modules"
+    monkeypatch.setattr(sys, "pycache_prefix", str(prefix))
+    for directory in (prefix, modules):
+        directory.mkdir()
+    data, compiled = prefix / "calib.txt", Path(f"{prefix}{modules}")  # that directory's modules
+    unfinished = compiled / "helper.cpython-314.pyc.140234"
+    raw = traces(tmp_path / "raw", STARTED, *map(failed, (data, compiled, unfinished)))
+    found = footprint(raw, "files", [])
+    assert found.missing == (str(data),)
+    data.touch()
+    assert found.changes() == [f"{data} appeared"]
 
 
 def test_what_could_not_be_identified_never_holds(tmp_path: Path) -> None:

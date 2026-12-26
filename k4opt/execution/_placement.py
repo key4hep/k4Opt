@@ -98,8 +98,8 @@ class Copied:
     files of the workspace that were ``left`` out as ones that hold credentials, by their names,
     what git said of what was copied (``checkouts``, by the directory of the copy below ``root``),
     where the software lies that stays in place, not copied (``kept``), what the copies of local
-    builds and of k4opt were made from (``originals``, by the directory of the copy below ``root``),
-    and, as it is made, the environment of the ``software``."""
+    builds, of directories of modules and of k4opt were made from (``originals``, by the directory
+    of the copy below ``root``), and, as it is made, the environment of the ``software``."""
 
     root: Path
     workspace: str
@@ -1049,6 +1049,7 @@ def copied(
     for at, original in originals.items():
         if (said := checkout_of(Path(original), holds[at])) is not None:
             checkouts[at] = said
+    originals.update(made.code)
     return Copied(
         into,
         part.name,
@@ -1394,7 +1395,7 @@ def _software(environment: Sequence[str], copy: Copied, style: Style) -> list[st
     shown += [homed(path) + style.dim(f"  ({name})") for path, name in used]
     said = style.dim(_counted(copy.counts.get("software")))
     shown.append(f"k4opt and your Python packages{said}, copied")
-    built = [homed(path) for at, path in copy.originals.items() if "/" not in at]  # but k4opt
+    built = [homed(path) for at, path in copy.originals.items() if at.startswith("build-")]
     shown += [each + style.dim("  (yours, copied)") for each in built]
     for path in copy.kept:
         shown.append(homed(path) + style.dim(f"  (not copied: do not change it){copy.why(path)}"))
