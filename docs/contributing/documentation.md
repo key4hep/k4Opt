@@ -71,7 +71,7 @@ and only files that git tracks are read. The file (`k4opt.hub/1`) holds:
 | `files` | the SHA-256 and the text of every file the entries are made of |
 | `studies` | question, status and topics, and each configuration with its commands |
 | `problems` | geometry, rules, parameters, samples, and each evaluator with its settings and its metrics |
-| `samples` | what each sample file fires, and which stages run |
+| `samples` | what each sample file gives: what is fired, and which stages it writes (a problem's [`stages`](../reference/problem.md#stages) may add the rest) |
 | `evaluators` | what each evaluator says it measures, where it applies, and what it declares |
 
 - `null` means that the source does not say.

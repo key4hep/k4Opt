@@ -16,7 +16,7 @@ from typing import Any
 
 from k4opt.errors import K4OptError
 from k4opt.execution import named_files
-from k4opt.frozen import thaw
+from k4opt.frozen import same_json, thaw
 from k4opt.hub.checkout import (
     DOCS,
     FORMAT,
@@ -33,7 +33,7 @@ from k4opt.hub.evaluators import code_files, evaluator_entry, implementations, l
 from k4opt.hub.maps import map_alone, map_of
 from k4opt.optimization import StrategySpec, StudySpec, load_strategy, load_study
 from k4opt.optimization.studymap import study_map
-from k4opt.problem import ProblemSpec, Sample, parse_problem, read_problem
+from k4opt.problem import ProblemSpec, Sample, parse_samples, read_problem
 from k4opt.yamlio import Composed, compose
 
 type Names = Mapping[str, str]
@@ -50,7 +50,7 @@ _PARTICLES = {
 
 
 def _member(sample: Sample, file: str | None) -> Entry:
-    """One sample: what is fired, and the stages that run."""
+    """One sample: what is fired, and its stages, as far as they are given."""
     generation: Any = sample.to_dict().get("generation") or {}
     return {
         "name": sample.name,
@@ -86,46 +86,28 @@ def _samples_title(members: list[Entry]) -> str | None:
     return text[:1].upper() + text[1:] + (f", {energies}" if energies else "")
 
 
-def _parsed_samples(data: Any) -> list[Sample]:
-    """The samples a file of them holds, read as those of a problem that measures each."""
-    if not isinstance(data, dict) or not data:
-        raise HubError("must hold samples by name")
-    measured = {
-        f"any_{index}": {
-            "implementation": "any.py:Any",
-            "stage": "reconstruction" if "reconstruction" in (stages or {}) else "simulation",
-            "samples": [name],
-        }
-        for index, (name, stages) in enumerate(data.items())
-    }
-    problem = parse_problem(
-        {
-            "schema_version": "k4opt.problem/v1alpha1",
-            "name": "samples",
-            "geometry": "any",
-            "parameters": {"any": {"type": "continuous", "targets": {"geometry": "any"}}},
-            "samples": data,
-            "evaluators": measured,
-        }
-    )
-    return list(problem.samples.values())
-
-
-def _samples(hub: Hub) -> list[Entry]:
-    found = []
+def _samples(hub: Hub) -> tuple[list[Entry], set[str]]:
+    """The entries of the sample files, and every file they are written in."""
+    found, files = [], set()
     for path in hub.files("samples", "*.yaml"):
         entry: Entry = {"key": path, "title": path, "note": note(hub.text(path))}
         entry |= {"members": [], "usedBy": []}
         with _naming(hub, path):
-            data = compose(hub.root / path, hub.root).data
-            entry["members"] = [_member(sample, path) for sample in _parsed_samples(data)]
+            composed = compose(hub.root / path, hub.root)
+            if not isinstance(composed.data, dict) or not composed.data:
+                raise HubError("must hold samples by name")
+            given = parse_samples(composed.data).values()
+        written = {path, *(source.name for source in composed.sources)}
+        hub.check_tracked(written, f"{path} includes files")
+        files |= written
+        entry["members"] = [_member(sample, path) for sample in given]
         entry["title"] = (
             hub.titles.get(path)
             or _samples_title(entry["members"])
             or first_sentence(entry["note"])
         ) or path
         found.append(entry)
-    return found
+    return found, files
 
 
 @contextmanager
@@ -192,7 +174,7 @@ def _shared(given: Sequence[Any]) -> tuple[Entry, list[Entry]]:
     alike = {
         key: value
         for key, value in first.items()
-        if all(key in each and each[key] == value for each in others)
+        if all(key in each and same_json(each[key], value) for each in others)
     }
     return alike, [{k: v for k, v in each.items() if k not in alike} for each in given]
 
@@ -450,9 +432,8 @@ def inventory(hub: Hub) -> Entry:
     evaluators = sorted(entries.values(), key=lambda entry: entry["key"])
     for each in evaluators:
         each["map"] = map_alone(each, evaluators)
-    samples = _samples(hub)
-    files = {path for e in evaluators for path in (e["file"], *e["helpers"])}
-    files |= {sample["key"] for sample in samples}
+    samples, files = _samples(hub)
+    files |= {path for e in evaluators for path in (e["file"], *e["helpers"])}
     problems, studies = [], []
     for path in hub.files("problems", "*.yaml"):
         entry, read = _problem(hub, path, keys)

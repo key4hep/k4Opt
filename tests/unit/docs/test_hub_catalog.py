@@ -148,6 +148,20 @@ def test_a_study_page_keeps_its_topics_as_tags(catalog: tuple[ModuleType, Path])
     )
 
 
+def test_only_links_are_rewritten(catalog: tuple[ModuleType, Path]) -> None:
+    module, _ = catalog
+    code = "```python\nops[i](x)\n[name]: x\n```\n\n~~~\nops[i](x)\n~~~\n\n"
+    code += "and `ops[i](x)`, ``a`b[i](x)``\n"
+    text = f"{code}[`scan`](scan.yaml) ![A][fig] ![Plot] [text][file]\n\n"
+    text += "[fig]: a.png\n[plot]: b.png\n[file]: c\n"
+    page = "https://github.com/key4hep/k4OptHub/blob/abc/studies/a"
+    raw = "https://raw.githubusercontent.com/key4hep/k4OptHub/abc/studies/a"
+    assert module._absolute_links(text, "studies/a", module.Source("abc")) == (
+        f"{code}[`scan`]({page}/scan.yaml) ![A][fig] ![Plot] [text][file]\n\n"
+        f"[fig]: {raw}/a.png\n[plot]: {raw}/b.png\n[file]: {page}/c\n"
+    )
+
+
 def test_the_index_shows_the_question_and_the_pin(catalog: tuple[ModuleType, Path]) -> None:
     _, explore = catalog
     index = (explore / "index.md").read_text()
