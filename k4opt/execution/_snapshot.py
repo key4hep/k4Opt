@@ -265,7 +265,29 @@ def make(
     (written aside, then renamed), also when two processes make it at once. ``progress`` is told
     how many of the files were copied, and of how many, as they are. Raises
     :class:`~k4opt.execution.RunError` if ``files`` take more than ``limit`` bytes, or the part
-    cannot be written."""
+    cannot be written. Files written meanwhile are copied again, a few times: k4opt's own output
+    may go to a file of the workspace (``> run.log``, ``| tee run.log``)."""
+    for _ in range(TRIES - 1):
+        with contextlib.suppress(_WrittenError):
+            return _make(kind, files, into, limit, progress)
+    return _make(kind, files, into, limit, progress)
+
+
+TRIES = 3
+"""How often files that are written while they are copied are copied, before that is an error."""
+
+
+class _WrittenError(RunError):
+    """A file changed while it was copied."""
+
+
+def _make(
+    kind: str,
+    files: Mapping[str, Path],
+    into: Path,
+    limit: int | None,
+    progress: Callable[[int, int], None] | None,
+) -> Part:
     links = links_of(files)  # once: what is named and what is copied are the same links
     try:
         if limit is not None:  # before any is read
@@ -300,7 +322,7 @@ def make(
                 relative, path = copies[copied]
                 written = copied.result()  # the first error stops the copy
                 if relative not in links and written != hashes[relative]:
-                    raise RunError(
+                    raise _WrittenError(
                         f"{path} changed while it was copied; start again once nothing writes it"
                     )
                 done += 1
