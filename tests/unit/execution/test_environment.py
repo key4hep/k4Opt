@@ -341,6 +341,7 @@ def test_a_relative_path_is_read_from_where_k4opt_was_started(
         "LD_LIBRARY_PATH": ("lib:/usr/lib::nowhere", f"{tmp_path}/lib:/usr/lib::nowhere"),
         "LD_PRELOAD": ("./lib/libx.so libx.so", f"{tmp_path}/lib/libx.so libx.so"),
         "K4GEO": ("./lib", f"{tmp_path}/lib"),
+        "PKG_CONFIG_PATH": ("lib:/usr/share/pkgconfig", f"{tmp_path}/lib:/usr/share/pkgconfig"),
         "MY_NOTE": ("lib", "lib"),
     }
     for name, (value, there) in given.items():
