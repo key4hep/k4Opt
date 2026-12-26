@@ -579,6 +579,27 @@ def test_a_problem_joined_from_fragments_that_names_its_bindings_itself(cld: Mad
     assert cld.entry("evaluators", "pfo.pi0")["applies"] is None
 
 
+def test_each_problem_run_and_evaluator_has_its_map(make: Make) -> None:
+    made = make()
+    problem = made.entry("problems", "problems/p.yaml")["map"]
+    assert problem["study"]["optimization"]["fixed"] == {"angle": 50}  # its default
+    (study,) = made.json["studies"]
+    scan, check = (
+        next(c for c in study["configurations"] if c["name"] == name)["map"]
+        for name in ("scan", "check")
+    )
+    kinds = {node["kind"] for node in scan["map"]["nodes"]}
+    assert {"parameter", "geometry", "stage", "evaluator", "objective"} <= kinds
+    assert scan["study"]["optimization"]["fixed"] == {}
+    assert check["study"]["optimization"]["fixed"] == {"angle": 50}
+    # an evaluator stands alone: with samples of the reader's, and only what it reads from
+    thing = made.entry("evaluators", "calo.thing")["map"]["study"]
+    assert list(thing["problem"]["definition"]["evaluators"]) == ["calo.thing"]
+    total = made.entry("evaluators", "calo.sum")["map"]["study"]["problem"]["definition"]
+    assert sorted(total["evaluators"]) == ["calo.sum", "calo.thing"]
+    assert [s["title"] for s in total["samples"].values()] == ["Your samples"]
+
+
 def test_studio_is_tested_with_what_the_script_writes(cld: Made) -> None:
     """studio/tests/hub.json; after a change that is meant: K4OPT_WRITE_STUDIO=1 python -m pytest
     tests/unit/docs/test_hub_catalog.py"""

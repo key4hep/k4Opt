@@ -26,6 +26,8 @@ export interface Param {
   bounds: [number, number] | null;
   /** Its value, where it is fixed. */
   fixed: string | null;
+  /** Where its value is from, if it is not searched: in words. */
+  held: string;
   /** What it sets: constants of the geometry, options of stages and evaluators. */
   sets: string[];
 }
@@ -186,6 +188,8 @@ export interface Model {
   /** The parameters of the top level, and those fixed: they stand left of everything. */
   outer: Param[];
   geometry: Geometry;
+  /** Whether anything is searched or decided: not in a problem alone, or a study of one design. */
+  isSearched: boolean;
   /** The passes from the deepest, which runs first, to the top. */
   passes: Pass[];
   /** The loops around the passes, from the outermost; none in a study of one level. */
@@ -208,6 +212,27 @@ export function mapOf(results: Results): { model: Model } | { problem: string } 
   }
   return made;
 }
+
+/** The map of what did not run: of a plan alone, without a trial. `null` if it cannot be shown. */
+export function mapOfPlan({ map, study }: Plan): Model | null {
+  try {
+    return modelOf(readMap(map, study), study, { trials: [], scope: { level: 0 } });
+  } catch {
+    return null;
+  }
+}
+
+/** What k4opt says of a study before it runs: its map, and the record it is a map of. */
+export interface Plan {
+  map: unknown;
+  study: Fields;
+}
+
+/** The kinds of node that decide something of a study. */
+const DECIDES: ReadonlySet<string> = new Set(["objective", "constraint", "choice"]);
+
+/** What a map takes from the results of a study. */
+type Recorded = Pick<Results, "trials"> & { scope: { level: number } };
 
 /** The map of each study read, made once. */
 const MADE = new WeakMap<Results, { model: Model } | { problem: string }>();
@@ -237,6 +262,16 @@ export const triedText = (param: Param, value: unknown): string =>
 export function unitOf(unit: unknown): string {
   return typeof unit !== "string" || unit === "1" ? "" : unit.replace("sqrt(GeV)", "√GeV");
 }
+
+/** How a parameter that is not searched has its value: by the study, or from its problem. */
+function heldAs(value: unknown, standard: unknown, isSearched: boolean): string {
+  if (value === undefined && standard === "geometry") return "from the geometry";
+  if (value === undefined) return "yours to set";
+  return !isSearched && value === standard ? "default" : "fixed";
+}
+
+/** The sign a title ends in, as `10 GeV γ` does; else a dot. */
+const signOf = (title: string) => title.match(/(?:^|\s)(\S{1,3})$/)?.[1] ?? "•";
 
 /** A title within a sentence: without its capital, unless it holds a name or an abbreviation. */
 export function lower(title: string): string {
@@ -293,7 +328,7 @@ const GLYPHS: Record<string, string> = {
   proton: "p",
 };
 
-function modelOf(map: MapData, study: Fields, results: Results): Model {
+function modelOf(map: MapData, study: Fields, results: Recorded): Model {
   const definition = fields(fields(study.problem, "the problem").definition, "the definition");
   const roots = { problem: definition, optimization: study.optimization };
   const optimization: Fields[] = [];
@@ -335,6 +370,9 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
     )?.unit ||
     "";
 
+  const isSearched = [...nodes.values()].some(
+    (n) => DECIDES.has(n.kind) || (n.kind === "parameter" && n.level !== null),
+  );
   const params: Param[] = Object.entries(fields(definition.parameters, "the parameters")).map(
     ([name, value]) => {
       const held = fields(value, `the parameter ${name}`);
@@ -357,6 +395,7 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
         range: range === null ? null : [number(range[0]), number(range[1])],
         bounds: range === null ? null : [Number(range[0]), Number(range[1])],
         fixed: Object.hasOwn(fixed, name) ? exactly(fixed[name]) : null,
+        held: heldAs(fixed[name], held.default, isSearched),
         sets: [
           ...new Set(
             edges.flatMap((e) => (e.kind === "sets" && e.parameter === name ? [e.what ?? ""] : [])),
@@ -383,12 +422,13 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
     return titles.length > 3 ? `values of ${titles.length} parameters` : listed(titles);
   };
 
-  /** How often a task runs anew, in words. */
+  /** How often a task runs anew, in words; nothing where one design is all there is. */
   const planned = (node: MapNode): string => {
     if (node.given === "file") return "from a file";
     if (node.given !== null) return "supplied";
     const host = nodes.get(node.inside ?? "");
     if (host) return `within ${host.name ?? "its stage"}`;
+    if (!isSearched) return "";
     const level = node.level ?? 0;
     if (node.fresh === level)
       return depth === 0 || level === 0 ? "every candidate" : "every setting";
@@ -428,7 +468,7 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
    * a trial records the values its inner study chose, beside its own. */
   const chosenAt = (level: number, name: string): unknown[] => {
     const found: unknown[] = [];
-    const visit = (study: Results) => {
+    const visit = (study: Recorded) => {
       for (const trial of study.trials) {
         if (study.scope.level === level - 1) {
           if (trial.selected !== null && trial.candidate.has(name))
@@ -563,7 +603,7 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
       members.length > 1 && !isOneParticle
         ? String(members.length)
         : typeof firstTitle === "string" && members.length === 1
-          ? (firstTitle.match(/(\S+)$/)?.[1] ?? "").slice(0, 3)
+          ? signOf(firstTitle)
           : (GLYPHS[String(particle)] ?? String(particle ?? first).slice(0, 2));
     const stageOf = (node: MapNode): Stage => {
       const held = sampleOf(first)[node.name ?? ""] as Fields | undefined;
@@ -733,6 +773,7 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
     definition,
     params,
     outer: params.filter((p) => (p.level ?? 0) === 0),
+    isSearched,
     passes,
     loops,
     metrics,

@@ -203,7 +203,7 @@ function Track({ param }: { param: Param }) {
   }
   return (
     <div className="values">
-      {param.values === null && <span className="quiet">fixed</span>}
+      {param.values === null && <span className="quiet">{param.held}</span>}
       {chipsOf(param).map((text) => (
         <span key={text} title={text}>
           {text}
@@ -277,7 +277,9 @@ export function GeometryCard() {
       ? `${geometry.varies.length} constants vary`
       : geometry.varies.length
         ? `${geometry.varies[0]} varies`
-        : "nothing varies";
+        : geometry.fixed.length > 0 && !model.isSearched
+          ? `${some(geometry.fixed.length, "constant")} set`
+          : "nothing varies";
   return (
     <Part
       k={geometry.key}
@@ -301,9 +303,11 @@ export function GeometryCard() {
             {some(geometry.rules.length, "rule")} follow from it
           </small>
         )}
-        <small>
-          {model.passes.length > 1 ? "Built anew in each step" : "Built anew for every candidate"}
-        </small>
+        {model.isSearched && (
+          <small>
+            {model.passes.length > 1 ? "Built anew in each step" : "Built anew for every candidate"}
+          </small>
+        )}
       </div>
     </Part>
   );
@@ -356,7 +360,7 @@ export function PipelineCard({ strip }: { strip: Strip }) {
               <i
                 key={stage.key}
                 data-level={stage.fresh ?? "none"}
-                title={`${stage.title}: ${stage.planned}`}
+                title={[stage.title, stage.planned].filter(Boolean).join(": ")}
               >
                 {stage.title}
               </i>
@@ -440,7 +444,7 @@ export function PipelineCard({ strip }: { strip: Strip }) {
                 k={stage.key}
                 ids={stage.ids}
                 className="tile"
-                label={`Stage ${stage.title}, ${stage.planned}`}
+                label={[`Stage ${stage.title}`, stage.planned].filter(Boolean).join(", ")}
               >
                 <span>
                   <MapIcon name={stage.title} size={15} />
@@ -460,7 +464,7 @@ export function PipelineCard({ strip }: { strip: Strip }) {
                     </i>
                   )}
                 </small>
-                <mark data-level={stage.fresh ?? "none"}>{stage.planned}</mark>
+                {stage.planned && <mark data-level={stage.fresh ?? "none"}>{stage.planned}</mark>}
               </Part>
             </div>
           ))}
@@ -513,7 +517,7 @@ export function PipelineCard({ strip }: { strip: Strip }) {
 /** What an evaluator does, in a few words. */
 export function evaluatorSays(model: Model, evaluator: Evaluator): string {
   if (evaluator.gathers > 0)
-    return `reads ${evaluator.gathers} results${evaluator.roles.length ? ` as ${evaluator.roles.join(", ")}` : ""}`;
+    return `reads ${some(evaluator.gathers, "result")}${evaluator.roles.length ? ` as ${evaluator.roles.join(", ")}` : ""}`;
   if (evaluator.role === "diagnostic") return "diagnostic only";
   if (evaluator.role === "required" && !evaluator.feeds && evaluator.node.sample !== null)
     return "must succeed";

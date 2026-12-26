@@ -4,6 +4,7 @@
 // What Studio needs is checked here, and what it does not know is ignored. `null` means that the
 // source does not say.
 
+import type { Plan } from "../map/model";
 import type { Scalar } from "../results/format";
 import {
   type Fields,
@@ -71,6 +72,7 @@ export interface Configuration {
   levels: { searches: Reach[]; strategy: string | null; trials: number | null }[];
   objectives: { binding: string; metric: string; title: string | null; direction: string }[];
   commands: string[];
+  map: Plan | null;
   error: string | null;
 }
 
@@ -84,6 +86,7 @@ export interface Problem extends Item {
   samples: Sample[];
   includes: string[];
   bindings: Binding[];
+  map: Plan | null;
   usedBy: string[];
 }
 
@@ -131,6 +134,8 @@ export interface Evaluator extends Item {
   summary: string | null;
   /** Which detectors its author says it applies to. */
   applies: string | null;
+  /** In the smallest problem that can use it. */
+  map: Plan | null;
   /** Its labels, by group, in the order of the groups. */
   labels: { group: string; labels: string[] }[];
   stage: string | null;
@@ -181,6 +186,11 @@ function item(held: Fields, where: string) {
   };
 }
 
+function plan(value: unknown, where: string): Plan {
+  const held = fields(value, where);
+  return { map: held.map, study: fields(held.study, where) };
+}
+
 const flag = (value: unknown) => value === true;
 
 function map<T>(value: unknown, where: string, read: (v: unknown, w: string) => T): Map<string, T> {
@@ -213,6 +223,7 @@ function configuration(value: unknown, where: string): Configuration {
     seed: optional(held.seed, `${where}'s seed`, finite),
     events: map(held.events, `${where}'s events`, finite),
     fixed: map(held.fixed, `${where}'s fixed`, scalar),
+    map: optional(held.map, `${where}'s map`, plan),
     levels: each(held, "levels", where, (level, at) => {
       const found = fields(level, at);
       return {
@@ -312,6 +323,7 @@ function problem(value: unknown, where: string): Problem {
     samples: each(held, "samples", where, sample),
     includes: each(held, "includes", where, text),
     bindings: each(held, "bindings", where, binding),
+    map: optional(held.map, `${where}'s map`, plan),
     usedBy: each(held, "usedBy", where, text),
   };
 }
@@ -339,6 +351,7 @@ function evaluator(value: unknown, where: string): Evaluator {
     helpers: each(held, "helpers", where, text),
     summary: maybe("summary"),
     applies: maybe("applies"),
+    map: optional(held.map, `${where}'s map`, plan),
     labels: each(held, "labels", where, (given, at) => {
       const found = fields(given, at);
       return { group: text(found.group, at), labels: each(found, "labels", at, text) };

@@ -14,7 +14,7 @@ import hashlib
 import re
 import subprocess
 from collections.abc import Iterable, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -23,9 +23,9 @@ import yaml
 from k4opt._imports import _beside, imports_of
 from k4opt.errors import K4OptError
 from k4opt.evaluation import Collection, Quantity, Role, Setting
-from k4opt.optimization import load_study
+from k4opt.optimization import Level, StudySpec, load_study
 from k4opt.optimization.studymap import study_map
-from k4opt.problem import read_problem
+from k4opt.problem import parse_problem, read_problem
 from k4opt.yamlio import Composed, compose
 
 FORMAT = "k4opt.hub/1"
@@ -500,6 +500,124 @@ def _refused(hub: Hub, entry: Entry, exc: K4OptError) -> None:
     hub.warnings.append(f"{entry.get('file') or entry['key']} cannot be read: {reason}")
 
 
+# --------------------------------------------------------------------------------------------- maps
+
+type Measures = Mapping[tuple[str, str], Entry]
+"""The entry of each evaluator, by its file and class."""
+
+
+def _map(study: StudySpec, evaluators: Measures) -> Entry:
+    """The map Studio draws of ``study``, with what it reads of the study's record: as the export
+    of a study holds both, but of one that did not run. A study that searches nothing evaluates
+    one candidate."""
+    implementations = {}
+    for entry in study.problem.evaluators:
+        file, _, name = str(entry.implementation).rpartition(":")
+        if found := evaluators.get((file, name)):
+            metrics = [
+                {"stage": m["stage"], "metric": m["name"], "unit": m["unit"]}
+                for m in found["metrics"]
+            ]
+            implementations[entry.binding] = {"class": name, "metrics": metrics}
+    searched: set[str] = set()
+    level: Level | None = study.optimization
+    while level is not None:
+        searched |= set(level.parameters)
+        level = level.inner
+    # a default the geometry gives is not known without it, and left out of the fixed ones
+    held = {
+        p.name: study.fixed.get(p.name, p.default)
+        for p in study.problem.parameters
+        if p.name not in searched and (p.name in study.fixed or p.default is not None)
+    }
+    return {
+        "study": {
+            "problem": {"definition": study.problem.to_dict()},
+            "optimization": replace(study, fixed=held, pending=()).recorded(strategies=False),
+            "implementations": implementations,
+        },
+        "map": study_map(study, None if study.optimizes else 1).to_dict(),
+    }
+
+
+_SPARE = "spare"
+
+
+def _alone(entry: Entry, evaluators: Iterable[Entry]) -> Entry | None:
+    """The map of the evaluator ``entry`` in the smallest problem that can use it, whose names say
+    what is the reader's; ``None`` where that needs what k4OptHub does not have."""
+    samples: Entry = {}
+    bound: Entry = {}
+
+    def sample(name: str, title: str, stage: str) -> str:
+        """A sample simulated, and processed up to ``stage``."""
+        samples[name] = {"title": title, "generation": {"file": "yours"}, "simulation": {}}
+        if stage != "simulation":
+            samples[name][stage] = {"options": "yours"}
+        return name
+
+    def bind(each: Entry, **given: Any) -> None:
+        bound[each["key"]] = {"implementation": f"{each['file']}:{each['class']}", **given}
+
+    roles: Entry = {}
+    for role in entry["roles"]:
+        name = role["name"]
+        stage, source = role["stage"], {"stage": role["stage"]}
+        if stage is None:
+            writers = [
+                each for each in evaluators
+                if each["stage"] and role["artifacts"]
+                and set(role["artifacts"]) <= {a["name"] for a in each["artifacts"]}
+            ]  # fmt: skip
+            if not writers:
+                return None
+            stage, source = writers[0]["stage"], {"evaluator": writers[0]["key"]}
+        title = "Your samples" if role["many"] else f"Your {name} sample"
+        made = sample(name, title, stage)
+        if "evaluator" in source:
+            read = bound.get(writers[0]["key"], {}).get("samples", [])
+            bind(writers[0], stage=stage, samples=[*read, made])
+        given = {"samples": [made]} if role["many"] else {"sample": made}
+        roles[name] = {**given, **source}
+    if roles:
+        bind(entry, roles=roles)
+    elif entry["stage"] in (None, "geometry"):
+        # a problem measures a sample, which this evaluator does not need: taken out again below
+        made = sample(_SPARE, "Spare", "simulation")
+        spare = {"implementation": "spare.py:Spare", "stage": "simulation", "samples": [made]}
+        bound[_SPARE] = spare
+        bind(entry)
+    else:
+        made = sample("yours", "Your samples", entry["stage"])
+        bind(entry, stage=entry["stage"], samples=[made])
+    problem = {
+        "schema_version": "k4opt.problem/v1alpha1",
+        "name": "yours",
+        "geometry": "Your detector",
+        "parameters": {
+            "yours": {
+                "title": "Your parameters", "type": "continuous", "unit": "mm",
+                "targets": {"geometry": "yours"},
+            }
+        },
+        "samples": samples,
+        "evaluators": bound,
+    }  # fmt: skip
+    known = {(each["file"], each["class"]): each for each in evaluators}
+    try:
+        found = _map(StudySpec.flat(parse_problem(problem)), known)
+    except K4OptError:  # a stage no sample has without more being said of it
+        return None
+    definition, drawn = found["study"]["problem"]["definition"], found["map"]
+    del definition["parameters"]["yours"]["unit"]
+    for held in (definition["samples"], definition["evaluators"]):
+        held.pop(_SPARE, None)
+    drawn["nodes"] = [n for n in drawn["nodes"] if n.get("sample") != _SPARE]
+    kept = {n["id"] for n in drawn["nodes"]}
+    drawn["edges"] = [e for e in drawn["edges"] if {e["source"], e["target"]} <= kept]
+    return found
+
+
 # ----------------------------------------------------------------------------------------- problems
 
 
@@ -513,12 +631,12 @@ def _listed(items: Any) -> list[Any]:
     return list(items) if isinstance(items, (list, tuple)) else [items]
 
 
-def _binding(hub: Hub, composed: Composed, plain: Entry, name: str, classes: Mapping) -> Entry:
+def _binding(hub: Hub, composed: Composed, plain: Entry, name: str, evaluators: Measures) -> Entry:
     definition = plain["evaluators"][name]
     where = composed.origin(f"evaluators.{name}") or (composed.sources[0].name, 1)
     implementation = definition["implementation"]
     file, _, cls = implementation.rpartition(":")
-    evaluator = classes.get((file, cls))
+    evaluator = (evaluators.get((file, cls)) or {}).get("key")
     if evaluator is None and file.endswith(".py"):
         wrong = f"{file} has no evaluator {cls}" if file in hub.tracked else f"{file} is no file"
         raise HubError(f"{where[0]}, line {where[1]}: {name}: {wrong} of k4OptHub")
@@ -553,13 +671,13 @@ def _compact_file(geometry: Any) -> str | None:
     return file if isinstance(file, str) else None
 
 
-def _problem(hub: Hub, path: str, classes: Mapping[tuple[str, str], str]) -> tuple[Entry, set[str]]:
+def _problem(hub: Hub, path: str, evaluators: Measures) -> tuple[Entry, set[str]]:
     """The entry of the problem ``path``, and every file it is written in."""
     said = note(hub.text(path))
     entry: Entry = {
         "key": path, "name": None, "title": hub.titles.get(path) or _sentence(said) or path,
         "note": said, "geometry": None, "rules": [], "parameters": [], "samples": [],
-        "includes": [], "bindings": [], "usedBy": [],
+        "includes": [], "bindings": [], "map": None, "usedBy": [],
     }  # fmt: skip
     files = {path}
     try:
@@ -567,7 +685,8 @@ def _problem(hub: Hub, path: str, classes: Mapping[tuple[str, str], str]) -> tup
         files |= {source.name for source in composed.sources}
         data: Any = composed.data if isinstance(composed.data, dict) else {}
         entry["geometry"] = _compact_file(data.get("geometry"))
-        plain: Any = read_problem(hub.root / path, hub.root).to_dict()
+        spec = read_problem(hub.root / path, hub.root)
+        plain: Any = spec.to_dict()
     except K4OptError as exc:
         _refused(hub, entry, exc)
         return entry, files & hub.tracked
@@ -586,7 +705,10 @@ def _problem(hub: Hub, path: str, classes: Mapping[tuple[str, str], str]) -> tup
         "parameters": [_parameter(name, given) for name, given in plain["parameters"].items()],
         "samples": members,
         "includes": sorted(f for f in files - {path} if not f.startswith("samples/")),
-        "bindings": [_binding(hub, composed, plain, name, classes) for name in plain["evaluators"]],
+        "bindings": [
+            _binding(hub, composed, plain, name, evaluators) for name in plain["evaluators"]
+        ],
+        "map": _map(StudySpec.flat(spec), evaluators),
     }
     return entry, files
 
@@ -622,14 +744,16 @@ def _strategy(hub: Hub, spec: Any) -> str | None:
     return own.replace(f"{hub.root}/", "") if own else spec.name
 
 
-def _configuration(hub: Hub, path: str, directory: str) -> tuple[Entry, set[str]]:
+def _configuration(
+    hub: Hub, path: str, directory: str, evaluators: Measures
+) -> tuple[Entry, set[str]]:
     """The entry of the study file ``path``, and every file it is written in."""
     name = Path(path).stem
     entry: Entry = {
         "name": name, "title": None, "description": None, "topics": [], "authors": [],
         "file": path, "problem": None, "note": note(hub.text(path)), "optimizes": None,
         "seed": None, "events": {}, "fixed": {}, "levels": [], "objectives": [],
-        "constraints": [], "commands": [],
+        "constraints": [], "commands": [], "map": None,
     }  # fmt: skip
     files = {path}
     try:
@@ -683,11 +807,12 @@ def _configuration(hub: Hub, path: str, directory: str) -> tuple[Entry, set[str]
             # a directory of its own for each study: many have a scan.yaml
             f"k4opt {command} {path} --output runs/{slug(directory)}-{name}",
         ],
+        "map": _map(study, evaluators),
     }  # fmt: skip
     return entry, files
 
 
-def _study(hub: Hub, readme: str) -> tuple[Entry, set[str]]:
+def _study(hub: Hub, readme: str, evaluators: Measures) -> tuple[Entry, set[str]]:
     directory = str(Path(readme).parent)
     meta, body = front_matter(hub.text(readme))
     title = re.search(r"^# (.+)$", body, re.M)
@@ -697,7 +822,7 @@ def _study(hub: Hub, readme: str) -> tuple[Entry, set[str]]:
     configurations = []
     for path in hub.files(directory, "*.yaml"):
         if str(Path(path).parent) == directory:
-            entry, read = _configuration(hub, path, directory)
+            entry, read = _configuration(hub, path, directory, evaluators)
             configurations.append(entry)
             files |= read
     authors = (author for each in configurations for author in each["authors"])
@@ -745,7 +870,9 @@ def inventory(hub: Hub) -> Entry:
     """Everything the checkout ``hub`` holds. Raises :class:`HubError` for what no catalog can be
     made from: two evaluators of one name, a reference that leads nowhere."""
     evaluators = _evaluators(hub)
-    classes = {(e["file"], e["class"]): e["key"] for e in evaluators}
+    for each in evaluators:
+        each["map"] = _alone(each, evaluators)
+    classes = {(e["file"], e["class"]): e for e in evaluators}
     samples = _samples(hub)
     files = {path for e in evaluators for path in (e["file"], *e["helpers"])}
     files |= {sample["key"] for sample in samples}
@@ -755,7 +882,7 @@ def inventory(hub: Hub) -> Entry:
         problems.append(entry)
         files |= read
     for path in hub.files("studies", "README.md"):
-        entry, read = _study(hub, path)
+        entry, read = _study(hub, path, classes)
         studies.append(entry)
         files |= read
     slugs = [slug(study["key"]) for study in studies]

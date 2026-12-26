@@ -79,7 +79,7 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
   if (param) {
     const values = param.range
       ? `${param.range.join(" to ")} ${param.unit}`
-      : `${(param.values ?? (param.fixed === null ? ["fixed"] : [param.fixed])).join(", ")} ${param.unit}`;
+      : `${(param.values ?? (param.fixed === null ? [param.held] : [param.fixed])).join(", ")} ${param.unit}`;
     rows.push(["Name", param.name], ["Values", values], ["Sets", param.sets.join(", ")]);
     if (thing.value)
       rows.push([
@@ -92,8 +92,8 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
   if (thing.geometry) {
     rows.push(
       ["File", thing.geometry.file],
-      ["Varied", thing.geometry.varies.join(", ") || "nothing"],
-      ["Fixed", thing.geometry.fixed.join(", ")],
+      ["Varied", thing.geometry.varies.join(", ") || (model.isSearched ? "nothing" : "")],
+      [model.isSearched ? "Fixed" : "Set", thing.geometry.fixed.join(", ")],
     );
     plan.push([
       "Definition",
@@ -330,7 +330,7 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
           </dl>
         </section>
       )}
-      {plan.length > 0 && (
+      {model.isSearched && plan.length > 0 && (
         <section>
           <h3>Planned, if every stage succeeds</h3>
           <dl>

@@ -13,6 +13,8 @@ import {
   samplesOf,
   writersOf,
 } from "../src/hub/words";
+import { layDeck, NO_FOLDS } from "../src/map/layout";
+import { mapOfPlan } from "../src/map/model";
 import written from "./hub.json";
 
 // biome-ignore lint/suspicious/noExplicitAny: a test changes any part of a catalog
@@ -275,5 +277,43 @@ describe("code in colors", () => {
       const tokens = tokensOf(text, file.endsWith(".py") ? "python" : "yaml");
       expect(tokens.map(({ text }) => text).join("")).toBe(text);
     }
+  });
+});
+
+describe("the maps", () => {
+  const drawn = (plan: Parameters<typeof mapOfPlan>[0] | null) => {
+    const model = plan && mapOfPlan(plan);
+    if (!model) throw new Error("no map");
+    return { model, heads: layDeck(model, NO_FOLDS).heads.map(({ text }) => text) };
+  };
+
+  it("draws every problem, configuration and evaluator", () => {
+    const plans = [
+      ...hub.problems.map(({ map }) => map),
+      ...hub.evaluators.map(({ map }) => map),
+      ...hub.studies.flatMap(({ configurations }) => configurations.map(({ map }) => map)),
+    ];
+    expect(plans.length).toBeGreaterThan(5);
+    for (const plan of plans) expect(drawn(plan).model.passes.length).toBeGreaterThan(0);
+  });
+
+  it("decides nothing where nothing is searched", () => {
+    const { model, heads } = drawn(problem("problems/cld-pi0.yaml").map);
+    expect(model.isSearched).toBe(false);
+    expect(heads).not.toContain("Decide");
+    expect(model.params.map(({ held, fixed }) => [held, fixed])).toEqual([
+      ["from the geometry", null],
+      ["default", "0.5"],
+    ]);
+    const stages = model.passes.flatMap(({ strips }) => strips.flatMap(({ stages }) => stages));
+    expect(stages.map(({ planned }) => planned).filter((says) => says === "once, for all")).toEqual(
+      [],
+    );
+  });
+
+  it("leaves out one it cannot read, and keeps the entry", () => {
+    const broken = readHub(changed((c) => (c.problems[0].map.map = { format: "another" })));
+    const [first] = broken.problems;
+    expect(first?.map && mapOfPlan(first.map)).toBeNull();
   });
 });

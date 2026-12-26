@@ -71,6 +71,8 @@ k4OptHub is imported or run. `hub.json` (`k4opt.hub/1`) holds:
 | `evaluators` | what each evaluator says it measures, where it applies, and what it declares |
 
 - `null` means that the source does not say.
+- `map` of a problem, a configuration and an evaluator is what Studio draws, as `k4opt` makes it for
+  recorded results. An evaluator is shown in the smallest problem that can use it.
 - `incomplete` lists what an evaluator declares in a way that only running it could tell, such as
   metrics named by its settings.
 - `error` says why this k4opt cannot read a file. k4OptHub pins a k4opt that may be older, so this

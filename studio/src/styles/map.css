@@ -79,6 +79,15 @@
     var(--map-canvas);
   overflow: hidden;
 }
+/* Within a page: as high as what it shows (StudyMap.tsx) */
+.map[data-in-page] {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.map[data-in-page] .canvas {
+  position: relative;
+  inset: auto;
+}
 /* the library paints a dark canvas gray of its own */
 .canvas .react-flow {
   --xy-background-color: transparent;
@@ -1395,6 +1404,12 @@
   overflow: auto;
   padding: 14px 14px calc(var(--footer) + 24px);
   background: var(--map-canvas);
+}
+.map[data-in-page] .stack {
+  position: relative;
+  overflow: visible;
+  padding-bottom: 16px;
+  border-radius: inherit;
 }
 .stack h3 {
   margin: 10px 4px -2px;
