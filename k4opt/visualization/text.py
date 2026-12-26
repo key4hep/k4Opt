@@ -1,9 +1,10 @@
 """How a value reads, wherever a study is shown to a person: the figures' hover and k4Opt Studio,
 which follows the same rules (``studio/src/results/format.ts``, checked against these).
 
-A value is shown as the study records it, only worded for a reader: four significant digits, its
-uncertainty with two, a large number of no unit with its SI prefix (``16.83 M``), a unit only where
-it means one (``1`` is a number of no unit), a time in UTC as a date reads.
+A value is shown as the study records it, only worded for a reader: four significant digits, or as
+many as its uncertainty resolves, which is shown with two (``125.123 ± 0.002``), a large number of
+no unit with its SI prefix (``16.83 M``), a unit only where it means one (``1`` is a number of no
+unit), a time in UTC as a date reads.
 """
 
 from __future__ import annotations
@@ -25,24 +26,37 @@ def _digits(value: float, digits: int) -> str:
     return _EXPONENT.sub(lambda m: f"e{'-' if m[1] == '-' else ''}{m[2]}", f"{value:.{digits}g}")
 
 
+def _digits_of(value: float, uncertainty: float | None) -> int:
+    """How many significant digits of ``value`` are shown: four, or down to the second one of its
+    ``uncertainty``, as many as a number holds."""
+    if not uncertainty:
+        return 4
+    first, last = (int(f"{each:.1e}".split("e")[1]) for each in (value, uncertainty))
+    return max(4, min(first - last + 2, 15))
+
+
 def number(value: object, of: str | None = None, uncertainty: float | None = None) -> str:
     """``value`` in the unit ``of``, with its ``uncertainty`` if it has one: four significant
-    digits (a whole number below a million exactly), and a value of no unit from 10 000 on by its
-    SI prefix, as a count reads (``16.83 M``)."""
+    digits, or as many as the uncertainty resolves (a whole number below a million exactly), and a
+    value of no unit from 10 000 on by its SI prefix, as a count reads (``16.83 M``)."""
     shown = unit(of)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         text = str(value)
-    # by the value as it is rounded: 999 950 reads as 1 M, not as 1000 k, and 9999.6 as 10 k
-    elif shown is None and (rounded := abs(float(_digits(value, 4)))) >= 1e4:
+    # by the value as it is rounded: 999 950 reads as 1 M, not as 1000 k, and 9999.6 as 10 k, but
+    # with an uncertainty of 12 as 999.95 k and 9999.6
+    elif (
+        shown is None
+        and (rounded := abs(float(_digits(value, _digits_of(value, uncertainty))))) >= 1e4
+    ):
         factor, prefix = next((f, p) for f, p in _PREFIXES if rounded >= f)
-        text = _digits(value / factor, 4)
+        text = _digits(value / factor, _digits_of(value, uncertainty))
         if uncertainty is not None:
             text += f" ± {_digits(uncertainty / factor, 2)}"
         return f"{text} {prefix}"
     elif abs(value) < 1e6 and value == int(value):
         text = str(int(value))
     else:
-        text = _digits(value, 4)
+        text = _digits(value, _digits_of(value, uncertainty))
     if uncertainty is not None:
         text += f" ± {_digits(uncertainty, 2)}"
     return f"{text} {shown}" if shown else text

@@ -33,25 +33,38 @@ function withoutZeros(text: string): string {
   return text.includes(".") ? text.replace(/\.?0+$/, "") : text;
 }
 
-/** `value` in `unit`, with its uncertainty if it has one: four significant digits (a whole number
- * below a million exactly), a value of no unit from 10 000 on by its SI prefix. */
+/** How many significant digits of `value` are shown: four, or down to the second one of its
+ * `uncertainty`, as many as a number holds. */
+function digitsShown(value: number, uncertainty: number | null): number {
+  if (!uncertainty) return 4;
+  const [first = 0, last = 0] = [value, uncertainty].map((each) =>
+    Number(each.toExponential(1).split("e")[1]),
+  );
+  return Math.max(4, Math.min(first - last + 2, 15));
+}
+
+/** `value` in `unit`, with its uncertainty if it has one: four significant digits, or as many as the
+ * uncertainty resolves (a whole number below a million exactly), a value of no unit from 10 000 on
+ * by its SI prefix. */
 export function number(
   value: Scalar,
   unit: string | null = null,
   uncertainty: number | null = null,
 ): string {
   const shown = shownUnit(unit);
+  const digits = typeof value === "number" ? digitsShown(value, uncertainty) : 4;
+  // 999 950 reads as 1 M, not as 1000 k, and 9999.6 as 10 k, but with an uncertainty of 12 as
+  // 999.95 k and 9999.6
+  const rounded = typeof value === "number" ? Math.abs(Number(digitsOf(value, digits))) : 0;
   let text: string;
   if (typeof value === "boolean") text = value ? "True" : "False";
   else if (typeof value === "string") text = value;
-  else if (shown === null && Math.abs(Number(digitsOf(value, 4))) >= 1e4) {
-    // by the value as it is rounded: 999 950 reads as 1 M, not as 1000 k, and 9999.6 as 10 k
-    const rounded = Math.abs(Number(digitsOf(value, 4)));
+  else if (shown === null && rounded >= 1e4) {
     const [factor, prefix] = PREFIXES.find(([size]) => rounded >= size) ?? [1, ""];
     const spread = uncertainty === null ? "" : ` ± ${digitsOf(uncertainty / factor, 2)}`;
-    return `${digitsOf(value / factor, 4)}${spread} ${prefix}`;
+    return `${digitsOf(value / factor, digits)}${spread} ${prefix}`;
   } else if (Math.abs(value) < 1e6 && Number.isInteger(value)) text = String(value);
-  else text = digitsOf(value, 4);
+  else text = digitsOf(value, digits);
   if (uncertainty !== null) text += ` ± ${digitsOf(uncertainty, 2)}`;
   return shown === null ? text : `${text} ${shown}`;
 }

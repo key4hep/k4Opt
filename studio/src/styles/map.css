@@ -829,6 +829,13 @@
 .reached footer span:last-child {
   flex: none;
 }
+/* the number of trials is left out where the value leaves no room for it: it wraps out of sight */
+.reached svg + footer {
+  flex-wrap: wrap;
+  height: 16px;
+  overflow: hidden;
+  line-height: 16px;
+}
 .map .reached footer b {
   color: var(--map-text);
   font-size: 12px;
