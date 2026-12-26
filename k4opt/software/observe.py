@@ -983,9 +983,10 @@ def footprint(
     return _footprint(trace, level, own, since, cwd)[0]
 
 
-def _source(path: str) -> str:
-    """The module that ``path`` is the compiled file of, if it is there, else ``path``: an edited
-    module is compiled at its next import, so until then the compiled file says nothing of it."""
+def source_of(path: str) -> str:
+    """The module that ``path`` is the compiled file of (``__pycache__/x.cpython-314.pyc``), if it
+    is there, else ``path``: Python compiles an edited module at its next import, so until then the
+    compiled file says nothing of the edit."""
     source = _COMPILED.sub(r"/\1.py", path)
     return source if os.path.exists(source) else path
 
@@ -1010,7 +1011,7 @@ def _footprint(
         if len(seen.unreadable) < _UNREADABLE:
             seen.unreadable.append(f"opened by a path relative to an unknown directory: {path}")
 
-    read = {path: identity(path, since) for path in map(_source, kept(seen.read))}
+    read = {path: identity(path, since) for path in map(source_of, kept(seen.read))}
     # read before the process that read it wrote it, by it or another: what it held before the
     # run cannot be told now, so the footprint never holds (Python checks its __pycache__)
     for path in seen.early:
@@ -1024,7 +1025,7 @@ def _footprint(
         reached = seen.aliases[name]
         if reached in seen.written or _under(reached, IGNORED) or name in read:
             continue
-        path = _source(name)
+        path = source_of(name)
         read[path] = identity(path, since) if _steady(name, reached, since) else None
     absent = [path for path in kept(seen.missing) if "__pycache__" not in path.split("/")]
     absent += [path for path in seen.sockets if path not in seen.written and path not in absent]

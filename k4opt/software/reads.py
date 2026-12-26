@@ -23,12 +23,11 @@ import sys
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from importlib.util import source_from_cache
 from pathlib import PurePath
 from typing import cast
 
 from k4opt.hashing import Stat, stat_of
-from k4opt.software.observe import IGNORED, identity, undeclared
+from k4opt.software.observe import IGNORED, identity, source_of, undeclared
 
 _NOT_READ = (".pyi", ".so", ".pth")
 """How the files end that Python code does not read as data, nor imports as source."""
@@ -90,8 +89,9 @@ def _event(name: str, args: tuple[object, ...]) -> None:
     else:  # to make it (O_EXCL) fails, as it is there
         anew = flags & os.O_TRUNC and not flags & os.O_EXCL and _writable(at)
         reads = not flags & (os.O_WRONLY | os.O_TRUNC | os.O_EXCL)
-        if reads and (cached := _source(at)) is not None:
-            at, now = cached
+        # what Python imports from its cache, without opening the source
+        if reads and (source := source_of(at)) != at:
+            at, now = source, _stat(source)
     for opened in _watching:
         if anew:
             opened.wrote.add(at)
@@ -113,19 +113,6 @@ def _stat(path: str) -> Stat | None:
         return None if os.path.isdir(path) else stat_of(path)
     except ValueError:  # no path at all: whoever opens it is told
         return None
-
-
-def _source(path: str) -> tuple[str, Stat] | None:
-    """The source file, with its stat, that the bytecode ``path`` in a ``__pycache__`` was made
-    from: what a module is that Python imports from its cache, without opening the source."""
-    if not path.endswith(".pyc"):
-        return None
-    try:
-        source = source_from_cache(path)
-    except (ValueError, NotImplementedError):  # no cached one: the module itself
-        return None
-    now = _stat(source)
-    return None if now is None else (source, now)
 
 
 @contextmanager
