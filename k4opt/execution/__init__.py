@@ -29,7 +29,7 @@ from k4opt.execution._binding import Implementations
 from k4opt.execution._drive import WAIT, Activity, StageCount, Wait
 from k4opt.execution._preflight import Rejected
 from k4opt.execution._publish import RunOutcome
-from k4opt.execution._session import Evaluations, EvaluationSession, RunRequest
+from k4opt.execution._session import Evaluations, EvaluationSession, RunRequest, check_ready
 from k4opt.execution._stages import Resolved
 from k4opt.execution._where import Workers, launched_with
 from k4opt.execution.errors import ProvenanceError, RunError
@@ -49,5 +49,6 @@ __all__ = [
     "StageCount",
     "Wait",
     "Workers",
+    "check_ready",
     "launched_with",
 ]

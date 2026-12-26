@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from k4opt.execution import EvaluationSession, ProvenanceError
+from k4opt.execution import EvaluationSession, ProvenanceError, RunError, check_ready
 from k4opt.record import SUMMARY_NAME
 from tests.support import stack
 from tests.support.evaluators import cell_count
@@ -127,3 +127,14 @@ def test_a_program_found_but_not_identified_is_refused_when_the_session_opens(
         pytest.skip("this user reads files without read permission (root)")
     with pytest.raises(ProvenanceError, match="no record could say which program ran"):
         EvaluationSession.open(problem_file, [cell_count()])
+
+
+def test_a_program_is_needed_to_be_ready_only_for_a_stage_that_runs(
+    tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(RunError, match="ddsim is not found on PATH, and sample 'gamma' needs it"):
+        check_ready(problem_file)
+    supplied = tmp_path / "earlier.edm4hep.root"
+    supplied.write_bytes(b"fake")
+    check_ready(problem_file, inputs={"gamma/simulation": supplied})

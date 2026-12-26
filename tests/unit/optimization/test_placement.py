@@ -464,7 +464,7 @@ optimization:
         "problems/p.yaml": """
 schema_version: k4opt.problem/v1alpha1
 name: p
-geometry: compact/det.xml
+geometry: compact/det_v1/det_v1.xml
 parameters: {radius: {type: continuous, targets: {geometry: Study_radius}}}
 evaluators: {calo.x: {}}
 """,
