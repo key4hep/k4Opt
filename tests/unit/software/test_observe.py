@@ -750,6 +750,39 @@ def test_a_module_that_ran_as_compiled_from_an_earlier_source_is_known_by_that_t
         assert found.changes() == [f"{cached} went"]
 
 
+def test_a_module_compiled_unchecked_is_known_by_that_however_late_it_was_made(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "helper.py"
+    source.write_text("LOW = 1\n")
+    never = py_compile.PycInvalidationMode.UNCHECKED_HASH
+    cached = Path(str(py_compile.compile(str(source), invalidation_mode=never)))
+    source.write_text("LOW = 2\n")
+    os.utime(cached, (2**32, 2**32))  # copied since, say
+    found = footprint(traces(tmp_path / "raw", STARTED, opened(cached)), "files", [])
+    assert {str(source), str(cached)} <= set(found.read)
+
+
+def test_a_module_the_run_changed_stays_unknown_where_its_compiled_file_is_elsewhere(
+    tmp_path: Path,
+) -> None:
+    package, cache = tmp_path / "package", tmp_path / "cache"
+    package.mkdir()
+    cache.mkdir()
+    (package / "__pycache__").symlink_to(cache)
+    source, name = package / "helper.py", "helper.cpython-314.pyc"
+    source.write_text("LOW = 2\n")
+    (cache / name).write_bytes(b"compiled")
+    raw = traces(
+        tmp_path / "raw",
+        STARTED,
+        opened(source),
+        f'openat(AT_FDCWD</work>, "{source}", O_WRONLY|O_TRUNC) = 3<{source}>',
+        f'openat(AT_FDCWD</work>, "{package}/__pycache__/{name}", O_RDONLY) = 3<{cache / name}>',
+    )
+    assert f"{source} could not be identified" in footprint(raw, "files", []).changes()
+
+
 def test_any_other_file_where_modules_are_compiled_is_an_input(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

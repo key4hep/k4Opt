@@ -1030,8 +1030,6 @@ def _outdated(path: str, source: str) -> bool:
         return False
     try:
         made, of = os.stat(path), os.stat(source)
-        if max(of.st_mtime_ns, of.st_ctime_ns) < made.st_mtime_ns:
-            return False
         with open(path, "rb") as file:
             head = file.read(16)
     except OSError as exc:
@@ -1041,6 +1039,8 @@ def _outdated(path: str, source: str) -> bool:
     flags, seconds, size = (int.from_bytes(head[at : at + 4], "little") for at in (4, 8, 12))
     if len(head) < 16 or flags:
         return flags == 1  # by a hash, not checked; 3: checked at each import
+    if max(of.st_mtime_ns, of.st_ctime_ns) < made.st_mtime_ns:
+        return False
     return (seconds, size) == (int(of.st_mtime) & 0xFFFFFFFF, of.st_size & 0xFFFFFFFF)
 
 
@@ -1080,7 +1080,9 @@ def _footprint(
         if reached in seen.written or _under(reached, IGNORED) or name in read:
             continue
         for path in _identified_by(name):
-            read[path] = identity(path, since) if _steady(name, reached, since) else None
+            then = identity(path, since) if _steady(name, reached, since) else None
+            if then is None or path not in read:  # what is not known by one name stays unknown
+                read[path] = then
     absent = [path for path in kept(seen.missing) if _compiled(path) is None]
     absent += [path for path in seen.sockets if path not in seen.written and path not in absent]
     made = [path for path in sorted(seen.written) if not _under(path, skipped)]

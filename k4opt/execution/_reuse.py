@@ -121,11 +121,17 @@ def checkable_here(ran: object, mountinfo: str | None = None) -> Callable[[str],
 
 def _launched(footprint: Path) -> Mapping[str, Any]:
     """The copies (``snapshot``) of the study whose stage the file ``footprint`` is of, as its
-    ``launch.json`` says; empty for one that ran without."""
-    from k4opt.execution._placement import read_launch
+    ``launch.json`` says; empty for one that ran without. That is in the study's directory, any
+    number of levels up (``inner/trial-000000`` of a nested one). A file of that name that is not
+    k4opt's says nothing."""
+    from k4opt.execution._placement import SCHEMA, read_launch
 
     for directory in footprint.parents:
-        if (launch := read_launch(directory / LAUNCH_NAME)) is not None:
+        try:
+            launch = read_launch(directory / LAUNCH_NAME)
+        except RunError:  # another program's; without its own, a stage in a copy may run again
+            continue
+        if launch is not None and launch.get("schema") == SCHEMA:
             return launch.get("snapshot") or {}
     return {}
 

@@ -1723,8 +1723,11 @@ def test_what_a_stage_read_in_another_study_s_copies_is_looked_for_in_this_one_s
 
     # the build in /one was edited, the one in /two was not; both have a table
     made = {f"build-{a}": "/one", f"build-{b}": "/two", f"python-{d}": "/tools"}
-    launch = {"snapshot": {"originals": made}}
-    write(run.parent / "launch.json", json.dumps(launch))
+    launch = {"schema": _placement.SCHEMA, "snapshot": {"originals": made}}
+    write(run.parent.parent / "launch.json", json.dumps(launch))
+    # nearer ones of other programs
+    write(run / "launch.json", "// an editor's\n{}")
+    write(run.parent / "launch.json", '{"version": "0.2.0"}')
     for name, text in {
         f"workspace-{b}/calib": "1",
         f"python-{a}/pkg.py": "1",
