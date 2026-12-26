@@ -15,6 +15,11 @@ from k4opt.visualization.text import choice, duration, number, when
         (11.9136, "mm", None, "11.91 mm"),
         (0.864, None, 0.0123, "0.864 ± 0.012"),
         (5.0, "mm", 0, "5 ± 0 mm"),
+        (125.1234, "GeV", 0.002, "125.1234 ± 0.002 GeV"),  # not 125.1: far from what it says
+        (125.12345678, "GeV", 0.00213, "125.1235 ± 0.0021 GeV"),
+        (123456.7, "mm", 0.5, "123456.7 ± 0.5 mm"),
+        (1234567.8, None, 10.0, "1.234568 ± 1e-5 M"),
+        (0.1 + 0.2, None, 1e-30, "0.3 ± 1e-30"),
         (16827574.8, "1", None, "16.83 M"),
         (16827574.8, None, 120000.0, "16.83 ± 0.12 M"),
         (15360309.9, "mm", None, "1.536e7 mm"),
@@ -32,7 +37,7 @@ from k4opt.visualization.text import choice, duration, number, when
         (True, None, None, "True"),
     ],
 )
-def test_a_number_is_worded_to_four_significant_digits(
+def test_a_number_is_worded_to_four_significant_digits_or_as_its_uncertainty_resolves(
     value: object, unit: str | None, uncertainty: float | None, shown: str
 ) -> None:
     assert number(value, unit, uncertainty) == shown

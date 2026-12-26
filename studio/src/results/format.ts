@@ -33,8 +33,19 @@ function withoutZeros(text: string): string {
   return text.includes(".") ? text.replace(/\.?0+$/, "") : text;
 }
 
-/** `value` in `unit`, with its uncertainty if it has one: four significant digits (a whole number
- * below a million exactly), a value of no unit from 10 000 on by its SI prefix. */
+/** How many significant digits of `value` are shown: four, or down to the second one of its
+ * `uncertainty`, as many as a number holds. */
+function digitsShown(value: number, uncertainty: number | null): number {
+  if (!uncertainty) return 4;
+  const [first = 0, last = 0] = [value, uncertainty].map((each) =>
+    Number(each.toExponential(1).split("e")[1]),
+  );
+  return Math.max(4, Math.min(first - last + 2, 15));
+}
+
+/** `value` in `unit`, with its uncertainty if it has one: four significant digits, or as many as the
+ * uncertainty resolves (a whole number below a million exactly), a value of no unit from 10 000 on
+ * by its SI prefix. */
 export function number(
   value: Scalar,
   unit: string | null = null,
@@ -49,9 +60,9 @@ export function number(
     const rounded = Math.abs(Number(digitsOf(value, 4)));
     const [factor, prefix] = PREFIXES.find(([size]) => rounded >= size) ?? [1, ""];
     const spread = uncertainty === null ? "" : ` ± ${digitsOf(uncertainty / factor, 2)}`;
-    return `${digitsOf(value / factor, 4)}${spread} ${prefix}`;
+    return `${digitsOf(value / factor, digitsShown(value, uncertainty))}${spread} ${prefix}`;
   } else if (Math.abs(value) < 1e6 && Number.isInteger(value)) text = String(value);
-  else text = digitsOf(value, 4);
+  else text = digitsOf(value, digitsShown(value, uncertainty));
   if (uncertainty !== null) text += ` ± ${digitsOf(uncertainty, 2)}`;
   return shown === null ? text : `${text} ${shown}`;
 }
