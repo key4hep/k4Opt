@@ -658,6 +658,57 @@ def test_a_link_is_an_input_however_a_run_changed_directory_by_it(
     assert found.changes() == [f"{used} leads elsewhere"]
 
 
+@pytest.mark.parametrize("up", ["", "/.."])
+def test_a_link_out_of_the_stage_s_own_directory_leads_to_inputs(tmp_path: Path, up: str) -> None:
+    # os.symlink("/data/current", "input"); os.chdir("input"): the job's own link, to another's
+    own, link = tmp_path / "own", tmp_path / "current"
+    own.mkdir()
+    for name in ("v1", "v2"):
+        (tmp_path / name / "sub").mkdir(parents=True)
+        (tmp_path / name / "file").write_text(name)
+    to = "{}/sub" if up else "{}"
+    link.symlink_to(to.format("v1"))
+    (own / "input").symlink_to(link)
+    raw = traces(
+        tmp_path / "raw",
+        STARTED,
+        f'symlink("{link}", "{own}/input") = 0',
+        f'chdir("{own}/input{up}") = 0',
+        f'openat(AT_FDCWD<{tmp_path}/v1>, "file", O_RDONLY) = 3<{tmp_path}/v1/file>',
+        f'chdir("{own}") = 0',
+    )
+    found = footprint(raw, "files", [own])
+    assert found.complete and found.changes() == []
+    assert set(found.found) == {str(link)}
+    link.unlink()
+    link.symlink_to(to.format("v2"))
+    assert found.changes() == [f"{link} leads elsewhere"]
+
+
+def test_a_link_that_leads_elsewhere_differs_whoever_made_it(tmp_path: Path) -> None:
+    link = tmp_path / "current"
+    link.symlink_to("v2")
+    assert differing([(str(link), "link to v1")], {str(link)}) == [str(link)]
+    link.unlink()
+    assert differing([(str(link), "link to v1")], {str(link)}) == [str(link)]
+
+
+def test_the_directory_of_a_process_is_known_by_any_name(tmp_path: Path) -> None:
+    odd = tmp_path / "a>, b"
+    (tmp_path / "v1").mkdir()
+    odd.mkdir()
+    (odd / "link").symlink_to("../v1")
+    named = str(odd).replace(">", "\\76")  # as strace writes it
+    raw = traces(
+        tmp_path / "raw",
+        STARTED,
+        f'openat(AT_FDCWD<{named}>, "/etc/none", O_RDONLY) = -1 ENOENT (No such file)',
+        'chdir("link") = 0',
+        f'openat(AT_FDCWD<{tmp_path}/gone>(deleted), "/etc/no", O_RDONLY) = -1 ENOENT (No such)',
+    )
+    assert footprint(raw, "files", []).found == {str(odd / "link"): ("link to ../v1",)}
+
+
 def test_a_loop_of_links_a_run_came_by_ends(tmp_path: Path) -> None:
     link = tmp_path / "loop"  # made one since the run
     link.symlink_to("loop")

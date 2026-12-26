@@ -132,9 +132,9 @@ _LOOKS = frozenset(
 """The calls by which a program looks whether a path is there (and what it may do with it, or
 where a link leads) without opening it: ``os.path.exists``, ``access(path, R_OK)``,
 ``os.path.realpath``."""
-_AT = b"AT_FDCWD<"
-"""What a call that may name a path from the working directory of its process starts with, before
-that directory."""
+_AT = re.compile(rb"^AT_FDCWD<([^>\\]*(?:\\.[^>\\]*)*)>")
+"""What a call that may name a path from the working directory of its process starts with: that
+directory."""
 _MOVES = frozenset((b"chdir", b"fchdir"))
 """The calls by which a process changes its working directory, from which a path the trace does
 not place is relative (``access("name")``)."""
@@ -824,7 +824,8 @@ def _made(seen: _Seen, args: bytes, match: re.Match[bytes]) -> None:
     if path is not None:
         directory, name = os.path.split(os.path.normpath(path))
         # also as realpath names it, where its directory is reached through a link
-        for each in (path, f"{directory}/{name}", os.path.join(os.path.realpath(directory), name)):
+        at = (directory, os.path.realpath(directory))
+        for each in (path, *(os.path.join(way, name) for way in at)):
             seen.written.add(each)
             seen.mine.add(each)
 
@@ -959,8 +960,8 @@ def _line(seen: _Seen, line: bytes) -> None:
     if match is None:
         seen.unread += 1
         return
-    if args.startswith(_AT):
-        seen.places.add(args[len(_AT) : args.find(b">, ")])
+    if (at := _AT.match(args)) is not None:
+        seen.places.add(at.group(1))
     if call.startswith(b"open"):
         _opened(seen, call, args, match)
     elif call.startswith(b"execve"):
@@ -1068,8 +1069,10 @@ def _footprint(
     # one in a directory it made. Each as it is now, unless it was made anew since the run began
     ways = {*_entered(seen), *(name for name, at in seen.aliases.items() if os.path.isdir(at))}
     said: dict[str, str | None] = {}
-    # those on the way to the stage's own directories are no inputs, a .. out of one leaves it
-    ways = {way for way in ways if kept([os.path.normpath(way)])}
+    # those on the way to the stage's own directories are no inputs, but those on the way out of
+    # one are: a link the job made there (own/data -> /data/current), or a .. after one
+    ways = {way for way in ways if not _under(way, IGNORED)}
+    ways = {way for way in ways if not _under(os.path.realpath(way), skipped)}
     links = {*seen.links, *(each for way in ways for each in _links_to(way, said))}
     for path in sorted(kept(links)):
         if any(parent in seen.written for parent in _above(path)):
@@ -1276,7 +1279,8 @@ def differing(looked: Iterable[tuple[str, str]], made: Collection[str] = ()) -> 
         {
             path
             for path, how in looked
-            if _differs(path, how) and (path not in made or how in _FOUND or _granted(how))
+            if _differs(path, how)
+            and (path not in made or how in _FOUND or _granted(how) or how.startswith(_LINK))
         }
     )
 
