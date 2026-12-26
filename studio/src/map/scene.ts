@@ -55,9 +55,13 @@ function revealed(material: MeshStandardMaterial, along: { value: number }) {
   };
 }
 
-/** Shows the model `url` in `canvas` until the function it gives is called. It fails where the
- * browser has no WebGL. */
-export async function show(canvas: HTMLCanvasElement, url: string): Promise<() => void> {
+/** Shows the model `url` in `canvas` until the function it gives is called; `onLost` if the browser
+ * takes the canvas away before. It fails where the browser has no WebGL. */
+export async function show(
+  canvas: HTMLCanvasElement,
+  url: string,
+  onLost: () => void,
+): Promise<() => void> {
   const options = { alpha: true, antialias: true };
   const context = canvas.getContext("webgl2", options) as WebGL2RenderingContext | null; // three.js would report an error
   if (!context) throw new Error("no WebGL");
@@ -195,6 +199,8 @@ export async function show(canvas: HTMLCanvasElement, url: string): Promise<() =
     hasMoved = false;
   });
 
+  canvas.addEventListener("webglcontextlost", onLost, { signal: stop.signal });
+
   const seen = new IntersectionObserver(([entry]) => {
     isSeen = entry?.isIntersecting ?? false;
     last = performance.now();
@@ -216,5 +222,6 @@ export async function show(canvas: HTMLCanvasElement, url: string): Promise<() =
     });
     for (const material of materials) material.dispose();
     renderer.dispose();
+    renderer.forceContextLoss(); // a browser has few of them, and frees them late
   };
 }

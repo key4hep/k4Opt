@@ -47,14 +47,8 @@ export function Local() {
       isBusy={isBusy}
       problem={problem}
       onDismiss={() => setProblem(null)}
-      action={
-        <>
-          <a className="button quiet" href="./">
-            Published studies
-          </a>
-          {shown && picker}
-        </>
-      }
+      sections={{ results: "./", hub: "./?hub" }}
+      action={shown && picker}
     >
       {shown && averages ? (
         <StudyView

@@ -1,0 +1,249 @@
+import { readFileSync } from "node:fs";
+import { expect, type Page, test } from "@playwright/test";
+
+const json = (path: string) => JSON.parse(readFileSync(new URL(path, import.meta.url)).toString());
+const catalog = json("../tests/catalog.json");
+const hub = json("../tests/hub.json");
+const PROBLEM = "problems/cld-ecal-granularity.yaml";
+
+const problems: string[] = [];
+const asked: string[] = [];
+test.beforeEach(async ({ page }) => {
+  problems.length = 0;
+  asked.length = 0;
+  page.on("pageerror", (error) => problems.push(String(error)));
+  page.on("console", (message) => message.type() === "error" && problems.push(message.text()));
+  page.on("request", (request) => asked.push(request.url()));
+  await page.addInitScript(() =>
+    document.addEventListener("securitypolicyviolation", (event) =>
+      console.error(`refused by the policy of the page: ${event.violatedDirective}`),
+    ),
+  );
+  await publish(page, { "catalog.json": catalog, "hub.json": hub });
+});
+test.afterEach(() => expect(problems).toEqual([]));
+
+async function publish(page: Page, files: Record<string, object>) {
+  await page.unroute("**/data/**");
+  await page.route("**/data/**", (route) => {
+    const body = files[new URL(route.request().url()).pathname.replace(/^.*\/data\//, "")];
+    return body ? route.fulfill({ json: body }) : route.fulfill({ status: 404 });
+  });
+}
+
+/** The Hub with `n` more evaluators, made up from its first. */
+const many = (n: number) => ({
+  ...hub,
+  evaluators: [
+    ...hub.evaluators,
+    ...Array.from({ length: n }, (_, i) => ({
+      ...hub.evaluators[0],
+      key: `made.up_${i}`,
+      title: `Made up ${i}`,
+    })),
+  ],
+});
+
+const rows = (page: Page) => page.locator(".hub-row");
+const row = (page: Page, key: string) => page.locator(`.hub-row[data-key="${key}"]`);
+const search = (page: Page) => page.getByRole("searchbox", { name: "Search the Hub" });
+const tab = (page: Page, name: string) =>
+  page.getByRole("navigation", { name: "Kinds" }).getByRole("link", { name });
+const section = (page: Page, name: string) =>
+  page.getByRole("navigation", { name: "Studio" }).getByRole("link", { name });
+const heading = (page: Page) => page.getByRole("heading", { level: 1 });
+const query = (page: Page) => new URL(page.url()).search;
+const scrolled = (page: Page) => page.evaluate(() => Math.round(window.scrollY));
+
+test("each part of Studio loads only what it shows", async ({ page }) => {
+  await page.goto("./");
+  await expect(page.locator("[data-study]")).toHaveCount(2);
+  await expect(section(page, "Results")).toHaveAttribute("aria-current", "page");
+  await page.waitForLoadState("networkidle");
+  expect(asked.filter((url) => /hub/i.test(url))).toEqual([]);
+
+  asked.length = 0;
+  await page.goto("./?hub");
+  await expect(rows(page)).toHaveCount(hub.studies.length);
+  await expect(section(page, "Hub")).toHaveAttribute("aria-current", "page");
+  await page.waitForLoadState("networkidle");
+  expect(asked.filter((url) => /catalog\.json|Study-|plotly/.test(url))).toEqual([]);
+});
+
+test("a tab for each kind, and one search for all", async ({ page }) => {
+  await page.goto("./?hub");
+  await tab(page, "Evaluators").click();
+  await expect(rows(page)).toHaveCount(hub.evaluators.length);
+  expect(query(page)).toBe("?hub&kind=evaluator");
+
+  await page.keyboard.press("/");
+  await expect(search(page)).toBeFocused();
+  await search(page).fill("calo.photon");
+  await expect(row(page, "calo.photon")).toBeVisible();
+  await expect(tab(page, "All")).toHaveAttribute("aria-current", "page");
+  await search(page).fill("π⁰");
+  await expect(row(page, "samples/pi0.yaml")).toBeVisible();
+  await search(page).fill("no such thing");
+  await expect(rows(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Clear search" }).click();
+  // back at the tab the search began at
+  await expect(rows(page)).toHaveCount(hub.evaluators.length);
+  await expect(tab(page, "Evaluators")).toHaveAttribute("aria-current", "page");
+});
+
+test("Back returns to the list as it was", async ({ page }) => {
+  await publish(page, { "hub.json": many(100) });
+  await page.goto("./?hub&kind=evaluator");
+  const opened = row(page, "made.up_60");
+  await opened.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  const y = await scrolled(page);
+  expect(y).toBeGreaterThan(500);
+  await opened.click();
+  await expect(heading(page)).toHaveText("Made up 60");
+  await expect(heading(page)).toBeFocused();
+  await expect(page).toHaveTitle("Made up 60 · k4Opt Studio");
+  expect(await scrolled(page)).toBe(0);
+  expect(query(page)).toBe("?hub=made.up_60");
+
+  await page.goBack();
+  await expect(opened).toBeFocused();
+  await expect.poll(() => scrolled(page)).toBe(y);
+  await page.goForward();
+  await expect(heading(page)).toHaveText("Made up 60");
+  await page.getByRole("link", { name: "Hub", exact: true }).last().click();
+  await expect(opened).toBeFocused();
+  await expect.poll(() => scrolled(page)).toBe(y);
+});
+
+test("Results and the Hub are each left as they were", async ({ page }) => {
+  await page.goto("./?q=pi0");
+  await section(page, "Hub").click();
+  await tab(page, "Problems").click();
+  await expect(rows(page)).toHaveCount(hub.problems.length);
+  await section(page, "Results").click();
+  expect(query(page)).toBe("?q=pi0");
+  await section(page, "Hub").click();
+  expect(query(page)).toBe("?hub&kind=problem");
+  await expect(rows(page)).toHaveCount(hub.problems.length);
+  await page.goBack();
+  await expect(page.getByRole("combobox", { name: "Search the studies" })).toHaveValue("pi0");
+});
+
+test("an address names an entry, and one that is gone says so", async ({ page }) => {
+  const { title } = hub.problems.find(({ key }: { key: string }) => key === PROBLEM);
+  await page.goto(`./?hub=${PROBLEM}`);
+  await expect(heading(page)).toHaveText(title);
+  await page.reload();
+  await expect(heading(page)).toHaveText(title);
+
+  await page.goto("./?hub=calo.separation_old");
+  await expect(heading(page)).toHaveText("Not in the Hub");
+  await page.getByRole("button", { name: "Search for it" }).click();
+  await expect(search(page)).toHaveValue("calo separation old");
+});
+
+test("an evaluator is copied into a problem, and leads to its results", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("./?hub=calo.photon");
+  await page.getByRole("button", { name: "Copy", exact: true }).first().click();
+  await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toContain("evaluators/calo_photon.py:CaloPhoton");
+  await page.getByRole("link", { name: "Published studies with this name" }).click();
+  expect(query(page)).toBe("?evaluator=calo.photon");
+  await expect(page.getByRole("combobox", { name: "Search the studies" })).toBeVisible();
+});
+
+test("one part works while the other is out of reach", async ({ page }) => {
+  await publish(page, { "catalog.json": catalog });
+  await page.goto("./?hub");
+  await expect(heading(page)).toHaveText("The Hub is out of reach");
+  await section(page, "Results").click();
+  await expect(page.locator("[data-study]")).toHaveCount(2);
+  await section(page, "Hub").click();
+  await publish(page, { "hub.json": hub });
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(rows(page)).toHaveCount(hub.studies.length);
+  await page.goto("./");
+  await expect(heading(page)).toHaveText("The published studies are out of reach");
+  await section(page, "Hub").click();
+  await expect(rows(page)).toHaveCount(hub.studies.length);
+  problems.length = 0; // the browser's own words on the 404s
+});
+
+/** The Hub with problems without a map: such a page shows the detector itself. */
+const unmapped = {
+  ...hub,
+  problems: hub.problems.map((problem: object) => ({ ...problem, map: null })),
+};
+
+test("the detector of a problem turns, and gives its place back", async ({ page }) => {
+  await publish(page, { "hub.json": unmapped });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(`./?hub=${PROBLEM}`);
+  const picture = page.locator(".hub-detector .picture");
+  await expect(picture).toHaveAttribute("data-state", "shown", { timeout: 30_000 });
+  const canvas = picture.locator("canvas");
+  await expect(canvas).toHaveAttribute("data-yaw", /./);
+  const yaw = await canvas.getAttribute("data-yaw");
+  const box = await canvas.boundingBox();
+  if (!box) throw new Error("no canvas");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 80, box.y + box.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await expect(canvas).not.toHaveAttribute("data-yaw", yaw ?? "");
+
+  // leaving frees the context at once, not whenever the browser gets to it
+  const context = await canvas.evaluateHandle((node: HTMLCanvasElement) =>
+    node.getContext("webgl2"),
+  );
+  await section(page, "Hub").click();
+  await expect(rows(page).first()).toBeVisible();
+  expect(await context.evaluate((gl) => gl?.isContextLost())).toBe(true);
+});
+
+test("without WebGL the detector is named", async ({ page }) => {
+  await publish(page, { "hub.json": unmapped });
+  await page.addInitScript(() => {
+    HTMLCanvasElement.prototype.getContext = () => null;
+  });
+  await page.goto(`./?hub=${PROBLEM}`);
+  await expect(page.locator(".hub-detector .picture")).toHaveText("CLD_o2_v09");
+  await expect(page.locator(".hub-detector canvas")).toHaveCount(0);
+});
+
+for (const width of [390, 820, 1440])
+  test(`nothing is wider than a window of ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    for (const at of [
+      "?hub",
+      "?hub&kind=evaluator",
+      "?hub=calo.photon",
+      `?hub=${PROBLEM}`,
+      "?hub=samples/pi0.yaml",
+      `?hub=${hub.studies[0].key}`,
+    ]) {
+      await page.goto(`./${at}`);
+      await expect(page.locator("main.hub")).toBeVisible();
+      const over = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect(over, at).toBeLessThanOrEqual(0);
+    }
+  });
+
+test("the page for the reader's own results leads to both, and asks for neither", async ({
+  page,
+}) => {
+  await page.goto("./local.html");
+  await expect(section(page, "Hub")).toHaveAttribute("href", "./?hub");
+  await expect(section(page, "Results")).toHaveAttribute("href", "./");
+  await page.waitForLoadState("networkidle");
+  expect(asked.filter((url) => /\/data\//.test(url))).toEqual([]);
+  await section(page, "Hub").click();
+  await expect(rows(page)).toHaveCount(hub.studies.length);
+});

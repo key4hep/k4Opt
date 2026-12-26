@@ -4,6 +4,7 @@ import type { Indexed } from "../catalog/search";
 import type { Asked } from "../components/Explorer";
 import type { View as Figure } from "../components/FigurePanel";
 import { PublishedPage } from "../components/PublishedPage";
+import type { Sections } from "../components/Sections";
 import { StudyHeading } from "../components/StudyHeading";
 import { StudyView } from "../components/StudyView";
 import type { Theme } from "../figure/figure";
@@ -79,12 +80,13 @@ interface Props {
   /** The address of the list of studies as the reader left it, and how to go there. */
   list: string;
   onList: () => void;
+  sections: Sections;
 }
 
 /** A published study. The address names it, the inner study of it the reader is in, and the selected
  * trial, so that it can be passed on. One that names a snapshot keeps showing what it showed, whatever
  * is published later; one that names none shows the latest. */
-export function Study({ studies, theme, onTheme, list, onList }: Props) {
+export function Study({ studies, theme, onTheme, list, onList, sections }: Props) {
   const { shown, now, problem, setProblem, isBusy, open, go, see, select, close } =
     useOpening<About>();
   const hasFailed = useRef(false); // also once its message is put away
@@ -280,6 +282,7 @@ export function Study({ studies, theme, onTheme, list, onList }: Props) {
   );
   return (
     <PublishedPage
+      sections={sections}
       theme={theme}
       onTheme={onTheme}
       isBusy={isBusy}

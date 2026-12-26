@@ -2,10 +2,12 @@ import type { ReactNode } from "react";
 import type { Theme } from "../figure/figure";
 import { Footer } from "./Footer";
 import { Icon } from "./Icon";
+import { SectionLinks, type Sections } from "./Sections";
 
 interface Props {
   theme: Theme;
   onTheme: (theme: Theme) => void;
+  sections: Sections;
   /** What the page offers to open. */
   action: ReactNode;
   /** Whether another study is on its way: what is shown is then marked as the one before. */
@@ -17,7 +19,7 @@ interface Props {
 
 /** What both pages of Studio have in common: the header, why something was not opened, and the footer. */
 export function Page(props: Props) {
-  const { theme, onTheme, action, isBusy = false, problem, onDismiss, children } = props;
+  const { theme, onTheme, sections, action, isBusy = false, problem, onDismiss, children } = props;
   const other = theme === "dark" ? "light" : "dark";
   return (
     <div className="app" aria-busy={isBusy}>
@@ -35,6 +37,7 @@ export function Page(props: Props) {
             k4<b>Opt</b> Studio
           </span>
         </a>
+        <SectionLinks sections={sections} />
         <div className="actions">
           <a
             className="button quiet"

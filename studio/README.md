@@ -1,7 +1,8 @@
 # k4Opt Studio
 
 Look at detector optimization studies in the browser: their trials on any two objectives or parameters,
-in a sortable table, and one by one with values, uncertainties, constraints, timing and provenance.
+in a sortable table, and one by one with values, uncertainties, constraints, timing and provenance. Its Hub
+shows the studies, problems, samples and evaluators of k4OptHub, and how to use them.
 
 It is at [k4opt-dashboard.app.cern.ch](https://k4opt-dashboard.app.cern.ch/), with the published studies and
 a page for your own, which never leave your browser.
@@ -37,11 +38,11 @@ The tests need no network. `STUDIO_PUBLICATION=https://... npm run dev` shows an
 
 | Path | Holds |
 | --- | --- |
-| `index.html`, `src/pages/Published.tsx` | the published studies: the list of them, or one (`Study.tsx`, loaded when it is wanted) |
+| `index.html`, `src/pages/Published.tsx` | the published studies: the list of them, or one (`Study.tsx`); and the Hub (`HubPage.tsx`). Each is loaded when it is wanted |
 | `local.html`, `src/pages/Local.tsx` | results from the reader's disk, on a page without any connection |
-| `src/publication.ts` | asking for the catalog, the studies and their averages: the one place that connects |
+| `src/publication.ts` | asking for the catalog, the studies, their averages and the Hub: the one place that connects |
 | `src/catalog/` | the list of studies: what the catalog says of each (`entry.ts`), search, suggestions and filters (`search.ts`, `suggest.ts`, `particles.ts`; no React), the rows, cards and table with their small plots |
-| `src/hub/` | the catalog of k4OptHub: reading it (`read.ts`), its addresses (`link.ts`), search and wording (`search.ts`, `words.ts`), and how to use an evaluator (`usage.ts`); no React |
+| `src/hub/` | the catalog of k4OptHub: reading it (`read.ts`), its addresses (`link.ts`), search and wording (`search.ts`, `words.ts`), and how to use an evaluator (`usage.ts`), without React; its list (`Hub.tsx`) and the page of an entry (`Item.tsx`) |
 | `src/results/` | reading an export, finding its inner studies (`levels.ts`), naming and wording its values, the table's columns; the averages of the parameter effects (`effects.ts`); no React |
 | `src/filter.ts` | which trials the reader keeps, for the figure, the table and the counts alike; no React |
 | `src/figure/` | drawing the trials: as marks (`draw.ts`) with Plotly, which `Plot.tsx` alone calls, as lines (`parallel.ts`) and as parameter effects (`effects.ts`) on a canvas |

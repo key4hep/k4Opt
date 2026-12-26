@@ -1,0 +1,944 @@
+import {
+  Fragment,
+  type MouseEvent,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { writeAsked } from "../catalog/search";
+import { listed } from "../catalog/words";
+import { CopyText } from "../components/CopyText";
+import { Icon } from "../components/Icon";
+import type { Theme } from "../figure/figure";
+import { follow, isPlain } from "../links";
+import { Detector } from "../map/Detector";
+import { modelOf } from "../map/detectors";
+import { mapOfPlan, type Plan } from "../map/model";
+import { StudyMap } from "../map/StudyMap";
+import { count } from "../results/format";
+import { tokensOf } from "./code";
+import { type ListLink, linkToHub } from "./link";
+import { DetectorLabel, Prose, Sign } from "./parts";
+import {
+  type Configuration,
+  type Entry,
+  type Evaluator,
+  entriesOf,
+  type Hub,
+  type Problem,
+  type SampleFile,
+  type Study,
+  sourceOf,
+} from "./read";
+import { usageOf } from "./usage";
+import {
+  closingQuestion,
+  defaultText,
+  detectorOf,
+  directionOf,
+  eventsText,
+  firstSentence,
+  KINDS,
+  metricName,
+  parameterName,
+  problemOf,
+  reachText,
+  unitText,
+  valueText,
+} from "./words";
+
+interface Props {
+  hub: Hub;
+  entry: Entry;
+  theme: Theme;
+  /** The address of the list as it was left. */
+  list: string;
+  onList: () => void;
+  /** Go to an address of Studio. */
+  onGo: (search: string) => void;
+}
+
+/** The page of one entry of the Hub. */
+export function Item({ hub, entry, theme, list, onList, onGo }: Props) {
+  const onMove = (to: ListLink) => onGo(linkToHub(to));
+  const title = useRef<HTMLHeadingElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another entry is another page
+  useEffect(() => title.current?.focus({ preventScroll: true }), [entry.key]);
+  const open = (event: MouseEvent) => {
+    const link = (event.target as Element).closest<HTMLElement>("[data-key]");
+    if (link?.dataset.key === undefined || !isPlain(event)) return;
+    const { key } = link.dataset;
+    follow(event, () => onGo(linkToHub({ key })));
+  };
+  // the map of an entry shows its detector already
+  const geometry =
+    entry.kind === "problem" && entry.map === null
+      ? entry.geometry
+      : entry.kind === "study" && entry.configurations.every(({ map }) => map === null)
+        ? (problemOf(hub, entry)?.geometry ?? null)
+        : null;
+  return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: and Enter on a link is a click
+    <main className="hub hub-item" data-kind={entry.kind} onClick={open}>
+      <nav className="hub-path" aria-label="Where this is">
+        <a
+          href={list}
+          onClick={(event) => {
+            if (isPlain(event)) follow(event, onList);
+          }}
+        >
+          Hub
+        </a>
+        <Icon name="next" />
+        <a
+          href={linkToHub({ query: "", kind: entry.kind })}
+          onClick={(event) => {
+            if (isPlain(event)) follow(event, () => onMove({ query: "", kind: entry.kind }));
+          }}
+        >
+          {KINDS[entry.kind].many}
+        </a>
+      </nav>
+      <div className="hub-head" data-has-detector={geometry !== null}>
+        <header>
+          <div className="hub-title">
+            <Sign entry={entry} size={24} />
+            <h1 ref={title} tabIndex={-1}>
+              {entry.title}
+            </h1>
+          </div>
+          <Lead hub={hub} entry={entry} />
+          {entry.kind === "problem" && <Varies problem={entry} />}
+        </header>
+        {geometry !== null && <Nominal key={geometry} geometry={geometry} />}
+      </div>
+      {entry.kind === "evaluator" && (
+        <EvaluatorPage hub={hub} evaluator={entry} theme={theme} onGo={onGo} />
+      )}
+      {entry.kind === "problem" && (
+        <ProblemPage hub={hub} problem={entry} theme={theme} onGo={onGo} />
+      )}
+      {entry.kind === "samples" && <SamplesPage hub={hub} file={entry} />}
+      {entry.kind === "study" && <StudyPage hub={hub} study={entry} theme={theme} />}
+    </main>
+  );
+}
+
+/** The detector as k4geo has it, to turn; its name where it cannot be shown. */
+function Nominal({ geometry }: { geometry: string }) {
+  const detector = detectorOf(geometry);
+  const load = modelOf(geometry);
+  const name = detector?.model ?? geometry;
+  const plain = (
+    <div className="picture">
+      <span>{name}</span>
+    </div>
+  );
+  return (
+    <figure className="hub-detector">
+      {load ? (
+        <Detector load={load} title={name} delay={0}>
+          {plain}
+        </Detector>
+      ) : (
+        plain
+      )}
+      <figcaption>
+        {detector && <DetectorLabel of={detector} />}
+        <span>Nominal geometry</span>
+      </figcaption>
+    </figure>
+  );
+}
+
+function Lead({ hub, entry }: { hub: Hub; entry: Entry }) {
+  switch (entry.kind) {
+    case "evaluator":
+      return (
+        <>
+          {entry.summary !== null && (
+            <p className="hub-lead">
+              <Prose text={entry.summary} isInline />
+            </p>
+          )}
+          <Facts>
+            <Named name="Name">
+              <code>{entry.key}</code>
+              <CopyText text={entry.key} name="the name" />
+            </Named>
+            <Named name="Source">
+              <Source hub={hub} file={entry.file} />
+            </Named>
+          </Facts>
+        </>
+      );
+    case "study":
+      return (
+        <>
+          {entry.question !== null && (
+            <p className="hub-lead">
+              <Prose text={closingQuestion(entry.question)} isInline />
+            </p>
+          )}
+          <Facts>
+            {entry.status !== null && (
+              <Named name="Status" isWide>
+                <span className="hub-status">
+                  <Prose text={sentence(entry.status)} isInline />
+                </span>
+              </Named>
+            )}
+            {entry.authors.length > 0 && <Named name="By">{listed(entry.authors)}</Named>}
+            <Named name="Docs">
+              <a href={entry.docs} target="_blank" rel="noreferrer">
+                Method and results
+              </a>
+            </Named>
+          </Facts>
+        </>
+      );
+    case "problem":
+      return (
+        <Facts>
+          {entry.name !== null && (
+            <Named name="Name">
+              <code>{entry.name}</code>
+            </Named>
+          )}
+          <Named name="Source">
+            <Source hub={hub} file={entry.key} />
+          </Named>
+        </Facts>
+      );
+    case "samples":
+      return (
+        <>
+          {entry.note !== null && (
+            <p className="hub-lead">
+              <Prose text={firstSentence(entry.note)} isInline />
+            </p>
+          )}
+          <Facts>
+            <Named name="Source">
+              <Source hub={hub} file={entry.key} />
+            </Named>
+          </Facts>
+        </>
+      );
+  }
+}
+
+const sentence = (text: string) =>
+  text.charAt(0).toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? "" : ".");
+
+const Facts = ({ children }: { children: ReactNode }) => <dl className="hub-named">{children}</dl>;
+
+function Named(props: { name: string; isWide?: boolean; children: ReactNode }) {
+  return (
+    <div data-wide={props.isWide}>
+      <dt>{props.name}</dt>
+      <dd>{props.children}</dd>
+    </div>
+  );
+}
+
+function Source({ hub, file }: { hub: Hub; file: string }) {
+  return (
+    <a href={sourceOf(hub, file)} target="_blank" rel="noreferrer" title={file}>
+      {file.split("/").at(-1)}
+    </a>
+  );
+}
+
+function Section(props: { title: string; about?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="hub-section">
+      <h2>{props.title}</h2>
+      {props.about && <p className="hub-hint">{props.about}</p>}
+      {props.children}
+    </section>
+  );
+}
+
+/** Links to other entries, one below the other. */
+function Links({ hub, keys }: { hub: Hub; keys: string[] }) {
+  const entries = keys.flatMap((key) => entriesOf(hub).find((entry) => entry.key === key) ?? []);
+  return (
+    <ul className="hub-links">
+      {entries.map((entry) => (
+        <li key={entry.key}>
+          <a href={linkToHub({ key: entry.key })} data-key={entry.key}>
+            <Sign entry={entry} size={16} />
+            <span>
+              <strong>{entry.title}</strong>
+              <span>{KINDS[entry.kind].one}</span>
+            </span>
+          </a>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// ------------------------------------------------------------------------------------- evaluators
+
+function EvaluatorPage(props: {
+  hub: Hub;
+  evaluator: Evaluator;
+  theme: Theme;
+  onGo: (search: string) => void;
+}) {
+  const { hub, evaluator, theme, onGo } = props;
+  const uses = hub.problems.filter(({ key }) =>
+    evaluator.usedBy.some((use) => use.problem === key),
+  );
+  const names = new Set(
+    hub.evaluators.map(({ key }) => key).filter((key) => key !== evaluator.key),
+  );
+  const studies = hub.studies.filter((study) =>
+    study.configurations.some(({ problem }) => uses.some(({ key }) => key === problem)),
+  );
+  return (
+    <>
+      <Labels hub={hub} evaluator={evaluator} onList={(to) => onGo(linkToHub(to))} />
+      {evaluator.map && (
+        <Section title="How it works">
+          <PlanMap plan={evaluator.map} theme={theme} />
+        </Section>
+      )}
+      <div className="hub-columns">
+        <div>
+          <Section title="Use it">
+            <Usage hub={hub} evaluator={evaluator} />
+          </Section>
+          <Section title="Metrics">
+            <Metrics hub={hub} evaluator={evaluator} />
+          </Section>
+          <div className="hub-folds">
+            {evaluator.applies !== null && (
+              <Fold title="Applicability">
+                <Prose text={evaluator.applies} names={names} />
+              </Fold>
+            )}
+            {evaluator.settings.length > 0 && <Settings evaluator={evaluator} />}
+            {evaluator.artifacts.length > 0 && (
+              <Fold title="Output files" n={evaluator.artifacts.length}>
+                {evaluator.artifacts.map(({ name, about }) => (
+                  <p key={name}>
+                    <strong>{name}:</strong> {about}
+                  </p>
+                ))}
+              </Fold>
+            )}
+            <SourceCode
+              hub={hub}
+              file={evaluator.file}
+              parts={evaluator.helpers}
+              partsAre="Helper code it imports"
+            />
+          </div>
+        </div>
+        <aside>
+          {uses.length > 0 && (
+            <Section title="Used in">
+              <Links
+                hub={hub}
+                keys={[...studies.map(({ key }) => key), ...uses.map(({ key }) => key)]}
+              />
+            </Section>
+          )}
+          <Results facet="evaluator" name={evaluator.key} onGo={onGo} />
+        </aside>
+      </div>
+    </>
+  );
+}
+
+/** Leads to the published studies that say they used `name`. */
+function Results(props: {
+  facet: "evaluator" | "problem";
+  name: string;
+  onGo: (search: string) => void;
+}) {
+  const { facet, name, onGo } = props;
+  const to = writeAsked({ query: "", chosen: { [facet]: [name] }, sort: null, as: "table" });
+  return (
+    <Section title="Results">
+      <a
+        className="hub-more"
+        href={to}
+        title="Same name; the code may differ."
+        onClick={(event) => {
+          if (isPlain(event)) follow(event, () => onGo(to));
+        }}
+      >
+        Published studies with this name
+        <Icon name="next" />
+      </a>
+    </Section>
+  );
+}
+
+/** What an evaluator is for, as k4OptHub labels it: each label finds the others with it. */
+function Labels(props: { hub: Hub; evaluator: Evaluator; onList: (to: ListLink) => void }) {
+  const { hub, evaluator, onList } = props;
+  if (evaluator.labels.length === 0) return null;
+  return (
+    <dl className="hub-labels">
+      {evaluator.labels.map(({ group, labels }) => (
+        <div key={group} data-tone={hub.groups.indexOf(group) % 4}>
+          <dt>{group}</dt>
+          <dd>
+            {labels.map((label) => {
+              const to: ListLink = { query: label, kind: "evaluator" };
+              return (
+                <a
+                  key={label}
+                  className="hub-label"
+                  href={linkToHub(to)}
+                  title={`Evaluators for “${label}”`}
+                  onClick={(event) => {
+                    if (isPlain(event)) follow(event, () => onList(to));
+                  }}
+                >
+                  {label}
+                </a>
+              );
+            })}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function Fold({ title, n, children }: { title: string; n?: number | string; children: ReactNode }) {
+  return (
+    <details className="hub-fold">
+      <summary>
+        {title} {n !== undefined && <span>{n}</span>}
+      </summary>
+      {children}
+    </details>
+  );
+}
+
+/** What a problem writes to use `evaluator`, and what goes in the blanks. */
+function Usage({ hub, evaluator }: { hub: Hub; evaluator: Evaluator }) {
+  const code = useRef<HTMLElement>(null);
+  const { text, blanks, reads } = usageOf(hub, evaluator);
+  return (
+    <>
+      {reads.map((each) => (
+        <p key={each.key} className="hub-first">
+          It works on the results of{" "}
+          <a href={linkToHub({ key: each.key })} data-key={each.key}>
+            {each.title}
+          </a>
+          : add that one to your problem too.
+        </p>
+      ))}
+      <div className="hub-code">
+        <header>
+          <span>In your problem file</span>
+          <CopyText isMain text={text} label="Copy" name="The YAML" source={() => code.current} />
+        </header>
+        <Code ref={code} text={text} />
+      </div>
+      {blanks.length > 0 && (
+        <table className="hub-table hub-blanks">
+          <thead>
+            <tr>
+              <th>Fill in</th>
+              <th>With</th>
+              <th>Type</th>
+            </tr>
+          </thead>
+          <tbody>
+            {blanks.map(({ name, about, type, holds }) => (
+              <tr key={name}>
+                <td>
+                  <code>{name}</code>
+                </td>
+                <td>{about}</td>
+                <td>
+                  {type} {holds !== null && <code>{holds}</code>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </>
+  );
+}
+
+function Metrics({ hub, evaluator }: { hub: Hub; evaluator: Evaluator }) {
+  const { metrics } = evaluator;
+  const own = new Set(metrics.map(({ name }) => name));
+  // those the settings of a problem add, which differ from problem to problem
+  const added = new Set(
+    hub.problems
+      .flatMap(({ bindings }) => bindings.filter((each) => each.evaluator === evaluator.key))
+      .flatMap((binding) => binding.metrics.map(({ name }) => name))
+      .filter((name) => !own.has(name)),
+  );
+  return (
+    <>
+      <ul className="hub-metrics">
+        {metrics.map(({ name, unit }) => (
+          <li key={name}>
+            <span>{metricName(name)}</span>
+            <span>{unitText(unit)}</span>
+          </li>
+        ))}
+      </ul>
+      {metrics.length === 0 && !evaluator.namesMetrics && (
+        <p className="hub-hint">It declares no metrics.</p>
+      )}
+      {evaluator.namesMetrics && (
+        <p className="hub-hint">
+          Its settings add further ones
+          {added.size > 0 && `, such as ${listed([...added].slice(0, 3).map(metricName))}`}.
+        </p>
+      )}
+    </>
+  );
+}
+
+function Settings({ evaluator }: { evaluator: Evaluator }) {
+  return (
+    <details className="hub-fold">
+      <summary>
+        Settings <span>{evaluator.settings.length}</span>
+      </summary>
+      <table className="hub-table">
+        <thead>
+          <tr>
+            <th>Setting</th>
+            <th>What it is</th>
+            <th>Default</th>
+          </tr>
+        </thead>
+        <tbody>
+          {evaluator.settings.map((setting) => (
+            <tr key={setting.name}>
+              <td>
+                <code>{setting.name}</code>
+              </td>
+              <td>{setting.about}</td>
+              <td>
+                {setting.required ? "required" : setting.default}
+                {setting.unit !== null && ` ${setting.unit}`}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </details>
+  );
+}
+
+/** Code in colors; a whole file also with the numbers of its lines, which are not copied. */
+function Code(props: {
+  text: string;
+  language?: "python" | "yaml";
+  isFile?: boolean;
+  ref?: React.Ref<HTMLElement>;
+}) {
+  const { language = "yaml", isFile = false, ref } = props;
+  const text = props.text.trimEnd();
+  const tokens = useMemo(() => tokensOf(text, language), [text, language]);
+  return (
+    // biome-ignore lint/a11y/noNoninteractiveTabindex: so that the keyboard can scroll it
+    <pre className="hub-yaml" data-file={isFile || undefined} tabIndex={0}>
+      {isFile && (
+        <span className="hub-lines" aria-hidden="true">
+          {text
+            .split("\n")
+            .map((_, i) => i + 1)
+            .join("\n")}
+        </span>
+      )}
+      <code ref={ref}>
+        {tokens.map(({ part, text }, i) =>
+          part === null ? (
+            text
+          ) : (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the parts of a file never move
+            <span key={i} data-part={part}>
+              {text}
+            </span>
+          ),
+        )}
+      </code>
+    </pre>
+  );
+}
+
+// --------------------------------------------------------------------------------------- problems
+
+function ProblemPage(props: {
+  hub: Hub;
+  problem: Problem;
+  theme: Theme;
+  onGo: (search: string) => void;
+}) {
+  const { hub, problem, theme, onGo } = props;
+  return (
+    <>
+      {problem.map && (
+        <Section title="How it works">
+          <PlanMap plan={problem.map} theme={theme} />
+        </Section>
+      )}
+      <div className="hub-columns">
+        <div>
+          <div className="hub-folds">
+            {problem.note !== null && (
+              <Fold title="Author’s notes">
+                <Prose text={problem.note} />
+              </Fold>
+            )}
+            <SourceCode
+              hub={hub}
+              file={problem.key}
+              parts={problem.includes}
+              partsAre="Files it includes"
+            />
+          </div>
+        </div>
+        <aside>
+          <Section title="Made of">
+            <Links hub={hub} keys={partsOf(problem)} />
+          </Section>
+          {problem.usedBy.length > 0 && (
+            <Section title="Studied in">
+              <Links hub={hub} keys={problem.usedBy} />
+            </Section>
+          )}
+          {problem.name !== null && <Results facet="problem" name={problem.name} onGo={onGo} />}
+        </aside>
+      </div>
+    </>
+  );
+}
+
+/** The parameters of a problem, and what follows from them. */
+function Varies({ problem }: { problem: Problem }) {
+  return (
+    <Section title="What varies">
+      <table className="hub-table">
+        <thead>
+          <tr>
+            <th>Parameter</th>
+            <th>Default</th>
+          </tr>
+        </thead>
+        <tbody>
+          {problem.parameters.map((parameter) => (
+            <tr key={parameter.name}>
+              <td>
+                {parameterName(parameter)} <code>{parameter.name}</code>
+              </td>
+              <td>{defaultText(parameter)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {problem.rules.length > 0 && (
+        <details className="hub-fold">
+          <summary>
+            Geometry rules <span>{problem.rules.length}</span>
+          </summary>
+          <dl className="hub-rules">
+            {problem.rules.map(({ target, value }) => (
+              <div key={target}>
+                <dt>{target}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      )}
+    </Section>
+  );
+}
+
+/** The samples and evaluators of k4OptHub that `problem` uses. */
+const partsOf = (problem: Problem) => [
+  ...new Set([
+    ...problem.samples.flatMap(({ file }) => file ?? []),
+    ...problem.bindings.flatMap(({ evaluator }) => evaluator ?? []),
+  ]),
+];
+
+/** The map of a study, as beside its results, of what has not run. */
+function PlanMap({ plan, theme }: { plan: Plan; theme: Theme }) {
+  const model = useMemo(() => mapOfPlan(plan), [plan]);
+  return model && <StudyMap model={model} theme={theme} isShown isInPage />;
+}
+
+/** The file of an entry, to read and copy, and the `parts` it is made of, which are no entries. */
+function SourceCode(props: { hub: Hub; file: string; parts?: string[]; partsAre?: string }) {
+  const { hub, file, parts = [], partsAre } = props;
+  return (
+    <Fold title="Source code" n={nameOf(file)}>
+      <SourceFile hub={hub} file={file} />
+      {parts.length > 0 && (
+        <div className="hub-parts">
+          <h3>{partsAre}</h3>
+          {parts.map((part) => (
+            <Fold key={part} title={nameOf(part)}>
+              <SourceFile hub={hub} file={part} />
+            </Fold>
+          ))}
+        </div>
+      )}
+    </Fold>
+  );
+}
+
+const nameOf = (file: string) => file.slice(file.lastIndexOf("/") + 1);
+
+function SourceFile({ hub, file }: { hub: Hub; file: string }) {
+  const text = hub.texts.get(file) ?? "";
+  return (
+    <div className="hub-code">
+      <header>
+        <a href={sourceOf(hub, file)} target="_blank" rel="noreferrer">
+          {file}
+        </a>
+        <CopyText text={text} label="Copy" name="The file" />
+      </header>
+      <Code isFile text={text} language={file.endsWith(".py") ? "python" : "yaml"} />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------------------- studies
+
+function StudyPage(props: { hub: Hub; study: Study; theme: Theme }) {
+  const { hub, study, theme } = props;
+  const mapped = study.configurations.filter(({ map }) => map !== null);
+  const [name, setName] = useState<string | null>(null);
+  const shown =
+    mapped.find((each) => each.name === name) ??
+    mapped.find(({ optimizes }) => optimizes) ??
+    mapped[0];
+  const problem = problemOf(hub, study);
+  const isMany = study.configurations.length > 2;
+  return (
+    <>
+      {shown?.map && (
+        <Section title="How it works">
+          {mapped.length > 1 && (
+            <fieldset className="views hub-which" aria-label="Which run">
+              {mapped.map((each) => (
+                <button
+                  key={each.name}
+                  type="button"
+                  aria-pressed={each === shown}
+                  onClick={() => setName(each.name)}
+                >
+                  {each.name}
+                </button>
+              ))}
+            </fieldset>
+          )}
+          <PlanMap key={shown.name} plan={shown.map} theme={theme} />
+        </Section>
+      )}
+      <Section
+        title="Run it"
+        about="In a k4OptHub checkout. Add --workers N for N tasks at once; each needs its own memory."
+      >
+        <div className="hub-ways" data-many={isMany}>
+          {study.configurations.map((configuration) => (
+            <Way key={configuration.name} hub={hub} configuration={configuration} />
+          ))}
+        </div>
+      </Section>
+      {problem && (
+        <Section title="Made of">
+          <Links hub={hub} keys={[problem.key, ...partsOf(problem)]} />
+        </Section>
+      )}
+    </>
+  );
+}
+
+function Way({ hub, configuration }: { hub: Hub; configuration: Configuration }) {
+  const problem = hub.problems.find(({ key }) => key === configuration.problem);
+  const parameters = new Map(problem?.parameters.map((each) => [each.name, each]));
+  const nameOf = (name: string) => {
+    const parameter = parameters.get(name);
+    return parameter ? parameterName(parameter) : metricName(name);
+  };
+  const [level, ...inner] = configuration.levels;
+  const [explain, run] = configuration.commands;
+  return (
+    <article className="hub-way">
+      <header>
+        <h3>{configuration.name}</h3>
+        <span>
+          {configuration.optimizes === null
+            ? ""
+            : !configuration.optimizes
+              ? "one design"
+              : level?.trials != null
+                ? count(level.trials, "design")
+                : "a search"}
+        </span>
+      </header>
+      {configuration.description !== null && <p>{firstSentence(configuration.description)}</p>}
+      <dl>
+        {configuration.levels.flatMap(({ searches }, depth) =>
+          searches.map((reach) => (
+            <div key={reach.parameter}>
+              <dt>
+                {nameOf(reach.parameter)}
+                {depth > 0 && ", tuned for each"}
+              </dt>
+              <dd>{reachText(reach, parameters.get(reach.parameter)?.unit ?? null)}</dd>
+            </div>
+          )),
+        )}
+        {[...configuration.fixed].map(([name, value]) => (
+          <div key={name}>
+            <dt>{nameOf(name)}</dt>
+            <dd>{valueText(value, parameters.get(name)?.unit ?? null)}</dd>
+          </div>
+        ))}
+        {configuration.optimizes === false &&
+          problem?.parameters
+            .filter(({ name }) => !configuration.fixed.has(name))
+            .map((parameter) => (
+              <div key={parameter.name}>
+                <dt>{parameterName(parameter)}</dt>
+                <dd>{defaultText(parameter)}, the default</dd>
+              </div>
+            ))}
+        {configuration.events.size > 0 && (
+          <div>
+            <dt>Events</dt>
+            <dd>{eventsText(configuration.events)}</dd>
+          </div>
+        )}
+        {level?.strategy != null && (
+          <div>
+            <dt>Search</dt>
+            <dd>
+              {[level, ...inner]
+                .map(({ strategy }) =>
+                  (strategy ?? "").replace(/^.*:/, "").replace(/^o/, "O").replace(/^g/, "G"),
+                )
+                .join(", then ")}
+            </dd>
+          </div>
+        )}
+      </dl>
+      {run !== undefined && <Command text={run} />}
+      <Fold title="Details">
+        {configuration.description !== null && <p>{configuration.description}</p>}
+        {configuration.note !== null && <Prose text={configuration.note} />}
+        {explain !== undefined && (
+          <>
+            <p>See what it would run:</p>
+            <Command text={explain} />
+          </>
+        )}
+      </Fold>
+    </article>
+  );
+}
+
+function Command({ text }: { text: string }) {
+  const code = useRef<HTMLElement>(null);
+  return (
+    <div className="hub-command">
+      <div>
+        <code ref={code}>
+          {text.split(" ").map((word, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the words of a command never move
+            <Fragment key={i}>
+              {i > 0 && " "}
+              <span>{word}</span>
+            </Fragment>
+          ))}
+        </code>
+        <CopyText text={text} name="the command" source={() => code.current} />
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------------------- samples
+
+function SamplesPage({ hub, file }: { hub: Hub; file: SampleFile }) {
+  const include = `samples: !include ${file.key}`;
+  const direction = directionOf(file.members);
+  return (
+    <div className="hub-columns">
+      <div>
+        <Section title="Energies">
+          <EnergyAxis file={file} />
+          <dl className="hub-named">
+            {direction !== null && <Named name="Direction">{direction}</Named>}
+          </dl>
+        </Section>
+        <Section title="Use it">
+          <div className="hub-code">
+            <header>
+              <span>In your problem file</span>
+              <CopyText isMain text={include} label="Copy" name="The line" />
+            </header>
+            <Code text={include} />
+          </div>
+        </Section>
+        <div className="hub-folds">
+          <SourceCode hub={hub} file={file.key} />
+        </div>
+      </div>
+      <aside>
+        {file.usedBy.length > 0 && (
+          <Section title="Used in">
+            <Links hub={hub} keys={file.usedBy} />
+          </Section>
+        )}
+      </aside>
+    </div>
+  );
+}
+
+/** Each energy at its place on a logarithmic scale. */
+function EnergyAxis({ file }: { file: SampleFile }) {
+  const given = file.members.flatMap(({ name, energy }) => (energy ? [{ name, ...energy }] : []));
+  const [first] = given;
+  if (!first || given.length !== file.members.length || given.some((e) => e.unit !== first.unit))
+    return null;
+  const values = given.map(({ value }) => value);
+  const low = Math.floor(Math.log10(Math.min(...values)) - 0.15);
+  const high = Math.ceil(Math.log10(Math.max(...values)) + 0.1);
+  const at = (value: number) => `${((Math.log10(value) - low) / (high - low)) * 100}%`;
+  const tens = Array.from({ length: high - low + 1 }, (_, i) => 10 ** (low + i));
+  return (
+    <figure className="hub-axis" aria-label={`Energies: ${values.join(", ")} ${first.unit}`}>
+      <div>
+        {tens.map((ten) => (
+          <span key={ten} data-ten style={{ left: at(ten) }}>
+            {+ten.toPrecision(3)}
+          </span>
+        ))}
+        {given.map(({ name, value }) => (
+          <span key={name} style={{ left: at(value) }} title={name}>
+            <b>{value}</b>
+          </span>
+        ))}
+      </div>
+      <figcaption>Energy [{first.unit}]</figcaption>
+    </figure>
+  );
+}

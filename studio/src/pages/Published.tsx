@@ -3,30 +3,51 @@ import { hrefOf } from "../catalog/Card";
 import { Catalog, type Place } from "../catalog/Catalog";
 import { type Indexed, indexed } from "../catalog/search";
 import { PublishedPage } from "../components/PublishedPage";
+import type { Section, Sections } from "../components/Sections";
+import type { Place as HubPlace } from "../hub/Hub";
+import { readHubLink } from "../hub/link";
 import { fetchCatalog } from "../publication";
 import { ReadError } from "../results/read";
 import { useTheme } from "../theme";
+import type { HubPage } from "./HubPage";
 import type { Study } from "./Study";
 
 type StudyPage = ComponentType<Parameters<typeof Study>[0]>;
+type Hub = ComponentType<Parameters<typeof HubPage>[0]>;
 
 /** The page of a study, with all that draws its map and its figures: loaded when a study is wanted. */
 const loadStudy = () => import("./Study").then((module): StudyPage => module.Study);
 
-const namesStudy = (search: string) => new URLSearchParams(search).has("study");
+/** The Hub, which someone who looks at results needs nothing of. */
+const loadHub = () => import("./HubPage").then((module): Hub => module.HubPage);
 
-/** The published studies: the list of them, or the one the address names. */
+/** What an address shows: a study, the list of them, an entry of the Hub, or the list of those. */
+function shownAt(search: string): "study" | "results" | "entry" | "hub" {
+  if (new URLSearchParams(search).has("study")) return "study";
+  const link = readHubLink(search);
+  if (link === null) return "results";
+  return "key" in link ? "entry" : "hub";
+}
+
+/** The page that has a connection: the published studies, the list of them or the one the address
+ * names, and the Hub. Each is loaded once it is wanted. */
 export function Published() {
   const [theme, setTheme] = useTheme();
   // where the reader is, and how often they went elsewhere
   const [at, setAt] = useState({ search: location.search, visit: 0 });
-  const isStudy = namesStudy(at.search);
+  const shown = shownAt(at.search);
+  const isStudy = shown === "study";
+  const isHub = shown === "hub" || shown === "entry";
   const [studies, setStudies] = useState<Indexed[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [isOut, setOut] = useState(false);
   const [page, setPage] = useState<{ Study: StudyPage } | "failed" | null>(null);
-  // the list as it was left, to come back to
-  const list = useRef<{ search: string; state: unknown }>({ search: "", state: null });
+  const [Hub, setHub] = useState<{ Page: Hub } | "failed" | null>(null);
+  // the lists as they were left, to come back to
+  const lists = useRef<Record<Section, { search: string; state: unknown }>>({
+    results: { search: "", state: null },
+    hub: { search: "?hub", state: null },
+  });
 
   // asking again (Try again) makes an earlier answer late, which is left alone
   const loads = useRef(0);
@@ -44,7 +65,9 @@ export function Published() {
       setOut(true);
     }
   }, []);
-  useEffect(() => void load(), [load]);
+  useEffect(() => {
+    if (!isHub && loads.current === 0) void load();
+  }, [isHub, load]);
 
   useEffect(() => {
     if (isStudy)
@@ -53,6 +76,13 @@ export function Published() {
         () => setPage("failed"),
       );
   }, [isStudy]);
+  useEffect(() => {
+    if (isHub)
+      loadHub().then(
+        (Page) => setHub({ Page }),
+        () => setHub("failed"),
+      );
+  }, [isHub]);
 
   useEffect(() => {
     const moved = () => setAt(({ visit }) => ({ search: location.search, visit: visit + 1 }));
@@ -64,10 +94,15 @@ export function Published() {
     window.scrollTo(0, 0);
     setAt(({ visit }) => ({ search, visit: visit + 1 }));
   }, []);
-  /** Write the list as it is now into its entry of the history. */
-  const keep = useCallback((search: string, state: unknown) => {
-    if (namesStudy(location.search)) return; // it was left meanwhile
-    list.current = { search, state };
+  // a list that a link or Back led to is left as it was found, unless something is done in it
+  useEffect(() => {
+    if (shown === "results" || shown === "hub")
+      lists.current[shown] = { search: at.search, state: history.state };
+  }, [shown, at.search]);
+  /** Write the list `of` as it is now into its entry of the history. */
+  const keep = useCallback((of: Section, search: string, state: unknown) => {
+    if (shownAt(location.search) !== of) return; // it was left meanwhile
+    lists.current[of] = { search, state };
     try {
       history.replaceState(state, "", search || location.pathname);
     } catch {
@@ -75,44 +110,82 @@ export function Published() {
     }
   }, []);
   const ask = useCallback(
-    (search: string) => {
-      keep(search, null);
+    (of: Section, search: string) => {
+      keep(of, search, null);
       setAt((at) => ({ ...at, search }));
     },
     [keep],
   );
-  const place = useCallback((place: Place) => keep(at.search, place), [keep, at.search]);
+  const askResults = useCallback((search: string) => ask("results", search), [ask]);
+  const askHub = useCallback((search: string) => ask("hub", search), [ask]);
+  const placeResults = useCallback(
+    (place: Place) => keep("results", at.search, place),
+    [keep, at.search],
+  );
+  const placeHub = useCallback(
+    (place: HubPlace) => keep("hub", at.search, place),
+    [keep, at.search],
+  );
+  const goTo = (to: Section) => {
+    const { search, state } = lists.current[to];
+    if (shown !== to) go(search, state);
+    else go(to === "hub" ? "?hub" : "", null); // it is shown already: all of it
+  };
+  const sections: Sections = {
+    current: isHub ? "hub" : "results",
+    results: lists.current.results.search,
+    hub: lists.current.hub.search,
+    onGo: goTo,
+  };
 
+  if (isHub && Hub !== null && Hub !== "failed")
+    return (
+      <Hub.Page
+        theme={theme}
+        onTheme={setTheme}
+        sections={sections}
+        search={at.search}
+        visit={at.visit}
+        list={lists.current.hub.search}
+        onList={() => goTo("hub")}
+        onAsk={askHub}
+        onPlace={placeHub}
+        onGo={(search) => go(search, null)}
+      />
+    );
   if (isStudy && studies && page !== null && page !== "failed")
     return (
       <page.Study
         studies={studies}
         theme={theme}
         onTheme={setTheme}
-        list={list.current.search}
-        onList={() => go(list.current.search, list.current.state)}
+        list={lists.current.results.search}
+        onList={() => goTo("results")}
+        sections={sections}
       />
     );
-  const isLost = isStudy && page === "failed" && !isOut;
+  const isLost = isHub ? Hub === "failed" : isStudy && page === "failed" && !isOut;
+  const isOff = isOut && !isHub;
   return (
     <PublishedPage
       theme={theme}
       onTheme={setTheme}
-      problem={problem}
+      sections={sections}
+      problem={isHub ? null : problem}
       onDismiss={() => setProblem(null)}
     >
-      {studies && !isStudy && (
+      {studies && shown === "results" && (
         <Catalog
           key={at.visit}
           studies={studies}
           search={at.search}
-          onSearch={ask}
-          onPlace={place}
+          onSearch={askResults}
+          onPlace={placeResults}
           onOpen={(entry) => go(hrefOf(entry), null)}
           onNear={() => void loadStudy().catch(() => {})} // asked for again once it is wanted
         />
       )}
-      {isOut && (
+      {isOff && (
         <main className="start">
           <h1>The published studies are out of reach</h1>
           <p>
@@ -133,7 +206,9 @@ export function Published() {
           </button>
         </main>
       )}
-      {!isOut && !isLost && (isStudy || studies === null) && <p className="loading">Loading…</p>}
+      {!isOff && !isLost && (shown !== "results" || studies === null) && (
+        <p className="loading">Loading…</p>
+      )}
     </PublishedPage>
   );
 }

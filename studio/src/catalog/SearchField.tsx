@@ -1,5 +1,6 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
+import { useSlash } from "../useSlash";
 import type { Entry } from "./entry";
 import { type Asked, FACETS, type Indexed, shownAs } from "./search";
 import { type Offered, suggest, valuesOf } from "./suggest";
@@ -41,18 +42,7 @@ export function SearchField({ studies, asked, onAsk, onOpen, onNear }: Props) {
   const at = options.findIndex(({ key }) => key === active);
   const isShown = options.length > 0;
 
-  useEffect(() => {
-    const press = (event: KeyboardEvent) => {
-      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
-      if (event.target instanceof Element && event.target.closest("input, select, textarea"))
-        return;
-      event.preventDefault();
-      field.current?.focus();
-      field.current?.select();
-    };
-    window.addEventListener("keydown", press);
-    return () => window.removeEventListener("keydown", press);
-  }, []);
+  useSlash(field);
 
   const close = () => {
     setOpen(false);

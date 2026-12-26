@@ -84,6 +84,11 @@ async function withinLimit(response: Response): Promise<ArrayBuffer> {
   return new Blob(parts).arrayBuffer();
 }
 
+/** The catalog of k4OptHub, as its CI publishes it (`k4opt hub export`). */
+export async function fetchHub(): Promise<unknown> {
+  return JSON.parse(new TextDecoder().decode(await read("hub.json")));
+}
+
 export async function fetchCatalog(): Promise<Entry[]> {
   let data: unknown;
   try {
