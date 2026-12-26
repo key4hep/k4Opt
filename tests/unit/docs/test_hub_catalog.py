@@ -311,12 +311,13 @@ def test_an_evaluator_is_read_without_importing_it(make: Make) -> None:
     thing = make().entry("evaluators", "calo.thing")
     assert thing["version"] == "1" and thing["stage"] == "simulation"
     assert thing["helpers"] == ["evaluators/far.py", "evaluators/near.py"]
-    assert thing["title"] == "A measurement"  # titles.yaml has none: its first sentence
+    assert thing["title"] == "A measurement"  # it declares none: its first sentence
     assert thing["applies"] == "**For which calorimeters.** Any."
     assert thing["collections"] == [
-        {"name": "hits", "type": "SimCalorimeterHit", "default": "Hits"}
+        {"name": "hits", "type": "SimCalorimeterHit", "default": "Hits", "about": None}
     ]
-    assert thing["settings"] == [
+    said = [{k: v for k, v in each.items() if k != "about"} for each in thing["settings"]]
+    assert said == [
         {"name": "layers", "type": "int", "unit": None, "required": True},
         {"name": "cut", "type": "number", "unit": "GeV", "required": False, "default": 0.5},
         {"name": "window", "type": "float", "unit": None, "required": False, "default": 2.0},
@@ -344,45 +345,58 @@ def test_without_a_marker_nothing_is_taken_for_applicability(make: Make) -> None
     )
 
 
-def test_titles_come_from_titles_yaml(make: Make) -> None:
-    made = make({"titles.yaml": "calo.thing: A thing\nproblems/p.yaml: A problem\n"})
-    assert made.entry("evaluators", "calo.thing")["title"] == "A thing"
+def test_the_title_of_a_problem_comes_from_titles_yaml(make: Make) -> None:
+    made = make({"titles.yaml": "problems/p.yaml: A problem\n"})
     assert made.entry("problems", "problems/p.yaml")["title"] == "A problem"
 
 
-LABELS = """groups:
-  Detector: [ECAL, Tracker]
-  Events: [Photons]
-evaluators:
-  calo.thing: {Detector: [ECAL]}
-"""
+SAID = EVALUATOR.replace(
+    '    collections = {"hits": Collection("SimCalorimeterHit", default="Hits")}\n',
+    """    title = "A thing"
+    labels = {"Events": ["Photons"], "Detector": ["ECAL"]}
+    collections = {"hits": Collection("SimCalorimeterHit", default="Hits", about="The hits")}
+""",
+).replace('"layers": int', '"layers": Setting(int, about="Number of layers")')
+LABELS = "Detector: [ECAL, Tracker]\nEvents: [Photons]\n"
 
 
-def test_labels_come_from_labels_yaml(make: Make) -> None:
-    made = make({"labels.yaml": LABELS})
-    assert made.json["labels"] == ["Detector", "Events"]
+def test_an_evaluator_says_its_title_and_labels_and_what_to_fill_in(make: Make) -> None:
+    made = make({"labels.yaml": LABELS, "evaluators/thing.py": SAID})
     thing = made.entry("evaluators", "calo.thing")
-    assert thing["labels"] == [{"group": "Detector", "labels": ["ECAL"]}]
+    assert thing["title"] == "A thing"
+    assert made.json["labels"] == ["Detector", "Events"]
+    assert thing["labels"] == [  # in the order of labels.yaml
+        {"group": "Detector", "labels": ["ECAL"]},
+        {"group": "Events", "labels": ["Photons"]},
+    ]
+    assert thing["collections"][0]["about"] == "The hits"
+    layers, cut, _ = thing["settings"]
+    assert (layers["about"], layers["type"], layers["required"]) == (
+        "Number of layers",
+        "int",
+        True,
+    )
+    assert cut["about"] is None
+    assert "| `layers` | `int` | Number of layers |" in (made.explore / "evaluators.md").read_text()
 
 
-def test_an_evaluator_needs_no_labels(make: Make) -> None:
-    made = make()
-    assert made.json["labels"] == []
-    assert made.entry("evaluators", "calo.thing")["labels"] == []
+def test_an_evaluator_that_says_nothing_of_itself_is_listed_too(make: Make) -> None:
+    thing = make().entry("evaluators", "calo.thing")
+    assert thing["title"] == "A measurement" and thing["labels"] == []
 
 
 @pytest.mark.parametrize(
-    ("wrong", "said"),
+    ("changes", "said"),
     [
-        (LABELS.replace("{Detector: [ECAL]}", "{Detector: [EKAL]}"), "Detector has no 'EKAL'"),
-        (LABELS.replace("{Detector: [ECAL]}", "{Part: [ECAL]}"), "no group 'Part'"),
-        ("calo.thing: [ECAL]", "must hold 'groups'"),
+        ({"labels.yaml": LABELS.replace("ECAL", "EKAL")}, "Detector in labels.yaml has no 'ECAL'"),
+        ({"labels.yaml": "Events: [Photons]"}, "labels.yaml has no group 'Detector'"),
+        ({"labels.yaml": "Detector: ECAL"}, "must hold a list of labels for each group"),
     ],
 )
-def test_a_wrong_label_is_refused(
-    make: Make, capsys: pytest.CaptureFixture[str], wrong: str, said: str
+def test_a_label_that_labels_yaml_does_not_have_is_refused(
+    make: Make, capsys: pytest.CaptureFixture[str], changes: dict[str, str], said: str
 ) -> None:
-    assert make({"labels.yaml": wrong}).status == 1
+    assert make({"evaluators/thing.py": SAID, **changes}).status == 1
     assert said in capsys.readouterr().err
 
 

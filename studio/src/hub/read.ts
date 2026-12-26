@@ -137,8 +137,15 @@ export interface Evaluator extends Item {
   /** Its labels, by group, in the order of the groups. */
   labels: { group: string; labels: string[] }[];
   stage: string | null;
-  collections: { name: string; type: string; default: string | null }[];
-  roles: { name: string; many: boolean; stage: string | null; artifacts: string[] }[];
+  /** `about`, here and below: what to put there, in the words of the evaluator. */
+  collections: { name: string; type: string; default: string | null; about: string | null }[];
+  roles: {
+    name: string;
+    many: boolean;
+    stage: string | null;
+    artifacts: string[];
+    about: string | null;
+  }[];
   settings: Setting[];
   metrics: { stage: string | null; name: string; unit: string }[];
   artifacts: { name: string; about: string }[];
@@ -152,6 +159,7 @@ export interface Setting {
   type: string;
   unit: string | null;
   required: boolean;
+  about: string | null;
   /** As YAML would hold it. */
   default: string | null;
 }
@@ -357,6 +365,7 @@ function evaluator(value: unknown, where: string): Evaluator {
         name: text(found.name, at),
         type: text(found.type, at),
         default: optional(found.default, at, text),
+        about: optional(found.about, at, text),
       };
     }),
     roles: each(held, "roles", where, (role, at) => {
@@ -366,6 +375,7 @@ function evaluator(value: unknown, where: string): Evaluator {
         many: flag(found.many),
         stage: optional(found.stage, at, text),
         artifacts: each(found, "artifacts", at, text),
+        about: optional(found.about, at, text),
       };
     }),
     settings: each(held, "settings", where, (setting, at) => {
@@ -376,6 +386,7 @@ function evaluator(value: unknown, where: string): Evaluator {
         type: text(found.type, at),
         unit: optional(found.unit, at, text),
         required: flag(found.required),
+        about: optional(found.about, at, text),
         default:
           given === undefined ? null : typeof given === "string" ? given : JSON.stringify(given),
       };

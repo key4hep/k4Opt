@@ -53,8 +53,16 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
     if (!blanks.some((each) => each.name === name)) blanks.push({ name, about, given });
     return `<${words}>`;
   };
-  const samples = () =>
-    `samples: [${blank("samples", "your samples", "Names of samples in your problem", few(used?.samples ?? []))}]`;
+  const samples = (about: string | null = null) =>
+    `samples: [${blank("samples", "your samples", about ?? "Names of samples in your problem", few(used?.samples ?? []))}]`;
+  /** The evaluator whose results a role reads: one of the Hub that writes the files it needs. */
+  const from = ({ artifacts }: Evaluator["roles"][number]) => {
+    const [writer] = writersOf(hub, artifacts);
+    if (writer && !reads.includes(writer)) reads.push(writer);
+    const files = artifacts.map((artifact) => `“${artifact}”`).join(" and ");
+    const about = files === "" ? "The evaluator to combine" : `An evaluator that writes ${files}`;
+    return `evaluator: ${writer?.key ?? blank("evaluator", "an evaluator", about, few(used?.upstream ?? []))}`;
+  };
   const lines = [
     `implementation: ${file}:${evaluator.class}`,
     ...(stage === null ? [] : [`stage: ${stage}`, samples()]),
@@ -62,35 +70,29 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
       "collections",
       collections
         .filter((collection) => collection.default === null)
-        .map(({ name, type }) => {
-          const about = `The ${type} collection of your detector`;
-          return `${name}: ${blank(name, "your collection", about, used?.collections.get(name))}`;
+        .map(({ name, type, about }) => {
+          const words = about ?? `The ${type} collection of your detector`;
+          return `${name}: ${blank(name, "your collection", words, used?.collections.get(name))}`;
         }),
     ),
     ...mapping(
       "roles",
-      roles.flatMap(({ name, many, artifacts }) => {
-        const [writer] = writersOf(hub, artifacts);
-        if (writer && !reads.includes(writer)) reads.push(writer);
-        const files = artifacts.map((artifact) => `“${artifact}”`).join(" and ");
-        const about =
-          files === "" ? "The evaluator to combine" : `An evaluator that writes ${files}`;
-        return mapping(name, [
-          many
-            ? samples()
-            : `sample: ${blank(`${name}: sample`, `your ${name} sample`, `The sample of your problem to take as ${name}`)}`,
-          `evaluator: ${writer?.key ?? blank("evaluator", "an evaluator", about, few(used?.upstream ?? []))}`,
-        ]);
+      roles.flatMap((role) => {
+        const { name, many, about } = role;
+        const which = many
+          ? samples(about)
+          : `sample: ${blank(`${name}: sample`, `your ${name} sample`, about ?? `The sample of your problem to take as ${name}`)}`;
+        return mapping(name, [which, role.stage === null ? from(role) : `stage: ${role.stage}`]);
       }),
     ),
     ...mapping(
       "settings",
       settings
         .filter(({ required }) => required)
-        .map(({ name, type, unit }) => {
+        .map(({ name, type, unit, about }) => {
           const words = TYPES[type] ?? "value";
-          const about = `${words.charAt(0).toUpperCase()}${words.slice(1)}${unit === null ? "" : ` in ${unit}`}`;
-          const value = blank(name, words, about, used?.settings.get(name));
+          const kind = `${words.charAt(0).toUpperCase()}${words.slice(1)}${unit === null ? "" : ` in ${unit}`}`;
+          const value = blank(name, words, about ?? kind, used?.settings.get(name));
           return unit === null ? `${name}: ${value}` : `${name}: {value: ${value}, unit: ${unit}}`;
         }),
     ),
