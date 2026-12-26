@@ -5,12 +5,15 @@ relative to the README) arrives intact."""
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 import yaml
+
+from k4opt.cli import main as k4opt
 
 SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "hub_catalog.py"
 
@@ -49,30 +52,68 @@ class Thing(Evaluator):
 '''
 
 
+PROBLEM = """schema_version: k4opt.problem/v1alpha1
+name: p
+geometry: FCCee/ALLEGRO/compact/ALLEGRO_o1_v03/x.xml
+parameters:
+  angle: {type: continuous, unit: deg, default: 50, targets: {geometry: Angle}}
+samples: !include samples/s.yaml
+evaluators:
+  thing:
+    implementation: evaluators/thing.py:Thing
+    stage: simulation
+    samples: [g]
+    settings: {layers: 3}
+"""
+
+STUDY = """schema_version: k4opt.study/v1alpha1
+title: Check
+description: A check.
+topics: [tests]
+authors: [Ada]
+problem: problems/p.yaml
+seed: 1
+events: {g: 1}
+"""
+
+SAMPLES = """g:
+  generation:
+    particle: gamma
+    energy: {value: 1, unit: GeV}
+    direction: {distribution: uniform, theta: [85, 95], phi: [0, 360], unit: deg}
+  simulation: {}
+"""
+
+FILES = {
+    "studies/det/s/README.md": README,
+    "studies/det/s/check.yaml": STUDY,
+    "problems/p.yaml": PROBLEM,
+    "samples/s.yaml": SAMPLES,
+    "evaluators/thing.py": EVALUATOR,
+    "requirements.txt": "k4opt @ git+https://github.com/key4hep/k4Opt@abcdef1\n",
+    ".k4opt-root": "",
+}
+
+
 @pytest.fixture
 def catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[ModuleType, Path]:
     hub = tmp_path / "hub"
-    (hub / "studies" / "det" / "s").mkdir(parents=True)
-    (hub / "studies" / "det" / "s" / "README.md").write_text(README)
-    (hub / "studies" / "det" / "s" / "scan.yaml").write_text("problem: problems/p.yaml\n")
-    (hub / "problems").mkdir()
-    (hub / "problems" / "p.yaml").write_text(
-        "geometry: FCCee/ALLEGRO/compact/ALLEGRO_o1_v03/x.xml\n"
-    )
-    (hub / "evaluators").mkdir()
-    (hub / "evaluators" / "thing.py").write_text(EVALUATOR)
-    (hub / "samples").mkdir()
-    (hub / "samples" / "s.yaml").write_text(
-        "# Photons.\ng: {generation: {particle: gamma, energy: {value: 1, unit: GeV}}}\n"
-    )
-    (hub / "requirements.txt").write_text("k4opt @ git+https://github.com/key4hep/k4Opt@abcdef1\n")
+    for path, text in FILES.items():
+        (hub / path).parent.mkdir(parents=True, exist_ok=True)
+        (hub / path).write_text(text)
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false"]
+    for command in (["init", "-q"], ["add", "-A", "-f"], ["commit", "-q", "-m", "all"]):
+        subprocess.run(["git", *identity, *command], cwd=hub, check=True)
+    exported = tmp_path / "hub.json"
+    assert k4opt(["hub", "export", str(hub), "--output", str(exported)]) == 0
+
     spec = importlib.util.spec_from_file_location("hub_catalog", SCRIPT)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, "hub_catalog", module)
     spec.loader.exec_module(module)
     monkeypatch.setattr(module, "EXPLORE", tmp_path / "explore")
-    assert module.main(["--hub", str(hub)]) == 0
+    assert module.main([str(exported)]) == 0
     return module, tmp_path / "explore"
 
 
@@ -105,3 +146,14 @@ def test_evaluators_and_samples_are_listed(catalog: tuple[ModuleType, Path]) -> 
     assert "**For which calorimeters.** Any." in evaluators
     assert "| `energy` | GeV |" in evaluators
     assert "| `g` | gamma | 1 GeV |" in (explore / "samples.md").read_text()
+
+
+def test_another_file_is_refused_and_the_pages_stay(
+    catalog: tuple[ModuleType, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    script, explore = catalog
+    (tmp_path / "other.json").write_text("{}")
+    for given in ("other.json", "gone.json"):
+        assert script.main([str(tmp_path / given)]) == 1
+        assert given in capsys.readouterr().err
+    assert (explore / "index.md").exists()
