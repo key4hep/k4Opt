@@ -149,6 +149,74 @@ test("an entry is where the reader left it, after a reload and a look at Results
   await expect.poll(() => scrolled(page)).toBe(y);
 });
 
+test("an entry keeps its open folds, and a scroll just before leaving it", async ({ page }) => {
+  await page.goto("./?hub=calo.photon");
+  const fold = page.locator("details.hub-fold", { hasText: "Source code" }).first();
+  await fold.locator("summary").first().click();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const y = await scrolled(page);
+  await section(page, "Results").click(); // before the place is kept by itself
+  await page.goBack();
+  await expect(fold).toHaveAttribute("open", "");
+  await expect.poll(() => scrolled(page)).toBe(y);
+  await page.waitForTimeout(200);
+  await page.reload();
+  await expect(fold).toHaveAttribute("open", "");
+  await expect.poll(() => scrolled(page)).toBe(y);
+});
+
+test("a study keeps the run that was chosen", async ({ page }) => {
+  const [study] = hub.studies;
+  const [first] = study.configurations.filter(({ map }: { map: unknown }) => map !== null);
+  const configurations = ["one", "two"].map((name) => ({ ...first, name }));
+  await publish(page, {
+    "catalog.json": catalog,
+    "hub.json": { ...hub, studies: [{ ...study, configurations }] },
+  });
+  await page.goto(`./?hub=${study.key}`);
+  const two = page.getByRole("button", { name: "two", exact: true });
+  await two.click();
+  await section(page, "Results").click();
+  await page.goBack();
+  await expect(two).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a cleared search leads to the tab chosen last", async ({ page }) => {
+  await page.goto("./?hub&kind=evaluator");
+  await row(page, "calo.photon").click();
+  await page.goBack();
+  await tab(page, "Problems").click();
+  await search(page).fill("calo");
+  await page.mouse.wheel(0, 300);
+  await page.waitForTimeout(200);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(200);
+  await page.reload();
+  await search(page).fill("");
+  await expect(tab(page, "Problems")).toHaveAttribute("aria-current", "page");
+});
+
+test("the header stays above a map, and a small window shows the map as a list", async ({
+  page,
+}) => {
+  await page.goto("./?hub=calo.photon");
+  const tools = page.locator(".map .tools");
+  await tools.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - 20));
+  const link = section(page, "Results");
+  await link.click({ trial: true });
+  const isCovered = await page.evaluate(() => {
+    const tools = document.querySelector(".map .tools")?.getBoundingClientRect();
+    if (!tools) return true;
+    const at = document.elementFromPoint(tools.x + 5, tools.y + 5);
+    return at?.closest(".map") !== null;
+  });
+  expect(isCovered).toBe(false);
+  await page.setViewportSize({ width: 820, height: 900 });
+  await expect(page.locator(".map .stack")).toBeVisible();
+  await page.locator(".map .stack button").first().click();
+  await expect(page.locator(".map .details")).toBeInViewport({ ratio: 1 });
+});
+
 test("the list is where it was also after the browser's Back", async ({ page }) => {
   await publish(page, { "catalog.json": catalog, "hub.json": many(100) });
   await page.goto("./");

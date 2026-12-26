@@ -42,8 +42,9 @@ export function Hub({ hub, entries, at, onMove: moveTo, onPlace, onOpen }: Props
   const field = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const tabs = useRef<HTMLElement>(null);
-  const tabNow = useCallback(() => ({ tab: tab.current }), []);
-  const left = usePlace(onPlace, tabNow);
+  const now = useCallback(() => ({ tab: tab.current, opened: opened.current }), []);
+  const left = usePlace(onPlace, now);
+  const opened = useRef(left.opened);
   // the tab to come back to once the search is cleared
   const tab = useRef<Kind>(kind ?? ORDER.find((each) => each === left.tab) ?? "study");
   if (kind !== null) tab.current = kind;
@@ -56,7 +57,8 @@ export function Hub({ hub, entries, at, onMove: moveTo, onPlace, onOpen }: Props
   useSlash(field);
   const onMove = (to: ListLink) => {
     if (to.kind !== null) tab.current = to.kind;
-    moveTo(to, { y: 0, ...tabNow() });
+    opened.current = null;
+    moveTo(to, { y: 0, ...now() });
     window.scrollTo(0, 0);
   };
   const ask = (asked: string) => {
@@ -93,7 +95,8 @@ export function Hub({ hub, entries, at, onMove: moveTo, onPlace, onOpen }: Props
     if (row?.dataset.key === undefined || !isPlain(event)) return;
     const { key } = row.dataset;
     follow(event, () => {
-      onPlace({ ...tabNow(), y: Math.round(window.scrollY), opened: key });
+      opened.current = key;
+      onPlace({ ...now(), y: Math.round(window.scrollY) });
       onOpen(key);
     });
   };

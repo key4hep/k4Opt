@@ -150,6 +150,41 @@ describe("the search", () => {
       expect(search(indexHub(named), query).map(({ entry }) => entry.key)).toContain("calo.photon");
   });
 
+  it("takes a number whole, with its unit", () => {
+    const of = (value: number) =>
+      indexHub(
+        readHub(
+          changed((catalog) => {
+            for (const each of catalog.samples)
+              for (const member of each.members) member.energy = { value, unit: "GeV" };
+          }),
+        ),
+      );
+    const finds = (query: string, value: number) =>
+      search(of(value), query).some(({ entry }) => entry.kind === "samples");
+    for (const query of ["45.6 GeV", "45.6GeV", "45.6 gev"]) expect(finds(query, 45.6)).toBe(true);
+    for (const query of ["5 GeV", "15 GeV", "5"]) expect(finds(query, 50)).toBe(false);
+    expect(finds("1 GeV", 10)).toBe(false);
+    expect(finds("0.5 GeV", 5)).toBe(false);
+    expect(finds("5 GeV", 0.5)).toBe(false);
+    expect(finds("6 GeV", 45.6)).toBe(false);
+  });
+
+  it("finds an evaluator by its class and file, and by one of several particles", () => {
+    const { key, class: name, file } = hub.evaluators[0] ?? { key: "", class: "", file: "" };
+    for (const query of [name, file, file.split("/").at(-1) ?? ""])
+      expect(keys(query)).toContain(key);
+    for (const query of ["γ/π⁰", "gamma/pi0"])
+      expect(keys(query)).toEqual(keys(query.replace("/", " ")));
+    expect(keys("samples/pi0.yaml")).toContain("samples/pi0.yaml");
+  });
+
+  it("does not look for the small words of a sentence", () => {
+    expect(keys("the photon in my CLD")).toEqual(keys("photon CLD"));
+    expect(keys("of")).not.toEqual(keys("")); // a query of its own is still one
+    for (const query of ["?", "---", "()"]) expect(keys(query)).toEqual([]);
+  });
+
   it("wants every word", () => {
     expect(keys("CLD banana")).toEqual([]);
   });
@@ -263,6 +298,21 @@ describe("what is said of an entry", () => {
     const needs = of("calo.separation", apart).blanks.filter(({ name }) => /evaluator/.test(name));
     expect(needs.map(({ name }) => name)).toEqual(["signal: evaluator", "background: evaluator"]);
     expect(needs.map(({ about }) => about).join()).toMatch(/file 0.*file 1/);
+
+    // a name that YAML would not read as text is in quotes, wherever it is written
+    for (const name of ["123", "1e3", "on", "null", "2026-01-01"]) {
+      const named = readHub(
+        changed((catalog) => {
+          for (const each of catalog.evaluators) {
+            if (each.key === "calo.shower_shape") each.key = name;
+            for (const role of each.roles)
+              if (role.evaluator === "calo.shower_shape") role.evaluator = name;
+          }
+        }),
+      );
+      expect(of(name, named).text).toContain(`  "${name}":\n`);
+      expect(of("calo.separation", named).text).toContain(`evaluator: "${name}"\n`);
+    }
 
     // no evaluator writes what it reads: the blank says what to look for
     const without = readHub(

@@ -33,14 +33,29 @@ const plain = (text: string) =>
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ");
+    .replace(/(\d)([kmgt]?ev)(?![a-z])/g, "$1 $2") // 50gev as 50 GeV
+    .replace(/[^\p{L}\p{N}.]+|\.(?!\d)|(?<!\d)\./gu, " "); // 45.6 is one number
 
-/** The words of a query, without the punctuation around them; a charge is part of its word. */
-const wordsOf = (query: string) =>
-  query
+/** Words that say nothing of what is looked for. */
+const SMALL = new Set(
+  "a an and at for from how in is my of on or the to what which with".split(" "),
+);
+
+/** The words of a query, without the punctuation around them; a charge is part of its word, a unit of
+ * its number. */
+function wordsOf(query: string): string[] {
+  const words = query
+    .replace(/(\d)\s+([kmgt]?ev)(?![\p{L}\p{N}])/giu, "$1$2")
     .split(/[\s,;]+/)
+    .flatMap((word) => {
+      const parts = word.split("/");
+      return parts.every((part) => particlesNamed(part).length > 0) ? parts : [word];
+    })
     .map((word) => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}+\-⁺⁻−]+$/gu, ""))
     .filter(Boolean);
+  const telling = words.filter((word) => !SMALL.has(word.toLowerCase()));
+  return telling.length > 0 ? telling : words;
+}
 
 const distinctBy = <T>(items: T[], of: (item: T) => string) => [
   ...new Map(items.map((item) => [of(item), item])).values(),
@@ -106,6 +121,8 @@ export function indexHub(hub: Hub): Indexed[] {
     ];
     if (entry.kind === "evaluator") {
       add("Measures", [entry.summary], 3);
+      add("Class", [entry.class]);
+      add("File", [entry.file], 1);
       entry.metrics.forEach(({ name }, i) => {
         add("Metric", [metricName(name)], 5, i < SHOWN_METRICS);
         add("Metric", [name], 5, i < SHOWN_METRICS);
@@ -170,6 +187,8 @@ function matches(term: Term, word: string): number {
   const wanted = plain(word).trim();
   if (wanted === "") return 0;
   if (words.includes(` ${wanted} `)) return term.weight;
+  // the start of a number is another number: 5 is not 50
+  if (/(^| )[\d.]+$/.test(wanted)) return 0;
   return words.includes(` ${wanted}`) ? term.weight * 0.7 : 0;
 }
 
@@ -177,6 +196,7 @@ function matches(term: Term, word: string): number {
 export function search(entries: Indexed[], query: string): Found[] {
   const words = wordsOf(query);
   if (query.trim() === "") return entries.map((each) => ({ ...each, why: null }));
+  if (words.length === 0) return [];
   const found: { score: number; found: Found }[] = [];
   for (const each of entries) {
     let score = each.entry.key.toLowerCase() === query.trim().toLowerCase() ? 1000 : 0;

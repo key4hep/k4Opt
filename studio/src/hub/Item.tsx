@@ -2,6 +2,8 @@ import {
   Fragment,
   type MouseEvent,
   type ReactNode,
+  type RefObject,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -68,7 +70,12 @@ export function Item({ hub, entry, theme, list, onList, onPlace, onGo }: Props) 
   const title = useRef<HTMLHeadingElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: another entry is another page
   useEffect(() => title.current?.focus({ preventScroll: true }), [entry.key]);
-  usePlace(onPlace);
+  const run = useRef<string | null>(null);
+  const left = usePlace(
+    onPlace,
+    useCallback(() => ({ run: run.current }), []),
+  );
+  run.current ??= left.run ?? null;
   const open = (event: MouseEvent) => {
     const link = (event.target as Element).closest<HTMLElement>("a[data-key]");
     if (link?.dataset.key === undefined || !isPlain(event)) return;
@@ -124,7 +131,7 @@ export function Item({ hub, entry, theme, list, onList, onPlace, onGo }: Props) 
         <ProblemPage hub={hub} problem={entry} theme={theme} onGo={onGo} />
       )}
       {entry.kind === "samples" && <SamplesPage hub={hub} file={entry} />}
-      {entry.kind === "study" && <StudyPage hub={hub} study={entry} theme={theme} />}
+      {entry.kind === "study" && <StudyPage hub={hub} study={entry} theme={theme} run={run} />}
     </main>
   );
 }
@@ -753,10 +760,16 @@ function SourceFile({ hub, file }: { hub: Hub; file: string }) {
 
 // ---------------------------------------------------------------------------------------- studies
 
-function StudyPage(props: { hub: Hub; study: Study; theme: Theme }) {
-  const { hub, study, theme } = props;
+function StudyPage(props: {
+  hub: Hub;
+  study: Study;
+  theme: Theme;
+  /** The run whose map the reader chose. */
+  run: RefObject<string | null>;
+}) {
+  const { hub, study, theme, run } = props;
   const mapped = study.configurations.filter(({ map }) => map !== null);
-  const [name, setName] = useState<string | null>(null);
+  const [name, setName] = useState(run.current);
   const shown =
     mapped.find((each) => each.name === name) ??
     mapped.find(({ optimizes }) => optimizes) ??
@@ -773,7 +786,10 @@ function StudyPage(props: { hub: Hub; study: Study; theme: Theme }) {
                   key={each.name}
                   type="button"
                   aria-pressed={each === shown}
-                  onClick={() => setName(each.name)}
+                  onClick={() => {
+                    run.current = each.name;
+                    setName(each.name);
+                  }}
                 >
                   {each.name}
                 </button>
@@ -785,7 +801,18 @@ function StudyPage(props: { hub: Hub; study: Study; theme: Theme }) {
       )}
       <Section
         title="Run it"
-        about="In a k4OptHub checkout. Add --workers N for N tasks at once; each needs its own memory."
+        about={
+          <>
+            <a
+              href="https://key4hep.github.io/k4Opt/hub/run-a-study/"
+              target="_blank"
+              rel="noreferrer"
+            >
+              In a k4OptHub checkout
+            </a>
+            . Add --workers N for N tasks at once; each needs its own memory.
+          </>
+        }
       >
         <div className="hub-ways">
           {study.configurations.map((configuration) => (
@@ -875,7 +902,7 @@ function Way({ hub, configuration }: { hub: Hub; configuration: Configuration })
         )}
       </dl>
       {run !== undefined && <Command text={run} />}
-      <Fold title="Details">
+      <Fold title={configuration.note === null ? "Details" : "Notes and details"}>
         {configuration.description !== null && <p>{configuration.description}</p>}
         {configuration.note !== null && <Prose text={configuration.note} />}
         {explain !== undefined && (
@@ -984,13 +1011,18 @@ function EnergyAxis({ given, unit }: Energies) {
   const high = Math.ceil(Math.log10(Math.max(...values)) + 0.1);
   const at = (value: number) => `${((Math.log10(value) - low) / (high - low)) * 100}%`;
   const tens = Array.from({ length: high - low + 1 }, (_, i) => 10 ** (low + i));
-  // the number of one close to the one before it is written higher
+  // a number too close to the one before it is written higher, or not at all where that is taken too
   const raised = new Set<number>();
-  const sorted = [...new Set(values)].sort((a, b) => a - b);
-  for (const [i, value] of sorted.entries()) {
-    const before = sorted[i - 1];
-    const isClose = before !== undefined && Math.log10(value / before) / (high - low) < 0.13;
-    if (isClose && !raised.has(before)) raised.add(value);
+  const bare = new Set<number>();
+  const last = { low: 0, high: 0 };
+  const hasRoom = (value: number, before: number) =>
+    before === 0 || Math.log10(value / before) / (high - low) >= 0.13;
+  for (const value of [...new Set(values)].sort((a, b) => a - b)) {
+    if (hasRoom(value, last.low)) last.low = value;
+    else if (hasRoom(value, last.high)) {
+      last.high = value;
+      raised.add(value);
+    } else bare.add(value);
   }
   return (
     <figure className="hub-axis" aria-label={`Energies: ${values.join(", ")} ${unit}`}>
@@ -1004,10 +1036,10 @@ function EnergyAxis({ given, unit }: Energies) {
           <span
             key={name}
             style={{ left: at(value) }}
-            title={name}
+            title={`${name}: ${value} ${unit}`}
             data-raised={raised.has(value) || undefined}
           >
-            <b>{value}</b>
+            {!bare.has(value) && <b>{value}</b>}
           </span>
         ))}
       </div>

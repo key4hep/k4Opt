@@ -101,7 +101,7 @@ def map_alone(entry: Entry, evaluators: Iterable[Entry]) -> Entry | None:
         roles[name] = {**given, **source}
     if roles:
         bind(entry, roles=roles)
-    elif entry["stage"] in (None, "geometry"):
+    elif entry["stage"] is None:
         # a problem measures a sample, which this evaluator does not need: taken out again below
         made = sample(_SPARE, "Spare", "simulation")
         spare = {"implementation": "spare.py:Spare", "stage": "simulation", "samples": [made]}

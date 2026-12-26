@@ -816,6 +816,14 @@ def test_an_evaluator_whose_name_no_problem_can_use_is_refused(
     assert f"evaluators/zz.py: a problem cannot use the name {name!r}" in capsys.readouterr().err
 
 
+def test_an_evaluator_of_a_stage_no_problem_has_is_refused(
+    make: Make, capsys: pytest.CaptureFixture[str]
+) -> None:
+    changed = EVALUATOR.replace('"calo.thing", "1", "simulation"', '"calo.zz", "1", "geometry"')
+    assert make({"evaluators/zz.py": changed}).status == 1
+    assert "reads the stage 'geometry', which no problem has" in capsys.readouterr().err
+
+
 def as_text(value: Any, indent: str = "") -> str:
     """``value`` as JSON, with what is short on one line."""
     line = json.dumps(value, ensure_ascii=False)

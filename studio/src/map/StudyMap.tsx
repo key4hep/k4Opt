@@ -66,6 +66,8 @@ import {
 } from "./model";
 
 const phone = window.matchMedia("(max-width: 760px)");
+// within a page, also where the canvas would be too small to read, or a swipe on it held the page
+const small = window.matchMedia("(max-width: 1000px), (pointer: coarse)");
 const still = window.matchMedia("(prefers-reduced-motion: reduce)");
 const DETAILS = 366; // what the details cover of the canvas, from its right
 
@@ -93,7 +95,7 @@ interface Props {
 
 /** The map of a study, and the details of what is selected on it. */
 export function StudyMap({ model, theme, isShown, isInPage = false }: Props) {
-  const isPhone = useMatch(phone);
+  const isPhone = useMatch(isInPage ? small : phone);
   const [selected, setSelected] = useState<string | null>(null);
   const [way, setWay] = useState<Way>("both");
   const things = useMemo(() => thingsOf(model), [model]);

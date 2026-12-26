@@ -36,6 +36,11 @@ export interface Usage {
 const mapping = (name: string, lines: string[]) =>
   lines.length === 0 ? [] : [`${name}:`, ...lines.map((line) => `  ${line}`)];
 
+/** A name k4opt allows, as YAML reads it as text: in quotes where it may be a number, a date or one
+ * of the words YAML has for true, false and nothing. */
+const nameInYaml = (name: string) =>
+  /^[a-z]/i.test(name) && !/^(y|yes|n|no|on|off|true|false|null)$/i.test(name) ? name : `"${name}"`;
+
 /** `evaluator` among the `evaluators` of a problem. */
 export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
   const { key, file, stage, collections, roles, settings } = evaluator;
@@ -82,7 +87,7 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
         : []),
     ].join(" and ");
     const about = needs === "" ? "The evaluator to combine" : `An evaluator that ${needs}`;
-    return `evaluator: ${writer?.key ?? blank("roles", `${name}: evaluator`, "an evaluator", about, "name of an evaluator")}`;
+    return `evaluator: ${writer ? nameInYaml(writer.key) : blank("roles", `${name}: evaluator`, "an evaluator", about, "name of an evaluator")}`;
   };
   const lines = [
     `implementation: ${file}:${evaluator.class}`,
@@ -124,7 +129,7 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
     ),
   ];
   return {
-    text: `${mapping(/^\d+(\.\d*)?$/.test(key) ? `"${key}"` : key, lines)
+    text: `${mapping(nameInYaml(key), lines)
       .map((line) => `  ${line}`)
       .join("\n")}\n`,
     blanks,

@@ -31,9 +31,9 @@ from k4opt.hub.checkout import (
     paragraphs,
     without_example,
 )
-from k4opt.problem import Criteria, ProblemSpec
-from k4opt.problem._evaluators import is_binding_name
+from k4opt.problem import Criteria, ProblemSpec, is_binding_name
 from k4opt.problem.plan import RESERVED_NAMES
+from k4opt.problem.stages import STAGE_TYPES
 from k4opt.usercode import code_of, load_class
 
 
@@ -70,6 +70,12 @@ def load_evaluators(hub: Hub) -> dict[str, type]:
                 raise HubError(
                     f"{path}: a problem cannot use the name {name!r} of {node.name}: take letters, "
                     "digits, '.', '_' and '-', and not the name of a stage"
+                )
+            stage = getattr(cls, "stage", None)
+            if stage is not None and stage not in STAGE_TYPES:
+                raise HubError(
+                    f"{path}: {node.name} reads the stage {stage!r}, which no problem has; "
+                    f"the stages are {', '.join(STAGE_TYPES)}"
                 )
             if other := names.get(name):
                 raise HubError(

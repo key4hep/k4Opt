@@ -619,7 +619,7 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
         key: node.id,
         ids: of(node.name ?? ""),
         title: node.name ?? node.id,
-        by: executor ?? (node.given === "supplied" ? "supplied" : "file"),
+        by: executor ?? (node.given === "supplied" ? "supplied" : isSketch ? "yours" : "file"),
         planned: planned(node),
         fresh: node.given === null && node.inside === null ? node.fresh : null,
         node,

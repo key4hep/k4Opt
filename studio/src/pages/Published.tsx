@@ -32,6 +32,15 @@ function shownAt(search: string): "study" | "results" | "entry" | "hub" {
 /** The part of Studio that an address belongs to. */
 const partOf = (search: string): Section => (readHubLink(search) === null ? "results" : "hub");
 
+/** Write the page's entry of the browser's history anew. */
+function replace(state: unknown, search: string) {
+  try {
+    history.replaceState(state, "", search || location.pathname);
+  } catch {
+    // a browser allows only so many in a while: the next one says it all
+  }
+}
+
 /** The page that has a connection: the published studies, the list of them or the one the address
  * names, and the Hub. Each is loaded once it is wanted. */
 export function Published() {
@@ -114,11 +123,7 @@ export function Published() {
     if (shownAt(location.search) !== of) return; // it was left meanwhile
     lists.current[of] = { search, state };
     lasts.current[of] = { search, state };
-    try {
-      history.replaceState(state, "", search || location.pathname);
-    } catch {
-      // a browser allows only so many in a while: the next one says it all
-    }
+    replace(state, search);
   }, []);
   const ask = useCallback(
     (of: Section, search: string, state: unknown = null) => {
@@ -141,10 +146,10 @@ export function Published() {
     (place: HubPlace) => {
       if (shownAt(at.search) === "hub") return keep("hub", at.search, place);
       if (location.search !== at.search) return; // it was left meanwhile
-      history.replaceState(place, "");
-      note();
+      lasts.current.hub = { search: at.search, state: place };
+      replace(place, at.search);
     },
-    [keep, note, at.search],
+    [keep, at.search],
   );
   const toList = (of: Section) => go(lists.current[of].search, lists.current[of].state);
   const goTo = (to: Section) => {

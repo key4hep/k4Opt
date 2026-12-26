@@ -81,6 +81,7 @@
 }
 /* Within a page: as high as what it shows (StudyMap.tsx) */
 .map[data-in-page] {
+  z-index: 1; /* its tools stay below the header of the page */
   border: 1px solid var(--border);
   border-radius: 12px;
 }
@@ -1448,6 +1449,16 @@
 }
 .stack .loop-name svg {
   flex: none;
+}
+/* the page scrolls, and the cards may be many: the details stay in sight */
+.map[data-in-page] .stack ~ .details {
+  position: fixed;
+  z-index: 15;
+  inset: auto 8px 8px;
+  width: auto;
+  max-width: 560px;
+  max-height: 54dvh;
+  margin: 0 auto;
 }
 .map .stack .loop-name h2 {
   font-size: 16px;
