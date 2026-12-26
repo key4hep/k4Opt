@@ -124,10 +124,14 @@ export function StudyMap({ model, theme, isShown, isInPage = false }: Props) {
   useEffect(() => {
     if (!isInPage || !isPhone || selected === null) return;
     const card = cardOf(selected)?.getBoundingClientRect();
-    const details = map.current?.querySelector(".details")?.getBoundingClientRect();
+    const details = map.current?.querySelector(".details");
     if (!card || !details) return;
+    // they rise with the map as the page scrolls, up to their place in the window
+    const { top: now, height } = details.getBoundingClientRect();
+    const pinned =
+      window.innerHeight - Number.parseFloat(getComputedStyle(details).bottom) - height;
     const top = card.top - HEADER;
-    const by = top < 0 ? top : Math.min(top, Math.max(0, card.bottom + 10 - details.top));
+    const by = top < 0 ? top : Math.min(top, Math.max(0, card.bottom + 10 - Math.min(now, pinned)));
     if (by !== 0) window.scrollBy({ top: by, behavior: still.matches ? "auto" : "smooth" });
   }, [selected, isInPage, isPhone]);
   return (

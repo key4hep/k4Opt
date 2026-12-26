@@ -178,6 +178,11 @@ describe("the search", () => {
     expect(finds("6 GeV", 45.6)).toBe(false);
   });
 
+  it("takes a range of energies as its two ends", () => {
+    for (const query of ["50-50 GeV", "50 – 50 GeV"]) expect(keys(query)).toEqual(keys("50 GeV"));
+    expect(keys("5-50 GeV")).toEqual(keys("5 GeV 50 GeV"));
+  });
+
   it("finds an evaluator by its class and file, and by one of several particles", () => {
     const { key, class: name, file } = hub.evaluators[0] ?? { key: "", class: "", file: "" };
     for (const query of [name, file, file.split("/").at(-1) ?? ""])
