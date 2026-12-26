@@ -33,7 +33,7 @@ import time
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from k4opt.execution.batch import SchedulerError
+from k4opt.execution.batch import NotSubmittedError, SchedulerError
 
 RELAY = "K4OPT_RELAY"
 """The environment variable that names the descriptor of a k4opt's end of its relay, if it has
@@ -64,23 +64,24 @@ class Relay:
     def ask(self, client: str, request: Mapping[str, Any], timeout: float) -> dict[str, Any]:
         """The answer of the relay's machine to ``request`` of ``client``, given within
         ``timeout`` seconds and :data:`MARGIN`; :class:`SchedulerError` if it says it failed, gives
-        none, or the relay is gone."""
+        none, or the relay is gone; :class:`NotSubmittedError` if ``request`` was not even made, as
+        the answer to the one before is still due."""
         with self._lock:
             if self._broken is not None:
                 raise SchedulerError(self._broken)
             deadline = time.monotonic() + timeout + MARGIN
+            self._next = number = self._next + 1
             try:
                 if self._due is not None:  # no request waits there behind another
                     self._answer(self._due, deadline)
-                self._next += 1
-                line = json.dumps({**request, "id": self._next, "client": client}) + "\n"
+                line = json.dumps({**request, "id": number, "client": client}) + "\n"
                 self._connection.settimeout(max(deadline - time.monotonic(), 1.0))
                 self._connection.sendall(line.encode())
-                self._due = self._next
-                said = self._answer(self._due, deadline)
+                self._due = number
+                said = self._answer(number, deadline)
             except (OSError, ValueError) as exc:
                 if isinstance(exc, TimeoutError) and self._due is not None:
-                    raise SchedulerError(
+                    raise (SchedulerError if self._due == number else NotSubmittedError)(
                         "the machine that runs the batch system's commands did not answer within "
                         f"{timeout + MARGIN:g} s"
                     ) from None
