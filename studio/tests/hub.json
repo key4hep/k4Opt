@@ -8,6 +8,7 @@
  "k4opt": {
   "pin": null
  },
+ "labels": [],
  "files": {
   "evaluators/calo_photon.py": {
    "sha256": "49e307c6d580c0468756adaebbb4ce672346faed8cb5b603decd664104074720",
@@ -2211,6 +2212,7 @@
    "helpers": [],
    "summary": "The share of a photon's ECAL barrel energy that its most energetic cell holds.",
    "applies": null,
+   "labels": [],
    "stage": "simulation",
    "collections": [
     {
@@ -2246,6 +2248,7 @@
    "helpers": [],
    "summary": "Example evaluator `calo.photon`: how well the ECAL measures a photon's direction, and how many cells it fires doing so.",
    "applies": null,
+   "labels": [],
    "stage": "simulation",
    "collections": [
     {
@@ -2310,6 +2313,7 @@
    "helpers": [],
    "summary": "Toy binned pi0 rejection at a requested photon efficiency, without systematics.",
    "applies": null,
+   "labels": [],
    "stage": null,
    "collections": [],
    "roles": [
@@ -2375,6 +2379,7 @@
    "helpers": [],
    "summary": "Toy ECAL halo fractions for photon/pi0 gun samples, before reconstruction.",
    "applies": null,
+   "labels": [],
    "stage": "simulation",
    "collections": [
     {
@@ -2434,6 +2439,7 @@
    "helpers": [],
    "summary": "Approximate cylindrical ECAL barrel channel cost, not a count from detector segmentation.",
    "applies": null,
+   "labels": [],
    "stage": null,
    "collections": [],
    "roles": [],
@@ -2496,6 +2502,7 @@
    "helpers": [],
    "summary": "Example evaluator `pfo.pi0`: how often the particle flow reconstructs each of the two photons of a neutral pion as a photon of its own, and how many photons it finds.",
    "applies": null,
+   "labels": [],
    "stage": "reconstruction",
    "collections": [
     {

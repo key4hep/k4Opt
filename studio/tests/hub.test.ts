@@ -170,36 +170,51 @@ describe("what is said of an entry", () => {
     expect(closingQuestion("No question.")).toBe("No question.");
   });
 
-  it("writes how to use an evaluator with nothing of a problem", () => {
-    const separation = hub.evaluators.find(({ key }) => key === "calo.separation");
-    if (!separation) throw new Error("no calo.separation");
-    const usage = usageOf(separation);
-    expect(usage).toContain("      signal:\n        sample: <your signal sample>\n");
-    expect(usage).toContain("        evaluator: <one that writes histogram>\n");
-    expect(usage).not.toMatch(/gamma|pi0_50gev|shower_shape/);
+  it("writes how to use an evaluator, and what goes in the blanks", () => {
+    const of = (name: string, in_ = hub) => {
+      const found = in_.evaluators.find(({ key }) => key === name);
+      if (!found) throw new Error(`no ${name}`);
+      return usageOf(in_, found);
+    };
+    const usage = of("calo.separation");
+    expect(usage.text).toContain("      signal:\n        sample: <your signal sample>\n");
+    expect(usage.text).toContain("        evaluator: calo.shower_shape\n");
+    expect(usage.reads.map(({ key }) => key)).toEqual(["calo.shower_shape"]);
+    expect(usage.text).not.toMatch(/gamma|pi0_50gev/);
+
+    const { text, blanks, problem: from } = of("calo.shower_shape");
+    expect(from).toBe("problems/cld-ecal-pi0-rejection.yaml");
+    expect(blanks.find(({ name }) => name === "hits")?.given).toBe("ECalBarrelCollection");
+    expect(blanks).toHaveLength(text.match(/<[^>]+>/g)?.length ?? 0);
+
+    // no evaluator writes what it reads: the blank says what to look for
+    const without = readHub(
+      changed((catalog) => {
+        for (const each of catalog.evaluators) each.artifacts = [];
+      }),
+    );
+    const alone = of("calo.separation", without);
+    expect(alone.text).toContain("evaluator: <an evaluator>");
+    expect(alone.blanks.map(({ about }) => about)).toContain(
+      "An evaluator that writes “histogram”",
+    );
   });
 });
 
 describe("labels", () => {
   const labeled = readHub(
     changed((catalog) => {
-      catalog.evaluators[0].labels = {
-        detector: ["Muon system"],
-        technology: ["RPC"],
-        needs: ["A yoke"],
-      };
+      catalog.labels = ["Part", "Made of"];
+      catalog.evaluators[0].labels = [
+        { group: "Part", labels: ["Muon system"] },
+        { group: "Made of", labels: ["RPC"] },
+      ];
     }),
   );
 
-  it("restrict nothing where the author gives none", () => {
-    expect(labeled.evaluators[0]?.labels).toEqual({
-      detector: ["Muon system"],
-      technology: ["RPC"],
-      events: [],
-      measures: [],
-      needs: ["A yoke"],
-    });
-    expect(labeled.evaluators[1]?.labels.detector).toEqual([]);
+  it("are in the groups that k4OptHub gives", () => {
+    expect(labeled.groups).toEqual(["Part", "Made of"]);
+    expect(labeled.evaluators[1]?.labels).toEqual([]);
   });
 
   it("find the evaluators that have them", () => {

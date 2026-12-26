@@ -25,6 +25,8 @@ export interface Hub {
   revision: string;
   /** The commit of k4opt that k4OptHub runs with. */
   pin: string | null;
+  /** The groups of labels k4OptHub has; the first says which part of a detector. */
+  groups: string[];
   /** The text of the files, by their path. */
   texts: Map<string, string>;
   studies: Study[];
@@ -99,7 +101,9 @@ export interface Binding {
   evaluator: string | null;
   implementation: string;
   samples: string[];
-  collections: string[];
+  /** What its problem gives the evaluator, as text. */
+  collections: Map<string, string>;
+  settings: Map<string, string>;
   upstream: string[];
 }
 
@@ -130,7 +134,8 @@ export interface Evaluator extends Item {
   summary: string | null;
   /** Which detectors its author says it applies to. */
   applies: string | null;
-  labels: Labels;
+  /** Its labels, by group, in the order of the groups. */
+  labels: { group: string; labels: string[] }[];
   stage: string | null;
   collections: { name: string; type: string; default: string | null }[];
   roles: { name: string; many: boolean; stage: string | null; artifacts: string[] }[];
@@ -141,11 +146,6 @@ export interface Evaluator extends Item {
   incomplete: string[];
   usedBy: { problem: string; binding: string }[];
 }
-
-/** The groups of labels of an evaluator, in the order they are shown. */
-export const LABELS = ["detector", "technology", "events", "measures"] as const;
-/** One without labels does not restrict anything; "needs" is in the words of the author. */
-export type Labels = Record<(typeof LABELS)[number] | "needs", string[]>;
 
 export interface Setting {
   name: string;
@@ -280,6 +280,16 @@ function parameter(value: unknown, where: string): Parameter {
   };
 }
 
+/** What a problem writes for a setting: `70 keV`, or a mapping as in YAML. */
+function given(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(given).join(", ")}]`;
+  if (typeof value !== "object" || value === null) return String(value);
+  const items = Object.entries(value);
+  if ("value" in value && "unit" in value && items.length === 2)
+    return `${value.value} ${value.unit}`;
+  return `{${items.map(([name, each]) => `${name}: ${given(each)}`).join(", ")}}`;
+}
+
 function binding(value: unknown, where: string): Binding {
   const held = fields(value, where);
   return {
@@ -287,7 +297,8 @@ function binding(value: unknown, where: string): Binding {
     evaluator: optional(held.evaluator, `${where}'s evaluator`, text),
     implementation: text(held.implementation, `${where}'s implementation`),
     samples: each(held, "samples", where, text),
-    collections: [...map(held.collections, `${where}'s collections`, text).values()],
+    collections: map(held.collections, `${where}'s collections`, text),
+    settings: map(held.settings, `${where}'s settings`, given),
     upstream: each(held, "upstream", where, text),
   };
 }
@@ -323,19 +334,6 @@ function sampleFile(value: unknown, where: string): SampleFile {
   };
 }
 
-function labels(value: unknown, where: string): Labels {
-  const held = fields(value, where);
-  const of = (name: keyof Labels) =>
-    held[name] === undefined ? [] : each(held, name, where, text);
-  return {
-    detector: of("detector"),
-    technology: of("technology"),
-    events: of("events"),
-    measures: of("measures"),
-    needs: of("needs"),
-  };
-}
-
 function evaluator(value: unknown, where: string): Evaluator {
   const held = fields(value, where);
   const maybe = (name: string) => optional(held[name], `${where}'s ${name}`, text);
@@ -348,7 +346,10 @@ function evaluator(value: unknown, where: string): Evaluator {
     helpers: each(held, "helpers", where, text),
     summary: maybe("summary"),
     applies: maybe("applies"),
-    labels: labels(held.labels ?? {}, `${where}'s labels`),
+    labels: each(held, "labels", where, (given, at) => {
+      const found = fields(given, at);
+      return { group: text(found.group, at), labels: each(found, "labels", at, text) };
+    }),
     stage: maybe("stage"),
     collections: each(held, "collections", where, (collection, at) => {
       const found = fields(collection, at);
@@ -413,6 +414,7 @@ export function readHub(data: unknown): Hub {
     repository: text(hub.repository, "hub's repository"),
     revision: text(hub.revision, "hub's revision"),
     pin: optional(fields(held.k4opt, "k4opt").pin, "k4opt's pin", text),
+    groups: each(held, "labels", "hub.json", text),
     texts: new Map(texts),
     studies: each(held, "studies", "k4OptHub", study),
     problems: each(held, "problems", "k4OptHub", problem),

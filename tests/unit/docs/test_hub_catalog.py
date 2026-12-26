@@ -350,6 +350,42 @@ def test_titles_come_from_titles_yaml(make: Make) -> None:
     assert made.entry("problems", "problems/p.yaml")["title"] == "A problem"
 
 
+LABELS = """groups:
+  Detector: [ECAL, Tracker]
+  Events: [Photons]
+evaluators:
+  calo.thing: {Detector: [ECAL]}
+"""
+
+
+def test_labels_come_from_labels_yaml(make: Make) -> None:
+    made = make({"labels.yaml": LABELS})
+    assert made.json["labels"] == ["Detector", "Events"]
+    thing = made.entry("evaluators", "calo.thing")
+    assert thing["labels"] == [{"group": "Detector", "labels": ["ECAL"]}]
+
+
+def test_an_evaluator_needs_no_labels(make: Make) -> None:
+    made = make()
+    assert made.json["labels"] == []
+    assert made.entry("evaluators", "calo.thing")["labels"] == []
+
+
+@pytest.mark.parametrize(
+    ("wrong", "said"),
+    [
+        (LABELS.replace("{Detector: [ECAL]}", "{Detector: [EKAL]}"), "Detector has no 'EKAL'"),
+        (LABELS.replace("{Detector: [ECAL]}", "{Part: [ECAL]}"), "no group 'Part'"),
+        ("calo.thing: [ECAL]", "must hold 'groups'"),
+    ],
+)
+def test_a_wrong_label_is_refused(
+    make: Make, capsys: pytest.CaptureFixture[str], wrong: str, said: str
+) -> None:
+    assert make({"labels.yaml": wrong}).status == 1
+    assert said in capsys.readouterr().err
+
+
 def test_a_problem_says_what_it_is_made_of(make: Make) -> None:
     problem = make().entry("problems", "problems/p.yaml")
     assert problem["name"] == "p" and problem["title"] == "How good is it?"

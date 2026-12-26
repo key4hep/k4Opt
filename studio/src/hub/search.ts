@@ -1,7 +1,7 @@
 // Finding entries of the Hub by words. An entry is also found by what it is used with, and then says so.
 
 import { isCharged, namesOf, particlesOf as particlesNamed, symbolOf } from "../catalog/particles";
-import { type Entry, entriesOf, type Hub, LABELS, type Sample } from "./read";
+import { type Entry, entriesOf, type Hub, type Sample } from "./read";
 import { detectorOf, metricName, problemOf, samplesOf } from "./words";
 
 /** What an entry is found by: some words that stand for `what`, which the list shows or not. */
@@ -90,13 +90,7 @@ export function indexHub(hub: Hub): Indexed[] {
       entry.metrics.forEach(({ name }, i) => {
         add("Metric", [metricName(name)], 5, i < SHOWN_METRICS);
       });
-      add("Detector", entry.labels.detector, 5, true);
-      add(
-        "Label",
-        LABELS.flatMap((group) => (group === "detector" ? [] : entry.labels[group])),
-        4,
-      );
-      add("Needs", entry.labels.needs, 1);
+      for (const { group, labels } of entry.labels) add(group, labels, 4, group === hub.groups[0]);
     } else if (entry.kind === "problem") {
       add(
         "Varies",

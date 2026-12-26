@@ -45,6 +45,45 @@ class HubError(Exception):
 
 
 @dataclass
+class Labels:
+    """What labels.yaml says: the labels there are, by group, and those each evaluator has."""
+
+    groups: Mapping[str, list[str]] = field(default_factory=dict)
+    evaluators: Mapping[str, Mapping[str, list[str]]] = field(default_factory=dict)
+
+    def of(self, evaluator: str) -> list[Entry]:
+        """The labels of ``evaluator``, in the order of labels.yaml."""
+        given = self.evaluators.get(evaluator, {})
+        return [
+            {"group": group, "labels": [label for label in known if label in given[group]]}
+            for group, known in self.groups.items()
+            if given.get(group)
+        ]
+
+
+def read_labels(text: str) -> Labels:
+    """labels.yaml. A label or a group it does not list itself is refused: it would be a typo."""
+    held = yaml.safe_load(text) or {}
+    lists = []
+    if isinstance(held, dict):
+        lists = [held.get("groups"), *(held.get("evaluators") or {}).values()]
+    if not lists or not all(
+        isinstance(each, dict) and all(isinstance(labels, list) for labels in each.values())
+        for each in lists
+    ):
+        raise HubError("labels.yaml: must hold 'groups' and 'evaluators', each group with a list")
+    labels = Labels(held["groups"], held.get("evaluators") or {})
+    for evaluator, given in labels.evaluators.items():
+        for group, names in given.items():
+            if group not in labels.groups:
+                raise HubError(f"labels.yaml: {evaluator}: there is no group {group!r}")
+            if unknown := [name for name in names if name not in labels.groups[group]]:
+                known = ", ".join(map(str, labels.groups[group]))
+                raise HubError(f"labels.yaml: {evaluator}: {group} has no {unknown[0]!r}: {known}")
+    return labels
+
+
+@dataclass
 class Hub:
     """A k4OptHub checkout: the files git tracks, and what was noticed while reading them."""
 
@@ -53,6 +92,7 @@ class Hub:
     modified: bool  # tracked files differ from the revision: it does not describe them
     tracked: frozenset[str]
     titles: Mapping[str, str]
+    labels: Labels
     warnings: list[str] = field(default_factory=list)
 
     def files(self, directory: str, name: str) -> list[str]:
@@ -93,6 +133,11 @@ def open_hub(root: Path) -> Hub:
         modified=bool(_git(root, "status", "--porcelain", "--untracked-files=no")),
         tracked=tracked,
         titles={str(key): str(title) for key, title in titles.items()},
+        labels=(
+            read_labels((root / "labels.yaml").read_text())
+            if "labels.yaml" in tracked
+            else Labels()
+        ),
     )
     if hub.modified:
         hub.warnings.append(f"the checkout has changes that are not in {hub.revision[:7]}")
@@ -354,6 +399,7 @@ def _evaluator(hub: Hub, path: str, node: ast.ClassDef, module: ast.Module) -> E
         "helpers": _helpers(hub, path),
         "summary": summary or None,
         "applies": applicability(docstring),
+        "labels": hub.labels.of(name),
         "stage": stage,
         "collections": collections,
         "roles": roles,
@@ -706,6 +752,8 @@ def inventory(hub: Hub) -> Entry:
     made from: two evaluators of one name, a reference that leads nowhere."""
     evaluators = _evaluators(hub)
     classes = {(e["file"], e["class"]): e["key"] for e in evaluators}
+    if gone := sorted(set(hub.labels.evaluators) - {e["key"] for e in evaluators}):
+        hub.warnings.append(f"labels.yaml names no evaluator of k4OptHub: {', '.join(gone)}")
     samples = _samples(hub)
     files = {path for e in evaluators for path in (e["file"], *e["helpers"])}
     files |= {sample["key"] for sample in samples}
@@ -730,6 +778,7 @@ def inventory(hub: Hub) -> Entry:
         "format": FORMAT,
         "hub": {"repository": REPOSITORY, "revision": hub.revision, "modified": hub.modified},
         "k4opt": {"pin": pin(hub)},
+        "labels": list(hub.labels.groups),
         "files": {path: _file(hub, path) for path in sorted(files)},
         "studies": studies,
         "problems": problems,
