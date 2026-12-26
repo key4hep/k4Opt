@@ -97,6 +97,33 @@ def test_metrics_for_may_not_declare_a_metric_again(
         EvaluationSession.open(path, [cell_count(), Twice])
 
 
+def test_a_mistake_in_metrics_for_or_check_says_where_it_is(
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    here = rf"\({__file__}:\d+\)"
+
+    class Misspelt(AtEnergies):
+        @classmethod
+        def metrics_for(cls, settings: dict[str, Any]) -> dict[tuple[str, str], str]:
+            return {("analysis", label(e)): "%" for e in settings["energy"]}
+
+    class Unchecked(AtEnergies):
+        @classmethod
+        def check(cls, request: Any) -> None:
+            request.settings["energy"]
+
+    path = with_binding(problem_file)
+    said = rf"Misspelt\.metrics_for\(\) failed: KeyError: 'energy' {here}"
+    with pytest.raises(EvaluationContractError, match=said):
+        EvaluationSession.open(path, [cell_count(), Misspelt])
+    said = rf"evaluator 'test\.at_energies': check\(\) failed: KeyError: 'energy' {here}"
+    with (
+        EvaluationSession.open(path, [cell_count(), Unchecked]) as session,
+        pytest.raises(EvaluationContractError, match=said),
+    ):
+        session.evaluate({RADIUS: 450.0}, tmp_path / "run", statistics(session.spec))
+
+
 class Length:
     """A length of 10 mm, reported in the unit its setting asks for: a unit that metrics_for
     reads."""

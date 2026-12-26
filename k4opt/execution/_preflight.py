@@ -21,6 +21,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from k4opt.errors import K4OptError, is_io_failure
 from k4opt.evaluation import (
     CandidateRejected,
     EvaluationContractError,
@@ -41,6 +42,7 @@ from k4opt.frozen import FrozenMap, Json
 from k4opt.problem.candidate import Configuration
 from k4opt.problem.models import EvaluatorSpec
 from k4opt.problem.plan import Judging, Kind, Plan, TaskId, evaluations
+from k4opt.usercode import raised
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,7 +112,7 @@ def _preflight(
     which the session tried, do not decide every value between them. Raises
     :class:`EvaluationContractError` for settings that do not match what an evaluator declares
     and for a ``check`` that ends with ``EvaluationFailed`` or ``EvaluationInvalid`` (nothing ran
-    that could fail or be invalid), and whatever else a ``check`` or a stage's check raises; an
+    that could fail or be invalid) or a mistake in it, and what a stage's check raises; an
     :class:`~k4opt.execution.errors.InfrastructureLossError` if a dry run could not be made at
     all (the machine's failure): the candidate is then neither rejected nor prepared.
     """
@@ -168,6 +170,13 @@ def _preflight(
                 f"{type(exc).__name__} ({exc}), but nothing has run that could fail or be "
                 "invalid; reject the candidate with cls.reject('...'), or raise "
                 "EvaluationContractError for settings the evaluator cannot work with"
+            ) from exc
+        except Exception as exc:
+            if isinstance(exc, K4OptError) or (isinstance(exc, OSError) and is_io_failure(exc)):
+                raise
+            raise EvaluationContractError(
+                f"evaluator {entries[task].binding!r}: check() failed: "
+                f"{raised(exc, bound.implementation)}"
             ) from exc
     # a diagnostic reconstruction that refuses its arguments fails, and decides nothing; one the
     # session could not try when it opened is tried for each candidate
