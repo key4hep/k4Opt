@@ -28,6 +28,7 @@ from k4opt.software.observe import (
     THERE,
     WRITE,
     changed_inputs,
+    changes,
     covered,
     differing,
     footprint,
@@ -530,6 +531,47 @@ def test_a_directory_on_the_way_retargeted_no_longer_holds(tmp_path: Path) -> No
     link.unlink()
     link.symlink_to("v2")
     assert found.changes() == [f"{link}/file changed"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'readlink("{link}", "v1", 4096) = 2',
+        'readlinkat(AT_FDCWD</work>, "{link}", "v1", 4096) = 2',
+    ],
+)
+def test_a_link_a_run_resolved_itself_is_an_input(tmp_path: Path, line: str) -> None:
+    # as realpath() does: it opens what the link leads to by its own name, never by the link
+    for name in ("v1", "v2"):
+        (tmp_path / name).write_text(name)
+    link = tmp_path / "current"
+    link.symlink_to("v1")
+    raw = traces(tmp_path / "raw", line.format(link=link), opened(tmp_path / "v1"))
+    found = Footprint.from_dict(footprint(raw, "files", []).to_dict())
+    assert found.found == {str(link): ("link to v1",)}
+    assert found.changes() == []
+    link.unlink()
+    link.symlink_to("v2")
+    assert found.changes() == [f"{link} leads elsewhere"]
+    looked = found.looked([])
+    assert differing(looked) == [str(link)]
+    assert changes(looked) == [f"{link}: was a link to v1, is not now"]
+    link.unlink()
+    assert found.changes() == [f"{link} went"]
+    assert changes(looked) == [f"{link}: was there, is gone now"]
+
+
+def test_a_link_retargeted_while_the_run_read_it_vouches_for_nothing(tmp_path: Path) -> None:
+    link = tmp_path / "current"
+    link.symlink_to("v1")
+    since = os.lstat(link).st_ctime_ns
+    raw = traces(tmp_path / "raw", f'readlink("{link}", "v1", 4096) = 2')
+    assert footprint(raw, "files", [], since).changes() == [f"{link} could not be identified"]
+
+
+def test_a_path_asked_where_it_leads_that_is_no_link_is_there(tmp_path: Path) -> None:
+    raw = traces(tmp_path / "raw", f'readlink("{tmp_path}", 0x7f, 4095) = -1 EINVAL (Invalid)')
+    assert footprint(raw, "files", []).found == {str(tmp_path): (NAMED,)}
 
 
 def test_a_path_through_a_link_and_up_is_kept_as_the_system_walks_it(tmp_path: Path) -> None:

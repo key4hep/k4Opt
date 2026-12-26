@@ -27,11 +27,12 @@ known.
 Whether a path is there, looked at without opening it (``stat``, ``access``), is: one found must
 still be there, one not found must still not be, each as the call
 looked (a link followed, or the link itself: one that leads nowhere is not there, but is there as
-named), and what an ``access`` was granted or refused must still be. A file a process read before
-it emptied it or made it anew was there before the run, which changed it: it never holds. That is
-not every dependency of the run: what was decided from a file's size or time, and an import that
-failed in Python, which answers from a listing it keeps, are not in it. With the same software,
-both can only concern files outside the stack and the local builds.
+named), what an ``access`` was granted or refused must still be, and a link the run read (as
+``realpath`` does, which then opens the file by its own name) must still say the same. A file a
+process read before it emptied it or made it anew was there before the run, which changed it: it
+never holds. That is not every dependency of the run: what was decided from a file's size or time,
+and an import that failed in Python, which answers from a listing it keeps, are not in it. With the
+same software, both can only concern files outside the stack and the local builds.
 
 At the ``libraries`` level only the libraries the loader loaded are known (``LD_DEBUG``): enough to
 say which packages ran, not what else was read, so such a footprint never holds for another study.
@@ -126,9 +127,10 @@ _SENDS = frozenset((b"connect", b"sendto", b"sendmsg"))
 """The calls that name where a socket reaches: a connection, or a datagram sent without one."""
 _LOOKS = frozenset(
     (b"stat", b"lstat", b"newfstatat", b"statx", b"access", b"faccessat", b"faccessat2")
-)
-"""The calls by which a program looks whether a path is there (and what it may do with it)
-without opening it: ``os.path.exists``, ``access(path, R_OK)``."""
+) | {b"readlink", b"readlinkat"}
+"""The calls by which a program looks whether a path is there (and what it may do with it, or
+where a link leads) without opening it: ``os.path.exists``, ``access(path, R_OK)``,
+``os.path.realpath``."""
 _MOVES = frozenset((b"chdir", b"fchdir"))
 """The calls by which a process changes its working directory, from which a path the trace does
 not place is relative (``access("name")``)."""
@@ -190,6 +192,8 @@ _FOUND = (THERE, NAMED)
 _GRANTED = "granted "
 """What the way a path was found starts with when the call asked more than that it is there:
 ``granted read``, as :meth:`Footprint.looked` says it."""
+_LINK = "link to "
+"""What the way a path was found starts with when the program read a link: ``link to v1``."""
 _ACCESS = {
     READ: (os.R_OK, "read"),
     WRITE: (os.W_OK, "written"),
@@ -308,9 +312,9 @@ class Footprint:
     vain may have become since (a cache), by the study's own doing. ``found`` holds each path it
     looked at without opening it (``stat``, ``access``), with what each call found: there
     (:data:`THERE`; :data:`NAMED` for one that did not follow a link, ``lstat``), granted what an
-    ``access`` asked (:data:`READ`, ...), or, not following a link, nothing by that name
-    (:data:`ABSENT`; one that followed links and found nothing is :attr:`missing`): what it found
-    may have decided what the run did."""
+    ``access`` asked (:data:`READ`, ...), a link it read, with what it says (``link to v1``), or,
+    not following a link, nothing by that name (:data:`ABSENT`; one that followed links and found
+    nothing is :attr:`missing`): what it found may have decided what the run did."""
 
     level: Observation
     read: Mapping[str, str | None] = field(default_factory=dict)
@@ -367,7 +371,11 @@ class Footprint:
         if not isinstance(there, Mapping) or not all(
             isinstance(asked, list)
             and asked
-            and all(how in (*_ACCESS, *_FOUND, ABSENT) for how in asked)
+            and all(
+                isinstance(how, str)
+                and (how in (*_ACCESS, *_FOUND, ABSENT) or how.startswith(_LINK))
+                for how in asked
+            )
             for asked in there.values()
         ):
             raise SoftwareError("a footprint's paths found are not what each call asked")
@@ -423,6 +431,10 @@ class Footprint:
                 found.append(f"{path} went")
             elif ABSENT in asked and _differs(path, ABSENT):
                 found.append(f"{path} appeared")
+            elif any(_differs(path, how) for how in asked if how.startswith(_LINK)):
+                found.append(
+                    f"{path} leads elsewhere" if _there(path, follow=False) else f"{path} went"
+                )
             else:
                 refused = [
                     _ACCESS[how][1]
@@ -448,13 +460,14 @@ class Footprint:
         """The paths it looked for, of those outside the stack, the system and what the software
         identifies (:func:`covered`), each with how, once for each answer it had: in vain, as
         :data:`MISSING` or what a call it was refused asked (:attr:`denied`); or found without
-        being opened (:attr:`found`), as :data:`THERE`, :data:`NAMED`, :data:`ABSENT` or
-        ``granted`` and what a call asked (``granted read``). What a session and a resume watch,
-        as inputs (:func:`differing`); those of many footprints are their union."""
+        being opened (:attr:`found`), as :data:`THERE`, :data:`NAMED`, :data:`ABSENT`, ``link to``
+        and what a link it read says, or ``granted`` and what a call asked (``granted read``).
+        What a session and a resume watch, as inputs (:func:`differing`); those of many
+        footprints are their union."""
         answered = {(path, MISSING) for path in self.missing}
         answered |= {(path, how) for path, asked in self.denied.items() for how in asked}
         answered |= {
-            (path, how if how in (*_FOUND, ABSENT) else _GRANTED + how)
+            (path, _GRANTED + how if how in _ACCESS else how)
             for path, asked in self.found.items()
             for how in asked
         }
@@ -638,6 +651,7 @@ class _Seen:
     written: set[str] = field(default_factory=set)
     # found there without opening it: what each call asked and was granted
     looked: dict[str, dict[str, None]] = field(default_factory=dict)
+    links: dict[str, None] = field(default_factory=dict)  # the links it read, as realpath does
     # what the process whose trace is read wrote or made so far, and the paths a process read
     # before it wrote them itself: a file that was there before the run, if the run wrote it too
     mine: set[str] = field(default_factory=set)
@@ -808,11 +822,12 @@ def _looked(seen: _Seen, call: bytes, args: bytes, match: re.Match[bytes]) -> No
     """A path the program looked for without opening it: found, missing or refused, as an open of
     it would be. One looked at through a descriptor (``fstat``: an empty path) is that
     descriptor's file, which its open said."""
-    found = _PATH.match(args) if call in (b"stat", b"lstat", b"access") else _DIRFD.match(args)
+    plain = call in (b"stat", b"lstat", b"access", b"readlink")  # the path alone, no directory
+    found = _PATH.match(args) if plain else _DIRFD.match(args)
     if found is None:
         seen.unread += 1
         return
-    if call in (b"stat", b"lstat", b"access"):
+    if plain:
         base, given = None, _unescape(found.group(1))
     else:
         base = None if found.group(1) is None else _descriptor(found.group(1))
@@ -823,10 +838,15 @@ def _looked(seen: _Seen, call: bytes, args: bytes, match: re.Match[bytes]) -> No
     if path is None:  # relative to a directory no one knows
         seen.unread += 1
         return
-    rest = args[found.end() :]
+    link = call.startswith(b"readlink")
+    rest = b"" if link else args[found.end() :]  # what a link says is nothing the call asked
     # the link a path is, itself, or where it leads: what decides whether it is there
-    named = call == b"lstat" or b"AT_SYMLINK_NOFOLLOW" in rest
-    if match["ret"] == b"0":  # what it was granted, which may not be so later: kept as asked
+    named = link or call == b"lstat" or b"AT_SYMLINK_NOFOLLOW" in rest
+    if link and match["errno"] is None and match["ret"] != b"?":
+        seen.links[path] = None
+    elif link and match["errno"] == b"EINVAL":  # it is there, and is no link
+        seen.looked.setdefault(path, {})[NAMED] = None
+    elif match["ret"] == b"0":  # what it was granted, which may not be so later: kept as asked
         seen.looked.setdefault(path, {})[_access_asked(rest) or (NAMED if named else THERE)] = None
     elif match["errno"] in _MISSING and named:
         seen.looked.setdefault(path, {})[ABSENT] = None
@@ -1028,6 +1048,12 @@ def _footprint(
         if "__pycache__" not in path.split("/")
     }
     there = {path: asked for path, asked in there.items() if asked}
+    for path in kept(seen.links):  # what it says now, unless it was made anew since the run began
+        says = _link(path) if _steady(path, None, since) else None
+        if says is None:
+            read[path] = None
+        else:
+            there[path] = (*there.get(path, ()), _LINK + says)
     found = Footprint(
         level,
         read,
@@ -1071,6 +1097,17 @@ def _steady(name: str, reached: str | None, since: int | None) -> bool:
         if stat.S_ISLNK(status.st_mode) and max(status.st_mtime_ns, status.st_ctime_ns) >= since:
             return False
     return True
+
+
+def _link(path: str) -> str | None:
+    """What the link ``path`` says, ``None`` if there is none; raises the :class:`OSError` of a
+    filesystem that cannot say (:func:`_unanswered`)."""
+    try:
+        return os.readlink(path)
+    except OSError as exc:
+        if exc.errno != errno.EINVAL and _unanswered(exc):  # EINVAL: there, and no link
+            raise
+        return None
 
 
 def observe(
@@ -1147,8 +1184,9 @@ def differing(looked: Iterable[tuple[str, str]], made: Collection[str] = ()) -> 
     """Each of the paths ``looked`` for (path and how, :meth:`Footprint.looked`) that a stage
     would find otherwise now, in order: one that was missing exists, one that was refused grants
     what the call asked (to read it, write it, run it, or several of these), one that was found
-    is gone or no longer grants what the call asked. A path in ``made``, which the stages of a
-    study made themselves (a cache), may be found where it was not, never lost where it was."""
+    is gone, leads elsewhere or no longer grants what the call asked. A path in ``made``, which the
+    stages of a study made themselves (a cache), may be found where it was not, never lost where it
+    was."""
     return sorted(
         {
             path
@@ -1171,8 +1209,12 @@ def changes(
         how = ways[0] if ways else MISSING
         if how in (MISSING, ABSENT):
             lines.append(f"{path}: was not there, is there now")
-        elif how in _FOUND or (_granted(how) and not os.path.lexists(path)):
+        elif how in _FOUND or (
+            (_granted(how) or how.startswith(_LINK)) and not os.path.lexists(path)
+        ):
             lines.append(f"{path}: was there, is gone now")
+        elif how.startswith(_LINK):
+            lines.append(f"{path}: was a {how}, is not now")
         elif _granted(how):
             done = _ACCESS[how.removeprefix(_GRANTED)][1]
             lines.append(f"{path}: could be {done}, cannot be now")
@@ -1199,6 +1241,8 @@ def _differs(path: str, how: str) -> bool:
         return not _there(path, follow=False)
     if how == ABSENT:
         return _there(path, follow=False)
+    if how.startswith(_LINK):
+        return _link(path) != how.removeprefix(_LINK)
     if how.startswith(_GRANTED):
         return not _allows(path, _ACCESS[how.removeprefix(_GRANTED)][0])
     return _allows(path, _ACCESS[how][0])
