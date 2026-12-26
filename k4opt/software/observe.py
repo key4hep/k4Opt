@@ -49,6 +49,7 @@ import re
 import shutil
 import stat
 import time
+import zlib
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1138,7 +1139,7 @@ def load(path: Path) -> Footprint:
         raise SoftwareError(f"{path}: no footprint ({exc})") from exc
     try:
         data = json.loads(gzip.decompress(held))
-    except (OSError, ValueError, EOFError) as exc:  # gzip's BadGzipFile is an OSError
+    except (OSError, ValueError, EOFError, zlib.error) as exc:  # gzip's BadGzipFile is an OSError
         raise SoftwareError(f"{path}: no footprint ({exc})") from exc
     return Footprint.from_dict(data)
 

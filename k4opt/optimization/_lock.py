@@ -89,7 +89,10 @@ def _in_use(path: Path, subject: str | None = None) -> str:
     else:
         who, state = f"process {pid} on {host}, since {started}", ""
         if host == socket.gethostname() and isinstance(pid, int) and not isinstance(pid, bool):
-            state = ", which is still running" if _running(pid) else ", which no longer runs"
+            if pid == os.getpid():  # opened twice here, or by one that is gone (a container's ids)
+                state = ", which is also the id of this process"
+            else:
+                state = ", which is still running" if _running(pid) else ", which no longer runs"
     if subject is not None:
         return (
             f"{subject} is in use: {path} names {who}{state}. Once nothing works on it any "

@@ -503,7 +503,7 @@ def test_one_coordinator_owns_a_new_run_directory(tmp_path: Path) -> None:
     first.acquire(again=False)
     assert json.loads((run / "owner.json").read_text())["workspace"] == "first"
     for again in (False, True):  # a second one, for a new directory or to resume it
-        with pytest.raises(OwnedError, match=r"already exists|is in use"):
+        with pytest.raises(OwnedError, match=r"already exists|is in use.*also the id"):
             Owner(run, "second").acquire(again)
     assert json.loads((run / "owner.json").read_text())["workspace"] == "first"
     first.release()
