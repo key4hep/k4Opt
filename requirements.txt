@@ -11,7 +11,7 @@ virtualenv==21.19.0
 python-discovery==1.9.14
 distlib==0.4.5
 filelock==4.7.0
-platformdirs==4.15.1
+platformdirs==4.16.0
 packaging==26.4
 codespell==2.4.3
 pyyaml==6.0.5
