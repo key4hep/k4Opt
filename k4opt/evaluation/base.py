@@ -67,6 +67,8 @@ from k4opt.evaluation.errors import (
     EvaluationContractError,
     EvaluationFailed,
     EvaluationInvalid,
+    FileUnread,
+    ReaderUnavailable,
 )
 from k4opt.evaluation.models import (
     EvaluationRequest,
@@ -122,6 +124,19 @@ def result_from(
         else:  # a number; Measurement rejects anything else
             measurements.append(Measurement(stage, metric, cast(float, value), unit))
     return EvaluationResult.valid(measurements)
+
+
+def _named(events: Iterator[Event], label: str) -> Iterator[Event]:
+    """``events`` of the input ``label``, which an error of reading them names: the files of all
+    samples have the same name."""
+    try:
+        yield from events
+    except ReaderUnavailable:  # says nothing about this file
+        raise
+    except FileUnread as exc:
+        raise FileUnread(f"{label}: {exc}", exc.path) from exc
+    except EvaluationFailed as exc:
+        raise EvaluationFailed(f"{label}: {exc}") from exc
 
 
 class Evaluator:
@@ -189,7 +204,8 @@ class Evaluator:
             path = request.inputs[stage]
         names = collection_names(self, request.collections)
         wanted = {role: (names[role], declared[role].podio_type) for role in declared}
-        return read_events(path, wanted)
+        events = read_events(path, wanted)
+        return events if item is None else _named(events, item.label)
 
     def invalid(self, message: str) -> NoReturn:
         """End the evaluation: it ran, but its result is not usable."""

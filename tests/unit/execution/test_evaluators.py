@@ -1294,9 +1294,10 @@ def combined_problem(doc: dict[str, Any], *entries: dict[str, Any]) -> ProblemSp
             "evaluator 'test.combiner': its roles are signal; unknown extra",
         ),
         (
-            {"signal": Role(), "backgrounds": Role(many=True)},
+            {"signal": Role(), "backgrounds": Role(many=True, about="Yields to reject")},
             {"signal": SIGNAL},
-            "evaluator 'test.combiner': its roles are signal, backgrounds; missing backgrounds",
+            "evaluator 'test.combiner': its roles are signal, backgrounds; missing backgrounds "
+            "(backgrounds: Yields to reject)",
         ),
         (
             {"signal": Role()},

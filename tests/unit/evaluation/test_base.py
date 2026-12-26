@@ -20,6 +20,7 @@ from k4opt.evaluation import (
     Evaluator,
     Quantity,
     Role,
+    RoleInput,
     Setting,
     Status,
     check_settings,
@@ -335,7 +336,10 @@ def test_with_defaults_leaves_other_evaluators_alone() -> None:
 
 class Gated(Evaluator):
     name, version = "demo.gated", "1"
-    settings = {"threshold": Quantity("GeV"), "radius": Quantity("mm", default=1800.0)}
+    settings = {
+        "threshold": Quantity("GeV", about="Energy of a hit"),
+        "radius": Quantity("mm", default=1800.0),
+    }
 
 
 def test_a_quantity_arrives_in_its_declared_unit_and_its_default_is_used() -> None:
@@ -352,13 +356,19 @@ def test_a_quantity_arrives_in_its_declared_unit_and_its_default_is_used() -> No
 @pytest.mark.parametrize(
     ("threshold", "message"),
     [
-        (70, r"settings\.threshold: needs value and unit"),
+        (70, r"settings\.threshold \(Energy of a hit\): needs value and unit"),
         ({"value": 70, "unit": "keV", "extra": 1}, "needs value and unit"),
-        ({"value": True, "unit": "keV"}, r"threshold\.value: must be a finite number"),
+        (
+            {"value": True, "unit": "keV"},
+            r"threshold\.value \(Energy of a hit\): must be a finite number",
+        ),
         ({"value": float("inf"), "unit": "keV"}, "finite number"),
         ({"value": 10**320, "unit": "keV"}, r"threshold\.value: too large to express in GeV"),
         ({"value": 1e308, "unit": "TeV"}, "too large to express in GeV"),
-        ({"value": 70, "unit": "mm"}, r"threshold\.unit: must be a unit of energy"),
+        (
+            {"value": 70, "unit": "mm"},
+            r"threshold\.unit \(Energy of a hit\): must be a unit of energy",
+        ),
         ({"value": 70, "unit": "kev"}, "must be a unit of energy"),
     ],
 )
@@ -585,11 +595,34 @@ def test_a_collection_type_is_qualified_as_podio_names_it() -> None:
     assert Collection("edm4hep::MCParticle").podio_type == "edm4hep::MCParticle"
 
 
+class Together(Evaluator):
+    name, version = "demo.together", "1"
+    roles = {"samples": Role(many=True, stage="simulation")}
+    collections = {"hits": Collection("SimCalorimeterHit")}
+
+
 def test_events_need_a_stage_collections_and_the_stage_file() -> None:
     with pytest.raises(EvaluationContractError, match=r"events\(\) needs stage"):
         Counter().events(EvaluationRequest())
     with pytest.raises(EvaluationContractError, match=r"inputs\['simulation'\] is missing"):
         Pairing().events(EvaluationRequest(collections={"hits": COLLECTION}))
+
+
+@pytest.mark.parametrize(
+    ("evaluator", "item", "message"),
+    [
+        (Together, None, "needs an item of a role that reads a stage"),
+        (Together, RoleInput("zz", "other"), "needs an item of a role that reads"),
+        (Pairing, RoleInput("zz", stage="simulation"), "only a combined"),
+    ],
+    ids=["no item", "an evaluation", "not combined"],
+)
+def test_events_of_an_item_are_those_a_role_reads_from_a_stage(
+    evaluator: type[Evaluator], item: RoleInput | None, message: str
+) -> None:
+    request = EvaluationRequest(collections={"hits": COLLECTION})
+    with pytest.raises(EvaluationContractError, match=message):
+        evaluator().events(request, item)
 
 
 def test_an_empty_per_event_list_points_to_invalid() -> None:

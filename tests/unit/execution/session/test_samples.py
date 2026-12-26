@@ -26,6 +26,7 @@ from k4opt.evaluation import (
     Quantity,
     Role,
     RoleInput,
+    edm4hep,
 )
 from k4opt.execution import EvaluationSession, RunError, RunOutcome
 from k4opt.frozen import thaw
@@ -852,12 +853,15 @@ def reads_all(problem_file: Path, hits: str) -> tuple[type[Evaluator], Judging]:
         name, version = "test.all", "1"
         roles = {"events": Role(many=True, stage="simulation")}
         collections = {"hits": Collection("SimCalorimeterHit")}
-        metrics = {("analysis", "events"): "1"}
+        metrics = {("analysis", "zz"): "1", ("analysis", "ww"): "1"}
 
         def evaluate(self, request: EvaluationRequest) -> Any:
-            items = request.roles["events"]
-            counts = [sum(1 for e in self.events(request, i) if len(e.hits) >= 0) for i in items]
-            return {("analysis", "events"): sum(counts)}
+            return {
+                ("analysis", str(item.sample)): sum(
+                    len(event.hits) for event in self.events(request, item)
+                )
+                for item in request.roles["events"]
+            }
 
     doc = combined(problem_file)
     doc["evaluators"]["test.yields"]["samples"] = ["sig"]
@@ -867,13 +871,28 @@ def reads_all(problem_file: Path, hits: str) -> tuple[type[Evaluator], Judging]:
         "roles": {"events": {"samples": ["zz", "ww"], "stage": "simulation"}},
     }
     problem_file.write_text(yaml.safe_dump(doc, sort_keys=False))
-    events = {"evaluator": "test.all", "stage": "analysis", "metric": "events"}
-    return All, judged(problem_file, [events | {"direction": "minimize"}])
+    hits_of_zz = {"evaluator": "test.all", "stage": "analysis", "metric": "zz"}
+    return All, judged(problem_file, [hits_of_zz | {"direction": "minimize"}])
+
+
+def frames_by_sample(monkeypatch: pytest.MonkeyPatch, **events: list[Any]) -> None:
+    """Make k4opt read the ``events`` given for a sample, one hit in each event of any other."""
+
+    def read(path: Path) -> list[Any]:
+        sample = next((name for name in events if name in path.parts), None)
+        return events_with(*[[1]] * EVENTS) if sample is None else events[sample]
+
+    monkeypatch.setattr(edm4hep, "_frames", read)
 
 
 def test_one_evaluator_reads_the_collections_of_several_samples(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    frames_by_sample(
+        monkeypatch,
+        zz=events_with(*[[1, 2]] * EVENTS),
+        ww=events_with(*[[1, 2, 3, 4, 5]] * EVENTS),
+    )
     cls, judging = reads_all(problem_file, COLLECTION)
     session = EvaluationSession.open(problem_file, [cls, yields()], judgings=[judging])
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
@@ -881,8 +900,28 @@ def test_one_evaluator_reads_the_collections_of_several_samples(
     summary = json.loads(outcome.summary_path.read_text())
     recorded = summary["evaluations"]["test.all"]
     assert recorded["collections"] == {"hits": COLLECTION}
-    assert recorded["measurements"][0]["value"] == 2 * EVENTS
+    # each sample's own file
+    assert {m["metric"]: m["value"] for m in recorded["measurements"]} == {
+        "zz": 2 * EVENTS,
+        "ww": 5 * EVENTS,
+    }
     CheckedRecord.from_summary(session.spec, summary)
+
+
+def test_an_event_of_a_sample_of_a_role_that_cannot_be_read_names_the_sample(
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken = events_with(*[[1]] * EVENTS)
+    broken[-1] = simulation.Event()  # the last event lacks the collection
+    frames_by_sample(monkeypatch, ww=broken)
+    cls, judging = reads_all(problem_file, COLLECTION)
+    session = EvaluationSession.open(problem_file, [cls, yields()], judgings=[judging])
+    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    recorded = json.loads(outcome.summary_path.read_text())["evaluations"]["test.all"]
+    assert recorded["status"] == "failed"
+    assert recorded["message"].startswith(
+        f"ww/simulation: collection {COLLECTION!r} is missing in event {EVENTS - 1} of"
+    )
 
 
 def test_a_collection_missing_in_a_sample_of_a_role_fails_and_names_the_sample(
