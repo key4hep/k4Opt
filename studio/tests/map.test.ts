@@ -1,4 +1,7 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { Details } from "../src/map/Details";
 import { modelOf as detectorOf } from "../src/map/detectors";
 import {
   arrowEnds,
@@ -1371,5 +1374,49 @@ describe("the model of a detector", () => {
       }
     expect(detectorOf("FCCee/CLD/compact/CLD_o2_v08/CLD_o2_v08.xml")).toBeUndefined();
     expect(detectorOf("CLD_o2_v09.xml")).toBeUndefined();
+  });
+});
+
+describe("the values a parameter is chosen from", () => {
+  const withValues = (values: unknown[]) => {
+    const data: Any = structuredClone(grid);
+    const [name = ""] = Object.keys(data.study.optimization.parameters);
+    data.study.optimization.parameters[name] = { values };
+    delete data.study.problem.definition.parameters[name].unit;
+    const model = modelOf(data);
+    const box = layDeck(model, NO_FOLDS).boxes.find((b) => b.key === `parameter:${name}`);
+    return { h: box?.h ?? 0, values: model.params.find((p) => p.name === name)?.values };
+  };
+
+  it("are written as the results write them", () => {
+    expect(withValues([true, false, 1234567, 10.0000001]).values).toEqual([
+      "True",
+      "False",
+      "1234567",
+      "10.0000001",
+    ]);
+  });
+
+  it("stay as they are in what the trials recorded, where those of a range are rounded", () => {
+    const recorded = (domain: Any) => {
+      const data: Any = structuredClone(synthetic);
+      data.study.optimization.parameters.radius = domain;
+      for (const trial of data.trials) trial.candidate.radius = 1234567 + (trial.number % 2);
+      const model = modelOf(data);
+      const things = thingsOf(model);
+      const thing = [...things.values()].find((t) => t.end?.kind === "objective") as Any;
+      const said = { model, thing, things, way: "both", onSelect: () => {}, onWay: () => {} };
+      const page = renderToStaticMarkup(createElement(Details, said as Any));
+      const cells = [...page.matchAll(/<tr><td>\d+<\/td><td>([^<]*)</g)].map(([, text]) => text);
+      return [...new Set(cells)];
+    };
+    expect(recorded({ values: [1234567, 1234568] })).toEqual(["1234567", "1234568"]);
+    expect(recorded({ range: [1000000, 2000000] })).toEqual(["1235000"]);
+  });
+
+  it("have a card as high as the lines they take", () => {
+    const one = withValues(["Pb", "W"]).h;
+    expect(withValues(["Tungsten", "Steel", "Lead", "Copper alloy"]).h).toBe(one + 24);
+    expect(withValues(["Pb", "x".repeat(90)]).h).toBe(one + 24); // cut off, on a line of its own
   });
 });

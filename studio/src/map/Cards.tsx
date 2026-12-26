@@ -8,6 +8,7 @@ import { Detector } from "./Detector";
 import { modelOf } from "./detectors";
 import {
   canFold,
+  chipsOf,
   type Folds,
   hasHistogram,
   hasPlot,
@@ -200,14 +201,14 @@ function Track({ param }: { param: Param }) {
       </div>
     );
   }
-  const values = param.values ?? (param.fixed === null ? [] : [param.fixed]);
   return (
     <div className="values">
       {param.values === null && <span className="quiet">fixed</span>}
-      {values.slice(0, 7).map((value) => (
-        <span key={value}>{value}</span>
+      {chipsOf(param).map((text) => (
+        <span key={text} title={text}>
+          {text}
+        </span>
       ))}
-      {values.length > 7 && <span>+{values.length - 7}</span>}
       {param.unit && <em>{param.unit}</em>}
     </div>
   );
@@ -676,7 +677,7 @@ function Chosen({ end }: { end: End }) {
     <div className="chosen">
       <div>
         {param.values.map((value, i) => (
-          <span key={value} title={`chosen ${some(counts[i] ?? 0, "time")}`}>
+          <span key={value} title={`${value}: chosen ${some(counts[i] ?? 0, "time")}`}>
             <i style={{ height: `${counts[i] ? 10 + ((counts[i] ?? 0) / most) * 22 : 2}px` }} />
             <small>{value}</small>
           </span>

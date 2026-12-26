@@ -3,7 +3,7 @@
 // opening something moves only what is below it.
 
 import { modelOf } from "./detectors";
-import { linesOf } from "./measure";
+import { linesOf, widthOf } from "./measure";
 import {
   type End,
   type EndGroup,
@@ -329,9 +329,30 @@ const looseH = (model: Model, pass: Pass, evaluator: Evaluator) =>
 const headingOf = (title: string, width: number) =>
   Math.min(2, linesOf(title, 15, 640, width)) * 19 + 17;
 
+/** What the card of a parameter without a range shows: the values it is chosen from, or its own. */
+export function chipsOf(param: Param): string[] {
+  const values = param.values ?? (param.fixed === null ? [] : [param.fixed]);
+  return values.length > 7 ? [...values.slice(0, 7), `+${values.length - 7}`] : values;
+}
+
+/** How much the values of `param` take below their first line (map.css). */
+function wrapped(param: Param): number {
+  if (param.range) return 0;
+  const room = SIZE.param - 28;
+  const widths = chipsOf(param).map((text) => widthOf(text, 11.5, 600) + 14);
+  if (param.values === null) widths.unshift(widthOf("fixed", 11.5) + 14);
+  if (param.unit) widths.push(widthOf(param.unit, 11.5, 400));
+  let [lines, used] = [1, 0];
+  for (const width of widths.map((each) => Math.min(room, Math.ceil(each)))) {
+    if (used > 0 && used + 4 + width > room) [lines, used] = [lines + 1, width];
+    else used += (used > 0 ? 4 : 0) + width;
+  }
+  return (lines - 1) * 24;
+}
+
 const heightOf = {
-  param: (p: Param) => (p.title.length > 19 ? 114 : 98) + ((p.values?.length ?? 0) > 5 ? 8 : 0),
-  control: (p: Param) => (p.title.length > 19 ? 94 : 84) + (p.range ? 12 : 0),
+  param: (p: Param) => (p.title.length > 19 ? 114 : 98) + wrapped(p),
+  control: (p: Param) => (p.title.length > 19 ? 94 : 84) + (p.range ? 12 : 0) + wrapped(p),
   geometry: (model: Model) => pictureHeight(model) + 84 + (model.geometry.rules.length ? 22 : 0),
   end: (model: Model, end: End, isFolded: boolean) => {
     if (end.kind === "choice")
