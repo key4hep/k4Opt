@@ -28,12 +28,17 @@ export interface Found extends Indexed {
 /** How many of its metrics the row of an evaluator names. */
 export const SHOWN_METRICS = 3;
 
+const IN_GEV: Record<string, number> = { "": 1e-9, k: 1e-6, m: 1e-3, g: 1, t: 1e3 };
+
 const plain = (text: string) =>
   text
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
-    .replace(/(\d)([kmgt]?ev)(?![a-z])/g, "$1 $2") // 50gev as 50 GeV
+    .replace(
+      /(\d+(?:\.\d+)?)\s*([kmgt]?)ev(?![a-z])/g, // 50gev as 50 GeV, 500 MeV as 0.5 GeV
+      (_, value, unit) => `${+(value * (IN_GEV[unit] ?? 1)).toPrecision(9)} gev`,
+    )
     .replace(/[^\p{L}\p{N}.]+|\.(?!\d)|(?<!\d)\./gu, " "); // 45.6 is one number
 
 /** Words that say nothing of what is looked for. */
@@ -45,11 +50,13 @@ const SMALL = new Set(
  * its number. */
 function wordsOf(query: string): string[] {
   const words = query
+    .replace(/(^|[^\p{L}\p{N}])\.(?=\d)/gu, "$10.") // .5 is 0.5
     .replace(/(\d)\s+([kmgt]?ev)(?![\p{L}\p{N}])/giu, "$1$2")
     .split(/[\s,;]+/)
     .flatMap((word) => {
       const parts = word.split("/");
-      return parts.every((part) => particlesNamed(part).length > 0) ? parts : [word];
+      const isParticle = (part: string) => /^e$/i.test(part) || particlesNamed(part).length > 0;
+      return parts.every(isParticle) ? parts : [word];
     })
     .map((word) => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}+\-⁺⁻−]+$/gu, ""))
     .filter(Boolean);

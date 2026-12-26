@@ -164,6 +164,14 @@ describe("the search", () => {
       search(of(value), query).some(({ entry }) => entry.kind === "samples");
     for (const query of ["45.6 GeV", "45.6GeV", "45.6 gev"]) expect(finds(query, 45.6)).toBe(true);
     for (const query of ["5 GeV", "15 GeV", "5"]) expect(finds(query, 50)).toBe(false);
+    for (const [query, value] of [
+      ["5.0 GeV", 5],
+      [".5 GeV", 0.5],
+      ["500 MeV", 0.5],
+      ["1 TeV", 1000],
+    ] as const)
+      expect(finds(query, value)).toBe(true);
+    expect(finds(".5 GeV", 5)).toBe(false);
     expect(finds("1 GeV", 10)).toBe(false);
     expect(finds("0.5 GeV", 5)).toBe(false);
     expect(finds("5 GeV", 0.5)).toBe(false);
@@ -324,6 +332,14 @@ describe("what is said of an entry", () => {
       expect(of(name, named).text).toContain(`  "${name}":\n`);
       expect(of("calo.separation", named).text).toContain(`evaluator: "${name}"\n`);
     }
+
+    const words = readHub(
+      changed((catalog) => {
+        const { roles } = catalog.evaluators.find((e: Any) => e.key === "calo.separation");
+        roles[0].name = "on";
+      }),
+    );
+    expect(of("calo.separation", words).text).toContain('      "on":\n');
 
     // no evaluator writes what it reads: the blank says what to look for
     const without = readHub(

@@ -24,6 +24,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { Theme } from "../figure/figure";
+import { useEscape } from "../useEscape";
 import {
   EndCard,
   EndsCard,
@@ -69,6 +70,7 @@ const phone = window.matchMedia("(max-width: 760px)");
 // within a page, also where the canvas would be too small to read, or a swipe on it held the page
 const small = window.matchMedia("(max-width: 1000px), (pointer: coarse)");
 const still = window.matchMedia("(prefers-reduced-motion: reduce)");
+const HEADER = 100; // what the header of a page covers of it, and some room
 const DETAILS = 366; // what the details cover of the canvas, from its right
 
 /** How long a move of the canvas takes: none for a reader who asks for less motion. */
@@ -105,9 +107,33 @@ export function StudyMap({ model, theme, isShown, isInPage = false }: Props) {
     setSelected(key);
     setWay("both");
   }, []);
+  const map = useRef<HTMLElement>(null);
+  /** The card of what is selected. */
+  const cardOf = (key: string) =>
+    map.current?.querySelector<HTMLElement>(
+      `[data-key="${CSS.escape(key)}"], .stack [aria-pressed="true"]`,
+    );
+  const close = () => {
+    const card = selected === null ? null : cardOf(selected);
+    select(null);
+    card?.focus({ preventScroll: true });
+  };
+  useEscape("window", map, isInPage && selected !== null ? () => select(null) : null);
+  // the details over the cards of a page do not cover the one selected
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once for each that is selected
+  useEffect(() => {
+    if (!isInPage || !isPhone || selected === null) return;
+    const card = cardOf(selected)?.getBoundingClientRect();
+    const details = map.current?.querySelector(".details")?.getBoundingClientRect();
+    if (!card || !details) return;
+    const top = card.top - HEADER;
+    const by = top < 0 ? top : Math.min(top, Math.max(0, card.bottom + 10 - details.top));
+    if (by !== 0) window.scrollBy({ top: by, behavior: still.matches ? "auto" : "smooth" });
+  }, [selected, isInPage, isPhone]);
   return (
     // Escape lets go of what is selected in it
     <section
+      ref={map}
       className="map"
       data-in-page={isInPage || undefined}
       aria-label="Map of the study"
@@ -136,6 +162,7 @@ export function StudyMap({ model, theme, isShown, isInPage = false }: Props) {
           thing={thing}
           things={things}
           onSelect={select}
+          onClose={close}
           way={way}
           onWay={setWay}
         />

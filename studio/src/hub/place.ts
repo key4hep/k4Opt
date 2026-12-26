@@ -1,6 +1,6 @@
 // Where the reader is on a page of the Hub, kept with its entry of the browser's history.
 
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { Kind } from "./read";
 
 export interface Place {
@@ -23,6 +23,9 @@ export function usePlace(onPlace: (place: Place) => void, more: () => Partial<Pl
     const kept = (history.state ?? {}) as Partial<Place>;
     return { ...kept, y: typeof kept.y === "number" ? kept.y : 0 };
   });
+  // a list that shows something else is no new page: only the first time leads to the place
+  const latest = useRef(onPlace);
+  latest.current = onPlace;
   useLayoutEffect(() => {
     const folds = foldsOf();
     for (const i of left.folds ?? []) folds[i]?.setAttribute("open", "");
@@ -43,7 +46,7 @@ export function usePlace(onPlace: (place: Place) => void, more: () => Partial<Pl
       const y = Math.round(window.scrollY);
       if (y !== placed) placed = null;
       const open = foldsOf().flatMap((fold, i) => (fold.open ? [i] : []));
-      onPlace({ ...more(), folds: open, y: placed === null ? y : left.y });
+      latest.current({ ...more(), folds: open, y: placed === null ? y : left.y });
     };
     const keepSoon = () => {
       clearTimeout(timer);
@@ -64,6 +67,6 @@ export function usePlace(onPlace: (place: Place) => void, more: () => Partial<Pl
       window.removeEventListener("click", clicked, true);
       history.scrollRestoration = "auto";
     };
-  }, [left, onPlace, more]);
+  }, [left, more]);
   return left;
 }

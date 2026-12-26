@@ -826,6 +826,21 @@ def test_an_evaluator_of_a_stage_no_problem_has_is_refused(
     assert "reads the stage 'geometry', which no problem has" in capsys.readouterr().err
 
 
+def test_a_role_of_a_stage_no_problem_has_is_refused(
+    make: Make, capsys: pytest.CaptureFixture[str]
+) -> None:
+    combined = (
+        "from k4opt.evaluation import Evaluator, Role\n\n\n"
+        "class Both(Evaluator):\n"
+        '    name, version = "calo.both", "1"\n'
+        '    roles = {"signal": Role(stage="geometry")}\n\n'
+        "    def evaluate(self, request):\n"
+        "        return {}\n"
+    )
+    assert make({"evaluators/zz.py": combined}).status == 1
+    assert "Both reads the stage 'geometry', which no problem has" in capsys.readouterr().err
+
+
 def as_text(value: Any, indent: str = "") -> str:
     """``value`` as JSON, with what is short on one line."""
     line = json.dumps(value, ensure_ascii=False)

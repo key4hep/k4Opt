@@ -35,7 +35,7 @@ import {
   type Study,
   sourceOf,
 } from "./read";
-import { usageOf } from "./usage";
+import { nameInYaml, usageOf } from "./usage";
 import {
   defaultText,
   detectorOf,
@@ -941,7 +941,7 @@ function Command({ text }: { text: string }) {
 function SamplesPage({ hub, file }: { hub: Hub; file: SampleFile }) {
   const code = useRef<HTMLElement>(null);
   const list = useRef<HTMLElement>(null);
-  const names = file.members.map(({ name }) => name).join(", ");
+  const names = file.members.map(({ name }) => nameInYaml(name)).join(", ");
   const include = `samples: !include ${file.key}`;
   const direction = directionOf(file.members);
   const energies = energiesFor(file);

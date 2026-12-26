@@ -2,6 +2,7 @@
 // and what it depends on and influences: every dependency, also one another path implies and the
 // map does not draw.
 
+import { useEffect, useRef } from "react";
 import { exact, number, type Scalar } from "../results/format";
 import { evaluatorSays } from "./Cards";
 import {
@@ -26,6 +27,8 @@ interface Props {
   thing: Thing;
   things: Map<string, Thing>;
   onSelect: (key: string | null) => void;
+  /** Let go of what is selected, and lead back to it. */
+  onClose: () => void;
   way: Way;
   onWay: (way: Way) => void;
 }
@@ -56,7 +59,15 @@ const KIND_NAMES: Record<Thing["kind"], string> = {
   choice: "Choice",
 };
 
-export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
+export function Details({ model, thing, things, onSelect, onClose, way, onWay }: Props) {
+  const aside = useRef<HTMLElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  // a link followed in them goes away with what they said: the keyboard goes on at the new title
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another part is another text
+  useEffect(() => {
+    if (aside.current) aside.current.scrollTop = 0;
+    if (document.activeElement === document.body) title.current?.focus({ preventScroll: true });
+  }, [thing.key]);
   const rows: [string, string][] = [];
   const plan: [string, string][] = [];
   const { levels } = model.map;
@@ -301,32 +312,34 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
       </section>
     );
   };
+  // of an evaluator alone, what stands for the reader's own says nothing
+  const said = rows.filter(([, v]) => v && !(model.isSketch && /\byours\b/.test(v)));
   const rules = thing.geometry?.rules ?? [];
   const along = searched.length === 1 ? searched[0] : undefined;
   return (
-    <aside className="details" aria-label="Details">
+    <aside ref={aside} className="details" aria-label="Details">
       <header>
         <span data-kind={thing.kind}>
           {group ? some(group.ends.length, group.kind) : KIND_NAMES[thing.kind]}
           {thing.pass && isNested ? ` · step ${thing.pass.index}` : ""}
         </span>
-        <h2>{thing.title}</h2>
-        <button type="button" className="close" aria-label="Close" onClick={() => onSelect(null)}>
+        <h2 ref={title} tabIndex={-1}>
+          {thing.title}
+        </h2>
+        <button type="button" className="close" aria-label="Close" onClick={onClose}>
           ×
         </button>
       </header>
-      {rows.some(([, v]) => v) && (
+      {said.length > 0 && (
         <section>
-          <h3>From the study's definition</h3>
+          <h3>{model.isSketch ? "Definition" : "From the study's definition"}</h3>
           <dl>
-            {rows
-              .filter(([, v]) => v)
-              .map(([name, value]) => (
-                <div key={name}>
-                  <dt>{name}</dt>
-                  <dd>{value}</dd>
-                </div>
-              ))}
+            {said.map(([name, value]) => (
+              <div key={name}>
+                <dt>{name}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
           </dl>
         </section>
       )}

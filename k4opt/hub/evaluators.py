@@ -71,12 +71,6 @@ def load_evaluators(hub: Hub) -> dict[str, type]:
                     f"{path}: a problem cannot use the name {name!r} of {node.name}: take letters, "
                     "digits, '.', '_' and '-', and not the name of a stage"
                 )
-            stage = getattr(cls, "stage", None)
-            if stage is not None and stage not in STAGE_TYPES:
-                raise HubError(
-                    f"{path}: {node.name} reads the stage {stage!r}, which no problem has; "
-                    f"the stages are {', '.join(STAGE_TYPES)}"
-                )
             if other := names.get(name):
                 raise HubError(
                     f"{other} and {reference} both declare the evaluator {name!r}: "
@@ -128,6 +122,12 @@ def evaluator_entry(hub: Hub, reference: str, cls: Any) -> Entry:
         raise
     except K4OptError as exc:
         raise HubError(f"{path}: {exc}") from exc
+    for stage in (declaration.stage, *(role.stage for role in (declaration.roles or {}).values())):
+        if stage is not None and stage not in STAGE_TYPES:
+            raise HubError(
+                f"{path}: {name} reads the stage {stage!r}, which no problem has; "
+                f"the stages are {', '.join(STAGE_TYPES)}"
+            )
     docstring = sys.modules[cls.__module__].__doc__ or cls.__doc__ or ""
     described = paragraphs(docstring)
     summary = re.sub(r"^(`[^`]+`|[\w.]+):\s+", "", described[0]) if described else ""
