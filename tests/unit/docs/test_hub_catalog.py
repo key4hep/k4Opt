@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -21,6 +22,7 @@ from k4opt.cli import build_parser
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS = ROOT / "scripts"
+STUDIO = ROOT / "studio" / "tests" / "hub.json"
 
 README = """---
 topics: ["calorimetry: noble liquid", 'say "hi"', geometry]
@@ -525,3 +527,13 @@ def test_a_problem_joined_from_fragments_that_names_its_bindings_itself(cld: Mad
     assert cell_size["default"] == {"from": "geometry"}  # never a number that was guessed
     assert threshold["default"] == 0.5
     assert cld.entry("evaluators", "pfo.pi0")["applies"] is None
+
+
+def test_studio_is_tested_with_what_the_script_writes(cld: Made) -> None:
+    """studio/tests/hub.json; after a change that is meant: K4OPT_WRITE_STUDIO=1 python -m pytest
+    tests/unit/docs/test_hub_catalog.py"""
+    revision = cld.json["hub"]["revision"]
+    text = json.dumps(cld.json, indent=1, ensure_ascii=False).replace(revision, "0" * 40) + "\n"
+    if os.environ.get("K4OPT_WRITE_STUDIO"):
+        STUDIO.write_text(text)
+    assert STUDIO.read_text() == text

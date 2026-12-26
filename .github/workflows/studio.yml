@@ -43,7 +43,7 @@ jobs:
           fi
           git diff --name-only "${base}" HEAD > "${RUNNER_TEMP}/changed"
           if [ "${GITHUB_EVENT_NAME}" = workflow_dispatch ] || grep -qE \
-            '^(studio|openshift|k4opt/(visualization|optimization|record|problem|evaluation|publication))/|^k4opt/[a-z_]+\.py$|^tests/unit/test_studio_container\.py$|^pyproject\.toml$|^\.github/workflows/(studio|deploy-dashboard)\.yml$' \
+            '^(studio|openshift|k4opt/(visualization|optimization|record|problem|evaluation|publication))/|^k4opt/[a-z_]+\.py$|^scripts/hub_[a-z]+\.py$|^tests/unit/test_studio_container\.py$|^pyproject\.toml$|^\.github/workflows/(studio|deploy-dashboard)\.yml$' \
             "${RUNNER_TEMP}/changed"; then
             echo "studio=true" >> "${GITHUB_OUTPUT}"
           else

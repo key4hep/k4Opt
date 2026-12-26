@@ -1,0 +1,2649 @@
+{
+ "format": "k4opt.hub/1",
+ "hub": {
+  "repository": "https://github.com/key4hep/k4OptHub",
+  "revision": "0000000000000000000000000000000000000000",
+  "modified": false
+ },
+ "k4opt": {
+  "pin": null
+ },
+ "files": {
+  "evaluators/calo_photon.py": {
+   "sha256": "49e307c6d580c0468756adaebbb4ce672346faed8cb5b603decd664104074720"
+  },
+  "evaluators/ecal_channels.py": {
+   "sha256": "476e50804ba36cac54678d4ca35da141b2ff0864bf68a55afeb74f0332512687"
+  },
+  "evaluators/hottest_cell.py": {
+   "sha256": "27d7333e85c977ca623daab64f5bbf3e0a18c0e644eae3f35aae008fa65c11d7"
+  },
+  "evaluators/pfo_pi0.py": {
+   "sha256": "e99d44fad8dcb02c6984fba4b8453270899d33d71663f5b5a3fcba62c009ac92"
+  },
+  "evaluators/separation.py": {
+   "sha256": "185d0df8305dc56969735a457e9b706b4c5eb999d164c26133f45dd948852235"
+  },
+  "evaluators/shower_shape.py": {
+   "sha256": "7ca4089159513576320cd836c4be19131b5b7608948c17379d051cbfa7cbcb57"
+  },
+  "parameters/cld/geometry.yaml": {
+   "sha256": "01c063d0f0aef4fb6a8ac772a2eaa6c846ee23f3751f5ee1c4112603ccd11385",
+   "text": "# The geometry parameters of CLD's ECAL barrel, for problems that include them\n# (parameters: !join [!include parameters/cld/geometry.yaml, ...]). What a study searches of\n# them, and in which range, is the study's.\n\n# CLD uses 5.1 mm. It sets the cell size of the evaluator bound as readout too, which counts the\n# channels.\n\necal_cell_size:\n  title: ECAL cell size\n  type: continuous\n  unit: mm\n  default: geometry  # CLD's value, as its compact XML gives ECal_cell_size\n  targets:\n    geometry: ECal_cell_size\n    evaluators:\n      readout: cell_size\n"
+  },
+  "parameters/cld/pandora.yaml": {
+   "sha256": "89056d9dbb7163072f152cc8db35a2d4d162f840d53b7873fa69cdec34e7df15",
+   "text": "# Parameters of CLD's Pandora reconstruction, for problems that include them.\n\n# a key of the Parameters of CLD's Pandora processor; CLD uses 0.5\n\necal_mip_threshold:\n  title: Pandora ECAL hit threshold\n  type: continuous\n  default: 0.5\n  targets:\n    reconstruction: MyDDMarlinPandora_10ns.Parameters[ECalMipThreshold]\n"
+  },
+  "problems/cld-ecal-bindings.yaml": {
+   "sha256": "f77141e1a662ba5221b95c04cede5f033f67007a02709c45566e5f0e63b17f1d",
+   "text": "# What a parameter can vary: the cell size of the CLD ECAL barrel (the detector), the range cut of\n# the simulation (its conditions) and the threshold above which a cell fires (how the observable\n# is computed), measured on photons of 10 and 50 GeV. Each parameter is a scientific quantity\n# with its type, unit and targets (where it is searched is a study's): the software settings that\n# receive its value, named as each piece of software names them, never matched by name:\n#\n#   ecal_cell_size  targets the geometry constant ECal_cell_size\n#   range_cut       targets the ddsim option physics.rangecut of both samples\n#   cell_threshold  targets the setting threshold of the evaluator calo.photon\n#\n# Search all three, on the events the study says:\n#\n#   k4opt optimize examples/workspace/studies/cld-ecal-bindings.yaml --output runs/cld-ecal-bindings\n#\n# Needs the Key4hep environment (ddsim, podio, $K4GEO); about 5 minutes per sample and candidate\n# on one core.\n\nschema_version: k4opt.problem/v1alpha1\nname: cld-ecal-bindings\n\ngeometry: FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml\n\nparameters:\n  # CLD uses 5.1 mm; 20 mm is about the width of a photon shower\n  ecal_cell_size:\n    title: ECAL cell size\n    type: continuous\n    default: geometry  # CLD's value, from ECal_cell_size in its compact XML\n    unit: mm\n    targets:\n      geometry: ECal_cell_size\n\n  # ddsim's default is 0.7 mm; written as --physics.rangecut=<value>*mm in both simulations\n  range_cut:\n    title: Range cut\n    type: continuous\n    default: 0.7  # its reference value\n    unit: mm\n    targets:\n      simulation:\n        option: physics.rangecut\n        samples: [gamma_10gev, gamma_50gev]\n\n  # half the most probable energy a MIP leaves in 0.5 mm of silicon is about 70 keV; the\n  # evaluator receives it in GeV, the unit it declares. No simulation depends on it\n  cell_threshold:\n    title: Cell threshold\n    type: continuous\n    default: 70.0  # its reference value\n    unit: keV\n    targets:\n      evaluators:\n        calo.photon: threshold\n\n# what both samples start from: photons into the middle of the barrel, simulated by ddsim\nstages:\n  generation:\n    particle: gamma\n    direction:\n      distribution: uniform\n      theta: [80, 100]\n      phi: [0, 360]\n      unit: deg\n\n  simulation:\n    physics.list: FTFP_BERT\n\nsamples:\n  gamma_10gev:\n    title: 10 GeV γ\n    generation:\n      energy:\n        value: 10\n        unit: GeV\n\n  gamma_50gev:\n    title: 50 GeV γ\n    generation:\n      energy:\n        value: 50\n        unit: GeV\n\nevaluators:\n  calo.photon:\n    implementation: evaluators/calo_photon.py:CaloPhoton\n    stage: simulation\n    samples: [gamma_10gev, gamma_50gev]\n    collections:\n      hits: ECalBarrelCollection\n    # no threshold here: cell_threshold sets it for every candidate\n"
+  },
+  "problems/cld-ecal-granularity.yaml": {
+   "sha256": "a0f59c6898a74799521fd085c986d57906d7023f7f69f49f824d531fb6cb1292",
+   "text": "# How fine should the CLD ECAL barrel cells be? Finer cells measure the direction of a photon\n# better, but every photon fires more cells, and each cell is a readout channel. Both are\n# measured on simulated 10 GeV photons by evaluators/calo_photon.py.\n#\n# The studies cld-ecal-*.yaml search the cell size, on as many events and from the seed each\n# gives:\n#\n#   k4opt optimize examples/workspace/studies/cld-ecal-granularity.yaml --output runs/cld-ecal-granularity\n#\n# Needs the Key4hep environment; about 7 minutes per candidate of 1000 photons on one core.\n\nschema_version: k4opt.problem/v1alpha1\nname: cld-ecal-granularity\n\ngeometry: FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml\n\nparameters:\n  # CLD uses 5.1 mm; 20 mm is about the width of a photon shower\n  ecal_cell_size:\n    title: ECAL cell size  # what figures call it; the name is what --param takes\n    type: continuous\n    default: geometry  # CLD's value, from ECal_cell_size in its compact XML\n    unit: mm\n    # what it varies: the constant ECal_cell_size of the geometry, written as <value>*mm\n    targets:\n      geometry: ECal_cell_size\n\n# the events each candidate is measured on: one sample of 10 GeV photons; the gun fires inside\n# ddsim, which simulates the photons (how many of them, and from which seed, is a study's)\nsamples:\n  gamma_10gev:\n    title: 10 GeV γ\n    generation:\n      particle: gamma\n      energy:\n        value: 10\n        unit: GeV\n      # the middle of the barrel, where photons enter the ECAL almost head-on\n      direction:\n        distribution: uniform\n        theta: [80, 100]\n        phi: [0, 360]\n        unit: deg\n    simulation:\n      physics.list: FTFP_BERT  # any ddsim option, named as in `ddsim --help`\n\nevaluators:\n  calo.photon:\n    implementation: evaluators/calo_photon.py:CaloPhoton\n    stage: simulation\n    collections:\n      hits: ECalBarrelCollection\n    settings:\n      # a cell fires above half the most probable energy a MIP leaves in 0.5 mm of silicon\n      threshold:\n        value: 70\n        unit: keV\n"
+  },
+  "problems/cld-ecal-hottest-cell.yaml": {
+   "sha256": "e2fa32a47f71d1247ddb2b1e83ab0a7971aa65b2b7206e7f0ffdb79e0ce85849",
+   "text": "# The CLD ECAL cell size, measured by the evaluator of the guide \"Write a performance metric\"\n# (evaluators/hottest_cell.py) beside calo.photon.\n\nschema_version: k4opt.problem/v1alpha1\ngeometry: FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml\n\nparameters:\n  ecal_cell_size: {title: ECAL cell size, type: continuous, unit: mm, default: geometry, targets: {geometry: ECal_cell_size}}\n\nsamples:\n  gamma_10gev:\n    title: 10 GeV γ\n    generation: {particle: gamma, energy: {value: 10, unit: GeV}, direction: {distribution: uniform, theta: [80, 100], phi: [0, 360], unit: deg}}\n    simulation: {physics.list: FTFP_BERT}\n\nevaluators:\n  calo.photon:\n    implementation: evaluators/calo_photon.py:CaloPhoton\n    stage: simulation\n    collections: {hits: ECalBarrelCollection}\n    settings: {threshold: {value: 70, unit: keV}}\n  calo.hottest_cell:\n    implementation: evaluators/hottest_cell.py:HottestCell\n    stage: simulation\n    collections: {hits: ECalBarrelCollection}\n"
+  },
+  "problems/cld-ecal-photon-energies.yaml": {
+   "sha256": "405c9ece60db7a5680096e7fc6df484bc8ee5ea954bd7b210fff42ae9794788e",
+   "text": "# How fine should the CLD ECAL barrel cells be for photons of 10 and of 50 GeV? The same question\n# as cld-ecal-granularity.yaml, asked of two photon energies at once: the angular residual of\n# each, and the number of cells the harder photons fire. Both samples share their stages and say\n# only what differs, the energy; how many events of each a candidate\n# is evaluated on is the study's (studies/cld-ecal-photon-energies.yaml), each sample's seeds its\n# own, derived from the study's seed.\n#\n# Needs the Key4hep environment (ddsim, podio, $K4GEO); about 5 minutes per sample and candidate\n# on one core.\n\nschema_version: k4opt.problem/v1alpha1\nname: cld-ecal-photon-energies\n\ngeometry: FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml\n\nparameters:\n  ecal_cell_size:\n    title: ECAL cell size\n    type: continuous\n    default: geometry  # CLD's value, from ECal_cell_size in its compact XML\n    unit: mm\n    # what it varies: the constant ECal_cell_size of the geometry, written as <value>*mm\n    targets:\n      geometry: ECal_cell_size\n\n# what every sample starts from: photons into the middle of the barrel, simulated by ddsim\nstages:\n  generation:\n    particle: gamma\n    direction:\n      distribution: uniform\n      theta: [80, 100]\n      phi: [0, 360]\n      unit: deg\n\n  simulation:\n    physics.list: FTFP_BERT\n\n# each sample completes the shared stages; a value given here replaces the shared one whole\nsamples:\n  gamma_10gev:\n    title: 10 GeV γ\n    generation:\n      energy:\n        value: 10\n        unit: GeV\n\n  gamma_50gev:\n    title: 50 GeV γ\n    generation:\n      energy:\n        value: 50\n        unit: GeV\n\nevaluators:\n  calo.photon:\n    implementation: evaluators/calo_photon.py:CaloPhoton\n    stage: simulation\n    samples: [gamma_10gev, gamma_50gev]\n    collections:\n      hits: ECalBarrelCollection\n    settings:\n      threshold:\n        value: 70\n        unit: keV\n"
+  },
+  "problems/cld-ecal-pi0-reco.yaml": {
+   "sha256": "0692b68691d0efeea972605713f583f6345f6f07bd60274985921ac8ca9631a9",
+   "text": "# How fine must the CLD ECAL barrel cells be for the particle flow to see the two photons of a\n# neutral pion? A 50 GeV pi0 decays into two photons that reach the ECAL at least about 12 mm\n# apart. CLD's reconstruction (CLDConfig, run by k4run) clusters the cells with Pandora: with fine\n# cells it finds two photons, with coarse ones it merges them into one. The example evaluator\n# pfo.pi0 measures how often each generated photon is reconstructed as a photon of its own (truth\n# matched, so split showers do not count); ecal.channels the approximate readout cost.\n#\n# The optimizer searches the cell size, as studies/cld-ecal-pi0-reco.yaml says, on as many\n# events and from the seed that study gives:\n#\n#   k4opt optimize examples/workspace/studies/cld-ecal-pi0-reco.yaml --workers 8 --output runs/cld-ecal-pi0-reco\n#\n# Needs the Key4hep environment (ddsim, k4run, podio, $K4GEO, $CLDCONFIG).\n\nschema_version: k4opt.problem/v1alpha1\nname: cld-ecal-pi0-reco\ngeometry: FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml\n\nparameters:\n  # CLD uses 5.1 mm\n  ecal_cell_size:\n    title: ECAL cell size\n    type: continuous\n    default: geometry  # CLD's value, from ECal_cell_size in its compact XML\n    unit: mm\n    targets:\n      geometry: ECal_cell_size\n      evaluators:\n        readout: cell_size\n\nsamples:\n  pi0_50gev:\n    title: 50 GeV π⁰\n    generation:\n      particle: pi0\n      energy:\n        value: 50\n        unit: GeV\n      direction:\n        distribution: uniform\n        theta: [80, 100]\n        phi: [0, 360]\n        unit: deg\n    simulation:\n      physics.list: FTFP_BERT\n    reconstruction:\n      # CLD's reconstruction runs only from (a copy of) its own directory\n      directory: $CLDCONFIG/share/CLDConfig\n      options: CLDReconstruction.py\n      # it takes the geometry as an argument of its own, not only through GeoSvc\n      geometry: compactFile\n      # any other argument of the job, as `k4run CLDReconstruction.py --help` lists it\n      cms: 240\n      truthTracking: true  # the photons need no pattern recognition\n\nevaluators:\n  pfo.pi0:\n    implementation: evaluators/pfo_pi0.py:PfoPi0\n    stage: reconstruction\n    collections:\n      pfos: PandoraPFOs\n    settings:\n      min_energy:\n        value: 1\n        unit: GeV\n\n  readout:\n    implementation: evaluators/ecal_channels.py:EcalChannels\n    settings:\n      layers: 40\n      radius:\n        value: 2150\n        unit: mm\n      length:\n        value: 4420\n        unit: mm\n"
+  },
+  "problems/cld-ecal-pi0-rejection.yaml": {
+   "sha256": "c8edfbb6fe9074a157ac7621fa2645cc7e4fbaa7b18575e79e9a43161306956a",
+   "text": "# How fine must the CLD ECAL barrel cells be to tell a photon from a pi0? A 50 GeV pi0 decays\n# into two photons that reach the ECAL at least about 12 mm apart: cells finer than that see\n# two showers where coarser cells see one wide photon. Finer cells reject more pi0s, but every\n# cell is a readout channel. The example evaluators measure both: the\n# rejection from simulated showers, without reconstruction, and an approximate channel count.\n#\n# The optimizer searches the cell size, as studies/cld-ecal-pi0-rejection.yaml says, on as many\n# events of each sample and from the seed that study gives:\n#\n#   k4opt optimize examples/workspace/studies/cld-ecal-pi0-rejection.yaml --workers 8 --output runs/cld-ecal-pi0-rejection\n#\n# Needs the Key4hep environment (ddsim, podio, $K4GEO); about 11 minutes per sample on one core.\n\nschema_version: k4opt.problem/v1alpha1\nname: cld-ecal-pi0-rejection\ngeometry: FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml\n\nparameters:\n  # CLD uses 5.1 mm; at 20 mm a 50 GeV pi0 looks like one photon\n  ecal_cell_size:\n    title: ECAL cell size\n    type: continuous\n    default: geometry  # CLD's value, from ECal_cell_size in its compact XML\n    unit: mm\n    # one value, two targets: the geometry's constant, and the cell size the readout cost\n    # (the evaluator bound as readout) computes with\n    targets:\n      geometry: ECal_cell_size\n      evaluators:\n        readout: cell_size\n\n# every sample starts from these stages and adds what differs: the particle\nstages:\n  generation:\n    energy:\n      value: 50\n      unit: GeV\n    direction:\n      distribution: uniform\n      theta: [80, 100]\n      phi: [0, 360]\n      unit: deg\n\n  simulation:\n    physics.list: FTFP_BERT\n\nsamples:\n  gamma_50gev:\n    title: 50 GeV γ\n    generation:\n      particle: gamma\n\n  pi0_50gev:\n    title: 50 GeV π⁰\n    generation:\n      particle: pi0\n\nevaluators:\n  calo.shower_shape:\n    implementation: evaluators/shower_shape.py:ShowerShape\n    stage: simulation\n    samples: [gamma_50gev, pi0_50gev]\n    collections:\n      hits: ECalBarrelCollection\n    settings:\n      threshold:\n        value: 70\n        unit: keV\n      # about the Moliere radius of tungsten, and smaller than the separation of the photons\n      radius:\n        value: 10\n        unit: mm\n      bins:\n        low: 0\n        high: 1\n        count: 1000\n\n  pi0_rejection:\n    implementation: evaluators/separation.py:Separation\n    roles:\n      signal:\n        sample: gamma_50gev\n        evaluator: calo.shower_shape\n      background:\n        sample: pi0_50gev\n        evaluator: calo.shower_shape\n    settings:\n      signal_efficiency: 0.9\n\n  readout:\n    implementation: evaluators/ecal_channels.py:EcalChannels\n    settings:\n      layers: 40\n      radius:\n        value: 2150\n        unit: mm\n      length:\n        value: 4420\n        unit: mm\n"
+  },
+  "problems/cld-pi0-pandora.yaml": {
+   "sha256": "be5a536622063bb61311eed98548123625ddfb598cac5b3ee7cf1461c4660f72",
+   "text": "# Does Pandora's photon clustering keep the two photons of a neutral pion apart? CLD's\n# reconstruction (CLDConfig, run by k4run) reads Pandora's settings from an XML file of its\n# directory, PandoraSettingsCLD/PandoraSettingsDefault.xml. A parameter sets a value there: the\n# largest distance (in mm, as Pandora reads it) at which the cone clustering of its photon\n# reconstruction still approaches a hit to a cluster, 250 in CLD. k4opt writes each candidate's\n# value into the candidate's own copy of the directory, never into CLDConfig itself.\n# On 50 GeV neutral pions the value changes nothing (see studies/cld-pi0-pandora.yaml): the\n# problem shows how an XML setting is bound, not a setting worth optimizing.\n#\n# The geometry and the simulation are the same for every candidate, so one simulation serves\n# them all: only the reconstruction runs again. pfo.pi0 measures how often each generated photon\n# is reconstructed as a photon of its own.\n#\n#   k4opt optimize examples/workspace/studies/cld-pi0-pandora.yaml --output runs/cld-pi0-pandora\n#\n# Each trial's record says what it set (samples.pi0_50gev.stages.reconstruction.edits: the file,\n# the expression, where it lies, the value before and after) and that the job opened its copy.\n#\n# Needs the Key4hep environment (ddsim, k4run, podio, $K4GEO, $CLDCONFIG).\n\nschema_version: k4opt.problem/v1alpha1\nname: cld-pi0-pandora\ngeometry: FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml\n\nparameters:\n  photon_cone_separation:\n    title: Photon cone separation\n    type: continuous\n    default: 250.0  # its reference value\n    targets:\n      reconstruction:\n        file: PandoraSettingsCLD/PandoraSettingsDefault.xml\n        # the photons' cone clustering; //ConeApproachMaxSeparation alone would select that of\n        # the muons too, which k4opt refuses, listing an expression for each\n        xpath: //algorithm[@description='PhotonClusterFormation']/ConeApproachMaxSeparation\n\nsamples:\n  pi0_50gev:\n    title: 50 GeV π⁰\n    generation:\n      particle: pi0\n      energy:\n        value: 50\n        unit: GeV\n      direction:\n        distribution: uniform\n        theta: [80, 100]\n        phi: [0, 360]\n        unit: deg\n    simulation:\n      physics.list: FTFP_BERT\n    reconstruction:\n      # CLD's reconstruction runs only from (a copy of) its own directory, which holds the\n      # Pandora settings the parameter sets\n      directory: $CLDCONFIG/share/CLDConfig\n      options: CLDReconstruction.py\n      geometry: compactFile\n      cms: 240\n      truthTracking: true\n\nevaluators:\n  pfo.pi0:\n    implementation: evaluators/pfo_pi0.py:PfoPi0\n    stage: reconstruction\n    collections:\n      pfos: PandoraPFOs\n    settings:\n      min_energy:\n        value: 1\n        unit: GeV\n"
+  },
+  "problems/cld-pi0.yaml": {
+   "sha256": "def7f59ce845c71508c1278e82e7c4e8d60d5f67af28e4f73ece905b30e1b4e0",
+   "text": "# How well does CLD resolve the two photons of a 50 GeV neutral pion, and at what readout cost?\n# This problem says what is evaluated and how it is measured: two parameters with CLD's values as\n# their defaults, one sample, two evaluators. What to optimize of it, and how, is a study's:\n# studies/cld-pi0-*.yaml search it broadly or narrowly, for the photons or for the cost, on a\n# grid, by a strategy of one's own, or nested, the threshold tuned for each cell size.\n#\n# The problem holds no event count and no seed: how many events a candidate is evaluated on is a\n# study's, so the same problem is searched on few events (studies/cld-pi0-explore.yaml, 200) and\n# a candidate of it checked on many (studies/cld-pi0-check.yaml, 2000).\n#\n# It is made of fragments of this workspace (paths relative to its root, the directory of\n# .k4opt-root). See what k4opt reads, and what a candidate runs, with\n#\n#   k4opt problem resolve examples/workspace/problems/cld-pi0.yaml\n#   k4opt explain examples/workspace/problems/cld-pi0.yaml\n#\n# and evaluate one candidate, on many events, with a study that fixes it:\n#\n#   k4opt evaluate examples/workspace/studies/cld-pi0-check.yaml --output runs/cld-pi0-8mm\n#\n# Needs the Key4hep environment (ddsim, k4run, podio, $K4GEO, $CLDCONFIG).\n\nschema_version: k4opt.problem/v1alpha1\nname: cld-pi0\ngeometry: FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml\n\nparameters: !join\n  - !include parameters/cld/geometry.yaml\n  - !include parameters/cld/pandora.yaml\n\nsamples: !include samples/pi0.yaml\n\nevaluators:\n  pi0:\n    implementation: evaluators/pfo_pi0.py:PfoPi0\n    stage: reconstruction\n    collections:\n      pfos: PandoraPFOs\n    settings:\n      min_energy:\n        value: 1\n        unit: GeV\n\n  readout:\n    implementation: evaluators/ecal_channels.py:EcalChannels\n    settings:\n      layers: 40\n      radius:\n        value: 2150\n        unit: mm\n      length:\n        value: 4420\n        unit: mm\n"
+  },
+  "samples/pi0.yaml": {
+   "sha256": "806cae17a0241d620020e97da6d1eb42b65767a189f560e1ff62ee28e9686dc0",
+   "text": "# 50 GeV neutral pions in the CLD barrel, simulated (ddsim, the default) and reconstructed with\n# CLD's own reconstruction (k4run, the default). How many of them a candidate is evaluated on, and\n# from which seed, is each study's (seed:, events: {pi0_50gev: N}): the sample says only what the\n# events are.\n\npi0_50gev:\n  title: 50 GeV π⁰\n  generation:\n    particle: pi0\n    energy:\n      value: 50\n      unit: GeV\n    direction:\n      distribution: uniform\n      theta: [80, 100]\n      phi: [0, 360]\n      unit: deg\n  simulation:\n    physics.list: FTFP_BERT\n  reconstruction:\n    # CLD's reconstruction runs only from (a copy of) its own directory\n    directory: $CLDCONFIG/share/CLDConfig\n    options: CLDReconstruction.py\n    # it takes the geometry as an argument of its own, not only through GeoSvc\n    geometry: compactFile\n    cms: 240\n    truthTracking: true  # the photons need no pattern recognition\n"
+  },
+  "strategies/compass.yaml": {
+   "sha256": "071af2cf74288767a09b24e94f30a0e2f34197e44cacec5b92c98ea8adcf6112",
+   "text": "# The settings of strategies/compass.py:CompassSearch: included by studies/cld-pi0-compass.yaml,\n# recorded with the study, and the same again to resume it.\nstep: 0.25      # the first step, a fraction of each parameter's range\nmin_step: 0.02  # nothing more to propose once the step is below this\n# To weigh another measurement within steps of the objective (see compass.py), for instance:\n# resolution: 0.05  # mrad: angular residuals this close are taken as equal\n# prefer: gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells  # then fewer cells win\n"
+  },
+  "strategies/evolution.yaml": {
+   "sha256": "59a7842b4149ccc2f19a12f077ed25b0ab662aa34413efb9bdb216ee6cf45aa6",
+   "text": "# The settings of strategies/evolution.py:OnePlusOne: included by studies/cld-pi0-evolution.yaml,\n# recorded with the study, and the same again to resume it.\nseed: 7          # of the strategy's own random number generator\nsigma: 0.2       # the first step, a fraction of each parameter's range\nmin_sigma: 0.01  # nothing more to propose once the step is below this\n"
+  },
+  "studies/cld-ecal-bindings.yaml": {
+   "sha256": "318db79dcd1631f1c7fa471536d025f5900878038639e24436df86d579344b11",
+   "text": "# cld-ecal-bindings: what to optimize of problems/cld-ecal-bindings.yaml, and how.\n#\n#   k4opt explain examples/workspace/studies/cld-ecal-bindings.yaml\n#   k4opt optimize examples/workspace/studies/cld-ecal-bindings.yaml --workers 8 --output runs/cld-ecal-bindings\n\nschema_version: k4opt.study/v1alpha1\ntitle: Cell size, range cut and cell threshold of the CLD ECAL\ndescription: >-\n  How well is the direction of 10 and 50 GeV photons measured when the cells, the range cut of the\n  simulation and the readout threshold change together?\ntopics: [calorimetry, simulation]\n\nproblem: problems/cld-ecal-bindings.yaml\n\n# what every candidate is evaluated with: the evaluation seed, from which each stage's\n# derives, and how many events of each sample\nseed: 42\nevents:\n  gamma_10gev: 1000\n  gamma_50gev: 1000\n\noptimization:\n  parameters:\n    ecal_cell_size:\n      range: [2.5, 20.0]\n    range_cut:\n      range: [0.1, 1.0]\n    cell_threshold:\n      range: [30.0, 150.0]\n\n  # The angular residual of each sample. The number of fired cells is not an objective here: with\n  # the threshold varied, raising the threshold alone would lower it, and the optimizer would\n  # find that rather than a better detector.\n  objectives:\n    - sample: gamma_10gev\n      stage: simulation\n      metric: ecal_barrel.angular_residual\n      title: Angular residual\n      direction: minimize\n\n    - sample: gamma_50gev\n      stage: simulation\n      metric: ecal_barrel.angular_residual\n      title: Angular residual\n      direction: minimize\n\n  strategy:\n    name: optuna\n    seed: 42\n\n  trials: 30\n"
+  },
+  "studies/cld-ecal-cell-size-scan.yaml": {
+   "sha256": "6eb0f231b331dd8fbd89ac59ce5db153a7b8018f11f3ecc97f0263919a0f278d",
+   "text": "# How fine should the CLD ECAL barrel cells be? Four cell sizes around CLD's 5.1 mm, each\n# measured on the same 1000 simulated 10 GeV photons.\n#\n#   k4opt optimize examples/workspace/studies/cld-ecal-cell-size-scan.yaml --workers 4 --output runs/cell-size-scan\n\nschema_version: k4opt.study/v1alpha1\ntitle: ECAL cell size in four steps\ndescription: Angular residual and fired cells of 10 GeV photons, for cells of 2.5 to 20 mm.\ntopics: [calorimetry]\n\nproblem: problems/cld-ecal-granularity.yaml\nseed: 42\nevents: {gamma_10gev: 1000}\n\noptimization:\n  parameters:\n    ecal_cell_size: {values: [2.5, 5.1, 10.0, 20.0]}\n  objectives:\n    - {stage: simulation, metric: ecal_barrel.angular_residual, title: Angular residual, direction: minimize}\n    - {stage: simulation, metric: ecal_barrel.fired_cells, title: Fired cells, direction: minimize}\n  strategy: {name: grid}\n"
+  },
+  "studies/cld-ecal-granularity.yaml": {
+   "sha256": "742c96cd0f93c4b341f9511545681fdf347c4b3502d40485da8d3c41c6b61f91",
+   "text": "# cld-ecal-granularity: what to optimize of problems/cld-ecal-granularity.yaml, and how.\n#\n#   k4opt explain examples/workspace/studies/cld-ecal-granularity.yaml\n#   k4opt optimize examples/workspace/studies/cld-ecal-granularity.yaml --workers 8 --output runs/cld-ecal-granularity\n\nschema_version: k4opt.study/v1alpha1\ntitle: How fine should the ECAL cells be?\ndescription: >-\n  Smaller cells locate a photon better, but more of them fire. A search over cell sizes from 2.5\n  to 20 mm.\ntopics: [calorimetry]\n\nproblem: problems/cld-ecal-granularity.yaml\n\n# what every candidate is evaluated with: the evaluation seed, from which each stage's\n# derives, and how many events of each sample\nseed: 42\nevents:\n  gamma_10gev: 1000\n\noptimization:\n  parameters:\n    ecal_cell_size:\n      range: [2.5, 20.0]\n\n  objectives:\n    - stage: simulation\n      metric: ecal_barrel.angular_residual\n      title: Angular residual\n      direction: minimize\n\n    - stage: simulation\n      metric: ecal_barrel.fired_cells\n      title: Fired cells\n      direction: minimize\n\n  strategy:\n    name: optuna\n    seed: 42\n\n  trials: 30\n"
+  },
+  "studies/cld-ecal-photon-energies.yaml": {
+   "sha256": "ee527f886cf726d75a374b89d024df2a7a50f2ece785023ea430cd99596b96a0",
+   "text": "# cld-ecal-photon-energies: what to optimize of problems/cld-ecal-photon-energies.yaml, and how.\n#\n#   k4opt explain examples/workspace/studies/cld-ecal-photon-energies.yaml\n#   k4opt optimize examples/workspace/studies/cld-ecal-photon-energies.yaml --workers 8 --output runs/cld-ecal-photon-energies\n\nschema_version: k4opt.study/v1alpha1\ntitle: Does the best ECAL cell size depend on the photon energy?\ndescription: The search of cld-ecal-granularity for 10 GeV photons, with 50 GeV photons added.\ntopics: [calorimetry]\n\nproblem: problems/cld-ecal-photon-energies.yaml\n\n# what every candidate is evaluated with: the evaluation seed, from which each stage's\n# derives, and how many events of each sample\nseed: 42\nevents:\n  gamma_10gev: 1000\n  gamma_50gev: 1000\n\noptimization:\n  parameters:\n    ecal_cell_size:\n      range: [2.5, 20.0]\n\n  objectives:\n    - sample: gamma_10gev\n      stage: simulation\n      metric: ecal_barrel.angular_residual\n      title: Angular residual\n      direction: minimize\n\n    - sample: gamma_50gev\n      stage: simulation\n      metric: ecal_barrel.angular_residual\n      title: Angular residual\n      direction: minimize\n\n    - sample: gamma_50gev\n      stage: simulation\n      metric: ecal_barrel.fired_cells\n      title: Fired cells\n      direction: minimize\n\n  strategy:\n    name: optuna\n    seed: 42\n\n  trials: 30\n"
+  },
+  "studies/cld-ecal-pi0-reco.yaml": {
+   "sha256": "21d8693598353911a761cdcb08973b8dd7a1d7fe74b37f7e4e285eb0a88fb413",
+   "text": "# cld-ecal-pi0-reco: what to optimize of problems/cld-ecal-pi0-reco.yaml, and how.\n#\n#   k4opt explain examples/workspace/studies/cld-ecal-pi0-reco.yaml\n#   k4opt optimize examples/workspace/studies/cld-ecal-pi0-reco.yaml --workers 8 --output runs/cld-ecal-pi0-reco\n\nschema_version: k4opt.study/v1alpha1\ntitle: ECAL cell size needed to resolve the photons of a π⁰\ndescription: >-\n  With full reconstruction: how often are both photons of a 50 GeV π⁰ found, and how many readout\n  channels does it take?\ntopics: [calorimetry, particle flow]\n\nproblem: problems/cld-ecal-pi0-reco.yaml\n\n# what every candidate is evaluated with: the evaluation seed, from which each stage's\n# derives, and how many events of each sample\nseed: 42\nevents:\n  pi0_50gev: 200\n\noptimization:\n  parameters:\n    ecal_cell_size:\n      range: [2.5, 20.0]\n\n  objectives:\n    - evaluator: pfo.pi0\n      stage: reconstruction\n      metric: pi0.resolved\n      title: π⁰ photons resolved\n      direction: maximize\n\n    - evaluator: readout\n      stage: geometry\n      metric: ecal_barrel.channels\n      title: Readout channels\n      direction: minimize\n\n  strategy:\n    name: optuna\n    seed: 42\n\n  trials: 30\n"
+  },
+  "studies/cld-ecal-pi0-rejection.yaml": {
+   "sha256": "08904b31019f50ed047929ef58857354fda531ea768907cee93d154399da7746",
+   "text": "# cld-ecal-pi0-rejection: what to optimize of problems/cld-ecal-pi0-rejection.yaml, and how.\n#\n#   k4opt explain examples/workspace/studies/cld-ecal-pi0-rejection.yaml\n#   k4opt optimize examples/workspace/studies/cld-ecal-pi0-rejection.yaml --workers 8 --output runs/cld-ecal-pi0-rejection\n\nschema_version: k4opt.study/v1alpha1\ntitle: Telling a π⁰ from a single photon\ndescription: >-\n  How often is a 50 GeV π⁰ told from a photon, and how many readout channels does it take?\ntopics: [calorimetry, particle identification]\n\nproblem: problems/cld-ecal-pi0-rejection.yaml\n\n# what every candidate is evaluated with: the evaluation seed, from which each stage's\n# derives, and how many events of each sample\nseed: 42\nevents:\n  gamma_50gev: 500\n  pi0_50gev: 500\n\noptimization:\n  parameters:\n    ecal_cell_size:\n      range: [2.5, 20.0]\n\n  objectives:\n    - evaluator: pi0_rejection\n      stage: analysis\n      metric: background_rejection\n      title: π⁰ rejection\n      direction: maximize\n\n    - evaluator: readout\n      stage: geometry\n      metric: ecal_barrel.channels\n      title: Readout channels\n      direction: minimize\n\n  strategy:\n    name: optuna\n    seed: 42\n\n  trials: 30\n"
+  },
+  "studies/cld-ecal-random-search.yaml": {
+   "sha256": "99dce7287ca726acc5cfad9e2a0d647811b2cb3c06a7a2e31778bd9fc61142c5",
+   "text": "# The CLD ECAL cell size searched by the strategy of the guide \"Write a search strategy\".\n#\n#   k4opt optimize examples/workspace/studies/cld-ecal-random-search.yaml --workers 4 --output runs/cld-ecal-random-search\n\nschema_version: k4opt.study/v1alpha1\ntitle: ECAL cell size by random search\ndescription: A strategy of one's own proposes the cell sizes.\ntopics: [calorimetry, search methods]\n\nproblem: problems/cld-ecal-granularity.yaml\nseed: 42\nevents: {gamma_10gev: 1000}\n\noptimization:\n  parameters:\n    ecal_cell_size: {range: [2.5, 20.0]}\n  objectives:\n    - {stage: simulation, metric: ecal_barrel.angular_residual, title: Angular residual, direction: minimize}\n    - {stage: simulation, metric: ecal_barrel.fired_cells, title: Fired cells, direction: minimize}\n  strategy: {implementation: \"strategies/random_search.py:RandomSearch\", seed: 3}\n  trials: 8\n"
+  },
+  "studies/cld-pi0-check.yaml": {
+   "sha256": "55f852d01d40160778f86e7c499c78b1570b2a180f0f613d39f3903277811ffd",
+   "text": "# One candidate of problems/cld-pi0.yaml, checked on many events: the problem the searches of\n# studies/cld-pi0-*.yaml run on 200 events, with no change to it. A study without optimization\n# searches nothing: it evaluates the values it fixes, the problem's defaults for the rest (CLD's\n# Pandora threshold), with its own seed and events. Fix the value a search found to check it on\n# events it never saw (another seed), and on more of them.\n#\n#   k4opt explain examples/workspace/studies/cld-pi0-check.yaml\n#   k4opt evaluate examples/workspace/studies/cld-pi0-check.yaml --dry-run\n#   k4opt evaluate examples/workspace/studies/cld-pi0-check.yaml --workers 8 \\\n#       --output runs/cld-pi0-check\n#\n# A parameter the study does not fix may be given on the command line instead of its default\n# (--param ecal_mip_threshold=1.0); one it fixes may not.\n#\n# Needs the Key4hep environment (ddsim, k4run, podio, $K4GEO, $CLDCONFIG).\n\nschema_version: k4opt.study/v1alpha1\ntitle: A cell size of 8 mm, checked on many events\ndescription: Does the result of the searches on 200 events hold on 2000 events they never saw?\ntopics: [particle flow]\n\nproblem: problems/cld-pi0.yaml\n\nfixed:\n  ecal_cell_size: 8.0\n\n# other events than the searches' (seed 42), and ten times as many\nseed: 1001\nevents:\n  pi0_50gev: 2000\n"
+  },
+  "studies/cld-pi0-compass.yaml": {
+   "sha256": "8c9fc51cd867b23be68518777e6676f7c286af144b305e8a18acf1092ab4952d",
+   "text": "# problems/cld-pi0.yaml searched by a strategy of one's own, strategies/compass.py: a compass\n# search that steps each parameter in turn and halves its step once no step improves. Its\n# settings are strategies/compass.yaml; the study records them with the class's source, and a\n# resume runs the same class with the same settings again.\n#\n#   k4opt optimize examples/workspace/studies/cld-pi0-compass.yaml --output runs/cld-pi0-compass\n\nschema_version: k4opt.study/v1alpha1\ntitle: Cell size and hit threshold by compass search\ndescription: Looks for the settings that resolve the most π⁰, one step at a time.\ntopics: [particle flow, search methods]\n\nproblem: problems/cld-pi0.yaml\n\n# what every candidate is evaluated with: the evaluation seed, from which each stage's\n# derives, and how many events of each sample\nseed: 42\nevents:\n  pi0_50gev: 200  # few, for the search; studies/cld-pi0-check.yaml checks a candidate on more\n\noptimization:\n  parameters:\n    ecal_cell_size:\n      range: [2.5, 10.0]\n    ecal_mip_threshold:\n      range: [0.1, 4.0]\n\n  objectives:\n    - evaluator: pi0\n      stage: reconstruction\n      metric: pi0.resolved\n      title: π⁰ photons resolved\n      direction: maximize\n\n  strategy:\n    implementation: strategies/compass.py:CompassSearch\n    settings: !include strategies/compass.yaml\n\n  trials: 20\n"
+  },
+  "studies/cld-pi0-cost.yaml": {
+   "sha256": "e1bebb2079d683e388c1fc82d615ab88f287b005198813169f1d500d3febd5da",
+   "text": "# The cheapest ECAL that still resolves the photons: fewest readout channels, subject to at\n# least 70% of the photons resolved. The same measurements as the physics study, another\n# question: a candidate below the limit is a valid measurement, only infeasible here.\n\nschema_version: k4opt.study/v1alpha1\ntitle: Fewest readout channels that still resolve 70 % of π⁰\ndescription: Coarser cells are cheaper. How coarse may they be at a hit threshold of 0.5?\ntopics: [particle flow, cost]\n\nproblem: problems/cld-pi0.yaml\n\n# what every candidate is evaluated with: the evaluation seed, from which each stage's\n# derives, and how many events of each sample\nseed: 42\nevents:\n  pi0_50gev: 200  # few, for the search; studies/cld-pi0-check.yaml checks a candidate on more\n\nfixed:\n  ecal_mip_threshold: 0.5  # as the default: said here, so the study does not depend on it\n\noptimization:\n  parameters:\n    ecal_cell_size:\n      range: [2.5, 30.0]\n\n  objectives:\n    - evaluator: readout\n      stage: geometry\n      metric: ecal_barrel.channels\n      title: Readout channels\n      direction: minimize\n\n  constraints:\n    - evaluator: pi0\n      stage: reconstruction\n      metric: pi0.resolved\n      min: 0.7\n\n  strategy:\n    name: optuna\n    seed: 42\n\n  trials: 20\n"
+  },
+  "studies/cld-pi0-evolution.yaml": {
+   "sha256": "2a22c4b4b6733361b6c3ff8cae4de8a4ef8d873a968a94f40614c3dca56e8804",
+   "text": "# problems/cld-pi0.yaml searched by a strategy of one's own that keeps a state of its own,\n# strategies/evolution.py: a (1+1) evolution strategy whose random number generator a resume\n# restores from the state the study committed, so that it goes on with its next draws. Its\n# settings are strategies/evolution.yaml.\n#\n#   k4opt optimize examples/workspace/studies/cld-pi0-evolution.yaml --output runs/cld-pi0-evolution\n\nschema_version: k4opt.study/v1alpha1\ntitle: Cell size and hit threshold by evolution strategy\ndescription: >-\n  Looks for the settings that resolve the most π⁰, each candidate a random step from the best.\ntopics: [particle flow, search methods]\n\nproblem: problems/cld-pi0.yaml\n\n# what every candidate is evaluated with: the evaluation seed, from which each stage's\n# derives, and how many events of each sample\nseed: 42\nevents:\n  pi0_50gev: 200  # few, for the search; studies/cld-pi0-check.yaml checks a candidate on more\n\noptimization:\n  parameters:\n    ecal_cell_size:\n      range: [2.5, 10.0]\n    ecal_mip_threshold:\n      range: [0.1, 4.0]\n\n  objectives:\n    - evaluator: pi0\n      stage: reconstruction\n      metric: pi0.resolved\n      title: π⁰ photons resolved\n      direction: maximize\n\n  strategy:\n    implementation: strategies/evolution.py:OnePlusOne\n    settings: !include strategies/evolution.yaml\n\n  trials: 20\n"
+  },
+  "studies/cld-pi0-explore.yaml": {
+   "sha256": "31f98e773cd6bf1f5462fa7a00b9be8e61dec8d15ab29b6d5a5e51039d970915",
+   "text": "# A broad first look at problems/cld-pi0.yaml: both parameters searched together, wide ranges,\n# both objectives (their Pareto front).\n#\n#   k4opt optimize examples/workspace/studies/cld-pi0-explore.yaml --workers 8 \\\n#       --output runs/cld-pi0-explore\n\nschema_version: k4opt.study/v1alpha1\ntitle: Cell size and Pandora's hit threshold, searched together\ndescription: Which pairs of cell size and threshold resolve the most π⁰ for the fewest channels?\ntopics: [particle flow]\n\nproblem: problems/cld-pi0.yaml\n\n# what every candidate is evaluated with: the evaluation seed, from which each stage's\n# derives, and how many events of each sample\nseed: 42\nevents:\n  pi0_50gev: 200  # few, for the search; studies/cld-pi0-check.yaml checks a candidate on more\n\noptimization:\n  parameters:\n    ecal_cell_size:\n      range: [2.5, 20.0]\n    ecal_mip_threshold:\n      range: [0.1, 4.0]\n\n  objectives:\n    - evaluator: pi0\n      stage: reconstruction\n      metric: pi0.resolved\n      title: π⁰ photons resolved\n      direction: maximize\n\n    - evaluator: readout\n      stage: geometry\n      metric: ecal_barrel.channels\n      title: Readout channels\n      direction: minimize\n\n  strategy:\n    name: optuna\n    seed: 42\n\n  trials: 40\n"
+  },
+  "studies/cld-pi0-focused.yaml": {
+   "sha256": "f24578ab1038e766f270b347ce24cb46d8224c13a8a3a6cdfa11423369c4f940",
+   "text": "# The same problem and objectives as cld-pi0-explore, searched where that study found the\n# trade-off: narrower ranges. Only the domains differ, so the problem, and every simulation both\n# studies run alike, are shared (--reuse runs/cld-pi0-explore).\n\nschema_version: k4opt.study/v1alpha1\ntitle: Cell size and hit threshold, close to the best region\ndescription: A second look with narrower ranges, where the wide search found its best trials.\ntopics: [particle flow]\n\nproblem: problems/cld-pi0.yaml\n\n# what every candidate is evaluated with: the evaluation seed, from which each stage's\n# derives, and how many events of each sample\nseed: 42\nevents:\n  pi0_50gev: 200  # few, for the search; studies/cld-pi0-check.yaml checks a candidate on more\n\noptimization:\n  parameters:\n    ecal_cell_size:\n      range: [3.0, 8.0]\n    ecal_mip_threshold:\n      range: [0.2, 1.5]\n\n  objectives:\n    - evaluator: pi0\n      stage: reconstruction\n      metric: pi0.resolved\n      title: π⁰ photons resolved\n      direction: maximize\n\n    - evaluator: readout\n      stage: geometry\n      metric: ecal_barrel.channels\n      title: Readout channels\n      direction: minimize\n\n  strategy:\n    name: optuna\n    seed: 7\n\n  trials: 30\n"
+  },
+  "studies/cld-pi0-grid.yaml": {
+   "sha256": "a3e053cecd391530caf1a936017cdf7b3295e661ace02a14719950c496eb9f0b",
+   "text": "# Every combination of a few cell sizes and thresholds, in order: the finite domains are the\n# grid, 12 points, the study's every point since it gives no trials of its own.\n\nschema_version: k4opt.study/v1alpha1\ntitle: Cell size and Pandora's hit threshold on a grid\ndescription: Every combination of four cell sizes and three thresholds.\ntopics: [particle flow]\n\nproblem: problems/cld-pi0.yaml\n\n# what every candidate is evaluated with: the evaluation seed, from which each stage's\n# derives, and how many events of each sample\nseed: 42\nevents:\n  pi0_50gev: 200  # few, for the search; studies/cld-pi0-check.yaml checks a candidate on more\n\noptimization:\n  parameters:\n    ecal_cell_size:\n      values: [2.5, 5.1, 7.5, 10.0]\n    ecal_mip_threshold:\n      values: [0.1, 0.5, 1.0]\n\n  objectives:\n    - evaluator: pi0\n      stage: reconstruction\n      metric: pi0.resolved\n      title: π⁰ photons resolved\n      direction: maximize\n\n    - evaluator: readout\n      stage: geometry\n      metric: ecal_barrel.channels\n      title: Readout channels\n      direction: minimize\n\n  strategy:\n    name: grid\n"
+  },
+  "studies/cld-pi0-nested.yaml": {
+   "sha256": "9288059c79a83efc91b03c78bd004a0fbfa3ed76d1f349b54e4650109eea3729",
+   "text": "# The cell sizes of problems/cld-pi0.yaml, each compared at its best Pandora threshold: CLD's\n# threshold was tuned for its 5.1 mm cells, and with one threshold for all the comparison favors\n# the cells it suits. So this study is nested: for each cell size, the inner level tunes the\n# threshold, and the cell sizes are compared each at its best, evaluated on independent\n# events (same samples, new random seed).\n#\n# Each level has a strategy of its own: Optuna proposes the cell sizes, whose every simulation is\n# expensive, and a grid tries every threshold for each of them, each a reconstruction of the same\n# simulated events.\n#\n#   k4opt explain examples/workspace/studies/cld-pi0-nested.yaml\n#   k4opt optimize examples/workspace/studies/cld-pi0-nested.yaml --workers 16 \\\n#       --output runs/cld-pi0-nested\n#   k4opt study show runs/cld-pi0-nested\n#\n# The trials of each inner study share one simulation and differ only in their reconstruction.\n\nschema_version: k4opt.study/v1alpha1\ntitle: ECAL cell sizes, each at its best hit threshold\ndescription: >-\n  Are finer cells still worth their channels once Pandora's threshold is tuned for each cell size?\ntopics: [particle flow]\n\nproblem: problems/cld-pi0.yaml\n\n# what every candidate is evaluated with: the evaluation seed, from which each stage's\n# derives, and how many events of each sample\nseed: 42\nevents:\n  pi0_50gev: 200  # few, for the search; studies/cld-pi0-check.yaml checks a candidate on more\n\noptimization:\n  parameters:\n    ecal_cell_size:\n      range: [2.5, 10.0]\n\n  objectives:\n    - evaluator: pi0\n      stage: reconstruction\n      metric: pi0.resolved\n      title: π⁰ photons resolved\n      direction: maximize\n\n    - evaluator: readout\n      stage: geometry\n      metric: ecal_barrel.channels\n      title: Readout channels\n      direction: minimize\n\n  strategy:\n    name: optuna\n    seed: 42\n\n  trials: 8\n\n  inner:\n    parameters:\n      ecal_mip_threshold:\n        values: [0.1, 0.5, 1.0, 2.0, 4.0]\n\n    objective: pi0.resolved  # the top objective of that metric\n\n    strategy:\n      name: grid  # every threshold: no trials needed\n"
+  },
+  "studies/cld-pi0-pandora.yaml": {
+   "sha256": "b80e1306d0ca7666b78a4426a9a600a391c7653d921a8c5c87de856459156436",
+   "text": "# cld-pi0-pandora: what to optimize of problems/cld-pi0-pandora.yaml, and how.\n#\n#   k4opt explain examples/workspace/studies/cld-pi0-pandora.yaml\n#   k4opt optimize examples/workspace/studies/cld-pi0-pandora.yaml --workers 8 --output runs/cld-pi0-pandora\n#\n# It shows how a setting in an XML file of the reconstruction is scanned. On this sample the\n# setting has no effect: all three values gave identical reconstructed particles in all 100 events\n# (Key4hep nightly of 2026-12-04). Before a long study of a setting of your own, evaluate two\n# extreme values on a few events and compare.\n\nschema_version: k4opt.study/v1alpha1\ntitle: Does Pandora's photon cone separation matter?\ndescription: Three values of one reconstruction setting, on 50 GeV π⁰.\ntopics: [particle flow]\n\nproblem: problems/cld-pi0-pandora.yaml\n\n# what every candidate is evaluated with: the evaluation seed, from which each stage's\n# derives, and how many events of each sample\nseed: 42\nevents:\n  pi0_50gev: 100\n\noptimization:\n  parameters:\n    photon_cone_separation:\n      values: [50.0, 250.0, 1000.0]  # 250: CLD's\n\n  objectives:\n    - evaluator: pfo.pi0\n      stage: reconstruction\n      metric: pi0.resolved\n      title: π⁰ photons resolved\n      direction: maximize\n\n  strategy:\n    name: grid  # each of the three, once\n"
+  },
+  "studies/cld-pi0-physics.yaml": {
+   "sha256": "7768fac9655b9263af401bb2c0d644d4ad73fc2a06d34deec5c1b372f9277c6c",
+   "text": "# Physics alone: the cell size that resolves the photons best, the threshold at CLD's default\n# (the problem's default, since this study neither searches nor fixes it).\n\nschema_version: k4opt.study/v1alpha1\ntitle: Best cell size for resolving a π⁰, whatever it costs\ndescription: Only the physics counts here, at a hit threshold of 0.5.\ntopics: [particle flow]\n\nproblem: problems/cld-pi0.yaml\n\n# what every candidate is evaluated with: the evaluation seed, from which each stage's\n# derives, and how many events of each sample\nseed: 42\nevents:\n  pi0_50gev: 200  # few, for the search; studies/cld-pi0-check.yaml checks a candidate on more\n\noptimization:\n  parameters:\n    ecal_cell_size:\n      range: [2.5, 10.0]\n\n  objectives:\n    - evaluator: pi0\n      stage: reconstruction\n      metric: pi0.resolved\n      title: π⁰ photons resolved\n      direction: maximize\n\n  strategy:\n    name: optuna\n    seed: 42\n\n  trials: 20\n"
+  },
+  "studies/hottest-cell-check.yaml": {
+   "sha256": "f9b9363ec625d11dba9d49ed5be78847a5195d7b6997409c22272f5f97914b77",
+   "text": "# One candidate (CLD's 5.1 mm cells unless --param says otherwise), 200 photons.\n#\n#   k4opt evaluate examples/workspace/studies/hottest-cell-check.yaml --output runs/hottest-cell-5mm\n\nschema_version: k4opt.study/v1alpha1\ntitle: The hottest ECAL cell at CLD's cell size\ndescription: One candidate that shows a new evaluator at work, on 200 photons.\ntopics: [calorimetry]\n\nproblem: problems/cld-ecal-hottest-cell.yaml\nseed: 7\nevents: {gamma_10gev: 200}\n"
+  },
+  "studies/htcondor-check.yaml": {
+   "sha256": "3ae973d551b21e68d2c321aa1189b47eedc4c89535f74b666b7671e0182266e1",
+   "text": "# htcondor-check: does a study run on HTCondor from here? Three cell sizes of the CLD ECAL barrel,\n# 50 photons each: every step a real study takes (the copy of the code, the job that checks where\n# jobs run, the geometry and the simulation as jobs, the results back). Each job takes about a\n# minute and ddsim under 2 GB; the rest is waiting in HTCondor's queue.\n#\n#   k4opt optimize examples/workspace/studies/htcondor-check.yaml --on condor --runtime 20m \\\n#       --memory 4GB --output /eos/user/j/jdoe/k4opt-runs/htcondor-check\n#\n# To check that a stopped study goes on where it was: start it, press Ctrl-C while its jobs run\n# (condor_q shows none of them left), then give the same command with --resume.\n\nschema_version: k4opt.study/v1alpha1\ntitle: Does a study run on HTCondor from here?\ndescription: Three cell sizes with 50 photons each, to try every step of a batch run. Not a measurement.\ntopics: [batch system]\n\nproblem: problems/cld-ecal-granularity.yaml\n\nseed: 42\nevents: {gamma_10gev: 50}\n\noptimization:\n  parameters: {ecal_cell_size: {values: [5.0, 10.0, 20.0]}}\n  objectives:\n    - {stage: simulation, metric: ecal_barrel.angular_residual, direction: minimize}\n    - {stage: simulation, metric: ecal_barrel.fired_cells, direction: minimize}\n  strategy: {name: grid}\n"
+  },
+  "studies/quickstart.yaml": {
+   "sha256": "2eaa2ea4c3d25f5c1a9dfdaa74fb5b6da44ade1c7d0b1d3ba218f6450231f151",
+   "text": "# The quickstart: two CLD ECAL cell sizes, 50 photons each. It runs the whole workflow in a few\n# minutes; with so few photons its numbers are not a measurement (cld-ecal-cell-size-scan.yaml is).\n#\n#   k4opt optimize examples/workspace/studies/quickstart.yaml --workers 2 --output runs/quickstart\n\nschema_version: k4opt.study/v1alpha1\ntitle: Two ECAL cell sizes in a few minutes\ndescription: The whole workflow with 50 photons for each cell size. Not a measurement.\ntopics: [calorimetry]\n\nproblem: problems/cld-ecal-granularity.yaml\nseed: 1\nevents: {gamma_10gev: 50}\n\noptimization:\n  parameters:\n    ecal_cell_size: {values: [5.1, 20.0]}\n  objectives:\n    - {stage: simulation, metric: ecal_barrel.angular_residual, title: Angular residual, direction: minimize}\n    - {stage: simulation, metric: ecal_barrel.fired_cells, title: Fired cells, direction: minimize}\n  strategy: {name: grid}\n"
+  }
+ },
+ "studies": [
+  {
+   "key": "studies",
+   "title": "CLD",
+   "question": null,
+   "status": null,
+   "authors": [],
+   "topics": [],
+   "docs": "https://key4hep.github.io/k4Opt/hub/explore/studies//",
+   "configurations": [
+    {
+     "name": "cld-ecal-bindings",
+     "title": "Cell size, range cut and cell threshold of the CLD ECAL",
+     "description": "How well is the direction of 10 and 50 GeV photons measured when the cells, the range cut of the simulation and the readout threshold change together?",
+     "topics": [
+      "calorimetry",
+      "simulation"
+     ],
+     "authors": [],
+     "file": "studies/cld-ecal-bindings.yaml",
+     "problem": "problems/cld-ecal-bindings.yaml",
+     "note": "cld-ecal-bindings: what to optimize of problems/cld-ecal-bindings.yaml, and how.",
+     "optimizes": true,
+     "seed": 42,
+     "events": {
+      "gamma_10gev": 1000,
+      "gamma_50gev": 1000
+     },
+     "fixed": {},
+     "levels": [
+      {
+       "searches": [
+        {
+         "parameter": "ecal_cell_size",
+         "range": [
+          2.5,
+          20.0
+         ]
+        },
+        {
+         "parameter": "range_cut",
+         "range": [
+          0.1,
+          1.0
+         ]
+        },
+        {
+         "parameter": "cell_threshold",
+         "range": [
+          30.0,
+          150.0
+         ]
+        }
+       ],
+       "strategy": "optuna",
+       "trials": 30
+      }
+     ],
+     "objectives": [
+      {
+       "binding": "calo.photon",
+       "stage": "simulation",
+       "metric": "ecal_barrel.angular_residual",
+       "title": "Angular residual",
+       "direction": "minimize",
+       "sample": "gamma_10gev"
+      },
+      {
+       "binding": "calo.photon",
+       "stage": "simulation",
+       "metric": "ecal_barrel.angular_residual",
+       "title": "Angular residual",
+       "direction": "minimize",
+       "sample": "gamma_50gev"
+      }
+     ],
+     "constraints": [],
+     "commands": [
+      "k4opt explain studies/cld-ecal-bindings.yaml",
+      "k4opt optimize studies/cld-ecal-bindings.yaml --output runs/-cld-ecal-bindings"
+     ]
+    },
+    {
+     "name": "cld-ecal-cell-size-scan",
+     "title": "ECAL cell size in four steps",
+     "description": "Angular residual and fired cells of 10 GeV photons, for cells of 2.5 to 20 mm.",
+     "topics": [
+      "calorimetry"
+     ],
+     "authors": [],
+     "file": "studies/cld-ecal-cell-size-scan.yaml",
+     "problem": "problems/cld-ecal-granularity.yaml",
+     "note": "How fine should the CLD ECAL barrel cells be? Four cell sizes around CLD's 5.1 mm, each measured on the same 1000 simulated 10 GeV photons.",
+     "optimizes": true,
+     "seed": 42,
+     "events": {
+      "gamma_10gev": 1000
+     },
+     "fixed": {},
+     "levels": [
+      {
+       "searches": [
+        {
+         "parameter": "ecal_cell_size",
+         "values": [
+          2.5,
+          5.1,
+          10.0,
+          20.0
+         ]
+        }
+       ],
+       "strategy": "grid",
+       "trials": 4
+      }
+     ],
+     "objectives": [
+      {
+       "binding": "calo.photon",
+       "stage": "simulation",
+       "metric": "ecal_barrel.angular_residual",
+       "title": "Angular residual",
+       "direction": "minimize",
+       "sample": "gamma_10gev"
+      },
+      {
+       "binding": "calo.photon",
+       "stage": "simulation",
+       "metric": "ecal_barrel.fired_cells",
+       "title": "Fired cells",
+       "direction": "minimize",
+       "sample": "gamma_10gev"
+      }
+     ],
+     "constraints": [],
+     "commands": [
+      "k4opt explain studies/cld-ecal-cell-size-scan.yaml",
+      "k4opt optimize studies/cld-ecal-cell-size-scan.yaml --output runs/-cld-ecal-cell-size-scan"
+     ]
+    },
+    {
+     "name": "cld-ecal-granularity",
+     "title": "How fine should the ECAL cells be?",
+     "description": "Smaller cells locate a photon better, but more of them fire. A search over cell sizes from 2.5 to 20 mm.",
+     "topics": [
+      "calorimetry"
+     ],
+     "authors": [],
+     "file": "studies/cld-ecal-granularity.yaml",
+     "problem": "problems/cld-ecal-granularity.yaml",
+     "note": "cld-ecal-granularity: what to optimize of problems/cld-ecal-granularity.yaml, and how.",
+     "optimizes": true,
+     "seed": 42,
+     "events": {
+      "gamma_10gev": 1000
+     },
+     "fixed": {},
+     "levels": [
+      {
+       "searches": [
+        {
+         "parameter": "ecal_cell_size",
+         "range": [
+          2.5,
+          20.0
+         ]
+        }
+       ],
+       "strategy": "optuna",
+       "trials": 30
+      }
+     ],
+     "objectives": [
+      {
+       "binding": "calo.photon",
+       "stage": "simulation",
+       "metric": "ecal_barrel.angular_residual",
+       "title": "Angular residual",
+       "direction": "minimize",
+       "sample": "gamma_10gev"
+      },
+      {
+       "binding": "calo.photon",
+       "stage": "simulation",
+       "metric": "ecal_barrel.fired_cells",
+       "title": "Fired cells",
+       "direction": "minimize",
+       "sample": "gamma_10gev"
+      }
+     ],
+     "constraints": [],
+     "commands": [
+      "k4opt explain studies/cld-ecal-granularity.yaml",
+      "k4opt optimize studies/cld-ecal-granularity.yaml --output runs/-cld-ecal-granularity"
+     ]
+    },
+    {
+     "name": "cld-ecal-photon-energies",
+     "title": "Does the best ECAL cell size depend on the photon energy?",
+     "description": "The search of cld-ecal-granularity for 10 GeV photons, with 50 GeV photons added.",
+     "topics": [
+      "calorimetry"
+     ],
+     "authors": [],
+     "file": "studies/cld-ecal-photon-energies.yaml",
+     "problem": "problems/cld-ecal-photon-energies.yaml",
+     "note": "cld-ecal-photon-energies: what to optimize of problems/cld-ecal-photon-energies.yaml, and how.",
+     "optimizes": true,
+     "seed": 42,
+     "events": {
+      "gamma_10gev": 1000,
+      "gamma_50gev": 1000
+     },
+     "fixed": {},
+     "levels": [
+      {
+       "searches": [
+        {
+         "parameter": "ecal_cell_size",
+         "range": [
+          2.5,
+          20.0
+         ]
+        }
+       ],
+       "strategy": "optuna",
+       "trials": 30
+      }
+     ],
+     "objectives": [
+      {
+       "binding": "calo.photon",
+       "stage": "simulation",
+       "metric": "ecal_barrel.angular_residual",
+       "title": "Angular residual",
+       "direction": "minimize",
+       "sample": "gamma_10gev"
+      },
+      {
+       "binding": "calo.photon",
+       "stage": "simulation",
+       "metric": "ecal_barrel.angular_residual",
+       "title": "Angular residual",
+       "direction": "minimize",
+       "sample": "gamma_50gev"
+      },
+      {
+       "binding": "calo.photon",
+       "stage": "simulation",
+       "metric": "ecal_barrel.fired_cells",
+       "title": "Fired cells",
+       "direction": "minimize",
+       "sample": "gamma_50gev"
+      }
+     ],
+     "constraints": [],
+     "commands": [
+      "k4opt explain studies/cld-ecal-photon-energies.yaml",
+      "k4opt optimize studies/cld-ecal-photon-energies.yaml --output runs/-cld-ecal-photon-energies"
+     ]
+    },
+    {
+     "name": "cld-ecal-pi0-reco",
+     "title": "ECAL cell size needed to resolve the photons of a π⁰",
+     "description": "With full reconstruction: how often are both photons of a 50 GeV π⁰ found, and how many readout channels does it take?",
+     "topics": [
+      "calorimetry",
+      "particle flow"
+     ],
+     "authors": [],
+     "file": "studies/cld-ecal-pi0-reco.yaml",
+     "problem": "problems/cld-ecal-pi0-reco.yaml",
+     "note": "cld-ecal-pi0-reco: what to optimize of problems/cld-ecal-pi0-reco.yaml, and how.",
+     "optimizes": true,
+     "seed": 42,
+     "events": {
+      "pi0_50gev": 200
+     },
+     "fixed": {},
+     "levels": [
+      {
+       "searches": [
+        {
+         "parameter": "ecal_cell_size",
+         "range": [
+          2.5,
+          20.0
+         ]
+        }
+       ],
+       "strategy": "optuna",
+       "trials": 30
+      }
+     ],
+     "objectives": [
+      {
+       "binding": "pfo.pi0",
+       "stage": "reconstruction",
+       "metric": "pi0.resolved",
+       "title": "π⁰ photons resolved",
+       "direction": "maximize",
+       "sample": "pi0_50gev"
+      },
+      {
+       "binding": "readout",
+       "stage": "geometry",
+       "metric": "ecal_barrel.channels",
+       "title": "Readout channels",
+       "direction": "minimize",
+       "sample": null
+      }
+     ],
+     "constraints": [],
+     "commands": [
+      "k4opt explain studies/cld-ecal-pi0-reco.yaml",
+      "k4opt optimize studies/cld-ecal-pi0-reco.yaml --output runs/-cld-ecal-pi0-reco"
+     ]
+    },
+    {
+     "name": "cld-ecal-pi0-rejection",
+     "title": "Telling a π⁰ from a single photon",
+     "description": "How often is a 50 GeV π⁰ told from a photon, and how many readout channels does it take?",
+     "topics": [
+      "calorimetry",
+      "particle identification"
+     ],
+     "authors": [],
+     "file": "studies/cld-ecal-pi0-rejection.yaml",
+     "problem": "problems/cld-ecal-pi0-rejection.yaml",
+     "note": "cld-ecal-pi0-rejection: what to optimize of problems/cld-ecal-pi0-rejection.yaml, and how.",
+     "optimizes": true,
+     "seed": 42,
+     "events": {
+      "gamma_50gev": 500,
+      "pi0_50gev": 500
+     },
+     "fixed": {},
+     "levels": [
+      {
+       "searches": [
+        {
+         "parameter": "ecal_cell_size",
+         "range": [
+          2.5,
+          20.0
+         ]
+        }
+       ],
+       "strategy": "optuna",
+       "trials": 30
+      }
+     ],
+     "objectives": [
+      {
+       "binding": "pi0_rejection",
+       "stage": "analysis",
+       "metric": "background_rejection",
+       "title": "π⁰ rejection",
+       "direction": "maximize",
+       "sample": null
+      },
+      {
+       "binding": "readout",
+       "stage": "geometry",
+       "metric": "ecal_barrel.channels",
+       "title": "Readout channels",
+       "direction": "minimize",
+       "sample": null
+      }
+     ],
+     "constraints": [],
+     "commands": [
+      "k4opt explain studies/cld-ecal-pi0-rejection.yaml",
+      "k4opt optimize studies/cld-ecal-pi0-rejection.yaml --output runs/-cld-ecal-pi0-rejection"
+     ]
+    },
+    {
+     "name": "cld-ecal-random-search",
+     "title": "ECAL cell size by random search",
+     "description": "A strategy of one's own proposes the cell sizes.",
+     "topics": [
+      "calorimetry",
+      "search methods"
+     ],
+     "authors": [],
+     "file": "studies/cld-ecal-random-search.yaml",
+     "problem": "problems/cld-ecal-granularity.yaml",
+     "note": "The CLD ECAL cell size searched by the strategy of the guide \"Write a search strategy\".",
+     "optimizes": true,
+     "seed": 42,
+     "events": {
+      "gamma_10gev": 1000
+     },
+     "fixed": {},
+     "levels": [
+      {
+       "searches": [
+        {
+         "parameter": "ecal_cell_size",
+         "range": [
+          2.5,
+          20.0
+         ]
+        }
+       ],
+       "strategy": "strategies/random_search.py:RandomSearch",
+       "trials": 8
+      }
+     ],
+     "objectives": [
+      {
+       "binding": "calo.photon",
+       "stage": "simulation",
+       "metric": "ecal_barrel.angular_residual",
+       "title": "Angular residual",
+       "direction": "minimize",
+       "sample": "gamma_10gev"
+      },
+      {
+       "binding": "calo.photon",
+       "stage": "simulation",
+       "metric": "ecal_barrel.fired_cells",
+       "title": "Fired cells",
+       "direction": "minimize",
+       "sample": "gamma_10gev"
+      }
+     ],
+     "constraints": [],
+     "commands": [
+      "k4opt explain studies/cld-ecal-random-search.yaml",
+      "k4opt optimize studies/cld-ecal-random-search.yaml --output runs/-cld-ecal-random-search"
+     ]
+    },
+    {
+     "name": "cld-pi0-check",
+     "title": "A cell size of 8 mm, checked on many events",
+     "description": "Does the result of the searches on 200 events hold on 2000 events they never saw?",
+     "topics": [
+      "particle flow"
+     ],
+     "authors": [],
+     "file": "studies/cld-pi0-check.yaml",
+     "problem": "problems/cld-pi0.yaml",
+     "note": "One candidate of problems/cld-pi0.yaml, checked on many events: the problem the searches of studies/cld-pi0-*.yaml run on 200 events, with no change to it. A study without optimization searches nothing: it evaluates the values it fixes, the problem's defaults for the rest (CLD's Pandora threshold), with its own seed and events. Fix the value a search found to check it on events it never saw (another seed), and on more of them.\n\nA parameter the study does not fix may be given on the command line instead of its default (--param ecal_mip_threshold=1.0); one it fixes may not.\n\nNeeds the Key4hep environment (ddsim, k4run, podio, $K4GEO, $CLDCONFIG).",
+     "optimizes": false,
+     "seed": 1001,
+     "events": {
+      "pi0_50gev": 2000
+     },
+     "fixed": {
+      "ecal_cell_size": 8.0
+     },
+     "levels": [],
+     "objectives": [],
+     "constraints": [],
+     "commands": [
+      "k4opt explain studies/cld-pi0-check.yaml",
+      "k4opt evaluate studies/cld-pi0-check.yaml --output runs/-cld-pi0-check"
+     ]
+    },
+    {
+     "name": "cld-pi0-compass",
+     "title": "Cell size and hit threshold by compass search",
+     "description": "Looks for the settings that resolve the most π⁰, one step at a time.",
+     "topics": [
+      "particle flow",
+      "search methods"
+     ],
+     "authors": [],
+     "file": "studies/cld-pi0-compass.yaml",
+     "problem": "problems/cld-pi0.yaml",
+     "note": "problems/cld-pi0.yaml searched by a strategy of one's own, strategies/compass.py: a compass search that steps each parameter in turn and halves its step once no step improves. Its settings are strategies/compass.yaml; the study records them with the class's source, and a resume runs the same class with the same settings again.",
+     "optimizes": true,
+     "seed": 42,
+     "events": {
+      "pi0_50gev": 200
+     },
+     "fixed": {},
+     "levels": [
+      {
+       "searches": [
+        {
+         "parameter": "ecal_cell_size",
+         "range": [
+          2.5,
+          10.0
+         ]
+        },
+        {
+         "parameter": "ecal_mip_threshold",
+         "range": [
+          0.1,
+          4.0
+         ]
+        }
+       ],
+       "strategy": "strategies/compass.py:CompassSearch",
+       "trials": 20
+      }
+     ],
+     "objectives": [
+      {
+       "binding": "pi0",
+       "stage": "reconstruction",
+       "metric": "pi0.resolved",
+       "title": "π⁰ photons resolved",
+       "direction": "maximize",
+       "sample": "pi0_50gev"
+      }
+     ],
+     "constraints": [],
+     "commands": [
+      "k4opt explain studies/cld-pi0-compass.yaml",
+      "k4opt optimize studies/cld-pi0-compass.yaml --output runs/-cld-pi0-compass"
+     ]
+    },
+    {
+     "name": "cld-pi0-cost",
+     "title": "Fewest readout channels that still resolve 70 % of π⁰",
+     "description": "Coarser cells are cheaper. How coarse may they be at a hit threshold of 0.5?",
+     "topics": [
+      "particle flow",
+      "cost"
+     ],
+     "authors": [],
+     "file": "studies/cld-pi0-cost.yaml",
+     "problem": "problems/cld-pi0.yaml",
+     "note": "The cheapest ECAL that still resolves the photons: fewest readout channels, subject to at least 70% of the photons resolved. The same measurements as the physics study, another question: a candidate below the limit is a valid measurement, only infeasible here.",
+     "optimizes": true,
+     "seed": 42,
+     "events": {
+      "pi0_50gev": 200
+     },
+     "fixed": {
+      "ecal_mip_threshold": 0.5
+     },
+     "levels": [
+      {
+       "searches": [
+        {
+         "parameter": "ecal_cell_size",
+         "range": [
+          2.5,
+          30.0
+         ]
+        }
+       ],
+       "strategy": "optuna",
+       "trials": 20
+      }
+     ],
+     "objectives": [
+      {
+       "binding": "readout",
+       "stage": "geometry",
+       "metric": "ecal_barrel.channels",
+       "title": "Readout channels",
+       "direction": "minimize",
+       "sample": null
+      }
+     ],
+     "constraints": [
+      {
+       "binding": "pi0",
+       "stage": "reconstruction",
+       "metric": "pi0.resolved",
+       "min": 0.7,
+       "max": null,
+       "sample": "pi0_50gev"
+      }
+     ],
+     "commands": [
+      "k4opt explain studies/cld-pi0-cost.yaml",
+      "k4opt optimize studies/cld-pi0-cost.yaml --output runs/-cld-pi0-cost"
+     ]
+    },
+    {
+     "name": "cld-pi0-evolution",
+     "title": "Cell size and hit threshold by evolution strategy",
+     "description": "Looks for the settings that resolve the most π⁰, each candidate a random step from the best.",
+     "topics": [
+      "particle flow",
+      "search methods"
+     ],
+     "authors": [],
+     "file": "studies/cld-pi0-evolution.yaml",
+     "problem": "problems/cld-pi0.yaml",
+     "note": "problems/cld-pi0.yaml searched by a strategy of one's own that keeps a state of its own, strategies/evolution.py: a (1+1) evolution strategy whose random number generator a resume restores from the state the study committed, so that it goes on with its next draws. Its settings are strategies/evolution.yaml.",
+     "optimizes": true,
+     "seed": 42,
+     "events": {
+      "pi0_50gev": 200
+     },
+     "fixed": {},
+     "levels": [
+      {
+       "searches": [
+        {
+         "parameter": "ecal_cell_size",
+         "range": [
+          2.5,
+          10.0
+         ]
+        },
+        {
+         "parameter": "ecal_mip_threshold",
+         "range": [
+          0.1,
+          4.0
+         ]
+        }
+       ],
+       "strategy": "strategies/evolution.py:OnePlusOne",
+       "trials": 20
+      }
+     ],
+     "objectives": [
+      {
+       "binding": "pi0",
+       "stage": "reconstruction",
+       "metric": "pi0.resolved",
+       "title": "π⁰ photons resolved",
+       "direction": "maximize",
+       "sample": "pi0_50gev"
+      }
+     ],
+     "constraints": [],
+     "commands": [
+      "k4opt explain studies/cld-pi0-evolution.yaml",
+      "k4opt optimize studies/cld-pi0-evolution.yaml --output runs/-cld-pi0-evolution"
+     ]
+    },
+    {
+     "name": "cld-pi0-explore",
+     "title": "Cell size and Pandora's hit threshold, searched together",
+     "description": "Which pairs of cell size and threshold resolve the most π⁰ for the fewest channels?",
+     "topics": [
+      "particle flow"
+     ],
+     "authors": [],
+     "file": "studies/cld-pi0-explore.yaml",
+     "problem": "problems/cld-pi0.yaml",
+     "note": "A broad first look at problems/cld-pi0.yaml: both parameters searched together, wide ranges, both objectives (their Pareto front).",
+     "optimizes": true,
+     "seed": 42,
+     "events": {
+      "pi0_50gev": 200
+     },
+     "fixed": {},
+     "levels": [
+      {
+       "searches": [
+        {
+         "parameter": "ecal_cell_size",
+         "range": [
+          2.5,
+          20.0
+         ]
+        },
+        {
+         "parameter": "ecal_mip_threshold",
+         "range": [
+          0.1,
+          4.0
+         ]
+        }
+       ],
+       "strategy": "optuna",
+       "trials": 40
+      }
+     ],
+     "objectives": [
+      {
+       "binding": "pi0",
+       "stage": "reconstruction",
+       "metric": "pi0.resolved",
+       "title": "π⁰ photons resolved",
+       "direction": "maximize",
+       "sample": "pi0_50gev"
+      },
+      {
+       "binding": "readout",
+       "stage": "geometry",
+       "metric": "ecal_barrel.channels",
+       "title": "Readout channels",
+       "direction": "minimize",
+       "sample": null
+      }
+     ],
+     "constraints": [],
+     "commands": [
+      "k4opt explain studies/cld-pi0-explore.yaml",
+      "k4opt optimize studies/cld-pi0-explore.yaml --output runs/-cld-pi0-explore"
+     ]
+    },
+    {
+     "name": "cld-pi0-focused",
+     "title": "Cell size and hit threshold, close to the best region",
+     "description": "A second look with narrower ranges, where the wide search found its best trials.",
+     "topics": [
+      "particle flow"
+     ],
+     "authors": [],
+     "file": "studies/cld-pi0-focused.yaml",
+     "problem": "problems/cld-pi0.yaml",
+     "note": "The same problem and objectives as cld-pi0-explore, searched where that study found the trade-off: narrower ranges. Only the domains differ, so the problem, and every simulation both studies run alike, are shared (--reuse runs/cld-pi0-explore).",
+     "optimizes": true,
+     "seed": 42,
+     "events": {
+      "pi0_50gev": 200
+     },
+     "fixed": {},
+     "levels": [
+      {
+       "searches": [
+        {
+         "parameter": "ecal_cell_size",
+         "range": [
+          3.0,
+          8.0
+         ]
+        },
+        {
+         "parameter": "ecal_mip_threshold",
+         "range": [
+          0.2,
+          1.5
+         ]
+        }
+       ],
+       "strategy": "optuna",
+       "trials": 30
+      }
+     ],
+     "objectives": [
+      {
+       "binding": "pi0",
+       "stage": "reconstruction",
+       "metric": "pi0.resolved",
+       "title": "π⁰ photons resolved",
+       "direction": "maximize",
+       "sample": "pi0_50gev"
+      },
+      {
+       "binding": "readout",
+       "stage": "geometry",
+       "metric": "ecal_barrel.channels",
+       "title": "Readout channels",
+       "direction": "minimize",
+       "sample": null
+      }
+     ],
+     "constraints": [],
+     "commands": [
+      "k4opt explain studies/cld-pi0-focused.yaml",
+      "k4opt optimize studies/cld-pi0-focused.yaml --output runs/-cld-pi0-focused"
+     ]
+    },
+    {
+     "name": "cld-pi0-grid",
+     "title": "Cell size and Pandora's hit threshold on a grid",
+     "description": "Every combination of four cell sizes and three thresholds.",
+     "topics": [
+      "particle flow"
+     ],
+     "authors": [],
+     "file": "studies/cld-pi0-grid.yaml",
+     "problem": "problems/cld-pi0.yaml",
+     "note": "Every combination of a few cell sizes and thresholds, in order: the finite domains are the grid, 12 points, the study's every point since it gives no trials of its own.",
+     "optimizes": true,
+     "seed": 42,
+     "events": {
+      "pi0_50gev": 200
+     },
+     "fixed": {},
+     "levels": [
+      {
+       "searches": [
+        {
+         "parameter": "ecal_cell_size",
+         "values": [
+          2.5,
+          5.1,
+          7.5,
+          10.0
+         ]
+        },
+        {
+         "parameter": "ecal_mip_threshold",
+         "values": [
+          0.1,
+          0.5,
+          1.0
+         ]
+        }
+       ],
+       "strategy": "grid",
+       "trials": 12
+      }
+     ],
+     "objectives": [
+      {
+       "binding": "pi0",
+       "stage": "reconstruction",
+       "metric": "pi0.resolved",
+       "title": "π⁰ photons resolved",
+       "direction": "maximize",
+       "sample": "pi0_50gev"
+      },
+      {
+       "binding": "readout",
+       "stage": "geometry",
+       "metric": "ecal_barrel.channels",
+       "title": "Readout channels",
+       "direction": "minimize",
+       "sample": null
+      }
+     ],
+     "constraints": [],
+     "commands": [
+      "k4opt explain studies/cld-pi0-grid.yaml",
+      "k4opt optimize studies/cld-pi0-grid.yaml --output runs/-cld-pi0-grid"
+     ]
+    },
+    {
+     "name": "cld-pi0-nested",
+     "title": "ECAL cell sizes, each at its best hit threshold",
+     "description": "Are finer cells still worth their channels once Pandora's threshold is tuned for each cell size?",
+     "topics": [
+      "particle flow"
+     ],
+     "authors": [],
+     "file": "studies/cld-pi0-nested.yaml",
+     "problem": "problems/cld-pi0.yaml",
+     "note": "The cell sizes of problems/cld-pi0.yaml, each compared at its best Pandora threshold: CLD's threshold was tuned for its 5.1 mm cells, and with one threshold for all the comparison favors the cells it suits. So this study is nested: for each cell size, the inner level tunes the threshold, and the cell sizes are compared each at its best, evaluated on independent events (same samples, new random seed).\n\nEach level has a strategy of its own: Optuna proposes the cell sizes, whose every simulation is expensive, and a grid tries every threshold for each of them, each a reconstruction of the same simulated events.\n\nThe trials of each inner study share one simulation and differ only in their reconstruction.",
+     "optimizes": true,
+     "seed": 42,
+     "events": {
+      "pi0_50gev": 200
+     },
+     "fixed": {},
+     "levels": [
+      {
+       "searches": [
+        {
+         "parameter": "ecal_cell_size",
+         "range": [
+          2.5,
+          10.0
+         ]
+        }
+       ],
+       "strategy": "optuna",
+       "trials": 8
+      },
+      {
+       "searches": [
+        {
+         "parameter": "ecal_mip_threshold",
+         "values": [
+          0.1,
+          0.5,
+          1.0,
+          2.0,
+          4.0
+         ]
+        }
+       ],
+       "strategy": "grid",
+       "trials": 5
+      }
+     ],
+     "objectives": [
+      {
+       "binding": "pi0",
+       "stage": "reconstruction",
+       "metric": "pi0.resolved",
+       "title": "π⁰ photons resolved",
+       "direction": "maximize",
+       "sample": "pi0_50gev"
+      },
+      {
+       "binding": "readout",
+       "stage": "geometry",
+       "metric": "ecal_barrel.channels",
+       "title": "Readout channels",
+       "direction": "minimize",
+       "sample": null
+      },
+      {
+       "binding": "pi0",
+       "stage": "reconstruction",
+       "metric": "pi0.resolved",
+       "title": "π⁰ photons resolved",
+       "direction": "maximize",
+       "sample": "pi0_50gev"
+      }
+     ],
+     "constraints": [],
+     "commands": [
+      "k4opt explain studies/cld-pi0-nested.yaml",
+      "k4opt optimize studies/cld-pi0-nested.yaml --output runs/-cld-pi0-nested"
+     ]
+    },
+    {
+     "name": "cld-pi0-pandora",
+     "title": "Does Pandora's photon cone separation matter?",
+     "description": "Three values of one reconstruction setting, on 50 GeV π⁰.",
+     "topics": [
+      "particle flow"
+     ],
+     "authors": [],
+     "file": "studies/cld-pi0-pandora.yaml",
+     "problem": "problems/cld-pi0-pandora.yaml",
+     "note": "cld-pi0-pandora: what to optimize of problems/cld-pi0-pandora.yaml, and how.\n\nIt shows how a setting in an XML file of the reconstruction is scanned. On this sample the setting has no effect: all three values gave identical reconstructed particles in all 100 events (Key4hep nightly of 2026-12-04). Before a long study of a setting of your own, evaluate two extreme values on a few events and compare.",
+     "optimizes": true,
+     "seed": 42,
+     "events": {
+      "pi0_50gev": 100
+     },
+     "fixed": {},
+     "levels": [
+      {
+       "searches": [
+        {
+         "parameter": "photon_cone_separation",
+         "values": [
+          50.0,
+          250.0,
+          1000.0
+         ]
+        }
+       ],
+       "strategy": "grid",
+       "trials": 3
+      }
+     ],
+     "objectives": [
+      {
+       "binding": "pfo.pi0",
+       "stage": "reconstruction",
+       "metric": "pi0.resolved",
+       "title": "π⁰ photons resolved",
+       "direction": "maximize",
+       "sample": "pi0_50gev"
+      }
+     ],
+     "constraints": [],
+     "commands": [
+      "k4opt explain studies/cld-pi0-pandora.yaml",
+      "k4opt optimize studies/cld-pi0-pandora.yaml --output runs/-cld-pi0-pandora"
+     ]
+    },
+    {
+     "name": "cld-pi0-physics",
+     "title": "Best cell size for resolving a π⁰, whatever it costs",
+     "description": "Only the physics counts here, at a hit threshold of 0.5.",
+     "topics": [
+      "particle flow"
+     ],
+     "authors": [],
+     "file": "studies/cld-pi0-physics.yaml",
+     "problem": "problems/cld-pi0.yaml",
+     "note": "Physics alone: the cell size that resolves the photons best, the threshold at CLD's default (the problem's default, since this study neither searches nor fixes it).",
+     "optimizes": true,
+     "seed": 42,
+     "events": {
+      "pi0_50gev": 200
+     },
+     "fixed": {
+      "ecal_mip_threshold": 0.5
+     },
+     "levels": [
+      {
+       "searches": [
+        {
+         "parameter": "ecal_cell_size",
+         "range": [
+          2.5,
+          10.0
+         ]
+        }
+       ],
+       "strategy": "optuna",
+       "trials": 20
+      }
+     ],
+     "objectives": [
+      {
+       "binding": "pi0",
+       "stage": "reconstruction",
+       "metric": "pi0.resolved",
+       "title": "π⁰ photons resolved",
+       "direction": "maximize",
+       "sample": "pi0_50gev"
+      }
+     ],
+     "constraints": [],
+     "commands": [
+      "k4opt explain studies/cld-pi0-physics.yaml",
+      "k4opt optimize studies/cld-pi0-physics.yaml --output runs/-cld-pi0-physics"
+     ]
+    },
+    {
+     "name": "hottest-cell-check",
+     "title": "The hottest ECAL cell at CLD's cell size",
+     "description": "One candidate that shows a new evaluator at work, on 200 photons.",
+     "topics": [
+      "calorimetry"
+     ],
+     "authors": [],
+     "file": "studies/hottest-cell-check.yaml",
+     "problem": "problems/cld-ecal-hottest-cell.yaml",
+     "note": "One candidate (CLD's 5.1 mm cells unless --param says otherwise), 200 photons.",
+     "optimizes": false,
+     "seed": 7,
+     "events": {
+      "gamma_10gev": 200
+     },
+     "fixed": {},
+     "levels": [],
+     "objectives": [],
+     "constraints": [],
+     "commands": [
+      "k4opt explain studies/hottest-cell-check.yaml",
+      "k4opt evaluate studies/hottest-cell-check.yaml --output runs/-hottest-cell-check"
+     ]
+    },
+    {
+     "name": "htcondor-check",
+     "title": "Does a study run on HTCondor from here?",
+     "description": "Three cell sizes with 50 photons each, to try every step of a batch run. Not a measurement.",
+     "topics": [
+      "batch system"
+     ],
+     "authors": [],
+     "file": "studies/htcondor-check.yaml",
+     "problem": "problems/cld-ecal-granularity.yaml",
+     "note": "htcondor-check: does a study run on HTCondor from here? Three cell sizes of the CLD ECAL barrel, 50 photons each: every step a real study takes (the copy of the code, the job that checks where jobs run, the geometry and the simulation as jobs, the results back). Each job takes about a minute and ddsim under 2 GB; the rest is waiting in HTCondor's queue.\n\nTo check that a stopped study goes on where it was: start it, press Ctrl-C while its jobs run (condor_q shows none of them left), then give the same command with --resume.",
+     "optimizes": true,
+     "seed": 42,
+     "events": {
+      "gamma_10gev": 50
+     },
+     "fixed": {},
+     "levels": [
+      {
+       "searches": [
+        {
+         "parameter": "ecal_cell_size",
+         "values": [
+          5.0,
+          10.0,
+          20.0
+         ]
+        }
+       ],
+       "strategy": "grid",
+       "trials": 3
+      }
+     ],
+     "objectives": [
+      {
+       "binding": "calo.photon",
+       "stage": "simulation",
+       "metric": "ecal_barrel.angular_residual",
+       "title": null,
+       "direction": "minimize",
+       "sample": "gamma_10gev"
+      },
+      {
+       "binding": "calo.photon",
+       "stage": "simulation",
+       "metric": "ecal_barrel.fired_cells",
+       "title": null,
+       "direction": "minimize",
+       "sample": "gamma_10gev"
+      }
+     ],
+     "constraints": [],
+     "commands": [
+      "k4opt explain studies/htcondor-check.yaml",
+      "k4opt optimize studies/htcondor-check.yaml --output runs/-htcondor-check"
+     ]
+    },
+    {
+     "name": "quickstart",
+     "title": "Two ECAL cell sizes in a few minutes",
+     "description": "The whole workflow with 50 photons for each cell size. Not a measurement.",
+     "topics": [
+      "calorimetry"
+     ],
+     "authors": [],
+     "file": "studies/quickstart.yaml",
+     "problem": "problems/cld-ecal-granularity.yaml",
+     "note": "The quickstart: two CLD ECAL cell sizes, 50 photons each. It runs the whole workflow in a few minutes; with so few photons its numbers are not a measurement (cld-ecal-cell-size-scan.yaml is).",
+     "optimizes": true,
+     "seed": 1,
+     "events": {
+      "gamma_10gev": 50
+     },
+     "fixed": {},
+     "levels": [
+      {
+       "searches": [
+        {
+         "parameter": "ecal_cell_size",
+         "values": [
+          5.1,
+          20.0
+         ]
+        }
+       ],
+       "strategy": "grid",
+       "trials": 2
+      }
+     ],
+     "objectives": [
+      {
+       "binding": "calo.photon",
+       "stage": "simulation",
+       "metric": "ecal_barrel.angular_residual",
+       "title": "Angular residual",
+       "direction": "minimize",
+       "sample": "gamma_10gev"
+      },
+      {
+       "binding": "calo.photon",
+       "stage": "simulation",
+       "metric": "ecal_barrel.fired_cells",
+       "title": "Fired cells",
+       "direction": "minimize",
+       "sample": "gamma_10gev"
+      }
+     ],
+     "constraints": [],
+     "commands": [
+      "k4opt explain studies/quickstart.yaml",
+      "k4opt optimize studies/quickstart.yaml --output runs/-quickstart"
+     ]
+    }
+   ]
+  }
+ ],
+ "problems": [
+  {
+   "key": "problems/cld-ecal-bindings.yaml",
+   "name": "cld-ecal-bindings",
+   "title": "What a parameter can vary: the cell size of the CLD ECAL barrel (the detector), the range cut of the simulation (its conditions) and the threshold above which a cell fires (how the observable is computed), measured on photons of 10 and 50 GeV",
+   "note": "What a parameter can vary: the cell size of the CLD ECAL barrel (the detector), the range cut of the simulation (its conditions) and the threshold above which a cell fires (how the observable is computed), measured on photons of 10 and 50 GeV. Each parameter is a scientific quantity with its type, unit and targets (where it is searched is a study's): the software settings that receive its value, named as each piece of software names them, never matched by name:\n\nSearch all three, on the events the study says:\n\nNeeds the Key4hep environment (ddsim, podio, $K4GEO); about 5 minutes per sample and candidate on one core.",
+   "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
+   "rules": [],
+   "parameters": [
+    {
+     "name": "ecal_cell_size",
+     "title": "ECAL cell size",
+     "unit": "mm",
+     "type": "continuous",
+     "default": {
+      "from": "geometry"
+     },
+     "targets": {
+      "geometry": "ECal_cell_size"
+     }
+    },
+    {
+     "name": "range_cut",
+     "title": "Range cut",
+     "unit": "mm",
+     "type": "continuous",
+     "default": 0.7,
+     "targets": {
+      "simulation": {
+       "option": "physics.rangecut",
+       "samples": [
+        "gamma_10gev",
+        "gamma_50gev"
+       ]
+      }
+     }
+    },
+    {
+     "name": "cell_threshold",
+     "title": "Cell threshold",
+     "unit": "keV",
+     "type": "continuous",
+     "default": 70.0,
+     "targets": {
+      "evaluators": {
+       "calo.photon": "threshold"
+      }
+     }
+    }
+   ],
+   "samples": [
+    {
+     "name": "gamma_10gev",
+     "title": "10 GeV γ",
+     "file": null,
+     "particle": "gamma",
+     "energy": {
+      "value": 10,
+      "unit": "GeV"
+     },
+     "direction": {
+      "distribution": "uniform",
+      "theta": [
+       80,
+       100
+      ],
+      "phi": [
+       0,
+       360
+      ],
+      "unit": "deg"
+     },
+     "input": null,
+     "stages": [
+      "generation",
+      "simulation"
+     ]
+    },
+    {
+     "name": "gamma_50gev",
+     "title": "50 GeV γ",
+     "file": null,
+     "particle": "gamma",
+     "energy": {
+      "value": 50,
+      "unit": "GeV"
+     },
+     "direction": {
+      "distribution": "uniform",
+      "theta": [
+       80,
+       100
+      ],
+      "phi": [
+       0,
+       360
+      ],
+      "unit": "deg"
+     },
+     "input": null,
+     "stages": [
+      "generation",
+      "simulation"
+     ]
+    }
+   ],
+   "includes": [],
+   "bindings": [
+    {
+     "binding": "calo.photon",
+     "evaluator": "calo.photon",
+     "implementation": "evaluators/calo_photon.py:CaloPhoton",
+     "required": false,
+     "samples": [
+      "gamma_10gev",
+      "gamma_50gev"
+     ],
+     "collections": {
+      "hits": "ECalBarrelCollection"
+     },
+     "settings": {},
+     "upstream": [],
+     "example": {
+      "yaml": "evaluators:\n  calo.photon:\n    implementation: evaluators/calo_photon.py:CaloPhoton\n    stage: simulation\n    samples: [gamma_10gev, gamma_50gev]\n    collections: {hits: ECalBarrelCollection}\n",
+      "needs": {
+       "rules": false,
+       "parameters": [
+        "cell_threshold"
+       ]
+      }
+     }
+    }
+   ],
+   "usedBy": [
+    "studies"
+   ]
+  },
+  {
+   "key": "problems/cld-ecal-granularity.yaml",
+   "name": "cld-ecal-granularity",
+   "title": "How fine should the CLD ECAL barrel cells be?",
+   "note": "How fine should the CLD ECAL barrel cells be? Finer cells measure the direction of a photon better, but every photon fires more cells, and each cell is a readout channel. Both are measured on simulated 10 GeV photons by evaluators/calo_photon.py.\n\nThe studies cld-ecal-*.yaml search the cell size, on as many events and from the seed each gives:\n\nNeeds the Key4hep environment; about 7 minutes per candidate of 1000 photons on one core.",
+   "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
+   "rules": [],
+   "parameters": [
+    {
+     "name": "ecal_cell_size",
+     "title": "ECAL cell size",
+     "unit": "mm",
+     "type": "continuous",
+     "default": {
+      "from": "geometry"
+     },
+     "targets": {
+      "geometry": "ECal_cell_size"
+     }
+    }
+   ],
+   "samples": [
+    {
+     "name": "gamma_10gev",
+     "title": "10 GeV γ",
+     "file": null,
+     "particle": "gamma",
+     "energy": {
+      "value": 10,
+      "unit": "GeV"
+     },
+     "direction": {
+      "distribution": "uniform",
+      "theta": [
+       80,
+       100
+      ],
+      "phi": [
+       0,
+       360
+      ],
+      "unit": "deg"
+     },
+     "input": null,
+     "stages": [
+      "generation",
+      "simulation"
+     ]
+    }
+   ],
+   "includes": [],
+   "bindings": [
+    {
+     "binding": "calo.photon",
+     "evaluator": "calo.photon",
+     "implementation": "evaluators/calo_photon.py:CaloPhoton",
+     "required": false,
+     "samples": [
+      "gamma_10gev"
+     ],
+     "collections": {
+      "hits": "ECalBarrelCollection"
+     },
+     "settings": {
+      "threshold": {
+       "value": 70,
+       "unit": "keV"
+      }
+     },
+     "upstream": [],
+     "example": {
+      "yaml": "evaluators:\n  calo.photon:\n    implementation: evaluators/calo_photon.py:CaloPhoton\n    stage: simulation\n    collections: {hits: ECalBarrelCollection}\n    settings: {threshold: {value: 70, unit: keV}}\n",
+      "needs": {
+       "rules": false,
+       "parameters": []
+      }
+     }
+    }
+   ],
+   "usedBy": [
+    "studies"
+   ]
+  },
+  {
+   "key": "problems/cld-ecal-hottest-cell.yaml",
+   "name": "cld-ecal-hottest-cell",
+   "title": "The CLD ECAL cell size, measured by the evaluator of the guide \"Write a performance metric\" (evaluators/hottest_cell.py) beside calo.photon",
+   "note": "The CLD ECAL cell size, measured by the evaluator of the guide \"Write a performance metric\" (evaluators/hottest_cell.py) beside calo.photon.",
+   "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
+   "rules": [],
+   "parameters": [
+    {
+     "name": "ecal_cell_size",
+     "title": "ECAL cell size",
+     "unit": "mm",
+     "type": "continuous",
+     "default": {
+      "from": "geometry"
+     },
+     "targets": {
+      "geometry": "ECal_cell_size"
+     }
+    }
+   ],
+   "samples": [
+    {
+     "name": "gamma_10gev",
+     "title": "10 GeV γ",
+     "file": null,
+     "particle": "gamma",
+     "energy": {
+      "value": 10,
+      "unit": "GeV"
+     },
+     "direction": {
+      "distribution": "uniform",
+      "theta": [
+       80,
+       100
+      ],
+      "phi": [
+       0,
+       360
+      ],
+      "unit": "deg"
+     },
+     "input": null,
+     "stages": [
+      "generation",
+      "simulation"
+     ]
+    }
+   ],
+   "includes": [],
+   "bindings": [
+    {
+     "binding": "calo.photon",
+     "evaluator": "calo.photon",
+     "implementation": "evaluators/calo_photon.py:CaloPhoton",
+     "required": false,
+     "samples": [
+      "gamma_10gev"
+     ],
+     "collections": {
+      "hits": "ECalBarrelCollection"
+     },
+     "settings": {
+      "threshold": {
+       "value": 70,
+       "unit": "keV"
+      }
+     },
+     "upstream": [],
+     "example": {
+      "yaml": "evaluators:\n  calo.photon:\n    implementation: evaluators/calo_photon.py:CaloPhoton\n    stage: simulation\n    collections: {hits: ECalBarrelCollection}\n    settings: {threshold: {value: 70, unit: keV}}\n",
+      "needs": {
+       "rules": false,
+       "parameters": []
+      }
+     }
+    },
+    {
+     "binding": "calo.hottest_cell",
+     "evaluator": "calo.hottest_cell",
+     "implementation": "evaluators/hottest_cell.py:HottestCell",
+     "required": false,
+     "samples": [
+      "gamma_10gev"
+     ],
+     "collections": {
+      "hits": "ECalBarrelCollection"
+     },
+     "settings": {},
+     "upstream": [],
+     "example": {
+      "yaml": "evaluators:\n  calo.hottest_cell:\n    implementation: evaluators/hottest_cell.py:HottestCell\n    stage: simulation\n    collections: {hits: ECalBarrelCollection}\n",
+      "needs": {
+       "rules": false,
+       "parameters": []
+      }
+     }
+    }
+   ],
+   "usedBy": [
+    "studies"
+   ]
+  },
+  {
+   "key": "problems/cld-ecal-photon-energies.yaml",
+   "name": "cld-ecal-photon-energies",
+   "title": "How fine should the CLD ECAL barrel cells be for photons of 10 and of 50 GeV?",
+   "note": "How fine should the CLD ECAL barrel cells be for photons of 10 and of 50 GeV? The same question as cld-ecal-granularity.yaml, asked of two photon energies at once: the angular residual of each, and the number of cells the harder photons fire. Both samples share their stages and say only what differs, the energy; how many events of each a candidate is evaluated on is the study's (studies/cld-ecal-photon-energies.yaml), each sample's seeds its own, derived from the study's seed.\n\nNeeds the Key4hep environment (ddsim, podio, $K4GEO); about 5 minutes per sample and candidate on one core.",
+   "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
+   "rules": [],
+   "parameters": [
+    {
+     "name": "ecal_cell_size",
+     "title": "ECAL cell size",
+     "unit": "mm",
+     "type": "continuous",
+     "default": {
+      "from": "geometry"
+     },
+     "targets": {
+      "geometry": "ECal_cell_size"
+     }
+    }
+   ],
+   "samples": [
+    {
+     "name": "gamma_10gev",
+     "title": "10 GeV γ",
+     "file": null,
+     "particle": "gamma",
+     "energy": {
+      "value": 10,
+      "unit": "GeV"
+     },
+     "direction": {
+      "distribution": "uniform",
+      "theta": [
+       80,
+       100
+      ],
+      "phi": [
+       0,
+       360
+      ],
+      "unit": "deg"
+     },
+     "input": null,
+     "stages": [
+      "generation",
+      "simulation"
+     ]
+    },
+    {
+     "name": "gamma_50gev",
+     "title": "50 GeV γ",
+     "file": null,
+     "particle": "gamma",
+     "energy": {
+      "value": 50,
+      "unit": "GeV"
+     },
+     "direction": {
+      "distribution": "uniform",
+      "theta": [
+       80,
+       100
+      ],
+      "phi": [
+       0,
+       360
+      ],
+      "unit": "deg"
+     },
+     "input": null,
+     "stages": [
+      "generation",
+      "simulation"
+     ]
+    }
+   ],
+   "includes": [],
+   "bindings": [
+    {
+     "binding": "calo.photon",
+     "evaluator": "calo.photon",
+     "implementation": "evaluators/calo_photon.py:CaloPhoton",
+     "required": false,
+     "samples": [
+      "gamma_10gev",
+      "gamma_50gev"
+     ],
+     "collections": {
+      "hits": "ECalBarrelCollection"
+     },
+     "settings": {
+      "threshold": {
+       "value": 70,
+       "unit": "keV"
+      }
+     },
+     "upstream": [],
+     "example": {
+      "yaml": "evaluators:\n  calo.photon:\n    implementation: evaluators/calo_photon.py:CaloPhoton\n    stage: simulation\n    samples: [gamma_10gev, gamma_50gev]\n    collections: {hits: ECalBarrelCollection}\n    settings: {threshold: {value: 70, unit: keV}}\n",
+      "needs": {
+       "rules": false,
+       "parameters": []
+      }
+     }
+    }
+   ],
+   "usedBy": [
+    "studies"
+   ]
+  },
+  {
+   "key": "problems/cld-ecal-pi0-reco.yaml",
+   "name": "cld-ecal-pi0-reco",
+   "title": "How fine must the CLD ECAL barrel cells be for the particle flow to see the two photons of a neutral pion?",
+   "note": "How fine must the CLD ECAL barrel cells be for the particle flow to see the two photons of a neutral pion? A 50 GeV pi0 decays into two photons that reach the ECAL at least about 12 mm apart. CLD's reconstruction (CLDConfig, run by k4run) clusters the cells with Pandora: with fine cells it finds two photons, with coarse ones it merges them into one. The example evaluator pfo.pi0 measures how often each generated photon is reconstructed as a photon of its own (truth matched, so split showers do not count); ecal.channels the approximate readout cost.\n\nThe optimizer searches the cell size, as studies/cld-ecal-pi0-reco.yaml says, on as many events and from the seed that study gives:\n\nNeeds the Key4hep environment (ddsim, k4run, podio, $K4GEO, $CLDCONFIG).",
+   "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
+   "rules": [],
+   "parameters": [
+    {
+     "name": "ecal_cell_size",
+     "title": "ECAL cell size",
+     "unit": "mm",
+     "type": "continuous",
+     "default": {
+      "from": "geometry"
+     },
+     "targets": {
+      "geometry": "ECal_cell_size",
+      "evaluators": {
+       "readout": "cell_size"
+      }
+     }
+    }
+   ],
+   "samples": [
+    {
+     "name": "pi0_50gev",
+     "title": "50 GeV π⁰",
+     "file": null,
+     "particle": "pi0",
+     "energy": {
+      "value": 50,
+      "unit": "GeV"
+     },
+     "direction": {
+      "distribution": "uniform",
+      "theta": [
+       80,
+       100
+      ],
+      "phi": [
+       0,
+       360
+      ],
+      "unit": "deg"
+     },
+     "input": null,
+     "stages": [
+      "generation",
+      "simulation",
+      "reconstruction"
+     ]
+    }
+   ],
+   "includes": [],
+   "bindings": [
+    {
+     "binding": "pfo.pi0",
+     "evaluator": "pfo.pi0",
+     "implementation": "evaluators/pfo_pi0.py:PfoPi0",
+     "required": false,
+     "samples": [
+      "pi0_50gev"
+     ],
+     "collections": {
+      "pfos": "PandoraPFOs"
+     },
+     "settings": {
+      "min_energy": {
+       "value": 1,
+       "unit": "GeV"
+      }
+     },
+     "upstream": [],
+     "example": {
+      "yaml": "evaluators:\n  pfo.pi0:\n    implementation: evaluators/pfo_pi0.py:PfoPi0\n    stage: reconstruction\n    collections: {pfos: PandoraPFOs}\n    settings: {min_energy: {value: 1, unit: GeV}}\n",
+      "needs": {
+       "rules": false,
+       "parameters": []
+      }
+     }
+    },
+    {
+     "binding": "readout",
+     "evaluator": "ecal.channels",
+     "implementation": "evaluators/ecal_channels.py:EcalChannels",
+     "required": false,
+     "samples": [],
+     "collections": {},
+     "settings": {
+      "layers": 40,
+      "radius": {
+       "value": 2150,
+       "unit": "mm"
+      },
+      "length": {
+       "value": 4420,
+       "unit": "mm"
+      }
+     },
+     "upstream": [],
+     "example": {
+      "yaml": "evaluators:\n  readout:\n    implementation: evaluators/ecal_channels.py:EcalChannels\n    settings: {layers: 40, radius: {value: 2150, unit: mm}, length: {value: 4420, unit: mm}}\n",
+      "needs": {
+       "rules": false,
+       "parameters": [
+        "ecal_cell_size"
+       ]
+      }
+     }
+    }
+   ],
+   "usedBy": [
+    "studies"
+   ]
+  },
+  {
+   "key": "problems/cld-ecal-pi0-rejection.yaml",
+   "name": "cld-ecal-pi0-rejection",
+   "title": "How fine must the CLD ECAL barrel cells be to tell a photon from a pi0?",
+   "note": "How fine must the CLD ECAL barrel cells be to tell a photon from a pi0? A 50 GeV pi0 decays into two photons that reach the ECAL at least about 12 mm apart: cells finer than that see two showers where coarser cells see one wide photon. Finer cells reject more pi0s, but every cell is a readout channel. The example evaluators measure both: the rejection from simulated showers, without reconstruction, and an approximate channel count.\n\nThe optimizer searches the cell size, as studies/cld-ecal-pi0-rejection.yaml says, on as many events of each sample and from the seed that study gives:\n\nNeeds the Key4hep environment (ddsim, podio, $K4GEO); about 11 minutes per sample on one core.",
+   "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
+   "rules": [],
+   "parameters": [
+    {
+     "name": "ecal_cell_size",
+     "title": "ECAL cell size",
+     "unit": "mm",
+     "type": "continuous",
+     "default": {
+      "from": "geometry"
+     },
+     "targets": {
+      "geometry": "ECal_cell_size",
+      "evaluators": {
+       "readout": "cell_size"
+      }
+     }
+    }
+   ],
+   "samples": [
+    {
+     "name": "gamma_50gev",
+     "title": "50 GeV γ",
+     "file": null,
+     "particle": "gamma",
+     "energy": {
+      "value": 50,
+      "unit": "GeV"
+     },
+     "direction": {
+      "distribution": "uniform",
+      "theta": [
+       80,
+       100
+      ],
+      "phi": [
+       0,
+       360
+      ],
+      "unit": "deg"
+     },
+     "input": null,
+     "stages": [
+      "generation",
+      "simulation"
+     ]
+    },
+    {
+     "name": "pi0_50gev",
+     "title": "50 GeV π⁰",
+     "file": null,
+     "particle": "pi0",
+     "energy": {
+      "value": 50,
+      "unit": "GeV"
+     },
+     "direction": {
+      "distribution": "uniform",
+      "theta": [
+       80,
+       100
+      ],
+      "phi": [
+       0,
+       360
+      ],
+      "unit": "deg"
+     },
+     "input": null,
+     "stages": [
+      "generation",
+      "simulation"
+     ]
+    }
+   ],
+   "includes": [],
+   "bindings": [
+    {
+     "binding": "calo.shower_shape",
+     "evaluator": "calo.shower_shape",
+     "implementation": "evaluators/shower_shape.py:ShowerShape",
+     "required": false,
+     "samples": [
+      "gamma_50gev",
+      "pi0_50gev"
+     ],
+     "collections": {
+      "hits": "ECalBarrelCollection"
+     },
+     "settings": {
+      "threshold": {
+       "value": 70,
+       "unit": "keV"
+      },
+      "radius": {
+       "value": 10,
+       "unit": "mm"
+      },
+      "bins": {
+       "low": 0,
+       "high": 1,
+       "count": 1000
+      }
+     },
+     "upstream": [],
+     "example": {
+      "yaml": "evaluators:\n  calo.shower_shape:\n    implementation: evaluators/shower_shape.py:ShowerShape\n    stage: simulation\n    samples: [gamma_50gev, pi0_50gev]\n    collections: {hits: ECalBarrelCollection}\n    settings: {threshold: {value: 70, unit: keV}, radius: {value: 10, unit: mm}, bins: {low: 0, high: 1, count: 1000}}\n",
+      "needs": {
+       "rules": false,
+       "parameters": []
+      }
+     }
+    },
+    {
+     "binding": "pi0_rejection",
+     "evaluator": "calo.separation",
+     "implementation": "evaluators/separation.py:Separation",
+     "required": false,
+     "samples": [
+      "gamma_50gev",
+      "pi0_50gev"
+     ],
+     "collections": {},
+     "settings": {
+      "signal_efficiency": 0.9
+     },
+     "upstream": [
+      "calo.shower_shape"
+     ],
+     "example": {
+      "yaml": "evaluators:\n  calo.shower_shape:\n    implementation: evaluators/shower_shape.py:ShowerShape\n    stage: simulation\n    samples: [gamma_50gev, pi0_50gev]\n    collections: {hits: ECalBarrelCollection}\n    settings: {threshold: {value: 70, unit: keV}, radius: {value: 10, unit: mm}, bins: {low: 0, high: 1, count: 1000}}\n  pi0_rejection:\n    implementation: evaluators/separation.py:Separation\n    roles:\n      signal: {sample: gamma_50gev, evaluator: calo.shower_shape}\n      background: {sample: pi0_50gev, evaluator: calo.shower_shape}\n    settings: {signal_efficiency: 0.9}\n",
+      "needs": {
+       "rules": false,
+       "parameters": []
+      }
+     }
+    },
+    {
+     "binding": "readout",
+     "evaluator": "ecal.channels",
+     "implementation": "evaluators/ecal_channels.py:EcalChannels",
+     "required": false,
+     "samples": [],
+     "collections": {},
+     "settings": {
+      "layers": 40,
+      "radius": {
+       "value": 2150,
+       "unit": "mm"
+      },
+      "length": {
+       "value": 4420,
+       "unit": "mm"
+      }
+     },
+     "upstream": [],
+     "example": {
+      "yaml": "evaluators:\n  readout:\n    implementation: evaluators/ecal_channels.py:EcalChannels\n    settings: {layers: 40, radius: {value: 2150, unit: mm}, length: {value: 4420, unit: mm}}\n",
+      "needs": {
+       "rules": false,
+       "parameters": [
+        "ecal_cell_size"
+       ]
+      }
+     }
+    }
+   ],
+   "usedBy": [
+    "studies"
+   ]
+  },
+  {
+   "key": "problems/cld-pi0-pandora.yaml",
+   "name": "cld-pi0-pandora",
+   "title": "Does Pandora's photon clustering keep the two photons of a neutral pion apart?",
+   "note": "Does Pandora's photon clustering keep the two photons of a neutral pion apart? CLD's reconstruction (CLDConfig, run by k4run) reads Pandora's settings from an XML file of its directory, PandoraSettingsCLD/PandoraSettingsDefault.xml. A parameter sets a value there: the largest distance (in mm, as Pandora reads it) at which the cone clustering of its photon reconstruction still approaches a hit to a cluster, 250 in CLD. k4opt writes each candidate's value into the candidate's own copy of the directory, never into CLDConfig itself. On 50 GeV neutral pions the value changes nothing (see studies/cld-pi0-pandora.yaml): the problem shows how an XML setting is bound, not a setting worth optimizing.\n\nThe geometry and the simulation are the same for every candidate, so one simulation serves them all: only the reconstruction runs again. pfo.pi0 measures how often each generated photon is reconstructed as a photon of its own.\n\nEach trial's record says what it set (samples.pi0_50gev.stages.reconstruction.edits: the file, the expression, where it lies, the value before and after) and that the job opened its copy.\n\nNeeds the Key4hep environment (ddsim, k4run, podio, $K4GEO, $CLDCONFIG).",
+   "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
+   "rules": [],
+   "parameters": [
+    {
+     "name": "photon_cone_separation",
+     "title": "Photon cone separation",
+     "unit": null,
+     "type": "continuous",
+     "default": 250.0,
+     "targets": {
+      "reconstruction": {
+       "file": "PandoraSettingsCLD/PandoraSettingsDefault.xml",
+       "xpath": "//algorithm[@description='PhotonClusterFormation']/ConeApproachMaxSeparation",
+       "samples": [
+        "pi0_50gev"
+       ]
+      }
+     }
+    }
+   ],
+   "samples": [
+    {
+     "name": "pi0_50gev",
+     "title": "50 GeV π⁰",
+     "file": null,
+     "particle": "pi0",
+     "energy": {
+      "value": 50,
+      "unit": "GeV"
+     },
+     "direction": {
+      "distribution": "uniform",
+      "theta": [
+       80,
+       100
+      ],
+      "phi": [
+       0,
+       360
+      ],
+      "unit": "deg"
+     },
+     "input": null,
+     "stages": [
+      "generation",
+      "simulation",
+      "reconstruction"
+     ]
+    }
+   ],
+   "includes": [],
+   "bindings": [
+    {
+     "binding": "pfo.pi0",
+     "evaluator": "pfo.pi0",
+     "implementation": "evaluators/pfo_pi0.py:PfoPi0",
+     "required": false,
+     "samples": [
+      "pi0_50gev"
+     ],
+     "collections": {
+      "pfos": "PandoraPFOs"
+     },
+     "settings": {
+      "min_energy": {
+       "value": 1,
+       "unit": "GeV"
+      }
+     },
+     "upstream": [],
+     "example": {
+      "yaml": "evaluators:\n  pfo.pi0:\n    implementation: evaluators/pfo_pi0.py:PfoPi0\n    stage: reconstruction\n    collections: {pfos: PandoraPFOs}\n    settings: {min_energy: {value: 1, unit: GeV}}\n",
+      "needs": {
+       "rules": false,
+       "parameters": []
+      }
+     }
+    }
+   ],
+   "usedBy": [
+    "studies"
+   ]
+  },
+  {
+   "key": "problems/cld-pi0.yaml",
+   "name": "cld-pi0",
+   "title": "How well does CLD resolve the two photons of a 50 GeV neutral pion, and at what readout cost?",
+   "note": "How well does CLD resolve the two photons of a 50 GeV neutral pion, and at what readout cost? This problem says what is evaluated and how it is measured: two parameters with CLD's values as their defaults, one sample, two evaluators. What to optimize of it, and how, is a study's: studies/cld-pi0-*.yaml search it broadly or narrowly, for the photons or for the cost, on a grid, by a strategy of one's own, or nested, the threshold tuned for each cell size.\n\nThe problem holds no event count and no seed: how many events a candidate is evaluated on is a study's, so the same problem is searched on few events (studies/cld-pi0-explore.yaml, 200) and a candidate of it checked on many (studies/cld-pi0-check.yaml, 2000).\n\nIt is made of fragments of this workspace (paths relative to its root, the directory of .k4opt-root). See what k4opt reads, and what a candidate runs, with\n\nand evaluate one candidate, on many events, with a study that fixes it:\n\nNeeds the Key4hep environment (ddsim, k4run, podio, $K4GEO, $CLDCONFIG).",
+   "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
+   "rules": [],
+   "parameters": [
+    {
+     "name": "ecal_cell_size",
+     "title": "ECAL cell size",
+     "unit": "mm",
+     "type": "continuous",
+     "default": {
+      "from": "geometry"
+     },
+     "targets": {
+      "geometry": "ECal_cell_size",
+      "evaluators": {
+       "readout": "cell_size"
+      }
+     }
+    },
+    {
+     "name": "ecal_mip_threshold",
+     "title": "Pandora ECAL hit threshold",
+     "unit": null,
+     "type": "continuous",
+     "default": 0.5,
+     "targets": {
+      "reconstruction": {
+       "option": "MyDDMarlinPandora_10ns.Parameters[ECalMipThreshold]",
+       "samples": [
+        "pi0_50gev"
+       ]
+      }
+     }
+    }
+   ],
+   "samples": [
+    {
+     "name": "pi0_50gev",
+     "title": "50 GeV π⁰",
+     "file": "samples/pi0.yaml",
+     "particle": "pi0",
+     "energy": {
+      "value": 50,
+      "unit": "GeV"
+     },
+     "direction": {
+      "distribution": "uniform",
+      "theta": [
+       80,
+       100
+      ],
+      "phi": [
+       0,
+       360
+      ],
+      "unit": "deg"
+     },
+     "input": null,
+     "stages": [
+      "generation",
+      "simulation",
+      "reconstruction"
+     ]
+    }
+   ],
+   "includes": [
+    "parameters/cld/geometry.yaml",
+    "parameters/cld/pandora.yaml"
+   ],
+   "bindings": [
+    {
+     "binding": "pi0",
+     "evaluator": "pfo.pi0",
+     "implementation": "evaluators/pfo_pi0.py:PfoPi0",
+     "required": false,
+     "samples": [
+      "pi0_50gev"
+     ],
+     "collections": {
+      "pfos": "PandoraPFOs"
+     },
+     "settings": {
+      "min_energy": {
+       "value": 1,
+       "unit": "GeV"
+      }
+     },
+     "upstream": [],
+     "example": {
+      "yaml": "evaluators:\n  pi0:\n    implementation: evaluators/pfo_pi0.py:PfoPi0\n    stage: reconstruction\n    collections: {pfos: PandoraPFOs}\n    settings: {min_energy: {value: 1, unit: GeV}}\n",
+      "needs": {
+       "rules": false,
+       "parameters": []
+      }
+     }
+    },
+    {
+     "binding": "readout",
+     "evaluator": "ecal.channels",
+     "implementation": "evaluators/ecal_channels.py:EcalChannels",
+     "required": false,
+     "samples": [],
+     "collections": {},
+     "settings": {
+      "layers": 40,
+      "radius": {
+       "value": 2150,
+       "unit": "mm"
+      },
+      "length": {
+       "value": 4420,
+       "unit": "mm"
+      }
+     },
+     "upstream": [],
+     "example": {
+      "yaml": "evaluators:\n  readout:\n    implementation: evaluators/ecal_channels.py:EcalChannels\n    settings: {layers: 40, radius: {value: 2150, unit: mm}, length: {value: 4420, unit: mm}}\n",
+      "needs": {
+       "rules": false,
+       "parameters": [
+        "ecal_cell_size"
+       ]
+      }
+     }
+    }
+   ],
+   "usedBy": [
+    "studies"
+   ]
+  }
+ ],
+ "samples": [
+  {
+   "key": "samples/pi0.yaml",
+   "title": "Neutral pions, 50 GeV",
+   "note": "50 GeV neutral pions in the CLD barrel, simulated (ddsim, the default) and reconstructed with CLD's own reconstruction (k4run, the default). How many of them a candidate is evaluated on, and from which seed, is each study's (seed:, events: {pi0_50gev: N}): the sample says only what the events are.",
+   "members": [
+    {
+     "name": "pi0_50gev",
+     "title": "50 GeV π⁰",
+     "file": "samples/pi0.yaml",
+     "particle": "pi0",
+     "energy": {
+      "value": 50,
+      "unit": "GeV"
+     },
+     "direction": {
+      "distribution": "uniform",
+      "theta": [
+       80,
+       100
+      ],
+      "phi": [
+       0,
+       360
+      ],
+      "unit": "deg"
+     },
+     "input": null,
+     "stages": [
+      "generation",
+      "simulation",
+      "reconstruction"
+     ]
+    }
+   ],
+   "usedBy": [
+    "problems/cld-pi0.yaml"
+   ]
+  }
+ ],
+ "evaluators": [
+  {
+   "key": "calo.hottest_cell",
+   "title": "The share of a photon's ECAL barrel energy that its most energetic cell holds",
+   "version": "1",
+   "file": "evaluators/hottest_cell.py",
+   "class": "HottestCell",
+   "helpers": [],
+   "summary": "The share of a photon's ECAL barrel energy that its most energetic cell holds.",
+   "applies": null,
+   "stage": "simulation",
+   "collections": [
+    {
+     "name": "hits",
+     "type": "SimCalorimeterHit",
+     "default": null
+    }
+   ],
+   "roles": [],
+   "settings": [],
+   "metrics": [
+    {
+     "stage": "simulation",
+     "name": "ecal_barrel.hottest_cell_fraction",
+     "unit": "1"
+    }
+   ],
+   "artifacts": [],
+   "incomplete": [],
+   "usedBy": [
+    {
+     "problem": "problems/cld-ecal-hottest-cell.yaml",
+     "binding": "calo.hottest_cell"
+    }
+   ]
+  },
+  {
+   "key": "calo.photon",
+   "title": "Example evaluator `calo.photon`: how well the ECAL measures a photon's direction, and how many cells it fires doing so",
+   "version": "1",
+   "file": "evaluators/calo_photon.py",
+   "class": "CaloPhoton",
+   "helpers": [],
+   "summary": "Example evaluator `calo.photon`: how well the ECAL measures a photon's direction, and how many cells it fires doing so.",
+   "applies": null,
+   "stage": "simulation",
+   "collections": [
+    {
+     "name": "hits",
+     "type": "SimCalorimeterHit",
+     "default": null
+    },
+    {
+     "name": "particles",
+     "type": "MCParticle",
+     "default": "MCParticles"
+    }
+   ],
+   "roles": [],
+   "settings": [
+    {
+     "name": "threshold",
+     "type": "number",
+     "unit": "GeV",
+     "required": true
+    }
+   ],
+   "metrics": [
+    {
+     "stage": "simulation",
+     "name": "ecal_barrel.angular_residual",
+     "unit": "mrad"
+    },
+    {
+     "stage": "simulation",
+     "name": "ecal_barrel.fired_cells",
+     "unit": "1"
+    }
+   ],
+   "artifacts": [],
+   "incomplete": [],
+   "usedBy": [
+    {
+     "problem": "problems/cld-ecal-bindings.yaml",
+     "binding": "calo.photon"
+    },
+    {
+     "problem": "problems/cld-ecal-granularity.yaml",
+     "binding": "calo.photon"
+    },
+    {
+     "problem": "problems/cld-ecal-hottest-cell.yaml",
+     "binding": "calo.photon"
+    },
+    {
+     "problem": "problems/cld-ecal-photon-energies.yaml",
+     "binding": "calo.photon"
+    }
+   ]
+  },
+  {
+   "key": "calo.separation",
+   "title": "Toy binned pi0 rejection at a requested photon efficiency, without systematics",
+   "version": "1",
+   "file": "evaluators/separation.py",
+   "class": "Separation",
+   "helpers": [],
+   "summary": "Toy binned pi0 rejection at a requested photon efficiency, without systematics.",
+   "applies": null,
+   "stage": null,
+   "collections": [],
+   "roles": [
+    {
+     "name": "signal",
+     "many": false,
+     "stage": null,
+     "metrics": [],
+     "artifacts": [
+      "histogram"
+     ]
+    },
+    {
+     "name": "background",
+     "many": false,
+     "stage": null,
+     "metrics": [],
+     "artifacts": [
+      "histogram"
+     ]
+    }
+   ],
+   "settings": [
+    {
+     "name": "signal_efficiency",
+     "type": "float",
+     "unit": null,
+     "required": true
+    }
+   ],
+   "metrics": [
+    {
+     "stage": "analysis",
+     "name": "background_rejection",
+     "unit": "1"
+    },
+    {
+     "stage": "analysis",
+     "name": "signal_efficiency",
+     "unit": "1"
+    },
+    {
+     "stage": "analysis",
+     "name": "cut",
+     "unit": "1"
+    }
+   ],
+   "artifacts": [],
+   "incomplete": [],
+   "usedBy": [
+    {
+     "problem": "problems/cld-ecal-pi0-rejection.yaml",
+     "binding": "pi0_rejection"
+    }
+   ]
+  },
+  {
+   "key": "calo.shower_shape",
+   "title": "Toy ECAL halo fractions for photon/pi0 gun samples, before reconstruction",
+   "version": "1",
+   "file": "evaluators/shower_shape.py",
+   "class": "ShowerShape",
+   "helpers": [],
+   "summary": "Toy ECAL halo fractions for photon/pi0 gun samples, before reconstruction.",
+   "applies": null,
+   "stage": "simulation",
+   "collections": [
+    {
+     "name": "hits",
+     "type": "SimCalorimeterHit",
+     "default": null
+    }
+   ],
+   "roles": [],
+   "settings": [
+    {
+     "name": "threshold",
+     "type": "number",
+     "unit": "GeV",
+     "required": true
+    },
+    {
+     "name": "radius",
+     "type": "number",
+     "unit": "mm",
+     "required": true
+    },
+    {
+     "name": "bins",
+     "type": "dict",
+     "unit": null,
+     "required": true
+    }
+   ],
+   "metrics": [
+    {
+     "stage": "simulation",
+     "name": "ecal_barrel.halo_fraction",
+     "unit": "1"
+    }
+   ],
+   "artifacts": [
+    {
+     "name": "histogram",
+     "about": "halo fractions: JSON edges, counts, underflow, overflow"
+    }
+   ],
+   "incomplete": [],
+   "usedBy": [
+    {
+     "problem": "problems/cld-ecal-pi0-rejection.yaml",
+     "binding": "calo.shower_shape"
+    }
+   ]
+  },
+  {
+   "key": "ecal.channels",
+   "title": "Approximate cylindrical ECAL barrel channel cost, not a count from detector segmentation",
+   "version": "1",
+   "file": "evaluators/ecal_channels.py",
+   "class": "EcalChannels",
+   "helpers": [],
+   "summary": "Approximate cylindrical ECAL barrel channel cost, not a count from detector segmentation.",
+   "applies": null,
+   "stage": null,
+   "collections": [],
+   "roles": [],
+   "settings": [
+    {
+     "name": "layers",
+     "type": "int",
+     "unit": null,
+     "required": true
+    },
+    {
+     "name": "radius",
+     "type": "number",
+     "unit": "mm",
+     "required": true
+    },
+    {
+     "name": "length",
+     "type": "number",
+     "unit": "mm",
+     "required": true
+    },
+    {
+     "name": "cell_size",
+     "type": "number",
+     "unit": "mm",
+     "required": true
+    }
+   ],
+   "metrics": [
+    {
+     "stage": "geometry",
+     "name": "ecal_barrel.channels",
+     "unit": "1"
+    }
+   ],
+   "artifacts": [],
+   "incomplete": [],
+   "usedBy": [
+    {
+     "problem": "problems/cld-ecal-pi0-reco.yaml",
+     "binding": "readout"
+    },
+    {
+     "problem": "problems/cld-ecal-pi0-rejection.yaml",
+     "binding": "readout"
+    },
+    {
+     "problem": "problems/cld-pi0.yaml",
+     "binding": "readout"
+    }
+   ]
+  },
+  {
+   "key": "pfo.pi0",
+   "title": "Example evaluator `pfo.pi0`: how often the particle flow reconstructs each of the two photons of a neutral pion as a photon of its own, and how many photons it finds",
+   "version": "1",
+   "file": "evaluators/pfo_pi0.py",
+   "class": "PfoPi0",
+   "helpers": [],
+   "summary": "Example evaluator `pfo.pi0`: how often the particle flow reconstructs each of the two photons of a neutral pion as a photon of its own, and how many photons it finds.",
+   "applies": null,
+   "stage": "reconstruction",
+   "collections": [
+    {
+     "name": "pfos",
+     "type": "ReconstructedParticle",
+     "default": null
+    },
+    {
+     "name": "particles",
+     "type": "MCParticle",
+     "default": "MCParticles"
+    },
+    {
+     "name": "links",
+     "type": "Link<ReconstructedParticle,MCParticle>",
+     "default": "RecoMCTruthLink"
+    }
+   ],
+   "roles": [],
+   "settings": [
+    {
+     "name": "min_energy",
+     "type": "number",
+     "unit": "GeV",
+     "required": true
+    }
+   ],
+   "metrics": [
+    {
+     "stage": "reconstruction",
+     "name": "pi0.resolved",
+     "unit": "1"
+    },
+    {
+     "stage": "reconstruction",
+     "name": "pi0.photons",
+     "unit": "1"
+    }
+   ],
+   "artifacts": [],
+   "incomplete": [],
+   "usedBy": [
+    {
+     "problem": "problems/cld-ecal-pi0-reco.yaml",
+     "binding": "pfo.pi0"
+    },
+    {
+     "problem": "problems/cld-pi0-pandora.yaml",
+     "binding": "pfo.pi0"
+    },
+    {
+     "problem": "problems/cld-pi0.yaml",
+     "binding": "pi0"
+    }
+   ]
+  }
+ ]
+}

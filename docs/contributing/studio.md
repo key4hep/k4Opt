@@ -120,6 +120,9 @@ K4OPT_WRITE_STUDIO=1 python -m pytest tests/unit/visualization/test_studio.py
 
 Without the variable, the same test fails while that is not current.
 
+`studio/tests/hub.json`, the catalog of a k4OptHub, is written in the same way by
+`tests/unit/docs/test_hub_catalog.py`, after a change of `scripts/hub_inventory.py` or of `examples/workspace`.
+
 ## The container
 
 ```bash
@@ -137,6 +140,9 @@ Nginx passes on three kinds of files, below `/data/`: the catalog, the snapshots
 effects. It asks for
 them by their names alone, without anything of the reader's request, and keeps those it read at hand while
 the publication does not answer. `STUDIO_PUBLICATION` names another publication, by its address.
+
+It passes on the catalog of k4OptHub in the same way, as `/data/hub.json`. This documentation publishes that file
+([The k4OptHub catalog](documentation.md)); `STUDIO_HUB` names another one, by the full address of the file.
 
 ## Deployment on CERN OpenShift
 

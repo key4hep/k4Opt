@@ -35,6 +35,9 @@ spec:
             # serves it from EOS. Whatever it names is read by everyone.
             - name: STUDIO_PUBLICATION
               value: "https://k4opt-data.web.cern.ch"
+            # The catalog of k4OptHub, which k4Opt's documentation publishes
+            - name: STUDIO_HUB
+              value: "https://key4hep.github.io/k4Opt/hub/hub.json"
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 NAME, NAMESPACE, PORT, HEALTH = "k4opt-dashboard", "k4opt", 8080, "/healthz"
 IMAGE = "ghcr.io/key4hep/k4opt-dashboard"
 DATA = "https://k4opt-data.web.cern.ch"
+HUB = "https://key4hep.github.io/k4Opt/hub/hub.json"
 
 
 def manifest(name: str) -> dict[str, Any]:
@@ -50,7 +51,10 @@ def test_the_manifests_name_one_service_on_one_port_with_its_health_probes() -> 
         "capabilities": {"drop": ["ALL"]},
     }
     assert set(container["resources"]) == {"requests", "limits"}
-    assert {e["name"]: e["value"] for e in container["env"]} == {"STUDIO_PUBLICATION": DATA}
+    assert {e["name"]: e["value"] for e in container["env"]} == {
+        "STUDIO_PUBLICATION": DATA,
+        "STUDIO_HUB": HUB,
+    }
     (mount,), (volume,) = container["volumeMounts"], pod["volumes"]
     assert mount == {"name": volume["name"], "mountPath": "/tmp"} and "emptyDir" in volume
     assert deployment["spec"]["selector"]["matchLabels"] == service["spec"]["selector"]
@@ -87,11 +91,11 @@ def test_the_server_passes_on_the_files_k4opt_publishes_and_no_others() -> None:
     from k4opt.publication.catalog import sheet_path, snapshot_path
 
     nginx = (ROOT / "studio" / "nginx.conf").read_text()
-    (exact,) = re.findall(r"location = (/data/\S+) ", nginx)
+    exact, hub = re.findall(r"location = (/data/\S+) ", nginx)
     (pattern,) = re.findall(r'location ~ "(\^/data/[^"]+)"', nginx)
     passed = re.compile(pattern.replace("(?<", "(?P<"))
     study, digest = str(uuid.uuid4()), "0123456789abcdef" * 4
-    assert exact == f"/data/{CATALOG_NAME}"
+    assert exact == f"/data/{CATALOG_NAME}" and hub == "/data/hub.json"
     found = passed.search(f"/data/{snapshot_path(study, digest)}")
     assert found is not None and found["published"] == snapshot_path(study, digest)
     for other in (
@@ -120,19 +124,49 @@ def test_the_server_passes_on_the_files_k4opt_publishes_and_no_others() -> None:
 def test_the_container_starts_only_with_the_address_of_a_publication(
     tmp_path: Path, address: str | None, started: bool
 ) -> None:
+    done, written = start(tmp_path, STUDIO_PUBLICATION=address)
+    assert (done.returncode == 0) is started, done.stderr
+    assert started or "STUDIO_PUBLICATION" in done.stderr
+    if started:
+        assert f'$publication {{ default "{(address or DATA).rstrip("/")}"; }}' in written
+        assert f'$hub {{ default "{HUB}"; }}' in written
+        assert len(written.splitlines()) == 3
+
+
+@pytest.mark.parametrize(
+    ("address", "started"),
+    [
+        (None, True),
+        ("http://127.0.0.1:8000/some/hub.json", True),
+        ("https://key4hep.github.io/k4Opt/hub/", False),
+        ("key4hep.github.io/hub.json", False),
+        ("https://x/hub.json?of=me.json", False),
+        ("https://x/$uri.json", False),
+        ("https://x/\nroot.json", False),
+    ],
+)
+def test_the_container_starts_only_with_the_address_of_a_catalog_of_the_hub(
+    tmp_path: Path, address: str | None, started: bool
+) -> None:
+    done, written = start(tmp_path, STUDIO_HUB=address)
+    assert (done.returncode == 0) is started, done.stderr
+    assert started or "STUDIO_HUB" in done.stderr
+    if started:
+        assert f'$hub {{ default "{address or HUB}"; }}' in written
+
+
+def start(tmp_path: Path, **given: str | None) -> tuple[subprocess.CompletedProcess[str], str]:
+    """What start.sh said, and wrote for Nginx, with the variables ``given``."""
     script = (ROOT / "studio" / "start.sh").read_text().replace("/tmp/", f"{tmp_path}/")
     environment = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
     (tmp_path / "nginx").write_text("#!/bin/sh\n")
     (tmp_path / "nginx").chmod(0o755)
-    environment.pop("STUDIO_PUBLICATION", None)
-    if address is not None:
-        environment["STUDIO_PUBLICATION"] = address
+    for name in ("STUDIO_PUBLICATION", "STUDIO_HUB"):
+        environment.pop(name, None)
+    environment |= {name: address for name, address in given.items() if address is not None}
     done = subprocess.run(["sh", "-c", script], env=environment, capture_output=True, text=True)
-    assert (done.returncode == 0) is started, done.stderr
-    if started:
-        written = (tmp_path / "publication.conf").read_text()
-        assert f'default "{(address or DATA).rstrip("/")}";' in written
-        assert len(written.splitlines()) == 2
+    written = tmp_path / "publication.conf"
+    return done, written.read_text() if written.exists() else ""
 
 
 def test_the_planning_notes_never_reach_the_image() -> None:
@@ -157,6 +191,8 @@ def run_step(step: dict[str, Any], directory: Path, **environment: str) -> int:
         ("openshift/deployment.yaml", True),
         (".github/workflows/studio.yml", True),
         ("tests/unit/test_studio_container.py", True),
+        ("scripts/hub_inventory.py", True),
+        ("scripts/hub_catalog.py", True),
         ("k4opt/execution/_work.py", False),
         ("docs/index.md", False),
         ("tests/unit/auth/test_cli.py", False),

@@ -1,0 +1,146 @@
+import { describe, expect, it } from "vitest";
+import { linkToHub, readHubLink } from "../src/hub/link";
+import { entriesOf, readHub, sourceOf } from "../src/hub/read";
+import { indexHub, search } from "../src/hub/search";
+import { chainOf, closingQuestion, detectorOf, energiesOf, samplesOf } from "../src/hub/words";
+import written from "./hub.json";
+
+// biome-ignore lint/suspicious/noExplicitAny: a test changes any part of a catalog
+type Any = any;
+const changed = (change: (catalog: Any) => void) => {
+  const catalog: Any = structuredClone(written);
+  change(catalog);
+  return catalog;
+};
+const hub = readHub(written);
+const problem = (key: string) => {
+  const found = hub.problems.find((each) => each.key === key);
+  if (!found) throw new Error(`no ${key}`);
+  return found;
+};
+
+describe("the catalog k4Opt writes of a k4OptHub", () => {
+  it("is read with all it lists", () => {
+    expect(entriesOf(hub)).toHaveLength(
+      written.studies.length +
+        written.problems.length +
+        written.samples.length +
+        written.evaluators.length,
+    );
+    expect(new Set(entriesOf(hub).map(({ key }) => key)).size).toBe(entriesOf(hub).length);
+    expect(entriesOf(hub).filter(({ error }) => error !== null)).toEqual([]);
+    const [pi0] = problem("problems/cld-pi0.yaml").samples;
+    expect(pi0).toMatchObject({ particle: "pi0", energy: { value: 50, unit: "GeV" } });
+  });
+
+  it("may say more than Studio knows", () => {
+    const more = changed((catalog) => {
+      catalog.later = true;
+      catalog.problems[0].later = { of: 1 };
+    });
+    expect(readHub(more)).toEqual(hub);
+  });
+
+  it.each([
+    ["another format", (c: Any) => (c.format = "k4opt.hub/2")],
+    ["no title", (c: Any) => delete c.evaluators[0].title],
+    ["no list of problems", (c: Any) => delete c.problems],
+    ["a repository elsewhere", (c: Any) => (c.hub.repository = "javascript:alert(1)")],
+  ])("is refused with %s", (_, change) => {
+    expect(() => readHub(changed(change))).toThrow();
+  });
+
+  it("leads to the files as they were read", () => {
+    expect(sourceOf(hub, "samples/a b.yaml")).toBe(
+      `https://github.com/key4hep/k4OptHub/blob/${"0".repeat(40)}/samples/a%20b.yaml`,
+    );
+  });
+});
+
+describe("an address of the Hub", () => {
+  it.each([
+    ["", null],
+    ["?q=photon", null],
+    ["?hub", { query: "" }],
+    ["?hub=", { query: "" }],
+    ["?hub&q=photon+energy", { query: "photon energy" }],
+    ["?hub=calo.photon", { key: "calo.photon" }],
+    ["?hub=studies%2Fcld%2Fpi0", { key: "studies/cld/pi0" }],
+    ["?study=x&hub=calo.photon", null], // links to results stay what they are
+  ])("%s", (address, link) => {
+    expect(readHubLink(address)).toEqual(link);
+  });
+
+  it("is written as it is read", () => {
+    for (const link of [{ query: "" }, { query: "γ & π⁰ 50%" }, { key: "problems/a+b.yaml" }])
+      expect(readHubLink(linkToHub(link))).toEqual(link);
+  });
+});
+
+describe("the search", () => {
+  const entries = indexHub(hub);
+  const keys = (query: string) => search(entries, query).map(({ entry }) => entry.key);
+
+  it("shows everything in its order without a word", () => {
+    expect(keys(" ")).toEqual(entriesOf(hub).map(({ key }) => key));
+  });
+
+  it("puts an exact name first", () => {
+    expect(keys("calo.photon")[0]).toBe("calo.photon");
+    expect(keys("problems/cld-pi0.yaml")[0]).toBe("problems/cld-pi0.yaml");
+  });
+
+  it("finds an evaluator by the particles it is used with, however they are written", () => {
+    for (const query of ["pi0", "π⁰", "neutral pion"]) expect(keys(query)).toContain("pfo.pi0");
+    expect(keys("photon")).toContain("calo.hottest_cell");
+    expect(keys("e-")).toEqual([]);
+  });
+
+  it("says why it found an entry whose row does not show it", () => {
+    const why = (query: string, key: string) =>
+      search(entries, query).find(({ entry }) => entry.key === key)?.why;
+    expect(why("angular residual", "calo.photon")).toBeNull(); // among its metrics
+    expect(why("ecal.channels", "problems/cld-pi0.yaml")).toBe("Evaluator: ecal.channels");
+  });
+
+  it("wants every word", () => {
+    expect(keys("CLD banana")).toEqual([]);
+  });
+});
+
+describe("what is said of an entry", () => {
+  it("names the detector by its folder", () => {
+    expect(detectorOf("$K4GEO/FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml")).toEqual({
+      concept: "CLD",
+      model: "CLD_o2_v09",
+    });
+    expect(detectorOf("my/own.xml")).toEqual({ concept: null, model: "own.xml" });
+    expect(detectorOf(null)).toBeNull();
+  });
+
+  it("follows an evaluator to those it reads from, and to their samples", () => {
+    const rejection = problem("problems/cld-ecal-pi0-rejection.yaml");
+    const binding = rejection.bindings.find((each) => each.binding === "pi0_rejection");
+    if (!binding) throw new Error("no pi0_rejection");
+    expect(chainOf(rejection, binding).map((each) => each.binding)).toEqual([
+      "calo.shower_shape",
+      "pi0_rejection",
+    ]);
+    const particles = samplesOf(rejection, binding).map(({ particle }) => particle);
+    expect(new Set(particles)).toEqual(new Set(["gamma", "pi0"]));
+  });
+
+  it("does not make up the energies of a spectrum", () => {
+    const [pi0] = problem("problems/cld-pi0.yaml").samples;
+    if (!pi0) throw new Error("no samples");
+    expect(energiesOf([pi0])).toBe("50 GeV");
+    expect(energiesOf([pi0, { ...pi0, energy: null }])).toBeNull();
+  });
+
+  it("takes the question from the end of its text", () => {
+    expect(closingQuestion("The plates are at 50.18°. What about others?")).toBe(
+      "What about others?",
+    );
+    expect(closingQuestion("No question.")).toBe("No question.");
+  });
+});
