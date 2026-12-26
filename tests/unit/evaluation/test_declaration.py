@@ -137,6 +137,7 @@ def test_the_roles_of_a_declaration_keep_each_kind() -> None:
         ({"labels": ["ECAL"]}, "declare a list for each group"),
         ({"labels": {"Detector": "ECAL"}}, "declare a list for each group"),
         ({"labels": {"Detector": [3]}}, "declare a list for each group"),
+        ({"labels": {" ": ["ECAL"]}}, "declare a list for each group"),
     ],
 )
 def test_a_title_and_labels_that_cannot_be_read_are_refused(

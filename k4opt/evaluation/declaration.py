@@ -378,6 +378,7 @@ def declared_labels(evaluator: object) -> dict[str, tuple[str, ...]]:
         return {}
     if not isinstance(declared, Mapping) or not all(
         isinstance(group, str)
+        and group.strip()
         and isinstance(labels, (list, tuple))
         and all(isinstance(label, str) and label.strip() for label in labels)
         for group, labels in declared.items()
