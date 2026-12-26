@@ -569,9 +569,7 @@ a.hub-label:hover {
   grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   gap: 2px 28px;
 }
-.hub-table + .hub-fold {
-  margin-top: 6px;
-}
+
 /* YAML and commands to copy */
 .hub-code {
   overflow: hidden;
