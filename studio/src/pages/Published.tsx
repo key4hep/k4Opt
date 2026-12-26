@@ -29,6 +29,9 @@ function shownAt(search: string): "study" | "results" | "entry" | "hub" {
   return "key" in link ? "entry" : "hub";
 }
 
+/** The part of Studio that an address belongs to. */
+const partOf = (search: string): Section => (readHubLink(search) === null ? "results" : "hub");
+
 /** The page that has a connection: the published studies, the list of them or the one the address
  * names, and the Hub. Each is loaded once it is wanted. */
 export function Published() {
@@ -48,6 +51,8 @@ export function Published() {
     results: { search: "", state: null },
     hub: { search: "?hub", state: null },
   });
+  // what was shown last of each part, a list or not: the way from one part to the other leads there
+  const lasts = useRef({ ...lists.current });
 
   // asking again (Try again) makes an earlier answer late, which is left alone
   const loads = useRef(0);
@@ -90,14 +95,17 @@ export function Published() {
     return () => window.removeEventListener("popstate", moved);
   }, []);
   const go = useCallback((search: string, state: unknown) => {
+    // a study changes its address as the reader looks at it
+    lasts.current[partOf(location.search)] = { search: location.search, state: history.state };
     history.pushState(state, "", search || location.pathname);
     window.scrollTo(0, 0);
     setAt(({ visit }) => ({ search, visit: visit + 1 }));
   }, []);
   // a list that a link or Back led to is left as it was found, unless something is done in it
   useEffect(() => {
-    if (shown === "results" || shown === "hub")
-      lists.current[shown] = { search: at.search, state: history.state };
+    const now = { search: at.search, state: history.state };
+    lasts.current[partOf(at.search)] = now;
+    if (shown === "results" || shown === "hub") lists.current[shown] = now;
   }, [shown, at.search]);
   /** Write the list `of` as it is now into its entry of the history. */
   const keep = useCallback((of: Section, search: string, state: unknown) => {
@@ -126,16 +134,18 @@ export function Published() {
     (place: HubPlace) => keep("hub", at.search, place),
     [keep, at.search],
   );
+  const toList = (of: Section) => go(lists.current[of].search, lists.current[of].state);
   const goTo = (to: Section) => {
-    const { search, state } = lists.current[to];
-    if (shown !== to) go(search, state);
+    if (to !== partOf(at.search)) go(lasts.current[to].search, lasts.current[to].state);
+    else if (shown !== to) toList(to);
     else go(to === "hub" ? "?hub" : "", null); // it is shown already: all of it
   };
   const sections: Sections = {
     current: isHub ? "hub" : "results",
-    results: lists.current.results.search,
-    hub: lists.current.hub.search,
+    results: (isHub ? lasts : lists).current.results.search,
+    hub: (isHub ? lists : lasts).current.hub.search,
     onGo: goTo,
+    onHome: () => go("", null),
   };
 
   if (isHub && Hub !== null && Hub !== "failed")
@@ -147,7 +157,7 @@ export function Published() {
         search={at.search}
         visit={at.visit}
         list={lists.current.hub.search}
-        onList={() => goTo("hub")}
+        onList={() => toList("hub")}
         onAsk={askHub}
         onPlace={placeHub}
         onGo={(search) => go(search, null)}
@@ -160,7 +170,7 @@ export function Published() {
         theme={theme}
         onTheme={setTheme}
         list={lists.current.results.search}
-        onList={() => goTo("results")}
+        onList={() => toList("results")}
         sections={sections}
       />
     );

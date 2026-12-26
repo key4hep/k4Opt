@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { Icon } from "./Icon";
+
+const COPY_KEYS = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘C" : "Ctrl+C";
 
 /** A button that copies `text`, and where the browser refuses, marks `source`, which shows it. */
 export function CopyText(props: {
@@ -7,11 +9,11 @@ export function CopyText(props: {
   /** What the button says; without it, it is an icon called `name`. */
   label?: string;
   name: string;
-  source?: () => Element | null;
+  source: RefObject<Element | null>;
   isMain?: boolean;
 }) {
   const { text, label, name, source, isMain = false } = props;
-  const [state, setState] = useState<"copied" | "marked" | null>(null);
+  const [state, setState] = useState<"copied" | "marked" | "failed" | null>(null);
   const timer = useRef(0);
   useEffect(() => () => clearTimeout(timer.current), []);
   const say = (next: typeof state) => {
@@ -24,27 +26,35 @@ export function CopyText(props: {
       await navigator.clipboard.writeText(text);
       say("copied");
     } catch {
-      const shown = source?.();
-      if (shown) getSelection()?.selectAllChildren(shown);
-      say("marked");
+      const selection = getSelection();
+      if (source.current) selection?.selectAllChildren(source.current);
+      say(source.current && selection?.toString() ? "marked" : "failed");
     }
   };
   const said =
-    state === "copied" ? "Copied" : state === "marked" ? "Press Ctrl+C to copy" : (label ?? "");
+    state === "copied"
+      ? "Copied"
+      : state === "marked"
+        ? `Press ${COPY_KEYS} to copy`
+        : state === "failed"
+          ? "Not copied"
+          : label;
+  // an icon alone would not say what is left to do
+  const isWide = label !== undefined || state === "marked" || state === "failed";
   return (
     <>
       <button
         type="button"
-        className={`button copy-text ${label === undefined ? "square quiet" : isMain ? "primary" : ""}`}
-        aria-label={label === undefined ? `Copy ${name}` : undefined}
+        className={`button copy-text ${!isWide ? "square quiet" : isMain ? "primary" : ""}`}
+        aria-label={!isWide ? `Copy ${name}` : undefined}
         title={label === undefined ? `Copy ${name}` : undefined}
         onClick={() => void copy()}
       >
-        <Icon name={state === null ? "copy" : "done"} />
-        {label !== undefined && <span>{said}</span>}
+        <Icon name={state === "copied" ? "done" : "copy"} />
+        {isWide && <span>{said}</span>}
       </button>
       <span className="hidden" role="status">
-        {state === "copied" ? `${name} copied` : state === "marked" ? said : ""}
+        {state === "copied" ? `${name} copied` : state === null ? "" : said}
       </span>
     </>
   );

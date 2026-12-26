@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { tokensOf } from "../src/hub/code";
+import { scaleOf } from "../src/hub/Hub";
 import { type HubLink, linkToHub, readHubLink } from "../src/hub/link";
 import { entriesOf, readHub, sourceOf } from "../src/hub/read";
 import { indexHub, search } from "../src/hub/search";
@@ -9,10 +10,9 @@ import {
   closingQuestion,
   detectorOf,
   energiesOf,
-  inputsOf,
   metricName,
+  problemsOf,
   samplesOf,
-  writersOf,
 } from "../src/hub/words";
 import { layDeck, NO_FOLDS } from "../src/map/layout";
 import { mapOfPlan } from "../src/map/model";
@@ -57,6 +57,8 @@ describe("the catalog k4Opt writes of a k4OptHub", () => {
     ["another format", (c: Any) => (c.format = "k4opt.hub/2")],
     ["no title", (c: Any) => delete c.evaluators[0].title],
     ["no list of problems", (c: Any) => delete c.problems],
+    ["documentation at no web address", (c: Any) => (c.studies[0].docs = "javascript:alert(1)")],
+    ["a revision that is none", (c: Any) => (c.hub.revision = "../../x")],
     ["a repository elsewhere", (c: Any) => (c.hub.repository = "javascript:alert(1)")],
   ])("is refused with %s", (_, change) => {
     expect(() => readHub(changed(change))).toThrow();
@@ -112,15 +114,19 @@ describe("the search", () => {
   });
 
   it("finds an evaluator by the particles it is used with, however they are written", () => {
-    for (const query of ["pi0", "π⁰", "neutral pion"]) expect(keys(query)).toContain("pfo.pi0");
+    for (const query of ["pi0", "π⁰", "neutral pion", "Pio"])
+      expect(keys(query)).toContain("pfo.pi0");
     expect(keys("photon")).toContain("calo.hottest_cell");
     expect(keys("e-")).toEqual([]);
+    for (const query of ["γ", "pi0", "π⁰", "pion"]) expect(keys(query)).toContain("studies/cld");
   });
 
   it("says why it found an entry whose row does not show it", () => {
     const why = (query: string, key: string) =>
       search(entries, query).find(({ entry }) => entry.key === key)?.why;
     expect(why("angular residual", "calo.photon")).toBeNull(); // among its metrics
+    expect(why("photon", "calo.hottest_cell")).toBe("Used with samples of: γ");
+    expect(why("photon", "problems/cld-ecal-granularity.yaml")).toBeNull();
     expect(why("ecal.channels", "problems/cld-pi0.yaml")).toBe("Evaluator: ecal.channels");
   });
 
@@ -151,12 +157,34 @@ describe("what is said of an entry", () => {
     expect(new Set(particles)).toEqual(new Set(["gamma", "pi0"]));
   });
 
-  it("finds who writes what an evaluator reads by what they declare, not by a problem", () => {
-    const separation = hub.evaluators.find(({ key }) => key === "calo.separation");
-    if (!separation) throw new Error("no calo.separation");
-    expect(inputsOf(separation)).toEqual(["histogram"]);
-    expect(writersOf(hub, ["histogram"]).map(({ key }) => key)).toEqual(["calo.shower_shape"]);
-    expect(writersOf(hub, [])).toEqual([]);
+  it("knows every problem of a study whose configurations differ in it", () => {
+    const [study] = hub.studies;
+    if (!study) throw new Error("no study");
+    expect(problemsOf(hub, study).map(({ key }) => key)).toEqual([
+      "problems/cld-pi0.yaml",
+      "problems/cld-ecal-hottest-cell.yaml",
+      "problems/cld-ecal-granularity.yaml",
+    ]);
+  });
+
+  it("ends for evaluators that read each other", () => {
+    const rejection = structuredClone(problem("problems/cld-ecal-pi0-rejection.yaml"));
+    for (const each of rejection.bindings)
+      each.upstream = rejection.bindings.map(({ binding }) => binding);
+    for (const each of rejection.bindings)
+      expect(chainOf(rejection, each)).toHaveLength(rejection.bindings.length);
+  });
+
+  it("shows energies on a scale that holds them all", () => {
+    expect(scaleOf(hub)).toEqual([0.1, 1, 10, 100, 1000]);
+    const wide = changed((catalog) => {
+      const [first] = catalog.samples[0].members;
+      catalog.samples[0].members = [0.05, 1500].map((value) => ({
+        ...first,
+        energy: { value, unit: "GeV" },
+      }));
+    });
+    expect(scaleOf(readHub(wide))).toEqual([0.01, 0.1, 1, 10, 100, 1000, 10000]);
   });
 
   it("does not make up the energies of a spectrum", () => {
@@ -193,16 +221,31 @@ describe("what is said of an entry", () => {
     expect(text).not.toContain("ECalBarrelCollection");
     expect(blanks).toHaveLength(text.match(/<[^>]+>/g)?.length ?? 0);
 
+    // each role that takes several samples has its own, and the geometry needs none
+    const changedRoles = readHub(
+      changed((catalog) => {
+        const separation = catalog.evaluators.find((e: Any) => e.key === "calo.separation");
+        for (const role of separation.roles) role.many = true;
+        catalog.evaluators.find((e: Any) => e.key === "ecal.channels").stage = "geometry";
+      }),
+    );
+    expect(of("calo.separation", changedRoles).text).toContain("samples: [<your signal samples>]");
+    expect(of("ecal.channels", changedRoles).text).not.toMatch(/stage|samples/);
+
     // no evaluator writes what it reads: the blank says what to look for
     const without = readHub(
       changed((catalog) => {
-        for (const each of catalog.evaluators) each.artifacts = [];
+        for (const each of catalog.evaluators)
+          for (const role of each.roles) {
+            role.evaluator = null;
+            role.metrics = [{ stage: "simulation", name: "shower_width" }];
+          }
       }),
     );
     const alone = of("calo.separation", without);
     expect(alone.text).toContain("evaluator: <an evaluator>");
     expect(alone.blanks.map(({ about }) => about)).toContain(
-      "An evaluator that writes “histogram”",
+      "An evaluator that writes “histogram” and measures “shower width”",
     );
   });
 });

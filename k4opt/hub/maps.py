@@ -46,12 +46,30 @@ def map_of(study: StudySpec, implementations: Mapping[str, Entry]) -> Entry:
     }
 
 
+def source_of(role: Entry, evaluators: Iterable[Entry]) -> str | None:
+    """The evaluator of ``evaluators`` whose results ``role`` can read, the first by name: one that
+    writes the files and measures the metrics it needs. ``None`` for a role that reads a stage, says
+    nothing of what it needs, or finds none."""
+    if role["stage"] is not None or not (role["artifacts"] or role["metrics"]):
+        return None
+    needed = {(m["stage"], m["name"]) for m in role["metrics"]}
+    for each in evaluators:
+        if (
+            each["stage"]
+            and set(role["artifacts"]) <= {a["name"] for a in each["artifacts"]}
+            and needed <= {(m["stage"], m["name"]) for m in each["metrics"]}
+        ):
+            return str(each["key"])
+    return None
+
+
 _SPARE = "spare"
 
 
 def map_alone(entry: Entry, evaluators: Iterable[Entry]) -> Entry | None:
     """The map of the evaluator ``entry`` in the smallest problem that can use it, whose names say
     what is the reader's; ``None`` where that needs what k4OptHub does not have."""
+    by_key = {each["key"]: each for each in evaluators}
     samples: Entry = {}
     bound: Entry = {}
 
@@ -70,23 +88,15 @@ def map_alone(entry: Entry, evaluators: Iterable[Entry]) -> Entry | None:
         name = role["name"]
         stage, source = role["stage"], {"stage": role["stage"]}
         if stage is None:
-            writers = [
-                each for each in evaluators
-                if each["stage"] and (role["artifacts"] or role["metrics"])
-                and set(role["artifacts"]) <= {a["name"] for a in each["artifacts"]}
-                and all(
-                    any((m["stage"], m["name"]) == (n["stage"], n["name"]) for n in each["metrics"])
-                    for m in role["metrics"]
-                )
-            ]  # fmt: skip
-            if not writers:
+            if role["evaluator"] is None:
                 return None
-            stage, source = writers[0]["stage"], {"evaluator": writers[0]["key"]}
+            writer = by_key[role["evaluator"]]
+            stage, source = writer["stage"], {"evaluator": writer["key"]}
         title = "Your samples" if role["many"] else f"Your {name} sample"
         made = sample(name, title, stage)
         if "evaluator" in source:
-            read = bound.get(writers[0]["key"], {}).get("samples", [])
-            bind(writers[0], stage=stage, samples=[*read, made])
+            read = bound.get(writer["key"], {}).get("samples", [])
+            bind(writer, stage=stage, samples=[*read, made])
         given = {"samples": [made]} if role["many"] else {"sample": made}
         roles[name] = {**given, **source}
     if roles:
@@ -113,7 +123,7 @@ def map_alone(entry: Entry, evaluators: Iterable[Entry]) -> Entry | None:
         "samples": samples,
         "evaluators": bound,
     }  # fmt: skip
-    known = {each["key"]: each for each in evaluators if each["key"] in bound}
+    known = {key: by_key[key] for key in bound if key in by_key}
     try:
         found = map_of(StudySpec.flat(parse_problem(problem)), known)
     except K4OptError:  # a stage no sample has without more being said of it

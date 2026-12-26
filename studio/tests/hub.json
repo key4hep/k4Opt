@@ -2320,7 +2320,8 @@
      "stage": null,
      "metrics": [],
      "artifacts": ["histogram"],
-     "about": "The sample to keep"
+     "about": "The sample to keep",
+     "evaluator": "calo.shower_shape"
     },
     {
      "name": "background",
@@ -2328,7 +2329,8 @@
      "stage": null,
      "metrics": [],
      "artifacts": ["histogram"],
-     "about": "The sample to reject"
+     "about": "The sample to reject",
+     "evaluator": "calo.shower_shape"
     }
    ],
    "settings": [
@@ -2388,6 +2390,10 @@
      },
      "optimization": {"fixed": {}, "objectives": [], "constraints": [], "parameters": {}},
      "implementations": {
+      "calo.shower_shape": {
+       "class": "ShowerShape",
+       "metrics": [{"stage": "simulation", "metric": "ecal_barrel.halo_fraction", "unit": "1"}]
+      },
       "calo.separation": {
        "class": "Separation",
        "metrics": [
@@ -2395,10 +2401,6 @@
         {"stage": "analysis", "metric": "signal_efficiency", "unit": "1"},
         {"stage": "analysis", "metric": "cut", "unit": "1"}
        ]
-      },
-      "calo.shower_shape": {
-       "class": "ShowerShape",
-       "metrics": [{"stage": "simulation", "metric": "ecal_barrel.halo_fraction", "unit": "1"}]
       }
      }
     },

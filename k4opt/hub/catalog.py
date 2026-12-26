@@ -30,7 +30,7 @@ from k4opt.hub.checkout import (
     read_yaml,
 )
 from k4opt.hub.evaluators import code_files, evaluator_entry, implementations, load_evaluators
-from k4opt.hub.maps import map_alone, map_of
+from k4opt.hub.maps import map_alone, map_of, source_of
 from k4opt.optimization import StrategySpec, StudySpec, load_strategy, load_study
 from k4opt.optimization.studymap import study_map
 from k4opt.problem import ProblemSpec, Sample, parse_samples, read_problem
@@ -433,6 +433,8 @@ def inventory(hub: Hub) -> Entry:
     keys = {reference: entry["key"] for reference, entry in entries.items()}
     evaluators = sorted(entries.values(), key=lambda entry: entry["key"])
     for each in evaluators:
+        for role in each["roles"]:
+            role["evaluator"] = source_of(role, evaluators)
         each["map"] = map_alone(each, evaluators)
     samples, files = _samples(hub)
     files |= {path for e in evaluators for path in (e["file"], *e["helpers"])}

@@ -227,7 +227,7 @@ function Stack({ model, lit, selected, onSelect }: Selection) {
   };
   const varied = (
     <>
-      <h3>Vary</h3>
+      {model.outer.length > 0 && <h3>Vary</h3>}
       {model.outer.map((param) => (
         <ParamCard key={param.key} param={param} />
       ))}

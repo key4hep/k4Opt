@@ -2,7 +2,7 @@
 
 import { isCharged, namesOf, particlesOf as particlesNamed, symbolOf } from "../catalog/particles";
 import { type Entry, entriesOf, type Hub, type Sample } from "./read";
-import { detectorOf, metricName, problemOf, samplesOf } from "./words";
+import { detectorOf, metricName, problemsOf, samplesOf } from "./words";
 
 /** What an entry is found by: some words that stand for `what`, which the list shows or not. */
 interface Term {
@@ -45,7 +45,7 @@ export function indexHub(hub: Hub): Indexed[] {
       entry.kind === "problem"
         ? [entry]
         : entry.kind === "study"
-          ? [problemOf(hub, entry)].flatMap((problem) => problem ?? [])
+          ? problemsOf(hub, entry)
           : hub.problems.filter(({ key }) =>
               entry.usedBy.some((use) => (typeof use === "string" ? use : use.problem) === key),
             );
@@ -72,18 +72,19 @@ export function indexHub(hub: Hub): Indexed[] {
       ...detectors.map(({ model }) => ({
         what: "Detector",
         text: model,
-        isShown: true,
+        isShown: entry.kind === "study" || entry.kind === "problem",
         weight: 4,
       })),
     ];
     const add = (what: string, texts: (string | null)[], weight = 2, isShown = false) => {
       for (const text of texts) if (text) terms.push({ what, text, isShown, weight });
     };
+    const hasParticles = entry.kind === "samples" || entry.kind === "problem";
     add(
-      entry.kind === "samples" || entry.kind === "problem" ? "Particle" : "Used with samples of",
+      hasParticles ? "Particle" : "Used with samples of",
       distinctBy(samples, ({ particle }) => particle ?? "").map(({ particle }) => particle),
       3,
-      true,
+      hasParticles,
     );
     if (entry.kind === "evaluator") {
       add("Measures", [entry.summary], 3);
@@ -123,11 +124,16 @@ export function indexHub(hub: Hub): Indexed[] {
   });
 }
 
+const isParticle = ({ what }: Pick<Term, "what">) =>
+  what === "Particle" || what === "Used with samples of";
+
 /** How well `word` is in `term`: at the start of a word of it, a whole one best. */
 function matches(term: Term, word: string): number {
-  if (term.what === "Particle" || term.what === "Used with samples of") {
+  if (isParticle(term)) {
     if (particlesNamed(word).includes(term.text)) return term.weight;
-    return !isCharged(word) && word.length > 2 && namesOf(term.text).some((n) => n.startsWith(word))
+    return !isCharged(word) &&
+      word.length > 2 &&
+      namesOf(term.text).some((n) => n.startsWith(word.toLowerCase()))
       ? term.weight / 2
       : 0;
   }
@@ -168,6 +174,6 @@ export function search(entries: Indexed[], query: string): Found[] {
 }
 
 function shownTerm({ text, what }: Term): string {
-  if (what === "Particle") return symbolOf(text);
+  if (isParticle({ what })) return symbolOf(text);
   return text.length > 70 ? `${text.slice(0, 68).replace(/\s+\S*$/, "")} …` : text;
 }

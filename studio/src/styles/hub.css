@@ -633,27 +633,27 @@ a.hub-label:hover {
   text-align: right;
   user-select: none;
 }
-[data-part="comment"] {
+.hub [data-part="comment"] {
   color: var(--muted);
 }
-[data-part="text"] {
+.hub [data-part="text"] {
   color: var(--code-text);
 }
-[data-part="key"] {
+.hub [data-part="key"] {
   color: color-mix(in srgb, var(--evaluator) 82%, var(--text));
   font-weight: 500;
 }
-[data-part="word"] {
+.hub [data-part="word"] {
   color: var(--samples);
 }
-[data-part="name"] {
+.hub [data-part="name"] {
   color: var(--study);
   font-weight: 500;
 }
-[data-part="number"] {
+.hub [data-part="number"] {
   color: var(--code-number);
 }
-[data-part="blank"] {
+.hub [data-part="blank"] {
   padding: 1px 5px;
   border-radius: 4px;
   background: color-mix(in srgb, #e6a91f 20%, var(--surface));

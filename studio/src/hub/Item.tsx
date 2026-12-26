@@ -43,7 +43,7 @@ import {
   KINDS,
   metricName,
   parameterName,
-  problemOf,
+  problemsOf,
   reachText,
   unitText,
   valueText,
@@ -77,7 +77,7 @@ export function Item({ hub, entry, theme, list, onList, onGo }: Props) {
     entry.kind === "problem" && entry.map === null
       ? entry.geometry
       : entry.kind === "study" && entry.configurations.every(({ map }) => map === null)
-        ? (problemOf(hub, entry)?.geometry ?? null)
+        ? (problemsOf(hub, entry)[0]?.geometry ?? null)
         : null;
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: and Enter on a link is a click
@@ -165,8 +165,7 @@ function Lead({ hub, entry }: { hub: Hub; entry: Entry }) {
           )}
           <Facts>
             <Named name="Name">
-              <code>{entry.key}</code>
-              <CopyText text={entry.key} name="the name" />
+              <CodeToCopy text={entry.key} name="the name" />
             </Named>
             <Named name="Source">
               <Source hub={hub} file={entry.file} />
@@ -228,6 +227,17 @@ function Lead({ hub, entry }: { hub: Hub; entry: Entry }) {
         </>
       );
   }
+}
+
+/** `text` as code, with a button that copies it. */
+function CodeToCopy({ text, name }: { text: string; name: string }) {
+  const code = useRef<HTMLElement>(null);
+  return (
+    <>
+      <code ref={code}>{text}</code>
+      <CopyText text={text} name={name} source={code} />
+    </>
+  );
 }
 
 const sentence = (text: string) =>
@@ -443,7 +453,7 @@ function Usage({ hub, evaluator }: { hub: Hub; evaluator: Evaluator }) {
       <div className="hub-code">
         <header>
           <span>In your problem file</span>
-          <CopyText isMain text={text} label="Copy" name="The YAML" source={() => code.current} />
+          <CopyText isMain text={text} label="Copy" name="The YAML" source={code} />
         </header>
         <Code ref={code} text={text} />
       </div>
@@ -530,8 +540,9 @@ function Settings({ evaluator }: { evaluator: Evaluator }) {
               </td>
               <td>{setting.about}</td>
               <td>
-                {setting.required ? "required" : setting.default}
-                {setting.unit !== null && ` ${setting.unit}`}
+                {setting.required
+                  ? `required${setting.unit === null ? "" : `, in ${setting.unit}`}`
+                  : [setting.default ?? "none", setting.unit].filter(Boolean).join(" ")}
               </td>
             </tr>
           ))}
@@ -612,7 +623,7 @@ function ProblemPage(props: {
         </div>
         <aside>
           <Section title="Made of">
-            <Links hub={hub} keys={partsOf(problem)} />
+            <Links hub={hub} keys={partsOf([problem])} />
           </Section>
           {problem.usedBy.length > 0 && (
             <Section title="Studied in">
@@ -667,11 +678,11 @@ function Varies({ problem }: { problem: Problem }) {
   );
 }
 
-/** The samples and evaluators of k4OptHub that `problem` uses. */
-const partsOf = (problem: Problem) => [
+/** The samples and evaluators of k4OptHub that `problems` use. */
+const partsOf = (problems: Problem[]) => [
   ...new Set([
-    ...problem.samples.flatMap(({ file }) => file ?? []),
-    ...problem.bindings.flatMap(({ evaluator }) => evaluator ?? []),
+    ...problems.flatMap(({ samples }) => samples.flatMap(({ file }) => file ?? [])),
+    ...problems.flatMap(({ bindings }) => bindings.flatMap(({ evaluator }) => evaluator ?? [])),
   ]),
 ];
 
@@ -704,6 +715,7 @@ function SourceCode(props: { hub: Hub; file: string; parts?: string[]; partsAre?
 const nameOf = (file: string) => file.slice(file.lastIndexOf("/") + 1);
 
 function SourceFile({ hub, file }: { hub: Hub; file: string }) {
+  const code = useRef<HTMLElement>(null);
   const text = hub.texts.get(file) ?? "";
   return (
     <div className="hub-code">
@@ -711,9 +723,9 @@ function SourceFile({ hub, file }: { hub: Hub; file: string }) {
         <a href={sourceOf(hub, file)} target="_blank" rel="noreferrer">
           {file}
         </a>
-        <CopyText text={text} label="Copy" name="The file" />
+        <CopyText text={text} label="Copy" name="The file" source={code} />
       </header>
-      <Code isFile text={text} language={file.endsWith(".py") ? "python" : "yaml"} />
+      <Code ref={code} isFile text={text} language={file.endsWith(".py") ? "python" : "yaml"} />
     </div>
   );
 }
@@ -728,8 +740,7 @@ function StudyPage(props: { hub: Hub; study: Study; theme: Theme }) {
     mapped.find((each) => each.name === name) ??
     mapped.find(({ optimizes }) => optimizes) ??
     mapped[0];
-  const problem = problemOf(hub, study);
-  const isMany = study.configurations.length > 2;
+  const problems = problemsOf(hub, study);
   return (
     <>
       {shown?.map && (
@@ -755,15 +766,15 @@ function StudyPage(props: { hub: Hub; study: Study; theme: Theme }) {
         title="Run it"
         about="In a k4OptHub checkout. Add --workers N for N tasks at once; each needs its own memory."
       >
-        <div className="hub-ways" data-many={isMany}>
+        <div className="hub-ways">
           {study.configurations.map((configuration) => (
             <Way key={configuration.name} hub={hub} configuration={configuration} />
           ))}
         </div>
       </Section>
-      {problem && (
+      {problems.length > 0 && (
         <Section title="Made of">
-          <Links hub={hub} keys={[problem.key, ...partsOf(problem)]} />
+          <Links hub={hub} keys={[...problems.map(({ key }) => key), ...partsOf(problems)]} />
         </Section>
       )}
     </>
@@ -833,7 +844,9 @@ function Way({ hub, configuration }: { hub: Hub; configuration: Configuration })
             <dd>
               {[level, ...inner]
                 .map(({ strategy }) =>
-                  (strategy ?? "").replace(/^.*:/, "").replace(/^o/, "O").replace(/^g/, "G"),
+                  (strategy ?? "")
+                    .replace(/^.*:/, "")
+                    .replace(/^[a-z]/, (first) => first.toUpperCase()),
                 )
                 .join(", then ")}
             </dd>
@@ -869,7 +882,7 @@ function Command({ text }: { text: string }) {
             </Fragment>
           ))}
         </code>
-        <CopyText text={text} name="the command" source={() => code.current} />
+        <CopyText text={text} name="the command" source={code} />
       </div>
     </div>
   );
@@ -878,24 +891,30 @@ function Command({ text }: { text: string }) {
 // ---------------------------------------------------------------------------------------- samples
 
 function SamplesPage({ hub, file }: { hub: Hub; file: SampleFile }) {
+  const code = useRef<HTMLElement>(null);
   const include = `samples: !include ${file.key}`;
   const direction = directionOf(file.members);
+  const energies = energiesFor(file);
   return (
     <div className="hub-columns">
       <div>
-        <Section title="Energies">
-          <EnergyAxis file={file} />
-          <dl className="hub-named">
-            {direction !== null && <Named name="Direction">{direction}</Named>}
-          </dl>
-        </Section>
+        {energies !== null && (
+          <Section title="Energies">
+            <EnergyAxis {...energies} />
+          </Section>
+        )}
+        {direction !== null && (
+          <Section title="Direction">
+            <p>{direction}</p>
+          </Section>
+        )}
         <Section title="Use it">
           <div className="hub-code">
             <header>
               <span>In your problem file</span>
-              <CopyText isMain text={include} label="Copy" name="The line" />
+              <CopyText isMain text={include} label="Copy" name="The line" source={code} />
             </header>
-            <Code text={include} />
+            <Code ref={code} text={include} />
           </div>
         </Section>
         <div className="hub-folds">
@@ -913,19 +932,30 @@ function SamplesPage({ hub, file }: { hub: Hub; file: SampleFile }) {
   );
 }
 
-/** Each energy at its place on a logarithmic scale. */
-function EnergyAxis({ file }: { file: SampleFile }) {
+interface Energies {
+  given: { name: string; value: number }[];
+  unit: string;
+}
+
+/** The energies of `file` for an axis, if each of its samples has one, all in one unit. */
+function energiesFor(file: SampleFile): Energies | null {
   const given = file.members.flatMap(({ name, energy }) => (energy ? [{ name, ...energy }] : []));
   const [first] = given;
-  if (!first || given.length !== file.members.length || given.some((e) => e.unit !== first.unit))
-    return null;
+  const isWhole =
+    given.length === file.members.length &&
+    given.every(({ unit, value }) => unit === first?.unit && value > 0);
+  return first && isWhole ? { given, unit: first.unit } : null;
+}
+
+/** Each energy at its place on a logarithmic scale. */
+function EnergyAxis({ given, unit }: Energies) {
   const values = given.map(({ value }) => value);
   const low = Math.floor(Math.log10(Math.min(...values)) - 0.15);
   const high = Math.ceil(Math.log10(Math.max(...values)) + 0.1);
   const at = (value: number) => `${((Math.log10(value) - low) / (high - low)) * 100}%`;
   const tens = Array.from({ length: high - low + 1 }, (_, i) => 10 ** (low + i));
   return (
-    <figure className="hub-axis" aria-label={`Energies: ${values.join(", ")} ${first.unit}`}>
+    <figure className="hub-axis" aria-label={`Energies: ${values.join(", ")} ${unit}`}>
       <div>
         {tens.map((ten) => (
           <span key={ten} data-ten style={{ left: at(ten) }}>
@@ -938,7 +968,7 @@ function EnergyAxis({ file }: { file: SampleFile }) {
           </span>
         ))}
       </div>
-      <figcaption>Energy [{first.unit}]</figcaption>
+      <figcaption>Energy [{unit}]</figcaption>
     </figure>
   );
 }

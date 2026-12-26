@@ -14,7 +14,7 @@ import { count } from "../results/format";
 import { useSlash } from "../useSlash";
 import { type ListLink, linkToHub, ORDER } from "./link";
 import { DetectorLabel, Particles, Prose, Sign } from "./parts";
-import type { Hub as Catalog, Kind } from "./read";
+import type { Hub as Catalog, Kind, Sample } from "./read";
 import { type Found, type Indexed, SHOWN_METRICS, search } from "./search";
 import {
   closingQuestion,
@@ -65,6 +65,7 @@ export function Hub({ hub, entries, at, onMove: moveTo, onPlace, onOpen }: Props
   const isSearch = query.trim() !== "";
   const found = useMemo(() => search(entries, query), [entries, query]);
   const of = (kind: Kind) => found.filter(({ entry }) => entry.kind === kind);
+  const scale = useMemo(() => scaleOf(hub), [hub]);
   const field = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [left] = useState(() => placeIn(history.state));
@@ -207,7 +208,7 @@ export function Hub({ hub, entries, at, onMove: moveTo, onPlace, onOpen }: Props
               <ul>
                 {rows.map((row) => (
                   <li key={row.entry.key}>
-                    <Row hub={hub} found={row} />
+                    <Row hub={hub} found={row} scale={scale} />
                   </li>
                 ))}
               </ul>
@@ -261,7 +262,7 @@ const position = (found: Found[], kind: Kind) => {
   return at === -1 ? found.length : at;
 };
 
-function Row({ hub, found }: { hub: Catalog; found: Found }) {
+function Row({ hub, found, scale }: { hub: Catalog; found: Found; scale: number[] }) {
   const { entry, detectors, why } = found;
   return (
     <a className="hub-row" href={linkToHub({ key: entry.key })} data-key={entry.key}>
@@ -279,7 +280,7 @@ function Row({ hub, found }: { hub: Catalog; found: Found }) {
       </span>
       <span className="hub-with">
         {entry.kind === "samples" ? (
-          <Energies found={found} />
+          <Energies samples={found.samples} scale={scale} />
         ) : entry.kind === "evaluator" ? (
           (entry.labels.find(({ group }) => group === hub.groups[0])?.labels ?? [])
             .slice(0, 2)
@@ -341,18 +342,32 @@ function About({ found }: { found: Found }) {
   }
 }
 
-const TENS = [0.1, 1, 10, 100, 1000];
+/** The powers of ten, in GeV, that hold the energies of all samples; 0.1 to 1000 at least. */
+export function scaleOf(hub: Catalog): number[] {
+  const energies = hub.samples
+    .flatMap(({ members }) => members)
+    .flatMap(({ energy }) => (energy?.unit === "GeV" && energy.value > 0 ? [energy.value] : []));
+  const low = Math.floor(Math.log10(Math.min(0.1, ...energies)));
+  const high = Math.ceil(Math.log10(Math.max(1000, ...energies)));
+  return Array.from({ length: high - low + 1 }, (_, i) => Number(`1e${low + i}`));
+}
 
 /** The energies of a file of samples on a logarithmic scale, the same for every file. */
-export function Energies({ found }: { found: Pick<Found, "samples"> }) {
-  const { samples } = found;
+function Energies({ samples, scale }: { samples: Sample[]; scale: number[] }) {
   const said = energiesOf(samples);
-  if (said === null || samples[0]?.energy?.unit !== "GeV") return <span>{said}</span>;
-  const at = (value: number) => `${((Math.log10(value) + 1) / 4) * 100}%`;
+  if (
+    said === null ||
+    samples[0]?.energy?.unit !== "GeV" ||
+    samples.some(({ energy }) => !((energy?.value ?? 0) > 0))
+  )
+    return <span>{said}</span>;
+  const [low = 0.1] = scale;
+  const high = scale.at(-1) ?? 1000;
+  const at = (value: number) => `${(Math.log10(value / low) / Math.log10(high / low)) * 100}%`;
   return (
     <span className="energies" role="img" aria-label={said}>
       <span className="energies-line">
-        {TENS.map((ten) => (
+        {scale.map((ten) => (
           <i key={ten} data-ten style={{ left: at(ten) }} />
         ))}
         {samples.map(({ name, energy }) => (
@@ -360,8 +375,8 @@ export function Energies({ found }: { found: Pick<Found, "samples"> }) {
         ))}
       </span>
       <span className="energies-ends">
-        <span>0.1</span>
-        <span>1000 GeV</span>
+        <span>{low}</span>
+        <span>{high} GeV</span>
       </span>
     </span>
   );

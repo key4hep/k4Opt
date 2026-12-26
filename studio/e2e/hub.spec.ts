@@ -130,6 +130,48 @@ test("Results and the Hub are each left as they were", async ({ page }) => {
   await expect(page.getByRole("combobox", { name: "Search the studies" })).toHaveValue("pi0");
 });
 
+test("a study and an entry are there again after a look at the other part", async ({ page }) => {
+  await page.goto("./");
+  const study = page.locator("[data-study]").first();
+  const title = (await study.textContent()) ?? "";
+  await study.click();
+  await expect(heading(page)).toHaveText("This study cannot be shown"); // its file is not there
+  const shown = query(page);
+  await section(page, "Hub").click();
+  await tab(page, "Evaluators").click();
+  await row(page, "calo.photon").click();
+  await section(page, "Results").click();
+  expect(query(page)).toBe(shown);
+  await section(page, "Hub").click();
+  expect(query(page)).toBe("?hub=calo.photon");
+  // and from there the same link leads to the list
+  await section(page, "Hub").click();
+  expect(query(page)).toBe("?hub&kind=evaluator");
+  await section(page, "Results").click();
+  await section(page, "Results").click();
+  await expect(page.locator("[data-study]").first()).toHaveText(title);
+  problems.length = 0; // the browser's own words on the 404
+});
+
+test("where the browser does not copy, the text is marked to be copied by hand", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    navigator.clipboard.writeText = () => Promise.reject(new Error("no"));
+  });
+  const marked = () => page.evaluate(() => getSelection()?.toString().trim());
+  await page.goto("./?hub=calo.photon");
+  await page.getByRole("button", { name: "Copy the name" }).click();
+  expect(await marked()).toBe("calo.photon");
+  await expect(page.getByRole("button", { name: /^Press .+ to copy$/ })).toBeVisible();
+  await page.getByText("Source code").click();
+  await page.locator(".hub-folds .hub-code").first().getByRole("button", { name: "Copy" }).click();
+  expect(await marked()).toBe(hub.files["evaluators/calo_photon.py"].text.trim());
+  await page.goto("./?hub=samples/pi0.yaml");
+  await page.getByRole("button", { name: "Copy", exact: true }).first().click();
+  expect(await marked()).toBe("samples: !include samples/pi0.yaml");
+});
+
 test("an address names an entry, and one that is gone says so", async ({ page }) => {
   const { title } = hub.problems.find(({ key }: { key: string }) => key === PROBLEM);
   await page.goto(`./?hub=${PROBLEM}`);
@@ -205,6 +247,20 @@ test("the detector of a problem turns, and gives its place back", async ({ page 
   await section(page, "Hub").click();
   await expect(rows(page).first()).toBeVisible();
   expect(await context.evaluate((gl) => gl?.isContextLost())).toBe(true);
+});
+
+test("a detector whose context the browser takes away is named", async ({ page }) => {
+  await publish(page, { "hub.json": unmapped });
+  await page.goto(`./?hub=${PROBLEM}`);
+  const picture = page.locator(".hub-detector .picture");
+  await expect(picture).toHaveAttribute("data-state", "shown", { timeout: 30_000 });
+  await picture
+    .locator("canvas")
+    .evaluate((node: HTMLCanvasElement) =>
+      node.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext(),
+    );
+  await expect(picture).toHaveText("CLD_o2_v09");
+  problems.length = 0; // three.js says that the context is lost
 });
 
 test("without WebGL the detector is named", async ({ page }) => {

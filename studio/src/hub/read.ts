@@ -150,7 +150,11 @@ export interface Evaluator extends Item {
     name: string;
     many: boolean;
     stage: string | null;
+    /** The metrics and files it needs of an evaluator. */
+    metrics: string[];
     artifacts: string[];
+    /** The evaluator of k4OptHub that has them, as k4opt found it. */
+    evaluator: string | null;
     about: string | null;
   }[];
   settings: Setting[];
@@ -249,6 +253,13 @@ function configuration(value: unknown, where: string): Configuration {
   };
 }
 
+/** An address to link to. */
+function secure(value: unknown, where: string): string {
+  const address = text(value, where);
+  if (!address.startsWith("https://")) throw new ReadError(`${where} are at no https address`);
+  return address;
+}
+
 function study(value: unknown, where: string): Study {
   const held = fields(value, where);
   return {
@@ -258,7 +269,7 @@ function study(value: unknown, where: string): Study {
     status: optional(held.status, `${where}'s status`, text),
     authors: each(held, "authors", where, text),
     topics: each(held, "topics", where, text),
-    docs: text(held.docs, `${where}'s docs`),
+    docs: secure(held.docs, `${where}'s docs`),
     configurations: each(held, "configurations", where, configuration),
   };
 }
@@ -279,7 +290,11 @@ function sample(value: unknown, where: string): Sample {
         : null, // a spectrum, say: its file tells
     theta:
       typeof low === "number" && typeof high === "number"
-        ? { low, high, unit: direction?.unit === "deg" ? "°" : ` ${direction?.unit ?? ""}` }
+        ? {
+            low,
+            high,
+            unit: direction?.unit === "deg" ? "°" : direction?.unit ? ` ${direction.unit}` : "",
+          }
         : null,
     stages: each(held, "stages", where, text),
   };
@@ -385,7 +400,9 @@ function evaluator(value: unknown, where: string): Evaluator {
         name: text(found.name, at),
         many: flag(found.many),
         stage: optional(found.stage, at, text),
+        metrics: each(found, "metrics", at, (each, at) => text(fields(each, at).name, at)),
         artifacts: each(found, "artifacts", at, text),
+        evaluator: optional(found.evaluator, at, text),
         about: optional(found.about, at, text),
       };
     }),
@@ -438,6 +455,8 @@ export function readHub(data: unknown): Hub {
   };
   if (!/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(found.repository))
     throw new ReadError("the catalog of k4OptHub names a repository Studio does not know");
+  if (!/^[0-9a-f]{7,64}$/.test(found.revision))
+    throw new ReadError("the catalog of k4OptHub names no revision");
   return found;
 }
 

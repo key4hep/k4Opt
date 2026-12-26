@@ -791,7 +791,9 @@ def test_an_evaluator_is_shown_with_one_that_has_what_it_reads(
             "studies/det/s/scan.yaml": study,
         }
     )
-    drawn = made.entry("evaluators", "calo.sum")["map"]
+    found = made.entry("evaluators", "calo.sum")
+    assert [each["evaluator"] for each in found["roles"]] == [writer]
+    drawn = found["map"]
     if writer is None:
         assert drawn is None
     else:

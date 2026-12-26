@@ -10,6 +10,8 @@ export interface Sections {
   hub: string;
   /** Go there without loading the page anew. */
   onGo?: (to: Section) => void;
+  /** Go to all published studies. */
+  onHome?: () => void;
 }
 
 const CALLED: Record<Section, string> = { results: "Results", hub: "Hub" };

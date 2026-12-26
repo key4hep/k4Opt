@@ -38,7 +38,7 @@ const contentSecurityPolicy: Plugin = {
 const publication = process.env.STUDIO_PUBLICATION ?? "https://k4opt-data.web.cern.ch";
 
 // the catalog of k4OptHub, by the address of the file
-const hub = new URL(process.env.STUDIO_HUB ?? "https://key4hep.github.io/k4OptHub/hub.json");
+const hub = new URL(process.env.STUDIO_HUB || "https://key4hep.github.io/k4OptHub/hub.json");
 
 /** The commit Studio is built from: given to the container's build, asked of git elsewhere. */
 function revision(): string {

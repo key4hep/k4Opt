@@ -199,7 +199,14 @@ export async function show(
     hasMoved = false;
   });
 
-  canvas.addEventListener("webglcontextlost", onLost, { signal: stop.signal });
+  canvas.addEventListener(
+    "webglcontextlost",
+    () => {
+      end();
+      onLost();
+    },
+    { signal: stop.signal },
+  );
 
   const seen = new IntersectionObserver(([entry]) => {
     isSeen = entry?.isIntersecting ?? false;
@@ -211,7 +218,8 @@ export async function show(
   sized.observe(canvas);
   calm.addEventListener("change", ask, { signal: stop.signal });
 
-  return () => {
+  function end() {
+    if (stop.signal.aborted) return;
     stop.abort();
     seen.disconnect();
     sized.disconnect();
@@ -223,5 +231,6 @@ export async function show(
     for (const material of materials) material.dispose();
     renderer.dispose();
     renderer.forceContextLoss(); // a browser has few of them, and frees them late
-  };
+  }
+  return end;
 }

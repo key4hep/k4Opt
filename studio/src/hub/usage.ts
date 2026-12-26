@@ -2,7 +2,7 @@
 // for each thing that only the problem can say.
 
 import type { Evaluator, Hub } from "./read";
-import { writersOf } from "./words";
+import { metricName } from "./words";
 
 const TYPES: Record<string, string> = {
   int: "whole number",
@@ -49,19 +49,30 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
       blanks.push({ name, about, type: `${type.charAt(0).toUpperCase()}${type.slice(1)}`, holds });
     return `<${words}>`;
   };
-  const samples = (about: string | null = null) =>
-    `samples: [${blank("samples", "your samples", about ?? "The samples to measure", "names of samples")}]`;
-  /** The evaluator whose results a role reads: one of the Hub that writes the files it needs. */
-  const from = ({ artifacts }: Evaluator["roles"][number]) => {
-    const [writer] = writersOf(hub, artifacts);
+  // the samples of each role have a blank of their own where several roles take some
+  const isOne = roles.filter(({ many }) => many).length < 2;
+  const samples = (about: string | null = null, role = "") => {
+    const [name, words] =
+      isOne || role === ""
+        ? ["samples", "your samples"]
+        : [`${role}: samples`, `your ${role} samples`];
+    return `samples: [${blank(name, words, about ?? "The samples to measure", "names of samples")}]`;
+  };
+  /** The evaluator whose results a role reads. */
+  const from = ({ artifacts, metrics, evaluator }: Evaluator["roles"][number]) => {
+    const writer = hub.evaluators.find((each) => each.key === evaluator);
     if (writer && !reads.includes(writer)) reads.push(writer);
-    const files = artifacts.map((artifact) => `“${artifact}”`).join(" and ");
-    const about = files === "" ? "The evaluator to combine" : `An evaluator that writes ${files}`;
+    const quoted = (names: string[]) => names.map((name) => `“${name}”`).join(" and ");
+    const needs = [
+      ...(artifacts.length > 0 ? [`writes ${quoted(artifacts)}`] : []),
+      ...(metrics.length > 0 ? [`measures ${quoted(metrics.map(metricName))}`] : []),
+    ].join(" and ");
+    const about = needs === "" ? "The evaluator to combine" : `An evaluator that ${needs}`;
     return `evaluator: ${writer?.key ?? blank("evaluator", "an evaluator", about, "name of an evaluator")}`;
   };
   const lines = [
     `implementation: ${file}:${evaluator.class}`,
-    ...(stage === null ? [] : [`stage: ${stage}`, samples()]),
+    ...(stage === null || stage === "geometry" ? [] : [`stage: ${stage}`, samples()]),
     ...mapping(
       "collections",
       collections
@@ -76,7 +87,7 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
       roles.flatMap((role) => {
         const { name, many, about } = role;
         const which = many
-          ? samples(about)
+          ? samples(about, name)
           : `sample: ${blank(`${name}: sample`, `your ${name} sample`, about ?? `The sample to take as ${name}`, "name of a sample")}`;
         return mapping(name, [which, role.stage === null ? from(role) : `stage: ${role.stage}`]);
       }),

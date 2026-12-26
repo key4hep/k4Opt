@@ -2,17 +2,7 @@
 
 import { symbolOf } from "../catalog/particles";
 import { exact, type Scalar, shownUnit } from "../results/format";
-import type {
-  Binding,
-  Evaluator,
-  Hub,
-  Kind,
-  Parameter,
-  Problem,
-  Reach,
-  Sample,
-  Study,
-} from "./read";
+import type { Binding, Hub, Kind, Parameter, Problem, Reach, Sample, Study } from "./read";
 
 export const KINDS: Record<Kind, { one: string; many: string; about: string }> = {
   study: { one: "Study", many: "Studies", about: "Design questions, ready to run" },
@@ -110,14 +100,18 @@ export const defaultText = (parameter: Parameter) =>
       ? "the detector's own"
       : valueText(parameter.default, parameter.unit);
 
-export const problemOf = (hub: Hub, study: Study): Problem | undefined =>
-  hub.problems.find(({ key }) => study.configurations.some(({ problem }) => problem === key));
+/** The problems that the configurations of `study` use, each once. */
+export const problemsOf = (hub: Hub, study: Study): Problem[] =>
+  distinct(study.configurations.map(({ problem }) => problem)).flatMap(
+    (key) => hub.problems.find((each) => each.key === key) ?? [],
+  );
 
 /** `binding` and all it reads from, each after those it reads. */
-export function chainOf(problem: Problem, binding: Binding): Binding[] {
+export function chainOf(problem: Problem, binding: Binding, after: Binding[] = []): Binding[] {
+  const seen = [...after, binding];
   const before = binding.upstream.flatMap((name) => {
     const found = problem.bindings.find((each) => each.binding === name);
-    return found && found !== binding ? chainOf(problem, found) : [];
+    return found && !seen.includes(found) ? chainOf(problem, found, seen) : [];
   });
   return distinct([...before, binding]);
 }
@@ -139,15 +133,3 @@ export function eventsText(events: Map<string, number>): string {
     ? `${first.toLocaleString("en-US")} per sample`
     : `${total.toLocaleString("en-US")} in ${events.size} samples`;
 }
-
-/** The evaluators that write all of `artifacts`, for one that reads them. */
-export const writersOf = (hub: Hub, artifacts: string[]): Evaluator[] =>
-  artifacts.length === 0
-    ? []
-    : hub.evaluators.filter((each) =>
-        artifacts.every((name) => each.artifacts.some((artifact) => artifact.name === name)),
-      );
-
-/** The files `evaluator` reads of others, by name. */
-export const inputsOf = (evaluator: Evaluator): string[] =>
-  distinct(evaluator.roles.flatMap(({ artifacts }) => artifacts));
