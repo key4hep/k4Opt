@@ -34,12 +34,17 @@ the helpers below. Attributes must be plain data on the class.
 | --- | --- |
 | `name` | The measurement's name, such as `calo.photon`. Recorded with every result. |
 | `version` | The version of what the metrics mean. Change it when their definition changes. |
+| `title` | The measurement in a few words, for people who look for one. |
+| `labels` | Group → list of labels, such as `{"Detector": ["ECAL"]}`. What k4OptHub sorts evaluators by; k4opt itself takes any. |
 | `stage` | The stage it reads (`simulation`, `reconstruction`). Omit for an evaluator that reads no stage. |
-| `collections` | Role → `Collection(type, default=None)`. The type is an EDM4hep type without `edm4hep::` (`"SimCalorimeterHit"`), or a link (`"Link<ReconstructedParticle,MCParticle>"`). The problem names the collection of each role; a `default` makes that optional. |
-| `settings` | Key → a type (`str`, `int`, `float`, `bool`, `list`, `dict`) for a required setting, a default value for an optional one, or `Quantity(unit, default=...)` for a number with a unit. |
+| `collections` | Role → `Collection(type, default=None)`. The type is an EDM4hep type without `edm4hep::` (`"SimCalorimeterHit"`), or a link (`"Link<ReconstructedParticle,MCParticle>"`). The problem names the collection of each role; a `default` makes that optional. For a combined evaluator, the collections of the stage its roles read. |
+| `settings` | Key → a type (`str`, `int`, `float`, `bool`, `list`, `dict`) for a required setting, a default value for an optional one, or `Quantity(unit, default=...)` for a number with a unit. `Setting(type or default, about="...")` also says what it is. |
 | `metrics` | Metric → unit (`"1"` for dimensionless). A metric under another stage is written `("analysis", "rms")`. Every metric that a study optimizes or limits must be here, so that all candidates are compared in one unit. |
 | `artifacts` | Name → description of the files a valid result returns. |
 | `roles` | For combined evaluators: role → `Role(metrics=..., artifacts=..., many=False, stage=None)`. |
+
+`Setting`, `Quantity`, `Collection` and `Role` take `about="..."`, what to put there in a few words
+(`"Number of layers"`). k4opt repeats it when one is missing or wrong, and k4OptHub shows it.
 
 A `Quantity` setting is written `{value: 70, unit: keV}` in the problem and arrives as a float in
 the declared unit. Units: energy `eV`, `keV`, `MeV`, `GeV`, `TeV`; length `um`, `mm`, `cm`, `m`. A bare number is refused.
@@ -66,7 +71,7 @@ Helpers of `Evaluator`:
 
 | Helper | Meaning |
 | --- | --- |
-| `self.events(request)` | Iterates over the events of the stage's file; each event has the declared collections as attributes (`event.hits`), all from that event. |
+| `self.events(request)` | Iterates over the events of the stage's file; each event has the declared collections as attributes (`event.hits`), all from that event. In a combined evaluator, `self.events(request, item)` for an item of a role that reads a stage. |
 | `self.invalid("why")` | Ends the evaluation as `invalid`: it ran, but the candidate gives no usable measurement. |
 | `self.fail("why")` | Ends the evaluation as `failed`: something went wrong (a bad file, an unexpected event). |
 

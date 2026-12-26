@@ -19,13 +19,19 @@ from k4opt.evaluation import (
     Evaluator,
     Measurement,
     Quantity,
+    Setting,
 )
 
 
 class ShowerShape(Evaluator):
     name, version, stage = "calo.shower_shape", "1", "simulation"
-    collections = {"hits": Collection("SimCalorimeterHit")}
-    settings = {"threshold": Quantity("GeV"), "radius": Quantity("mm"), "bins": dict}
+    title = "Shower width"
+    collections = {"hits": Collection("SimCalorimeterHit", about="Hits of the calorimeter")}
+    settings = {
+        "threshold": Quantity("GeV", about="Energy above which a cell fires"),
+        "radius": Quantity("mm", about="Distance from the shower axis where the halo starts"),
+        "bins": Setting(dict, about="Bins of the histogram: low, high and count"),
+    }
     metrics = {"ecal_barrel.halo_fraction": "1"}
     artifacts = {"histogram": "halo fractions: JSON edges, counts, underflow, overflow"}
 

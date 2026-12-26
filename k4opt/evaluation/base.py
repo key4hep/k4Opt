@@ -6,6 +6,9 @@ evaluator declares is plain data on its class, read without creating it
 (:mod:`k4opt.evaluation.declaration`). The base class adds what most evaluators would write
 anyway:
 
+* ``title`` names the measurement in words, and ``labels = {"Detector": ["ECAL"]}`` says what it is
+  for; a :class:`~k4opt.evaluation.Setting`, a ``Quantity``, a ``Collection`` and a ``Role`` take
+  ``about``, what each is: for those who look for an evaluator and have to fill these in;
 * ``collections = {"hits": Collection("SimCalorimeterHit")}`` declares the EDM4hep collections
   the evaluator reads from the file of its stage, by role: the problem names each one (or a
   ``default`` does), and ``self.events(request)`` yields every event with them as attributes
@@ -22,7 +25,9 @@ anyway:
   and no other;
 * ``roles = {"signal": Role(metrics=[("analysis", "yield")])}`` makes it a combined evaluator,
   which reads no stage but the results of other evaluations, by role: the problem says which
-  ones, and ``request.roles["signal"]`` holds them (:class:`~k4opt.evaluation.Role`);
+  ones, and ``request.roles["signal"]`` holds them (:class:`~k4opt.evaluation.Role`). With
+  ``Role(stage="simulation", many=True)`` it reads the files of several samples itself, and its
+  ``collections`` are of these: ``self.events(request, item)`` yields the events of one;
 * ``evaluate`` may return ``{"hit_cells": 3.2}`` or ``{"hit_cells": [3, 4, 2]}`` (a number, or
   per-event values, a list or a numpy array, that become their unweighted mean with its
   standard error; ``[True, False, True]`` the fraction that passed, with the uncertainty of an
@@ -42,7 +47,7 @@ evaluation runs (a worker process, or that same process), one new instance is cr
 from __future__ import annotations
 
 from abc import abstractmethod
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import NoReturn, cast
 
 from k4opt.evaluation.declaration import (
@@ -52,6 +57,7 @@ from k4opt.evaluation.declaration import (
     Role,
     _qualified,
     collection_names,
+    collections_stage,
     declared_collections,
     metric_units,
 )
@@ -62,7 +68,13 @@ from k4opt.evaluation.errors import (
     EvaluationFailed,
     EvaluationInvalid,
 )
-from k4opt.evaluation.models import EvaluationRequest, EvaluationResult, Measurement, Status
+from k4opt.evaluation.models import (
+    EvaluationRequest,
+    EvaluationResult,
+    Measurement,
+    RoleInput,
+    Status,
+)
 from k4opt.evaluation.settings import check_settings
 
 type Values = Mapping[MetricKey, int | float | Iterable[int | float]]
@@ -120,6 +132,8 @@ class Evaluator:
 
     name: str
     version: str
+    title: str | None = None
+    labels: Mapping[str, Sequence[str]] | None = None
     stage: str | None = None
     collections: Mapping[str, Collection] | None = None
     settings: Mapping[str, object] | None = None
@@ -151,20 +165,31 @@ class Evaluator:
         and an optimizer goes on with the next."""
         raise CandidateRejected(message)
 
-    def events(self, request: EvaluationRequest) -> Iterator[Event]:
-        """Each event of the file of ``stage``, with the declared ``collections`` as attributes
-        (``event.hits``), all read from that one event; see
-        :func:`~k4opt.evaluation.edm4hep.read_events`."""
-        declared = declared_collections(self)
-        if self.stage is None or not declared:
+    def events(self, request: EvaluationRequest, item: RoleInput | None = None) -> Iterator[Event]:
+        """Each event of the file of ``stage``, or of ``item``, a stage a role of a combined
+        evaluator reads, with the declared ``collections`` as attributes (``event.hits``), all
+        read from that one event; see :func:`~k4opt.evaluation.edm4hep.read_events`."""
+        declared, stage = declared_collections(self), collections_stage(self)
+        if stage is None or not declared:
             raise EvaluationContractError(
                 "events() needs stage = <stage> and collections = {role: Collection(type)}"
             )
-        if self.stage not in request.inputs:
-            raise EvaluationContractError(f"inputs[{self.stage!r}] is missing")
+        if self.stage is None:
+            if item is None or item.stage is None:
+                raise EvaluationContractError(
+                    "events() of a combined evaluator needs an item of a role that reads a stage: "
+                    "self.events(request, item)"
+                )
+            path = item.artifacts[item.stage].path
+        elif item is not None:
+            raise EvaluationContractError("events(): only a combined evaluator reads items")
+        elif stage not in request.inputs:
+            raise EvaluationContractError(f"inputs[{stage!r}] is missing")
+        else:
+            path = request.inputs[stage]
         names = collection_names(self, request.collections)
         wanted = {role: (names[role], declared[role].podio_type) for role in declared}
-        return read_events(request.inputs[self.stage], wanted)
+        return read_events(path, wanted)
 
     def invalid(self, message: str) -> NoReturn:
         """End the evaluation: it ran, but its result is not usable."""

@@ -8,16 +8,17 @@ omitted.
 
 import math
 
-from k4opt.evaluation import EvaluationContractError, Evaluator, Quantity
+from k4opt.evaluation import EvaluationContractError, Evaluator, Quantity, Setting
 
 
 class EcalChannels(Evaluator):
     name, version = "ecal.channels", "1"
+    title = "Readout channels of a calorimeter barrel"
     settings = {
-        "layers": int,
-        "radius": Quantity("mm"),
-        "length": Quantity("mm"),
-        "cell_size": Quantity("mm"),
+        "layers": Setting(int, about="Number of layers"),
+        "radius": Quantity("mm", about="Mean radius of the barrel"),
+        "length": Quantity("mm", about="Length of the barrel"),
+        "cell_size": Quantity("mm", about="Side of a square cell"),
     }
     metrics = {("geometry", "ecal_barrel.channels"): "1"}
 

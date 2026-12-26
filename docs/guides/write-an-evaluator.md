@@ -88,12 +88,18 @@ To make a value configurable, declare it as a setting. A setting with a unit is 
 problem writes it with its unit, and the evaluator receives a number in the declared unit:
 
 ```python
-from k4opt.evaluation import Quantity
+from k4opt.evaluation import Quantity, Setting
 
-settings = {"threshold": Quantity("GeV")}  # required; in the problem: {value: 70, unit: keV}
+settings = {
+    # required; in the problem: {value: 70, unit: keV}
+    "threshold": Quantity("GeV", about="Energy above which a cell fires"),
+    "layers": Setting(40, about="Number of layers"),  # 40 unless the problem gives another
+}
 ...
 threshold = request.settings["threshold"]  # 7e-05
 ```
+
+`about` is optional. It says what to put there, and k4opt repeats it when a setting is missing.
 
 A parameter can be bound to a setting, so a threshold can be optimized with the geometry
 ([Parameters and bindings](../concepts/parameters.md)).

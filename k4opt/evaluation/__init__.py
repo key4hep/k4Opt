@@ -33,8 +33,10 @@ from k4opt.evaluation.declaration import (
     Role,
     check_class,
     collection_names,
+    collections_stage,
     declared_artifacts,
     declared_collections,
+    declared_labels,
     declared_roles,
     metric_units,
 )
@@ -70,7 +72,7 @@ from k4opt.evaluation.models import (
     Status,
 )
 from k4opt.evaluation.protocol import EvaluatorProtocol
-from k4opt.evaluation.settings import Quantity, check_bound, check_settings, with_defaults
+from k4opt.evaluation.settings import Quantity, Setting, check_bound, check_settings, with_defaults
 
 __all__ = [
     "ARTIFACT_NAME",
@@ -96,6 +98,7 @@ __all__ = [
     "Role",
     "RoleInput",
     "Scalar",
+    "Setting",
     "Status",
     "available_collections",
     "check_bound",
@@ -103,9 +106,11 @@ __all__ = [
     "check_settings",
     "collection_names",
     "collection_types",
+    "collections_stage",
     "count_events",
     "declared_artifacts",
     "declared_collections",
+    "declared_labels",
     "declared_roles",
     "ends_empty",
     "load_evaluator",
