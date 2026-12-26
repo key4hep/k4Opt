@@ -51,7 +51,6 @@ import stat
 import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from importlib.util import source_from_cache
 from pathlib import Path
 from typing import cast
 
@@ -114,7 +113,8 @@ _PACKAGE = re.compile(
 directory links to when the build is shared, ``ROOT/6.40.04-edf55``): the package's name and
 version."""
 
-_COMPILED = re.compile(r"/__pycache__/[^/]+\.[^/.]+(\.opt-[^/.]+)?\.pyc$")
+_COMPILED = re.compile(r"/__pycache__/([^/]+)\.(?!opt-)[^/.]+(?:\.opt-[^/.]+)?\.pyc$")
+"""What Python compiled of the module ``\\1.py`` one directory up."""
 _REGISTRY = (".rootmap", ".components")
 """Files every package on the library path has read, whether its code runs or not: the registries
 ROOT and Gaudi look a plugin up in."""
@@ -983,6 +983,13 @@ def footprint(
     return _footprint(trace, level, own, since, cwd)[0]
 
 
+def _source(path: str) -> str:
+    """The module that ``path`` is the compiled file of, if it is there, else ``path``: an edited
+    module is compiled at its next import, so until then the compiled file says nothing of it."""
+    source = _COMPILED.sub(r"/\1.py", path)
+    return source if os.path.exists(source) else path
+
+
 def _footprint(
     trace: Path, level: Observation, own: Sequence[Path], since: int | None, cwd: Path | None
 ) -> tuple[Footprint, _Seen]:
@@ -1003,12 +1010,7 @@ def _footprint(
         if len(seen.unreadable) < _UNREADABLE:
             seen.unreadable.append(f"opened by a path relative to an unknown directory: {path}")
 
-    read = {path: identity(path, since) for path in kept(seen.read)}
-    for path in [each for each in read if _COMPILED.search(each)]:
-        source = source_from_cache(path)
-        if (then := identity(source, since)) is not None or os.path.exists(source):
-            del read[path]
-            read[source] = then
+    read = {path: identity(path, since) for path in map(_source, kept(seen.read))}
     # read before the process that read it wrote it, by it or another: what it held before the
     # run cannot be told now, so the footprint never holds (Python checks its __pycache__)
     for path in seen.early:
@@ -1022,7 +1024,8 @@ def _footprint(
         reached = seen.aliases[name]
         if reached in seen.written or _under(reached, IGNORED) or name in read:
             continue
-        read[name] = identity(name, since) if _steady(name, reached, since) else None
+        path = _source(name)
+        read[path] = identity(path, since) if _steady(name, reached, since) else None
     absent = [path for path in kept(seen.missing) if "__pycache__" not in path.split("/")]
     absent += [path for path in seen.sockets if path not in seen.written and path not in absent]
     made = [path for path in sorted(seen.written) if not _under(path, skipped)]

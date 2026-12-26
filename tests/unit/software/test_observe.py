@@ -682,22 +682,27 @@ def test_a_compiled_module_is_never_missing_whoever_makes_it(tmp_path: Path) -> 
     assert footprint(traces(tmp_path / "raw", failed(cached)), "files", []).missing == ()
 
 
+@pytest.mark.parametrize("compiled", ["helper", "helper.v2"])
 @pytest.mark.parametrize("optimized", ["", ".opt-1"])
 def test_a_compiled_module_that_was_read_is_compared_by_its_source(
-    tmp_path: Path, optimized: str
+    tmp_path: Path, compiled: str, optimized: str
 ) -> None:
-    source = tmp_path / "helper.py"
-    source.write_text("LOW = 1\n")
-    cached = tmp_path / "__pycache__" / f"helper.cpython-314{optimized}.pyc"
-    cached.parent.mkdir()
-    cached.write_bytes(b"compiled")
-    found = footprint(traces(tmp_path / "raw", opened(cached)), "files", [])
-    assert set(found.read) == {str(source)} and not found.changes()
-    source.write_text("LOW = 2\n")  # Python compiles it at the next import, not now
-    assert found.changes() == [f"{source} changed"]
-    source.unlink()  # a module that is there only compiled
-    alone = footprint(traces(tmp_path / "raw", opened(cached)), "files", [])
-    assert set(alone.read) == {str(cached)}
+    """Also under the name it was opened by, through a link."""
+    real, link = tmp_path / "real", tmp_path / "link"
+    (real / "__pycache__").mkdir(parents=True)
+    link.symlink_to(real)
+    name = f"{compiled}.py"
+    (real / name).write_text("LOW = 1\n")
+    cached = Path("__pycache__") / f"{compiled}.cpython-314{optimized}.pyc"
+    (real / cached).write_bytes(b"compiled")
+    by_link = f'openat(AT_FDCWD</work>, "{link / cached}", O_RDONLY) = 3<{real / cached}>'
+    run = traces(tmp_path / "raw", by_link)
+    found = footprint(run, "files", [])
+    assert set(found.read) == {str(real / name), str(link / name)} and not found.changes()
+    (real / name).write_text("LOW = 2\n")  # Python compiles it at the next import, not now
+    assert sorted(found.changes()) == [f"{link / name} changed", f"{real / name} changed"]
+    (real / name).unlink()  # a module that is there only compiled
+    assert set(footprint(run, "files", []).read) == {str(real / cached), str(link / cached)}
 
 
 def test_what_could_not_be_identified_never_holds(tmp_path: Path) -> None:

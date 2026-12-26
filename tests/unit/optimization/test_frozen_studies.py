@@ -475,13 +475,17 @@ def test_a_study_elsewhere_reuses_a_stage_unless_a_file_it_read_changed(
     write(scan.workspace / "reco" / "job.py", job)
     write(scan.workspace / "reco" / "thresholds.py", "LOW = 1\n")
     write(scan.workspace / "reco" / "calibration.txt", "1\n")
+    # the outputs are reached through a link, as a home's directory on EOS is
+    link = tmp_path / "link"
+    link.symlink_to(scan.output.parent.parent)
+    first = link / scan.output.parent.name / scan.output.name
     # the second trial's job reads what the first's made Python keep of the module
-    scan.say("optimize", str(study), "--output", str(scan.output), "--trials", "2")
+    scan.say("optimize", str(study), "--output", str(first), "--trials", "2")
 
     def reused(name: str) -> dict[str, bool]:
-        output = tmp_path / name / "scan"
+        output = link / name / "scan"
         output.parent.mkdir()
-        options = ("--reuse", str(scan.output), "--trials", "2")
+        options = ("--reuse", str(first), "--trials", "2")
         scan.say("optimize", str(study), "--output", str(output), *options)
         summary = json.loads((output / "trial-000001" / "summary.json").read_text())
         stages = summary["samples"]["gamma"]["stages"]
