@@ -24,6 +24,7 @@ ORDER = (
     "execution",
     "optimization",
     "publication",
+    "hub",
     "visualization",
 )
 
