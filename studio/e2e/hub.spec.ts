@@ -580,3 +580,32 @@ test("the page for the reader's own results leads to both, and asks for neither"
   await section(page, "Hub").click();
   await expect(rows(page)).toHaveCount(hub.studies.length);
 });
+
+test("a problem says what it changes in its detector, and opens to what DD4hep reads", async ({
+  page,
+}) => {
+  const catalog = structuredClone(hub);
+  const problem = catalog.problems.find(({ key }: { key: string }) => key === PROBLEM);
+  const { definition } = problem.map.study.problem;
+  const { geometry } = definition;
+  const target = "EM_barrel.layers.layer[11].thickness";
+  definition.geometry = {
+    file: typeof geometry === "string" ? geometry : geometry.file,
+    set: { [target]: "planeLength*6.39910/57.39372" },
+  };
+  await publish(page, { "hub.json": catalog });
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto(`./?hub=${encodeURIComponent(PROBLEM)}`);
+  await expect(page.getByRole("heading", { name: "Detector geometry" })).toBeVisible();
+  await expect(page.getByText("These settings are applied to every candidate.")).toBeVisible();
+  const written = page.locator(".geometry-settings").getByText(target);
+  await expect(written).toBeHidden();
+  await page.getByText("DD4hep settings").focus();
+  await page.keyboard.press("Enter");
+  await expect(written).toBeVisible();
+  const beyond = await page.evaluate(() => {
+    const { scrollWidth, clientWidth } = document.documentElement;
+    return scrollWidth - clientWidth;
+  });
+  expect(beyond).toBeLessThanOrEqual(0);
+});

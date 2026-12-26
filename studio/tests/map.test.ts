@@ -1281,8 +1281,56 @@ describe("a geometry set by a parameter fixed for the study", () => {
     data.study.optimization.fixed = { ecal_cell_size: 5 };
     data.map.nodes.find((n: Any) => n.id === "parameter:ecal_cell_size").level = null;
     const { geometry } = modelOf(data);
-    expect([geometry.varies, geometry.fixed]).toEqual([[], ["ECal_cell_size"]]);
-    expect(modelOf(grid).geometry.varies).toEqual(["ECal_cell_size"]);
+    const names = (params: { name: string }[]) => params.map(({ name }) => name);
+    expect([names(geometry.varies), names(geometry.fixed)]).toEqual([[], ["ecal_cell_size"]]);
+    expect(names(modelOf(grid).geometry.varies)).toEqual(["ecal_cell_size"]);
+  });
+});
+
+describe("what a problem writes into its geometry", () => {
+  const SET = {
+    "layers.layer[10].thickness": "planeLength*0.1",
+    "layers.layer[2].thickness": "planeLength*0.2",
+    "readout.sensitive": true,
+  };
+  const withSettings = (set: object) => {
+    const data: Any = structuredClone(grid);
+    const { definition } = data.study.problem;
+    const { geometry } = definition;
+    definition.geometry = { file: typeof geometry === "string" ? geometry : geometry.file, set };
+    return modelOf(data);
+  };
+  const detailsOf = (model: Any) => {
+    const things = thingsOf(model);
+    const thing = things.get("geometry") as Any;
+    const said = { model, thing, things, way: "both", onSelect: () => {}, onWay: () => {} };
+    return renderToStaticMarkup(createElement(Details, said as Any));
+  };
+
+  it("is listed in the order of its numbers", () => {
+    expect(withSettings(SET).geometry.settings).toEqual([
+      ["layers.layer[2].thickness", "planeLength*0.2"],
+      ["layers.layer[10].thickness", "planeLength*0.1"],
+      ["readout.sensitive", "true"],
+    ]);
+  });
+
+  it("is explained before what DD4hep reads, and never said to follow from a parameter", () => {
+    const page = detailsOf(withSettings(SET));
+    expect(page.indexOf("applied to every candidate")).toBeGreaterThan(0);
+    expect(page.indexOf("applied to every candidate")).toBeLessThan(page.indexOf("<summary>"));
+    expect(page).toContain("planeLength*0.2");
+    expect(page).not.toMatch(/\brules?\b|follow/);
+  });
+
+  it("is not mentioned where nothing is written", () => {
+    expect(detailsOf(withSettings({}))).not.toContain("Geometry modifications");
+  });
+
+  it("has a line on the card, as high as that line", () => {
+    const heightOf = (model: Any) =>
+      layDeck(model, NO_FOLDS).boxes.find((b) => b.key === "geometry")?.h ?? 0;
+    expect(heightOf(withSettings(SET))).toBe(heightOf(withSettings({})) + 22);
   });
 });
 

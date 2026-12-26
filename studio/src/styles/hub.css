@@ -572,28 +572,6 @@ a.hub-label:hover {
 .hub-table + .hub-fold {
   margin-top: 6px;
 }
-.hub-rules {
-  display: grid;
-  gap: 8px;
-  padding: 6px 0 0 16px;
-  font: 12px / 18px var(--mono);
-}
-.hub-rules > div {
-  display: grid;
-  grid-template-columns: minmax(180px, 1fr) 2fr;
-  gap: 20px;
-}
-.hub-rules dt {
-  color: var(--text);
-  font-size: inherit;
-}
-.hub-rules dd {
-  color: var(--muted);
-}
-.hub-rules :is(dt, dd) {
-  overflow-wrap: anywhere;
-}
-
 /* YAML and commands to copy */
 .hub-code {
   overflow: hidden;
@@ -965,7 +943,6 @@ a.hub-label:hover {
   .hub-detector .picture {
     height: 230px;
   }
-  .hub-rules > div,
   .hub-way dl > div {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;

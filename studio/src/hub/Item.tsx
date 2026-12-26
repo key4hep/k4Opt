@@ -17,6 +17,7 @@ import type { Theme } from "../figure/figure";
 import { follow, isPlain } from "../links";
 import { Detector } from "../map/Detector";
 import { modelOf } from "../map/detectors";
+import { GeometrySettings } from "../map/GeometrySettings";
 import { mapOfPlan, type Plan } from "../map/model";
 import { StudyMap } from "../map/StudyMap";
 import { count } from "../results/format";
@@ -654,6 +655,7 @@ function ProblemPage(props: {
   const parts = partsOf([problem]);
   return (
     <>
+      {problem.map && <GeometryChanges plan={problem.map} />}
       {problem.map && (
         <Section title="How it works">
           <PlanMap plan={problem.map} theme={theme} />
@@ -693,10 +695,10 @@ function ProblemPage(props: {
   );
 }
 
-/** The parameters of a problem, and what follows from them. */
+/** The parameters of a problem. */
 function Varies({ problem }: { problem: Problem }) {
   return (
-    <Section title="What varies">
+    <Section title="Parameters a study can vary">
       <table className="hub-table">
         <thead>
           <tr>
@@ -715,22 +717,19 @@ function Varies({ problem }: { problem: Problem }) {
           ))}
         </tbody>
       </table>
-      {problem.rules.length > 0 && (
-        <details className="hub-fold">
-          <summary>
-            Geometry rules <span>{problem.rules.length}</span>
-          </summary>
-          <dl className="hub-rules">
-            {problem.rules.map(({ target, value }) => (
-              <div key={target}>
-                <dt>{target}</dt>
-                <dd>{value}</dd>
-              </div>
-            ))}
-          </dl>
-        </details>
-      )}
     </Section>
+  );
+}
+
+/** What a problem changes in its detector besides its parameters. */
+function GeometryChanges({ plan }: { plan: Plan }) {
+  const settings = useMemo(() => mapOfPlan(plan)?.geometry.settings ?? [], [plan]);
+  return (
+    settings.length > 0 && (
+      <Section title="Detector geometry">
+        <GeometrySettings settings={settings} />
+      </Section>
+    )
   );
 }
 

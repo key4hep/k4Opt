@@ -361,14 +361,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.map .card .rule {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  color: var(--map-text);
-  font-weight: 580;
-}
-
 /* Pipelines: the tasks of a sample, or of alike samples shown as one */
 .pipeline {
   position: relative;
@@ -1336,14 +1328,6 @@
 }
 .details dd {
   overflow-wrap: anywhere;
-}
-.details .code div {
-  grid-template-columns: 1fr;
-  gap: 0;
-  padding: 6px 0;
-}
-.details .code dd {
-  font: 12px / 1.4 var(--mono);
 }
 .map .details p {
   margin: 4px 0;
