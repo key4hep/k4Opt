@@ -37,6 +37,7 @@ import hashlib
 import json
 import os
 import secrets
+import zlib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -186,7 +187,7 @@ class Store:
             data = gzip.decompress(self.path(sha256).read_bytes())
         except FileNotFoundError:
             raise SoftwareError(f"nothing is kept as {sha256}") from None
-        except (OSError, EOFError, gzip.BadGzipFile) as exc:
+        except (OSError, EOFError, zlib.error) as exc:
             raise SoftwareError(f"what is kept as {sha256} cannot be read: {exc}") from exc
         if hashlib.sha256(data).hexdigest() != sha256:
             raise SoftwareError(f"what is kept as {sha256} was altered")
