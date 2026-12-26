@@ -1,7 +1,7 @@
 // Finding entries of the Hub by words. An entry is also found by what it is used with, and then says so.
 
 import { isCharged, namesOf, particlesOf as particlesNamed, symbolOf } from "../catalog/particles";
-import { type Entry, entriesOf, type Hub, type Sample } from "./read";
+import { type Binding, type Entry, entriesOf, type Hub, type Sample } from "./read";
 import { detectorOf, metricName, problemsOf, samplesOf } from "./words";
 
 /** What an entry is found by: some words that stand for `what`, which the list shows or not. */
@@ -33,7 +33,14 @@ const plain = (text: string) =>
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
-    .replace(/[_./-]+/g, " ");
+    .replace(/[^\p{L}\p{N}]+/gu, " ");
+
+/** The words of a query, without the punctuation around them; a charge is part of its word. */
+const wordsOf = (query: string) =>
+  query
+    .split(/[\s,;]+/)
+    .map((word) => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}+\-⁺⁻−]+$/gu, ""))
+    .filter(Boolean);
 
 const distinctBy = <T>(items: T[], of: (item: T) => string) => [
   ...new Map(items.map((item) => [of(item), item])).values(),
@@ -86,11 +93,28 @@ export function indexHub(hub: Hub): Indexed[] {
       3,
       hasParticles,
     );
+    for (const { name, energy } of samples)
+      add(
+        hasParticles ? "Sample" : "Used with sample",
+        [energy ? `${name}: ${energy.value} ${energy.unit}` : name],
+        3,
+        entry.kind === "samples",
+      );
+    // those that the settings of a problem add, too; by the name to write and as it is shown
+    const measured = (bindings: Binding[]) => [
+      ...new Set(bindings.flatMap(({ metrics }) => metrics.map(({ name }) => name))),
+    ];
     if (entry.kind === "evaluator") {
       add("Measures", [entry.summary], 3);
       entry.metrics.forEach(({ name }, i) => {
         add("Metric", [metricName(name)], 5, i < SHOWN_METRICS);
+        add("Metric", [name], 5, i < SHOWN_METRICS);
       });
+      for (const name of measured(
+        problems.flatMap(({ bindings }) => bindings.filter((b) => b.evaluator === entry.key)),
+      ))
+        if (!entry.metrics.some((metric) => metric.name === name))
+          add("Metric", [`${name} (${metricName(name)})`], 4);
       for (const { group, labels } of entry.labels) add(group, labels, 4, group === hub.groups[0]);
     } else if (entry.kind === "problem") {
       add(
@@ -102,6 +126,10 @@ export function indexHub(hub: Hub): Indexed[] {
       add(
         "Evaluator",
         entry.bindings.map(({ evaluator }) => evaluator),
+      );
+      add(
+        "Metric",
+        measured(entry.bindings).map((name) => `${name} (${metricName(name)})`),
       );
       add("Name", [entry.name], 5);
       add("Note", [entry.note], 1);
@@ -147,8 +175,8 @@ function matches(term: Term, word: string): number {
 
 /** The entries that match every word of `query`, the best first; all, in their order, without one. */
 export function search(entries: Indexed[], query: string): Found[] {
-  const words = query.trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return entries.map((each) => ({ ...each, why: null }));
+  const words = wordsOf(query);
+  if (query.trim() === "") return entries.map((each) => ({ ...each, why: null }));
   const found: { score: number; found: Found }[] = [];
   for (const each of entries) {
     let score = each.entry.key.toLowerCase() === query.trim().toLowerCase() ? 1000 : 0;

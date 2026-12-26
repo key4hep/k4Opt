@@ -1,19 +1,12 @@
-import {
-  type MouseEvent,
-  type ReactNode,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef } from "react";
 import { few, listed } from "../catalog/words";
 import { Icon } from "../components/Icon";
 import { follow, isPlain } from "../links";
 import { count } from "../results/format";
 import { useSlash } from "../useSlash";
 import { type ListLink, linkToHub, ORDER } from "./link";
-import { DetectorLabel, Particles, Prose, Sign } from "./parts";
+import { DetectorLabel, Particles, Prose, Sign, Symbols } from "./parts";
+import { type Place, usePlace } from "./place";
 import type { Hub as Catalog, Kind, Sample } from "./read";
 import { type Found, type Indexed, SHOWN_METRICS, search } from "./search";
 import {
@@ -29,31 +22,11 @@ import {
 /** How many entries of a kind a search shows among those of other kinds. */
 const FIRST = 5;
 
-/** Where the reader is in the list, kept with its entry of the browser's history. */
-export interface Place {
-  y: number;
-  /** The entry opened from it last. */
-  opened: string | null;
-}
-
-function placeIn(state: unknown): Place {
-  const { y, opened } = (state ?? {}) as Partial<Record<keyof Place, unknown>>;
-  return {
-    y: typeof y === "number" ? y : 0,
-    opened: typeof opened === "string" ? opened : null,
-  };
-}
-
-const placeNow = (opened: string | null = null): Place => ({
-  y: Math.round(window.scrollY),
-  opened,
-});
-
 interface Props {
   hub: Catalog;
   entries: Indexed[];
   at: ListLink;
-  onMove: (to: ListLink) => void;
+  onMove: (to: ListLink, place: Place) => void;
   /** Keep where the reader is. */
   onPlace: (place: Place) => void;
   onOpen: (key: string) => void;
@@ -68,57 +41,59 @@ export function Hub({ hub, entries, at, onMove: moveTo, onPlace, onOpen }: Props
   const scale = useMemo(() => scaleOf(hub), [hub]);
   const field = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const [left] = useState(() => placeIn(history.state));
-  // where the reader was: the browser would look for it before the entries are there
-  useLayoutEffect(() => {
-    history.scrollRestoration = "manual";
-    window.scrollTo(0, left.y);
-    if (left.opened !== null)
+  const tabs = useRef<HTMLElement>(null);
+  const tabNow = useCallback(() => ({ tab: tab.current }), []);
+  const left = usePlace(onPlace, tabNow);
+  // the tab to come back to once the search is cleared
+  const tab = useRef<Kind>(kind ?? ORDER.find((each) => each === left.tab) ?? "study");
+  if (kind !== null) tab.current = kind;
+  useEffect(() => {
+    if (left.opened)
       list.current
         ?.querySelector<HTMLElement>(`[data-key="${CSS.escape(left.opened)}"]`)
         ?.focus({ preventScroll: true });
-    return () => {
-      history.scrollRestoration = "auto";
-    };
   }, [left]);
-  useEffect(() => {
-    let timer = 0;
-    const scrolled = () => {
-      clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        const now = placeNow();
-        // coming back to the place is no scrolling of the reader's
-        onPlace(now.y === left.y ? left : now);
-      }, 100);
-    };
-    window.addEventListener("scroll", scrolled);
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener("scroll", scrolled);
-    };
-  }, [onPlace, left]);
   useSlash(field);
   const onMove = (to: ListLink) => {
-    moveTo(to);
+    if (to.kind !== null) tab.current = to.kind;
+    moveTo(to, { y: 0, ...tabNow() });
     window.scrollTo(0, 0);
   };
-  // the tab to come back to once the search is cleared
-  const tab = useRef<Kind>(kind ?? "study");
-  if (kind !== null) tab.current = kind;
   const ask = (asked: string) => {
     if (asked.trim() === "") onMove({ query: asked, kind: tab.current });
     else onMove({ query: asked, kind: isSearch ? kind : null });
   };
+  // the button pressed goes away: the keyboard goes on where its effect is seen
+  const clear = () => {
+    ask("");
+    field.current?.focus();
+  };
+  const goToTab = (to: Kind | null) => {
+    onMove({ query, kind: to });
+    requestAnimationFrame(() =>
+      tabs.current?.querySelector<HTMLElement>("[aria-current]")?.focus({ preventScroll: true }),
+    );
+  };
+  // a row of tabs may be wider than a phone
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another tab is to be seen
+  useEffect(() => {
+    const [row, current] = [
+      tabs.current,
+      tabs.current?.querySelector<HTMLElement>("[aria-current]"),
+    ];
+    if (row && current)
+      row.scrollLeft = current.offsetLeft - (row.clientWidth - current.offsetWidth) / 2;
+  }, [kind, isSearch]);
   // among all, the kind of the best match comes first
   const shown = (
     kind === null ? [...ORDER].sort((a, b) => position(found, a) - position(found, b)) : [kind]
   ).filter((each) => of(each).length > 0);
   const open = (event: MouseEvent) => {
-    const row = (event.target as Element).closest<HTMLElement>("[data-key]");
+    const row = (event.target as Element).closest<HTMLElement>("a[data-key]");
     if (row?.dataset.key === undefined || !isPlain(event)) return;
     const { key } = row.dataset;
     follow(event, () => {
-      onPlace(placeNow(key));
+      onPlace({ ...tabNow(), y: Math.round(window.scrollY), opened: key });
       onOpen(key);
     });
   };
@@ -161,17 +136,17 @@ export function Hub({ hub, entries, at, onMove: moveTo, onPlace, onOpen }: Props
                 type="button"
                 className="button square quiet"
                 aria-label="Clear the search"
-                onClick={() => ask("")}
+                onClick={clear}
               >
                 <Icon name="close" />
               </button>
             )}
           </label>
           <span className="hidden" role="status">
-            {isSearch && count(found.length, "match", "matches")}
+            {isSearch && count(kind === null ? found.length : of(kind).length, "match", "matches")}
           </span>
         </div>
-        <nav className="hub-tabs" aria-label="Kinds">
+        <nav ref={tabs} className="hub-tabs" aria-label="Kinds">
           {isSearch &&
             tabTo(
               null,
@@ -213,11 +188,7 @@ export function Hub({ hub, entries, at, onMove: moveTo, onPlace, onOpen }: Props
                 ))}
               </ul>
               {rows.length < all.length && (
-                <button
-                  type="button"
-                  className="hub-more"
-                  onClick={() => onMove({ query, kind: each })}
-                >
+                <button type="button" className="hub-more" onClick={() => goToTab(each)}>
                   All {all.length} {KINDS[each].many.toLowerCase()}
                   <Icon name="next" />
                 </button>
@@ -226,7 +197,12 @@ export function Hub({ hub, entries, at, onMove: moveTo, onPlace, onOpen }: Props
           );
         })}
       </div>
-      {shown.length === 0 && (
+      {shown.length === 0 && !isSearch && (
+        <div className="nothing">
+          <h2>None yet</h2>
+        </div>
+      )}
+      {shown.length === 0 && isSearch && (
         <div className="nothing">
           <h2>
             {kind === null ? "Nothing" : `No ${KINDS[kind].many.toLowerCase()}`} found for “
@@ -234,15 +210,11 @@ export function Hub({ hub, entries, at, onMove: moveTo, onPlace, onOpen }: Props
           </h2>
           <div className="hub-actions">
             {found.length > 0 && (
-              <button
-                type="button"
-                className="button primary"
-                onClick={() => onMove({ query, kind: null })}
-              >
+              <button type="button" className="button primary" onClick={() => goToTab(null)}>
                 Show {count(found.length, "other match", "other matches")}
               </button>
             )}
-            <button type="button" className="button" onClick={() => ask("")}>
+            <button type="button" className="button" onClick={clear}>
               Clear search
             </button>
           </div>
@@ -307,7 +279,7 @@ function About({ found }: { found: Found }) {
       return (
         entry.question !== null && (
           <span className="hub-about">
-            <Prose text={closingQuestion(entry.question)} isInline />
+            <Prose text={closingQuestion(entry.question)} isInline isInLink />
           </span>
         )
       );
@@ -315,7 +287,11 @@ function About({ found }: { found: Found }) {
       return (
         <span className="hub-facts">
           <span>Varies {listed(entry.parameters.map(parameterName), 2)}</span>
-          {samples.length > 0 && <span>{samplesText(samples)}</span>}
+          {samples.length > 0 && (
+            <span>
+              <Symbols text={samplesText(samples)} />
+            </span>
+          )}
         </span>
       );
     case "samples":
@@ -335,7 +311,7 @@ function About({ found }: { found: Found }) {
       ) : (
         entry.summary !== null && (
           <span className="hub-about">
-            <Prose text={entry.summary} isInline />
+            <Prose text={entry.summary} isInline isInLink />
           </span>
         )
       );

@@ -2,11 +2,11 @@
 // looks for, no more: a text it does not know stays as it is.
 
 export type Part = "comment" | "text" | "key" | "word" | "name" | "number" | "blank";
-export type Token = { part: Part | null; text: string };
+type Token = { part: Part | null; text: string };
 
 // a text on lines of its own describes the code, as a comment does
 const PYTHON =
-  /(?<comment>#.*|(?<=^[ ]*)"""[\s\S]*?""")|(?<text>\b[rbfu]{0,2}(?:"""[\s\S]*?"""|'''[\s\S]*?''')|\b[rbfu]{0,2}(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(?<name>(?<=\b(?:def|class)[ ]+)\w+|(?<=^[ ]*)@[\w.]+)|(?<word>(?<!\.)\b(?:and|as|assert|async|await|break|class|continue|def|del|elif|else|except|finally|for|from|global|if|import|in|is|lambda|nonlocal|not|or|pass|raise|return|try|while|with|yield|None|True|False|self|cls)\b)|(?<number>(?<![\w.])(?:0x[\da-f_]+|\d[\d_]*(?:\.\d*)?(?:e[+-]?\d+)?)(?!\w))/gim;
+  /(?<comment>#.*|(?<=^[ ]*)"""[\s\S]*?""")|(?<text>\b[rbfuRBFU]{0,2}(?:"""[\s\S]*?"""|'''[\s\S]*?''')|\b[rbfuRBFU]{0,2}(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(?<name>(?<=\b(?:def|class)[ ]+)\w+|(?<=^[ ]*)@[\w.]+)|(?<word>(?<!\.)\b(?:and|as|assert|async|await|break|class|continue|def|del|elif|else|except|finally|for|from|global|if|import|in|is|lambda|nonlocal|not|or|pass|raise|return|try|while|with|yield|None|True|False|self|cls)\b)|(?<number>(?<![\w.])(?:0[xX][\da-fA-F_]+|\d[\d_]*(?:\.\d*)?(?:[eE][+-]?\d+)?)(?!\w))/gm;
 
 const YAML =
   /(?<comment>(?<=^|\s)#.*)|(?<blank><[a-z][\w ]*>)|(?<text>"(?:\\.|[^"\\\n])*"|'[^'\n]*')|(?<key>(?<=^\s*(?:- +)?|[{,] *)[\w.[\]/-]+(?=:(?:\s|$)))|(?<word>(?<=[\s[{])(?:![\w]+|[&*][\w-]+)|(?<=[:[,-] +|\[)(?:true|false|null)(?=\s*(?:[,\]}#]|$)))|(?<number>(?<=[:,-] +|\[ *)[+-]?\d+(?:\.\d*)?(?:e[+-]?\d+)?(?=\s*(?:[,\]}#]|$)))/gim;

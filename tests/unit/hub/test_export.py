@@ -494,7 +494,7 @@ def test_the_commands_parse_and_write_to_directories_of_their_own(make: Make) ->
         ),
         (
             {"evaluators/thing.py": EVALUATOR.replace('"calo.thing", "1"', '"calo/thing", "1"')},
-            ["evaluators/thing.py", "without '/'"],
+            ["evaluators/thing.py", "cannot use the name 'calo/thing'"],
         ),
         ({"studies/det-s/README.md": README, "studies/det-s/scan.yaml": SCAN}, ["det-s"]),
         ({"studies/top.yaml": SCAN}, ["studies/top.yaml", "a directory of its own"]),
@@ -799,6 +799,21 @@ def test_an_evaluator_is_shown_with_one_that_has_what_it_reads(
     else:
         shown = drawn["study"]["problem"]["definition"]["evaluators"]
         assert sorted(shown) == sorted(["calo.sum", writer])
+
+
+def test_which_of_two_evaluators_is_meant_is_not_guessed(make: Make) -> None:
+    made = make({"evaluators/zz.py": EVALUATOR.replace("calo.thing", "calo.zz")})
+    (role,) = made.entry("evaluators", "calo.sum")["roles"]
+    assert role["evaluator"] is None
+
+
+@pytest.mark.parametrize("name", ["Photon resolution", "_x", "a/b", "simulation"])
+def test_an_evaluator_whose_name_no_problem_can_use_is_refused(
+    make: Make, name: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    made = make({"evaluators/zz.py": EVALUATOR.replace("calo.thing", name)})
+    assert made.status == 1
+    assert f"evaluators/zz.py: a problem cannot use the name {name!r}" in capsys.readouterr().err
 
 
 def as_text(value: Any, indent: str = "") -> str:

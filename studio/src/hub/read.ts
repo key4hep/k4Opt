@@ -17,15 +17,13 @@ import {
   text,
 } from "../results/read";
 
-export const HUB_FORMAT = "k4opt.hub/1";
+const HUB_FORMAT = "k4opt.hub/1";
 
 export type Kind = "study" | "problem" | "samples" | "evaluator";
 
 export interface Hub {
   repository: string;
   revision: string;
-  /** The commit of k4opt that k4OptHub runs with. */
-  pin: string | null;
   /** The groups of labels k4OptHub has; the first says which part of a detector. */
   groups: string[];
   /** The text of the files, by their path. */
@@ -63,7 +61,6 @@ export interface Configuration {
   problem: string | null;
   note: string | null;
   optimizes: boolean | null;
-  seed: number | null;
   events: Map<string, number>;
   fixed: Map<string, Scalar>;
   /** The study itself, and each level tuned within its trials. */
@@ -120,7 +117,6 @@ export interface Sample {
   particle: string | null;
   energy: { value: number; unit: string } | null;
   theta: { low: number; high: number; unit: string } | null;
-  stages: string[];
 }
 
 export interface SampleFile extends Item {
@@ -132,7 +128,6 @@ export interface SampleFile extends Item {
 
 export interface Evaluator extends Item {
   kind: "evaluator";
-  version: string | null;
   file: string;
   class: string;
   helpers: string[];
@@ -151,7 +146,7 @@ export interface Evaluator extends Item {
     many: boolean;
     stage: string | null;
     /** The metrics and files it needs of an evaluator. */
-    metrics: string[];
+    metrics: { stage: string | null; name: string }[];
     artifacts: string[];
     /** The evaluator of k4OptHub that has them, as k4opt found it. */
     evaluator: string | null;
@@ -228,7 +223,6 @@ function configuration(value: unknown, where: string): Configuration {
     problem: maybe("problem"),
     note: maybe("note"),
     optimizes: typeof held.optimizes === "boolean" ? held.optimizes : null,
-    seed: optional(held.seed, `${where}'s seed`, finite),
     events: map(held.events, `${where}'s events`, finite),
     fixed: map(held.fixed, `${where}'s fixed`, scalar),
     map: optional(held.map, `${where}'s map`, plan),
@@ -296,7 +290,6 @@ function sample(value: unknown, where: string): Sample {
             unit: direction?.unit === "deg" ? "°" : direction?.unit ? ` ${direction.unit}` : "",
           }
         : null,
-    stages: each(held, "stages", where, text),
   };
 }
 
@@ -308,7 +301,7 @@ function parameter(value: unknown, where: string): Parameter {
     title: optional(held.title, `${where}'s title`, text),
     unit: optional(held.unit, `${where}'s unit`, text),
     default:
-      typeof given === "object" && given !== null
+      (given as Fields | null | undefined)?.from === "geometry"
         ? { from: "geometry" }
         : optional(given, `${where}'s default`, scalar),
   };
@@ -373,7 +366,6 @@ function evaluator(value: unknown, where: string): Evaluator {
   return {
     kind: "evaluator",
     ...item(held, where),
-    version: maybe("version"),
     file: text(held.file, `${where}'s file`),
     class: text(held.class, `${where}'s class`),
     helpers: each(held, "helpers", where, text),
@@ -400,7 +392,10 @@ function evaluator(value: unknown, where: string): Evaluator {
         name: text(found.name, at),
         many: flag(found.many),
         stage: optional(found.stage, at, text),
-        metrics: each(found, "metrics", at, (each, at) => text(fields(each, at).name, at)),
+        metrics: each(found, "metrics", at, (needed, at) => {
+          const { stage, name } = fields(needed, at);
+          return { stage: optional(stage, at, text), name: text(name, at) };
+        }),
         artifacts: each(found, "artifacts", at, text),
         evaluator: optional(found.evaluator, at, text),
         about: optional(found.about, at, text),
@@ -445,7 +440,6 @@ export function readHub(data: unknown): Hub {
   const found: Hub = {
     repository: text(hub.repository, "hub's repository"),
     revision: text(hub.revision, "hub's revision"),
-    pin: optional(fields(held.k4opt, "k4opt").pin, "k4opt's pin", text),
     groups: each(held, "labels", "hub.json", text),
     texts: new Map(texts),
     studies: each(held, "studies", "k4OptHub", study),

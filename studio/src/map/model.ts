@@ -192,6 +192,8 @@ export interface Model {
   geometry: Geometry;
   /** Whether anything is searched or decided: not in a problem alone, or a study of one design. */
   isSearched: boolean;
+  /** Whether the problem is only a frame around one evaluator, to be filled in by the reader. */
+  isSketch: boolean;
   /** The passes from the deepest, which runs first, to the top. */
   passes: Pass[];
   /** The loops around the passes, from the outermost; none in a study of one level. */
@@ -372,6 +374,7 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
     )?.unit ||
     "";
 
+  const isSketch = definition.name === "yours"; // as k4opt calls it (map_alone in k4opt/hub/maps.py)
   const isSearched = [...nodes.values()].some(
     (n) => DECIDES.has(n.kind) || (n.kind === "parameter" && n.level !== null),
   );
@@ -426,6 +429,7 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
 
   /** How often a task runs anew, in words; nothing where one design is all there is. */
   const planned = (node: MapNode): string => {
+    if (isSketch) return "";
     if (node.given === "file") return "from a file";
     if (node.given !== null) return "supplied";
     const host = nodes.get(node.inside ?? "");
@@ -606,7 +610,7 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
       members.length > 1 && !isOneParticle
         ? String(members.length)
         : typeof firstTitle === "string" && members.length === 1
-          ? signOf(firstTitle)
+          ? (GLYPHS[String(particle)] ?? signOf(firstTitle))
           : (GLYPHS[String(particle)] ?? String(particle ?? first).slice(0, 2));
     const stageOf = (node: MapNode): Stage => {
       const held = sampleOf(first)[node.name ?? ""] as Fields | undefined;
@@ -777,6 +781,7 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
     params,
     outer: params.filter((p) => (p.level ?? 0) === 0),
     isSearched,
+    isSketch,
     passes,
     loops,
     metrics,

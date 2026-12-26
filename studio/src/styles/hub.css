@@ -123,14 +123,13 @@
 .hub-tabs a span {
   margin-left: 3px;
   font-weight: 400;
-  opacity: 0.75;
 }
 .hub-tabs a:hover,
 .hub-tabs [aria-current] {
   color: var(--text);
 }
 .hub-tabs [data-empty="true"]:not([aria-current]) {
-  opacity: 0.5;
+  font-weight: 400;
 }
 .hub-tabs [aria-current]::after {
   position: absolute;
@@ -485,7 +484,7 @@ a.hub-label:hover {
   padding: 7px 0;
   border-bottom: 1px solid var(--border);
 }
-.hub-metrics li > span:last-child {
+.hub-metrics li > :last-child {
   color: var(--muted);
 }
 .hub-metrics + .hub-hint {
@@ -546,6 +545,9 @@ a.hub-label:hover {
 .hub-folds > .hub-fold {
   padding: 4px 0;
   border-bottom: 1px solid var(--border);
+}
+.hub-code + .hub-code {
+  margin-top: 12px;
 }
 .hub-folds .hub-code {
   margin-bottom: 12px;
@@ -629,7 +631,7 @@ a.hub-label:hover {
   left: 0;
   padding: 0 14px 0 16px;
   background: inherit;
-  color: color-mix(in srgb, var(--muted) 70%, transparent);
+  color: var(--muted);
   text-align: right;
   user-select: none;
 }
@@ -833,6 +835,9 @@ a.hub-label:hover {
   font-weight: 600;
   transform: translateX(-50%);
 }
+.hub-axis [data-raised] {
+  height: 62px;
+}
 .hub-axis [data-ten] {
   bottom: -6px;
   width: 0;
@@ -940,7 +945,7 @@ a.hub-label:hover {
     padding: 16px 0 16px;
   }
   .hub-tabs {
-    gap: 18px;
+    gap: 15px;
   }
   .hub-tabs a {
     font-size: 14px;

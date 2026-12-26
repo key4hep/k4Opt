@@ -1,8 +1,8 @@
 // How a problem names an evaluator: YAML made of what the evaluator declares, with a blank, `<...>`,
 // for each thing that only the problem can say.
 
+import { listed } from "../catalog/words";
 import type { Evaluator, Hub } from "./read";
-import { metricName } from "./words";
 
 const TYPES: Record<string, string> = {
   int: "whole number",
@@ -15,6 +15,8 @@ const TYPES: Record<string, string> = {
 };
 
 export interface Blank {
+  /** What it is of, and its name there: two may have the same name. */
+  key: string;
   name: string;
   about: string;
   /** What it must be. */
@@ -24,6 +26,7 @@ export interface Blank {
 }
 
 export interface Usage {
+  /** The entry of the evaluator, indented as below `evaluators:`. */
   text: string;
   blanks: Blank[];
   /** The evaluators it reads from, one for each role: a problem needs these too. */
@@ -39,14 +42,22 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
   const blanks: Blank[] = [];
   const reads: Evaluator[] = [];
   const blank = (
+    of: string,
     name: string,
     words: string,
     about: string,
     type: string,
     holds: string | null = null,
   ) => {
-    if (!blanks.some((each) => each.name === name))
-      blanks.push({ name, about, type: `${type.charAt(0).toUpperCase()}${type.slice(1)}`, holds });
+    const key = `${of}: ${name}`;
+    if (!blanks.some((each) => each.key === key))
+      blanks.push({
+        key,
+        name,
+        about,
+        type: `${type.charAt(0).toUpperCase()}${type.slice(1)}`,
+        holds,
+      });
     return `<${words}>`;
   };
   // the samples of each role have a blank of their own where several roles take some
@@ -56,30 +67,33 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
       isOne || role === ""
         ? ["samples", "your samples"]
         : [`${role}: samples`, `your ${role} samples`];
-    return `samples: [${blank(name, words, about ?? "The samples to measure", "names of samples")}]`;
+    return `samples: [${blank("samples", name, words, about ?? "The samples to measure", "names of samples")}]`;
   };
   /** The evaluator whose results a role reads. */
-  const from = ({ artifacts, metrics, evaluator }: Evaluator["roles"][number]) => {
+  const from = ({ name, artifacts, metrics, evaluator }: Evaluator["roles"][number]) => {
     const writer = hub.evaluators.find((each) => each.key === evaluator);
     if (writer && !reads.includes(writer)) reads.push(writer);
     const quoted = (names: string[]) => names.map((name) => `“${name}”`).join(" and ");
+    const stages = [...new Set(metrics.map(({ stage }) => stage ?? "the geometry"))];
     const needs = [
       ...(artifacts.length > 0 ? [`writes ${quoted(artifacts)}`] : []),
-      ...(metrics.length > 0 ? [`measures ${quoted(metrics.map(metricName))}`] : []),
+      ...(metrics.length > 0
+        ? [`measures ${quoted(metrics.map(({ name }) => name))} after ${listed(stages)}`]
+        : []),
     ].join(" and ");
     const about = needs === "" ? "The evaluator to combine" : `An evaluator that ${needs}`;
-    return `evaluator: ${writer?.key ?? blank("evaluator", "an evaluator", about, "name of an evaluator")}`;
+    return `evaluator: ${writer?.key ?? blank("roles", `${name}: evaluator`, "an evaluator", about, "name of an evaluator")}`;
   };
   const lines = [
     `implementation: ${file}:${evaluator.class}`,
-    ...(stage === null || stage === "geometry" ? [] : [`stage: ${stage}`, samples()]),
+    ...(stage === null ? [] : [`stage: ${stage}`, samples()]),
     ...mapping(
       "collections",
       collections
         .filter((collection) => collection.default === null)
         .map(({ name, type, about }) => {
           const words = about ?? "A collection of your detector";
-          return `${name}: ${blank(name, "your collection", words, "collection of", /^\w+$/.test(type) ? `edm4hep::${type}` : type)}`;
+          return `${name}: ${blank("collections", name, "your collection", words, "collection of", /^\w+$/.test(type) ? `edm4hep::${type}` : type)}`;
         }),
     ),
     ...mapping(
@@ -88,7 +102,7 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
         const { name, many, about } = role;
         const which = many
           ? samples(about, name)
-          : `sample: ${blank(`${name}: sample`, `your ${name} sample`, about ?? `The sample to take as ${name}`, "name of a sample")}`;
+          : `sample: ${blank("roles", `${name}: sample`, `your ${name} sample`, about ?? `The sample to take as ${name}`, "name of a sample")}`;
         return mapping(name, [which, role.stage === null ? from(role) : `stage: ${role.stage}`]);
       }),
     ),
@@ -99,6 +113,7 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
         .map(({ name, type, unit, about }) => {
           const words = TYPES[type] ?? "value";
           const value = blank(
+            "settings",
             name,
             words,
             about ?? "",
@@ -109,7 +124,9 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
     ),
   ];
   return {
-    text: `${mapping("evaluators", mapping(key, lines)).join("\n")}\n`,
+    text: `${mapping(/^\d+(\.\d*)?$/.test(key) ? `"${key}"` : key, lines)
+      .map((line) => `  ${line}`)
+      .join("\n")}\n`,
     blanks,
     reads,
   };

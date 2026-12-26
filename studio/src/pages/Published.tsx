@@ -4,8 +4,8 @@ import { Catalog, type Place } from "../catalog/Catalog";
 import { type Indexed, indexed } from "../catalog/search";
 import { PublishedPage } from "../components/PublishedPage";
 import type { Section, Sections } from "../components/Sections";
-import type { Place as HubPlace } from "../hub/Hub";
 import { readHubLink } from "../hub/link";
+import type { Place as HubPlace } from "../hub/place";
 import { fetchCatalog } from "../publication";
 import { ReadError } from "../results/read";
 import { useTheme } from "../theme";
@@ -97,7 +97,9 @@ export function Published() {
   const go = useCallback((search: string, state: unknown) => {
     // a study changes its address as the reader looks at it
     lasts.current[partOf(location.search)] = { search: location.search, state: history.state };
-    history.pushState(state, "", search || location.pathname);
+    // to where one is already is no step for Back
+    if (search === location.search) history.replaceState(state, "", search || location.pathname);
+    else history.pushState(state, "", search || location.pathname);
     window.scrollTo(0, 0);
     setAt(({ visit }) => ({ search, visit: visit + 1 }));
   }, []);
@@ -106,11 +108,12 @@ export function Published() {
     const now = { search: at.search, state: history.state };
     lasts.current[partOf(at.search)] = now;
     if (shown === "results" || shown === "hub") lists.current[shown] = now;
-  }, [shown, at.search]);
+  }, [shown, at]);
   /** Write the list `of` as it is now into its entry of the history. */
   const keep = useCallback((of: Section, search: string, state: unknown) => {
     if (shownAt(location.search) !== of) return; // it was left meanwhile
     lists.current[of] = { search, state };
+    lasts.current[of] = { search, state };
     try {
       history.replaceState(state, "", search || location.pathname);
     } catch {
@@ -118,21 +121,30 @@ export function Published() {
     }
   }, []);
   const ask = useCallback(
-    (of: Section, search: string) => {
-      keep(of, search, null);
+    (of: Section, search: string, state: unknown = null) => {
+      keep(of, search, state);
       setAt((at) => ({ ...at, search }));
     },
     [keep],
   );
   const askResults = useCallback((search: string) => ask("results", search), [ask]);
-  const askHub = useCallback((search: string) => ask("hub", search), [ask]);
+  const askHub = useCallback((search: string, place: HubPlace) => ask("hub", search, place), [ask]);
+  /** Note how a page that is no list has named itself in the address, which it does on its own. */
+  const note = useCallback(() => {
+    lasts.current[partOf(location.search)] = { search: location.search, state: history.state };
+  }, []);
   const placeResults = useCallback(
     (place: Place) => keep("results", at.search, place),
     [keep, at.search],
   );
   const placeHub = useCallback(
-    (place: HubPlace) => keep("hub", at.search, place),
-    [keep, at.search],
+    (place: HubPlace) => {
+      if (shownAt(at.search) === "hub") return keep("hub", at.search, place);
+      if (location.search !== at.search) return; // it was left meanwhile
+      history.replaceState(place, "");
+      note();
+    },
+    [keep, note, at.search],
   );
   const toList = (of: Section) => go(lists.current[of].search, lists.current[of].state);
   const goTo = (to: Section) => {
@@ -142,8 +154,9 @@ export function Published() {
   };
   const sections: Sections = {
     current: isHub ? "hub" : "results",
-    results: (isHub ? lasts : lists).current.results.search,
-    hub: (isHub ? lists : lasts).current.hub.search,
+    // of the list that is shown, all of it
+    results: shown === "results" ? "" : (isHub ? lasts : lists).current.results.search,
+    hub: shown === "hub" ? "?hub" : (isHub ? lists : lasts).current.hub.search,
     onGo: goTo,
     onHome: () => go("", null),
   };
@@ -172,6 +185,7 @@ export function Published() {
         list={lists.current.results.search}
         onList={() => toList("results")}
         sections={sections}
+        onAddress={note}
       />
     );
   const isLost = isHub ? Hub === "failed" : isStudy && page === "failed" && !isOut;

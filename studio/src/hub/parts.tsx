@@ -67,6 +67,13 @@ export function Particles({ of }: { of: Sample[] }) {
     });
 }
 
+/** A text with symbols of particles in it: `K⁰_L` with its index below. */
+export const Symbols = ({ text }: { text: string }) =>
+  text.split(/_([LS])\b/).map((part, i) =>
+    // biome-ignore lint/suspicious/noArrayIndexKey: the parts of a text never move
+    i % 2 ? <sub key={i}>{part}</sub> : <Fragment key={i}>{part}</Fragment>,
+  );
+
 /** A detector in the color of its concept, as in Results. */
 export function DetectorLabel({ of }: { of: { concept: string | null; model: string } }) {
   return (
@@ -80,11 +87,13 @@ export function DetectorLabel({ of }: { of: { concept: string | null; model: str
 export function Prose(props: {
   text: string;
   isInline?: boolean;
+  /** Whether it is in a link, which can hold no other. */
+  isInLink?: boolean;
   /** The entries whose names in it lead to them. */
   names?: ReadonlySet<string>;
 }) {
-  const { text, isInline = false, names } = props;
-  if (isInline) return <Inline text={text} names={names} />;
+  const { text, isInline = false, isInLink = false, names } = props;
+  if (isInline) return <Inline text={text} names={names} isInLink={isInLink} />;
   return text.split("\n\n").map((paragraph) => (
     <p key={paragraph}>
       <Inline text={paragraph} names={names} />
@@ -92,12 +101,14 @@ export function Prose(props: {
   ));
 }
 
-function Inline({ text, names }: { text: string; names?: ReadonlySet<string> }) {
+function Inline(props: { text: string; names?: ReadonlySet<string>; isInLink?: boolean }) {
+  const { text, names, isInLink } = props;
   const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\(https:\/\/[^)\s]+\))/);
   let at = 0;
   return parts.map((part): ReactNode => {
     at += part.length + 1;
     const [, words, href] = /^\[([^\]]+)\]\((.+)\)$/.exec(part) ?? [];
+    if (href && isInLink) return words;
     if (href)
       return (
         <a key={at} href={href} target="_blank" rel="noreferrer">

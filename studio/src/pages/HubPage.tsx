@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { PublishedPage } from "../components/PublishedPage";
 import type { Sections } from "../components/Sections";
 import type { Theme } from "../figure/figure";
-import { Hub, type Place } from "../hub/Hub";
+import { Hub } from "../hub/Hub";
 import { Item } from "../hub/Item";
 import { linkToHub, readHubLink } from "../hub/link";
+import type { Place } from "../hub/place";
 import { entriesOf, type Hub as HubCatalog, readHub } from "../hub/read";
 import { indexHub } from "../hub/search";
 import { fetchHub } from "../publication";
@@ -24,7 +25,7 @@ interface Props {
   list: string;
   onList: () => void;
   /** Show this in the list, and keep where the reader is in it. */
-  onAsk: (search: string) => void;
+  onAsk: (search: string, place: Place) => void;
   onPlace: (place: Place) => void;
   onGo: (search: string) => void;
 }
@@ -33,14 +34,21 @@ interface Props {
 export function HubPage(props: Props) {
   const { theme, onTheme, sections, search, visit, list, onList, onAsk, onPlace, onGo } = props;
   const [hub, setHub] = useState(read);
-  const [isOut, setOut] = useState(false);
+  const [failed, setFailed] = useState<"out" | "unread" | null>(null);
   const load = useCallback(async () => {
-    setOut(false);
+    setFailed(null);
+    let data: unknown;
     try {
-      read = readHub(await fetchHub());
-      setHub(read);
+      data = await fetchHub();
     } catch {
-      setOut(true);
+      return setFailed("out");
+    }
+    try {
+      read = readHub(data);
+      setHub(read);
+    } catch (error) {
+      console.warn(error); // for who looks after k4OptHub
+      setFailed("unread");
     }
   }, []);
   useEffect(() => {
@@ -72,19 +80,20 @@ export function HubPage(props: Props) {
           hub={hub}
           entries={entries}
           at={link}
-          onMove={(to) => onAsk(linkToHub(to))}
+          onMove={(to, place) => onAsk(linkToHub(to), place)}
           onPlace={onPlace}
           onOpen={(key) => onGo(linkToHub({ key }))}
         />
       )}
       {hub && entry && (
         <Item
-          key={entry.key}
+          key={visit}
           hub={hub}
           entry={entry}
           theme={theme}
           list={list}
           onList={onList}
+          onPlace={onPlace}
           onGo={onGo}
         />
       )}
@@ -103,11 +112,12 @@ export function HubPage(props: Props) {
           </button>
         </main>
       )}
-      {isOut && (
+      {failed && !hub && (
         <main className="start">
-          <h1>The Hub is out of reach</h1>
+          <h1>{failed === "out" ? "The Hub is out of reach" : "The Hub cannot be shown"}</h1>
           <p>
-            Its catalog could not be read. The same entries are in{" "}
+            {failed === "out" ? "Its catalog did not arrive." : "Studio cannot read its catalog."}{" "}
+            The same entries are in{" "}
             <a href="https://key4hep.github.io/k4Opt/hub/" target="_blank" rel="noreferrer">
               the documentation
             </a>
@@ -118,7 +128,7 @@ export function HubPage(props: Props) {
           </button>
         </main>
       )}
-      {!hub && !isOut && <p className="loading">Loading…</p>}
+      {!hub && !failed && <p className="loading">Loading…</p>}
     </PublishedPage>
   );
 }

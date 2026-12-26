@@ -277,9 +277,11 @@ export function GeometryCard() {
       ? `${geometry.varies.length} constants vary`
       : geometry.varies.length
         ? `${geometry.varies[0]} varies`
-        : geometry.fixed.length > 0 && !model.isSearched
-          ? `${some(geometry.fixed.length, "constant")} set`
-          : "nothing varies";
+        : model.isSketch
+          ? "as you describe it"
+          : geometry.fixed.length > 0 && !model.isSearched
+            ? `${some(geometry.fixed.length, "constant")} set`
+            : "nothing varies";
   return (
     <Part
       k={geometry.key}
@@ -518,10 +520,16 @@ export function PipelineCard({ strip }: { strip: Strip }) {
 export function evaluatorSays(model: Model, evaluator: Evaluator): string {
   if (evaluator.gathers > 0) {
     const inputs = some(evaluator.gathers, evaluator.samples ? "sample" : "result");
+    if (model.isSketch) return `reads ${evaluator.roles.join(", ") || "results"}`;
     return `reads ${inputs}${evaluator.roles.length ? ` as ${evaluator.roles.join(", ")}` : ""}`;
   }
   if (evaluator.role === "diagnostic") return "diagnostic only";
-  if (evaluator.role === "required" && !evaluator.feeds && evaluator.node.sample !== null)
+  if (
+    !model.isSketch &&
+    evaluator.role === "required" &&
+    !evaluator.feeds &&
+    evaluator.node.sample !== null
+  )
     return "must succeed";
   const metrics = model.metrics.get(evaluator.title)?.length ?? 0;
   const implemented = model.classes.get(evaluator.title);

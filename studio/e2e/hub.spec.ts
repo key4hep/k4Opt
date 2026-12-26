@@ -23,10 +23,15 @@ test.beforeEach(async ({ page }) => {
 });
 test.afterEach(() => expect(problems).toEqual([]));
 
-async function publish(page: Page, files: Record<string, object>) {
+async function publish(page: Page, files: Record<string, object | "quickstart">) {
   await page.unroute("**/data/**");
   await page.route("**/data/**", (route) => {
     const body = files[new URL(route.request().url()).pathname.replace(/^.*\/data\//, "")];
+    if (body === "quickstart")
+      return route.fulfill({
+        body: readFileSync(new URL("../tests/fixtures/quickstart.json", import.meta.url)),
+        contentType: "application/json",
+      });
     return body ? route.fulfill({ json: body }) : route.fulfill({ status: 404 });
   });
 }
@@ -86,6 +91,7 @@ test("a tab for each kind, and one search for all", async ({ page }) => {
   await search(page).fill("no such thing");
   await expect(rows(page)).toHaveCount(0);
   await page.getByRole("button", { name: "Clear search" }).click();
+  await expect(search(page)).toBeFocused();
   // back at the tab the search began at
   await expect(rows(page)).toHaveCount(hub.evaluators.length);
   await expect(tab(page, "Evaluators")).toHaveAttribute("aria-current", "page");
@@ -114,6 +120,95 @@ test("Back returns to the list as it was", async ({ page }) => {
   await page.getByRole("link", { name: "Hub", exact: true }).last().click();
   await expect(opened).toBeFocused();
   await expect.poll(() => scrolled(page)).toBe(y);
+});
+
+test("the tab a search began at is known after a look at an entry", async ({ page }) => {
+  await page.goto("./?hub&kind=evaluator");
+  await search(page).fill("photon");
+  await row(page, "calo.photon").click();
+  await page.goBack();
+  await expect(row(page, "calo.photon")).toBeFocused();
+  await search(page).fill("");
+  await expect(tab(page, "Evaluators")).toHaveAttribute("aria-current", "page");
+});
+
+test("an entry is where the reader left it, after a reload and a look at Results", async ({
+  page,
+}) => {
+  await page.goto("./?hub=calo.photon");
+  await page.getByRole("heading", { name: "Metrics" }).scrollIntoViewIfNeeded();
+  await page.mouse.wheel(0, 200);
+  await page.waitForTimeout(300);
+  const y = await scrolled(page);
+  expect(y).toBeGreaterThan(100);
+  await page.reload();
+  await expect(heading(page)).toBeVisible();
+  await expect.poll(() => scrolled(page)).toBe(y);
+  await section(page, "Results").click();
+  await section(page, "Hub").click();
+  await expect.poll(() => scrolled(page)).toBe(y);
+});
+
+test("the list is where it was also after the browser's Back", async ({ page }) => {
+  await publish(page, { "catalog.json": catalog, "hub.json": many(100) });
+  await page.goto("./");
+  await section(page, "Hub").click();
+  await tab(page, "Evaluators").click();
+  await page.evaluate(() => window.scrollTo(0, 2000));
+  await page.waitForTimeout(200);
+  await page.goBack();
+  await section(page, "Hub").click();
+  await expect.poll(() => scrolled(page)).toBe(2000);
+  // where one is already is no step for Back
+  await section(page, "Hub").click();
+  const steps = await page.evaluate(() => history.length);
+  await section(page, "Hub").click();
+  expect(await page.evaluate(() => history.length)).toBe(steps);
+});
+
+test("a study keeps its trial when the browser's Back leaves it", async ({ page }) => {
+  const [{ id, snapshot }] = catalog.studies;
+  await publish(page, {
+    "catalog.json": catalog,
+    "hub.json": hub,
+    [`studies/${id}/snapshots/${snapshot.sha256.slice(0, 16)}.json`]: "quickstart",
+  });
+  await page.goto("./?hub");
+  await section(page, "Results").click();
+  await page.locator(`[data-study="${id}"]`).click();
+  await page.getByRole("button", { name: "Results", exact: true }).click();
+  await expect.poll(() => query(page)).toContain("trial=");
+  const before = query(page);
+  await section(page, "Hub").click();
+  await section(page, "Results").click();
+  await page.getByRole("row", { selected: false }).last().click();
+  await expect.poll(() => query(page)).not.toBe(before);
+  expect(query(page)).toContain("trial=");
+  const shown = query(page);
+  await page.goBack();
+  await expect(rows(page).first()).toBeVisible();
+  await section(page, "Results").click();
+  expect(query(page)).toBe(shown);
+});
+
+test("a catalog Studio cannot read is not called out of reach", async ({ page }) => {
+  await publish(page, { "hub.json": { ...hub, format: "another" } });
+  await page.goto("./?hub");
+  await expect(heading(page)).toHaveText("The Hub cannot be shown");
+});
+
+test("a kind without entries, and a link in a question", async ({ page }) => {
+  const [study] = hub.studies;
+  const question = "What of [the others](https://example.org/)?";
+  await publish(page, {
+    "hub.json": { ...hub, samples: [], studies: [{ ...study, question }] },
+  });
+  await page.goto("./?hub");
+  await expect(rows(page)).toContainText("What of the others?");
+  await expect(rows(page).getByRole("link")).toHaveCount(0); // a link holds no other
+  await tab(page, "Samples").click();
+  await expect(page.getByRole("heading", { name: "None yet" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Clear search" })).toHaveCount(0);
 });
 
 test("Results and the Hub are each left as they were", async ({ page }) => {

@@ -130,6 +130,26 @@ describe("the search", () => {
     expect(why("ecal.channels", "problems/cld-pi0.yaml")).toBe("Evaluator: ecal.channels");
   });
 
+  it("finds samples by their energy and name, and metrics by the name to write", () => {
+    for (const query of ["50 GeV", "pi0_50gev", "pions, 50 GeV", "(pi0)"])
+      expect(keys(query)).toContain("samples/pi0.yaml");
+    expect(keys("20 GeV")).not.toContain("samples/pi0.yaml");
+    expect(keys("ecal_barrel_angular_residual")).toContain("calo.photon");
+    // one that only the settings of a problem name
+    const named = readHub(
+      changed((catalog) => {
+        const { bindings } = catalog.problems.find((p: Any) =>
+          p.bindings.some((b: Any) => b.evaluator === "calo.photon"),
+        );
+        bindings
+          .find((b: Any) => b.evaluator === "calo.photon")
+          .metrics.push({ stage: "simulation", name: "resolution_at_10gev", unit: "%" });
+      }),
+    );
+    for (const query of ["resolution_at_10gev", "resolution at 10 GeV"])
+      expect(search(indexHub(named), query).map(({ entry }) => entry.key)).toContain("calo.photon");
+  });
+
   it("wants every word", () => {
     expect(keys("CLD banana")).toEqual([]);
   });
@@ -221,16 +241,28 @@ describe("what is said of an entry", () => {
     expect(text).not.toContain("ECalBarrelCollection");
     expect(blanks).toHaveLength(text.match(/<[^>]+>/g)?.length ?? 0);
 
-    // each role that takes several samples has its own, and the geometry needs none
+    // each role that takes several samples has its own
     const changedRoles = readHub(
       changed((catalog) => {
         const separation = catalog.evaluators.find((e: Any) => e.key === "calo.separation");
         for (const role of separation.roles) role.many = true;
-        catalog.evaluators.find((e: Any) => e.key === "ecal.channels").stage = "geometry";
       }),
     );
     expect(of("calo.separation", changedRoles).text).toContain("samples: [<your signal samples>]");
-    expect(of("ecal.channels", changedRoles).text).not.toMatch(/stage|samples/);
+
+    // two that need different evaluators say so of each
+    const apart = readHub(
+      changed((catalog) => {
+        const { roles } = catalog.evaluators.find((e: Any) => e.key === "calo.separation");
+        for (const [i, role] of roles.entries()) {
+          role.evaluator = null;
+          role.artifacts = [`file ${i}`];
+        }
+      }),
+    );
+    const needs = of("calo.separation", apart).blanks.filter(({ name }) => /evaluator/.test(name));
+    expect(needs.map(({ name }) => name)).toEqual(["signal: evaluator", "background: evaluator"]);
+    expect(needs.map(({ about }) => about).join()).toMatch(/file 0.*file 1/);
 
     // no evaluator writes what it reads: the blank says what to look for
     const without = readHub(
@@ -245,7 +277,7 @@ describe("what is said of an entry", () => {
     const alone = of("calo.separation", without);
     expect(alone.text).toContain("evaluator: <an evaluator>");
     expect(alone.blanks.map(({ about }) => about)).toContain(
-      "An evaluator that writes “histogram” and measures “shower width”",
+      "An evaluator that writes “histogram” and measures “shower_width” after simulation",
     );
   });
 });

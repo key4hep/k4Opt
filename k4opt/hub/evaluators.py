@@ -32,6 +32,8 @@ from k4opt.hub.checkout import (
     without_example,
 )
 from k4opt.problem import Criteria, ProblemSpec
+from k4opt.problem._evaluators import is_binding_name
+from k4opt.problem.plan import RESERVED_NAMES
 from k4opt.usercode import code_of, load_class
 
 
@@ -64,8 +66,11 @@ def load_evaluators(hub: Hub) -> dict[str, type]:
                 name = str(getattr(check_class(cls), "name", ""))
             except K4OptError as exc:
                 raise HubError(f"{path}: {exc}") from exc
-            if "/" in name:
-                raise HubError(f"{path}: the name of {node.name} must be a text without '/'")
+            if not is_binding_name(name) or name in RESERVED_NAMES:
+                raise HubError(
+                    f"{path}: a problem cannot use the name {name!r} of {node.name}: take letters, "
+                    "digits, '.', '_' and '-', and not the name of a stage"
+                )
             if other := names.get(name):
                 raise HubError(
                     f"{other} and {reference} both declare the evaluator {name!r}: "

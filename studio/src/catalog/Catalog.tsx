@@ -75,18 +75,20 @@ export function Catalog({ studies, search, onSearch, onPlace, onOpen, onNear }: 
       history.scrollRestoration = "auto";
     };
   }, [left]);
+  const keep = useRef(() => {});
+  keep.current = () => onPlace(place());
   useEffect(() => {
     let timer = 0;
     const scrolled = () => {
       clearTimeout(timer);
-      timer = window.setTimeout(() => onPlace(place()), 100);
+      timer = window.setTimeout(() => keep.current(), 100);
     };
     window.addEventListener("scroll", scrolled);
     return () => {
       clearTimeout(timer);
       window.removeEventListener("scroll", scrolled);
     };
-  }, [onPlace, place]);
+  }, []);
 
   const ask = (next: typeof asked) => {
     const isSame =

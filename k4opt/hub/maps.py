@@ -47,20 +47,20 @@ def map_of(study: StudySpec, implementations: Mapping[str, Entry]) -> Entry:
 
 
 def source_of(role: Entry, evaluators: Iterable[Entry]) -> str | None:
-    """The evaluator of ``evaluators`` whose results ``role`` can read, the first by name: one that
-    writes the files and measures the metrics it needs. ``None`` for a role that reads a stage, says
-    nothing of what it needs, or finds none."""
+    """The one evaluator of ``evaluators`` that writes the files and measures the metrics ``role``
+    needs. ``None`` for a role that reads a stage or says nothing of what it needs, and where none
+    or several have it: names alone do not tell which is meant."""
     if role["stage"] is not None or not (role["artifacts"] or role["metrics"]):
         return None
     needed = {(m["stage"], m["name"]) for m in role["metrics"]}
-    for each in evaluators:
-        if (
-            each["stage"]
-            and set(role["artifacts"]) <= {a["name"] for a in each["artifacts"]}
-            and needed <= {(m["stage"], m["name"]) for m in each["metrics"]}
-        ):
-            return str(each["key"])
-    return None
+    found = [
+        str(each["key"])
+        for each in evaluators
+        if each["stage"]
+        and set(role["artifacts"]) <= {a["name"] for a in each["artifacts"]}
+        and needed <= {(m["stage"], m["name"]) for m in each["metrics"]}
+    ]
+    return found[0] if len(found) == 1 else None
 
 
 _SPARE = "spare"

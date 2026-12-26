@@ -54,6 +54,7 @@ class Publication(http.server.ThreadingHTTPServer):
 
             def end_headers(self) -> None:
                 self.send_header("Set-Cookie", "session=1")
+                self.send_header("Strict-Transport-Security", "max-age=1")
                 super().end_headers()
 
         super().__init__(("127.0.0.1", 0), functools.partial(Handler, directory=str(directory)))
@@ -161,6 +162,7 @@ def test_the_container_serves_studio_and_passes_on_the_publication_alone(tmp_pat
             found = ask("/data/hub.json?reader=1", Cookie="reader=1", Authorization="reader")
             assert found[:2] == (200, '{"the": "hub"}') and "Set-Cookie" not in found[2]
             assert found[2]["Cache-Control"] == "no-cache"
+            assert "Strict-Transport-Security" not in found[2]
             ((path, names),) = docs.asked
             assert path == "/of/catalog.json" and names <= {"host", "user-agent", "connection"}
             assert ask("/data/hub.json", "POST")[0] == 403

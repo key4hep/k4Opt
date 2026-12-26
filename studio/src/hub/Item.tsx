@@ -21,6 +21,7 @@ import { count } from "../results/format";
 import { tokensOf } from "./code";
 import { type ListLink, linkToHub } from "./link";
 import { DetectorLabel, Prose, Sign } from "./parts";
+import { type Place, usePlace } from "./place";
 import {
   type Configuration,
   type Entry,
@@ -34,7 +35,6 @@ import {
 } from "./read";
 import { usageOf } from "./usage";
 import {
-  closingQuestion,
   defaultText,
   detectorOf,
   directionOf,
@@ -56,18 +56,21 @@ interface Props {
   /** The address of the list as it was left. */
   list: string;
   onList: () => void;
+  /** Keep how far the reader scrolled. */
+  onPlace: (place: Place) => void;
   /** Go to an address of Studio. */
   onGo: (search: string) => void;
 }
 
 /** The page of one entry of the Hub. */
-export function Item({ hub, entry, theme, list, onList, onGo }: Props) {
+export function Item({ hub, entry, theme, list, onList, onPlace, onGo }: Props) {
   const onMove = (to: ListLink) => onGo(linkToHub(to));
   const title = useRef<HTMLHeadingElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: another entry is another page
   useEffect(() => title.current?.focus({ preventScroll: true }), [entry.key]);
+  usePlace(onPlace);
   const open = (event: MouseEvent) => {
-    const link = (event.target as Element).closest<HTMLElement>("[data-key]");
+    const link = (event.target as Element).closest<HTMLElement>("a[data-key]");
     if (link?.dataset.key === undefined || !isPlain(event)) return;
     const { key } = link.dataset;
     follow(event, () => onGo(linkToHub({ key })));
@@ -178,7 +181,7 @@ function Lead({ hub, entry }: { hub: Hub; entry: Entry }) {
         <>
           {entry.question !== null && (
             <p className="hub-lead">
-              <Prose text={closingQuestion(entry.question)} isInline />
+              <Prose text={entry.question} isInline />
             </p>
           )}
           <Facts>
@@ -320,6 +323,13 @@ function EvaluatorPage(props: {
       )}
       <div className="hub-columns">
         <div>
+          {evaluator.applies !== null && (
+            <div className="hub-folds">
+              <Fold title="Applicability">
+                <Prose text={evaluator.applies} names={names} />
+              </Fold>
+            </div>
+          )}
           <Section title="Use it">
             <Usage hub={hub} evaluator={evaluator} />
           </Section>
@@ -327,11 +337,6 @@ function EvaluatorPage(props: {
             <Metrics hub={hub} evaluator={evaluator} />
           </Section>
           <div className="hub-folds">
-            {evaluator.applies !== null && (
-              <Fold title="Applicability">
-                <Prose text={evaluator.applies} names={names} />
-              </Fold>
-            )}
             {evaluator.settings.length > 0 && <Settings evaluator={evaluator} />}
             {evaluator.artifacts.length > 0 && (
               <Fold title="Output files" n={evaluator.artifacts.length}>
@@ -379,7 +384,6 @@ function Results(props: {
       <a
         className="hub-more"
         href={to}
-        title="Same name; the code may differ."
         onClick={(event) => {
           if (isPlain(event)) follow(event, () => onGo(to));
         }}
@@ -387,6 +391,7 @@ function Results(props: {
         Published studies with this name
         <Icon name="next" />
       </a>
+      <p className="hub-hint">Their code may differ.</p>
     </Section>
   );
 }
@@ -452,7 +457,9 @@ function Usage({ hub, evaluator }: { hub: Hub; evaluator: Evaluator }) {
       ))}
       <div className="hub-code">
         <header>
-          <span>In your problem file</span>
+          <span>
+            In a problem file of k4OptHub, under <code>evaluators:</code>
+          </span>
           <CopyText isMain text={text} label="Copy" name="The YAML" source={code} />
         </header>
         <Code ref={code} text={text} />
@@ -467,8 +474,8 @@ function Usage({ hub, evaluator }: { hub: Hub; evaluator: Evaluator }) {
             </tr>
           </thead>
           <tbody>
-            {blanks.map(({ name, about, type, holds }) => (
-              <tr key={name}>
+            {blanks.map(({ key, name, about, type, holds }) => (
+              <tr key={key}>
                 <td>
                   <code>{name}</code>
                 </td>
@@ -498,9 +505,9 @@ function Metrics({ hub, evaluator }: { hub: Hub; evaluator: Evaluator }) {
   return (
     <>
       <ul className="hub-metrics">
-        {metrics.map(({ name, unit }) => (
-          <li key={name}>
-            <span>{metricName(name)}</span>
+        {metrics.map(({ stage, name, unit }) => (
+          <li key={`${stage}: ${name}`}>
+            <code>{name}</code>
             <span>{unitText(unit)}</span>
           </li>
         ))}
@@ -511,12 +518,21 @@ function Metrics({ hub, evaluator }: { hub: Hub; evaluator: Evaluator }) {
       {evaluator.namesMetrics && (
         <p className="hub-hint">
           Its settings add further ones
-          {added.size > 0 && `, such as ${listed([...added].slice(0, 3).map(metricName))}`}.
+          {added.size > 0 && ", such as "}
+          {[...added].slice(0, 3).map((name, i) => (
+            <Fragment key={name}>
+              {i > 0 && ", "}
+              <code>{name}</code>
+            </Fragment>
+          ))}
+          .
         </p>
       )}
     </>
   );
 }
+
+const isEmpty = (value: string | null) => value === null || /^(null|""|\[\]|\{\})?$/.test(value);
 
 function Settings({ evaluator }: { evaluator: Evaluator }) {
   return (
@@ -542,7 +558,9 @@ function Settings({ evaluator }: { evaluator: Evaluator }) {
               <td>
                 {setting.required
                   ? `required${setting.unit === null ? "" : `, in ${setting.unit}`}`
-                  : [setting.default ?? "none", setting.unit].filter(Boolean).join(" ")}
+                  : [isEmpty(setting.default) ? "none" : setting.default, setting.unit]
+                      .filter(Boolean)
+                      .join(" ")}
               </td>
             </tr>
           ))}
@@ -598,6 +616,7 @@ function ProblemPage(props: {
   onGo: (search: string) => void;
 }) {
   const { hub, problem, theme, onGo } = props;
+  const parts = partsOf([problem]);
   return (
     <>
       {problem.map && (
@@ -622,12 +641,14 @@ function ProblemPage(props: {
           </div>
         </div>
         <aside>
-          <Section title="Made of">
-            <Links hub={hub} keys={partsOf([problem])} />
-          </Section>
           {problem.usedBy.length > 0 && (
             <Section title="Studied in">
               <Links hub={hub} keys={problem.usedBy} />
+            </Section>
+          )}
+          {parts.length > 0 && (
+            <Section title="Made of">
+              <Links hub={hub} keys={parts} />
             </Section>
           )}
           {problem.name !== null && <Results facet="problem" name={problem.name} onGo={onGo} />}
@@ -892,6 +913,8 @@ function Command({ text }: { text: string }) {
 
 function SamplesPage({ hub, file }: { hub: Hub; file: SampleFile }) {
   const code = useRef<HTMLElement>(null);
+  const list = useRef<HTMLElement>(null);
+  const names = file.members.map(({ name }) => name).join(", ");
   const include = `samples: !include ${file.key}`;
   const direction = directionOf(file.members);
   const energies = energiesFor(file);
@@ -911,10 +934,17 @@ function SamplesPage({ hub, file }: { hub: Hub; file: SampleFile }) {
         <Section title="Use it">
           <div className="hub-code">
             <header>
-              <span>In your problem file</span>
+              <span>In a problem file of k4OptHub</span>
               <CopyText isMain text={include} label="Copy" name="The line" source={code} />
             </header>
             <Code ref={code} text={include} />
+          </div>
+          <div className="hub-code">
+            <header>
+              <span>Their names, for the evaluators</span>
+              <CopyText text={names} label="Copy" name="The names" source={list} />
+            </header>
+            <Code ref={list} text={names} />
           </div>
         </Section>
         <div className="hub-folds">
@@ -954,6 +984,14 @@ function EnergyAxis({ given, unit }: Energies) {
   const high = Math.ceil(Math.log10(Math.max(...values)) + 0.1);
   const at = (value: number) => `${((Math.log10(value) - low) / (high - low)) * 100}%`;
   const tens = Array.from({ length: high - low + 1 }, (_, i) => 10 ** (low + i));
+  // the number of one close to the one before it is written higher
+  const raised = new Set<number>();
+  const sorted = [...new Set(values)].sort((a, b) => a - b);
+  for (const [i, value] of sorted.entries()) {
+    const before = sorted[i - 1];
+    const isClose = before !== undefined && Math.log10(value / before) / (high - low) < 0.13;
+    if (isClose && !raised.has(before)) raised.add(value);
+  }
   return (
     <figure className="hub-axis" aria-label={`Energies: ${values.join(", ")} ${unit}`}>
       <div>
@@ -963,7 +1001,12 @@ function EnergyAxis({ given, unit }: Energies) {
           </span>
         ))}
         {given.map(({ name, value }) => (
-          <span key={name} style={{ left: at(value) }} title={name}>
+          <span
+            key={name}
+            style={{ left: at(value) }}
+            title={name}
+            data-raised={raised.has(value) || undefined}
+          >
             <b>{value}</b>
           </span>
         ))}
