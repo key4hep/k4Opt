@@ -219,6 +219,30 @@ def test_a_study_refuses_an_output_of_another_whose_input_changed(
 
 
 @needs_tracing
+def test_a_study_refuses_an_output_made_with_what_a_link_led_to_before(
+    tmp_path: Path, analysis_problem: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the simulation resolves the link itself, and opens the file only by the file's own name
+    link = tmp_path / "data" / "current"
+    link.parent.mkdir()
+    for name in ("v1", "v2"):
+        (link.parent / name).write_text(name)
+    link.symlink_to("v1")
+    stack.install(monkeypatch, **{"*": {"resolve": [str(link)]}})
+    _optimize(analysis_problem, tmp_path / "first", 1, seed=1)
+    _optimize(analysis_problem, tmp_path / "same", 1, seed=2, reuse=[tmp_path / "first"])
+    assert _reused(tmp_path / "same", 0) is not None
+    link.unlink()
+    link.symlink_to("v2")
+    _optimize(analysis_problem, tmp_path / "second", 1, seed=2, reuse=[tmp_path / "first"])
+    assert _reused(tmp_path / "second", 0) is None
+    stage = summary(tmp_path / "second", 0)["samples"]["gamma"]["stages"]["simulation"]
+    assert f"{link} leads elsewhere" in stage["not_reused"]
+    with pytest.raises(K4OptError, match=f"{link}: was a link to v1, is not now"):
+        _optimize(analysis_problem, tmp_path / "first", 1, seed=1, resume=True)
+
+
+@needs_tracing
 def test_a_study_watches_what_its_stages_read_while_it_runs(
     tmp_path: Path, analysis_problem: Path, private: Path
 ) -> None:

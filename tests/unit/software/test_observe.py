@@ -30,6 +30,7 @@ from k4opt.software.observe import (
     THERE,
     WRITE,
     changed_inputs,
+    changes,
     covered,
     differing,
     footprint,
@@ -532,6 +533,221 @@ def test_a_directory_on_the_way_retargeted_no_longer_holds(tmp_path: Path) -> No
     link.unlink()
     link.symlink_to("v2")
     assert found.changes() == [f"{link}/file changed"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'readlink("{link}", "v1", 4096) = 2',
+        'readlinkat(AT_FDCWD</work>, "{link}", "v1", 4096) = 2',
+    ],
+)
+def test_a_link_a_run_resolved_itself_is_an_input(tmp_path: Path, line: str) -> None:
+    # as realpath() does: it opens what the link leads to by its own name, never by the link
+    for name in ("v1", "v2"):
+        (tmp_path / name).write_text(name)
+    link = tmp_path / "current"
+    link.symlink_to("v1")
+    raw = traces(tmp_path / "raw", line.format(link=link), opened(tmp_path / "v1"))
+    found = Footprint.from_dict(footprint(raw, "files", []).to_dict())
+    assert found.found == {str(link): ("link to v1",)}
+    assert found.changes() == []
+    link.unlink()
+    link.symlink_to("v2")
+    assert found.changes() == [f"{link} leads elsewhere"]
+    looked = found.looked([])
+    assert differing(looked) == [str(link)]
+    assert changes(looked) == [f"{link}: was a link to v1, is not now"]
+    link.unlink()
+    assert found.changes() == [f"{link} went"]
+    assert changes(looked) == [f"{link}: was there, is gone now"]
+
+
+@pytest.mark.parametrize(
+    "way",
+    [
+        'chdir("{link}") = 0',
+        'openat(AT_FDCWD</work>, "{link}", O_RDONLY|O_DIRECTORY) = 3<{real}>',
+    ],
+    ids=["cd", "open"],
+)
+def test_a_link_to_a_directory_whose_files_a_run_named_without_it_is_an_input(
+    tmp_path: Path, way: str
+) -> None:
+    # cd current && cat file: the file is opened from the directory the link leads to
+    for name in ("v1", "v2"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "file").write_text(name)
+    link, file = tmp_path / "current", tmp_path / "v1" / "file"
+    link.symlink_to("v1")
+    line = f'openat(AT_FDCWD<{tmp_path}/v1>, "file", O_RDONLY) = 3<{file}>'
+    raw = traces(tmp_path / "raw", STARTED, way.format(link=link, real=tmp_path / "v1"), line)
+    found = footprint(raw, "files", [])
+    assert found.complete and found.changes() == []
+    link.unlink()
+    link.symlink_to("v2")
+    assert f"{link} leads elsewhere" in found.changes()
+
+
+@pytest.mark.parametrize(
+    "way",
+    [
+        'chdir("{link}") = 0',
+        'openat(AT_FDCWD</work>, "{link}", O_RDONLY|O_DIRECTORY) = 3<{real}>',
+    ],
+    ids=["cd", "open"],
+)
+@pytest.mark.parametrize("absolute", [False, True])
+def test_every_link_of_a_chain_to_a_directory_is_an_input(
+    tmp_path: Path, way: str, absolute: bool
+) -> None:
+    # current -> releases/stable -> ../v1, whose middle link alone is moved to v2
+    releases = tmp_path / "releases"
+    releases.mkdir()
+    for name in ("v1", "v2"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "file").write_text(name)
+    link, stable, file = tmp_path / "current", releases / "stable", tmp_path / "v1" / "file"
+    link.symlink_to(stable if absolute else "releases/stable")
+    stable.symlink_to(tmp_path / "v1" if absolute else "../v1")
+    line = f'openat(AT_FDCWD<{tmp_path}/v1>, "file", O_RDONLY) = 3<{file}>'
+    raw = traces(tmp_path / "raw", STARTED, way.format(link=link, real=tmp_path / "v1"), line)
+    found = footprint(raw, "files", [])
+    assert found.complete and found.changes() == []
+    stable.unlink()
+    stable.symlink_to("../v2")
+    assert f"{stable} leads elsewhere" in found.changes()
+
+
+@pytest.mark.parametrize(
+    ("moves", "file"),
+    [
+        (['chdir("{top}/current/..") = 0'], "v1/file"),
+        (['chdir("current") = 0'], "v1/sub/file"),
+        (['chdir("current/..") = 0'], "v1/file"),
+        (['chdir("data") = 0', 'chdir("link") = 0'], "v1/sub/file"),
+        (['chdir("same") = 0', 'chdir("same") = 0'], "v1/sub/file"),
+    ],
+    ids=["up", "relative", "relative-up", "one-after-another", "by-the-same-name"],
+)
+@pytest.mark.parametrize("told", ["strace", "cwd"])
+def test_a_link_is_an_input_however_a_run_changed_directory_by_it(
+    tmp_path: Path, moves: list[str], file: str, told: str
+) -> None:
+    for name in ("v1", "v2"):
+        (tmp_path / name / "sub").mkdir(parents=True)
+        for each in ("file", "sub/file"):
+            (tmp_path / name / each).write_text(name)
+    (tmp_path / "data").mkdir()
+    (tmp_path / "same").mkdir()
+    links = {tmp_path / "current": "{}/sub", tmp_path / "data" / "link": "../{}/sub"}
+    links[tmp_path / "same" / "same"] = "../{}/sub"
+    for link, to in links.items():
+        link.symlink_to(to.format("v1"))
+    read = tmp_path / file
+    lines = [each.format(top=tmp_path) for each in moves]
+    lines.append(f'openat(AT_FDCWD<{read.parent}>, "file", O_RDONLY) = 3<{read}>')
+    if told == "strace":  # what the program's loader opens says where it started
+        lines.insert(0, f'openat(AT_FDCWD<{tmp_path}>, "/etc/none", O_RDONLY) = -1 ENOENT (No)')
+    cwd = tmp_path if told == "cwd" else None
+    found = footprint(traces(tmp_path / "raw", STARTED, *lines), "files", [], cwd=cwd)
+    assert found.complete and found.changes() == []
+    for link, to in links.items():
+        link.unlink()
+        link.symlink_to(to.format("v2"))
+    nested = "same/same" if "same" in moves[0] else "data/link"
+    used = tmp_path / (nested if len(moves) > 1 else "current")
+    assert found.changes() == [f"{used} leads elsewhere"]
+
+
+@pytest.mark.parametrize("up", ["", "/.."])
+def test_a_link_out_of_the_stage_s_own_directory_leads_to_inputs(tmp_path: Path, up: str) -> None:
+    # os.symlink("/data/current", "input"); os.chdir("input"): the job's own link, to another's
+    own, link = tmp_path / "own", tmp_path / "current"
+    own.mkdir()
+    for name in ("v1", "v2"):
+        (tmp_path / name / "sub").mkdir(parents=True)
+        (tmp_path / name / "file").write_text(name)
+    to = "{}/sub" if up else "{}"
+    link.symlink_to(to.format("v1"))
+    (own / "input").symlink_to(link)
+    raw = traces(
+        tmp_path / "raw",
+        STARTED,
+        f'symlink("{link}", "{own}/input") = 0',
+        f'chdir("{own}/input{up}") = 0',
+        f'openat(AT_FDCWD<{tmp_path}/v1>, "file", O_RDONLY) = 3<{tmp_path}/v1/file>',
+        f'chdir("{own}") = 0',
+    )
+    found = footprint(raw, "files", [own])
+    assert found.complete and found.changes() == []
+    assert set(found.found) == {str(link)}
+    link.unlink()
+    link.symlink_to(to.format("v2"))
+    assert found.changes() == [f"{link} leads elsewhere"]
+
+
+def test_a_link_that_leads_elsewhere_differs_whoever_made_it(tmp_path: Path) -> None:
+    link = tmp_path / "current"
+    link.symlink_to("v2")
+    assert differing([(str(link), "link to v1")], {str(link)}) == [str(link)]
+    link.unlink()
+    assert differing([(str(link), "link to v1")], {str(link)}) == [str(link)]
+
+
+def test_the_directory_of_a_process_is_known_by_any_name(tmp_path: Path) -> None:
+    odd = tmp_path / "a>, b"
+    (tmp_path / "v1").mkdir()
+    odd.mkdir()
+    (odd / "link").symlink_to("../v1")
+    named = str(odd).replace(">", "\\76")  # as strace writes it
+    raw = traces(
+        tmp_path / "raw",
+        STARTED,
+        f'openat(AT_FDCWD<{named}>, "/etc/none", O_RDONLY) = -1 ENOENT (No such file)',
+        'chdir("link") = 0',
+        f'openat(AT_FDCWD<{tmp_path}/gone>(deleted), "/etc/no", O_RDONLY) = -1 ENOENT (No such)',
+    )
+    assert footprint(raw, "files", []).found == {str(odd / "link"): ("link to ../v1",)}
+
+
+def test_a_loop_of_links_a_run_came_by_ends(tmp_path: Path) -> None:
+    link = tmp_path / "loop"  # made one since the run
+    link.symlink_to("loop")
+    raw = traces(tmp_path / "raw", STARTED, f'chdir("{link}") = 0')
+    assert footprint(raw, "files", []).found == {str(link): ("link to loop",)}
+
+
+def test_a_link_the_run_made_is_no_input_however_it_is_named(tmp_path: Path) -> None:
+    # made below home, which is a link, and resolved: the kernel says home by where it leads
+    real, home = tmp_path / "real", tmp_path / "home"
+    (real / "kept").mkdir(parents=True)
+    home.symlink_to("real")
+    for link in (real / "latest", real / "kept" / "link"):
+        link.symlink_to("data")
+    raw = traces(
+        tmp_path / "raw",
+        STARTED,
+        f'symlink("data", "{home}/latest") = 0',
+        f'readlink("{real}/latest", "data", 4096) = 4',
+        f'rename("{home}/unfinished", "{home}/kept") = 0',  # a directory, with a link in it
+        f'readlink("{real}/kept/link", "data", 4096) = 4',
+    )
+    found = footprint(raw, "files", [], since=0)
+    assert set(found.read) == {"/usr/bin/true"} and not found.found
+
+
+def test_a_link_retargeted_while_the_run_read_it_vouches_for_nothing(tmp_path: Path) -> None:
+    link = tmp_path / "current"
+    link.symlink_to("v1")
+    since = os.lstat(link).st_ctime_ns
+    raw = traces(tmp_path / "raw", f'readlink("{link}", "v1", 4096) = 2')
+    assert footprint(raw, "files", [], since).changes() == [f"{link} could not be identified"]
+
+
+def test_a_path_asked_where_it_leads_that_is_no_link_is_there(tmp_path: Path) -> None:
+    raw = traces(tmp_path / "raw", f'readlink("{tmp_path}", 0x7f, 4095) = -1 EINVAL (Invalid)')
+    assert footprint(raw, "files", []).found == {str(tmp_path): (NAMED,)}
 
 
 def test_a_path_through_a_link_and_up_is_kept_as_the_system_walks_it(tmp_path: Path) -> None:
