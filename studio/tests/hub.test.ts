@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { tokensOf } from "../src/hub/code";
 import { type HubLink, linkToHub, readHubLink } from "../src/hub/link";
 import { entriesOf, readHub, sourceOf } from "../src/hub/read";
 import { indexHub, search } from "../src/hub/search";
@@ -222,5 +223,54 @@ describe("labels", () => {
       expect(search(indexHub(labeled), label).map(({ entry }) => entry.key)).toEqual([
         labeled.evaluators[0]?.key,
       ]);
+  });
+});
+
+describe("code in colors", () => {
+  const parts = (text: string, language: "python" | "yaml") =>
+    tokensOf(text, language)
+      .filter(({ part }) => part !== null)
+      .map(({ part, text }) => `${part} ${text}`);
+
+  it("tells the parts of Python apart", () => {
+    const text = `@classmethod\ndef read(self, n=0.5):  # "half"\n    """One\n    def two."""\n    return rf"a#{n}"`;
+    expect(parts(text, "python")).toEqual([
+      "name @classmethod",
+      "word def",
+      "name read",
+      "word self",
+      "number 0.5",
+      `comment # "half"`,
+      `comment """One\n    def two."""`,
+      "word return",
+      `text rf"a#{n}"`,
+    ]);
+  });
+
+  it("tells the parts of YAML apart", () => {
+    const text = `# why\nhits: <your collection>\nset: {a.b[1]: 2*pi, n: -3, on: true, unit: "%"}  # all\nsamples: !include x/y.yaml`;
+    expect(parts(text, "yaml")).toEqual([
+      "comment # why",
+      "key hits",
+      "blank <your collection>",
+      "key set",
+      "key a.b[1]",
+      "key n",
+      "number -3",
+      "key on",
+      "word true",
+      "key unit",
+      `text "%"`,
+      "comment # all",
+      "key samples",
+      "word !include",
+    ]);
+  });
+
+  it("loses nothing of a file", () => {
+    for (const [file, text] of hub.texts) {
+      const tokens = tokensOf(text, file.endsWith(".py") ? "python" : "yaml");
+      expect(tokens.map(({ text }) => text).join("")).toBe(text);
+    }
   });
 });
