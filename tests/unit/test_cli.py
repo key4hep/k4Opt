@@ -6,12 +6,14 @@ import io
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from k4opt import __version__
 from k4opt.cli import build_parser, main
+from k4opt.execution import cli as execution_cli
 
 
 def test_help_lists_component_command_groups() -> None:
@@ -132,3 +134,17 @@ def test_a_k4opt_installed_for_the_account_that_shadows_the_environment_s_is_sai
     monkeypatch.setattr(sys, "base_prefix", "/cvmfs/stack")
     monkeypatch.setattr(k4opt, "__file__", os.path.join(str(tmp_path), "k4Opt", "k4opt", "x.py"))
     assert shadowing_install() is None  # the environment's own, or a checkout's
+
+
+@pytest.fixture(scope="module")
+def shared_by_the_module() -> object:
+    start: Callable[..., object] = execution_cli._started_here
+    return start(None, 3)
+
+
+def test_a_command_given_by_a_shared_fixture_does_not_end_the_tests_either(
+    shared_by_the_module: object,
+) -> None:
+    """The integration tests evaluate once for a module: without ``from_copies``
+    (tests/conftest.py), k4opt restarts from copies there, in place of pytest."""
+    assert shared_by_the_module == 3
