@@ -73,7 +73,7 @@ def test_a_second_process_is_refused_while_one_works_on_the_study(
     optimize_problem(problem, [trade_off()], output, trials=1, strategy="grid", grid=GRID)
     with Lock(output):
         before = tree_digest(output)
-        message = rf"in use: .*\.lock names process {os.getpid()} on .*, which is still running"
+        message = rf"in use: .*\.lock names process {os.getpid()} on .*, which is also the id"
         with pytest.raises(OptimizationError, match=message):
             optimize_problem(problem, [trade_off()], output, more=1, resume=True)
         assert tree_digest(output) == before
@@ -93,17 +93,24 @@ def _dead_pid() -> int:
 @pytest.mark.parametrize(
     ("content", "message"),
     [
-        (None, r"names process \d+ on .*, which no longer runs. Once nothing works on the study"),
+        (os.getppid, r"names process \d+ on .*, which is still running"),
+        (
+            _dead_pid,
+            r"names process \d+ on .*, which no longer runs. Once nothing works on",
+        ),
         ("{not json", r"names an unknown process \(the file cannot be read\)"),
     ],
 )
 def test_a_lock_left_behind_is_never_taken_over(
-    tmp_path: Path, write_problem: Callable[..., Path], content: str | None, message: str
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    content: str | Callable[[], int],
+    message: str,
 ) -> None:
     problem, output = write_problem(), tmp_path / "s"
     optimize_problem(problem, [trade_off()], output, trials=1, strategy="grid", grid=GRID)
-    if content is None:  # what a killed process leaves
-        owner = {"host": socket.gethostname(), "pid": _dead_pid(), "started": "2026-10-31T09:00:00"}
+    if not isinstance(content, str):  # what a killed process leaves
+        owner = {"host": socket.gethostname(), "pid": content(), "started": "2026-10-31T09:00:00"}
         content = json.dumps(owner)
     (output / ".lock").write_text(content)
     with pytest.raises(OptimizationError, match=message):

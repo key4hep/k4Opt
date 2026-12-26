@@ -402,6 +402,8 @@ def _owner(path: Path) -> str:
     who = f"process {pid} on {host}"
     if host != socket.gethostname() or not isinstance(pid, int) or isinstance(pid, bool):
         return who
+    if pid == os.getpid():  # evaluated twice here, or by one that is gone (a container's ids)
+        return f"{who}, which is also the id of this process"
     return f"{who}, which {'is still running' if _running(pid) else 'no longer runs'}"
 
 

@@ -251,6 +251,9 @@ def test_what_local_builds_a_stage_read_is_noted_once_per_footprint(tmp_path: Pa
     (stage / "footprint.json.gz").write_bytes(data)
     sha256 = hashlib.sha256(data).hexdigest()
     found = {"pi0/reconstruction": ("pi0/reconstruction/footprint.json.gz", sha256)}
+    damaged = stage / "damaged.json.gz"
+    damaged.write_bytes(data[:10] + b"\xff" + data[11:])
+    found["pi0/simulation"] = (str(damaged), "f" * 64)  # cannot be read: left out
     keep_used(tmp_path / "kept", run, found, ["/home/me/install/lib"])
     used = json.loads((tmp_path / "kept" / keep.USED).read_text())["footprints"]
     assert used == {
