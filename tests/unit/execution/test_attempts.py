@@ -3,12 +3,14 @@ accepted by the coordinator alone."""
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import os
 import socket
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -555,6 +557,21 @@ def test_an_abandoned_run_directory_is_taken_over_only_with_the_lock_over_it_hel
     with pytest.raises(OwnedError, match="is in use"):
         owner.acquire(again=True, authority=lock)
     assert (run / "owner.json").read_text() == left
+
+
+@pytest.mark.parametrize(("pid", "taken"), [(os.getpid, True), (os.getppid, False)])
+def test_a_killed_study_is_resumed_by_a_process_of_the_same_id(
+    tmp_path: Path, pid: Callable[[], int], taken: bool
+) -> None:
+    # as in a container, where a study is process 2 each time; its parent is another that runs
+    run = tmp_path / "trial"
+    run.mkdir()
+    left = json.dumps({"workspace": "w", "host": socket.gethostname(), "pid": pid()})
+    (run / "owner.json").write_text(left)
+    study = SimpleNamespace(directory=tmp_path, held=True)
+    with contextlib.nullcontext() if taken else pytest.raises(OwnedError, match="still running"):
+        Owner(run, "later").acquire(again=True, authority=study)
+    assert ((run / "owner.json").read_text() == left) is not taken
 
 
 @pytest.mark.parametrize("host", ["", None, 1])

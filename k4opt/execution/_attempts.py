@@ -350,7 +350,9 @@ class Owner:
         """Whether the ``owner.json`` there, if any, may be removed: ``authority`` is held over
         the run directory, and the file names no process of this host that still runs. Of another
         host nobody can ask that: a killed coordinator there left the authority's own lock too,
-        which a person removed for this one, saying that it is gone."""
+        which a person removed for this one, saying that it is gone. A file that names this very
+        process is a killed one's: in a container of its own process ids, a resumed study often
+        gets the id that the one before it had."""
         if authority is None or not authority.held:
             return False
         inside = Path(os.path.realpath(authority.directory))
@@ -365,7 +367,7 @@ class Owner:
             return False
         if not isinstance(host, str) or not host:
             return False
-        return host != socket.gethostname() or not _running(pid)
+        return host != socket.gethostname() or pid == os.getpid() or not _running(pid)
 
     def release(self) -> None:
         """Give the run directory up: remove ``owner.json`` if it is still the one this owner
