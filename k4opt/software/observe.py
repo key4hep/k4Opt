@@ -1058,8 +1058,8 @@ def _footprint(
     # the links it read, and those to a directory, below which it names files without them; but not
     # one in a directory it made. Each as it is now, unless it was made anew since the run began
     ways = {*seen.entered, *(name for name, at in seen.aliases.items() if os.path.isdir(at))}
-    on_the_way = {each for way in kept(ways) for each in (way, *_above(way))}
-    links = {*seen.links, *(each for each in on_the_way if _link(each) is not None)}
+    said: dict[str, str | None] = {}
+    links = {*seen.links, *(each for way in kept(ways) for each in _links_to(way, said))}
     for path in sorted(kept(links)):
         if any(parent in seen.written for parent in _above(path)):
             continue
@@ -1118,6 +1118,36 @@ def _above(path: str) -> Iterator[str]:
     while (up := os.path.dirname(path)) != path:
         yield up
         path = up
+
+
+def _links_to(path: str, said: dict[str, str | None]) -> list[str]:
+    """The links the system follows from ``path`` to where it leads, also those another link leads
+    to (``current -> stable -> v1``), each by the name of the directory it lies in. ``said`` keeps
+    what each path says (:func:`_link`), from one call to the next."""
+    found: list[str] = []
+    at, todo = "/", path.split("/")[::-1]
+    while todo and len(found) < _MOST_LINKS:
+        part = todo.pop()
+        if part in ("", "."):
+            continue
+        if part == "..":
+            at = os.path.dirname(at)
+            continue
+        each = os.path.join(at, part)
+        if each not in said:
+            said[each] = _link(each)
+        says = said[each]
+        if says is None:
+            at = each
+            continue
+        found.append(each)
+        at = "/" if says.startswith("/") else at
+        todo += says.split("/")[::-1]
+    return found
+
+
+_MOST_LINKS = 40
+"""How many links Linux follows on the way to one file, before it takes them for a loop."""
 
 
 def _link(path: str) -> str | None:

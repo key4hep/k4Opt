@@ -587,6 +587,43 @@ def test_a_link_to_a_directory_whose_files_a_run_named_without_it_is_an_input(
     assert f"{link} leads elsewhere" in found.changes()
 
 
+@pytest.mark.parametrize(
+    "way",
+    [
+        'chdir("{link}") = 0',
+        'openat(AT_FDCWD</work>, "{link}", O_RDONLY|O_DIRECTORY) = 3<{real}>',
+    ],
+    ids=["cd", "open"],
+)
+@pytest.mark.parametrize("absolute", [False, True])
+def test_every_link_of_a_chain_to_a_directory_is_an_input(
+    tmp_path: Path, way: str, absolute: bool
+) -> None:
+    # current -> releases/stable -> ../v1, whose middle link alone is moved to v2
+    releases = tmp_path / "releases"
+    releases.mkdir()
+    for name in ("v1", "v2"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "file").write_text(name)
+    link, stable, file = tmp_path / "current", releases / "stable", tmp_path / "v1" / "file"
+    link.symlink_to(stable if absolute else "releases/stable")
+    stable.symlink_to(tmp_path / "v1" if absolute else "../v1")
+    line = f'openat(AT_FDCWD<{tmp_path}/v1>, "file", O_RDONLY) = 3<{file}>'
+    raw = traces(tmp_path / "raw", STARTED, way.format(link=link, real=tmp_path / "v1"), line)
+    found = footprint(raw, "files", [])
+    assert found.complete and found.changes() == []
+    stable.unlink()
+    stable.symlink_to("../v2")
+    assert f"{stable} leads elsewhere" in found.changes()
+
+
+def test_a_loop_of_links_a_run_came_by_ends(tmp_path: Path) -> None:
+    link = tmp_path / "loop"  # made one since the run
+    link.symlink_to("loop")
+    raw = traces(tmp_path / "raw", STARTED, f'chdir("{link}") = 0')
+    assert footprint(raw, "files", []).found == {str(link): ("link to loop",)}
+
+
 def test_a_link_the_run_made_is_no_input_however_it_is_named(tmp_path: Path) -> None:
     # made below home, which is a link, and resolved: the kernel says home by where it leads
     real, home = tmp_path / "real", tmp_path / "home"
