@@ -64,9 +64,9 @@ k4OptHub is imported or run. `hub.json` (`k4opt.hub/1`) holds:
 | Key | Holds |
 | --- | --- |
 | `hub`, `k4opt` | the k4OptHub commit it describes, whether the checkout was `modified`, and the k4opt commit k4OptHub pins |
-| `files` | the SHA-256 of every file the entries are made of, and the text of the YAML files |
+| `files` | the SHA-256 of every file the entries are made of, and their text |
 | `studies` | question, status and topics, and each configuration with its commands |
-| `problems` | geometry, rules, parameters, samples, and each evaluator binding with an example to copy |
+| `problems` | geometry, rules, parameters, samples, and each evaluator with what the problem gives it |
 | `samples` | what each sample file fires, and which stages run |
 | `evaluators` | what each evaluator says it measures, where it applies, and what it declares |
 

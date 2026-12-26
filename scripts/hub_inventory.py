@@ -25,8 +25,8 @@ from k4opt.errors import K4OptError
 from k4opt.evaluation import Collection, Quantity, Role
 from k4opt.optimization import load_study
 from k4opt.optimization.studymap import study_map
-from k4opt.problem import parse_problem, read_problem
-from k4opt.yamlio import Composed, UniqueKeyLoader, _Dumper, compose
+from k4opt.problem import read_problem
+from k4opt.yamlio import Composed, compose
 
 FORMAT = "k4opt.hub/1"
 REPOSITORY = "https://github.com/key4hep/k4OptHub"
@@ -463,55 +463,6 @@ def _refused(hub: Hub, entry: Entry, exc: K4OptError) -> None:
 # ----------------------------------------------------------------------------------------- problems
 
 
-class _ExampleDumper(_Dumper):
-    """YAML as one writes it by hand: a short mapping or list of plain values on one line."""
-
-    WIDTH = 110
-
-    def ignore_aliases(self, data: Any) -> bool:
-        return True
-
-    def _compact(self, node: yaml.CollectionNode, items: list[yaml.Node]) -> yaml.Node:
-        plain = all(isinstance(i, yaml.ScalarNode) or i.flow_style for i in items)
-        node.flow_style = plain  # as it would be on one line, to measure it
-        if plain:
-            line = yaml.serialize(node, Dumper=yaml.SafeDumper, width=10**6)
-            node.flow_style = len(line) <= self.WIDTH
-        return node
-
-    def represent_sequence(self, tag: str, sequence: Any, flow_style: Any = None) -> yaml.Node:
-        node = super().represent_sequence(tag, sequence, flow_style)
-        return self._compact(node, node.value)
-
-    def represent_mapping(self, tag: str, mapping: Any, flow_style: Any = None) -> yaml.Node:
-        node = super().represent_mapping(tag, mapping, flow_style)
-        return self._compact(node, [each for pair in node.value for each in pair])
-
-
-def _written(bindings: Mapping[str, Any]) -> str:
-    """The ``evaluators`` of a problem, as YAML to copy; each binding on lines of its own."""
-    text = "evaluators:\n"
-    for name, given in bindings.items():
-        lines = yaml.dump(
-            dict(given), Dumper=_ExampleDumper, sort_keys=False, allow_unicode=True,
-            width=10**6, default_flow_style=False,
-        )  # fmt: skip
-        if lines.startswith("{"):  # one short mapping: its keys on lines of their own
-            pairs = ({key: value} for key, value in given.items())
-            lines = "".join(_unwrapped(pair) for pair in pairs)
-        label = yaml.dump(name, Dumper=_Dumper, allow_unicode=True).removesuffix("...\n").strip()
-        text += f"  {label}:\n" + "".join(f"    {line}\n" for line in lines.splitlines())
-    return text
-
-
-def _unwrapped(pair: Mapping[str, Any]) -> str:
-    """``{key: value}`` as ``key: value``."""
-    text = yaml.dump(
-        dict(pair), Dumper=_ExampleDumper, sort_keys=False, allow_unicode=True, width=10**6
-    ).strip()
-    return (text[1:-1] if text.startswith("{") else text) + "\n"
-
-
 def _upstream(definition: Mapping[str, Any]) -> list[str]:
     """The bindings whose results a combined evaluator reads."""
     items = [i for each in (definition.get("roles") or {}).values() for i in _listed(each)]
@@ -520,39 +471,6 @@ def _upstream(definition: Mapping[str, Any]) -> list[str]:
 
 def _listed(items: Any) -> list[Any]:
     return list(items) if isinstance(items, (list, tuple)) else [items]
-
-
-def _chain(bindings: Mapping[str, Any], name: str) -> list[str]:
-    """``name`` and every binding it reads from, each after those it reads."""
-    found: list[str] = []
-    for each in _upstream(bindings[name]):
-        found += [b for b in _chain(bindings, each) if b not in found]
-    return [*found, name]
-
-
-def _example(composed: Composed, plain: Entry, name: str) -> Entry:
-    """The binding ``name`` with all it reads from, as YAML to copy, and what else of its problem
-    it is known to need. Put back into the problem, it must give the same problem."""
-    data: Any = composed.data
-    chain = _chain(plain["evaluators"], name)
-    text = _written({each: data["evaluators"][each] for each in chain})
-    again = yaml.load(text, Loader=UniqueKeyLoader)["evaluators"]  # a SafeLoader
-    whole = parse_problem({**data, "evaluators": {**data["evaluators"], **again}}).to_dict()
-    if whole["evaluators"] != plain["evaluators"]:
-        raise HubError(f"{composed.sources[0].name}: the example of {name} is not what it runs")
-    sets = {
-        parameter
-        for parameter, given in plain["parameters"].items()
-        if set((given.get("targets") or {}).get("evaluators") or {}) & set(chain)
-    }
-    geometry = plain["geometry"]
-    return {
-        "yaml": text,
-        "needs": {
-            "rules": isinstance(geometry, dict) and bool(geometry.get("set")),
-            "parameters": sorted(sets),
-        },
-    }
 
 
 def _binding(hub: Hub, composed: Composed, plain: Entry, name: str, classes: Mapping) -> Entry:
@@ -575,7 +493,6 @@ def _binding(hub: Hub, composed: Composed, plain: Entry, name: str, classes: Map
         "collections": definition.get("collections") or {},
         "settings": definition.get("settings") or {},
         "upstream": _upstream(definition),
-        "example": _example(composed, plain, name),
     }
 
 
@@ -762,7 +679,7 @@ def _study(hub: Hub, readme: str) -> tuple[Entry, set[str]]:
 def _file(hub: Hub, path: str) -> Entry:
     content = (hub.root / path).read_bytes()
     entry: Entry = {"sha256": hashlib.sha256(content).hexdigest()}
-    return entry | {"text": content.decode("utf-8")} if path.endswith(".yaml") else entry
+    return entry | {"text": content.decode("utf-8")} if path.endswith((".yaml", ".py")) else entry
 
 
 def _connect(studies: list[Entry], problems: list[Entry], samples: list[Entry],

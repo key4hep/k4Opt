@@ -296,7 +296,7 @@ def test_the_file_names_what_it_was_made_from(make: Make) -> None:
     assert made.json["k4opt"] == {"pin": "abcdef1"}
     # YAML with its text, to show and copy; Python only by its digest
     assert made.json["files"]["problems/p.yaml"]["text"] == PROBLEM
-    assert set(made.json["files"]["evaluators/thing.py"]) == {"sha256"}
+    assert made.json["files"]["evaluators/thing.py"]["text"] == EVALUATOR
     assert "evaluators/unused.py" not in made.json["files"]
 
 
@@ -363,17 +363,6 @@ def test_a_problem_says_what_it_is_made_of(make: Make) -> None:
     thing, combined = problem["bindings"]
     assert thing["evaluator"] == "calo.thing" and combined["upstream"] == ["thing"]
     assert combined["samples"] == ["low", "high"]
-
-
-def test_an_example_holds_all_it_reads_from_and_says_what_else_it_needs(make: Make) -> None:
-    combined = make().entry("problems", "problems/p.yaml")["bindings"][1]
-    example = yaml.safe_load(combined["example"]["yaml"])["evaluators"]
-    assert list(example) == ["thing", "sum"]
-    assert example["sum"]["roles"]["points"] == {"samples": ["low", "high"], "evaluator": "thing"}
-    assert "*" not in combined["example"]["yaml"]  # no alias to an anchor that is not there
-    assert combined["example"]["needs"] == {"rules": True, "parameters": []}
-    lines = [line.strip() for line in combined["example"]["yaml"].splitlines()]
-    assert "samples: [low, high]" in lines  # short lists stay on one line
 
 
 def test_samples_are_named_by_what_is_fired(make: Make) -> None:
@@ -535,6 +524,4 @@ def test_a_problem_joined_from_fragments_that_names_its_bindings_itself(cld: Mad
     cell_size, threshold = problem["parameters"]
     assert cell_size["default"] == {"from": "geometry"}  # never a number that was guessed
     assert threshold["default"] == 0.5
-    readout = problem["bindings"][1]
-    assert readout["example"]["needs"] == {"rules": False, "parameters": ["ecal_cell_size"]}
     assert cld.entry("evaluators", "pfo.pi0")["applies"] is None
