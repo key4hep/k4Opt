@@ -25,9 +25,11 @@ from typing import Any
 import pytest
 
 from k4opt.execution.batch import Batch, Timing
+from k4opt.execution.profiles import PROFILES, profiles_file
 from k4opt.optimization import load_results, optimize
 from tests.support.batch import FakeJobs, recipe_for_this_process
 from tests.support.geometry import CLD_COMPACT
+from tests.support.in_place import K4OPT
 from tests.support.workspaces import copy_workspace
 
 pytestmark = pytest.mark.integration
@@ -35,6 +37,8 @@ pytestmark = pytest.mark.integration
 EVENTS = 4
 SIZES = [5, 10]
 SAMPLE = "gamma_10gev"
+OWN_PROFILES = profiles_file()
+"""Where the site's own profiles are, read before the tests hide them (tests/conftest.py)."""
 
 
 @pytest.fixture(scope="module")
@@ -229,13 +233,16 @@ def test_a_cld_study_run_on_slurm_is_the_study_its_workers_run(
     here, there = root / "here", root / "there"
     command = [sys.executable, "-m", "k4opt", "optimize", str(there_study), "--on", profile]
     options = ["--jobs", "2", "--runtime", "1h", "--memory", "4GB", "--output", str(there)]
+    env = {**os.environ, PROFILES: str(OWN_PROFILES)}
     try:
-        done = subprocess.run([*command, *options], cwd=workspace, stdin=subprocess.DEVNULL)
+        done = subprocess.run(
+            [*command, *options], cwd=workspace, env=env, stdin=subprocess.DEVNULL
+        )
         assert done.returncode == 0
         launch = json.loads((there / LAUNCH_NAME).read_text())
         recipe = _placement.profile_of(launch).recipe.write(root / "recipe")
         copy = Path(launch["snapshot"]["root"]) / launch["snapshot"]["workspace"]
-        local = ["python", "-P", "-m", "k4opt", "optimize", str(copy / "studies" / study.name)]
+        local = ["python", "-P", *K4OPT[1:], "optimize", str(copy / "studies" / study.name)]
         reference = launcher(recipe, copy, [*local, "--workers", "2", "--output", str(here)])
         assert subprocess.run(reference, stdin=subprocess.DEVNULL).returncode == 0
         same_study(here, there, "slurm", 2)
@@ -279,14 +286,15 @@ def test_a_cld_study_run_on_htcondor_is_the_study_its_workers_run(
     here, there = root / "here", root / "there"
     command = [sys.executable, "-m", "k4opt", "optimize", str(there_study), "--on", profile]
     options = ["--jobs", "2", "--runtime", "2h", "--memory", "4GB", "--output", str(there)]
-    done = subprocess.run([*command, *options], cwd=workspace, stdin=subprocess.DEVNULL)
+    env = {**os.environ, PROFILES: str(OWN_PROFILES)}
+    done = subprocess.run([*command, *options], cwd=workspace, env=env, stdin=subprocess.DEVNULL)
     assert done.returncode == 0
     # the reference: the same study on two local workers, in the environment and from the copy
     # the batch study ran in
     launch = json.loads((there / LAUNCH_NAME).read_text())
     recipe = _placement.profile_of(launch).recipe.write(root / "recipe")
     copy = Path(launch["snapshot"]["root"]) / launch["snapshot"]["workspace"]
-    local = ["python", "-P", "-m", "k4opt", "optimize", str(copy / "studies" / study.name)]
+    local = ["python", "-P", *K4OPT[1:], "optimize", str(copy / "studies" / study.name)]
     reference = launcher(recipe, copy, [*local, "--workers", "2", "--output", str(here)])
     assert subprocess.run(reference, stdin=subprocess.DEVNULL).returncode == 0
     same_study(here, there, "htcondor", 2)
