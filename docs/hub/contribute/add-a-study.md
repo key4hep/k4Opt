@@ -11,6 +11,7 @@ A study answers one detector design question. It consists of:
 Problem and study files follow the [k4Opt reference](../../reference/index.md).
 Write them compactly, in flow style where a mapping fits on one line, as the existing studies do.
 Study directories hold YAML and the README only: checks belong in evaluators the problem runs.
+Give the problem a readable title too: a line in `titles.yaml`, with the problem's path.
 
 ## Geometries
 

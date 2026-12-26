@@ -51,6 +51,37 @@ figures shown in the docs come from real runs; say which stack and how many even
 python scripts/cli_reference.py
 ```
 
+### k4OptHub as one file
+
+`k4opt hub export` writes what a k4OptHub checkout holds to `hub.json`, for k4Opt Studio:
+
+```bash
+k4opt hub export ../k4OptHub --output hub.json
+```
+
+It loads the evaluators, as a study does, and reads the problems and studies. Nothing is simulated,
+and only files that git tracks are read. The file (`k4opt.hub/1`) holds:
+
+| Key | Holds |
+| --- | --- |
+| `hub`, `k4opt` | the k4OptHub commit it describes, whether the checkout was `modified`, and the k4opt commit k4OptHub pins |
+| `labels` | the groups of labels, in the order they are shown |
+| `files` | the SHA-256 of every file the entries are made of, and the text of the `.yaml`, `.py` and `.md` ones |
+| `studies` | question, status and topics, and each configuration with its commands |
+| `problems` | geometry, rules, parameters, samples, and each evaluator with its settings and its metrics |
+| `samples` | what each sample file gives: what is fired, and which stages it writes (a problem's [`stages`](../reference/problem.md#stages) may add the rest) |
+| `evaluators` | what each evaluator says it measures, where it applies, and what it declares |
+
+- `null` means that the source does not say.
+- `map` of a problem, a configuration and an evaluator is what Studio draws, as for recorded
+  results. An evaluator is shown in the smallest problem that can use it.
+- `namesMetrics` says that an evaluator has further metrics, which its settings name. Those of a
+  problem are in the problem's `bindings`.
+- `bySample` of a binding holds the collections and settings that only some of its samples have.
+- These fail the export: a file that k4opt cannot read or load, two evaluators of one name,
+  settings, collections or metrics that an evaluator does not declare, and a file that is used but
+  not there or not tracked by git.
+
 ## What is checked
 
 `tests/unit/docs/` checks, without the Key4hep stack:

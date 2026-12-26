@@ -56,6 +56,15 @@ def _path_texts(stage: Stage) -> list[str]:
     return [text for text in texts if isinstance(text, str)]
 
 
+def stage_paths(stage: Stage) -> list[str]:
+    """The paths ``stage`` names that are relative to the workspace: the options files of a
+    reconstruction with a ``directory`` are relative to that, and part of it."""
+    if stage.executor == "k4run" and k4run.DIRECTORY in stage.options:
+        options = {key: v for key, v in stage.options.items() if key != k4run.OPTIONS}
+        stage = replace(stage, options=options)
+    return _path_texts(stage)
+
+
 def _variables_named(stage: Stage) -> list[str]:
     """The environment variables the paths of ``stage`` name: those of a reconstruction, the
     only paths read with them (:meth:`StageContext.path`)."""

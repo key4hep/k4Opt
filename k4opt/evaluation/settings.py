@@ -245,6 +245,25 @@ def check_bound(evaluator: object, key: str, kind: type, unit: str | None) -> No
 _KIND_NAMES = {float: "a number", int: "an integer", str: "a string", bool: "a boolean"}
 
 
+def _kinds(declared: Mapping[str, Any]) -> dict[str, type]:
+    """The type of each setting ``declared``; raises for one no problem could give."""
+    kinds = {key: _kind(entry) for key, entry in declared.items()}
+    for key, kind in kinds.items():
+        if kind not in _KINDS:
+            raise EvaluationContractError(
+                f"settings.{key}: cannot declare {kind.__name__}; use str, int, float, bool, "
+                "list or dict (or a default of one of them), or Quantity(unit)"
+            )
+    return kinds
+
+
+def declared_settings(evaluator: object) -> dict[str, object]:
+    """The ``settings`` ``evaluator`` declares, by key, as it writes them; raises
+    :class:`EvaluationContractError` for one that cannot be given."""
+    _kinds(_declared(evaluator))
+    return dict(getattr(evaluator, "settings", None) or {})
+
+
 def check_settings(
     evaluator: object,
     settings: Mapping[str, Json],
@@ -270,14 +289,8 @@ def check_settings(
             raise EvaluationContractError(f"settings.{key}: {exc}") from None
     if declared is None:
         return
-    kinds = {key: _kind(entry) for key, entry in declared.items()}
+    kinds = _kinds(declared)
     about = _about(evaluator)
-    for key, kind in kinds.items():
-        if kind not in _KINDS:
-            raise EvaluationContractError(
-                f"settings.{key}: cannot declare {kind.__name__}; use str, int, float, bool, "
-                "list or dict (or a default of one of them), or Quantity(unit)"
-            )
     unknown = [key for key in settings if key not in kinds]
     missing = [
         k for k, d in declared.items() if _required(d) and k not in settings and k not in pending
