@@ -154,6 +154,7 @@ Use predicted averages to choose what to measure next, not to rule out designs:
   two-parameter panels can show that, but only if enough trials cover both. A few dozen trials can miss it even
   with a prediction quality near 1.
 - Every value of the other parameters counts the same, also designs that the search avoided or that do not work.
+- The model takes listed numbers as equally far apart, in their order. `[0.01, 0.1, 1]` are three even steps.
 - The model takes the uncertainties of the trials as independent. Trials that share simulated events are not quite.
 
 The averages are made by `k4opt study export --format json` and `k4opt publish`, with scikit-learn. The Key4hep

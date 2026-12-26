@@ -127,11 +127,16 @@ class Axis:
     domain: Domain
     choices: bool = False
     integer: bool = False
-    # the ends of its numbers, looked for once: a list can be long, and each value is placed by them
+    # looked for once, as a list can be long and each value is placed by them: which of the listed
+    # numbers each is, and the ends of these, or of a range
+    order: dict[Scalar, int] = field(init=False, repr=False, compare=False)
     ends: tuple[float, float] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        numbers = [0.0] if self.choices else [float(value) for value in self.domain.edges]
+        listed = () if self.choices or self.domain.values is None else self.listed or ()
+        order = {value: at for at, value in enumerate(listed)}
+        numbers = [0.0] if self.choices else [float(v) for v in order.values() or self.domain.edges]
+        object.__setattr__(self, "order", order)
         object.__setattr__(self, "ends", (min(numbers), max(numbers)))
 
     @property
@@ -172,9 +177,11 @@ class Axis:
         return tuple(dict.fromkeys(math.floor(v + 0.5) for v in values))
 
     def place(self, value: Scalar) -> float:
-        """Where ``value``, a number, is between the ends: 0 to 1."""
+        """Where ``value``, a number, is between the ends: 0 to 1. Listed numbers are equally far
+        apart, as the search takes them: 0.01, 0.1 and 1 are at 0, 0.5 and 1."""
         low, high = self.ends
-        return (float(value) - low) / (high - low) if high > low else 0.0
+        at = float(self.order[value] if self.order else value)
+        return (at - low) / (high - low) if high > low else 0.0
 
 
 @dataclass(frozen=True, slots=True)
