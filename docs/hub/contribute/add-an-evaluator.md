@@ -73,3 +73,4 @@ event, not a failure.
 `tests/unit/calorimetry/` and `tests/integration/` show them.
 
 Place the evaluator in `evaluators/<domain>/`, with helpers it shares beside it.
+Give each helper file a name that no other directory in `evaluators/` uses.

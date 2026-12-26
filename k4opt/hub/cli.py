@@ -51,9 +51,11 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
 
 def cmd_export(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     hub = open_hub(Path(args.directory))
-    catalog = inventory(hub)
-    for warning in hub.warnings:
-        Steps(err).warn(warning)
+    try:
+        catalog = inventory(hub)
+    finally:  # they may say why it failed
+        for warning in hub.warnings:
+            Steps(err).warn(warning)
     text = json.dumps(catalog, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n"
     output = Path(args.output)
     try:
