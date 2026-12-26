@@ -6,13 +6,14 @@
 source setup.sh
 pre-commit run --all-files
 python -m pytest tests
+k4opt hub export --output generated/hub.json   # what the catalog and k4opt Studio will show
 ```
 
 The tests read every problem and study as k4opt would run them: the schema, the composed files,
 the evaluators they name, and that every objective and constraint names a metric its evaluator
 declares. They need no simulation. Once merged, a study appears in the
-[catalog](../explore/index.md) within a day: it is built from the study's README and the
-evaluators' docstrings.
+[catalog](../explore/index.md) within a day: it is built from the study's README and what the
+evaluators declare.
 
 ## What CI checks
 

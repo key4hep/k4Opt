@@ -1,7 +1,7 @@
 name: Documentation
 
 # Builds the site strictly on every pull request (broken links and anchors fail it) and publishes
-# it to GitHub Pages from main, with the catalog of k4OptHub generated from its main branch. Daily,
+# it to GitHub Pages from main, with the catalog of k4OptHub made from what it publishes. Daily,
 # so that what is merged in k4OptHub appears within a day. Needs no Key4hep stack. Pages must be
 # enabled in the repository's settings with "GitHub Actions" as its source.
 on:
@@ -27,11 +27,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/checkout@v7
-        with:
-          repository: key4hep/k4OptHub
-          path: k4OptHub
-
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
@@ -45,19 +40,26 @@ jobs:
         run: python scripts/cli_reference.py --check
 
       - name: k4OptHub's catalog
-        run: python scripts/hub_catalog.py --hub k4OptHub
+        id: hub
+        run: |
+          curl --fail --silent --show-error --retry 5 --retry-all-errors \
+            --output "${RUNNER_TEMP}/hub.json" https://key4hep.github.io/k4OptHub/hub.json
+          python scripts/hub_catalog.py "${RUNNER_TEMP}/hub.json"
+          echo "revision=$(jq -r .hub.revision "${RUNNER_TEMP}/hub.json")" >> "${GITHUB_OUTPUT}"
 
       - name: Build (strict)
         run: zensical build --strict
+
+      - uses: actions/checkout@v7
+        with:
+          repository: key4hep/k4OptHub
+          ref: ${{ steps.hub.outputs.revision }}
+          path: k4OptHub
 
       # k4OptHub's pages here are written for the k4opt k4OptHub pins, which may be older than
       # this one: their commands and YAML are checked against it, as k4OptHub's own CI does
       - name: k4OptHub's pages against k4OptHub's pinned k4opt
         run: |
-          if [ ! -f k4OptHub/tests/test_readmes.py ]; then
-            echo "::warning::k4OptHub has no tests/test_readmes.py yet: the k4OptHub pages are not checked against its pinned k4opt"
-            exit 0
-          fi
           python -m venv "${RUNNER_TEMP}/pinned"
           "${RUNNER_TEMP}/pinned/bin/pip" install --quiet "$(grep '^k4opt @' k4OptHub/requirements.txt)" pytest
           cd k4OptHub
