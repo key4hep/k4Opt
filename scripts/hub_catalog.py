@@ -65,12 +65,23 @@ def _detector(study: Entry, problems: dict[str, Entry]) -> str:
     return "unknown"
 
 
+_CODE_OR_LINK = re.compile(
+    r"""^\ *(?P<fence>`{3,}|~{3,}).*?(?:^\ *(?P=fence)[`~]*\ *$|\Z)  # a block of code
+    |(?<!`)(?P<ticks>`+)(?!`).+?(?<!`)(?P=ticks)(?!`)                # `code`
+    |(?P<text>!?\[[^\]]*\]\()(?P<target>[^)\s]+)                    # [text](target), ![…](…)
+    |^\[(?P<name>[^\]]+)\]:(?P<space>\s+)(?P<named>\S+)              # [name]: target""",
+    re.M | re.S | re.X,
+)
+_REFERENCED_IMAGE = re.compile(r"!\[([^\]]*)\](?!\()(?:\[([^\]]*)\])?")  # ![text][name], ![name]
+
+
 def _absolute_links(body: str, directory: str, source: Source) -> str:
     """Links relative to a README, made absolute: a file to its page on GitHub, an image (``![]``)
     to the file itself, so that a figure of the study shows in the catalog. One that starts with
-    ``/`` is relative to the repository, as on GitHub."""
+    ``/`` is relative to the repository, as on GitHub. Code stays as written."""
+    images = {(name or text).lower() for text, name in _REFERENCED_IMAGE.findall(body)}
 
-    def absolute(target: str, image: bool = False) -> str:
+    def absolute(target: str, image: bool) -> str:
         if re.match(r"[a-z]+:|#|//", target):
             return target
         path = posixpath.normpath(posixpath.join("/", directory, target))[1:]
@@ -79,13 +90,15 @@ def _absolute_links(body: str, directory: str, source: Source) -> str:
             return target
         return source.file(path) if image else source.page(path)
 
-    body = re.sub(
-        r"(!?)(\[[^\]]*\])\(([^)\s]+)",
-        lambda m: f"{m[1]}{m[2]}({absolute(m[3], bool(m[1]))}",
-        body,
-    )
-    # [name]: target, for the links that say [text][name]
-    return re.sub(r"^(\[[^\]]+\]:\s+)(\S+)", lambda m: m[1] + absolute(m[2]), body, flags=re.M)
+    def rewritten(found: re.Match[str]) -> str:
+        if text := found["text"]:
+            return text + absolute(found["target"], text.startswith("!"))
+        if name := found["name"]:
+            target = absolute(found["named"], name.lower() in images)
+            return f"[{name}]:{found['space']}{target}"
+        return found[0]
+
+    return _CODE_OR_LINK.sub(rewritten, body)
 
 
 def _study_page(study: Entry, readme: str, detector: str, source: Source) -> str:
