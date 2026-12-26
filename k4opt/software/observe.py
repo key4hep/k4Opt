@@ -116,6 +116,8 @@ version."""
 
 _COMPILED = re.compile(r"/([^/]+)\.(?!opt-)[^/.]+(?:\.opt-[^/.]+)?\.pyc$")
 """What Python compiled of the module ``\\1.py``, by its name."""
+_BYTECODE = re.compile(r"\.pyc(?:\.\d+)?$")
+"""A file Python writes what it compiled to; with a number, until it is complete."""
 _REGISTRY = (".rootmap", ".components")
 """Files every package on the library path has read, whether its code runs or not: the registries
 ROOT and Gaudi look a plugin up in."""
@@ -987,11 +989,14 @@ def footprint(
 def _compiled(path: str) -> str | None:
     """Where ``path``, which Python keeps of what it compiled, would be beside the modules: without
     its ``__pycache__``, or the directory ``PYTHONPYCACHEPREFIX`` names, which holds the
-    directories of all modules; ``None`` for any other path."""
+    directories of all modules; ``None`` for any other path, also a file in that directory that
+    Python did not compile."""
     prefix = sys.pycache_prefix or os.environ.get("PYTHONPYCACHEPREFIX")
     for root in () if not prefix else (os.path.abspath(prefix), os.path.realpath(prefix)):
         if _under(path, [root]):
-            return path.removeprefix(root.rstrip("/"))
+            beside = path.removeprefix(root.rstrip("/")) or "/"
+            if _BYTECODE.search(beside) or os.path.isdir(beside):
+                return beside
     parts = path.split("/")
     if "__pycache__" not in parts:
         return None

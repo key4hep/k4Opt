@@ -722,6 +722,22 @@ def test_a_module_compiled_in_a_directory_of_one_s_own_is_compared_by_its_source
     assert found.changes() == [f"{source} changed"]
 
 
+def test_any_other_file_where_modules_are_compiled_is_an_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prefix, modules = tmp_path / "pyc", tmp_path / "modules"
+    monkeypatch.setattr(sys, "pycache_prefix", str(prefix))
+    for directory in (prefix, modules):
+        directory.mkdir()
+    data, compiled = prefix / "calib.txt", Path(f"{prefix}{modules}")  # that directory's modules
+    unfinished = compiled / "helper.cpython-314.pyc.140234"
+    raw = traces(tmp_path / "raw", STARTED, *map(failed, (data, compiled, unfinished)))
+    found = footprint(raw, "files", [])
+    assert found.missing == (str(data),)
+    data.touch()
+    assert found.changes() == [f"{data} appeared"]
+
+
 def test_what_could_not_be_identified_never_holds(tmp_path: Path) -> None:
     gone = tmp_path / "gone"
     found = footprint(traces(tmp_path / "raw", opened(gone)), "files", [])

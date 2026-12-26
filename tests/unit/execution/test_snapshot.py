@@ -9,6 +9,7 @@ import gzip
 import hashlib
 import importlib.machinery
 import io
+import itertools
 import json
 import os
 import pwd
@@ -1700,6 +1701,7 @@ def test_what_a_stage_read_in_another_study_s_copies_is_looked_for_in_this_one_s
     monkeypatch.setattr(_reuse, "checkable_here", lambda ran: lambda path: False)
     a, b, c, d, e = (f"{digit * 16}" for digit in "abcde")
     run = tmp_path / "x=1, a;b" / "scan" / "trial"
+    checks = itertools.count()
 
     def held(files: dict[str, str], missing: tuple[str, ...] = ()) -> str | None:
         """Why a stage that read ``files`` of the first study does not stand in, less what is
@@ -1708,7 +1710,8 @@ def test_what_a_stage_read_in_another_study_s_copies_is_looked_for_in_this_one_s
             write(old / name, text)
         read = {str(old / name): identity(str(old / name)) for name in files}
         said = Footprint("files", read, tuple(str(old / name) for name in missing)).to_dict()
-        path = run / "footprint"
+        # of its own: a file written again within a tick of the kernel's clock is not told apart
+        path = run / f"footprint-{next(checks)}"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(gzip.compress(json.dumps(said).encode()))
         footprint = (path, hashlib.sha256(path.read_bytes()).hexdigest())
