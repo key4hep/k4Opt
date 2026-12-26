@@ -192,16 +192,16 @@ IN_COPY = re.compile(
 
 def _without_place(name: str, text: str, variables: Mapping[str, str]) -> str:
     """The ``text`` of the variable ``name`` with each copy (:data:`COPY`) by its name alone, which
-    is that of its content: which copy a variable leads to, and their order, count. A study has one
-    workspace, so an edit there is no other software; nor is one in a CLDConfig that only
-    ``CLDCONFIG`` leads to. The files a stage read there are compared instead."""
+    is that of its content: which copy a variable leads to, and their order, count. An edit in a
+    CLDConfig that only ``CLDCONFIG`` leads to is no other software: the files a stage read there
+    are compared instead."""
 
     def named(found: re.Match[str]) -> str:
         copy = f"{found['kind']}-{found['digest']}"
         alone = name == "CLDCONFIG" and not any(
             copy in value for other, value in variables.items() if other != name
         )
-        return f"<{found['kind'] if alone or found['kind'] == 'workspace' else copy}>"
+        return f"<{found['kind'] if alone else copy}>"
 
     return COPY.sub(named, text)
 

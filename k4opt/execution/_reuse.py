@@ -68,7 +68,6 @@ import os
 import socket
 from collections.abc import Callable, Hashable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from importlib.util import source_from_cache
 from pathlib import Path
 from typing import Any
 
@@ -89,7 +88,7 @@ from k4opt.record.signature import SIGNATURE, digest
 from k4opt.record.write import SUMMARY_NAME
 from k4opt.software import SoftwareError
 from k4opt.software.identity import IN_COPY
-from k4opt.software.observe import Footprint, identity, load
+from k4opt.software.observe import Footprint, load
 
 REUSED = "reused"
 """Where a reused stage's provenance says where its output comes from."""
@@ -140,8 +139,7 @@ def _of_this_study(footprint: Footprint, before: Mapping[str, Any]) -> tuple[Foo
     A study has one copy of its workspace. A build is the one now copied from the same directory;
     other software is the same only in a copy of the same name, which is that of its content. What
     is in none of these is read with no identity, so that the footprint does not hold; so is a file
-    that two of its paths lead to, if they were not alike. What Python compiled of a module says
-    when a copy was made: the module is compared instead."""
+    that two of its paths lead to, if they were not alike."""
     from k4opt.execution._where import launched_with
 
     copies = (launched_with() or {}).get("snapshot") or {}
@@ -165,16 +163,6 @@ def _of_this_study(footprint: Footprint, before: Mapping[str, Any]) -> tuple[Foo
             same = name if name in copies.get("software", ()) else None
             to = built.get(originals.get(name), same)
         at = None if to is None else f"{copies['root']}/{to}{below}"
-        if at is not None and at != path and "__pycache__" in below.split("/"):
-            if to != name and path in footprint.read and path.endswith(".pyc"):
-                try:
-                    source = source_from_cache(at)
-                    note(source, identity(source_from_cache(path)))
-                    ours.add(source)
-                except ValueError:  # a name Python does not give
-                    note(path, None)
-                    ours.add(path)
-            return None
         if at is None:
             note(path, None)
         ours.add(at or path)

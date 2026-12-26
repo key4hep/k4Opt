@@ -363,8 +363,6 @@ def test_a_path_into_the_copies_of_a_study_is_compared_without_where_they_are() 
     # which build a variable leads to, and which comes first
     assert digests(**given | {"MINE": f"a={two}/x"})["MINE"] != first["MINE"]
     assert digests(**given | {"PATH": f"{two}/bin:{one}/bin"})["PATH"] != first["PATH"]
-    # an edit in the workspace, or in a CLDConfig nothing else leads to: the files read say it
+    # an edit in a CLDConfig that nothing else leads to: the files read say it
     edited = digests(**given | {"CLDCONFIG": f"@build-{'3' * 16}/CLDConfig"})
     assert edited == first != digests(**given | {"CLDCONFIG": f"{one}/CLDConfig"})
-    before, after = (digests(MINE=f"@workspace-{digit * 16}/x") for digit in "01")
-    assert before == after

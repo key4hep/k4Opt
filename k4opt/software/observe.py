@@ -51,6 +51,7 @@ import stat
 import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from importlib.util import source_from_cache
 from pathlib import Path
 from typing import cast
 
@@ -113,6 +114,7 @@ _PACKAGE = re.compile(
 directory links to when the build is shared, ``ROOT/6.40.04-edf55``): the package's name and
 version."""
 
+_COMPILED = re.compile(r"/__pycache__/[^/]+\.[^/.]+(\.opt-[^/.]+)?\.pyc$")
 _REGISTRY = (".rootmap", ".components")
 """Files every package on the library path has read, whether its code runs or not: the registries
 ROOT and Gaudi look a plugin up in."""
@@ -1002,6 +1004,11 @@ def _footprint(
             seen.unreadable.append(f"opened by a path relative to an unknown directory: {path}")
 
     read = {path: identity(path, since) for path in kept(seen.read)}
+    for path in [each for each in read if _COMPILED.search(each)]:
+        source = source_from_cache(path)
+        if (then := identity(source, since)) is not None or os.path.exists(source):
+            del read[path]
+            read[source] = then
     # read before the process that read it wrote it, by it or another: what it held before the
     # run cannot be told now, so the footprint never holds (Python checks its __pycache__)
     for path in seen.early:
