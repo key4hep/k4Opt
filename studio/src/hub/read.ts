@@ -101,9 +101,6 @@ export interface Binding {
   evaluator: string | null;
   implementation: string;
   samples: string[];
-  /** What its problem gives the evaluator, as text. */
-  collections: Map<string, string>;
-  settings: Map<string, string>;
   upstream: string[];
 }
 
@@ -288,16 +285,6 @@ function parameter(value: unknown, where: string): Parameter {
   };
 }
 
-/** What a problem writes for a setting: `70 keV`, or a mapping as in YAML. */
-function given(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(given).join(", ")}]`;
-  if (typeof value !== "object" || value === null) return String(value);
-  const items = Object.entries(value);
-  if ("value" in value && "unit" in value && items.length === 2)
-    return `${value.value} ${value.unit}`;
-  return `{${items.map(([name, each]) => `${name}: ${given(each)}`).join(", ")}}`;
-}
-
 function binding(value: unknown, where: string): Binding {
   const held = fields(value, where);
   return {
@@ -305,8 +292,6 @@ function binding(value: unknown, where: string): Binding {
     evaluator: optional(held.evaluator, `${where}'s evaluator`, text),
     implementation: text(held.implementation, `${where}'s implementation`),
     samples: each(held, "samples", where, text),
-    collections: map(held.collections, `${where}'s collections`, text),
-    settings: map(held.settings, `${where}'s settings`, given),
     upstream: each(held, "upstream", where, text),
   };
 }

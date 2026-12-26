@@ -183,9 +183,12 @@ describe("what is said of an entry", () => {
     expect(usage.reads.map(({ key }) => key)).toEqual(["calo.shower_shape"]);
     expect(usage.text).not.toMatch(/gamma|pi0_50gev/);
 
-    const { text, blanks, problem: from } = of("calo.shower_shape");
-    expect(from).toBe("problems/cld-ecal-pi0-rejection.yaml");
-    expect(blanks.find(({ name }) => name === "hits")?.given).toBe("ECalBarrelCollection");
+    const { text, blanks } = of("calo.shower_shape");
+    expect(blanks.find(({ name }) => name === "hits")).toMatchObject({
+      type: "Collection of",
+      holds: "edm4hep::SimCalorimeterHit",
+    });
+    expect(text).not.toContain("ECalBarrelCollection");
     expect(blanks).toHaveLength(text.match(/<[^>]+>/g)?.length ?? 0);
 
     // no evaluator writes what it reads: the blank says what to look for
