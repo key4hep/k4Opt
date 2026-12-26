@@ -26,7 +26,8 @@ export interface Quantity {
   uncertainty: (trial: Trial) => number | null;
 }
 
-/** How the trials are told apart, in the order they are drawn. */
+/** How the trials are told apart, in the order of the key. They are drawn the other way around, the
+ * Pareto front on top. */
 export const GROUPS = {
   front: { called: "on the Pareto front", symbol: "circle", size: 11, color: "front" },
   feasible: { called: "feasible", symbol: "circle", size: 8, color: "feasible" },
@@ -278,7 +279,7 @@ export function draw(
   }
   const room: Attributes[] = [];
   const unseen: Attributes[] = [];
-  for (const group of Object.keys(GROUPS) as Group[]) {
+  for (const [rank, group] of [...(Object.keys(GROUPS) as Group[]).entries()].reverse()) {
     const style = GROUPS[group];
     const shades = shade !== null && (group === "front" || group === "feasible") ? shade : null;
     const isOpen = style.symbol.endsWith("-open");
@@ -317,6 +318,7 @@ export function draw(
         ...trace,
         uid: group, // its own: Plotly would give it that of the trace in its place before
         name: style.called,
+        legendrank: rank + 1,
         marker: {
           ...(trace.marker as Attributes),
           ...(kept && { opacity: trials.map((trial) => (matches(trial) ? 1 : FAINT)) }),

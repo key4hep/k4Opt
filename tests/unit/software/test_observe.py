@@ -998,6 +998,7 @@ def test_a_footprint_that_cannot_be_kept_says_why_and_the_stage_goes_on(tmp_path
         gzip.compress(b"[]"),
         gzip.compress(json.dumps({"schema": "other"}).encode()),
     ],
+    ids=["not gzip", "not json", "a list", "another schema"],  # gzip writes the time into the data
 )
 def test_what_is_no_footprint_is_refused(tmp_path: Path, data: bytes) -> None:
     path = tmp_path / FOOTPRINT
@@ -1211,7 +1212,7 @@ def test_a_real_run_that_uses_what_it_removed_is_observed_completely(tmp_path: P
     run = program.run(sys.executable, ["-c", code], workdir=work, logs=LOGS, observe="files")
     assert run.error is None and run.trace is not None
     assert any(b"(deleted)" in each.read_bytes() for each in run.trace.glob("t.*"))
-    found = footprint(run.trace, "files", [work])
+    found = footprint(run.trace, "files", [work], cwd=work)
     assert found.complete, found.unreadable
 
 
@@ -1234,7 +1235,7 @@ def test_a_run_that_ends_while_its_threads_look_at_files_is_observed_completely(
         work.mkdir()
         run = program.run(sys.executable, ["-c", code], workdir=work, logs=LOGS, observe="files")
         assert run.error is None and run.trace is not None
-        found = footprint(run.trace, "files", [work])
+        found = footprint(run.trace, "files", [work], cwd=work)
         assert found.complete, found.unreadable
 
 

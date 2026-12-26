@@ -96,7 +96,7 @@ mkdir -p ~/.local/bin
 export PATH=~/.local/bin:"${PATH}"
 
 if [ ! -f ~/.local/bin/cvmfs-venv ]; then
-    curl -fsL https://raw.githubusercontent.com/jbeirer/cvmfs-venv/main/cvmfs-venv.sh -o ~/.local/bin/cvmfs-venv || {
+    curl -fsSL --retry 5 https://raw.githubusercontent.com/jbeirer/cvmfs-venv/main/cvmfs-venv.sh -o ~/.local/bin/cvmfs-venv || {
         rm -f ~/.local/bin/cvmfs-venv
         echo "❌ Could not download cvmfs-venv."
         return 1
