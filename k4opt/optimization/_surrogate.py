@@ -10,6 +10,9 @@ The recorded uncertainty of each trial is noise of its own, independent of the o
 one more noise is fitted. Trials of a study may share their events, so that their fluctuations go
 together: the model does not know. Everything is scaled by the mean and spread of the trials of one
 fit, the uncertainties too. The one module that imports scikit-learn, SciPy and NumPy.
+
+It all runs on one thread: the matrices are small, so that more threads, by default one for each
+core of the machine, take as long and keep every core busy.
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ from sklearn.gaussian_process.kernels import (
     StationaryKernelMixin,
     WhiteKernel,
 )
+from threadpoolctl import threadpool_limits
 
 from k4opt.evaluation import Scalar
 from k4opt.optimization import effects
@@ -376,6 +380,7 @@ class _Support:
         return "".join(state.ravel())
 
 
+@threadpool_limits.wrap(limits=1)  # type: ignore[untyped-decorator]
 def predicted(
     samples: Samples,
     fitted: Callable[[], None],

@@ -132,7 +132,7 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 # for the averages of parameter effects (k4opt.optimization._surrogate only); types where installed
-module = ["numpy", "numpy.*", "scipy", "scipy.*", "sklearn", "sklearn.*"]
+module = ["numpy", "numpy.*", "scipy", "scipy.*", "sklearn", "sklearn.*", "threadpoolctl"]
 ignore_missing_imports = true
 follow_imports = "skip"
 
