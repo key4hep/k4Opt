@@ -20,6 +20,9 @@ from k4opt.visualization.text import choice, duration, number, when
         (123456.7, "mm", 0.5, "123456.7 ± 0.5 mm"),
         (1234567.8, None, 10.0, "1.234568 ± 1e-5 M"),
         (0.1 + 0.2, None, 1e-30, "0.3 ± 1e-30"),
+        (9999.4, None, 12.0, "9999.4 ± 12"),
+        (9999.6, None, 12.0, "9999.6 ± 12"),  # the prefix by the digits shown, not by four
+        (999950, None, 12.0, "999.95 ± 0.012 k"),
         (16827574.8, "1", None, "16.83 M"),
         (16827574.8, None, 120000.0, "16.83 ± 0.12 M"),
         (15360309.9, "mm", None, "1.536e7 mm"),

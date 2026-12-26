@@ -52,17 +52,19 @@ export function number(
   uncertainty: number | null = null,
 ): string {
   const shown = shownUnit(unit);
+  const digits = typeof value === "number" ? digitsShown(value, uncertainty) : 4;
+  // 999 950 reads as 1 M, not as 1000 k, and 9999.6 as 10 k, but with an uncertainty of 12 as
+  // 999.95 k and 9999.6
+  const rounded = typeof value === "number" ? Math.abs(Number(digitsOf(value, digits))) : 0;
   let text: string;
   if (typeof value === "boolean") text = value ? "True" : "False";
   else if (typeof value === "string") text = value;
-  else if (shown === null && Math.abs(Number(digitsOf(value, 4))) >= 1e4) {
-    // by the value as it is rounded: 999 950 reads as 1 M, not as 1000 k, and 9999.6 as 10 k
-    const rounded = Math.abs(Number(digitsOf(value, 4)));
+  else if (shown === null && rounded >= 1e4) {
     const [factor, prefix] = PREFIXES.find(([size]) => rounded >= size) ?? [1, ""];
     const spread = uncertainty === null ? "" : ` ± ${digitsOf(uncertainty / factor, 2)}`;
-    return `${digitsOf(value / factor, digitsShown(value, uncertainty))}${spread} ${prefix}`;
+    return `${digitsOf(value / factor, digits)}${spread} ${prefix}`;
   } else if (Math.abs(value) < 1e6 && Number.isInteger(value)) text = String(value);
-  else text = digitsOf(value, digitsShown(value, uncertainty));
+  else text = digitsOf(value, digits);
   if (uncertainty !== null) text += ` ± ${digitsOf(uncertainty, 2)}`;
   return shown === null ? text : `${text} ${shown}`;
 }

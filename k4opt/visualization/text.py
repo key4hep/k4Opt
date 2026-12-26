@@ -42,8 +42,12 @@ def number(value: object, of: str | None = None, uncertainty: float | None = Non
     shown = unit(of)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         text = str(value)
-    # by the value as it is rounded: 999 950 reads as 1 M, not as 1000 k, and 9999.6 as 10 k
-    elif shown is None and (rounded := abs(float(_digits(value, 4)))) >= 1e4:
+    # by the value as it is rounded: 999 950 reads as 1 M, not as 1000 k, and 9999.6 as 10 k, but
+    # with an uncertainty of 12 as 999.95 k and 9999.6
+    elif (
+        shown is None
+        and (rounded := abs(float(_digits(value, _digits_of(value, uncertainty))))) >= 1e4
+    ):
         factor, prefix = next((f, p) for f, p in _PREFIXES if rounded >= f)
         text = _digits(value / factor, _digits_of(value, uncertainty))
         if uncertainty is not None:

@@ -77,6 +77,9 @@ NUMBERS: list[tuple[object, str | None, float | None]] = [
     (123456.78125, "mm", 0.05),
     (1234567.8, None, 9.96),
     (0.1 + 0.2, None, 1e-30),
+    (9999.4, None, 12.0),
+    (9999.6, None, 12.0),
+    (999950, None, 12.0),
     ("tungsten", None, None),
     (True, None, None),
 ]
