@@ -22,6 +22,7 @@ from k4opt.execution.batch import (
     JobRequest,
     JobState,
     JobTags,
+    NotSubmittedError,
     SchedulerError,
     Timing,
     manager_for,
@@ -422,6 +423,22 @@ def test_a_submission_without_an_answer_is_found_by_its_attempt_and_a_refused_on
         jobs.submit(request("a3"))
     time.sleep(0.4)
     assert len(jobs.find(OWNER, "a3")) == 1  # made late: found by its attempt
+
+
+def test_a_submission_that_failed_before_slurm_was_asked_for_the_job_says_so(
+    tmp_path: Path, fake: FakeSlurm
+) -> None:
+    fake.configure(calls={"scontrol": ["down"], "sbatch": [None, "ambiguous"]})
+    jobs = manager(fake, tmp_path)
+    with pytest.raises(NotSubmittedError, match="cluster name"):
+        jobs.submit(request("a1"))
+    (tmp_path / "ops").write_text("")  # in the way of the directory of the logs
+    with pytest.raises(NotSubmittedError, match="logs cannot be made"):
+        jobs.submit(request("a1"))
+    (tmp_path / "ops").unlink()
+    with pytest.raises(SchedulerError) as unanswered:  # sbatch itself: its job may be there
+        jobs.submit(request("a1"))
+    assert not isinstance(unanswered.value, NotSubmittedError)
 
 
 _POLICY = (
