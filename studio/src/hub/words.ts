@@ -2,16 +2,18 @@
 
 import { symbolOf } from "../catalog/particles";
 import { exact, type Scalar, shownUnit } from "../results/format";
-import type {
-  Binding,
-  Evaluator,
-  Hub,
-  Kind,
-  Parameter,
-  Problem,
-  Reach,
-  Sample,
-  Study,
+import {
+  type Binding,
+  type Evaluator,
+  type Hub,
+  type Kind,
+  LABELS,
+  type Labels,
+  type Parameter,
+  type Problem,
+  type Reach,
+  type Sample,
+  type Study,
 } from "./read";
 
 export const KINDS: Record<Kind, { one: string; many: string; about: string }> = {
@@ -80,12 +82,6 @@ const sentences = (text: string) =>
 
 /** The first sentence of a text. */
 export const firstSentence = (text: string) => sentences(text)[0] ?? text;
-
-/** What a text on applicability says first, and where it says that it does not apply. */
-export const applicability = (text: string) =>
-  sentences(text.replace(/^\*\*[^*]+\*\*\s*/, ""))
-    .filter((each, i) => i === 0 || /\bnot apply\b/.test(each))
-    .join(" ");
 
 /** `% sqrt(GeV)` as `% √GeV`; nothing for a number without a unit. */
 export const unitText = (unit: string) => (shownUnit(unit) ?? "").replace("sqrt(GeV)", "√GeV");
@@ -164,3 +160,10 @@ export function readsFrom(hub: Hub, evaluator: Evaluator, above: Evaluator[] = [
  * one that measures the geometry alone. */
 export const stageOf = (hub: Hub, evaluator: Evaluator): string | null =>
   [evaluator, ...readsFrom(hub, evaluator)].find(({ stage }) => stage !== null)?.stage ?? null;
+
+/** What `evaluator` applies to, with what those it reads from add. */
+export function labelsOf(hub: Hub, evaluator: Evaluator): Labels {
+  const all = [evaluator, ...readsFrom(hub, evaluator)];
+  const of = (name: keyof Labels) => distinct(all.flatMap(({ labels }) => labels[name]));
+  return Object.fromEntries(LABELS.map((name) => [name, of(name)])) as Labels;
+}

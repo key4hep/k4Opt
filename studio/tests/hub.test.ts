@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { type HubLink, linkToHub, readHubLink } from "../src/hub/link";
 import { entriesOf, readHub, sourceOf } from "../src/hub/read";
 import { indexHub, search } from "../src/hub/search";
+import { usageOf } from "../src/hub/usage";
 import {
-  applicability,
   chainOf,
   closingQuestion,
   detectorOf,
@@ -176,9 +176,14 @@ describe("what is said of an entry", () => {
     expect(closingQuestion("No question.")).toBe("No question.");
   });
 
-  it("keeps where an evaluator does not apply when it shortens the text", () => {
-    const text =
-      "**For which.** Layered ones, e.g. ALLEGRO. More of it. It does not apply to CLD. End.";
-    expect(applicability(text)).toBe("Layered ones, e.g. ALLEGRO. It does not apply to CLD.");
+  it("writes how to use an evaluator with nothing of a problem", () => {
+    const separation = hub.evaluators.find(({ key }) => key === "calo.separation");
+    if (!separation) throw new Error("no calo.separation");
+    const usage = usageOf(hub, separation);
+    expect(usage).toContain("  calo.shower_shape:\n    implementation: evaluators/");
+    expect(usage).toContain("      signal:\n        sample: <your signal sample>\n");
+    expect(usage).toContain("        evaluator: calo.shower_shape\n");
+    expect(usage).toContain("hits: <your SimCalorimeterHit collection>");
+    expect(usage).not.toMatch(/gamma|pi0|ECalBarrel/);
   });
 });

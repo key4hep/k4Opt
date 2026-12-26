@@ -25,7 +25,7 @@ export interface Hub {
   revision: string;
   /** The commit of k4opt that k4OptHub runs with. */
   pin: string | null;
-  /** The text of the YAML files, by their path. */
+  /** The text of the files, by their path. */
   texts: Map<string, string>;
   studies: Study[];
   problems: Problem[];
@@ -101,7 +101,6 @@ export interface Binding {
   samples: string[];
   collections: string[];
   upstream: string[];
-  example: { yaml: string; needsRules: boolean; needsParameters: string[] };
 }
 
 export interface Sample {
@@ -131,6 +130,7 @@ export interface Evaluator extends Item {
   summary: string | null;
   /** Which detectors its author says it applies to. */
   applies: string | null;
+  labels: Labels;
   stage: string | null;
   collections: { name: string; type: string; default: string | null }[];
   roles: { name: string; many: boolean; stage: string | null; artifacts: string[] }[];
@@ -141,6 +141,10 @@ export interface Evaluator extends Item {
   incomplete: string[];
   usedBy: { problem: string; binding: string }[];
 }
+
+/** The groups of labels of an evaluator, in the order they are shown. */
+export const LABELS = ["detector", "samples", "needs", "not"] as const;
+export type Labels = Record<(typeof LABELS)[number], string[]>;
 
 export interface Setting {
   name: string;
@@ -277,8 +281,6 @@ function parameter(value: unknown, where: string): Parameter {
 
 function binding(value: unknown, where: string): Binding {
   const held = fields(value, where);
-  const example = fields(held.example, `${where}'s example`);
-  const needs = fields(example.needs, `${where}'s needs`);
   return {
     binding: text(held.binding, `${where}'s name`),
     evaluator: optional(held.evaluator, `${where}'s evaluator`, text),
@@ -286,11 +288,6 @@ function binding(value: unknown, where: string): Binding {
     samples: each(held, "samples", where, text),
     collections: [...map(held.collections, `${where}'s collections`, text).values()],
     upstream: each(held, "upstream", where, text),
-    example: {
-      yaml: text(example.yaml, `${where}'s example`),
-      needsRules: flag(needs.rules),
-      needsParameters: each(needs, "parameters", where, text),
-    },
   };
 }
 
@@ -325,6 +322,13 @@ function sampleFile(value: unknown, where: string): SampleFile {
   };
 }
 
+function labels(value: unknown, where: string): Labels {
+  const held = fields(value, where);
+  const of = (name: keyof Labels) =>
+    held[name] === undefined ? [] : each(held, name, where, text);
+  return { detector: of("detector"), samples: of("samples"), needs: of("needs"), not: of("not") };
+}
+
 function evaluator(value: unknown, where: string): Evaluator {
   const held = fields(value, where);
   const maybe = (name: string) => optional(held[name], `${where}'s ${name}`, text);
@@ -337,6 +341,7 @@ function evaluator(value: unknown, where: string): Evaluator {
     helpers: each(held, "helpers", where, text),
     summary: maybe("summary"),
     applies: maybe("applies"),
+    labels: labels(held.labels ?? {}, `${where}'s labels`),
     stage: maybe("stage"),
     collections: each(held, "collections", where, (collection, at) => {
       const found = fields(collection, at);
