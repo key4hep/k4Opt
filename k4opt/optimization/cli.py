@@ -36,12 +36,12 @@ the study, and an export writes only the data to its output, any warning to stde
 from __future__ import annotations
 
 import argparse
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TextIO
 
 from k4opt.evaluation import CandidateRejected, Status
-from k4opt.execution import Rejected
+from k4opt.execution import Rejected, check_ready
 from k4opt.execution.cli import add_placement, evaluator_reference, given_classes, placed
 from k4opt.optimization import (
     OptimizationError,
@@ -367,6 +367,12 @@ def _planned(study: StudySpec, trials: int | None) -> int:
     return total
 
 
+def _ready(study: StudySpec, inputs: Mapping[str, str] | None = None) -> None:
+    """Refuse a study whose problem cannot be evaluated here (:func:`check_ready`)."""
+    assert study.problem_path is not None
+    check_ready(study.problem_path, study.problem_root, inputs)
+
+
 def _searched(path: str) -> StudySpec:
     """The study in the file ``path``, which has to search something."""
     study = load_study(path)
@@ -379,8 +385,13 @@ def _searched(path: str) -> StudySpec:
 
 
 def cmd_optimize(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    def check() -> None:
+        study = _searched(args.study)
+        _planned(study, args.trials)
+        _ready(study)
+
     # first: on a batch profile, the rest runs where its software is
-    where = placed(args, 1, err, check=lambda: _planned(_searched(args.study), args.trials))
+    where = placed(args, 1, err, check=check)
     implementations = given_classes(args.evaluator)
     study = _searched(args.study)  # before anything is planned
     if args.resume:
@@ -547,7 +558,9 @@ def cmd_evaluate(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         return 2
 
     def check() -> None:
-        parse_candidate(_evaluated(args.study).problem, args.param)
+        study = _evaluated(args.study)
+        parse_candidate(study.problem, args.param)
+        _ready(study, _inputs(args.input))
 
     where = None if args.dry_run else placed(args, "inline", err, check=check)
     implementations = given_classes(args.evaluator)

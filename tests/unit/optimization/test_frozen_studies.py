@@ -310,6 +310,42 @@ def test_a_mistake_in_the_study_is_said_before_anything_is_copied(
     assert not (scan.output.parent / ".k4opt").exists()
 
 
+@pytest.mark.parametrize(
+    ("missing", "expected"),
+    [
+        ("stack", "$K4GEO is not set; source the Key4hep stack"),
+        ("geometry", "det_v1.xml"),
+        ("ddsim", "ddsim is not found on PATH, and sample 'gamma' needs it"),
+        ("evaluator", "evaluators/versions.py does not exist"),
+    ],
+)
+def test_what_is_not_there_to_run_a_study_is_said_before_anything_is_copied(
+    tmp_path: Path, slurm: FakeSlurm, missing: str, expected: str
+) -> None:
+    scan = Scan(tmp_path, slurm)
+    if missing == "stack":
+        del scan.shell.variables["K4GEO"]
+    elif missing == "geometry":
+        (tmp_path / "k4geo").mkdir()
+        scan.shell.variables["K4GEO"] = str(tmp_path / "k4geo")
+    elif missing == "evaluator":
+        (scan.workspace / "evaluators" / "versions.py").unlink()
+    else:
+        study, problem = (
+            scan.workspace / name for name in ("studies/scan.yaml", "problems/p.yaml")
+        )
+        study.write_text(study.read_text() + "seed: 42\nevents: {gamma: 2}\n")
+        text = problem.read_text().replace(
+            '"evaluators/versions.py:Versions"',
+            '"evaluators/versions.py:Versions", stage: simulation, samples: [gamma]',
+        )
+        problem.write_text(text + SAMPLE)
+    for on in ("local", "slurm"):
+        said, _ = (refused := scan.start(on)).communicate(timeout=60)
+        assert refused.returncode == 1 and expected in said, said
+    assert not (scan.output.parent / ".k4opt").exists()
+
+
 def test_a_study_that_resumes_in_this_process_keeps_its_ticket_and_its_relay(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

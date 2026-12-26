@@ -36,6 +36,7 @@ from k4opt.evaluation import (
     CandidateKey,
     CandidateRejected,
     Declaration,
+    EvaluationContractError,
     Scalar,
 )
 from k4opt.evaluation import with_defaults as evaluator_settings
@@ -53,8 +54,11 @@ from k4opt.execution._binding import (
     _bind_problem,
     _Binding,
     _context,
+    _edits,
+    _evaluator_data,
     implementations_of,
 )
+from k4opt.execution._conditions import StageContext
 from k4opt.execution._drive import ATTEMPT, WAIT, Activity, Wait, _drive, _Run, recover
 from k4opt.execution._kept import keep_stage
 from k4opt.execution._preflight import Rejected, _preflight, _Prepared
@@ -63,7 +67,7 @@ from k4opt.execution._publish import RunOutcome, check_candidate_refs, publish, 
 from k4opt.execution._reconstruction import DryRuns, try_reconstruction
 from k4opt.execution._reuse import REUSED, Reuse, is_run, resolved, run_directories
 from k4opt.execution._schedule import Scheduler
-from k4opt.execution._stages import Resolved, input_files
+from k4opt.execution._stages import Resolved, check_stages, input_files
 from k4opt.execution._tasks import GeometryWork, TaskOutcome, Workspace
 from k4opt.execution._work import content
 from k4opt.execution._worker import session_spec
@@ -95,7 +99,15 @@ from k4opt.problem.candidate import (
 from k4opt.problem.config import resolve_problem
 from k4opt.problem.errors import CandidateError
 from k4opt.problem.models import Domain, ProblemSpec, ResolvedProblem, same_problem
-from k4opt.problem.plan import GEOMETRY, Judging, Kind, Task, TaskId, stage_task
+from k4opt.problem.plan import (
+    GEOMETRY,
+    Judging,
+    Kind,
+    Task,
+    TaskId,
+    read_stages,
+    stage_task,
+)
 from k4opt.problem.stages import STAGE_TYPES, executors, plan_stages, stage_output
 from k4opt.problem.statistics import Statistics, block
 from k4opt.program import OBSERVATIONS, Observation, unobservable
@@ -143,6 +155,40 @@ def _supplied(
             raise RunError(f"input {label}={os.fspath(given)}: {path} is not a file")
         supplied[stage_task(stage, sample)] = path
     return supplied
+
+
+def check_ready(
+    problem_path: str | os.PathLike[str],
+    root: str | os.PathLike[str] | None = None,
+    inputs: Mapping[str, str | os.PathLike[str]] | None = None,
+) -> None:
+    """Raise a :class:`~k4opt.errors.K4OptError` for what keeps the problem from being evaluated
+    here and shows without executing its code: a geometry, a file a stage or an evaluator reads,
+    or the file of an evaluator that is not there, a value a parameter sets that is not found, or
+    a program a stage runs (ddsim) that is not on ``PATH``. ``root`` and ``inputs`` are those of
+    :meth:`EvaluationSession.open`, which checks all of it again, and the code."""
+    problem = resolve_problem(problem_path, root)
+    spec, supplied = problem.spec, _supplied(problem.spec, inputs or {})
+    for entry in spec.evaluators:
+        _evaluator_data(entry, problem.root)
+        where = (entry.implementation or "").rpartition(":")[0]
+        if where.endswith(".py") and not (problem.root / where).is_file():
+            raise EvaluationContractError(
+                f"evaluator {entry.binding!r}: evaluator file {problem.root / where} does not exist"
+            )
+    contexts = {name: StageContext.of(spec, name, problem.root) for name in spec.samples}
+    runs: set[TaskId] = set()
+    for sample, context in contexts.items():
+        given = {task.name for task in supplied if task.sample == sample}
+        stages = check_stages(context, *read_stages(sample, spec.evaluators), provided=given)
+        runs |= {stage_task(stage, sample) for stage in stages}
+        for program, found in context.running(stages).programs.items():
+            if found is None:
+                raise RunError(
+                    f"{program} is not found on PATH, and sample {sample!r} needs it; "
+                    "source the Key4hep stack (setup.sh)"
+                )
+    _edits(spec, contexts, runs)
 
 
 def _named(binding: _Binding, supplied: Mapping[TaskId, Path]) -> dict[str, Path]:
