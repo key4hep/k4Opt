@@ -165,7 +165,9 @@ def _files(root: Path, names: Iterable[str]) -> list[str]:
 
 def searched(variable: str) -> bool:
     """Whether programs look for files in the directories ``variable`` names."""
-    return variable in ("PATH", "CMAKE_PREFIX_PATH") or overlays.role_of(variable) is not None
+    if variable in ("PATH", "CMAKE_PREFIX_PATH", "PKG_CONFIG_PATH"):
+        return True
+    return overlays.role_of(variable) is not None
 
 
 def moved(value: str, places: Mapping[str, str], made_later: bool = True) -> str:
