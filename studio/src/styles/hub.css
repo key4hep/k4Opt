@@ -14,10 +14,8 @@
   --problem: #586579;
   --samples: #6554d9;
   --evaluator: #0c8577;
-  --metric: #33415c;
   --code-text: #3b7a2a;
   --code-number: #a8501a;
-  --hub-shadow: 0 1px 2px #1018280a, 0 10px 24px -14px #10182833;
 
   flex: 1;
   width: 100%;
@@ -31,10 +29,8 @@
   --problem: #a3aebd;
   --samples: #a497ff;
   --evaluator: #4cc4b3;
-  --metric: #b9c6dd;
   --code-text: #9ccc83;
   --code-number: #eaa670;
-  --hub-shadow: 0 1px 0 #ffffff0a inset, 0 12px 28px -14px #000000cc;
 }
 .hub a {
   text-underline-offset: 3px;
@@ -43,6 +39,14 @@
   color: inherit;
   font: 0.92em / 1.4 var(--mono);
   overflow-wrap: anywhere;
+}
+.hub-kind > ul,
+.hub-code,
+.hub-way,
+.hub-axis {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
 }
 
 /* The sign of a kind of entry, in the color the study map gives it */
@@ -69,7 +73,6 @@
 .hub .sign[data-kind="evaluator"] {
   --k: var(--evaluator);
 }
-
 .hub .sign sub {
   font-size: 0.65em;
   line-height: 0;
@@ -165,17 +168,10 @@
 .hub-kind > .hub-more {
   padding: 10px 2px 0;
 }
-.hub-kind ul,
-.hub-links,
-.hub-metrics {
+.hub ul {
   margin: 0;
   padding: 0;
   list-style: none;
-}
-.hub-kind > ul {
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface);
 }
 .hub-kind li + li {
   border-top: 1px solid var(--border);
@@ -248,9 +244,6 @@
   left: 8px;
   color: var(--border-strong);
   content: "·" / "";
-}
-.hub-about + .hub-facts {
-  margin-top: 2px;
 }
 .hub-why {
   color: var(--text);
@@ -369,9 +362,6 @@
   line-height: 25px;
   text-wrap: pretty;
 }
-.hub-lead > p + p {
-  margin-top: 8px;
-}
 .hub-named {
   display: flex;
   flex-wrap: wrap;
@@ -396,9 +386,6 @@
 .hub-named [data-wide="true"] {
   width: 100%;
   max-width: 76ch;
-}
-.hub-status {
-  line-height: 20px;
 }
 .hub-item a:not(.button, .hub-links a, .hub-more) {
   color: var(--text);
@@ -427,9 +414,6 @@
   max-width: 72ch;
   color: var(--muted);
   line-height: 19px;
-}
-.hub-hint strong {
-  font-weight: 500;
 }
 .hub-section > h2 + :not(.hub-hint),
 .hub-section > .hub-hint + :not(.hub-hint, .hub-more) {
@@ -506,9 +490,6 @@ a.hub-label:hover {
 }
 .hub-metrics + .hub-hint {
   margin-top: 10px;
-}
-.hub-hint + .hub-hint {
-  margin-top: 4px;
 }
 .hub-table {
   width: 100%;
@@ -614,9 +595,6 @@ a.hub-label:hover {
 /* YAML and commands to copy */
 .hub-code {
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface);
 }
 .hub-code > header {
   display: flex;
@@ -698,9 +676,6 @@ a.hub-label:hover {
   padding-right: 28px;
   white-space: nowrap;
 }
-.hub-blanks :is(th, td):nth-child(2):last-child {
-  width: auto;
-}
 /* Links to other entries */
 .hub-links {
   display: grid;
@@ -777,9 +752,6 @@ a.hub-label:hover {
   gap: 12px;
   min-width: 0;
   padding: 18px 20px 20px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface);
 }
 .hub-way > header {
   display: flex;
@@ -837,9 +809,6 @@ a.hub-label:hover {
 .hub-axis {
   margin: 0;
   padding: 26px 34px 14px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface);
 }
 .hub-axis > div {
   position: relative;

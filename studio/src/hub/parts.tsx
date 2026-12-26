@@ -8,8 +8,7 @@ import type { Entry, Evaluator, Sample } from "./read";
 import { particlesOf } from "./words";
 
 /** The sign of a kind of entry, that of the study map for what the map shows. */
-export function Sign({ entry, size = 18 }: { entry: Entry | "metric"; size?: number }) {
-  if (entry === "metric") return <Tile kind="metric" icon="check" size={size} />;
+export function Sign({ entry, size = 18 }: { entry: Entry; size?: number }) {
   const icon =
     entry.kind === "evaluator"
       ? combines(entry)

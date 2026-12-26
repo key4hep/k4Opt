@@ -697,11 +697,15 @@ def test_another_directory_is_refused(tmp_path: Path, capsys: pytest.CaptureFixt
 # -------------------------------------------------------------------------------------------- CLD
 
 
-@pytest.fixture(scope="module")
-def cld(tmp_path_factory: pytest.TempPathFactory) -> Made:
-    """examples/workspace as if it were a k4OptHub."""
-    hub = tmp_path_factory.mktemp("of") / "cld"
+def export_cld(directory: Path, only: Mapping[str, Sequence[str]] | None = None) -> Made:
+    """examples/workspace as if it were a k4OptHub, with ``only`` these files of a directory."""
+    hub = directory / "cld"
     shutil.copytree(ROOT / "examples" / "workspace", hub, ignore=shutil.ignore_patterns("runs"))
+    for kind, names in (only or {}).items():
+        assert not set(names) - {file.stem for file in (hub / kind).iterdir()}
+        for file in (hub / kind).iterdir():
+            if file.stem not in names:
+                file.unlink()
     (hub / "studies").rename(hub / "cld")
     (hub / "studies").mkdir()
     (hub / "cld").rename(hub / "studies" / "cld")
@@ -710,6 +714,11 @@ def cld(tmp_path_factory: pytest.TempPathFactory) -> Made:
     made = Made(hub)
     assert made.status == 0
     return made
+
+
+@pytest.fixture(scope="module")
+def cld(tmp_path_factory: pytest.TempPathFactory) -> Made:
+    return export_cld(tmp_path_factory.mktemp("of"))
 
 
 def test_every_problem_and_study_of_the_examples_is_read(cld: Made) -> None:
@@ -790,11 +799,37 @@ def test_an_evaluator_is_shown_with_one_that_has_what_it_reads(
         assert sorted(shown) == sorted(["calo.sum", writer])
 
 
-def test_studio_is_tested_with_what_the_command_writes(cld: Made) -> None:
-    """studio/tests/hub.json; after a change that is meant: K4OPT_WRITE_STUDIO=1 python -m pytest
-    tests/unit/hub/test_export.py"""
-    revision = cld.json["hub"]["revision"]
-    text = json.dumps(cld.json, indent=1, ensure_ascii=False).replace(revision, "0" * 40) + "\n"
+def as_text(value: Any, indent: str = "") -> str:
+    """``value`` as JSON, with what is short on one line."""
+    line = json.dumps(value, ensure_ascii=False)
+    if len(indent + line) <= 100 or not isinstance(value, dict | list):
+        return line
+    inner = indent + " "
+    if isinstance(value, dict):
+        parts = [f"{json.dumps(key)}: {as_text(each, inner)}" for key, each in value.items()]
+    else:
+        parts = [as_text(each, inner) for each in value]
+    opened, closed = "{}" if isinstance(value, dict) else "[]"
+    return f"{opened}\n{inner}" + f",\n{inner}".join(parts) + f"\n{indent}{closed}"
+
+
+def test_studio_is_tested_with_what_the_command_writes(tmp_path: Path) -> None:
+    """studio/tests/hub.json, of a few studies and problems that differ in kind; after a change that
+    is meant: K4OPT_WRITE_STUDIO=1 python -m pytest tests/unit/hub/test_export.py"""
+    few = export_cld(
+        tmp_path,
+        {
+            "studies": ["quickstart", "cld-pi0-nested", "hottest-cell-check"],
+            "problems": [
+                "cld-ecal-granularity",
+                "cld-ecal-hottest-cell",
+                "cld-ecal-pi0-rejection",
+                "cld-pi0",
+            ],
+        },
+    )
+    revision = few.json["hub"]["revision"]
+    text = as_text(few.json).replace(revision, "0" * 40) + "\n"
     if os.environ.get("K4OPT_WRITE_STUDIO"):
         STUDIO.write_text(text)
     assert STUDIO.read_text() == text

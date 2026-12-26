@@ -185,7 +185,7 @@ function Lead({ hub, entry }: { hub: Hub; entry: Entry }) {
           <Facts>
             {entry.status !== null && (
               <Named name="Status" isWide>
-                <span className="hub-status">
+                <span>
                   <Prose text={sentence(entry.status)} isInline />
                 </span>
               </Named>

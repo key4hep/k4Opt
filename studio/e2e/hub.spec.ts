@@ -219,6 +219,12 @@ test("without WebGL the detector is named", async ({ page }) => {
 for (const width of [390, 820, 1440])
   test(`nothing is wider than a window of ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
+    const [study] = hub.studies;
+    const configurations = Array.from({ length: 20 }, (_, i) => ({
+      ...study.configurations[0],
+      name: `one-of-many-${i}`,
+    }));
+    await publish(page, { "hub.json": { ...hub, studies: [{ ...study, configurations }] } });
     for (const at of [
       "?hub",
       "?hub&kind=evaluator",

@@ -113,10 +113,6 @@ export const defaultText = (parameter: Parameter) =>
 export const problemOf = (hub: Hub, study: Study): Problem | undefined =>
   hub.problems.find(({ key }) => study.configurations.some(({ problem }) => problem === key));
 
-/** What a binding measures, in the words of its evaluator. */
-export const bindingTitle = (hub: Hub, { binding, evaluator }: Binding) =>
-  hub.evaluators.find(({ key }) => key === evaluator)?.title ?? binding;
-
 /** `binding` and all it reads from, each after those it reads. */
 export function chainOf(problem: Problem, binding: Binding): Binding[] {
   const before = binding.upstream.flatMap((name) => {
