@@ -83,6 +83,8 @@ def _study_page(study: Entry, hub: Hub, detector: str) -> str:
 def _reads(evaluator: Entry) -> str:
     if evaluator["stage"] is not None:
         return f"the `{evaluator['stage']}` stage of each sample"
+    if stages := sorted({role["stage"] for role in evaluator["roles"] if role["stage"]}):
+        return f"the `{stages[0]}` stage of several samples together"
     if evaluator["roles"]:
         return "the results of other evaluators on several samples"
     return "the candidate itself: its geometry or settings"
@@ -126,8 +128,11 @@ def _evaluators_page(evaluators: list[Entry]) -> str:
         if "metrics" in e["incomplete"]:
             lines += ["Further metrics are named by its settings.", ""]
         if e["settings"]:
-            lines += ["| Setting | Type or default |", "| --- | --- |"]
-            lines += [f"| `{s['name']}` | `{_cell(_accepts(s))}` |" for s in e["settings"]]
+            lines += ["| Setting | Type or default | |", "| --- | --- | --- |"]
+            lines += [
+                f"| `{s['name']}` | `{_cell(_accepts(s))}` | {_cell(s['about'] or '')} |"
+                for s in e["settings"]
+            ]
             lines += [""]
     return "\n".join(lines).rstrip() + "\n"
 

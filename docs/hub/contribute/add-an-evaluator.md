@@ -28,14 +28,33 @@ The [catalog](../explore/evaluators.md) shows both. Without this section it says
 where the evaluator applies. Describe the method in full in the docstring: selection, estimator,
 calibration, uncertainties, units.
 
-## Give it a title
+## Say what it is
 
-Add a line to `titles.yaml` in the root of k4OptHub, with the evaluator's name and a title a
-physicist understands without knowing the code:
+A physicist who has never seen your code finds the evaluator in the catalog and fills in its
+settings. The class says what they need:
 
-```yaml
-calo.energy_resolution: Calorimeter energy resolution
+```python
+class EnergyResolution(Evaluator):
+    name, version = "calo.energy_resolution", "1"
+    title = "Calorimeter energy resolution"
+    labels = {"Detector": ["ECAL"], "Measures": ["Energy resolution"]}
+    collections = {"hits": Collection("SimCalorimeterHit", about="The simulated hits of the calorimeter")}
+    settings = {
+        "layers": Setting(int, about="Number of longitudinal layers"),
+        "threshold": Quantity("GeV", about="Energy above which a cell counts"),
+    }
 ```
+
+- `title`: words that make sense without knowing the code.
+- `labels`: from the lists in `labels.yaml`, in the root of k4OptHub. Leave a group out if the
+  evaluator is not restricted in it. If a label is missing, add it there in the same pull request.
+- `about`: what to put there, in a few words, for every setting, collection and role.
+
+## Let it work on its own
+
+An evaluator in k4OptHub needs no other evaluator in the problem. If it combines several samples, it
+[reads them itself](../../guides/combine-samples.md#reading-the-samples-itself). Code that two
+evaluators share goes into a file beside them that both import.
 
 ## Report what it could not measure
 

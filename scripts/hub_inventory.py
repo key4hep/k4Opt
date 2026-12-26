@@ -22,7 +22,7 @@ import yaml
 
 from k4opt._imports import _beside, imports_of
 from k4opt.errors import K4OptError
-from k4opt.evaluation import Collection, Quantity, Role
+from k4opt.evaluation import Collection, Quantity, Role, Setting
 from k4opt.optimization import load_study
 from k4opt.optimization.studymap import study_map
 from k4opt.problem import read_problem
@@ -44,6 +44,14 @@ class HubError(Exception):
 # ------------------------------------------------------------------------------------- the checkout
 
 
+def read_labels(text: str) -> dict[str, list[str]]:
+    """The labels an evaluator may have, by group: labels.yaml."""
+    held = yaml.safe_load(text) or {}
+    if not isinstance(held, dict) or not all(isinstance(each, list) for each in held.values()):
+        raise HubError("labels.yaml: must hold a list of labels for each group")
+    return {str(group): [str(label) for label in labels] for group, labels in held.items()}
+
+
 @dataclass
 class Hub:
     """A k4OptHub checkout: the files git tracks, and what was noticed while reading them."""
@@ -53,6 +61,7 @@ class Hub:
     modified: bool  # tracked files differ from the revision: it does not describe them
     tracked: frozenset[str]
     titles: Mapping[str, str]
+    labels: Mapping[str, list[str]]
     warnings: list[str] = field(default_factory=list)
 
     def files(self, directory: str, name: str) -> list[str]:
@@ -86,13 +95,14 @@ def open_hub(root: Path) -> Hub:
     tracked = frozenset(path for path in listed if path and (root / path).is_file())
     titles = yaml.safe_load((root / "titles.yaml").read_text()) if "titles.yaml" in tracked else {}
     if not isinstance(titles, dict):
-        raise HubError("titles.yaml: must map the name of an evaluator or problem to its title")
+        raise HubError("titles.yaml: must map the path of a problem to its title")
     hub = Hub(
         root=root,
         revision=_git(root, "rev-parse", "HEAD").strip(),
         modified=bool(_git(root, "status", "--porcelain", "--untracked-files=no")),
         tracked=tracked,
         titles={str(key): str(title) for key, title in titles.items()},
+        labels=read_labels((root / "labels.yaml").read_text()) if "labels.yaml" in tracked else {},
     )
     if hub.modified:
         hub.warnings.append(f"the checkout has changes that are not in {hub.revision[:7]}")
@@ -154,7 +164,7 @@ def applicability(docstring: str) -> str | None:
 # --------------------------------------------------------------------------------------- evaluators
 
 _KINDS = {kind.__name__: kind for kind in (str, int, float, bool, dict, list)}
-_CALLS = {"Quantity": Quantity, "Collection": Collection, "Role": Role}
+_CALLS = {"Quantity": Quantity, "Collection": Collection, "Role": Role, "Setting": Setting}
 
 
 class _UnreadableError(Exception):
@@ -221,7 +231,11 @@ def _lineage(node: ast.ClassDef, classes: Mapping[str, ast.ClassDef]) -> Iterato
 
 
 def _setting(name: str, declared: Any) -> Entry:
-    """A setting: its type (``None``: said by its default), its unit, and its default."""
+    """A setting: its type (``None``: said by its default), its unit, its default and what its
+    evaluator says it is."""
+    about = getattr(declared, "about", None)
+    if isinstance(declared, Setting):
+        declared = declared.value
     if isinstance(declared, Quantity):
         required = declared.default is None
         given = {} if required else {"default": declared.default}
@@ -230,12 +244,36 @@ def _setting(name: str, declared: Any) -> Entry:
             "type": "number",
             "unit": declared.unit,
             "required": required,
+            "about": about,
             **given,
         }
     if isinstance(declared, type):
-        return {"name": name, "type": declared.__name__, "unit": None, "required": True}
-    kind = type(declared).__name__
-    return {"name": name, "type": kind, "unit": None, "required": False, "default": declared}
+        kind, given = declared.__name__, {}
+    else:
+        kind, given = type(declared).__name__, {"default": declared}
+    said = {"name": name, "type": kind, "unit": None, "required": not given, "about": about}
+    return {**said, **given}
+
+
+def _labels(hub: Hub, path: str, declared: Any) -> list[Entry]:
+    """The labels an evaluator of the file ``path`` declares, in the order of labels.yaml. One
+    that is not in it is refused: it would be a typo, or found by nobody."""
+    if declared is None:
+        return []
+    if not isinstance(declared, dict):
+        raise HubError(f"{path}: labels must map each group to a list, {{'Detector': ['ECAL']}}")
+    for group, names in declared.items():
+        if group not in hub.labels:
+            known = ", ".join(hub.labels) or "none"
+            raise HubError(f"{path}: labels.yaml has no group {group!r}; it has {known}")
+        if unknown := [name for name in names if name not in hub.labels[group]]:
+            known = ", ".join(hub.labels[group])
+            raise HubError(f"{path}: {group} in labels.yaml has no {unknown[0]!r}; it has {known}")
+    return [
+        {"group": group, "labels": [label for label in known if label in declared[group]]}
+        for group, known in hub.labels.items()
+        if declared.get(group)
+    ]
 
 
 def _role(name: str, role: Role) -> Entry:
@@ -246,6 +284,7 @@ def _role(name: str, role: Role) -> Entry:
         "stage": role.stage,
         "metrics": metrics,
         "artifacts": list(role.artifacts),
+        "about": role.about,
     }
 
 
@@ -332,7 +371,7 @@ def _evaluator(hub: Hub, path: str, node: ast.ClassDef, module: ast.Module) -> E
         for key, unit in declared.items("metrics") or []
     ]
     collections = [
-        {"name": role, "type": each.type, "default": each.default}
+        {"name": role, "type": each.type, "default": each.default, "about": each.about}
         for role, each in declared.items("collections") or []
         if isinstance(each, Collection)
     ]
@@ -347,13 +386,14 @@ def _evaluator(hub: Hub, path: str, node: ast.ClassDef, module: ast.Module) -> E
     summary = summary[:1].upper() + summary[1:]
     return {
         "key": name,
-        "title": hub.titles.get(name) or _sentence(summary) or name,
+        "title": declared.one("title") or _sentence(summary) or name,
         "version": version,
         "file": path,
         "class": node.name,
         "helpers": _helpers(hub, path),
         "summary": summary or None,
         "applies": applicability(docstring),
+        "labels": _labels(hub, path, declared.one("labels")),
         "stage": stage,
         "collections": collections,
         "roles": roles,
@@ -730,6 +770,7 @@ def inventory(hub: Hub) -> Entry:
         "format": FORMAT,
         "hub": {"repository": REPOSITORY, "revision": hub.revision, "modified": hub.modified},
         "k4opt": {"pin": pin(hub)},
+        "labels": list(hub.labels),
         "files": {path: _file(hub, path) for path in sorted(files)},
         "studies": studies,
         "problems": problems,
