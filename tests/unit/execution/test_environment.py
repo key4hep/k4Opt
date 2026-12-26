@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import sys
 from pathlib import Path
@@ -406,9 +405,9 @@ def test_a_package_without_init_is_copied_with_its_libraries_and_data(tmp_path: 
     parts, _, _ = shell.freeze()
     held = {name for part in parts for name in _snapshot.recorded(shell.into / part)}
     inside = f"{_environment.PACKAGES}/"
-    assert {
-        name.removeprefix(inside) for name in held if re.search("nvidia|/native|[.]libs", name)
-    } == {
+    # beside them, the packages of the Python that runs the tests
+    ours = tuple(f"{inside}{name}/" for name in ("nvidia", "native", "some.libs"))
+    assert {name.removeprefix(inside) for name in held if name.startswith(ours)} == {
         "native/lib/libonly.so.1",
         "nvidia/cu/lib/libcu.so.12",
         "nvidia/cu/table.dat",
