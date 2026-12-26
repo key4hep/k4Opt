@@ -11,9 +11,9 @@ What it does for a run and sample comes from the keys ``"*"``, ``"<sample>"`` an
 ``await`` waits until that many simulations started, or until each file of a list exists (a path
 relative to ``dir``, or absolute); ``write`` then writes the text of each file it maps; ``read``
 reads each file of a list, if it is there; ``resolve`` reads the file each path of a list leads
-to by its own name, as ``realpath`` gives it; ``look`` looks whether each path of a list is there and
-may be read, without opening it (``stat``, ``access``); ``append`` opens each file of a list to
-append to it, if it may; ``connect`` tries to connect to that port of this host;
+to by its own name, as ``realpath`` gives it; ``look`` looks whether each path of a list is there
+and may be read, without opening it (``stat``, ``access``); ``append`` opens each file of a list
+to append to it, if it may; ``connect`` tries to connect to that port of this host;
 ``kill`` sends SIGKILL to ``"self"`` or to its ``"parent"`` (the worker that started it), only
 the first time if ``once`` names a file, which it then creates; ``crash`` crashes it (SIGSEGV);
 ``sleep`` sleeps that many seconds; ``burn`` keeps a processor busy that many seconds of its
