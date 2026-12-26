@@ -143,8 +143,9 @@ export interface Evaluator extends Item {
 }
 
 /** The groups of labels of an evaluator, in the order they are shown. */
-export const LABELS = ["detector", "samples", "needs", "not"] as const;
-export type Labels = Record<(typeof LABELS)[number], string[]>;
+export const LABELS = ["detector", "technology", "events", "measures"] as const;
+/** One without labels does not restrict anything; "needs" is in the words of the author. */
+export type Labels = Record<(typeof LABELS)[number] | "needs", string[]>;
 
 export interface Setting {
   name: string;
@@ -326,7 +327,13 @@ function labels(value: unknown, where: string): Labels {
   const held = fields(value, where);
   const of = (name: keyof Labels) =>
     held[name] === undefined ? [] : each(held, name, where, text);
-  return { detector: of("detector"), samples: of("samples"), needs: of("needs"), not: of("not") };
+  return {
+    detector: of("detector"),
+    technology: of("technology"),
+    events: of("events"),
+    measures: of("measures"),
+    needs: of("needs"),
+  };
 }
 
 function evaluator(value: unknown, where: string): Evaluator {

@@ -179,3 +179,33 @@ describe("what is said of an entry", () => {
     expect(usage).not.toMatch(/gamma|pi0_50gev|shower_shape/);
   });
 });
+
+describe("labels", () => {
+  const labeled = readHub(
+    changed((catalog) => {
+      catalog.evaluators[0].labels = {
+        detector: ["Muon system"],
+        technology: ["RPC"],
+        needs: ["A yoke"],
+      };
+    }),
+  );
+
+  it("restrict nothing where the author gives none", () => {
+    expect(labeled.evaluators[0]?.labels).toEqual({
+      detector: ["Muon system"],
+      technology: ["RPC"],
+      events: [],
+      measures: [],
+      needs: ["A yoke"],
+    });
+    expect(labeled.evaluators[1]?.labels.detector).toEqual([]);
+  });
+
+  it("find the evaluators that have them", () => {
+    for (const label of ["Muon system", "RPC"])
+      expect(search(indexHub(labeled), label).map(({ entry }) => entry.key)).toEqual([
+        labeled.evaluators[0]?.key,
+      ]);
+  });
+});
