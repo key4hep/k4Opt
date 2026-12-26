@@ -237,6 +237,31 @@ test("the header stays above a map, and a small window shows the map as a list",
   await expect(details).not.toBeInViewport();
 });
 
+for (const [width, height] of [
+  [390, 844],
+  [820, 800],
+] as const)
+  test(`the details of a map do not cover the card at ${width} px`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width, height });
+    for (const at of [PROBLEM, "calo.photon", hub.studies[0].key])
+      for (const which of ["first", "last"] as const) {
+        await page.goto(`./?hub=${at}`);
+        const card = page.locator(".map .stack [aria-pressed]")[which]();
+        await card.click();
+        const details = page.locator(".map .details");
+        await expect(details).toBeVisible();
+        await expect(async () => {
+          const [above, below] = [
+            await page.locator('.map .stack [aria-pressed="true"]').first().boundingBox(),
+            await details.boundingBox(),
+          ];
+          if (!above || !below) throw new Error("not there");
+          expect(above.y + above.height, `${at}, ${which}`).toBeLessThanOrEqual(below.y + 1);
+        }).toPass({ timeout: 3000 });
+      }
+  });
+
 for (const width of [820, 1440])
   test(`the details of a map lead on by keyboard at ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });

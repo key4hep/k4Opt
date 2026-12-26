@@ -51,6 +51,7 @@ const SMALL = new Set(
 function wordsOf(query: string): string[] {
   const words = query
     .replace(/(^|[^\p{L}\p{N}])\.(?=\d)/gu, "$10.") // .5 is 0.5
+    .replace(/(\d[\d.]*)\s*[-–]\s*(\d[\d.]*)\s*([kmgt]?ev)(?![\p{L}\p{N}])/giu, "$1$3 $2$3") // 1-10 GeV
     .replace(/(\d)\s+([kmgt]?ev)(?![\p{L}\p{N}])/giu, "$1$2")
     .split(/[\s,;]+/)
     .flatMap((word) => {
