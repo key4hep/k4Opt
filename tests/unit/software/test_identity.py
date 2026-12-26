@@ -349,3 +349,15 @@ def test_what_is_not_a_build_is_refused(key: str, value: Any, message: str) -> N
     data = {**Build.of(None).to_dict(), key: value}
     with pytest.raises(SoftwareError, match=message):
         Build.from_dict(data)
+
+
+def test_a_path_into_the_copies_of_a_study_is_compared_without_where_or_which_they_are() -> None:
+    def value(output: str, digest: str, kind: str = "build") -> dict[str, str]:
+        copy = f"{output}/.k4opt/snapshots/{kind}-{digest * 16}"
+        given = {"PATH": f"{copy}/bin:/opt/mine", "CLDCONFIG": copy, "MINE": f"a={copy}/x"}
+        return dict(Software.now(given, []).variables)
+
+    first = value("/eos/runs", "0")
+    assert value("/tmp/other/runs", "1") == first
+    other = value("/eos/runs", "0", "bin")
+    assert all(other[name] != first[name] for name in first)

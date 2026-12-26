@@ -38,11 +38,14 @@ from k4opt.execution import (
 )
 from k4opt.execution import cli as execution_cli
 from k4opt.execution._environment import Frozen
+from k4opt.execution._reuse import _of_this_study
 from k4opt.execution.profiles import Profile, ProfileError, profile_named
+from k4opt.software.observe import Footprint, identity
 from k4opt.software.recipe import Recipe, launcher
 from k4opt.terminal import Steps
 from k4opt.workspace import find_root
 from tests.support.batch import launch_of
+from tests.support.shell import write
 
 STUDY = '{\n  "schema": "k4opt.study/1",\n  "id": "1"\n}\n'
 CANDIDATE = '{\n  "schema": "k4opt.run/1",\n  "id": "2"\n}\n'
@@ -1678,3 +1681,45 @@ def test_who_can_read_the_values_is_looked_at_also_where_the_user_is_not_known(
     done.stdout = f"{rights}  system:anyuser rl\n"
     with pytest.raises(RunError, match="can be read by system:anyuser, "):
         _placement.private(where)
+
+
+def test_what_a_stage_read_in_another_study_s_copies_is_looked_for_in_this_one_s(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old, new = (tmp_path / each / ".k4opt" / "snapshots" for each in ("old", "new"))
+    a, b, c, d = (f"{digit * 16}" for digit in "abcd")
+
+    def held(files: list[str], missing: list[str]) -> list[str]:
+        read = {str(old / name): identity(str(old / name)) for name in files}
+        footprint = Footprint("files", read, tuple(str(old / name) for name in missing))
+        return _of_this_study(footprint).changes()
+
+    for name, text in {
+        old / f"workspace-{a}/calib": "1",
+        new / f"workspace-{b}/calib": "1",
+        old / f"python-{a}/pkg.py": "1",
+        new / f"python-{a}/pkg.py": "1",
+        old / f"python-{b}/pkg.py": "1",
+        old / f"build-{a}/share/map": "1",
+        old / f"build-{a}/share/edited": "1",
+        new / f"build-{c}/share/map": "1",
+        new / f"build-{c}/share/edited": "2",
+        new / f"build-{b}/lib/libX.so": "1",
+        old / f"build-{b}/lib/libX.so": "1",
+    }.items():
+        write(name, text)
+    software = [f"python-{a}", f"build-{b}", f"build-{c}"]
+    snapshot = {"root": str(new), "workspace": f"workspace-{b}", "software": software}
+    monkeypatch.setattr(_where, "_LAUNCH", [{"snapshot": snapshot}])
+    same = [f"workspace-{a}/calib", f"python-{a}/pkg.py", f"build-{b}/lib/libX.so"]
+    # a build that was edited: its files that were not are the same, wherever its copy is now
+    assert held([*same, f"build-{a}/share/map"], [f"build-{a}/lib/libY.so"]) == []
+    edited = new / f"build-{c}/share/edited"
+    assert held([*same, f"build-{a}/share/edited"], []) == [f"{edited} changed"]
+    appeared = new / f"build-{c}/share/map"
+    assert held(same, [f"build-{a}/share/map"]) == [f"{appeared} appeared"]
+    # other packages: which copy a file would be in now is not known
+    assert held([f"python-{b}/pkg.py"], []) == [f"{old}/python-{b}/pkg.py could not be identified"]
+    # and with two builds that were not there, both must hold what was found in the one that was
+    software.append(f"build-{d}")
+    assert held([*same, f"build-{a}/share/map"], []) == [f"{new}/build-{d}/share/map went"]

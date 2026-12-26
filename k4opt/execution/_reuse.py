@@ -68,6 +68,7 @@ import os
 import socket
 from collections.abc import Callable, Hashable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
+from importlib.util import source_from_cache
 from pathlib import Path
 from typing import Any
 
@@ -85,7 +86,8 @@ from k4opt.record.results import DONE, TaskResult
 from k4opt.record.signature import SIGNATURE, digest
 from k4opt.record.write import SUMMARY_NAME
 from k4opt.software import SoftwareError
-from k4opt.software.observe import load
+from k4opt.software.identity import COPY
+from k4opt.software.observe import Footprint, identity, load
 
 REUSED = "reused"
 """Where a reused stage's provenance says where its output comes from."""
@@ -114,6 +116,53 @@ def checkable_here(ran: object, mountinfo: str | None = None) -> Callable[[str],
         return undeclared(path) and not (told and local_paths([Path(path)], told))
 
     return here
+
+
+def _of_this_study(footprint: Footprint) -> Footprint:
+    """``footprint`` with each path in a copy of another study (:mod:`k4opt.execution._snapshot`)
+    as the same path in this study's: that copy never changes, whatever became of the files it was
+    made from. Of the workspace, there is one. Software that is no longer the same is another
+    copy: of a build, which of this study's it became is not said, so each new one must hold what
+    was found; anything else is read with no identity, so that the footprint does not hold. What
+    Python compiled of a module says when a copy was made: the module is compared instead."""
+    from k4opt.execution._where import launched_with
+
+    copies = (launched_with() or {}).get("snapshot") or {}
+    software = copies.get("software", ())
+    paths = {*footprint.read, *footprint.missing, *footprint.found, *footprint.denied}
+    copied = {path: found for path in paths if (found := COPY.match(path)) is not None}
+    seen = {os.path.basename(found[0]) for found in copied.values()}
+    builds = [name for name in software if name.startswith("build-") and name not in seen]
+    read: dict[str, str | None] = {}
+    at: dict[str, list[str]] = {path: [path] for path in paths - set(copied)}
+    for path, found in copied.items():
+        name, below = os.path.basename(found[0]), path[found.end() :]
+        if found["kind"] == "workspace":
+            names = [copies["workspace"]] if copies.get("workspace") else []
+        elif name in software:
+            names = [name]
+        else:
+            names = builds if found["kind"] == "build" else []
+        if not names:
+            read[path] = None
+        at[path] = [f"{copies['root']}/{each}{below}" for each in names]
+        if "__pycache__" not in below.split("/") or at[path] == [path]:
+            continue
+        compiled, at[path] = at[path], []
+        if names != [name] and path in footprint.read and path.endswith(".pyc"):
+            try:
+                then = identity(source_from_cache(path))
+                read |= {source_from_cache(each): then for each in compiled}
+            except ValueError:  # a name Python does not give
+                read[path] = None
+    read |= {now: then for path, then in footprint.read.items() for now in at[path]}
+    return replace(
+        footprint,
+        read=read,
+        missing=tuple(now for path in footprint.missing for now in at[path]),
+        found={now: how for path, how in footprint.found.items() for now in at[path]},
+        denied={now: how for path, how in footprint.denied.items() for now in at[path]},
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,7 +224,7 @@ class Source:
                 return f"its footprint {path} is not the file its record names"
             # what its stage read where it ran: on another machine, what lies on its own disks
             # and its system's files are that machine's, not to be found the same here
-            changes = load(path).changes(where=checkable_here(self.ran))
+            changes = _of_this_study(load(path)).changes(where=checkable_here(self.ran))
         except (OSError, SoftwareError) as exc:
             return f"its footprint cannot be read: {exc}"
         if changes:

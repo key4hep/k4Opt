@@ -175,6 +175,14 @@ def _context(variables: Mapping[str, str]) -> frozenset[str]:
     return frozenset(variables.get(CONTEXT, "").split()) & CONTEXTUAL
 
 
+COPY = re.compile(
+    r"(?<![^:;,\s=])/[^:;,\s=]*/\.k4opt/snapshots/"
+    r"(?P<kind>workspace|k4opt|python|bin|site|build)-(?P<digest>[0-9a-f]{16})(?=[/:;,\s]|$)"
+)
+"""A copy a study runs from (:mod:`k4opt.execution._snapshot`), in the value of a variable or as the
+start of a path. It lies beside the output, so where it is says nothing of the software."""
+
+
 def _compared(name: str, context: frozenset[str] = frozenset()) -> bool:
     return (
         name not in _NAMES
@@ -443,7 +451,8 @@ class Software:
         for name, value in sorted(variables.items()):
             if _compared(name, context):
                 text, found = identified(name, value, seen)
-                digests[name] = _sha256(os.fsencode(text))
+                # a path into a copy is compared as one is that was not copied: not by what it holds
+                digests[name] = _sha256(os.fsencode(COPY.sub(r"<\g<kind>>", text)))
                 local += found
         site = sites() if site is None else site
         text, found = site_identified(site, in_place(site), seen)

@@ -33,6 +33,7 @@ from typing import Any, cast
 
 from k4opt.frozen import Json, thaw
 from k4opt.problem.models import Stage
+from k4opt.software.identity import COPY
 
 SIGNATURE = "signature"
 BY_CONTENT = "<its files>"
@@ -139,13 +140,17 @@ def _plain(value: object) -> Any:
 
 def _program(entry: object) -> dict[str, object] | None:
     """A program by its size and SHA-256, not where it is, and the interpreter it runs in, with
-    its path (a virtual environment's interpreter finds its packages from where it is);
+    its path (a virtual environment's interpreter finds its packages from where it is; of one in a
+    study's copies, only the path in them);
     ``None`` for a stage that runs none, or one that could not be read."""
     identity = _identity(entry)
     if identity is None:
         return None
     assert isinstance(entry, Mapping)
-    return {**identity, "interpreter": _plain(entry.get("interpreter"))}
+    interpreter = _plain(entry.get("interpreter"))
+    if isinstance(interpreter, dict) and isinstance(interpreter.get("path"), str):
+        interpreter["path"] = COPY.sub(r"<\g<kind>-\g<digest>>", interpreter["path"])
+    return {**identity, "interpreter": interpreter}
 
 
 def _identity(entry: object) -> dict[str, object] | None:
