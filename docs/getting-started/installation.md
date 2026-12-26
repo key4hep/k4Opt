@@ -50,9 +50,9 @@ git pull
 source setup.sh
 ```
 
-Studies you started with `k4opt optimize` go on with the version they were started with, and
-[resume with it](../guides/large-studies.md#keep-working-while-it-runs). The next study you start
-uses the new one.
+A study that is running goes on with the version it was started with
+([why](../guides/large-studies.md#keep-working-while-it-runs)). One that was interrupted may not
+resume after an update: finish it first, or clone the new version into another directory.
 
 ## Without CVMFS
 
