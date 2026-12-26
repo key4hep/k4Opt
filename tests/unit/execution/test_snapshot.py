@@ -670,12 +670,12 @@ def test_what_was_settled_is_written_down_without_a_value_and_read_back(
         settings={"directory": Path("/afs/h/.cache/k4opt/htcondor"), "schedd": "bigbird"},
         runtime=8 * 3600,
     )
-    kept = _placement.keep_environment(profile, seen())
+    launch = launch_of(profile, 60)
+    kept = launch["environment"]
     assert kept == _placement.keep_environment(profile, seen())  # once for one environment
     (file,) = (tmp_path / "config" / "k4opt" / "environments").iterdir()
     assert kept["file"] == str(file) and kept["variables"] == ["HOME", "MY_NOTE"]
     assert file.stat().st_mode & 0o777 == 0o600 and file.parent.stat().st_mode & 0o777 == 0o700
-    launch = _placement.launch_of(profile, 60, None, kept)
     assert launch["schema"] == "k4opt.launch/1" and launch["staging"] == "shared"
     path = _placement.write_launch(launch, tmp_path / "sessions")
     assert path.stat().st_mode & 0o777 == 0o600
@@ -772,10 +772,11 @@ def test_what_a_study_runs_on_is_said_without_a_value(tmp_path: Path) -> None:
     # a profile's own lines, as they are, and nothing of what k4opt adds itself
     own = (lines[0], f"source {VIEW}/setup.sh", "cd /afs/h/k4geo && k4_local_repo")
     own = (*own, "export K4OPT_CONTEXT=JULIA_PROJECT")
-    resumed = _placement.described(replace(profile, environment=own), 60, None, reused=True)
+    bare = replace(copy, software=(), counts={}, frozen=None)
+    resumed = _placement.described(replace(profile, environment=own), 60, bare, reused=True)
     assert "  software   Key4hep devkey-head/Sat/x86_64-el9-gcc16-opt\n" in resumed
     assert "             cd /afs/h/k4geo && k4_local_repo\n" in resumed
-    assert "as the study was started" in resumed and "code" not in resumed
+    assert "as the study was started" in resumed and "Python packages" not in resumed
     assert "HOME" not in resumed and "K4OPT_CONTEXT" not in resumed
 
 
@@ -1212,7 +1213,7 @@ def test_the_directory_of_the_jobs_on_afs_needs_a_ticket_too(
 ) -> None:
     """The renewal, which says nothing of the first ticket, took it as said when it was not."""
     home = Path("/afs/cern.ch/user/j/jdoe")
-    monkeypatch.setattr(_placement, "shared_home", lambda unreachable: (home, False))
+    monkeypatch.setattr(_placement, "shared_home", lambda unreachable: home)
     if named:
         settings = {**settings, "directory": str(home / "jobs")}
     ends = _placement.TicketEnd(time.time() + 80000, False)
@@ -1220,7 +1221,7 @@ def test_the_directory_of_the_jobs_on_afs_needs_a_ticket_too(
     assert needed and said.count("when your Kerberos ticket ends") == 1
     # none: refused as the directory is checked (ensure_credentials), not said twice
     assert _said(monkeypatch, None, backend, **settings) == (True, "")
-    monkeypatch.setattr(_placement, "shared_home", lambda unreachable: (Path("/home/jdoe"), False))
+    monkeypatch.setattr(_placement, "shared_home", lambda unreachable: Path("/home/jdoe"))
     if not named:
         assert _said(monkeypatch, ends, backend, **settings) == (False, "")
 
@@ -1549,7 +1550,6 @@ def test_a_resume_knows_of_the_copy_all_that_its_launch_says(
     monkeypatch.setattr(_snapshot, "MOST", 1)  # what is in the workspace by now is not copied
     assert execution_cli._recorded_copy(launch, err).to_dict() == copy.to_dict()
     # a file git ignores that the command names by a link is there by that name
-    assert copy.workspace is not None
     held = _placement.moved(given, copy)
     assert held.read_text() == "a: 1\n" and held.resolve().is_relative_to(copy.root)
 
@@ -1583,7 +1583,7 @@ def test_a_command_given_where_the_copy_holds_nothing_runs_from_the_copy_s_top(
     (workspace / "runs").mkdir(parents=True)
     root = tmp_path / "eos" / ".k4opt" / "snapshots"
     (root / "workspace-0123456789abcdef").mkdir(parents=True)
-    copy = _placement.Copied(root, "workspace-0123456789abcdef", None, workspace, {})
+    copy = _placement.Copied(root, "workspace-0123456789abcdef", (), workspace, {})
     monkeypatch.chdir(workspace / "runs")
     here, there = cli._run_from(copy, tmp_path / "eos" / "out", lambda paths: [])
     assert here == workspace / "runs" and there == root / "workspace-0123456789abcdef"

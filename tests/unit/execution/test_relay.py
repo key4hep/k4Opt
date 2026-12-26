@@ -724,7 +724,7 @@ def test_a_resume_in_a_container_leaves_the_tickets_to_the_host(
 ) -> None:
     import argparse
 
-    from k4opt.execution import _placement, _restart, _where
+    from k4opt.execution import _placement, _restart, _snapshot, _where
     from k4opt.execution import cli as execution_cli
     from k4opt.terminal import Steps
 
@@ -738,7 +738,10 @@ def test_a_resume_in_a_container_leaves_the_tickets_to_the_host(
     )
     output = tmp_path / "s"
     output.mkdir()
-    (output / "launch.json").write_text(json.dumps(launch_of(profile, 1)))
+    (tmp_path / "helper.py").touch()
+    code = _snapshot.make("workspace", {"helper.py": tmp_path / "helper.py"}, tmp_path / "copies")
+    copy = _placement.Copied(tmp_path / "copies", code.name, (), tmp_path / "gone", {})
+    (output / "launch.json").write_text(json.dumps(launch_of(profile, 1, copy)))
     _where.contained(("/usr/bin/apptainer",))
     asked: list[bool] = []
     monkeypatch.setattr(_placement, "ensure_credentials", lambda afs: asked.append(afs))

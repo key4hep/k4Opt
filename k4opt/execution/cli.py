@@ -117,6 +117,7 @@ def placed(
     :class:`~k4opt.execution.profiles.ProfileError` for a profile that is not there or options
     that do not fit it, and :class:`~k4opt.execution.RunError` where the jobs could not run."""
     from k4opt.execution import _entry, _kerberos, _placement, _restart, _where
+    from k4opt.execution.batch._mounts import local_paths as unreachable
     from k4opt.execution.profiles import ProfileError, batch_of, local_workers, profile_named
 
     err, stdin = err or sys.stderr, stdin or sys.stdin
@@ -206,7 +207,6 @@ def placed(
     # (a container, a machine that does not submit there), before anything that depends on the
     # machine's filesystems is looked for; then where what is kept of them goes can be written
     scheduler.check(profile.settings or {}, None, None)
-    unreachable = _unreachable(profile)
     # where a link of this machine's own leads to what the jobs see, they are given that
     output = _placement.seen_as(output.parent, unreachable) / output.name
     args = argparse.Namespace(**{**vars(args), "output": str(output)})
@@ -234,8 +234,6 @@ def placed(
     _placement.writable(directory)
     if not _where.container() and _placement.ends_with_logout():
         steps.warn(_placement.LOGOUT)
-    unreachable = _unreachable(profile)
-    copy: _placement.Copied | None
     if recorded is not None and before is not None:  # what the jobs run as then; where, as now
         profile = _placement.resumed(before, early, runtime=runtime, memory=memory)
         if not profile.limited:  # nothing says how long a job may run there: asked, never assumed
@@ -247,8 +245,8 @@ def placed(
         _admitted(profile)
         copy = _recorded_copy(recorded, err)
     else:
-        # what refuses the command is said before anything is asked; a resume of a study
-        # without a launch (one started on this machine alone) is set up as a new start is
+        # what refuses the command is said before anything is asked; a resume of a study killed
+        # before its study.json was written is set up as a new start is
         if not getattr(args, "resume", False):
             _check_output(args, output, unreachable)
         if check is not None and not profile.environment:  # else its lines set the variables
@@ -293,7 +291,7 @@ def placed(
     )
     print(f"\n{shown}\n", file=err)
     here, there = _run_from(copy, output, unreachable)
-    if recorded is not None and recorded.get("cwd") and not unreachable([Path(recorded["cwd"])]):
+    if recorded is not None and not unreachable([Path(recorded["cwd"])]):
         there = Path(recorded["cwd"])  # where its recipe ran, wherever given now
     _placement.private(profile.directory)  # which the jobs read the environment from
     kept = (
@@ -422,7 +420,6 @@ def _started_here(
     resume = getattr(args, "resume", False)
     recorded = _placement.read_launch(output / LAUNCH_NAME) if resume else None
     profile = replace(_placement.here(workers), container=_where.container())
-    copy: _placement.Copied | None
     if recorded is not None:
         before = _placement.profile_of(recorded)
         if before.batch:
@@ -463,7 +460,7 @@ def _started_here(
                 steps.warn(f"the study can be resumed on this machine only: {exc}")
         kept = kept or _placement.keep_environment(profile, seen)
     here, there = _run_from(copy, output, seen)
-    if recorded is not None and recorded.get("cwd") and Path(recorded["cwd"]).is_dir():
+    if recorded is not None and Path(recorded["cwd"]).is_dir():
         there = Path(recorded["cwd"])  # where its recipe ran
     _placement.private(profile.directory)  # the environment is written there too
     launch = _placement.launch_of(profile, None, copy, kept, there)
@@ -507,9 +504,7 @@ def _from_copies(launch: Mapping[str, Any]) -> None:
     them, and where a person has the files a message names."""
     from k4opt import revision, workspace
 
-    said = launch.get("snapshot")
-    if said is None:
-        return
+    said = launch["snapshot"]
     root = Path(said["root"])
     originals = {str(root / name): path for name, path in said["originals"].items()}
     revision.copied(
@@ -529,7 +524,7 @@ def _run_from(
     copy: Any, output: Path, unreachable: Callable[[Sequence[Path]], list[str]]
 ) -> tuple[Path, Path]:
     """The working directory the command was given in, and the one it runs in under its recipe,
-    as its jobs do: the same place in the ``copy`` of the workspace, if one was made."""
+    as its jobs do: the same place in the ``copy`` of the workspace."""
     from k4opt.execution import _placement
 
     here = Path.cwd()
@@ -541,28 +536,14 @@ def _run_from(
     return here, there
 
 
-def _unreachable(profile: Any) -> Callable[[Sequence[Path]], list[str]]:
-    """What says why the machines of the batch system of ``profile`` would not see paths: those
-    on a disk of this machine's own, whatever the batch system."""
-    from k4opt.execution.batch import _mounts
-
-    def unreachable(paths: Sequence[Path]) -> list[str]:
-        return _mounts.local_paths(list(paths))
-
-    return unreachable
-
-
 def _verified(launch: Mapping[str, Any]) -> None:
     """Raise :class:`~k4opt.execution.RunError` unless the copy of its code a study was started
     with, as its ``launch`` says, is still there, whole and unchanged."""
     from k4opt.execution import _snapshot
 
-    said = launch.get("snapshot")
-    if said is None:
-        return
+    said = launch["snapshot"]
     for name in (said["workspace"], *said["software"]):
-        if name is not None:
-            _snapshot.verified(Path(said["root"]) / name)
+        _snapshot.verified(Path(said["root"]) / name)
 
 
 def _recorded_copy(launch: Mapping[str, Any], err: TextIO) -> Any:
@@ -571,15 +552,12 @@ def _recorded_copy(launch: Mapping[str, Any], err: TextIO) -> Any:
     from k4opt.execution import _placement, _snapshot
     from k4opt.revision import Checkout
 
-    said = launch.get("snapshot")
-    if said is None:
-        return None
-    root = Path(said["root"])
-    origin = None if said["origin"] is None else Path(said["origin"])
+    said = launch["snapshot"]
+    root, origin = Path(said["root"]), Path(said["origin"])
     counts: dict[str, tuple[int, int]] = {}
     _verified(launch)
     differ = 0
-    if said["workspace"] is not None and origin is not None and origin.is_dir():
+    if origin.is_dir():
         with contextlib.suppress(OSError, RunError):  # only said: it cannot be compared now
             differ = _snapshot.changed(root / said["workspace"], origin)
         if differ:

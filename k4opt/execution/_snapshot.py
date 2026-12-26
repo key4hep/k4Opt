@@ -1,21 +1,19 @@
-"""Internal: a copy of what a study runs, where the jobs of a batch system see it.
+"""Internal: a copy of what a study runs, beside its output.
 
-A job reads the study's workspace (its problem, its evaluators' files) and runs k4opt and the
-Python packages of its environment at the same paths as the coordinator. They are copied first:
-a *snapshot*, made of parts, each a directory named by what it holds (``workspace-<digest>``,
+A study runs from copies of its workspace (its problem, its evaluators' files) and, unless a profile
+sets them up, of k4opt and the Python packages, programs and local builds of its environment. They
+are a *snapshot*, made of parts, each a directory named by what it holds (``workspace-<digest>``,
 ``python-<digest>``), so that the same files are copied once however many studies run them, and a
 study keeps running what it was started with whatever is edited meanwhile.
 
 A part holds files and ``.k4opt-snapshot.json`` (the SHA-256 of the part and of each file), and
-nothing that names where it is: it can be moved, or sent elsewhere, as it is. Whoever uses one says
-where it is found: today a directory beside a study's output, on a filesystem the batch system's
-machines share.
+nothing that names where it is: it can be moved, or sent elsewhere, as it is.
 
 * ``workspace``: the files of a workspace. In a git checkout, the tracked files and those git
   does not ignore; otherwise every file but those of version control, caches, virtual
   environments and what k4opt wrote (a study's or a candidate's directory).
-* ``k4opt``, ``python``, ``bin`` and ``site``: what makes the environment the study was started
-  in, without the machine it was started on (:mod:`k4opt.execution._environment`).
+* ``k4opt``, ``python``, ``bin``, ``site`` and ``build``: what makes the environment the study
+  was started in, without the machine it was started on (:mod:`k4opt.execution._environment`).
 """
 
 from __future__ import annotations
@@ -199,11 +197,6 @@ def walked(root: Path) -> Iterator[str]:
         links = [name for name in names if (here / name).is_symlink()]  # walked where they lead
         files = [name for name in files if name != MANIFEST]  # of a copy, copied in turn
         yield from ((here / name).relative_to(root).as_posix() for name in (*links, *files))
-
-
-PAYLOAD_MARKER = ".k4opt-payload"
-"""The file that marks a directory on ``sys.path`` as a payload of k4opt
-(:mod:`k4opt.execution._entry`): the packages the stack lacks, which ``setup.sh --host`` made."""
 
 
 def links_of(files: Mapping[str, Path]) -> dict[str, str]:
