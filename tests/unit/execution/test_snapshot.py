@@ -946,16 +946,14 @@ def test_the_copy_is_made_in_parallel_and_says_how_far_it_got(
     assert (tmp_path / "shared" / part.name / "pkg" / "m39.py").read_text() == "x = 39\n"
     again = _snapshot.make("python", files, tmp_path / "shared", progress=lambda *a: told.append(a))
     assert again.name == part.name and len(told) == 40  # there already: nothing copied or said
-    # a terminal sees one bar redrawn in place, anything else a line at its start and its end
+    # a terminal sees one bar redrawn in place, anything else one line for all parts
     lines = io.StringIO()
-    show = _placement.progress_bar(lines, tmp_path / "shared")("the Python packages")
-    for done in range(1, 41):
-        show(done, 40)
+    bar = _placement.progress_bar(lines, tmp_path / "shared")
+    for show in (bar("the workspace"), bar("the Python packages")):
+        for done in range(1, 41):
+            show(done, 40)
     said = lines.getvalue().splitlines()
-    assert said == [
-        f"k4opt: copying the Python packages to {tmp_path / 'shared'} (1/40 files)",
-        f"k4opt: copied the Python packages to {tmp_path / 'shared'} (40/40 files)",
-    ]
+    assert said == [f"k4opt: copying what the study runs to {tmp_path / 'shared'}"]
     monkeypatch.setenv("NO_COLOR", "1")
     monkeypatch.setenv("TERM", "xterm")
     drawn = Terminal()
