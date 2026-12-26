@@ -179,8 +179,31 @@ COPY = re.compile(
     r"(?<![^:;,\s=])/[^:;,\s=]*/\.k4opt/snapshots/"
     r"(?P<kind>workspace|k4opt|python|bin|site|build)-(?P<digest>[0-9a-f]{16})(?=[/:;,\s]|$)"
 )
-"""A copy a study runs from (:mod:`k4opt.execution._snapshot`), in the value of a variable or as the
-start of a path. It lies beside the output, so where it is says nothing of the software."""
+"""A copy a study runs from (:mod:`k4opt.execution._snapshot`), in the value of a variable. It lies
+beside the output, so where it is says nothing of the software."""
+
+IN_COPY = re.compile(
+    r"/(?:.*/)?\.k4opt/snapshots/"
+    r"(?P<name>(?P<kind>workspace|k4opt|python|bin|site|build)-[0-9a-f]{16})(?=/|$)",
+    re.DOTALL,
+)
+"""The copy a path lies in, matched at the start of the path, whatever its directories."""
+
+
+def _without_place(name: str, text: str, variables: Mapping[str, str]) -> str:
+    """The ``text`` of the variable ``name`` with each copy (:data:`COPY`) by its name alone, which
+    is that of its content: which copy a variable leads to, and their order, count. A study has one
+    workspace, so an edit there is no other software; nor is one in a CLDConfig that only
+    ``CLDCONFIG`` leads to. The files a stage read there are compared instead."""
+
+    def named(found: re.Match[str]) -> str:
+        copy = f"{found['kind']}-{found['digest']}"
+        alone = name == "CLDCONFIG" and not any(
+            copy in value for other, value in variables.items() if other != name
+        )
+        return f"<{found['kind'] if alone or found['kind'] == 'workspace' else copy}>"
+
+    return COPY.sub(named, text)
 
 
 def _compared(name: str, context: frozenset[str] = frozenset()) -> bool:
@@ -448,11 +471,11 @@ class Software:
         digests: dict[str, str] = {}
         local: list[Local] = []
         seen: Seen = {}
+        compared = compared_variables(variables)
         for name, value in sorted(variables.items()):
             if _compared(name, context):
                 text, found = identified(name, value, seen)
-                # a path into a copy is compared as one is that was not copied: not by what it holds
-                digests[name] = _sha256(os.fsencode(COPY.sub(r"<\g<kind>>", text)))
+                digests[name] = _sha256(os.fsencode(_without_place(name, text, compared)))
                 local += found
         site = sites() if site is None else site
         text, found = site_identified(site, in_place(site), seen)

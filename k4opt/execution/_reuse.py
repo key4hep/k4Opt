@@ -76,6 +76,8 @@ from k4opt.errors import K4OptError, is_file, is_io_failure
 from k4opt.evaluation import Artifact
 from k4opt.execution._files import Made, Observed, snapshot
 from k4opt.execution._kept import KEPT, KeptStage, read_stage, stage_files
+from k4opt.execution.batch import LAUNCH_NAME
+from k4opt.execution.errors import RunError
 from k4opt.frozen import FrozenMap, Json
 from k4opt.hashing import Stat, sha256_of
 from k4opt.problem.config import parse_problem
@@ -86,7 +88,7 @@ from k4opt.record.results import DONE, TaskResult
 from k4opt.record.signature import SIGNATURE, digest
 from k4opt.record.write import SUMMARY_NAME
 from k4opt.software import SoftwareError
-from k4opt.software.identity import COPY
+from k4opt.software.identity import IN_COPY
 from k4opt.software.observe import Footprint, identity, load
 
 REUSED = "reused"
@@ -118,51 +120,87 @@ def checkable_here(ran: object, mountinfo: str | None = None) -> Callable[[str],
     return here
 
 
-def _of_this_study(footprint: Footprint) -> Footprint:
-    """``footprint`` with each path in a copy of another study (:mod:`k4opt.execution._snapshot`)
-    as the same path in this study's: that copy never changes, whatever became of the files it was
-    made from. Of the workspace, there is one. Software that is no longer the same is another
-    copy: of a build, which of this study's it became is not said, so each new one must hold what
-    was found; anything else is read with no identity, so that the footprint does not hold. What
-    Python compiled of a module says when a copy was made: the module is compared instead."""
+def _launched(footprint: Path) -> Mapping[str, Any]:
+    """The copies (``snapshot``) of the study whose stage the file ``footprint`` is of, as its
+    ``launch.json`` says; empty for one that ran without."""
+    from k4opt.execution._placement import read_launch
+
+    for directory in footprint.parents:
+        if (launch := read_launch(directory / LAUNCH_NAME)) is not None:
+            return launch.get("snapshot") or {}
+    return {}
+
+
+def _of_this_study(footprint: Footprint, before: Mapping[str, Any]) -> tuple[Footprint, set[str]]:
+    """``footprint``, of a study that ran from the copies ``before``, with each path in a copy
+    (:mod:`k4opt.execution._snapshot`) as the same path in this study's: that copy never changes,
+    whatever became of the files it was made from. Also the paths that are so of this study, on
+    whatever machine the stage ran.
+
+    A study has one copy of its workspace. A build is the one now copied from the same directory;
+    other software is the same only in a copy of the same name, which is that of its content. What
+    is in none of these is read with no identity, so that the footprint does not hold; so is a file
+    that two of its paths lead to, if they were not alike. What Python compiled of a module says
+    when a copy was made: the module is compared instead."""
     from k4opt.execution._where import launched_with
 
     copies = (launched_with() or {}).get("snapshot") or {}
-    software = copies.get("software", ())
-    paths = {*footprint.read, *footprint.missing, *footprint.found, *footprint.denied}
-    copied = {path: found for path in paths if (found := COPY.match(path)) is not None}
-    seen = {os.path.basename(found[0]) for found in copied.values()}
-    builds = [name for name in software if name.startswith("build-") and name not in seen]
+    originals = before.get("originals") or {}
+    built = {original: name for name, original in (copies.get("originals") or {}).items()}
     read: dict[str, str | None] = {}
-    at: dict[str, list[str]] = {path: [path] for path in paths - set(copied)}
-    for path, found in copied.items():
-        name, below = os.path.basename(found[0]), path[found.end() :]
+    ours: set[str] = set()
+
+    def note(path: str, then: str | None) -> None:
+        read[path] = then if read.get(path, then) == then else None
+
+    def now(path: str) -> str | None:
+        """Where ``path`` is in this study, ``None`` if nowhere, or if it is not compared."""
+        found = IN_COPY.match(path)
+        if found is None:
+            return path
+        name, below = found["name"], path[found.end() :]
         if found["kind"] == "workspace":
-            names = [copies["workspace"]] if copies.get("workspace") else []
-        elif name in software:
-            names = [name]
+            to = copies.get("workspace")
         else:
-            names = builds if found["kind"] == "build" else []
-        if not names:
-            read[path] = None
-        at[path] = [f"{copies['root']}/{each}{below}" for each in names]
-        if "__pycache__" not in below.split("/") or at[path] == [path]:
-            continue
-        compiled, at[path] = at[path], []
-        if names != [name] and path in footprint.read and path.endswith(".pyc"):
-            try:
-                then = identity(source_from_cache(path))
-                read |= {source_from_cache(each): then for each in compiled}
-            except ValueError:  # a name Python does not give
-                read[path] = None
-    read |= {now: then for path, then in footprint.read.items() for now in at[path]}
-    return replace(
+            same = name if name in copies.get("software", ()) else None
+            to = built.get(originals.get(name), same)
+        at = None if to is None else f"{copies['root']}/{to}{below}"
+        if at is not None and at != path and "__pycache__" in below.split("/"):
+            if to != name and path in footprint.read and path.endswith(".pyc"):
+                try:
+                    source = source_from_cache(at)
+                    note(source, identity(source_from_cache(path)))
+                    ours.add(source)
+                except ValueError:  # a name Python does not give
+                    note(path, None)
+                    ours.add(path)
+            return None
+        if at is None:
+            note(path, None)
+        ours.add(at or path)
+        return at
+
+    paths = {*footprint.read, *footprint.missing, *footprint.found, *footprint.denied}
+    at = {path: there for path in sorted(paths) if (there := now(path)) is not None}
+
+    def asked(of: Mapping[str, tuple[str, ...]]) -> dict[str, tuple[str, ...]]:
+        said: dict[str, tuple[str, ...]] = {}
+        for path, how in of.items():
+            if path in at:
+                said[at[path]] = tuple(dict.fromkeys([*said.get(at[path], ()), *how]))
+        return said
+
+    for path, then in footprint.read.items():
+        if path in at:
+            note(at[path], then)
+    moved = replace(
         footprint,
         read=read,
-        missing=tuple(now for path in footprint.missing for now in at[path]),
-        found={now: how for path, how in footprint.found.items() for now in at[path]},
-        denied={now: how for path, how in footprint.denied.items() for now in at[path]},
+        missing=tuple(at[path] for path in footprint.missing if path in at),
+        found=asked(footprint.found),
+        denied=asked(footprint.denied),
     )
+    return moved, ours
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,8 +262,12 @@ class Source:
                 return f"its footprint {path} is not the file its record names"
             # what its stage read where it ran: on another machine, what lies on its own disks
             # and its system's files are that machine's, not to be found the same here
-            changes = _of_this_study(load(path)).changes(where=checkable_here(self.ran))
-        except (OSError, SoftwareError) as exc:
+            here = checkable_here(self.ran)
+            footprint, ours = _of_this_study(load(path), _launched(path))
+            changes = footprint.changes(
+                where=None if here is None else lambda each: each in ours or here(each)
+            )
+        except (OSError, RunError, SoftwareError) as exc:
             return f"its footprint cannot be read: {exc}"
         if changes:
             return f"what its stage read differs now: {'; '.join(changes)}"

@@ -33,7 +33,7 @@ from typing import Any, cast
 
 from k4opt.frozen import Json, thaw
 from k4opt.problem.models import Stage
-from k4opt.software.identity import COPY
+from k4opt.software.identity import IN_COPY
 
 SIGNATURE = "signature"
 BY_CONTENT = "<its files>"
@@ -149,7 +149,7 @@ def _program(entry: object) -> dict[str, object] | None:
     assert isinstance(entry, Mapping)
     interpreter = _plain(entry.get("interpreter"))
     if isinstance(interpreter, dict) and isinstance(interpreter.get("path"), str):
-        interpreter["path"] = COPY.sub(r"<\g<kind>-\g<digest>>", interpreter["path"])
+        interpreter["path"] = IN_COPY.sub(r"<\g<name>>", interpreter["path"], count=1)
     return {**identity, "interpreter": interpreter}
 
 

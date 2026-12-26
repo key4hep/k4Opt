@@ -86,8 +86,9 @@ library or switch the Git branch while a study runs. It does not notice, and you
 The copies are in `.k4opt/snapshots/` beside the output. Studies with the same code share them. The
 first copy takes seconds on a local disk and a few minutes on EOS. A study can resume, its trials can
 be checked, and `--reuse` can use its simulations, only while its copies are there. Delete the
-directory once you need none of these. A file that an evaluator writes beside its own code goes into
-the copy, where later trials find it too.
+directory once you need none of these. A study that reused simulations of another also needs the
+other's copies to resume. A file that an evaluator writes beside its own code goes into the copy,
+where later trials find it too.
 
 Not everything is copied:
 
