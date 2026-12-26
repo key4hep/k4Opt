@@ -75,7 +75,7 @@ The same keys as an objective except `direction`, plus:
 | Key | Meaning |
 | --- | --- |
 | `min`, `max` | Inclusive limits; at least one. |
-| `unit` | The unit of the limits, when the metric has one. |
+| `unit` | The unit of the limits, which must be the metric's: k4opt converts nothing. Always give it: limits without one are taken in the metric's unit. |
 | `scale` | A characteristic size of the metric, in the unit of its limits. Required for every constraint once two or more metrics are constrained: it sets how violations of different metrics are weighed against each other. |
 
 A constraint is judged on the measured central value; its uncertainty does not enter. A

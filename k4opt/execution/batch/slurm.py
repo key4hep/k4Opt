@@ -57,6 +57,7 @@ from k4opt.execution.batch import (
     JobRequest,
     JobState,
     JobTags,
+    NotSubmittedError,
     Scheduler,
     SchedulerError,
     SubmissionRefusedError,
@@ -456,16 +457,19 @@ class SlurmJobs:
         tags = request.tags
         args = self.options(request)
         logs = self._logs(tags.owner)
-        self._learn()
-        try:  # where Slurm writes what it keeps of the job, and the script it runs
+        try:  # what comes before Slurm is asked for the job: no job of it can be there
+            self._learn()
+            # where Slurm writes what it keeps of the job, and the script it runs
             logs.mkdir(parents=True, exist_ok=True)
             script = self._script()
-        except OSError as exc:  # nothing was asked of Slurm: no job of it can be there
-            raise SchedulerError(
+            export = self._export_mode()
+        except OSError as exc:
+            raise NotSubmittedError(
                 f"the directory of the job's Slurm logs cannot be made: {exc.strerror or exc} "
                 f"({exc.filename})"
             ) from None
-        export = self._export_mode()
+        except SchedulerError as exc:
+            raise NotSubmittedError(str(exc)) from None
         self._submitted[f"attempt:{tags.attempt}"] = time.time()
         code, out, err = self._run(
             "sbatch", [*args, f"--export={export}", str(script), *request.command]

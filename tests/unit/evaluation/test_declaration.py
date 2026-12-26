@@ -167,6 +167,15 @@ def test_a_class_that_inherits_evaluate_without_implementing_it_is_no_evaluator(
         check_class(Unfinished)
 
 
+@pytest.mark.parametrize(("attribute", "value"), [("version", 1), ("version", " "), ("name", 5)])
+def test_a_name_and_a_version_are_texts(attribute: str, value: object) -> None:
+    from k4opt.evaluation import EvaluationContractError, check_class
+
+    cls = type("Odd", (Plain,), {attribute: value})
+    with pytest.raises(EvaluationContractError, match=rf"Odd\.{attribute} must be a text"):
+        check_class(cls)
+
+
 @pytest.mark.parametrize(
     ("attribute", "value", "message"),
     [

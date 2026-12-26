@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import errno
+import gc
 import json
 import multiprocessing
 import os
@@ -26,6 +27,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import replace
 from multiprocessing.connection import Connection
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -839,6 +841,31 @@ def _kill(monkeypatch: pytest.MonkeyPatch, marks: Path, killed: str, once: Path 
     extra = {} if kill == "self" else {"sleep": 600}
     stack.install(monkeypatch, marks, **{"a.gamma": {"kill": kill, **extra, **first}})
     probe(monkeypatch)
+
+
+def test_a_worker_that_died_while_it_was_sent_something_leaves_nothing_on_the_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gc.collect()  # what other tests left
+    said: list[object] = []
+    monkeypatch.setattr(sys, "unraisablehook", said.append)
+
+    def dead(*args: Any, **kwargs: Any) -> subprocess.Popen[bytes]:
+        process = popen(*args, **kwargs)
+        process.kill()
+        process.wait()
+        return process
+
+    popen = subprocess.Popen
+    monkeypatch.setattr(_process.subprocess, "Popen", dead)
+    session: Any = SimpleNamespace()
+    backend = _process.ProcessBackend(session, 1)
+    worker = backend._spawn()
+    assert isinstance(worker.lost, OSError)
+    backend._end(worker)
+    del worker
+    gc.collect()
+    assert said == []
 
 
 @pytest.mark.parametrize("observe", ["none", "files"])

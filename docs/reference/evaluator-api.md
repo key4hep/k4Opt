@@ -99,6 +99,9 @@ return {
 }
 ```
 
+For a value with an uncertainty of your own, return a `Measurement`. A pair `(0.95, 0.01)` would be
+averaged as the values of two events:
+
 ```python
 from k4opt.evaluation import EvaluationResult, Measurement
 

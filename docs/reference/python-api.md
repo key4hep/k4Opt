@@ -16,7 +16,7 @@ results.pareto  # trial numbers on the Pareto front
 `optimize(study, output, *, trials=None, workers=None, on=None, jobs=None, resume=False, reuse=(),
 implementations=(), warn=None, progress=None)`: `study` is a `StudySpec` or a path;
 `implementations` gives evaluator classes the problem names no file for
-(`{"calo.photon": load_evaluator("evaluators/photon.py:CaloPhoton")}`, from `k4opt.evaluation`);
+(`{"calo.photon": load_evaluator("examples/workspace/evaluators/calo_photon.py:CaloPhoton")}`, from `k4opt.evaluation`);
 `progress` is called with each `TrialResult` as it ends. `evaluate(study, output, *, values=None,
 replicate=0, implementations=(), workers=None, on=None, jobs=None)` evaluates the single candidate of a study without
 `optimization`.
@@ -60,7 +60,7 @@ what sets what and what is measured by what.
 ```python
 from k4opt.optimization import load_study, planned_runs, study_map
 
-map_ = study_map(load_study("studies/cld-pi0-nested.yaml"))
+map_ = study_map(load_study("examples/workspace/studies/cld-pi0-nested.yaml"))
 map_.node("1/pi0_50gev/simulation").fresh  # 0: one simulation for each cell size
 planned_runs(map_)  # how often each task runs at most, if every stage succeeds
 map_.to_dict()  # plain JSON

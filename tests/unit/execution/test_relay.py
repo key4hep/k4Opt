@@ -22,7 +22,15 @@ from typing import Any
 import pytest
 
 from k4opt.execution import _entry, _restart
-from k4opt.execution.batch import Batch, JobState, SchedulerError, _mounts, _relay, slurm
+from k4opt.execution.batch import (
+    Batch,
+    JobState,
+    NotSubmittedError,
+    SchedulerError,
+    _mounts,
+    _relay,
+    slurm,
+)
 from k4opt.execution.batch.slurm import SlurmJobs, SlurmSettings
 from k4opt.execution.errors import RunError
 from k4opt.execution.profiles import Profile
@@ -161,27 +169,51 @@ def test_a_submission_whose_answer_was_lost_is_uncertain_and_its_job_found(
     assert len(fake.jobs.all()) == 1
 
 
-def test_an_answer_that_comes_too_late_is_never_taken_for_the_next(
-    tmp_path: Path, fake: FakeSlurm, monkeypatch: pytest.MonkeyPatch
+def test_a_host_that_stalled_is_asked_again_and_its_late_answer_is_no_other_s(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     here, there = socket.socketpair()
-    allowed = {None, str(fake.bin)}
-    slow = threading.Event()
+    stalled, asked = threading.Event(), []
 
-    def late(asked: Mapping[str, Any]) -> dict[str, Any]:
-        if not slow.is_set():
-            slow.set()
-            time.sleep(1.0)
-        return slurm.answer(asked, allowed)
+    def host(request: Mapping[str, Any]) -> dict[str, Any]:
+        asked.append(request["what"])
+        if request["what"] == "first":
+            stalled.wait(30.0)
+        return {"answers": request["what"]}
 
-    _relay.serve(here, {"slurm": late})
+    _relay.serve(here, {"slurm": host})
     monkeypatch.setattr(_relay, "MARGIN", 0.1)
-    relay = _relay.Relay(there)  # closed once it lost its connection
-    asked = {"program": "sbatch", "args": ["--version"], "commands": str(fake.bin)}
-    with pytest.raises(SchedulerError, match="lost the connection"):
-        relay.ask("slurm", {**asked, "timeout": 0.2}, 0.2)
-    with pytest.raises(SchedulerError, match="lost the connection"):
-        relay.ask("slurm", {**asked, "timeout": 10.0}, 10.0)
+    relay = _relay.Relay(there)
+    for what in ("first", "second"):  # it stalls still: nothing is left there to be done later
+        with pytest.raises(SchedulerError, match="did not answer") as said:
+            relay.ask("slurm", {"what": what}, 0.1)
+        # a job asked for in the second is not there, and may be asked for again
+        assert isinstance(said.value, NotSubmittedError) == (what == "second")
+    stalled.set()
+    assert relay.ask("slurm", {"what": "third"}, 10.0)["answers"] == "third"
+    assert asked == ["first", "third"]
+    there.close()
+
+
+def test_an_answer_read_as_k4opt_was_interrupted_is_not_waited_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    here, there = socket.socketpair()
+    _relay.serve(here, {"slurm": lambda request: {"answers": request["what"]}})
+    relay, loads = _relay.Relay(there), json.loads
+
+    def interrupted(line: bytes) -> Any:
+        if threading.current_thread() is threading.main_thread():
+            raise KeyboardInterrupt
+        return loads(line)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(json, "loads", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            relay.ask("slurm", {"what": "first"}, 10.0)
+    monkeypatch.setattr(_relay, "MARGIN", 0.1)
+    assert relay.ask("slurm", {"what": "remove"}, 5.0)["answers"] == "remove"
+    there.close()
 
 
 def test_answers_are_matched_to_their_request(tmp_path: Path) -> None:
@@ -702,7 +734,7 @@ def test_a_resume_in_a_container_leaves_the_tickets_to_the_host(
 ) -> None:
     import argparse
 
-    from k4opt.execution import _placement, _restart, _where
+    from k4opt.execution import _placement, _restart, _snapshot, _where
     from k4opt.execution import cli as execution_cli
     from k4opt.terminal import Steps
 
@@ -716,7 +748,10 @@ def test_a_resume_in_a_container_leaves_the_tickets_to_the_host(
     )
     output = tmp_path / "s"
     output.mkdir()
-    (output / "launch.json").write_text(json.dumps(launch_of(profile, 1)))
+    (tmp_path / "helper.py").touch()
+    code = _snapshot.make("workspace", {"helper.py": tmp_path / "helper.py"}, tmp_path / "copies")
+    copy = _placement.Copied(tmp_path / "copies", code.name, (), tmp_path / "gone", {})
+    (output / "launch.json").write_text(json.dumps(launch_of(profile, 1, copy)))
     _where.contained(("/usr/bin/apptainer",))
     asked: list[bool] = []
     monkeypatch.setattr(_placement, "ensure_credentials", lambda afs: asked.append(afs))

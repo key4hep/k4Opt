@@ -166,7 +166,7 @@ def check_ready(
     here and shows without executing its code: a geometry, a file a stage or an evaluator reads,
     or the file of an evaluator that is not there, a value a parameter sets that is not found, or
     a program a stage runs (ddsim) that is not on ``PATH``. ``root`` and ``inputs`` are those of
-    :meth:`EvaluationSession.open`, which checks all of it again, and the code."""
+    :meth:`EvaluationSession.open`, which checks all but the programs again, and the code."""
     problem = resolve_problem(problem_path, root)
     spec, supplied = problem.spec, _supplied(problem.spec, inputs or {})
     for entry in spec.evaluators:

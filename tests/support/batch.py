@@ -340,9 +340,11 @@ def launch_of(
     copy: _placement.Copied | None = None,
     cwd: Path | None = None,
 ) -> dict[str, Any]:
-    """The launch of a command on ``profile``, whose environment is kept as that command does."""
+    """The launch of a command on ``profile``, whose environment is kept as that command does, with
+    a ``copy`` (one that is not there, if not given) and run in ``cwd`` (by default this one)."""
     kept = _placement.keep_environment(profile, lambda paths: [])
-    return _placement.launch_of(profile, jobs, copy, kept, cwd)
+    copy = copy or _placement.Copied(Path("/copies"), "workspace-0", (), Path("/workspace"), {})
+    return _placement.launch_of(profile, jobs, copy, kept, cwd or Path.cwd())
 
 
 def recipe_for_this_process() -> Recipe:

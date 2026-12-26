@@ -64,7 +64,7 @@ title: 'Check of trial 5: ECAL cell sizes, each at its best hit threshold'
 description: Trial 5 of cld-pi0-nested, on events the study never used.
 topics:
 - particle flow
-problem: problems/cld-pi0.yaml
+problem: /home/jdoe/k4Opt/runs/.k4opt/snapshots/workspace-7b7a…/problems/cld-pi0.yaml
 fixed:
   ecal_cell_size: 4.2
   ecal_mip_threshold: 2.0
@@ -84,12 +84,15 @@ Raise `events` for smaller uncertainties, then run the command that `study check
 k4opt evaluate examples/workspace/studies/check-trial-5.yaml --output runs/nested-check-trial-5
 ```
 
-`check` is written by k4opt; leave it as it is. `replicate` gives other random seeds than the study used: 1 for
-an ordinary study, 2 for one with an inner level. The problem, its geometry and its evaluators must still be
-those the study ran with. k4opt refuses changed ones, both in `study check` and when the evaluation starts. That
-includes the geometry and the reconstruction files a Key4hep stack brings, so use the stack of the study,
-which `k4opt study show DIR --needs` names. Another stack that brings the same files, or another version of
-k4opt, only gives a warning. To evaluate other values than the trial's, take `check` out of the file.
+`problem` names the study's own [copy](large-studies.md#keep-working-while-it-runs) of the
+workspace, so the check needs `runs/.k4opt/`. `check` is written by k4opt; leave both as they are.
+`replicate` gives other random seeds than the study used: 1 for an ordinary study, 2 for one with an
+inner level. The problem, its geometry and its evaluators must still be those the study ran with.
+k4opt refuses changed ones, both in `study check` and when the evaluation starts. That includes the
+geometry and the reconstruction files a Key4hep stack brings, so use the stack of the study, which
+`k4opt study show DIR --needs` names. Another stack that brings the same files, or another version
+of k4opt, only gives a warning. To evaluate other values than the trial's, take `check` out of the
+file.
 
 For a sample read from a generation file, the check uses the next events of the file: with 200 events and one
 inner level, events 400 to 599. Fewer `events` than in the study are refused, because the check would then read
