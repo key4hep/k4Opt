@@ -277,6 +277,25 @@ describe("the Hub over time", () => {
     expect(samplesOn(1).length).toBeGreaterThan(0);
   });
 
+  it("knows no samples of a file that only a later one includes", () => {
+    const [file] = hub.samples as [SampleFile];
+    const [problem] = hub.problems as [Problem];
+    const [sample] = hub.problems.flatMap(({ samples }) => samples);
+    if (!sample) throw new Error("no samples");
+    const small = {
+      ...hub,
+      samples: [
+        { ...file, key: "outer", includes: ["inner"] },
+        { ...file, key: "inner", includes: [] },
+      ],
+      problems: [{ ...problem, sampleFiles: ["outer"], samples: [{ ...sample, file: "inner" }] }],
+    };
+    const added = new Map([["outer", 2]]);
+    const on = (day: number) =>
+      hubAt(small, { first: 0, days: 2, added }, day).problems[0]?.samples.length;
+    expect([on(0), on(2)]).toEqual([0, 1]);
+  });
+
   it("reads no day that a calendar does not have", () => {
     const on = (added: string) => () =>
       readHub({ ...written, samples: written.samples.map((each) => ({ ...each, added })) });

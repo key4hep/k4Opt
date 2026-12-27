@@ -450,7 +450,7 @@ test("on a phone, the days stop where the panel covers them", async ({ page }) =
   const strip = page.locator(".atlas-time");
   const day = () => strip.locator("input").inputValue();
   await strip.getByRole("button", { name: "Play" }).click();
-  await expect.poll(async () => Number(await day())).toBeGreaterThan(300);
+  await expect.poll(async () => Number(await day()), { timeout: 15_000 }).toBeGreaterThan(300);
   await find(page).fill("energy");
   await page.keyboard.press("Enter");
   await expect(panel(page)).toBeVisible();

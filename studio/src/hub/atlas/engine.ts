@@ -416,7 +416,9 @@ export class Engine {
   }
 
   private point(key: string | null) {
-    this.pointed = key;
+    clearTimeout(this.wait); // the keys went on from where the pointer is
+    // it may have gone since, on another day
+    this.pointed = key !== null && this.today.byKey.has(key) ? key : null;
     this.connect();
     this.wake();
   }
@@ -611,7 +613,7 @@ export class Engine {
       if (!isStill && now - dot.since < ARRIVAL) isBusy = true;
       dot.named = near(dot.named, dot.side ? 1 : 0, 90, 0.01);
     }
-    const isFresh = connected !== null && now - this.connectedAt < 400;
+    const isFresh = connected !== null && !isStill && now - this.connectedAt < 400;
     if (isBusy || this.isChanged || isFresh) this.draw(now, isBusy);
     this.isChanged = isBusy;
     if (this.run(now) || isFresh) isBusy = true;
@@ -969,7 +971,7 @@ export class Engine {
       }
     }
     const named = (dot: Dot) => {
-      if (!dot.side) return false;
+      if (!dot.side || !dot.isThere) return false;
       const [left, top, right, bottom] = boxAt(dot, dot.side, this.nameOf(dot), this.frame);
       return x > left && x < right && y > top && y < bottom;
     };

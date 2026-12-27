@@ -71,11 +71,11 @@ export function Atlas(props: Props) {
   const [allPast, setPast] = useState<string[]>([]);
   const past = allPast.filter((key) => present.byKey.has(key));
 
-  const placeNow = (): Place => ({
+  const placeNow = (on = day): Place => ({
     ...{ y: 0, spot: engine.current?.spot() },
-    day: period === null || day === period.days ? undefined : day, // now stays now when the Hub grows
+    day: period === null || on === period.days ? undefined : on, // now stays now when the Hub grows
   });
-  const move = (to: Partial<MapLink>) => onMove({ ...at, ...to }, placeNow());
+  const move = (to: Partial<MapLink>, on = day) => onMove({ ...at, ...to }, placeNow(on));
   const titleOf = (key: string) => network.byKey.get(key)?.title ?? key;
   /** Chooses an entry; `isBeside` if what was clicked goes away with it. */
   const choose = (key: string | null, isBeside = false, before?: string[]) => {
@@ -266,7 +266,7 @@ export function Atlas(props: Props) {
             // an entry that was not there yet cannot stay chosen
             if (chosen && (period.added.get(chosen.key) ?? 0) > to) {
               setPast([]);
-              move({ focus: null });
+              move({ focus: null }, to);
             }
           }}
         />
