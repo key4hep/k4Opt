@@ -61,9 +61,14 @@ export function contoursOf(values: Float32Array, columns: number, level: number)
   const points = new Map<number, Point>();
   for (let j = 0; j < rows - 1; j++)
     for (let i = 0; i < columns - 1; i++) {
-      const held = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+      const a = at(i, j);
+      const b = at(i + 1, j);
+      const c = at(i + 1, j + 1);
+      const d = at(i, j + 1);
+      // most cells lie on one side of it: found without a list, as this runs for each day played
+      if (a > level === b > level && b > level === c > level && c > level === d > level) continue;
+      const held = [a, b, c, d];
       const isIn = held.map((value) => value > level);
-      if (isIn.every((each) => each === isIn[0])) continue;
       const cross = (from: number, to: number) =>
         (level - (held[from] ?? 0)) / ((held[to] ?? 0) - (held[from] ?? 0));
       const place = j * columns + i;
@@ -98,6 +103,15 @@ export function contoursOf(values: Float32Array, columns: number, level: number)
     if (line.length > 2) lines.push(line);
   }
   return lines;
+}
+
+/** Adds a closed line that has nothing to do with those already in `path`. */
+export function addLine(path: Pick<Path2D, "moveTo" | "lineTo" | "closePath">, line: Point[]) {
+  line.forEach(({ x, y }, i) => {
+    if (i === 0) path.moveTo(x, y);
+    else path.lineTo(x, y);
+  });
+  path.closePath();
 }
 
 /** The heights at which an area on paper gets a deeper color, from its border inwards. */
@@ -179,8 +193,10 @@ export function cloudOf(
       : HEIGHTS.map((level) => {
           const path = new Path2D();
           for (const line of contoursOf(values, columns, level)) {
-            for (const point of line) path.lineTo(x + point.x * cell, y + point.y * cell);
-            path.closePath();
+            addLine(
+              path,
+              line.map((point) => ({ x: x + point.x * cell, y: y + point.y * cell })),
+            );
           }
           return path;
         }),
