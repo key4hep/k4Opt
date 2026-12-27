@@ -216,7 +216,7 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
         className="atlas-map"
         tabIndex={0}
         role="application"
-        aria-label="Map of the Hub. Arrow keys go from entry to entry, Enter chooses, Escape clears, plus and minus zoom."
+        aria-label="Map of the Hub. Arrow keys go from entry to entry, Page Down and Page Up through all of them, Enter chooses, Escape clears, plus and minus zoom."
       />
       <canvas ref={light} className="atlas-light" />
       <p className="hidden" role="status">
