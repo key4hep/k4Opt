@@ -803,3 +803,35 @@ test("each geometry change is told in words, and opens to what is written", asyn
   await expect(plates).toBeHidden();
   await expect(source).toHaveAttribute("open", "");
 });
+
+test("a row says how much uses the entry, as its page does", async ({ page }) => {
+  for (const kind of ["problem", "samples", "evaluator"]) {
+    await page.goto(`./?hub&kind=${kind}`);
+    await expect(rows(page).first()).toBeVisible();
+    const said = await rows(page).evaluateAll((all) =>
+      all.map((row) => ({
+        key: (row as HTMLElement).dataset.key ?? "",
+        used: row.querySelector(".hub-used")?.textContent ?? "",
+      })),
+    );
+    expect(said.length).toBeGreaterThan(0);
+    const { key, used } = said[0] ?? { key: "", used: "" };
+    // the same in a search, and on the page
+    await search(page).fill(key.split("/").at(-1)?.replace(".yaml", "") ?? "");
+    await expect(row(page, key).locator(".hub-used")).toHaveText(used);
+    await row(page, key).click();
+    await expect(page.locator(".hub-jump").first()).toHaveText(used);
+  }
+});
+
+test("a long title does not hide how much uses an entry", async ({ page }) => {
+  const [first, ...others] = hub.evaluators;
+  const long = { ...first, title: "A title that goes on and on ".repeat(12) };
+  await publish(page, { "hub.json": { ...hub, evaluators: [long, ...others] } });
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto("./?hub&kind=evaluator");
+  const used = row(page, first.key).locator(".hub-used");
+  await expect(used).toBeInViewport();
+  const box = await used.boundingBox();
+  expect((box?.x ?? 0) + (box?.width ?? 999)).toBeLessThanOrEqual(390);
+});
