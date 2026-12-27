@@ -198,15 +198,18 @@ function preparation(folder: Record<string, unknown>, name: string): string {
     ...(job === null ? [] : [`cp -rL ${directory(job)}/. ${quote(name)}/ &&`]),
     `cd ${quote(name)} &&`,
     "mkdir geometry &&",
-    `(cd "$K4GEO" && cp -rL --parents ${detector.map(quote).join(" ")} "$OLDPWD"/geometry/)`,
+    `(cd ${variable("$K4GEO")} && cp -rL --parents ${detector.map(quote).join(" ")} "$OLDPWD"/geometry/)`,
   ].join("\n");
 }
+
+/** The value of a variable, `$NAME`, that has to have one: without it `$NAME/.` is the root of the disk. */
+const variable = (name: string) => `"\${${name.slice(1)}:?is not set}"`;
 
 /** A directory of the release, whose first part may be a variable: quoted, it is only ever a text. */
 function directory(path: string): string {
   const [first = "", ...rest] = path.split("/");
   if (/^\$[A-Z][A-Z0-9_]*$/.test(first))
-    return [`"${first}"`, ...(rest.length ? [quote(within(rest.join("/")))] : [])].join("/");
+    return [variable(first), ...(rest.length ? [quote(within(rest.join("/")))] : [])].join("/");
   if (!path.startsWith("/cvmfs/") || isLeaving(path))
     throw new Unsafe("its job directory is not of the release");
   return quote(path);
