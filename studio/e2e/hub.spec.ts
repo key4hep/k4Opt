@@ -50,6 +50,7 @@ const many = (n: number) => ({
 });
 
 const rows = (page: Page) => page.locator(".hub-row");
+const map = (page: Page) => page.getByRole("application", { name: "Map of the Hub" });
 const row = (page: Page, key: string) => page.locator(`.hub-row[data-key="${key}"]`);
 const search = (page: Page) => page.getByRole("searchbox", { name: "Search the Hub" });
 const tab = (page: Page, name: string) =>
@@ -69,14 +70,14 @@ test("each part of Studio loads only what it shows", async ({ page }) => {
 
   asked.length = 0;
   await page.goto("./?hub");
-  await expect(rows(page)).toHaveCount(hub.studies.length);
+  await expect(map(page)).toBeVisible();
   await expect(section(page, "Hub")).toHaveAttribute("aria-current", "page");
   await page.waitForLoadState("networkidle");
   expect(asked.filter((url) => /catalog\.json|Study-|plotly/.test(url))).toEqual([]);
 });
 
 test("a tab for each kind, and one search for all", async ({ page }) => {
-  await page.goto("./?hub");
+  await page.goto("./?hub&kind=study");
   await tab(page, "Evaluators").click();
   await expect(rows(page)).toHaveCount(hub.evaluators.length);
   expect(query(page)).toBe("?hub&kind=evaluator");
@@ -300,9 +301,10 @@ for (const width of [820, 1440])
 
 test("the list is where it was also after the browser's Back", async ({ page }) => {
   await publish(page, { "catalog.json": catalog, "hub.json": many(100) });
-  await page.goto("./");
+  await page.goto("./?hub&kind=evaluator");
+  await section(page, "Results").click();
   await section(page, "Hub").click();
-  await tab(page, "Evaluators").click();
+  await expect(rows(page).first()).toBeVisible();
   await page.evaluate(() => window.scrollTo(0, 2000));
   await page.waitForTimeout(200);
   await page.goBack();
@@ -335,7 +337,7 @@ test("a study keeps its trial when the browser's Back leaves it", async ({ page 
   expect(query(page)).toContain("trial=");
   const shown = query(page);
   await page.goBack();
-  await expect(rows(page).first()).toBeVisible();
+  await expect(map(page)).toBeVisible();
   await section(page, "Results").click();
   expect(query(page)).toBe(shown);
 });
@@ -352,7 +354,7 @@ test("a kind without entries, and a link in a question", async ({ page }) => {
   await publish(page, {
     "hub.json": { ...hub, samples: [], studies: [{ ...study, question }] },
   });
-  await page.goto("./?hub");
+  await page.goto("./?hub&kind=study");
   await expect(rows(page)).toContainText("What of the others?");
   await expect(rows(page).getByRole("link")).toHaveCount(0); // a link holds no other
   await tab(page, "Samples").click();
@@ -363,6 +365,7 @@ test("a kind without entries, and a link in a question", async ({ page }) => {
 test("Results and the Hub are each left as they were", async ({ page }) => {
   await page.goto("./?q=pi0");
   await section(page, "Hub").click();
+  await page.getByRole("link", { name: "List", exact: true }).click();
   await tab(page, "Problems").click();
   await expect(rows(page)).toHaveCount(hub.problems.length);
   await section(page, "Results").click();
@@ -382,6 +385,7 @@ test("a study and an entry are there again after a look at the other part", asyn
   await expect(heading(page)).toHaveText("This study cannot be shown"); // its file is not there
   const shown = query(page);
   await section(page, "Hub").click();
+  await page.getByRole("link", { name: "List", exact: true }).click();
   await tab(page, "Evaluators").click();
   await row(page, "calo.photon").click();
   await section(page, "Results").click();
@@ -573,6 +577,12 @@ test("a study of the Hub and its results lead to each other", async ({ page }) =
   await page.getByRole("link", { name: "Published studies", exact: true }).click();
   await expect(page.locator("[data-study]")).toHaveCount(1);
   await page.locator(`[data-study="${id}"]`).click();
+  // the run was made with a file of another name: nothing is claimed of the recipe
+  await page.getByRole("button", { name: "Cannot tell if it changed" }).click();
+  await expect(page.getByRole("dialog", { name: "Cannot tell if it changed" })).toContainText(
+    "studies/quickstart.yaml",
+  );
+  await page.keyboard.press("Escape");
   await page.getByRole("link", { name: "Recipe in k4OptHub" }).click();
   await expect(heading(page)).toHaveText(title);
   await page.goBack();
@@ -601,11 +611,11 @@ test("one part works while the other is out of reach", async ({ page }) => {
   await section(page, "Hub").click();
   await publish(page, { "hub.json": hub });
   await page.getByRole("button", { name: "Try again" }).click();
-  await expect(rows(page)).toHaveCount(hub.studies.length);
+  await expect(map(page)).toBeVisible();
   await page.goto("./");
   await expect(heading(page)).toHaveText("The published studies are out of reach");
   await section(page, "Hub").click();
-  await expect(rows(page)).toHaveCount(hub.studies.length);
+  await expect(map(page)).toBeVisible();
   problems.length = 0; // the browser's own words on the 404s
 });
 
@@ -637,7 +647,7 @@ test("the detector of a problem turns, and gives its place back", async ({ page 
     node.getContext("webgl2"),
   );
   await section(page, "Hub").click();
-  await expect(rows(page).first()).toBeVisible();
+  await expect(map(page)).toBeVisible();
   expect(await context.evaluate((gl) => gl?.isContextLost())).toBe(true);
 });
 
@@ -675,7 +685,7 @@ for (const width of [390, 820, 1440])
     }));
     await publish(page, { "hub.json": { ...hub, studies: [{ ...study, configurations }] } });
     for (const at of [
-      "?hub",
+      "?hub&kind=study",
       "?hub&kind=evaluator",
       "?hub=calo.photon",
       `?hub=${PROBLEM}`,
@@ -700,7 +710,7 @@ test("the page for the reader's own results leads to both, and asks for neither"
   await page.waitForLoadState("networkidle");
   expect(asked.filter((url) => /\/data\//.test(url))).toEqual([]);
   await section(page, "Hub").click();
-  await expect(rows(page)).toHaveCount(hub.studies.length);
+  await expect(map(page)).toBeVisible();
 });
 
 test("a problem says what it changes in its detector, and opens to what DD4hep reads", async ({

@@ -282,17 +282,23 @@ def _domain(name: str, domain: Any) -> Entry:
     return {"parameter": name, "range": list(domain.range)}
 
 
-def _strategy_files(hub: Hub, spec: StrategySpec, path: str) -> set[str]:
-    """The files of a strategy of the study's own: its code, and those its settings name."""
+def _strategy_files(
+    hub: Hub, spec: StrategySpec, path: str
+) -> tuple[set[str], dict[str, str | None]]:
+    """The files of a strategy of the study's own, its code and those its settings name; and the
+    file of each such setting, ``None`` for one that is not in k4OptHub."""
     if spec.implementation is None:
-        return set()
+        return set(), {}
     cls = load_strategy(spec.implementation)
     files = set(code_files(hub, cls, path))
+    settings: dict[str, str | None] = {}
     for name in getattr(cls, "files", ()):
         if isinstance(value := spec.settings.get(name), str):
             named = Path(value).expanduser()
-            files |= set(hub.part(hub.root / named, f"{path}: strategy setting {name}"))
-    return files
+            held = hub.part(hub.root / named, f"{path}: strategy setting {name}")
+            files |= set(held)
+            settings[name] = held[0] if held else None
+    return files, settings
 
 
 def _strategy(hub: Hub, spec: Any) -> str | None:
@@ -317,8 +323,11 @@ def _configuration(hub: Hub, path: str) -> tuple[Entry, set[str]]:
         own = implementations(hub, study.problem, criteria)
         files = {path, *(source.name for source in composed.sources)}
         hub.check_tracked(files, f"{path} includes files")
+        strategy_files = []
         for level in study.levels if study.optimizes else ():
-            files |= _strategy_files(hub, level.strategy, path)
+            read, settings = _strategy_files(hub, level.strategy, path)
+            files |= read
+            strategy_files.append(settings)
     problem = composed.data.get("problem") if isinstance(composed.data, dict) else None
     if problem not in hub.tracked:
         raise HubError(f"{path}: its problem {problem!r} is no file of k4OptHub")
@@ -328,7 +337,7 @@ def _configuration(hub: Hub, path: str) -> tuple[Entry, set[str]]:
         raise HubError(f"{path}: give it a title, a description, topics and authors")
     output = f"runs/{Path(path).relative_to('studies').with_suffix('')}"
     command = "optimize" if study.optimizes else "evaluate"
-    levels = zip(study.levels, planned, strict=True) if study.optimizes else ()
+    levels = zip(study.levels, planned, strategy_files, strict=True) if study.optimizes else ()
     entry |= {
         "problem": problem,
         "title": about.title,
@@ -343,9 +352,10 @@ def _configuration(hub: Hub, path: str) -> tuple[Entry, set[str]]:
             {
                 "searches": [_domain(p, domain) for p, domain in level.parameters.items()],
                 "strategy": _strategy(hub, level.strategy),
+                "strategyFiles": settings,
                 "trials": plan.trials,
             }
-            for level, plan in levels
+            for level, plan, settings in levels
         ],
         "objectives": [
             {

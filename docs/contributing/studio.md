@@ -44,9 +44,9 @@ Without `study`, the address is that of the list, and says what is searched, fil
 
 ## The Hub
 
-`?hub` lists what k4OptHub offers, with a tab for each kind (`&kind=evaluator`) and one search for all
-(`&q=photon`). `?hub=KEY` opens an entry, by the name of an evaluator, the file of a problem or of samples, or the
-directory of a study.
+`?hub` opens the map of what k4OptHub offers. Its list has a tab for each kind (`?hub&kind=evaluator`) and one search
+for all (`?hub&q=photon`). `?hub=KEY` opens an entry, by the name of an evaluator, the file of a problem or of
+samples, or the directory of a study.
 
 - **Everything comes from `hub.json`**, which [k4OptHub publishes](documentation.md#k4opthub-as-one-file) with each
   merge into its `main`. A new entry is in Studio soon after, without a change here.
@@ -58,10 +58,23 @@ directory of a study.
   The pages, the search and "Recipe in k4OptHub" all ask it. `files` only lists what a recipe is made of and is no
   connection. An entry that is named but not in the Hub is shown as such. A row of the list and the page of its entry
   say how much uses it in the same words (`connectedText` in `src/hub/Connected.tsx`).
+- **The map of the Hub** (`&view=map`, `columns` or `groups`; `&focus=KEY` chooses an entry, `&kind=KIND` highlights a
+  kind) shows the same connections (`src/hub/atlas/`): `network.ts` makes marks and lines of the entries, `places.ts`
+  arranges them, `names.ts` finds room for their names and `engine.ts` draws it all on a canvas, with the running
+  lights on a second one above, and follows the pointer and the keyboard. The same catalog always gives the same
+  places. Up to 60 entries are all named; of more, names come with zooming in. What the canvas shows, the panel
+  beside it says in links. Once the entries were added on different days (`added`), a strip below the map shows the
+  Hub as it was on any of them (`time.ts`): places stay those of today, and two entries are connected once both are
+  there.
+- **The colors of the Hub** are the reader's choice (`src/hub/scheme.ts`), kept in the browser as the theme is. To add a
+  scheme, name it there and give it its colors for the light and the dark theme in `src/styles/schemes.css`.
 - The map of an entry is the map of a study without results, drawn by the same code (`mapOfPlan` in
   `src/map/model.ts`).
 - The links between the two compare names alone: of the evaluator, or of the problem. The code may have changed
-  since.
+  since. For a published study `src/hub/compare.ts` says whether it has: it compares the path and the checksum of every
+  file the run recorded with those the same study file uses in k4OptHub now. The recorded problem says where each input
+  was; the content alone never makes a file "the same". A file from outside k4OptHub, such as a steering file of the
+  reconstruction, leaves it open. While a file of the run may be any file of k4OptHub, none of them is called added.
 
 ## The map of a study
 

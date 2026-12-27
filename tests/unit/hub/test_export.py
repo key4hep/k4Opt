@@ -18,7 +18,7 @@ import pytest
 
 from k4opt.cli import build_parser, main
 from k4opt.hub.catalog import _shared
-from k4opt.hub.checkout import open_hub
+from k4opt.hub.checkout import Hub, HubError, open_hub
 
 ROOT = Path(__file__).resolve().parents[3]
 STUDIO = ROOT / "studio" / "tests" / "hub.json"
@@ -564,6 +564,7 @@ def test_a_study_says_what_it_runs(make: Make) -> None:
         {
             "searches": [{"parameter": "angle", "values": [40, 50, 60]}],
             "strategy": "grid",
+            "strategyFiles": {},
             "trials": 3,
         }
     ]
@@ -737,6 +738,41 @@ def test_a_strategy_of_ones_own_is_among_the_files(make: Make) -> None:
     study = SCAN.replace("{name: grid}", "{implementation: strategies/mine.py:Mine}")
     made = make({"studies/det/s/scan.yaml": study, "strategies/mine.py": STRATEGY})
     assert made.json["files"]["strategies/mine.py"]["text"] == STRATEGY
+
+
+def test_a_level_says_which_files_the_settings_of_its_strategy_name(
+    make: Make, tmp_path: Path
+) -> None:
+    (outside := tmp_path / "outside.csv").write_text("1\n")
+    settings = f"{{table: strategies/../parts/table.csv, other: {outside}, scale: 2}}"
+    study = SCAN.replace(
+        "{name: grid}", f"{{implementation: strategies/mine.py:Mine, settings: {settings}}}"
+    )
+    code = STRATEGY.replace(
+        "class Mine:\n",
+        'class Mine:\n    files = ("table", "other")\n'
+        "    def __init__(self, space, *, seed, trials, table, other, scale): ...\n",
+    )
+    made = make({
+        "studies/det/s/scan.yaml": study, "strategies/mine.py": code, "parts/table.csv": "1\n",
+    })  # fmt: skip
+    (_, scan) = made.entry("studies", "studies/det/s")["configurations"]
+    assert scan["levels"][0]["strategyFiles"] == {"table": "parts/table.csv", "other": None}
+    assert "parts/table.csv" in scan["files"]
+
+
+def test_a_link_to_a_directory_in_a_directory_a_problem_names_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "steering" / "sub").mkdir(parents=True)
+    (tmp_path / "steering" / "a.py").write_text("a = 1\n")
+    (tmp_path / "steering" / "sub" / "b.py").write_text("b = 1\n")
+    (tmp_path / "elsewhere").mkdir()
+    tracked = frozenset({"steering/a.py", "steering/sub/b.py", "steering/link"})
+    hub = Hub(tmp_path, "0" * 40, False, tracked)
+    assert hub.part(tmp_path / "steering", "p") == ["steering/a.py", "steering/sub/b.py"]
+    (tmp_path / "steering" / "link").symlink_to(tmp_path / "elsewhere")
+    for named in ("steering", "steering/link"):
+        with pytest.raises(HubError, match="steering/link is a link to a directory"):
+            hub.part(tmp_path / named, "p")
 
 
 def test_what_is_left_out_is_said_also_when_the_export_fails(

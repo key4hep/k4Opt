@@ -2,10 +2,12 @@ import { useState } from "react";
 import { Detector, hrefOf } from "../catalog/Card";
 import type { Entry } from "../catalog/entry";
 import { find, type Indexed } from "../catalog/search";
+import type { Comparison } from "../hub/compare";
 import { follow, isPlain } from "../links";
 import { count, day } from "../results/format";
 import { useMenu } from "../useMenu";
 import { Icon } from "./Icon";
+import { RecipeChange } from "./RecipeChange";
 
 /** How many studies the menu lists at most: the search finds the others. */
 const MOST = 8;
@@ -22,11 +24,13 @@ interface Props {
   /** The address of what k4OptHub holds of the study, if it does, and how to go there. */
   recipe: string | null;
   onRecipe: (search: string) => void;
+  /** How its files compare with those of the run shown, once it is known. */
+  comparison: Comparison | null;
 }
 
 /** The name of the study shown, after the way back to the list; it opens a search for another one. */
 export function StudyHeading(props: Props) {
-  const { title, studies, current, onChoose, list, onList, recipe, onRecipe } = props;
+  const { title, studies, current, onChoose, list, onList, recipe, onRecipe, comparison } = props;
   const { panel, open } = useMenu();
   const [isOpen, setOpen] = useState(false);
   return (
@@ -57,12 +61,13 @@ export function StudyHeading(props: Props) {
         <a
           className="recipe"
           href={recipe}
-          title="What k4OptHub holds for the same problem, by its name. It may have changed since this run."
+          title="What k4OptHub holds for the same problem, by its name."
           onClick={(event) => isPlain(event) && follow(event, () => onRecipe(recipe))}
         >
           Recipe in k4OptHub
         </a>
       )}
+      {recipe !== null && comparison !== null && <RecipeChange comparison={comparison} />}
       <div
         ref={panel}
         popover="auto"

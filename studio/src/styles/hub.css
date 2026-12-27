@@ -10,10 +10,7 @@
   flex: none;
 }
 .hub {
-  --study: #2b66dd;
-  --problem: #586579;
-  --samples: #6554d9;
-  --evaluator: #0c8577;
+  --deep: 58%; /* letters need more than a mark of the map: tests/scheme.test.ts */
 
   flex: 1;
   width: 100%;
@@ -23,10 +20,7 @@
   font-variant-numeric: normal;
 }
 :root[data-theme="dark"] .hub {
-  --study: #719fff;
-  --problem: #a3aebd;
-  --samples: #a497ff;
-  --evaluator: #4cc4b3;
+  --deep: 100%;
 }
 .hub a {
   text-underline-offset: 3px;
@@ -45,7 +39,7 @@
   background: var(--surface);
 }
 
-/* The sign of a kind of entry, in the color the study map gives it */
+/* The sign of a kind of entry */
 .hub .sign {
   --k: var(--problem);
 
@@ -56,7 +50,7 @@
   height: 36px;
   border-radius: 9px;
   background: color-mix(in srgb, var(--k) 12%, var(--surface));
-  color: var(--k);
+  color: color-mix(in srgb, var(--k) var(--deep), #000);
   font-size: 15px;
   font-weight: 600;
 }
@@ -86,8 +80,14 @@
 /* The list: one search, and a tab for each kind */
 .hub-top {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
-  padding: 28px 0 22px;
+  padding: 64px 0 22px;
+}
+/* as wide as the window, for the views at its edge */
+.hub-list {
+  max-width: none;
+  padding-inline: max(24px, 50% - 620px);
 }
 .hub .search {
   width: 100%;
@@ -102,6 +102,7 @@
 }
 .hub-tabs {
   display: flex;
+  grid-column: 1 / -1;
   gap: 26px;
   overflow-x: auto;
   border-bottom: 1px solid var(--border);
@@ -455,7 +456,7 @@ aside .hub-section > h2 + * {
   gap: 6px;
 }
 .hub-label {
-  --k: var(--problem);
+  --k: var(--muted);
 
   padding: 3px 10px;
   border: 1px solid color-mix(in srgb, var(--k) 30%, var(--border));
@@ -701,13 +702,19 @@ a.hub-label:hover {
   font-size: 12px;
   line-height: 17px;
 }
-.hub-jump {
+.hub-jumps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
   margin-top: 8px;
+}
+.hub-jump {
   padding: 0;
   border: 0;
   background: none;
   color: var(--muted);
   font: inherit;
+  text-align: left;
   cursor: pointer;
   text-decoration: underline;
   text-decoration-color: var(--border-strong);
@@ -948,7 +955,7 @@ a.hub-label:hover {
   }
   .hub-top {
     gap: 10px;
-    padding: 16px 0 16px;
+    padding: 60px 0 16px;
   }
   .hub-tabs {
     gap: 15px;

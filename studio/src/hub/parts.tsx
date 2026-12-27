@@ -4,7 +4,7 @@ import { Fragment, type ReactNode } from "react";
 import { toneOf } from "../catalog/words";
 import { MapIcon } from "../map/Cards";
 import { linkToHub } from "./link";
-import type { Entry, Evaluator, Sample } from "./read";
+import type { Entry, Evaluator, Kind, Sample } from "./read";
 import { particlesOf } from "./words";
 
 /** The sign of a kind of entry, that of the study map for what the map shows. */
@@ -48,6 +48,11 @@ function Tile({ kind, icon, size }: { kind: string; icon: string; size: number }
     </span>
   );
 }
+
+/** The mark of a kind, as on the map. */
+export const KindMark = ({ kind }: { kind: Kind }) => (
+  <span className="sign" data-kind={kind} aria-hidden="true" />
+);
 
 /** The symbols of the first particles that samples fire. */
 export function Particles({ of }: { of: Sample[] }) {

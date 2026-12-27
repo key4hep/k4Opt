@@ -40,6 +40,8 @@ interface Item {
   /** What it is found by: the name an evaluator declares, the path of anything else. */
   key: string;
   title: string;
+  /** The day it was added, `YYYY-MM-DD`; `null` if the history does not say. */
+  added: string | null;
 }
 
 export interface Study extends Item {
@@ -53,6 +55,14 @@ export interface Study extends Item {
 
 export type Reach = { parameter: string } & ({ values: Scalar[] } | { range: [number, number] });
 
+export interface Level {
+  searches: Reach[];
+  strategy: string | null;
+  /** The file each setting of a strategy of its own names; `null` for one not in k4OptHub. */
+  strategyFiles: Map<string, string | null>;
+  trials: number | null;
+}
+
 export interface Configuration {
   name: string;
   title: string | null;
@@ -65,10 +75,12 @@ export interface Configuration {
   events: Map<string, number>;
   fixed: Map<string, Scalar>;
   /** The study itself, and each level tuned within its trials. */
-  levels: { searches: Reach[]; strategy: string | null; trials: number | null }[];
+  levels: Level[];
   objectives: { binding: string; metric: string; title: string | null; direction: string }[];
   commands: string[];
   map: Plan | null;
+  /** The files it is made of besides those of its problem. */
+  files: string[];
 }
 
 export interface Problem extends Item {
@@ -83,6 +95,8 @@ export interface Problem extends Item {
   includes: string[];
   bindings: Binding[];
   map: Plan | null;
+  /** Every file it is made of, those of its evaluators, too. */
+  files: string[];
 }
 
 export interface Parameter {
@@ -192,8 +206,22 @@ function item(held: Fields, where: string) {
   return {
     key: text(held.key, `${where}'s key`),
     title: text(held.title, `${where}'s title`),
+    added: optional(held.added, `${where}'s added`, date),
   };
 }
+
+function date(value: unknown, where: string): string {
+  const found = text(value, where);
+  const time = /^\d{4}-\d\d-\d\d$/.test(found) ? Date.parse(found) : Number.NaN;
+  // the 31st of February would be read as a day of March
+  if (Number.isNaN(time) || new Date(time).toISOString().slice(0, 10) !== found)
+    throw new ReadError(`${where} is no date`);
+  return found;
+}
+
+/** The files an entry names, each once and never itself. */
+const others = (held: Fields, name: string, where: string) =>
+  [...new Set(each(held, name, where, text))].filter((file) => file !== held.key);
 
 function plan(value: unknown, where: string): Plan {
   const held = fields(value, where);
@@ -237,6 +265,7 @@ function configuration(value: unknown, where: string): Configuration {
       return {
         searches: each(found, "searches", at, reach),
         strategy: optional(found.strategy, at, text),
+        strategyFiles: map(found.strategyFiles ?? {}, at, (file, of) => optional(file, of, text)),
         trials: optional(found.trials, at, finite),
       };
     }),
@@ -250,6 +279,7 @@ function configuration(value: unknown, where: string): Configuration {
       };
     }),
     commands: each(held, "commands", where, text),
+    files: each(held, "files", where, text),
   };
 }
 
@@ -327,9 +357,10 @@ function problem(value: unknown, where: string): Problem {
     geometry: optional(held.geometry, `${where}'s geometry`, text),
     parameters: each(held, "parameters", where, parameter),
     samples: each(held, "samples", where, sample),
-    sampleFiles: each(held, "sampleFiles", where, text),
-    includes: each(held, "includes", where, text),
+    sampleFiles: others(held, "sampleFiles", where),
+    includes: others(held, "includes", where),
     bindings: each(held, "bindings", where, binding),
+    files: each(held, "files", where, text),
     map: optional(held.map, `${where}'s map`, plan),
   };
 }
@@ -341,7 +372,7 @@ function sampleFile(value: unknown, where: string): SampleFile {
     ...item(held, where),
     note: optional(held.note, `${where}'s note`, text),
     members: each(held, "members", where, sample),
-    includes: each(held, "includes", where, text),
+    includes: others(held, "includes", where),
   };
 }
 
@@ -460,5 +491,5 @@ export const entriesOf = (hub: Hub): Entry[] => [
 ];
 
 /** The page of `file` on GitHub, as the catalog describes it. */
-export const sourceOf = (hub: Hub, file: string) =>
+export const sourceOf = (hub: Pick<Hub, "repository" | "revision">, file: string) =>
   `${hub.repository}/blob/${hub.revision}/${file.split("/").map(encodeURIComponent).join("/")}`;
