@@ -330,9 +330,6 @@
 .atlas[data-timed="true"] :is(.atlas-legend, .atlas-zoom) {
   bottom: calc(var(--footer) + 72px);
 }
-.atlas[data-timed="true"] .atlas-panel {
-  max-height: calc(100% - 76px - var(--footer));
-}
 .atlas[data-chosen="true"] > .atlas-time {
   right: 372px;
 }

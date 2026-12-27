@@ -103,7 +103,7 @@ export function Atlas(props: Props) {
 
   const placeNow = (): Place => ({
     ...{ y: 0, spot: engine.current?.spot() },
-    day: day === period?.days ? undefined : day, // now stays now when the Hub grows
+    day: period === null || day === period.days ? undefined : day, // now stays now when the Hub grows
   });
   const move = (to: Partial<MapLink>) => onMove({ ...at, ...to }, placeNow());
   const titleOf = (key: string) => network.byKey.get(key)?.title ?? key;
@@ -158,10 +158,18 @@ export function Atlas(props: Props) {
     };
   }, [network]);
   useEffect(() => engine.current?.showDay(present), [present]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: another day is kept, once it stays
+  // another day is kept once it stays, and now and then while it plays
+  const keptAt = useRef(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: that it is another day is all it needs
   useEffect(() => {
     const { href } = window.location;
-    const timer = setTimeout(() => href === window.location.href && latest.current.keep(), 150);
+    const keepDay = () => {
+      if (href !== window.location.href) return;
+      keptAt.current = performance.now();
+      latest.current.keep();
+    };
+    if (performance.now() - keptAt.current > 500) return keepDay();
+    const timer = setTimeout(keepDay, 150);
     return () => clearTimeout(timer);
   }, [day]);
   useEffect(() => engine.current?.show(look), [look]);
@@ -201,7 +209,11 @@ export function Atlas(props: Props) {
       <Views
         at={view}
         linkOf={(view) => linkToHub({ ...at, view })}
-        onView={(to) => (to === null ? onGo(LIST) : move({ view: to }))}
+        onView={(to) => {
+          if (to !== null) return move({ view: to });
+          keep();
+          onGo(LIST);
+        }}
       />
       {/* biome-ignore lint/a11y/noStaticElementInteractions: it is the links within that are followed */}
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: and Enter on a link is a click */}

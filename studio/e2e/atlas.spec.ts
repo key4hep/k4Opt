@@ -310,3 +310,30 @@ test("the day stays while an entry is read, and leads to none that was not there
   await strip.getByRole("button", { name: "Now" }).click();
   await expect(slider).toBeFocused();
 });
+
+test("a Hub that has grown shows what is new, and a day that played is come back to", async ({
+  page,
+}) => {
+  await page.goto("./?hub");
+  await expect(map(page)).toBeVisible();
+  await page.waitForTimeout(400); // the place is kept
+  await publish(page, many);
+  await page.reload();
+  const strip = page.getByRole("group", { name: "The Hub over time" });
+  await expect(strip).toContainText("299 entries");
+
+  await strip.getByRole("button", { name: "Play" }).click();
+  await page.waitForTimeout(1200);
+  await view(page, "List").click();
+  await page.goBack();
+  await expect(strip).toBeVisible();
+  await expect(strip).not.toContainText("299 entries");
+});
+
+test("on a phone, the strip of time leaves the panel its size", async ({ page }) => {
+  await publish(page, many);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto(`./?hub&view=map&focus=${encodeURIComponent(many.problems[3].key)}`);
+  const [box, field] = [await panel(page).boundingBox(), await find(page).boundingBox()];
+  expect(box?.y).toBeGreaterThan((field?.y ?? 999) + (field?.height ?? 0) + 100);
+});
