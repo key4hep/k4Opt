@@ -137,12 +137,12 @@
   background: var(--sunken);
 }
 
-/* Finding an entry: the field opens to a sheet with what is found */
+/* Finding an entry: a small field, which grows when it is used and opens to a sheet with what is found */
 .atlas-find {
   z-index: 2;
   top: 14px;
   right: 16px;
-  width: 340px;
+  width: 220px;
   overflow: hidden;
   border: 1px solid var(--edge);
   border-radius: 10px;
@@ -150,7 +150,7 @@
   box-shadow: var(--float);
   transition: width 0.22s cubic-bezier(0.2, 0.8, 0.3, 1);
 }
-.atlas-find[data-asked="true"] {
+.atlas-find:is(:focus-within, [data-asked="true"]) {
   width: 440px;
   border-radius: 14px;
   box-shadow: var(--shadow);
@@ -165,8 +165,9 @@
   height: 32px;
   padding: 0 7px 0 12px;
   color: var(--muted);
+  transition: height 0.22s cubic-bezier(0.2, 0.8, 0.3, 1);
 }
-.atlas-find[data-asked="true"] label {
+.atlas-find:is(:focus-within, [data-asked="true"]) label {
   height: 44px;
   padding-inline: 16px;
 }
@@ -184,7 +185,7 @@
   color: var(--text);
   font: inherit;
 }
-.atlas-find[data-asked="true"] input {
+.atlas-find:is(:focus-within, [data-asked="true"]) input {
   font-size: 15px;
 }
 .atlas-find ::placeholder {
@@ -644,7 +645,7 @@
     left: 16px;
     width: auto;
   }
-  .atlas-find[data-asked="true"] {
+  .atlas-find:is(:focus-within, [data-asked="true"]) {
     width: auto;
   }
   .atlas-legend {

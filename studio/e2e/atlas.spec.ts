@@ -452,6 +452,16 @@ test("on a phone, the strip of time leaves the panel its size", async ({ page })
   expect(box?.y).toBeGreaterThan((field?.y ?? 999) + (field?.height ?? 0) + 100);
 });
 
+test("the search is small, and grows while it is used", async ({ page }) => {
+  await page.goto("./?hub");
+  const width = async () => (await page.locator(".atlas-find").boundingBox())?.width ?? 0;
+  expect(await width()).toBeLessThan(250);
+  await find(page).click();
+  await expect.poll(width).toBeGreaterThan(400);
+  await map(page).focus();
+  await expect.poll(width).toBeLessThan(250);
+});
+
 test("the arrow keys go through what is found, and all of it is one step away", async ({
   page,
 }) => {
