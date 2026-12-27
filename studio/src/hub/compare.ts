@@ -40,6 +40,9 @@ const said = (value: unknown) => (typeof value === "string" ? value : null);
 /** The file of `path/to/file.py:Class`; `null` for a class of an installed package. */
 const fileOf = (reference: string | null | undefined) =>
   /^(.+\.py):[^:]+$/.exec(reference ?? "")?.[1] ?? null;
+/** Whether it is a class of an installed package, `package.module:Class`, which k4OptHub does not hold. */
+const isInstalled = (reference: string | null | undefined) =>
+  fileOf(reference) === null && (reference ?? "").includes(":");
 
 /** `helper` seen from the directory of `file`: `a/b.py` and `../c.py` give `c.py`. */
 function beside(file: string, helper: string): string {
@@ -51,15 +54,18 @@ function beside(file: string, helper: string): string {
   return path.join("/");
 }
 
-/** The code a run recorded as `source`, which k4OptHub has in `file` now, with what it imports. */
-function codeOf(source: Fields, file: string | null, name: string): Recorded[] {
+/** The code a run recorded as `source`, which k4OptHub names as `reference` now, with what it imports. */
+function codeOf(source: Fields, reference: string | null | undefined, name: string): Recorded[] {
+  const file = fileOf(reference);
+  const mayBeOutside = isInstalled(reference);
   const helpers = Object.entries(part(source.helpers));
   return [
-    { path: file, name, sha256: said(source.sha256) },
+    { path: file, name, sha256: said(source.sha256), mayBeOutside },
     ...helpers.map(([helper, sha256]) => ({
       path: file === null ? null : beside(file, helper),
       name: `${helper}, imported by ${name}`,
       sha256: said(sha256),
+      mayBeOutside,
     })),
     // modules from other directories: by name, not by path
     ...Object.entries(part(source.elsewhere)).map(([module, sha256]) => ({
@@ -86,12 +92,7 @@ function recordedBy(study: Fields, bindings: Binding[], strategies: (string | nu
   const code = Object.entries(part(study.implementations)).flatMap(([name, held]) => {
     const { source } = part(held);
     const binding = bindings.find((each) => each.binding === name);
-    const file = fileOf(binding?.implementation);
-    const files = codeOf(part(source), file, `Code of ${name}`);
-    // one of an installed package, which k4OptHub does not hold
-    return binding && file === null
-      ? files.map((each) => ({ ...each, mayBeOutside: true }))
-      : files;
+    return codeOf(part(source), binding?.implementation, `Code of ${name}`);
   });
   const own: Recorded[] = [];
   let level = part(study.optimization);
@@ -99,7 +100,7 @@ function recordedBy(study: Fields, bindings: Binding[], strategies: (string | nu
     const strategy = part(level.strategy);
     if (said(strategy.class) !== null)
       own.push(
-        ...codeOf(part(strategy.source), fileOf(strategies[i]), `Strategy ${strategy.class}`),
+        ...codeOf(part(strategy.source), strategies[i], `Strategy ${strategy.class}`),
         ...filesOf(strategy.files),
       );
     level = part(level.inner);
@@ -168,7 +169,11 @@ export function compare(hub: Hub, study: Fields): Comparison {
         add("moved", free);
       } else add("removed", known);
     } else if (all.length === 1) add("same", all[0] ?? known);
-    else add(all.length > 1 || mayBeOutside ? "unknown" : "removed", known);
+    else {
+      add(all.length > 1 || mayBeOutside ? "unknown" : "removed", known);
+      // it is one of these, so none of them can be called new
+      for (const each of all) add("unknown", each);
+    }
   }
   const added = isWhole(study, recorded) ? "added" : "unknown";
   for (const path of now) add(added, path);

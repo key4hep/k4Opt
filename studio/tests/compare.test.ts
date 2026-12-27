@@ -162,7 +162,7 @@ describe("a published run compared with k4OptHub", () => {
     const hub = hubOf({ ...SAME, "samples/steering.py": "22222222" });
     expect(changes(hub, study).verdict).toBe("same");
     const copies = { ...SAME, "samples/a.py": "22222222", "samples/b.py": "22222222" };
-    expect(changes(hubOf(copies), study).verdict).not.toBe("same");
+    expect(changes(hubOf(copies), study).verdict).toBe("unknown");
   });
 
   it("compares a strategy of the study's own", () => {
@@ -177,5 +177,9 @@ describe("a published run compared with k4OptHub", () => {
     expect(changes(hubOf(files), study).verdict).toBe("same");
     const other = { ...SAME, "strategies/mine.py": "44444444" };
     expect(changes(hubOf(other), study).verdict).toBe("different");
+    // one of an installed package, which k4OptHub cannot hold
+    study.optimization = study.optimization.inner;
+    expect(changes(hubOf(SAME, "package.search:Mine"), study).verdict).toBe("unknown");
+    expect(changes(hubOf(SAME), study).verdict).toBe("different");
   });
 });
