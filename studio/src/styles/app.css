@@ -1363,11 +1363,14 @@ tr:focus-visible {
   counter-increment: step;
 }
 .run-again h4 {
-  margin: 0;
+  margin: 14px 0 0;
   font-size: 13px;
   font-weight: 600;
 }
-.run-again h4::before {
+.run-again li h4 {
+  margin: 0;
+}
+.run-again li h4::before {
   content: counter(step) ". ";
 }
 .run-again pre {

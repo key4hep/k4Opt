@@ -18,14 +18,17 @@ const TITLES: Record<string, string> = { simulation: "Simulate", reconstruction:
 export function RunAgain(props: { level: Level; trial: Trial; rerun: Rerun }) {
   const { level, trial, rerun } = props;
   const [isOpen, setOpen] = useState(false);
-  const [held, setHeld] = useState<Commands | string | null>(null);
+  const [found, setFound] = useState<{ of: Rerun; held: Commands | string } | null>(null);
+  const held = found?.of === rerun ? found.held : null;
   useEffect(() => {
     if (!isOpen) return;
     let isWanted = true;
-    setHeld(null); // asked for again, also after they could not be read
+    const put = (held: Commands | string) => isWanted && setFound({ of: rerun, held });
+    // asked for again after they could not be read; else they and the sample chosen stay
+    setFound((before) => (typeof before?.held === "string" ? null : before));
     rerun.load().then(
-      (commands) => isWanted && setHeld(commands),
-      (error) => isWanted && setHeld(refusal(error)),
+      (commands) => put(commands),
+      (error) => put(refusal(error)),
     );
     return () => {
       isWanted = false;
@@ -37,19 +40,18 @@ export function RunAgain(props: { level: Level; trial: Trial; rerun: Rerun }) {
         <summary>
           <h3>Run this trial yourself</h3>
         </summary>
-        {isOpen &&
-          (held === null ? (
-            <p className="note">Loading…</p>
-          ) : typeof held === "string" ? (
-            <p className="note">{held}</p>
-          ) : (
-            <Runs
-              commands={held}
-              study={level.results.id}
-              path={[...level.results.scope.path, trial.number]}
-              isChecked={rerun.isChecked}
-            />
-          ))}
+        {held === null ? (
+          <p className="note">Loading…</p>
+        ) : typeof held === "string" ? (
+          <p className="note">{held}</p>
+        ) : (
+          <Runs
+            commands={held}
+            study={level.results.id}
+            path={[...level.results.scope.path, trial.number]}
+            isChecked={rerun.isChecked}
+          />
+        )}
       </details>
     </section>
   );

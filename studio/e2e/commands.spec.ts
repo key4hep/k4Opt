@@ -101,6 +101,20 @@ test("values are named where a changed file is not there", async ({ page }) => {
   await expect(section(page)).toContainText("Ask the author which values k4Opt set in it.");
 });
 
+test("folded and unfolded again, the sample chosen stays", async ({ page }) => {
+  const two = structuredClone(commands);
+  const samples = two.runs[id]["0"];
+  samples.other = structuredClone(samples.pi0_50gev);
+  await open(page, { ...grid, commands: two });
+  await unfold(page);
+  await section(page).getByLabel("Sample").selectOption("other");
+  await expect(section(page)).toContainText("cd trial-0-other");
+  await unfold(page);
+  await expect(section(page).locator("details")).not.toHaveAttribute("open");
+  await unfold(page);
+  await expect(section(page)).toContainText("cd trial-0-other");
+});
+
 test("without any command there is nothing to prepare, only why", async ({ page }) => {
   const none = structuredClone(commands);
   none.runs[id]["0"].pi0_50gev.steps = [
@@ -112,6 +126,10 @@ test("without any command there is nothing to prepare, only why", async ({ page 
   await expect(section(page).getByText("No command:")).toHaveCount(2);
   await expect(section(page)).not.toContainText("Prepare a folder");
   await expect(section(page)).not.toContainText("Same settings.");
+  // whose numbers are of the steps to follow
+  const titles = section(page).locator("h4");
+  for (const title of await titles.all())
+    expect(await title.evaluate((h4) => getComputedStyle(h4, "::before").content)).toBe("none");
 });
 
 test("a file without commands has no such section, and one of no use says so", async ({ page }) => {
