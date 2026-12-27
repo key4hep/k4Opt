@@ -56,7 +56,8 @@ samples, or the directory of a study.
 - **How entries are connected** is worked out in `src/hub/connections.ts`, both ways, from what the entries name
   themselves: `problem` of a configuration, `sampleFiles` and `bindings` of a problem, `includes` of a sample file.
   The pages, the search and "Recipe in k4OptHub" all ask it. `files` only lists what a recipe is made of and is no
-  connection. An entry that is named but not in the Hub is shown as such.
+  connection. An entry that is named but not in the Hub is shown as such. A row of the list and the page of its entry
+  say how much uses it in the same words (`connectedText` in `src/hub/Connected.tsx`).
 - **The map of the Hub** (`&view=map`, `columns` or `groups`; `&focus=KEY` chooses an entry, `&kind=KIND` highlights a
   kind) shows the same connections (`src/hub/atlas/`): `network.ts` makes marks and lines of the entries, `places.ts`
   arranges them, `names.ts` finds room for their names and `engine.ts` draws it all on a canvas, with the running
