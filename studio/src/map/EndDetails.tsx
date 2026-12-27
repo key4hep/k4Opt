@@ -20,10 +20,12 @@ function goalOf({ kind, isUp, bound, title }: End): string {
   return isUp ? "Maximize" : "Minimize";
 }
 
-/** The objective of `study` that a part of the map stands for: a constraint may ask for the metric of
- * one, too. */
+/** The objective of `study` that a part of the map leads to; `null` for a constraint, also one on the
+ * metric of an objective: it leads to the constraints. */
 const objectiveIn = ({ study }: Place, end: End) =>
-  study.objectives.some((o) => o.label === end.label) ? end.label : null;
+  end.kind !== "constraint" && study.objectives.some((o) => o.label === end.label)
+    ? end.label
+    : null;
 
 export function EndDetails({ model, thing, onSelect, reader }: Props) {
   const { group, pass } = thing;

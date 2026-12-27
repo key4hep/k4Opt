@@ -28,14 +28,15 @@ export interface Reader {
 /** The trial shown at one level, and the one of the level above it was tried for. */
 export interface Place {
   study: Results;
-  /** `null` if the study has none, or not yet. */
+  /** `null` if the study has none, or the reader selected none. */
   trial: Trial | null;
   /** Whether nobody asked for it. */
   isFirst: boolean;
   above: Place | null;
 }
 
-/** The trial shown at `depth`: `null` where the trial above it has no study of its own there. */
+/** The trial shown at `depth`: `null` where the trial above it has no study of its own there, or none
+ * is selected above. */
 export function placeAt(reader: Reader, depth: number): Place | null {
   const way = wayTo(reader.level);
   let level = way[0];
@@ -44,10 +45,12 @@ export function placeAt(reader: Reader, depth: number): Place | null {
     const { results } = level;
     // on the way to the study the results show, it is the trial they were entered through
     const next = way[at]?.results.id === results.id ? way[at + 1] : undefined;
-    const selected = reader.trials.get(results.id) ?? null;
-    const number = next?.above?.trial.number ?? selected ?? firstOf(level);
+    // `null` where the reader selected none; without an entry they were never there
+    const selected = reader.trials.get(results.id);
+    const number =
+      next?.above?.trial.number ?? (selected === undefined ? firstOf(level) : selected);
     const trial = results.trials.find((each) => each.number === number) ?? null;
-    const isAsked = next !== undefined || (selected !== null && reader.chosen.has(results.id));
+    const isAsked = next !== undefined || (selected !== undefined && reader.chosen.has(results.id));
     place = { study: results, trial, isFirst: !isAsked, above: place };
     if (at === depth) return place;
     level = trial?.inner ? reader.levels.get(trial.inner.id) : undefined;
@@ -91,6 +94,12 @@ export interface Tally {
   /** Trials that never came to it. */
   missing: number;
 }
+
+/** Whether any trial was recorded at `depth`, in any study there. */
+export const hasTrials = (levels: Levels, depth: number) =>
+  [...levels.values()].some(
+    ({ results }) => results.scope.level === depth && results.trials.length > 0,
+  );
 
 /** What became of the tasks `labels` in every trial at `depth`, of every study there. */
 export function tallyOf(levels: Levels, depth: number, labels: readonly string[]): Tally {

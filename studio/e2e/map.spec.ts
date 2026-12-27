@@ -504,6 +504,27 @@ function twinned() {
   return study;
 }
 
+test("an evaluator leads to what its metrics decide for the sample chosen alone", async ({
+  page,
+}) => {
+  const study = twinned();
+  await openFile(page, study);
+  await openAll(page);
+  const evaluator = study.map.nodes.find(
+    (n: { kind: string; sample?: string }) => n.kind === "evaluator" && n.sample !== null,
+  );
+  await card(page, evaluator.id).click();
+  const uses = details(page).locator("dd li small");
+  const measured = study.map.edges.filter(
+    (e: { kind: string; source: string }) => e.kind === "measures" && e.source === evaluator.id,
+  );
+  await expect(uses).toHaveCount(measured.length);
+  await expect(uses.filter({ hasText: "A second sample" })).toHaveCount(0);
+  await details(page).getByRole("combobox", { name: "Sample" }).selectOption("twin");
+  await expect(uses.filter({ hasText: "A second sample" })).toHaveCount(measured.length);
+  await expect(uses).toHaveCount(measured.length);
+});
+
 test("alike samples shown each have their names and events clear of their dots, and a card each of what decides", async ({
   page,
 }) => {
@@ -636,20 +657,27 @@ test("the trial chosen on the map is the one of the results, and the way to an o
 });
 
 test("a constraint leads to those of the trial", async ({ page }) => {
-  const study = read("../tests/fixtures/synthetic.json");
-  study.study.optimization.objectives = study.study.optimization.objectives.slice(1);
-  study.map.nodes = study.map.nodes.filter(
-    (n: { id: string }) => n.id !== "0/objective:test.trade_off/analysis/a",
-  );
-  study.map.edges = study.map.edges.filter(
-    (e: { target: string }) => e.target !== "0/objective:test.trade_off/analysis/a",
-  );
-  for (const node of study.map.nodes) if (node.kind === "objective") node.defined[2] = 0;
-  await openFile(page, study);
+  // its metric is that of an objective, too
+  await openFile(page, file("../tests/fixtures/synthetic.json").toString());
   await openAll(page);
   await card(page, "0/constraint:test.trade_off/analysis/a").click();
   await details(page).getByRole("button", { name: "View in Results" }).click();
   await expect(page.getByRole("heading", { name: "Constraints" })).toBeFocused();
+});
+
+test("no trial is shown on the map where none is selected in the results", async ({ page }) => {
+  await openFile(page, file(GRID).toString());
+  await views(page).getByRole("button", { name: "Results" }).click();
+  await selectedRow(page).click();
+  await expect(selectedRow(page)).toHaveCount(0);
+  await views(page).getByRole("button", { name: "Study" }).click();
+  await openAll(page);
+  await card(page, "0/pi0_50gev/simulation").click();
+  await expect(trialOf(page)).toHaveValue("");
+  await expect(details(page)).not.toContainText("The first on the Pareto front.");
+  await expect(details(page)).toContainText("4 runs, 8 reuses");
+  await trialOf(page).selectOption("4");
+  await expect(details(page)).toContainText("Reused an earlier simulation");
 });
 
 test("each trial of a nested study has settings of its own on the map", async ({ page }) => {

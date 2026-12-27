@@ -78,6 +78,27 @@ describe("the trial the details show", () => {
     expect(placeAt(reader, 1)?.study.id).toBe(inner(1));
   });
 
+  it("is none where none is selected, and none is one to select", () => {
+    const { top, reader } = readerOf(nested, [[nested.study.id, null]]);
+    expect(placeAt(reader, 0)).toMatchObject({ trial: null, isFirst: false });
+    expect(placeAt(reader, 1)).toBeNull();
+    const none: [string, null][] = [[top.id, null]];
+    const outer = pageOf(nested, "0/gamma/simulation", none);
+    expect(outer.html).toContain(
+      '<option value="" disabled="" selected="">Select a trial</option>',
+    );
+    expect(outer.text).not.toMatch(/Execution (Ran|Reused|Not)|The first/);
+    expect(outer.text).toContain("Execution statistics");
+    // the settings of a step are those of a trial, to select first
+    const step = pageOf(nested, "1/gamma/simulation", none);
+    expect(step.text).toContain("Trial Select a trial");
+    expect(step.text).toContain("Execution statistics");
+    // none of the settings, of the trial shown
+    const { reader: at } = readerOf(nested, [[inner(0), null]], inner(0));
+    expect(placeAt(at, 0)?.trial?.number).toBe(0);
+    expect(placeAt(at, 1)?.trial).toBeNull();
+  });
+
   it("stays the one selected when it failed", () => {
     const grid = read("grid");
     const trial = grid.trials[5];

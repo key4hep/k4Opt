@@ -102,8 +102,9 @@ export interface End {
   title: string;
   /** The label of the metric, as the trials record it: `[sample/]evaluator/stage/metric`. */
   label: string;
-  /** The evaluator and the metric of it that it asks for, as the study names them. */
+  /** The evaluator, and the stage and metric of it that it asks for, as the study names them. */
   evaluator: string;
+  stage: string;
   metric: string;
   /** The sample it is measured on, if of one. */
   sample: string | null;
@@ -534,6 +535,7 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
     const about = {
       label: labelOf(held),
       evaluator: String(held.evaluator),
+      stage: String(held.stage),
       metric: String(held.metric),
       sample: typeof sample === "string" ? sample : null,
       asks: canonical([node.kind, rest]),

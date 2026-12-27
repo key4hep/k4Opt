@@ -80,7 +80,7 @@ one, in order from the top: its best settings are found first, then what the stu
   this** follows one direction alone.
 - A **simulation** or **reconstruction** also shows one trial: its parameter values, what they set there, and whether
   the stage ran, failed or reused an earlier output. Choose the trial in the list. It is the one selected in
-  **Results**, too. **Execution statistics** counts the runs of the whole study.
+  **Results**, too; with none selected there, select one here. **Execution statistics** counts the runs of the whole study.
 - In a nested study, a tuning step shows one of the settings tried for that trial, at first the one that was chosen.
 - An **objective** or **constraint** says what it asks for and which metric of which evaluator measures it. **View in
   Results** shows it for the same trial.

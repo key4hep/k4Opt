@@ -10,6 +10,7 @@ import { GLYPHS, type Model, some, type Thing } from "./model";
 import { type Row, RowSection, Rows, shown } from "./Rows";
 import { type MapNode, resolve } from "./read";
 import {
+  hasTrials,
   outcomeOf,
   type Place,
   placeAt,
@@ -108,9 +109,9 @@ function stageRows(model: Model, node: MapNode, sample: string | null): Row[] {
   return rows;
 }
 
-/** How an evaluator is set up. */
+/** How an evaluator is set up; `node` is the one of the sample chosen. */
 function evaluatorRows({ model, thing, things, node, onSelect }: Props): Row[] {
-  const { evaluator, pass } = thing;
+  const { evaluator } = thing;
   if (evaluator === undefined) return [];
   const held = settingsAt(model, node.defined);
   const { stage, collections, settings } = held;
@@ -120,6 +121,9 @@ function evaluatorRows({ model, thing, things, node, onSelect }: Props): Row[] {
   );
   const metrics = model.metrics.get(evaluator.title) ?? [];
   const source = model.sources.get(evaluator.title);
+  const decides = model.map.edges
+    .filter((e) => e.kind === "measures" && e.source === node.id)
+    .flatMap((e) => things.get(e.target) ?? []);
   return [
     [
       "Reads",
@@ -135,10 +139,7 @@ function evaluatorRows({ model, thing, things, node, onSelect }: Props): Row[] {
       metrics.length > 0 && (
         <ul>
           {metrics.map(({ metric, stage, unit }) => {
-            const uses = [...things.values()].filter(
-              ({ end, pass: at }) =>
-                end?.evaluator === evaluator.title && end.metric === metric && at === pass,
-            );
+            const uses = decides.filter(({ end }) => end?.metric === metric && end.stage === stage);
             return (
               <li key={`${stage}/${metric}`}>
                 {metric}
@@ -214,6 +215,11 @@ function TrialPicker({ place, reader }: { place: Place; reader: Reader }) {
           value={trial?.number ?? ""}
           onChange={(event) => reader.onPick([study.id, Number(event.target.value)])}
         >
+          {trial === null && (
+            <option value="" disabled>
+              {above ? "Select a setting" : "Select a trial"}
+            </option>
+          )}
           {study.trials.map(({ number, outcome }) => (
             <option key={number} value={number}>
               {number}
@@ -223,7 +229,7 @@ function TrialPicker({ place, reader }: { place: Place; reader: Reader }) {
         </select>
         {first && <small>{first}</small>}
       </label>
-      <p className="candidate">{candidateText(place)}</p>
+      {trial && <p className="candidate">{candidateText(place)}</p>}
     </>
   );
 }
@@ -301,11 +307,10 @@ export function TaskDetails(props: Props) {
   const isRecorded = place !== null && place.study.trials.length > 0;
   const labels = thing.ids.map(taskOf);
   const bad = thing.kind === "evaluator" ? "without a valid result" : "failed";
-  // the settings of a tuning step are those tried for a trial, which may have none
-  const untried =
-    reader && runs && place === null && node.level ? placeAt(reader, node.level - 1)?.trial : null;
+  // the settings of a tuning step are those tried for a trial: it may have none, or not be selected
+  const above = reader && runs && place === null ? lastAbove(reader, node.level ?? 0) : null;
   const tally =
-    reader && isRecorded && node.level !== null
+    reader && runs && node.level !== null && hasTrials(reader.levels, node.level)
       ? tallyOf(reader.levels, node.level, [taskOf(id)])
       : null;
   const where: ReactNode = host
@@ -314,7 +319,9 @@ export function TaskDetails(props: Props) {
       ? "never: its output is a file"
       : node.given !== null && "never: its output is supplied";
   const rows = (
-    thing.kind === "evaluator" ? evaluatorRows(props) : stageRows(model, node, sample)
+    thing.kind === "evaluator"
+      ? evaluatorRows({ ...props, node: own })
+      : stageRows(model, node, sample)
   ).filter(
     ([, value]) => !(model.isSketch && typeof value === "string" && /\byours\b/.test(value)),
   );
@@ -338,7 +345,12 @@ export function TaskDetails(props: Props) {
           <Rows rows={trialRows(model, id, thing.title, place)} />
         </section>
       )}
-      {untried && <p>No settings are recorded for trial {untried.number}.</p>}
+      {above?.trial && <p>No settings are recorded for trial {above.trial.number}.</p>}
+      {reader && above?.trial === null && thing.kind === "stage" && (
+        <section>
+          <TrialPicker place={above} reader={reader} />
+        </section>
+      )}
       <RowSection title="Settings" rows={[...rows, ["Runs", where]]} />
       {tally && reader && node.level !== null && (
         <details className="statistics">
@@ -362,6 +374,15 @@ export function TaskDetails(props: Props) {
       )}
     </>
   );
+}
+
+/** The trial shown at the last level above `depth` that has one to show or to select. */
+function lastAbove(reader: Reader, depth: number): Place | null {
+  for (let at = depth - 1; at >= 0; at--) {
+    const place = placeAt(reader, at);
+    if (place !== null) return place.study.trials.length > 0 ? place : null;
+  }
+  return null;
 }
 
 /** How many trials were counted, and in how many studies. */
