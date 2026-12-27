@@ -190,3 +190,32 @@ test("with less motion wanted, the map stands still at once", async ({ page }) =
   const picture = () => map(page).screenshot();
   expect((await picture()).equals(await picture())).toBe(true);
 });
+
+test("the Hub as it was on a day", async ({ page }) => {
+  const strip = page.getByRole("group", { name: "The Hub over time" });
+  await page.goto("./?hub&view=map");
+  await expect(map(page)).toBeVisible();
+  await expect(strip).toHaveCount(0); // all came on one day
+
+  await publish(page, many);
+  const last = many.problems.toSorted((a: { added: string }, b: { added: string }) =>
+    b.added.localeCompare(a.added),
+  )[0];
+  await page.goto(`./?hub&view=map&focus=${encodeURIComponent(last.key)}`);
+  await expect(panel(page)).toBeVisible();
+  await expect(strip).toContainText("299 entries");
+  const day = strip.getByRole("slider", { name: "Day" });
+  await day.focus();
+  await page.keyboard.press("Home");
+  await expect(strip).not.toContainText("299 entries");
+  // an entry that was not there yet is no longer chosen
+  await expect(panel(page)).toHaveCount(0);
+  expect(focusOf(page)).toBeNull();
+  const count = () => strip.locator("p span").textContent();
+  const first = await count();
+  await strip.getByRole("button", { name: "Play" }).click();
+  await expect.poll(count).not.toBe(first);
+  await strip.getByRole("button", { name: "Pause" }).click();
+  await strip.getByRole("button", { name: "Now" }).click();
+  await expect(strip).toContainText("299 entries");
+});

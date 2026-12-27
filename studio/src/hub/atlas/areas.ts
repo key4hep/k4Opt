@@ -10,8 +10,13 @@ export const EDGE = 0.34;
 
 const REACH = { few: 92, some: 80, many: 50 };
 
-/** How dense the entries of `area` are, on a grid that begins at `x`, `y`. */
-export function densityOf({ keys }: Area, { places }: Plan, { size }: Network) {
+/** How dense the entries of `area` are, on a grid that begins at `x`, `y`; of those that are there. */
+export function densityOf(
+  { keys }: Area,
+  { places }: Plan,
+  { size }: Network,
+  isThere: (key: string) => boolean = () => true,
+) {
   const own = new Set(keys);
   const reach = REACH[size];
   const margin = reach * 3;
@@ -35,10 +40,13 @@ export function densityOf({ keys }: Area, { places }: Plan, { size }: Network) {
         values[at] = (values[at] ?? 0) + by;
       }
   };
-  for (const at of mine) add(at, 1, reach);
+  for (const key of keys) {
+    const at = isThere(key) ? places.get(key) : undefined;
+    if (at) add(at, 1, reach);
+  }
   // the others push the border away, so that no area seems to hold them
   for (const [key, at] of places)
-    if (!own.has(key) && at.x > x && at.x < right && at.y > y && at.y < bottom)
+    if (!own.has(key) && isThere(key) && at.x > x && at.x < right && at.y > y && at.y < bottom)
       add(at, -1.7, reach * 0.62);
   return { x, y, cell, columns, rows, values };
 }
@@ -52,10 +60,24 @@ export interface Cloud {
   w: number;
   h: number;
   title: Point;
+  /** Those of its entries that are there, and of all others: another picture is for others. */
+  id: string;
+  isEmpty: boolean;
 }
 
-export function cloudOf(area: Area, plan: Plan, network: Network, ink: Ink): Cloud {
-  const { x, y, cell, columns, rows, values } = densityOf(area, plan, network);
+/** Tells the pictures of an area on different days apart. */
+export const cloudId = ({ keys }: Area, there: ReadonlySet<string>) =>
+  `${keys.filter((key) => there.has(key)).length}/${there.size}`;
+
+export function cloudOf(
+  area: Area,
+  plan: Plan,
+  network: Network,
+  ink: Ink,
+  there: ReadonlySet<string>,
+): Cloud {
+  const isThere = (key: string) => there.has(key);
+  const { x, y, cell, columns, rows, values } = densityOf(area, plan, network, isThere);
   const [image, g] = sheet(columns, rows);
   const data = g.createImageData(columns, rows);
   const color = rgb(toneOf(ink, area.tone));
@@ -72,14 +94,18 @@ export function cloudOf(area: Area, plan: Plan, network: Network, ink: Ink): Clo
     data.data.set([...color, 255 * share * (area.tone === null ? 0.45 : 1)], i * 4);
   });
   g.putImageData(data, 0, 0);
+  const seen = area.keys.filter(isThere);
+  const title = titleOf(seen.length > 0 ? { ...area, keys: seen } : area, plan, network);
+  const size = { w: columns * cell, h: rows * cell };
   return {
     area,
     image,
     x,
     y,
-    w: columns * cell,
-    h: rows * cell,
-    title: titleOf(area, plan, network),
+    ...size,
+    title,
+    id: cloudId(area, there),
+    isEmpty: seen.length === 0,
   };
 }
 

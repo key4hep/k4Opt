@@ -30,6 +30,8 @@ import { Views } from "../Views";
 import { KINDS } from "../words";
 import { Engine } from "./engine";
 import { degreeOf, networkOf } from "./network";
+import { Timeline } from "./Timeline";
+import { hubAt, networkAt, periodOf } from "./time";
 import "../../styles/atlas.css";
 
 const CONTRIBUTE = "https://key4hep.github.io/k4Opt/hub/contribute/";
@@ -56,8 +58,25 @@ interface Props {
 }
 
 /** The entries of the Hub and how they are connected, on a map. */
-export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }: Props) {
-  const network = useMemo(() => networkOf(hub), [hub]);
+export function Atlas(props: Props) {
+  const { hub: today, entries, theme, at, isStep, onMove, onPlace, onGo } = props;
+  const network = useMemo(() => networkOf(today), [today]);
+  const period = useMemo(() => periodOf(today), [today]);
+  const [day, setDay] = useState(period?.days ?? 0);
+  // the day on which it became what it is on `day`
+  const since = useMemo(
+    () => Math.max(0, ...[...(period?.added.values() ?? [])].filter((each) => each <= day)),
+    [period, day],
+  );
+  const isToday = period === null || since === period.days;
+  const hub = useMemo(
+    () => (isToday || period === null ? today : hubAt(today, period, since)),
+    [today, period, since, isToday],
+  );
+  const present = useMemo(
+    () => (hub === today ? network : networkAt(hub, network)),
+    [hub, today, network],
+  );
   const chosen = useMemo(
     () => entriesOf(hub).find(({ key }) => key === at.focus) ?? null,
     [hub, at.focus],
@@ -123,6 +142,7 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
       engine.current = null;
     };
   }, [network]);
+  useEffect(() => engine.current?.showDay(present), [present]);
   useEffect(() => engine.current?.show(look), [look]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the theme has set the colors it reads
   useEffect(() => engine.current?.recolor(), [theme]);
@@ -130,8 +150,11 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
   useEscape("window", main, chosen || kind ? () => choose(null) : null);
 
   const found = useMemo(
-    () => (query.trim() === "" ? [] : search(entries, query)),
-    [entries, query],
+    () =>
+      query.trim() === ""
+        ? []
+        : search(entries, query).filter(({ entry }) => present.byKey.has(entry.key)),
+    [entries, query, present],
   );
   const open = (key: string) => {
     onPlace(placeNow());
@@ -146,7 +169,7 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
   const point = (event: PointerEvent) => engine.current?.hint(keyAt(event));
 
   return (
-    <main ref={main} className="atlas" data-chosen={chosen !== null}>
+    <main ref={main} className="atlas" data-chosen={chosen !== null} data-timed={period !== null}>
       <h1 className="hidden">Map of the Hub</h1>
       <Views
         at={view}
@@ -245,7 +268,7 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
           <h2 ref={title} tabIndex={-1}>
             {chosen.title}
           </h2>
-          <p>{network.byKey.get(chosen.key)?.line}</p>
+          <p>{present.byKey.get(chosen.key)?.line}</p>
           <a
             className="button primary"
             href={linkToHub({ key: chosen.key })}
@@ -273,12 +296,12 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
             >
               <KindMark kind={each} />
               {KINDS[each].many}{" "}
-              <span>{network.marks.filter((mark) => mark.kind === each).length}</span>
+              <span>{present.marks.filter((mark) => mark.kind === each).length}</span>
             </button>
           ))}
         </div>
         <p>
-          {at.focus !== null && !chosen ? (
+          {at.focus !== null && !network.byKey.has(at.focus) ? (
             <>
               <code>{at.focus}</code> is not in the Hub.
             </>
@@ -308,6 +331,22 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
           +
         </button>
       </div>
+      {period && (
+        <Timeline
+          hub={today}
+          period={period}
+          day={day}
+          entries={present.marks.length}
+          onDay={(to) => {
+            setDay(to);
+            // an entry that was not there yet cannot stay chosen
+            if (chosen && (period.added.get(chosen.key) ?? 0) > to) {
+              setPast([]);
+              move({ focus: null });
+            }
+          }}
+        />
+      )}
     </main>
   );
 }

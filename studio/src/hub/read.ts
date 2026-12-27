@@ -40,6 +40,8 @@ interface Item {
   /** What it is found by: the name an evaluator declares, the path of anything else. */
   key: string;
   title: string;
+  /** The day it was added, `YYYY-MM-DD`; `null` if the history does not say. */
+  added: string | null;
 }
 
 export interface Study extends Item {
@@ -192,7 +194,15 @@ function item(held: Fields, where: string) {
   return {
     key: text(held.key, `${where}'s key`),
     title: text(held.title, `${where}'s title`),
+    added: optional(held.added, `${where}'s added`, date),
   };
+}
+
+function date(value: unknown, where: string): string {
+  const found = text(value, where);
+  if (!/^\d{4}-\d\d-\d\d$/.test(found) || Number.isNaN(Date.parse(found)))
+    throw new ReadError(`${where} is no date`);
+  return found;
 }
 
 function plan(value: unknown, where: string): Plan {

@@ -19,6 +19,12 @@ export function manyOf(
     written.evaluators[0],
   ];
   const list = (n: number, of: (i: number) => Any) => Array.from({ length: n }, (_, i) => of(i));
+  /** A day within three years from the one the real entries came. */
+  const dayOf = (key: string) => ({
+    added: new Date(Date.parse("2026-12-05") + Math.floor(1095 * hash(`added ${key}`)) * 86_400_000)
+      .toISOString()
+      .slice(0, 10),
+  });
   /** One of a list, the first more often; the last third never. */
   const pick = (from: Any[], seed: string) =>
     from[Math.floor(hash(seed) ** 2.2 * from.length * 0.66)].key;
@@ -26,12 +32,14 @@ export function manyOf(
     samples: list(n.samples, (i) => ({
       ...samples,
       key: `samples/set_${i}.yaml`,
+      ...dayOf(`samples/set_${i}.yaml`),
       title: `Photons of set ${i}, 1–${10 + i} GeV`,
       includes: i === 1 ? [`samples/set_${n.samples - 1}.yaml`] : [],
     })),
     evaluators: list(n.evaluators, (i) => ({
       ...evaluator,
       key: `made.up_${i}`,
+      ...dayOf(`made.up_${i}`),
       title: `Measurement ${i} of the energy in isolated showers`,
       roles: [],
     })),
@@ -45,6 +53,7 @@ export function manyOf(
     return {
       ...problem,
       key: `problems/made_up_${i}.yaml`,
+      ...dayOf(`problems/made_up_${i}.yaml`),
       name: `made-up-${i}`,
       title: `Layer depths ${i} of the ${model.split("_")[0]} ${PARTS[i % PARTS.length]}`,
       geometry: `FCCee/x/compact/${model}/${model}.xml`,
@@ -60,6 +69,7 @@ export function manyOf(
   const studies = list(n.studies, (i) => ({
     ...study,
     key: `studies/made_up_${i}`,
+    ...dayOf(`studies/made_up_${i}`),
     title: `Which layers are best? Study ${i} of a made-up detector`,
     configurations: [
       {

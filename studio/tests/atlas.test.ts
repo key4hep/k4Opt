@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { densityOf, EDGE } from "../src/hub/atlas/areas";
 import { type Dot, dotsOf, type Frame, fitTo } from "../src/hub/atlas/camera";
 import { boxAt, placeNames } from "../src/hub/atlas/names";
 import { connectedTo, networkOf } from "../src/hub/atlas/network";
 import { planOf } from "../src/hub/atlas/places";
+import { barsOf, dateText, hubAt, networkAt, periodOf } from "../src/hub/atlas/time";
 import { partsOf, problemsNamed, usesOf } from "../src/hub/connections";
 import { ARRANGEMENTS } from "../src/hub/link";
 import { entriesOf, readHub } from "../src/hub/read";
@@ -109,5 +110,44 @@ describe.each(Object.entries(HUBS))("the map of a Hub %s", (_, data) => {
         if (key === null) expect(boxes.length > 0).toBe(network.size !== "many" || zoom > 1);
       }
     }
+  });
+});
+
+describe("the Hub over time", () => {
+  const hub = readHub(HUBS["of 299"]);
+  const today = networkOf(hub);
+  const period = periodOf(hub);
+  if (!period) throw new Error("no time has passed");
+  const at = (day: number) => networkAt(hubAt(hub, period, day), today);
+
+  it("ends with the Hub of today, and has nothing to show of a single day", () => {
+    expect(at(period.days)).toEqual(today);
+    expect(periodOf(readHub(written))).toBeNull();
+    expect(dateText(period, 0)).toMatch(/^\d+ \w+ 202\d$/);
+  });
+
+  it("only grows, and connects two entries once both are there", () => {
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let before = new Set<string>();
+    for (const day of [0, 100, 400, 800, period.days]) {
+      const { byKey, lines } = at(day);
+      const isThere = (key: string) => (period.added.get(key) ?? 0) <= day;
+      expect([...byKey.keys()].sort()).toEqual(
+        today.marks.flatMap(({ key }) => (isThere(key) ? key : [])),
+      );
+      expect([...before].every((key) => byKey.has(key))).toBe(true);
+      expect(new Set(lines.map(({ id }) => id))).toEqual(
+        new Set(today.lines.filter((l) => isThere(l.from) && isThere(l.to)).map(({ id }) => id)),
+      );
+      before = new Set(byKey.keys());
+    }
+    expect(warned).not.toHaveBeenCalled(); // what came later is no missing entry
+    warned.mockRestore();
+  });
+
+  it("counts every entry in one bar", () => {
+    const bars = barsOf(hub, period, 36);
+    const sum = bars.reduce((sum, bar) => sum + Object.values(bar).reduce((a, b) => a + b), 0);
+    expect(sum).toBe(299);
   });
 });
