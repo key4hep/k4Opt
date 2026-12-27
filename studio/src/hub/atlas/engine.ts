@@ -46,6 +46,8 @@ export interface Spot {
   x: number;
   y: number;
   zoom: number;
+  /** Whether the map is fitted to the window, which the reader has not changed. */
+  isFitted: boolean;
 }
 
 interface Events {
@@ -129,6 +131,8 @@ export class Engine {
   private last = 0;
   private namedAt = 0;
   private isChanged = true;
+  /** Pixels of the canvas for one of the page. */
+  private sharpness = 1;
 
   private touches = new Map<number, Point>();
   private press: { at: Point; camera: Camera; isMoved: boolean; isPinch: boolean } | null = null;
@@ -165,7 +169,7 @@ export class Engine {
     this.arrange(true);
     if (spot) {
       const { width, height } = this.frame;
-      this.isFitted = false;
+      this.isFitted = spot.isFitted;
       this.see({
         z: spot.zoom,
         x: width / 2 - spot.x * spot.zoom,
@@ -174,10 +178,15 @@ export class Engine {
     }
     this.listen();
     this.sizes.observe(canvas);
-    void document.fonts.load(`500 12px ${FONT}`).then(() => {
-      this.names.clear();
-      this.wake();
-    });
+    this.watchSharpness();
+    document.fonts.load(`500 12px ${FONT}`).then(
+      () => {
+        if (this.stop.signal.aborted) return;
+        this.names.clear();
+        this.wake();
+      },
+      () => {}, // the names stay in the font that is there
+    );
   }
 
   destroy() {
@@ -229,7 +238,7 @@ export class Engine {
   spot(): Spot {
     const { width, height } = this.frame;
     const { x, y, z } = this.flight?.to ?? this.frame.camera;
-    return { x: (width / 2 - x) / z, y: (height / 2 - y) / z, zoom: z };
+    return { x: (width / 2 - x) / z, y: (height / 2 - y) / z, zoom: z, isFitted: this.isFitted };
   }
 
   // ------------------------------------------------------------------------------------ arrangement
@@ -345,12 +354,13 @@ export class Engine {
     }
   }
 
-  private nearer(by: number, at: Point, ms = 0) {
+  /** Zooms, and brings what was at `from` to `at`. */
+  private nearer(by: number, at: Point, ms = 0, from = at) {
     const { camera, whole } = this.frame;
     const base = this.flight?.to ?? camera;
     const z = clamp(base.z * by, whole * 0.6, Math.max(2.4, whole * 9));
     const k = z / base.z;
-    const to = { z, x: at.x - (at.x - base.x) * k, y: at.y - (at.y - base.y) * k };
+    const to = { z, x: at.x - (from.x - base.x) * k, y: at.y - (from.y - base.y) * k };
     this.isFitted = false;
     if (ms > 0) this.fly(to, ms);
     else this.see(to);
@@ -362,26 +372,42 @@ export class Engine {
     frame.width = Math.max(1, canvas.clientWidth);
     frame.height = Math.max(1, canvas.clientHeight);
     this.footer = Number.parseFloat(getComputedStyle(canvas).getPropertyValue("--footer")) || 0;
-    const dots = this.sharpness();
+    this.sharpness = sharpnessNow();
     for (const each of [canvas, this.light]) {
-      each.width = frame.width * dots;
-      each.height = frame.height * dots;
+      each.width = frame.width * this.sharpness;
+      each.height = frame.height * this.sharpness;
     }
   }
 
-  private sharpness = () => Math.min(2, window.devicePixelRatio || 1);
+  /** Another screen may be sharper, with the page as large as before. */
+  private watchSharpness() {
+    const { signal } = this.stop;
+    const changed = () => {
+      this.resize();
+      this.watchSharpness();
+    };
+    window
+      .matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`)
+      .addEventListener("change", changed, { once: true, signal });
+  }
 
   private resize() {
     const { canvas, frame } = this;
-    if (canvas.clientWidth === frame.width && canvas.clientHeight === frame.height) return;
+    const isAsSharp = this.sharpness === sharpnessNow();
+    if (canvas.clientWidth === frame.width && canvas.clientHeight === frame.height && isAsSharp)
+      return;
     const { x, y, zoom } = this.spot();
     this.measure();
+    if (!isAsSharp) this.names.clear();
     frame.whole = this.fitted(this.dots, false).z;
     this.see(
       this.isFitted
         ? this.fitted(this.look.chosen === null ? this.dots : this.around())
         : { z: zoom, x: frame.width / 2 - x * zoom, y: frame.height / 2 - y * zoom },
     );
+    // at once: a new size has emptied the canvas, which would be seen until the next frame
+    cancelAnimationFrame(this.request);
+    this.tick(performance.now());
   }
 
   // --------------------------------------------------------------------------------------- one frame
@@ -525,7 +551,7 @@ export class Engine {
     const { width, height, camera, tilt } = frame;
     const { isDark } = ink;
     const isMany = frame.size === "many";
-    const sharpness = this.sharpness();
+    const { sharpness } = this;
     g.setTransform(sharpness, 0, 0, sharpness, 0, 0);
     g.clearRect(0, 0, width, height);
     if (isDark) {
@@ -665,7 +691,7 @@ export class Engine {
     const isOn = connected !== null && !this.still.matches && passed < LIGHT;
     if (!isOn && !this.isLit) return false;
     this.isLit = isOn;
-    const sharpness = this.sharpness();
+    const { sharpness } = this;
     over.setTransform(sharpness, 0, 0, sharpness, 0, 0);
     over.clearRect(0, 0, frame.width, frame.height);
     if (!isOn) return false;
@@ -787,7 +813,11 @@ export class Engine {
         const lines = event.deltaMode === 1 ? 16 : 1; // Firefox may count in lines
         const by = event.deltaY * lines * (event.ctrlKey ? 0.01 : 0.0016);
         this.flight = null;
-        this.nearer(Math.exp(-by), spot(event));
+        const at = spot(event);
+        this.nearer(Math.exp(-by), at);
+        // a drag goes on from here
+        if (this.press)
+          this.press = { ...this.press, at, camera: this.frame.camera, isMoved: true };
       },
       false,
     );
@@ -801,10 +831,11 @@ export class Engine {
     const other = [...this.touches].find(([each]) => each !== id)?.[1];
     if (other) {
       const far = (point: Point) => Math.hypot(point.x - other.x, point.y - other.y);
-      this.nearer(far(at) / (far(before) || 1), {
-        x: (at.x + other.x) / 2,
-        y: (at.y + other.y) / 2,
+      const middle = (point: Point) => ({
+        x: (point.x + other.x) / 2,
+        y: (point.y + other.y) / 2,
       });
+      this.nearer(far(at) / (far(before) || 1), middle(at), 0, middle(before));
       return;
     }
     if (press.isPinch) return;
@@ -820,7 +851,7 @@ export class Engine {
     const { width, height } = this.frame;
     this.lean = { x: 1 - (at.x / width) * 2, y: 1 - (at.y / height) * 2 };
     const dot = this.dotUnder(at);
-    this.canvas.dataset.over = String(dot !== null || this.cloudUnder(at) !== null);
+    this.canvas.dataset.pointing = String(dot !== null || this.cloudUnder(at) !== null);
     const key = dot && dot.mark.key !== this.look.chosen ? dot.mark.key : null;
     clearTimeout(this.wait);
     // only where the pointer stays for a moment
@@ -851,8 +882,9 @@ export class Engine {
     const { key } = event;
     const way = ARROWS[key];
     if (way) this.go(way);
-    else if (key === "Enter" && this.pointed !== null) this.events.onChoose(this.pointed);
-    else if (key === "Escape" && this.pointed !== null) this.point(null);
+    else if (key === "Enter" && this.pointed !== null) {
+      if (this.pointed !== this.look.chosen) this.events.onChoose(this.pointed);
+    } else if (key === "Escape" && this.pointed !== null) this.point(null);
     else if (key === "+" || key === "=") this.zoom(1.6);
     else if (key === "-") this.zoom(1 / 1.6);
     else if (key === "0") this.all();
@@ -892,6 +924,8 @@ export class Engine {
     this.fly({ ...camera, x: camera.x + by.x, y: camera.y + by.y }, 260);
   }
 }
+
+const sharpnessNow = () => Math.min(2, window.devicePixelRatio || 1);
 
 type Curve = [number, number, number, number, number, number, number, number];
 

@@ -51,7 +51,7 @@
 .atlas-map:focus-visible {
   box-shadow: inset 0 0 0 2px var(--accent);
 }
-.atlas-map[data-over="true"] {
+.atlas-map[data-pointing="true"] {
   cursor: pointer;
 }
 .atlas-map[data-drag] {
@@ -268,7 +268,7 @@
   background: var(--border-strong);
   color: var(--text);
 }
-.atlas-legend button > span:last-child {
+.atlas-legend button[aria-pressed="false"] > span:last-child {
   color: var(--muted);
 }
 .atlas-legend p {
@@ -338,7 +338,7 @@
     gap: 6px;
     padding: 0 6px;
   }
-  .atlas-legend :is(p, button > span:last-child) {
+  .atlas-legend :is(p[data-gone="false"], button > span:last-child) {
     display: none;
   }
   .atlas > .atlas-panel {

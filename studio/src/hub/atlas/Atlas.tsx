@@ -62,12 +62,14 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
     () => entriesOf(hub).find(({ key }) => key === at.focus) ?? null,
     [hub, at.focus],
   );
+  const isGone = at.focus !== null && !chosen;
   const { view, kind } = at;
   const look = useMemo(() => ({ view, kind, chosen: chosen?.key ?? null }), [view, kind, chosen]);
 
   const main = useRef<HTMLElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const light = useRef<HTMLCanvasElement>(null);
+  const panel = useRef<HTMLElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const engine = useRef<Engine | null>(null);
@@ -78,10 +80,15 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
 
   const placeNow = (): Place => ({ y: 0, spot: engine.current?.spot() });
   const move = (to: Partial<MapLink>) => onMove({ ...at, ...to }, placeNow());
+  const titleOf = (key: string) => network.byKey.get(key)?.title ?? key;
   /** Chooses an entry; `isBeside` if what was clicked goes away with it. */
   const choose = (key: string | null, isBeside = false, before?: string[]) => {
-    setPast(before ?? (key !== null && chosen ? [...past, chosen.key] : []));
+    if (before) setPast(before);
+    else if (key === null || !chosen) setPast([]);
+    else if (key !== chosen.key) setPast([...past, chosen.key]);
     setQuery("");
+    // beside the map, the title takes the focus and is read out
+    if (!isBeside) setReached(key === null ? "Nothing chosen." : `Chosen: ${titleOf(key)}.`);
     move({ focus: key, kind: null });
     if (key === null) canvas.current?.focus({ preventScroll: true });
     else if (isBeside) requestAnimationFrame(() => title.current?.focus({ preventScroll: true }));
@@ -126,8 +133,14 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
   useEffect(() => engine.current?.show(look), [look]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the theme has set the colors it reads
   useEffect(() => engine.current?.recolor(), [theme]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: what the pointer was on is gone
+  useEffect(() => engine.current?.hint(null), [query]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another entry is read from its start
+  useLayoutEffect(() => {
+    panel.current?.scrollTo(0, 0);
+  }, [chosen?.key]);
   useSlash(field);
-  useEscape("window", main, chosen || kind ? () => choose(null) : null);
+  useEscape("window", main, at.focus !== null || kind ? () => choose(null) : null);
 
   const found = useMemo(
     () => (query.trim() === "" ? [] : search(entries, query)),
@@ -155,7 +168,13 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
       />
       {/* biome-ignore lint/a11y/noStaticElementInteractions: it is the links within that are followed */}
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: and Enter on a link is a click */}
-      <div className="atlas-find" data-over onClick={pick} onPointerMove={point}>
+      <div
+        className="atlas-find"
+        data-over
+        onClick={pick}
+        onPointerMove={point}
+        onPointerLeave={() => engine.current?.hint(null)}
+      >
         <input
           ref={field}
           type="search"
@@ -207,6 +226,7 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
       {chosen && (
         // biome-ignore lint/a11y/useKeyWithClickEvents: Enter on a link is a click
         <aside
+          ref={panel}
           className="atlas-panel atlas-sheet hub"
           aria-label="Chosen entry"
           data-over
@@ -277,8 +297,8 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
             </button>
           ))}
         </div>
-        <p>
-          {at.focus !== null && !chosen ? (
+        <p data-gone={isGone}>
+          {isGone ? (
             <>
               <code>{at.focus}</code> is not in the Hub.
             </>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PublishedPage } from "../components/PublishedPage";
 import type { Sections } from "../components/Sections";
 import type { Theme } from "../figure/figure";
@@ -59,6 +59,11 @@ export function HubPage(props: Props) {
   const link = useMemo(() => readHubLink(search), [search]);
   const key = link && "key" in link ? link.key : null;
   const entry = hub && key !== null ? entriesOf(hub).find((each) => each.key === key) : undefined;
+  const isMap = link !== null && "view" in link;
+  const wasMap = useRef(false);
+  useEffect(() => {
+    wasMap.current = isMap;
+  }, [isMap]);
   const title = entry?.title ?? "Hub";
   useEffect(() => {
     const before = document.title;
@@ -85,6 +90,7 @@ export function HubPage(props: Props) {
           onPlace={onPlace}
           onOpen={(key) => onGo(linkToHub({ key }))}
           onView={(view) => onGo(mapLink(view))}
+          isFromMap={wasMap.current}
         />
       )}
       {hub && link && "view" in link && (
