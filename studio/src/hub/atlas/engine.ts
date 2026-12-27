@@ -336,8 +336,12 @@ export class Engine {
 
   private cover() {
     const { plan, network, ink, clouds } = this;
-    const there = new Set(this.today.byKey.keys());
+    const { byKey, detectors } = this.today;
+    const all = new Set(byKey.keys());
+    const none = new Set<string>();
     this.clouds = plan.areas.map((area) => {
+      // that of a detector comes with its first problem
+      const there = area.tone === null || detectors.includes(area.name) ? all : none;
       const known = clouds.find((cloud) => cloud.area === area);
       if (known?.id === cloudId(area, plan, network, there)) return known;
       return cloudOf(area, plan, network, ink, there);
@@ -649,7 +653,9 @@ export class Engine {
     const { detector, kind } = a.mark;
     // lines that leave an area run together first
     const gate =
-      kind === "problem" && detector !== null && b.mark.detector !== detector
+      kind === "problem" &&
+      detector !== null &&
+      this.network.byKey.get(b.mark.key)?.detector !== detector
         ? this.gates.get(detector)
         : undefined;
     if (gate && !frame.isColumns) {

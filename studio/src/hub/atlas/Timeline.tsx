@@ -40,6 +40,15 @@ export function Timeline({ hub, period, day, entries, onDay }: Props) {
     frame = requestAnimationFrame(step);
     return () => cancelAnimationFrame(frame);
   }, [isPlaying, days]);
+  // where the panel of an entry takes its place, it cannot be stopped any more
+  useEffect(() => {
+    if (!strip.current) return;
+    const sizes = new ResizeObserver(([seen]) => {
+      if (seen?.contentRect.width === 0) setPlaying(false);
+    });
+    sizes.observe(strip.current);
+    return () => sizes.disconnect();
+  }, []);
   // the wheel over the strip moves through time; React would not let it keep the page still
   useEffect(() => {
     const element = strip.current;

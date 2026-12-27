@@ -112,7 +112,7 @@ export function Find(props: Props) {
                 {KINDS[kind].many} <span>{total}</span>
               </h2>
               <ul>
-                {rows.map(({ entry, why, detectors }) => {
+                {rows.map(({ entry, why }) => {
                   const mark = present.byKey.get(entry.key);
                   const said = why ?? mark?.line;
                   return (
@@ -139,10 +139,7 @@ export function Find(props: Props) {
                           </strong>
                           {said && <span>{said}</span>}
                         </span>
-                        {mark?.detector &&
-                          detectors.some(({ concept }) => concept === mark.detector) && (
-                            <em>{mark.detector}</em>
-                          )}
+                        {mark?.detector && <em>{mark.detector}</em>}
                       </a>
                     </li>
                   );
