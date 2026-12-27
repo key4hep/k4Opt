@@ -713,6 +713,9 @@
 }
 /* the system's colors leave out backgrounds, which show here what is chosen */
 @media (forced-colors: active) {
+  .atlas {
+    --sheet: Canvas;
+  }
   :is(
     .hub-views [aria-current],
     .atlas-found [data-active="true"],
