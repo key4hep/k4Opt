@@ -13,11 +13,13 @@ checkout (in a branch) and name components by their path:
 samples: !include samples/photons/barrel_energy_grid.yaml
 
 evaluators:
-  calo.layer_energies:
-    implementation: evaluators/calorimetry/layer_energies.py:LayerEnergies
-    stage: simulation
-    samples: [gamma_1gev, gamma_2gev, gamma_5gev, gamma_10gev, gamma_20gev, gamma_50gev, gamma_100gev, gamma_150gev]
+  calo.energy_resolution:
+    implementation: evaluators/calorimetry/energy_resolution.py:EnergyResolution
     collections: {hits: ECalBarrelModuleThetaMerged}
+    roles:
+      energies:
+        samples: [gamma_1gev, gamma_2gev, gamma_5gev, gamma_10gev, gamma_20gev, gamma_50gev, gamma_100gev, gamma_150gev]
+        stage: simulation
 ```
 
 What depends on the detector, such as the name of a collection, is given in the problem or read
@@ -26,7 +28,7 @@ detector.
 
 ## Check that it applies
 
-An evaluator's documentation states what it assumes of the detector: `calo.layer_energies`, for
+An evaluator's documentation states what it assumes of the detector: `calo.energy_resolution`, for
 example, needs a calorimeter that records its passive deposits, and does not apply to CLD's
 silicon-tungsten ECAL. Read it before using a component on another detector, and check its output
 on a few events: the numbers of an evaluator outside its assumptions can look valid and still be
