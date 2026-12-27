@@ -165,6 +165,26 @@ describe("a published run compared with k4OptHub", () => {
     expect(changes(hubOf(copies), study).verdict).toBe("unknown");
   });
 
+  it("knows a file of a directory by its place in it, too", () => {
+    const study = sameRun();
+    const label = "samples.photons.reconstruction.directory";
+    study.inputs = {
+      [`${label}/a.py`]: { sha256: "22222222" },
+      [`${label}/sub/b.py`]: { sha256: "22222222" },
+      [`${label}/c.py`]: { sha256: "33333333" },
+    };
+    const verdict = (files: Record<string, string>) =>
+      changes(hubOf({ ...SAME, ...files }), study).verdict;
+    const [a, b, c] = ["samples/reco/a.py", "samples/reco/sub/b.py", "samples/reco/c.py"];
+    expect(verdict({ [a]: "22222222", [b]: "22222222", [c]: "33333333" })).toBe("same");
+    // one is gone, one has another name, two have changed places
+    expect(verdict({ [a]: "22222222", [c]: "33333333" })).not.toBe("same");
+    expect(verdict({ [a]: "22222222", [b]: "22222222", "samples/reco/z.py": "33333333" })).not.toBe(
+      "same",
+    );
+    expect(verdict({ [a]: "33333333", [b]: "22222222", [c]: "22222222" })).not.toBe("same");
+  });
+
   it("compares a strategy of the study's own", () => {
     const study = sameRun();
     study.optimization = {

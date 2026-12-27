@@ -31,6 +31,8 @@ interface Recorded {
   sha256: string | null;
   /** Whether it may come from outside k4OptHub, which then does not list it. */
   mayBeOutside?: boolean;
+  /** Where in its directory it was, as `/a/b.py`, if the run recorded a directory. */
+  within?: string;
 }
 
 const part = (value: unknown): Fields =>
@@ -74,9 +76,12 @@ function codeOf(source: Fields, reference: string | null | undefined, name: stri
   ];
 }
 
+/** Files by a label, which goes on as in `samples.photons.reconstruction.directory/a/b.py` for one of a
+ * directory. */
 const filesOf = (held: unknown): Recorded[] =>
   Object.entries(part(held)).map(([name, file]) => ({
     ...{ path: null, name, sha256: said(part(file).sha256), mayBeOutside: true },
+    within: /\/.*$/.exec(name)?.[0],
   }));
 
 /** The files of the study and its problem, by their path in the workspace they were in. */
@@ -153,7 +158,7 @@ export function compare(hub: Hub, study: Fields): Comparison {
   }
   // the others by their content, which only says something if one file alone has it
   const alike = (sha256: string) => [...now].filter((path) => checksums.get(path) === sha256);
-  for (const { path, name, sha256, mayBeOutside } of left) {
+  for (const { path, name, sha256, mayBeOutside, within = "" } of left) {
     const known = path ?? name;
     if (sha256 === null) {
       add("unknown", known);
@@ -168,7 +173,10 @@ export function compare(hub: Hub, study: Fields): Comparison {
       if (free !== undefined && others.length === 0 && rivals.size === 1) {
         add("moved", free);
       } else add("removed", known);
-    } else if (all.length === 1) add("same", all[0] ?? known);
+      continue;
+    }
+    const same = all.filter((each) => each.endsWith(within));
+    if (same.length === 1) add("same", same[0] ?? known);
     else {
       add(all.length > 1 || mayBeOutside ? "unknown" : "removed", known);
       // it is one of these, so none of them can be called new
