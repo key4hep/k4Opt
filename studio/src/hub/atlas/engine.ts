@@ -213,6 +213,7 @@ export class Engine {
       // it stays where it is, also in a window of another size
       this.isNear = false;
       this.isFitted = false;
+      this.events.onMoved();
     }
     if (look.view !== before.view) this.arrange(false);
     else if (look.chosen !== before.chosen && look.chosen !== null) this.approach();
@@ -860,8 +861,11 @@ export class Engine {
     };
     on("pointerup", release);
     on("pointercancel", release);
+    // a finger or a button can be lost without either
+    on("lostpointercapture", release);
     on("pointerleave", () => {
       clearTimeout(this.wait);
+      delete canvas.dataset.pointing;
       this.lean = { x: 0, y: 0 };
       this.point(null);
     });
@@ -869,8 +873,9 @@ export class Engine {
       "wheel",
       (event) => {
         event.preventDefault();
-        const lines = event.deltaMode === 1 ? 16 : 1; // Firefox may count in lines
-        const by = event.deltaY * lines * (event.ctrlKey ? 0.01 : 0.0016);
+        // Firefox may count in lines, or in pages
+        const unit = [1, 16, this.frame.height][event.deltaMode] ?? 1;
+        const by = event.deltaY * unit * (event.ctrlKey ? 0.01 : 0.0016);
         this.flight = null;
         const at = spot(event);
         this.nearer(Math.exp(-by), at);
@@ -889,12 +894,13 @@ export class Engine {
     if (!press) return;
     const other = [...this.touches].find(([each]) => each !== id)?.[1];
     if (other) {
-      const far = (point: Point) => Math.hypot(point.x - other.x, point.y - other.y);
+      // fingers can meet
+      const far = (point: Point) => Math.max(8, Math.hypot(point.x - other.x, point.y - other.y));
       const middle = (point: Point) => ({
         x: (point.x + other.x) / 2,
         y: (point.y + other.y) / 2,
       });
-      this.nearer(far(at) / (far(before) || 1), middle(at), 0, middle(before));
+      this.nearer(far(at) / far(before), middle(at), 0, middle(before));
       return;
     }
     if (press.isPinch) return;
@@ -915,7 +921,7 @@ export class Engine {
     clearTimeout(this.wait);
     // only where the pointer stays for a moment
     if (key !== this.pointed) this.wait = window.setTimeout(() => this.point(key), key ? 60 : 110);
-    else this.wake();
+    else if (!this.still.matches && !this.frame.isColumns) this.wake(); // it leans to the pointer
   }
 
   private choose(at: Point) {

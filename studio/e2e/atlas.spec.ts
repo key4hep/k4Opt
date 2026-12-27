@@ -219,6 +219,12 @@ test("an entry that is gone is said on a phone, too, and Escape forgets it", asy
   await expect(page.getByText("problems/gone.yaml is not in the Hub.")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect.poll(() => query(page)).toBe("?hub");
+  // also one that is too long for the window
+  const long = `problems/${"gone_".repeat(20)}.yaml`;
+  await page.goto(`./?hub&view=map&focus=${long}`);
+  const said = page.getByRole("status").filter({ hasText: "is not in the Hub." });
+  const box = await said.boundingBox();
+  expect((box?.x ?? 0) + (box?.width ?? 999)).toBeLessThanOrEqual(390);
 });
 
 test("a kind is highlighted, and the address says so", async ({ page }) => {
@@ -314,6 +320,16 @@ test("the map fits a window that changed meanwhile, and keeps what is left of a 
   await expect(panel(page)).toHaveCount(0);
   await page.setViewportSize({ width: 800, height: 780 });
   expect((await spot()).zoom).toBeCloseTo(again.zoom, 3);
+});
+
+test("what is left of a choice is kept without another move", async ({ page }) => {
+  await page.goto(`./?hub&focus=${encodeURIComponent(PROBLEM)}`);
+  await expect(panel(page)).toBeVisible();
+  await expect.poll(() => page.evaluate(() => history.state?.spot?.isNear)).toBe(true);
+  await map(page).focus();
+  await page.keyboard.press("Escape");
+  await expect(panel(page)).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => history.state?.spot?.isNear)).toBe(false);
 });
 
 test("a map that shows all does so again, also of a Hub that has grown", async ({ page }) => {

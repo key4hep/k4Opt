@@ -20,7 +20,7 @@ export function densityOf({ keys }: Area, { places }: Plan, { size }: Network) {
   const ys = mine.map(({ y }) => y);
   const [x, y] = [Math.min(...xs) - margin, Math.min(...ys) - margin];
   const [right, bottom] = [Math.max(...xs) + margin, Math.max(...ys) + margin];
-  const cell = Math.max(6, (right - x) / 260);
+  const cell = Math.max(6, (right - x) / 260, (bottom - y) / 260);
   const columns = Math.ceil((right - x) / cell);
   const rows = Math.ceil((bottom - y) / cell);
   const values = new Float32Array(columns * rows);

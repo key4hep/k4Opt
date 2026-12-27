@@ -59,9 +59,10 @@ samples, or the directory of a study.
   connection. An entry that is named but not in the Hub is shown as such.
 - **The map of the Hub** (`&view=map`, `columns` or `groups`; `&focus=KEY` chooses an entry, `&kind=KIND` highlights a
   kind) shows the same connections (`src/hub/atlas/`): `network.ts` makes marks and lines of the entries, `places.ts`
-  arranges them, `names.ts` finds room for their names and `engine.ts` draws it all on one canvas and follows the
-  pointer and the keyboard. The same catalog always gives the same places. Up to 60 entries are all named; of more,
-  names come with zooming in. What the canvas shows, the panel beside it says in links.
+  arranges them, `names.ts` finds room for their names and `engine.ts` draws it all on a canvas, with the running
+  lights on a second one above, and follows the pointer and the keyboard. The same catalog always gives the same
+  places. Up to 60 entries are all named; of more, names come with zooming in. What the canvas shows, the panel
+  beside it says in links.
 - The map of an entry is the map of a study without results, drawn by the same code (`mapOfPlan` in
   `src/map/model.ts`).
 - The links between the two compare names alone: of the evaluator, or of the problem. The code may have changed

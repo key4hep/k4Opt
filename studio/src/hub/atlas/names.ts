@@ -87,7 +87,9 @@ export function placeNames(asked: Asked): Map<Dot, Side> {
     if (x < 0 || y < 0 || x > width || y > height || (!isFirst && isQuiet(dot))) continue;
     const size = sizeOf(dot);
     const usual: Side = !isColumns || dot.mark.kind === "problem" ? "below" : sideOf(dot.mark);
-    const sides = new Set<Side>([dot.side ?? usual, usual, "below", "right", "left", "above"]);
+    // between columns there is room on the usual side alone, whatever side a name had elsewhere
+    const kept = isColumns ? usual : (dot.side ?? usual);
+    const sides = new Set<Side>([kept, usual, "below", "right", "left", "above"]);
     let best: { side: Side; box: Box } | null = null;
     // no name lies over a mark; only the most connected may cover a single small one, or they would
     // stay without a name the longest
@@ -122,6 +124,12 @@ export function factsOf({ kind, usedBy, studies, problems }: Mark): string {
   if (kind === "problem")
     return `${one}, ${usedBy.length === 0 ? "no study yet" : count(studies, "study", "studies")}`;
   return `${one}, ${problems === 0 ? "not used yet" : `used by ${count(problems, "problem")}`}`;
+}
+
+/** How much uses an entry that very many lead to. */
+export function usedText({ kind, problems, studies, isUnused }: Mark): string {
+  if (isUnused) return "Not used yet";
+  return `Used by ${kind === "problem" ? count(studies, "study", "studies") : count(problems, "problem")}`;
 }
 
 interface Text {
@@ -195,7 +203,7 @@ export class Names {
     const said = isFirst
       ? factsOf(mark)
       : isCommon(mark) && !isFocused
-        ? `Used by ${count(mark.problems, "problem")}`
+        ? usedText(mark)
         : !isFew && near <= 5
           ? ""
           : mark.isUnused

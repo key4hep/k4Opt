@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { addLine, contoursOf, densityOf, EDGE } from "../src/hub/atlas/areas";
 import { type Dot, dotsOf, type Frame, fitTo } from "../src/hub/atlas/camera";
-import { boxAt, placeNames } from "../src/hub/atlas/names";
-import { connectedTo, networkOf } from "../src/hub/atlas/network";
+import { boxAt, placeNames, usedText } from "../src/hub/atlas/names";
+import { connectedTo, type Mark, networkOf } from "../src/hub/atlas/network";
 import { planOf } from "../src/hub/atlas/places";
 import { partsOf, problemsNamed, usesOf } from "../src/hub/connections";
 import { ARRANGEMENTS } from "../src/hub/link";
-import { type Evaluator, entriesOf, readHub } from "../src/hub/read";
+import { type Evaluator, entriesOf, type Problem, readHub, type SampleFile } from "../src/hub/read";
 import written from "./hub.json";
 import { manyOf } from "./many";
 
@@ -167,5 +167,79 @@ describe.each(Object.entries(HUBS))("the map of a Hub %s", (_, data) => {
         if (key === null) expect(boxes.length > 0).toBe(network.size !== "many" || zoom > 1);
       }
     }
+  });
+});
+
+describe("the arrangements of a Hub that holds little", () => {
+  const rest = readHub(written);
+  const [problem] = rest.problems as [Problem];
+  const [file] = rest.samples as [SampleFile];
+  const samples = (key: string, includes: string[] = []): SampleFile => ({
+    ...file,
+    key,
+    includes,
+  });
+  const uses = (key: string, sampleFiles: string[]): Problem => ({
+    ...{ ...problem, key, sampleFiles, includes: [], bindings: [] },
+  });
+  const hubOf = (problems: Problem[], samples: SampleFile[]) =>
+    networkOf({ ...rest, evaluators: [], studies: [], problems, samples });
+  const least = (of: Map<string, { x: number; y: number }>, a: string, b: string) => {
+    const [from, to] = [of.get(a), of.get(b)];
+    return from && to ? Math.hypot(from.x - to.x, from.y - to.y) : Number.NaN;
+  };
+
+  it("puts samples beside the problems they lead to, whoever else includes them", () => {
+    // used by the last problem, and included by a file that nobody uses
+    const network = hubOf(
+      [uses("p1", ["a"]), uses("p2", ["b"]), uses("p3", ["b", "z"])],
+      [samples("a"), samples("b"), samples("z"), samples("loose", ["z"])],
+    );
+    const { places } = planOf(network, "columns");
+    const heights = ["a", "b", "z"].map((key) => places.get(key)?.y ?? Number.NaN);
+    expect(heights).toEqual(heights.toSorted((a, b) => a - b));
+  });
+
+  it("puts a group beside what its own parts include", () => {
+    const keys = ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8"];
+    const sharedBy = (key: string) => (key < "p5" ? "low" : "high");
+    const network = hubOf(
+      keys.map((key) => uses(key, [`own/${key}`])),
+      [
+        ...keys.map((key) => samples(`own/${key}`, [sharedBy(key)])),
+        samples("low"),
+        samples("high"),
+      ],
+    );
+    const { places } = planOf(network, "groups");
+    for (const key of keys) {
+      const other = sharedBy(key) === "low" ? "high" : "low";
+      expect(least(places, key, sharedBy(key)), key).toBeLessThan(least(places, key, other));
+    }
+  });
+
+  it("keeps a name at the usual side between columns, whatever side it had on the map", () => {
+    const network = hubOf([uses("p1", ["a"])], [samples("a")]);
+    const dots = dotsOf(network);
+    const { places } = planOf(network, "columns");
+    for (const dot of dots) Object.assign(dot, places.get(dot.mark.key), { side: "above" });
+    const frame: Frame = {
+      ...{ width: 1400, height: 800, whole: 1, camera: { x: 300, y: 400, z: 1 } },
+      ...{ tilt: { x: 0, y: 0 }, size: network.size, isColumns: true },
+    };
+    const sides = placeNames({
+      ...{ dots, frame, connected: null, kind: null, first: new Set<string>(), taken: [] },
+      sizeOf: () => ({ w: 80, h: 30 }),
+    });
+    const sideOf = (key: string) => [...sides].find(([{ mark }]) => mark.key === key)?.[1];
+    expect([sideOf("p1"), sideOf("a")]).toEqual(["below", "right"]);
+  });
+
+  it("says how much uses an entry, and nothing of what is not there", () => {
+    const network = hubOf([{ ...uses("p1", ["a"]), parameters: [] }], [samples("a"), samples("b")]);
+    const [p1, a, b] = ["p1", "a", "b"].map((key) => network.byKey.get(key)) as [Mark, Mark, Mark];
+    expect(p1.line).toBe("");
+    expect(usedText({ ...p1, studies: 41 })).toBe("Used by 41 studies");
+    expect([usedText(a), usedText(b)]).toEqual(["Used by 1 problem", "Not used yet"]);
   });
 });

@@ -718,6 +718,7 @@ a.hub-label:hover {
   background: none;
   color: var(--muted);
   font: inherit;
+  text-align: left;
   cursor: pointer;
   text-decoration: underline;
   text-decoration-color: var(--border-strong);

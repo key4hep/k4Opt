@@ -145,10 +145,11 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
     () => (query.trim() === "" ? [] : search(entries, query)),
     [entries, query],
   );
-  const open = (key: string) => {
+  const leave = (to: string) => {
     onPlace(placeNow());
-    onGo(linkToHub({ key }));
+    onGo(to);
   };
+  const line = chosen && network.byKey.get(chosen.key)?.line;
   const linkOf = (key: string) => linkToHub({ ...at, focus: key, kind: null });
   /** A click on an entry beside the map chooses it on the map. */
   const pick = (event: MouseEvent) => {
@@ -163,7 +164,7 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
       <Views
         at={view}
         linkOf={(view) => linkToHub({ ...at, view })}
-        onView={(to) => (to === null ? onGo(LIST) : move({ view: to }))}
+        onView={(to) => (to === null ? leave(LIST) : move({ view: to }))}
       />
       {/* biome-ignore lint/a11y/noStaticElementInteractions: it is the links within that are followed */}
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: and Enter on a link is a click */}
@@ -264,12 +265,12 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
           <h2 ref={title} tabIndex={-1}>
             {chosen.title}
           </h2>
-          <p>{network.byKey.get(chosen.key)?.line}</p>
+          {line && <p>{line}</p>}
           <a
             className="button primary"
             href={linkToHub({ key: chosen.key })}
             onClick={(event) => {
-              if (isPlain(event)) follow(event, () => open(chosen.key));
+              if (isPlain(event)) follow(event, () => leave(linkToHub({ key: chosen.key })));
             }}
           >
             Open page
@@ -297,7 +298,7 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
           ))}
         </div>
         {isGone && (
-          <p>
+          <p role="status">
             <code>{at.focus}</code> is not in the Hub.
           </p>
         )}
