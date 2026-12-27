@@ -167,7 +167,7 @@ function Details(props: Pick<Props, "level" | "onSelect" | "onGo"> & { trial: Tr
       )}
 
       {trial.limits.length > 0 && (
-        <Section title="Constraints">
+        <Section title="Constraints" className="limits">
           {trial.limits.map((limit) => (
             <Row
               key={`${limit.called} ${limit.bound}`}
@@ -299,12 +299,17 @@ function isRounded(parameter: Parameter, value: Scalar): boolean {
   );
 }
 
-function Section(props: { title: string; action?: ReactNode; children: ReactNode }) {
-  const { title, action, children } = props;
+function Section(props: {
+  title: string;
+  className?: string;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  const { title, className, action, children } = props;
   return (
-    <section>
+    <section className={className}>
       <header>
-        <h3>{title}</h3>
+        <h3 tabIndex={className ? -1 : undefined}>{title}</h3>
         {action}
       </header>
       {children}

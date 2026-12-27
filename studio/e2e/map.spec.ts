@@ -504,6 +504,27 @@ function twinned() {
   return study;
 }
 
+test("an evaluator leads to what its metrics decide for the sample chosen alone", async ({
+  page,
+}) => {
+  const study = twinned();
+  await openFile(page, study);
+  await openAll(page);
+  const evaluator = study.map.nodes.find(
+    (n: { kind: string; sample?: string }) => n.kind === "evaluator" && n.sample !== null,
+  );
+  await card(page, evaluator.id).click();
+  const uses = details(page).locator("dd li small");
+  const measured = study.map.edges.filter(
+    (e: { kind: string; source: string }) => e.kind === "measures" && e.source === evaluator.id,
+  );
+  await expect(uses).toHaveCount(measured.length);
+  await expect(uses.filter({ hasText: "A second sample" })).toHaveCount(0);
+  await details(page).getByRole("combobox", { name: "Sample" }).selectOption("twin");
+  await expect(uses.filter({ hasText: "A second sample" })).toHaveCount(measured.length);
+  await expect(uses).toHaveCount(measured.length);
+});
+
 test("alike samples shown each have their names and events clear of their dots, and a card each of what decides", async ({
   page,
 }) => {
@@ -596,4 +617,114 @@ test("a study that starts folded in a small window is opened by one click", asyn
   await expect(folded).toHaveCount(0);
   await map(page).getByRole("button", { name: "Collapse all" }).click();
   await expect(map(page).locator(".reached")).toHaveCount(0);
+});
+
+const GRID = "../tests/fixtures/grid.json";
+const trialOf = (page: Page) => details(page).getByRole("combobox", { name: /^Trial/ });
+const openAll = async (page: Page) => {
+  const toggle = map(page)
+    .locator(".tools")
+    .getByRole("button", { name: /^(Collapse all|Open all)$/ });
+  if ((await toggle.textContent()) === "Collapse all") await toggle.click();
+  await toggle.click();
+};
+
+test("the trial chosen on the map is the one of the results, and the way to an objective keeps it", async ({
+  page,
+}) => {
+  await openFile(page, file(GRID).toString());
+  await openAll(page);
+  await card(page, "0/pi0_50gev/simulation").click();
+  await expect(details(page)).toContainText("The first on the Pareto front.");
+  await trialOf(page).selectOption("4");
+  await expect(details(page)).toContainText("Reused an earlier simulation");
+  await expect(details(page)).toContainText("4 runs, 8 reuses");
+  await card(page, "0/pi0_50gev/reconstruction").click();
+  await expect(trialOf(page)).toHaveValue("4");
+  await details(page).getByRole("button", { name: "Close" }).click(); // it covers the last cards
+  await card(page, "0/objective:readout/geometry/ecal_barrel.channels").click();
+  await details(page).getByRole("button", { name: "View in Results" }).click();
+  await expect(page.locator(".plot")).toBeVisible();
+  await expect(selectedRow(page)).toHaveAttribute("data-trial", "4");
+  await expect(page.getByRole("combobox", { name: "Vertical axis" })).toHaveValue(
+    "objective:readout/geometry/ecal_barrel.channels",
+  );
+  // and the other way around
+  await page.locator('tr[data-trial="7"]').click();
+  await views(page).getByRole("button", { name: "Study" }).click();
+  await card(page, "0/pi0_50gev/reconstruction").click();
+  await expect(trialOf(page)).toHaveValue("7");
+});
+
+test("a constraint leads to those of the trial", async ({ page }) => {
+  // its metric is that of an objective, too
+  await openFile(page, file("../tests/fixtures/synthetic.json").toString());
+  await openAll(page);
+  await card(page, "0/constraint:test.trade_off/analysis/a").click();
+  await details(page).getByRole("button", { name: "View in Results" }).click();
+  await expect(page.getByRole("heading", { name: "Constraints" })).toBeFocused();
+});
+
+test("the way to the results chooses no trial", async ({ page }) => {
+  await openFile(page, file(GRID).toString());
+  await openAll(page);
+  await card(page, "0/objective:readout/geometry/ecal_barrel.channels").click();
+  await details(page).getByRole("button", { name: "View in Results" }).click();
+  await expect(selectedRow(page)).toHaveAttribute("data-trial", "3");
+  await views(page).getByRole("button", { name: "Study" }).click();
+  await card(page, "0/pi0_50gev/simulation").click();
+  await expect(details(page)).toContainText("The first on the Pareto front.");
+});
+
+test("no trial is shown on the map where none is selected in the results", async ({ page }) => {
+  await openFile(page, file(GRID).toString());
+  await views(page).getByRole("button", { name: "Results" }).click();
+  await selectedRow(page).click();
+  await expect(selectedRow(page)).toHaveCount(0);
+  await views(page).getByRole("button", { name: "Study" }).click();
+  await openAll(page);
+  await card(page, "0/pi0_50gev/simulation").click();
+  await expect(trialOf(page)).toHaveValue("");
+  await expect(details(page)).not.toContainText("The first on the Pareto front.");
+  await expect(details(page)).toContainText("4 runs, 8 reuses");
+  await trialOf(page).selectOption("4");
+  await expect(details(page)).toContainText("Reused an earlier simulation");
+});
+
+test("each trial of a nested study has settings of its own on the map", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await openFile(page, file("../tests/fixtures/nested.json").toString(), "nested.json");
+  await openAll(page);
+  await card(page, "0/gamma/simulation").click();
+  await trialOf(page).selectOption("0");
+  await card(page, "1/gamma/simulation").click();
+  await expect(details(page)).toContainText("For trial 0: Barrel radius");
+  const setting = details(page).getByRole("combobox", { name: /^Setting/ });
+  await setting.selectOption("1");
+  await expect(details(page)).toContainText("For trial 0: Barrel radius"); // of the same trial
+  await card(page, "0/gamma/simulation").click();
+  await expect(trialOf(page)).toHaveValue("0");
+  await trialOf(page).selectOption("1");
+  await card(page, "1/gamma/simulation").click();
+  await expect(details(page)).toContainText("For trial 1: Barrel radius");
+  await card(page, "0/gamma/simulation").click();
+  await trialOf(page).selectOption("0");
+  await card(page, "1/gamma/simulation").click();
+  await expect(setting).toHaveValue("1"); // as it was left
+});
+
+test("the address names the trial chosen on the map", async ({ page }) => {
+  await page.goto(`./?study=${quickstart.id}&snapshot=${quickstart.snapshot}`);
+  await openAll(page);
+  await card(page, "0/gamma_10gev/simulation").click();
+  await trialOf(page).selectOption("1");
+  expect(page.url()).toContain("&trial=1&view=study");
+  await page.reload();
+  await openAll(page);
+  await card(page, "0/gamma_10gev/simulation").click();
+  await expect(trialOf(page)).toHaveValue("1");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(map(page).locator(".stack")).toBeVisible();
+  await expect(trialOf(page)).toBeInViewport();
+  expect(await details(page).evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
 });

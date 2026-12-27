@@ -64,6 +64,8 @@ export interface Task {
   required: boolean;
   message: string | null;
   seconds: number | null;
+  /** The most memory its program had, in bytes; `null` where none ran, or it was not measured. */
+  memory: number | null;
   reused: boolean;
   isEvaluation: boolean;
 }
@@ -459,6 +461,11 @@ function trial(
         required: flag(t.required, `${at}'s ${name}'s required`),
         message: optional(t.message, `${at}'s ${name}'s message`, text),
         seconds: optional(t.elapsed_seconds, `${at}'s ${name}'s elapsed_seconds`, finite),
+        memory: optional(
+          optional(t.peak_memory_bytes, `${at}'s ${name}'s memory`, fields)?.program,
+          `${at}'s ${name}'s memory`,
+          finite,
+        ),
         reused: flag(t.reused, `${at}'s ${name}'s reused`),
         isEvaluation: evaluators.has(name.slice(name.lastIndexOf("/") + 1)),
       };

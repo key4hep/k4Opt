@@ -2,8 +2,9 @@ import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } 
 import type { Theme } from "../figure/figure";
 import { mapOf } from "../map/model";
 import { StudyMap } from "../map/StudyMap";
+import type { Aim, Reader } from "../map/trials";
 import type { Averages } from "../results/effects";
-import { type Level, wayTo } from "../results/levels";
+import { type Level, type Levels, wayTo } from "../results/levels";
 import type { Results, TrialRef } from "../results/read";
 import { narrow } from "../theme";
 import { useEscape } from "../useEscape";
@@ -16,12 +17,18 @@ import { Splitter } from "./Splitter";
 interface Props {
   /** The study the file is the export of, whose map is shown. */
   top: Results;
+  levels: Levels;
   level: Level;
   /** Which opening of which file it is of: its levels are all of one. */
   opening: number;
   theme: Theme;
   selected: TrialRef | null;
   onSelect: (ref: TrialRef | null) => void;
+  /** The trial selected last in each study of the file, and the studies where one was asked for. */
+  trials: Reader["trials"];
+  chosen: Reader["chosen"];
+  /** Select a trial of any study of the file, from the map. */
+  onPick: (ref: TrialRef) => void;
   /** Go to another study of the file, at one of its trials: without one, where the reader was. */
   onGo: (study: string, trial: number | null) => void;
   /** The heading: the name of the study, and the choice of another. */
@@ -55,6 +62,22 @@ export function StudyView(props: Props) {
     setView(viewAsked(props.asked, view));
   }
   const map = useMemo(() => mapOf(top), [top]);
+  // what the map leads to in the results: anew each time, for the opening it is of
+  const [aimed, setAimed] = useState<{ aim: Aim; opening: number } | null>(null);
+  const aim = aimed?.opening === opening ? aimed.aim : null;
+  const onResults = (to: Aim) => {
+    setAimed({ aim: to, opening });
+    if (to.objective === null) setInspector(true); // the constraints are in the trial's details
+    onGo(to.study, to.trial);
+  };
+  useEffect(() => {
+    if (aim === null || aim.objective !== null) return;
+    const title = main.current?.querySelector<HTMLElement>(".inspector .limits h3");
+    title?.scrollIntoView({ block: "start" });
+    title?.focus({ preventScroll: true });
+  }, [aim]);
+  const { levels, trials, chosen, onPick } = props;
+  const reader: Reader = { levels, level, trials, chosen, onPick, onResults };
   // a study whose map is refused still shows its results
   const shown = "model" in map ? props.view : "results";
   const isSelected = shown === "results" && selected !== null;
@@ -75,7 +98,9 @@ export function StudyView(props: Props) {
         onView={onView}
         refused={"problem" in map ? map.problem : null}
       />
-      {"model" in map && <StudyMap model={map.model} theme={theme} isShown={shown === "study"} />}
+      {"model" in map && (
+        <StudyMap model={map.model} theme={theme} isShown={shown === "study"} reader={reader} />
+      )}
       {hasResults && (
         <>
           <Explorer
@@ -85,6 +110,7 @@ export function StudyView(props: Props) {
             view={view}
             onView={setView}
             asked={props.asked ?? null}
+            aim={aim}
             onShown={props.onFigure ?? ignore}
             averages={props.averages}
             selected={selected}
