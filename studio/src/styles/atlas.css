@@ -705,6 +705,7 @@
     outline-offset: -2px;
   }
   .atlas-found mark {
+    color: LinkText;
     forced-color-adjust: none;
   }
   .atlas .sign[data-kind] {
