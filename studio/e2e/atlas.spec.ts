@@ -33,22 +33,24 @@ const find = (page: Page) => page.getByRole("searchbox", { name: "Find an entry"
 const query = (page: Page) => new URL(page.url()).search;
 const focusOf = (page: Page) => new URLSearchParams(query(page)).get("focus");
 
-test("from the list to the map and back", async ({ page }) => {
+test("the Hub opens with the map, and the list is one step away", async ({ page }) => {
   await page.goto("./?hub");
+  await expect(view(page, "Map")).toHaveAttribute("aria-current", "page");
+  await view(page, "List").press("Enter");
   await expect(view(page, "List")).toHaveAttribute("aria-current", "page");
+  await expect(view(page, "List")).toBeFocused();
+  await expect(page.locator(".hub-row").first()).toBeVisible();
+  expect(query(page)).toBe("?hub&kind=study");
   await view(page, "Map").click();
   await expect(map(page)).toBeFocused();
-  expect(query(page)).toBe("?hub&view=map");
+  expect(query(page)).toBe("?hub");
   // another arrangement is no step for Back
-  await view(page, "List").press("Enter");
-  await expect(view(page, "List")).toBeFocused();
-  await page.goBack();
   await view(page, "Groups").click();
   await expect(view(page, "Groups")).toHaveAttribute("aria-current", "page");
   expect(query(page)).toBe("?hub&view=groups");
   await page.goBack();
   await expect(page.locator(".hub-row").first()).toBeVisible();
-  expect(query(page)).toBe("?hub");
+  expect(query(page)).toBe("?hub&kind=study");
 });
 
 test("an address opens the map as it was, with all that is connected as links", async ({
@@ -86,7 +88,7 @@ test("an entry is chosen beside the map, and opened from there", async ({ page }
   await expect(map(page)).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(panel(page)).toHaveCount(0);
-  expect(query(page)).toBe("?hub&view=map");
+  expect(query(page)).toBe("?hub");
 });
 
 test("the page of an entry leads to it on the map", async ({ page }) => {
@@ -98,7 +100,7 @@ test("the page of an entry leads to it on the map", async ({ page }) => {
 
 test("the keyboard reaches and chooses entries, and the map is one stop", async ({ page }) => {
   await publish(page, many);
-  await page.goto("./?hub&view=map");
+  await page.goto("./?hub");
   await expect(map(page)).toBeVisible();
   expect(await page.locator("main [tabindex]").count()).toBe(1);
   await map(page).focus();
@@ -143,7 +145,7 @@ test("a click on a mark chooses it, one beside it clears", async ({ page }) => {
 
 test("a pointer that crosses the map leaves its names", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("./?hub&view=map");
+  await page.goto("./?hub");
   await page.waitForTimeout(400);
   const before = await map(page).screenshot();
   await page.mouse.move(6, 300);
@@ -180,11 +182,11 @@ test("an entry that is gone is said on a phone, too, and Escape forgets it", asy
   await page.goto("./?hub&view=map&focus=problems/gone.yaml");
   await expect(page.getByText("problems/gone.yaml is not in the Hub.")).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect.poll(() => query(page)).toBe("?hub&view=map");
+  await expect.poll(() => query(page)).toBe("?hub");
 });
 
 test("a kind is highlighted, and the address says so", async ({ page }) => {
-  await page.goto("./?hub&view=map");
+  await page.goto("./?hub");
   const kind = page
     .getByRole("group", { name: "Highlight" })
     .getByRole("button", { name: "Evaluators" });
@@ -192,7 +194,7 @@ test("a kind is highlighted, and the address says so", async ({ page }) => {
   await expect(kind).toHaveAttribute("aria-pressed", "true");
   expect(query(page)).toBe("?hub&view=map&kind=evaluator");
   await kind.click();
-  expect(query(page)).toBe("?hub&view=map");
+  expect(query(page)).toBe("?hub");
 });
 
 test("Back returns to the part of the map that was seen", async ({ page }) => {
