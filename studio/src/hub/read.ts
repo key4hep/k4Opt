@@ -69,6 +69,8 @@ export interface Configuration {
   objectives: { binding: string; metric: string; title: string | null; direction: string }[];
   commands: string[];
   map: Plan | null;
+  /** The files it is made of besides those of its problem. */
+  files: string[];
 }
 
 export interface Problem extends Item {
@@ -83,6 +85,8 @@ export interface Problem extends Item {
   includes: string[];
   bindings: Binding[];
   map: Plan | null;
+  /** Every file it is made of, those of its evaluators, too. */
+  files: string[];
 }
 
 export interface Parameter {
@@ -250,6 +254,7 @@ function configuration(value: unknown, where: string): Configuration {
       };
     }),
     commands: each(held, "commands", where, text),
+    files: each(held, "files", where, text),
   };
 }
 
@@ -330,6 +335,7 @@ function problem(value: unknown, where: string): Problem {
     sampleFiles: each(held, "sampleFiles", where, text),
     includes: each(held, "includes", where, text),
     bindings: each(held, "bindings", where, binding),
+    files: each(held, "files", where, text),
     map: optional(held.map, `${where}'s map`, plan),
   };
 }

@@ -1,0 +1,181 @@
+import { describe, expect, it } from "vitest";
+import { type Change, compare } from "../src/hub/compare";
+import { type Hub, readHub } from "../src/hub/read";
+import written from "./hub.json";
+
+// biome-ignore lint/suspicious/noExplicitAny: a test changes any part of a record
+type Any = any;
+
+const [CALO, GEO] = ["evaluators/calorimetry/", "evaluators/geometry/"];
+const SCAN = "studies/allegro/o1_v03/ecal_plate_inclination/scan.yaml";
+const PROBLEM = "problems/allegro/o1_v03/ecal_plate_inclination.yaml";
+const GRID = "samples/photons/barrel_energy_grid.yaml";
+
+/** The Hub with one study: the files it holds, by their path, and the strategy of the study. */
+function hubOf(files: Record<string, string>, strategy = "grid"): Hub {
+  const hub = structuredClone(written) as Any;
+  const [study] = hub.studies;
+  const [configuration] = study.configurations;
+  const [problem] = hub.problems;
+  const [level] = [{ searches: [], strategy, trials: 4 }];
+  const own = Object.keys(files).filter((path) => path === SCAN || path.startsWith("strategies/"));
+  const bind = (binding: string, implementation: string) => ({
+    ...problem.bindings[0],
+    ...{ binding, evaluator: null, implementation },
+  });
+  return readHub({
+    ...hub,
+    files: Object.fromEntries(Object.entries(files).map(([path, sha256]) => [path, { sha256 }])),
+    studies: [
+      {
+        ...study,
+        configurations: [
+          { ...configuration, file: SCAN, problem: PROBLEM, levels: [level], files: own },
+        ],
+      },
+    ],
+    problems: [
+      {
+        ...problem,
+        key: PROBLEM,
+        bindings: [
+          bind("geometry.check", `${GEO}dd4hep_check.py:GeometryCheck`),
+          bind("calo.energy_resolution", `${CALO}energy_resolution.py:EnergyResolution`),
+        ],
+        files: Object.keys(files).filter((path) => !own.includes(path)),
+      },
+    ],
+  });
+}
+
+/** What the published ALLEGRO scan recorded (the first digits of each checksum). */
+const run = (): Any => ({
+  sources: [
+    { role: "study", name: SCAN, sha256: "41db6fd7" },
+    { role: "problem", name: PROBLEM, sha256: "ea992fd1" },
+    { role: "problem", name: GRID, sha256: "5a899e84" },
+  ],
+  inputs: {},
+  implementations: {
+    "geometry.check": {
+      source: { sha256: "b0ff8b88", helpers: { "dd4hep_geometry.py": "7c012d5e" } },
+    },
+    "calo.layer_energies": { source: { sha256: "3f0c98cb", helpers: {} } },
+    "calo.energy_resolution": {
+      source: {
+        sha256: "b8f5a3af",
+        helpers: { "resolution_fit.py": "5bd995cf", "sampling_calibration.py": "f00320bc" },
+      },
+    },
+  },
+  optimization: { strategy: { name: "grid" } },
+});
+/** The files of k4OptHub at 74c5df08. */
+const NOW = {
+  [SCAN]: "94c155b2",
+  [PROBLEM]: "48f2b3e3",
+  [GRID]: "5a899e84",
+  [`${GEO}dd4hep_check.py`]: "d5b309d3",
+  [`${GEO}dd4hep_geometry.py`]: "7c012d5e",
+  [`${CALO}energy_resolution.py`]: "3c0c4489",
+  [`${CALO}resolution_fit.py`]: "5bd995cf",
+  [`${CALO}sampling_calibration.py`]: "4cd45de4",
+  [`${CALO}calo_layers.py`]: "ebd30109",
+};
+/** A Hub that holds just what the run recorded, and the run without the evaluator dropped since. */
+const SAME = {
+  ...NOW,
+  [SCAN]: "41db6fd7",
+  [PROBLEM]: "ea992fd1",
+  [`${GEO}dd4hep_check.py`]: "b0ff8b88",
+  [`${CALO}energy_resolution.py`]: "b8f5a3af",
+  [`${CALO}sampling_calibration.py`]: "f00320bc",
+};
+delete SAME[`${CALO}calo_layers.py`];
+function sameRun(): Any {
+  const study = run();
+  delete study.implementations["calo.layer_energies"];
+  return study;
+}
+
+const changes = (hub: Hub, study: Any) => {
+  const { verdict, files } = compare(hub, study);
+  const of = (change: Change) => files.filter((f) => f.change === change).map(({ name }) => name);
+  return { verdict, of };
+};
+
+describe("a published run compared with k4OptHub", () => {
+  it("names what became of each file of the ALLEGRO scan", () => {
+    const { verdict, of } = changes(hubOf(NOW), run());
+    expect(verdict).toBe("different");
+    expect(of("modified").sort()).toEqual(
+      [
+        ...[SCAN, PROBLEM, `${GEO}dd4hep_check.py`],
+        ...[`${CALO}energy_resolution.py`, `${CALO}sampling_calibration.py`],
+      ].sort(),
+    );
+    expect(of("added")).toEqual([`${CALO}calo_layers.py`]);
+    expect(of("removed")).toEqual(["Code of calo.layer_energies"]);
+    expect(of("same")).toHaveLength(3);
+    expect(of("unknown")).toEqual([]);
+  });
+
+  it("says that all is the same only if it is", () => {
+    expect(changes(hubOf(SAME), sameRun()).verdict).toBe("same");
+    // a helper that is new, with all else the same
+    const { verdict, of } = changes(hubOf({ ...SAME, [`${CALO}new.py`]: "11111111" }), sameRun());
+    expect([verdict, of("added")]).toEqual(["different", [`${CALO}new.py`]]);
+  });
+
+  it("tells a file that moved from one that has several of its content", () => {
+    const { [GRID]: sha256 = "", ...others } = SAME;
+    const moved = changes(hubOf({ ...others, "samples/grid.yaml": sha256 }), sameRun());
+    expect([moved.verdict, moved.of("moved")]).toEqual(["different", ["samples/grid.yaml"]]);
+    const twice = { ...others, "samples/a.yaml": sha256, "samples/b.yaml": sha256 };
+    const { verdict, of } = changes(hubOf(twice), sameRun());
+    expect(verdict).toBe("different");
+    expect(of("moved")).toEqual([]);
+    expect(of("removed")).toEqual([GRID]);
+    expect(of("added")).toEqual(["samples/a.yaml", "samples/b.yaml"]);
+  });
+
+  it("cannot tell without the checksums, or the study file", () => {
+    const bare = sameRun();
+    delete bare.sources[2].sha256;
+    expect(changes(hubOf(SAME), bare).verdict).toBe("unknown");
+    // code without its helpers: those of now are not called new
+    const silent = sameRun();
+    delete silent.implementations["calo.energy_resolution"].source.helpers;
+    expect(changes(hubOf(SAME), silent).verdict).toBe("unknown");
+    const renamed = sameRun();
+    renamed.sources[0].name = "studies/other.yaml";
+    const lost = compare(hubOf(SAME), renamed);
+    expect(lost.verdict).toBe("unknown");
+    expect(lost.files).toEqual([{ change: "unknown", name: "studies/other.yaml", isThere: false }]);
+    expect(changes(hubOf(SAME), {}).verdict).toBe("unknown");
+  });
+
+  it("leaves open what comes from outside k4OptHub, and finds other files by content", () => {
+    const study = sameRun();
+    study.inputs = { "steering.py": { sha256: "22222222" } };
+    expect(changes(hubOf(SAME), study)).toMatchObject({ verdict: "unknown" });
+    const hub = hubOf({ ...SAME, "samples/steering.py": "22222222" });
+    expect(changes(hub, study).verdict).toBe("same");
+    const copies = { ...SAME, "samples/a.py": "22222222", "samples/b.py": "22222222" };
+    expect(changes(hubOf(copies), study).verdict).not.toBe("same");
+  });
+
+  it("compares a strategy of the study's own", () => {
+    const study = sameRun();
+    study.optimization = {
+      strategy: { name: "grid" },
+      inner: {
+        strategy: { class: "Mine", source: { sha256: "33333333", helpers: {} }, files: {} },
+      },
+    };
+    const files = { ...SAME, "strategies/mine.py": "33333333" };
+    expect(changes(hubOf(files), study).verdict).toBe("same");
+    const other = { ...SAME, "strategies/mine.py": "44444444" };
+    expect(changes(hubOf(other), study).verdict).toBe("different");
+  });
+});

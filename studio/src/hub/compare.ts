@@ -1,0 +1,181 @@
+// Whether the recipe of a published run, all the files it was made with, is still the one in k4OptHub:
+// by path and checksum, never by a name or a version alone. Where anything is left open, it says so.
+
+import type { Fields } from "../results/read";
+import type { Binding, Hub } from "./read";
+
+/** What became of a file of the run, or that k4OptHub uses one the run did not. */
+export type Change = "modified" | "moved" | "added" | "removed" | "unknown" | "same";
+
+export interface Compared {
+  change: Change;
+  /** Its path in k4OptHub, or what else is known of it. */
+  name: string;
+  /** Whether k4OptHub has a file of that path now. */
+  isThere: boolean;
+}
+
+export interface Comparison {
+  /** `unknown` unless every file is certain, or one certainly differs. */
+  verdict: "same" | "different" | "unknown";
+  files: Compared[];
+  repository: string;
+  revision: string;
+}
+
+/** A file as the run recorded it. */
+interface Recorded {
+  /** Where k4OptHub would hold it; `null` if the run did not say. */
+  path: string | null;
+  name: string;
+  sha256: string | null;
+  /** Whether it may come from outside k4OptHub, which then does not list it. */
+  mayBeOutside?: boolean;
+}
+
+const part = (value: unknown): Fields =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Fields) : {};
+const said = (value: unknown) => (typeof value === "string" ? value : null);
+
+/** The file of `path/to/file.py:Class`; `null` for a class of an installed package. */
+const fileOf = (reference: string | null | undefined) =>
+  /^(.+\.py):[^:]+$/.exec(reference ?? "")?.[1] ?? null;
+
+/** `helper` seen from the directory of `file`: `a/b.py` and `../c.py` give `c.py`. */
+function beside(file: string, helper: string): string {
+  const path = file.split("/").slice(0, -1);
+  for (const step of helper.split("/")) {
+    if (step === ".." && path.length > 0) path.pop();
+    else if (step !== ".") path.push(step);
+  }
+  return path.join("/");
+}
+
+/** The code a run recorded as `source`, which k4OptHub has in `file` now, with what it imports. */
+function codeOf(source: Fields, file: string | null, name: string): Recorded[] {
+  const helpers = Object.entries(part(source.helpers));
+  return [
+    { path: file, name, sha256: said(source.sha256) },
+    ...helpers.map(([helper, sha256]) => ({
+      path: file === null ? null : beside(file, helper),
+      name: `${helper}, imported by ${name}`,
+      sha256: said(sha256),
+    })),
+    // modules from other directories: by name, not by path
+    ...Object.entries(part(source.elsewhere)).map(([module, sha256]) => ({
+      ...{ path: null, name: module, sha256: said(sha256), mayBeOutside: true },
+    })),
+  ];
+}
+
+const filesOf = (held: unknown): Recorded[] =>
+  Object.entries(part(held)).map(([name, file]) => ({
+    ...{ path: null, name, sha256: said(part(file).sha256), mayBeOutside: true },
+  }));
+
+/** The files of the study and its problem, by their path in the workspace they were in. */
+const sourcesOf = (study: Fields) =>
+  (Array.isArray(study.sources) ? study.sources : []).map(part).map((source) => ({
+    role: said(source.role),
+    path: said(source.name),
+    sha256: said(source.sha256),
+  }));
+
+/** Every file the run recorded; `bindings` and `strategies` say where k4OptHub has its code now. */
+function recordedBy(study: Fields, bindings: Binding[], strategies: (string | null)[]): Recorded[] {
+  const code = Object.entries(part(study.implementations)).flatMap(([name, held]) => {
+    const { source } = part(held);
+    const binding = bindings.find((each) => each.binding === name);
+    const file = fileOf(binding?.implementation);
+    const files = codeOf(part(source), file, `Code of ${name}`);
+    // one of an installed package, which k4OptHub does not hold
+    return binding && file === null
+      ? files.map((each) => ({ ...each, mayBeOutside: true }))
+      : files;
+  });
+  const own: Recorded[] = [];
+  let level = part(study.optimization);
+  for (let i = 0; Object.keys(level).length > 0; i++) {
+    const strategy = part(level.strategy);
+    if (said(strategy.class) !== null)
+      own.push(
+        ...codeOf(part(strategy.source), fileOf(strategies[i]), `Strategy ${strategy.class}`),
+        ...filesOf(strategy.files),
+      );
+    level = part(level.inner);
+  }
+  return [
+    ...sourcesOf(study).map(({ path, sha256 }) => ({ path, name: path ?? "A file", sha256 })),
+    ...code,
+    ...own,
+    ...filesOf(study.inputs),
+  ];
+}
+
+/** Whether the run says which code all its evaluators and strategies import. Where it does not, a file
+ * that seems new may have been there. */
+function isWhole(study: Fields, files: Recorded[]): boolean {
+  const sources = Object.values(part(study.implementations)).map((held) => part(held).source);
+  return (
+    files.every(({ sha256 }) => sha256 !== null) &&
+    sources.every((source) => typeof part(source).helpers === "object")
+  );
+}
+
+/** Compares what `study`, the record of a run, was made with to what k4OptHub would run in its place. */
+export function compare(hub: Hub, study: Fields): Comparison {
+  const { repository, revision, checksums } = hub;
+  const file = sourcesOf(study).find(({ role }) => role === "study")?.path ?? null;
+  const configuration = hub.studies
+    .flatMap(({ configurations }) => configurations)
+    .find((each) => each.file === file);
+  const problem = hub.problems.find(({ key }) => key === configuration?.problem);
+  if (!configuration || !problem) {
+    const name = file === null ? "The study file of the run" : file;
+    const files: Compared[] = [{ change: "unknown", name, isThere: false }];
+    return { verdict: "unknown", files, repository, revision };
+  }
+
+  const strategies = configuration.levels.map(({ strategy }) => strategy);
+  const recorded = recordedBy(study, problem.bindings, strategies);
+  const now = new Set([...configuration.files, ...problem.files]);
+  const files = new Map<string, Compared>();
+  const add = (change: Change, name: string) => {
+    if (!files.has(name)) files.set(name, { change, name, isThere: now.has(name) });
+  };
+  const left: Recorded[] = [];
+  for (const each of recorded) {
+    const { path, sha256 } = each;
+    if (path === null || !now.has(path)) left.push(each);
+    else if (sha256 === null || !checksums.has(path)) add("unknown", path);
+    else add(checksums.get(path) === sha256 ? "same" : "modified", path);
+  }
+  // the others by their content, which only says something if one file alone has it
+  const alike = (sha256: string) => [...now].filter((path) => checksums.get(path) === sha256);
+  for (const { path, name, sha256, mayBeOutside } of left) {
+    const known = path ?? name;
+    if (sha256 === null) {
+      add("unknown", known);
+      continue;
+    }
+    const all = alike(sha256);
+    const [free, ...others] = all.filter((each) => !files.has(each));
+    const rivals = new Set(
+      left.flatMap((each) => (each.sha256 === sha256 && each.path !== null ? each.path : [])),
+    );
+    if (path !== null) {
+      if (free !== undefined && others.length === 0 && rivals.size === 1) {
+        add("moved", free);
+      } else add("removed", known);
+    } else if (all.length === 1) add("same", all[0] ?? known);
+    else add(all.length > 1 || mayBeOutside ? "unknown" : "removed", known);
+  }
+  const added = isWhole(study, recorded) ? "added" : "unknown";
+  for (const path of now) add(added, path);
+
+  const found = [...files.values()];
+  const isDifferent = found.some(({ change }) => change !== "same" && change !== "unknown");
+  const isOpen = found.some(({ change }) => change === "unknown");
+  const verdict = isDifferent ? "different" : isOpen ? "unknown" : "same";
+  return { verdict, files: found, repository, revision };
+}

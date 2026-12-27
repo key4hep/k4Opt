@@ -573,6 +573,12 @@ test("a study of the Hub and its results lead to each other", async ({ page }) =
   await page.getByRole("link", { name: "Published studies", exact: true }).click();
   await expect(page.locator("[data-study]")).toHaveCount(1);
   await page.locator(`[data-study="${id}"]`).click();
+  // the run was made with a file of another name: nothing is claimed of the recipe
+  await page.getByRole("button", { name: "Cannot tell if it changed" }).click();
+  await expect(page.getByRole("dialog", { name: "Cannot tell if it changed" })).toContainText(
+    "studies/quickstart.yaml",
+  );
+  await page.keyboard.press("Escape");
   await page.getByRole("link", { name: "Recipe in k4OptHub" }).click();
   await expect(heading(page)).toHaveText(title);
   await page.goBack();

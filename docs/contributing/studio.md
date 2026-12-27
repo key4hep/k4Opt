@@ -60,7 +60,9 @@ directory of a study.
 - The map of an entry is the map of a study without results, drawn by the same code (`mapOfPlan` in
   `src/map/model.ts`).
 - The links between the two compare names alone: of the evaluator, or of the problem. The code may have changed
-  since.
+  since. For a published study `src/hub/compare.ts` says whether it has: it compares the path and the checksum of every
+  file the run recorded with those the same study file uses in k4OptHub now. It says "Same files" only if every file on
+  both sides has one counterpart; a file from outside k4OptHub, such as a steering file, leaves it open.
 
 ## The map of a study
 
