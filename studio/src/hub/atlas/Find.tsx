@@ -109,52 +109,54 @@ export function Find(props: Props) {
       {isAsked && (
         <div ref={list} className="atlas-found">
           {found.length === 0 && <p>Nothing found</p>}
-          <div id="atlas-found" role="listbox" aria-label="Found entries">
-            {groups.map(({ kind, total, rows }) => (
-              // biome-ignore lint/a11y/useSemanticElements: no fields of a form
-              <div key={kind} role="group" aria-label={KINDS[kind].many}>
-                <p aria-hidden="true">
-                  {KINDS[kind].many} <span>{total}</span>
-                </p>
-                <ul role="presentation">
-                  {rows.map(({ entry, why }) => {
-                    const mark = present.byKey.get(entry.key);
-                    const said = why ?? mark?.line;
-                    return (
-                      <li key={entry.key} role="presentation">
-                        <a
-                          id={`atlas-found-${order.indexOf(entry.key)}`}
-                          role="option"
-                          aria-selected={entry.key === active}
-                          href={linkOf(entry.key)}
-                          data-key={entry.key}
-                          data-active={entry.key === active}
-                          onPointerMove={() => {
-                            setPicked(entry.key);
-                            onHint(entry.key); // also if it was the active one before
-                          }}
-                          onClick={(event) => {
-                            if (isPlain(event)) follow(event, () => onChoose(entry.key));
-                          }}
-                        >
-                          <KindMark kind={kind} />
-                          <span>
-                            <strong>
-                              {marked(entry.title, query).map(({ text, isFound, from }) =>
-                                isFound ? <mark key={from}>{text}</mark> : text,
-                              )}
-                            </strong>
-                            {said && <span>{said}</span>}
-                          </span>
-                          {mark?.detector && <em>{mark.detector}</em>}
-                        </a>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            ))}
-          </div>
+          {found.length > 0 && (
+            <div id="atlas-found" role="listbox" aria-label="Found entries">
+              {groups.map(({ kind, total, rows }) => (
+                // biome-ignore lint/a11y/useSemanticElements: no fields of a form
+                <div key={kind} role="group" aria-label={KINDS[kind].many}>
+                  <p aria-hidden="true">
+                    {KINDS[kind].many} <span>{total}</span>
+                  </p>
+                  <ul role="presentation">
+                    {rows.map(({ entry, why }) => {
+                      const mark = present.byKey.get(entry.key);
+                      const said = why ?? mark?.line;
+                      return (
+                        <li key={entry.key} role="presentation">
+                          <a
+                            id={`atlas-found-${order.indexOf(entry.key)}`}
+                            role="option"
+                            aria-selected={entry.key === active}
+                            href={linkOf(entry.key)}
+                            data-key={entry.key}
+                            data-active={entry.key === active}
+                            onPointerMove={() => {
+                              setPicked(entry.key);
+                              onHint(entry.key); // also if it was the active one before
+                            }}
+                            onClick={(event) => {
+                              if (isPlain(event)) follow(event, () => onChoose(entry.key));
+                            }}
+                          >
+                            <KindMark kind={kind} />
+                            <span>
+                              <strong>
+                                {marked(entry.title, query).map(({ text, isFound, from }) =>
+                                  isFound ? <mark key={from}>{text}</mark> : text,
+                                )}
+                              </strong>
+                              {said && <span>{said}</span>}
+                            </span>
+                            {mark?.detector && <em>{mark.detector}</em>}
+                          </a>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          )}
           {all > rows.length && (
             <a
               className="atlas-all"

@@ -304,6 +304,7 @@ export class Engine {
 
   zoom(by: number) {
     const { width, height } = this.frame;
+    if (!this.isZooming()) this.flight = null; // from what is seen, not from where it was flying to
     this.nearer(by, { x: width / 2, y: height / 2 }, true);
   }
 
@@ -482,6 +483,12 @@ export class Engine {
       this.isNear = true;
       this.fly(to);
     }
+  }
+
+  /** Whether a step of the wheel or of a button still goes on. */
+  private isZooming() {
+    const { flight } = this;
+    return flight !== null && "slows" in flight && flight.slows === NOTCH;
   }
 
   /** Zooms, and brings what was at `from` to `at`. */
@@ -1055,8 +1062,8 @@ export class Engine {
         // a touchpad leads the map itself, the wheel of a mouse jumps
         const isNotch = event.deltaMode > 0 || Math.abs(event.deltaY) >= 50;
         // what still zooms goes on: a fast swipe has long and short steps
-        const { flight, press } = this;
-        const isZooming = !press && flight !== null && "slows" in flight && flight.slows === NOTCH;
+        const { press } = this;
+        const isZooming = !press && this.isZooming();
         if (!isZooming) this.flight = null;
         this.nearer(Math.exp(-by), at, isZooming || (isNotch && !press));
         // a drag goes on from here

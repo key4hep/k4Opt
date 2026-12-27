@@ -431,6 +431,7 @@ test("on a day before, an entry is not found by what it was used with later", as
   const strip = page.getByRole("group", { name: "The Hub over time" });
   await strip.getByRole("slider", { name: "Day" }).fill("0");
   await expect(page.locator(".atlas-found")).toContainText("Nothing found");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
   // nor does its panel say so
   const { key } = hub.evaluators.find(({ title }: { title: string }) => !title.includes("CLD"));
   await page.goto(`./?hub&focus=${encodeURIComponent(key)}`);
