@@ -105,7 +105,7 @@ export function fitTo(points: Point[], room: Room, { size, isColumns }: Frame): 
   const beside =
     (isFew ? 130 : isMany ? 60 : 96) + (isColumns && !isMany ? (isFew ? 150 : 110) : 0);
   const above = isColumns ? (isFew ? 110 : 80) : isFew ? 175 : isMany ? 110 : 120;
-  const below = isFew ? 140 : isMany ? 40 : 60;
+  const below = isFew ? 140 : isMany ? 60 : isColumns ? 60 : 110;
   const xs = points.map(({ x }) => x);
   const ys = points.map(({ y }) => y);
   const [left, right] = [Math.min(...xs) - beside, Math.max(...xs) + beside];

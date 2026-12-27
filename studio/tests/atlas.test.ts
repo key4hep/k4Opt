@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { densityOf, EDGE } from "../src/hub/atlas/areas";
+import { contoursOf, densityOf, EDGE } from "../src/hub/atlas/areas";
 import { type Dot, dotsOf, type Frame, fitTo } from "../src/hub/atlas/camera";
 import { boxAt, placeNames } from "../src/hub/atlas/names";
 import { connectedTo, networkOf } from "../src/hub/atlas/network";
@@ -73,6 +73,32 @@ describe.each(Object.entries(HUBS))("the map of a Hub %s", (_, data) => {
         const density = isThere ? (values[j * columns + i] ?? 0) : 0;
         if (!area.keys.includes(key)) expect(density, `${key} in ${area.name}`).toBeLessThan(EDGE);
       }
+    }
+  });
+
+  it("draws the border of an area as closed lines around its own entries", () => {
+    const plan = planOf(network, "map");
+    for (const area of plan.areas) {
+      const { x, y, cell, columns, values } = densityOf(area, plan, network);
+      const lines = contoursOf(values, columns, EDGE);
+      for (const line of lines)
+        for (const [i, a] of line.entries()) {
+          const b = line[(i + 1) % line.length] ?? a;
+          expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeLessThan(1.5); // one cell on, also at its end
+        }
+      // within, a ray to the right crosses the lines an odd number of times
+      const isWithin = (px: number, py: number) =>
+        lines
+          .flatMap((line) => line.map((a, i) => [a, line[(i + 1) % line.length] ?? a] as const))
+          .filter(
+            ([a, b]) =>
+              a.y > py !== b.y > py && px < a.x + ((py - a.y) / (b.y - a.y)) * (b.x - a.x),
+          ).length %
+          2 ===
+        1;
+      for (const [key, at] of plan.places)
+        if (values[Math.round((at.y - y) / cell) * columns + Math.round((at.x - x) / cell)] ?? 0)
+          expect(isWithin((at.x - x) / cell, (at.y - y) / cell), key).toBe(area.keys.includes(key));
     }
   });
 
