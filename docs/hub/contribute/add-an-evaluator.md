@@ -37,18 +37,23 @@ settings. The class says what they need:
 class EnergyResolution(Evaluator):
     name, version = "calo.energy_resolution", "1"
     title = "Calorimeter energy resolution"
+    about = "Half of the events calibrate the calorimeter, the other half are measured."
     labels = {"Detector": ["ECAL"], "Measures": ["Energy resolution"]}
     collections = {"hits": Collection("SimCalorimeterHit", about="The simulated hits of the calorimeter")}
     settings = {
         "layers": Setting(int, about="Number of longitudinal layers"),
         "threshold": Quantity("GeV", about="Energy above which a cell counts"),
     }
+    metrics = {"resolution": Metric("%", about="Width of the response over its mean")}
 ```
 
 - `title`: words that make sense without knowing the code.
 - `labels`: from the lists in `labels.yaml`, in the root of k4OptHub. Leave a group out if the
   evaluator is not restricted in it. If a label is missing, add it there in the same pull request.
-- `about`: what to put there, in a few words, for every setting, collection and role.
+- `about` of the evaluator: how it measures, in one or two sentences, and what it leaves out. Studio shows it with
+  the results, too.
+- `about` of every metric: what the number is, in a few words.
+- `about` of every setting, collection and role: what to put there, in a few words.
 
 ## Let it work on its own
 
