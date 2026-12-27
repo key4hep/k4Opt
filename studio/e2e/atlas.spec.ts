@@ -791,3 +791,24 @@ test("the keyboard chooses the colors, and Escape leads back to the button", asy
   await expect(page.getByRole("dialog", { name: "Colors" })).toBeHidden();
   await expect(button).toBeFocused();
 });
+
+const frameOf = (page: Page) => map(page).evaluate((each) => getComputedStyle(each).boxShadow);
+
+test("the keyboard gets a frame around the map", async ({ page }) => {
+  await page.goto("./?hub&kind=study");
+  await view(page, "Map").press("Enter");
+  await expect(map(page)).toBeFocused();
+  expect(await frameOf(page)).not.toBe("none");
+});
+
+test.describe("on a phone", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  test("the map has no frame", async ({ page }) => {
+    await page.goto("./?hub");
+    // as in Safari, which takes a focus set by the page for one of the keyboard
+    await map(page).evaluate((each) => each.focus());
+    expect(await map(page).evaluate((each) => each.matches(":focus-visible"))).toBe(true);
+    expect(await frameOf(page)).toBe("none");
+  });
+});
