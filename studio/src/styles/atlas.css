@@ -4,16 +4,18 @@
   min-height: 100dvh;
 }
 :is(.atlas, .hub-list) {
-  --lift: #ffffff;
-  --edge: #16191d1f;
+  --lift: #fbfcff;
+  --edge: #2a3f6b24;
+  --float: 0 1px 2px #22386314, 0 6px 20px #2238630f;
   --sheet: color-mix(in srgb, var(--lift) 96%, transparent);
 }
 :root[data-theme="dark"] :is(.atlas, .hub-list) {
   --lift: #121722;
   --edge: #ffffff1a;
+  --float: none;
 }
 :is(.atlas, .hub-sky) {
-  --bg: #eef1f4;
+  --bg: #e4eaf4;
 
   background: radial-gradient(75% 85% at 45% 42%, var(--lift), var(--bg));
 }
@@ -21,20 +23,31 @@
   --bg: #090b10;
 }
 .atlas {
-  --soft: #414a55;
-  --quiet: #5d6878;
-  --tone-0: #4d66b8;
-  --tone-1: #7d55b3;
-  --tone-2: #b3557a;
-  --tone-3: #3d7f8c;
-  --tone-4: #77793a;
+  --soft: #36404f;
+  --quiet: #5c6a80;
+  --shadow: #223863;
+  --paper: #ffffff;
+  --tone-0: #4263d6;
+  --tone-1: #8347cf;
+  --tone-2: #cf3f74;
+  --tone-3: #14809a;
+  --tone-4: #7a7a12;
 
   position: relative;
   flex: 1;
   min-height: 460px;
   overflow: hidden;
 }
+/* brighter than beside text: here they are marks */
+:root[data-theme="light"] :is(.atlas, .atlas .hub) {
+  --study: #2b67f6;
+  --problem: #2b3444;
+  --samples: #e8680c;
+  --evaluator: #069a83;
+}
 :root[data-theme="dark"] .atlas {
+  --shadow: #000000;
+  --paper: #ffffff;
   --soft: #b7c0cc;
   --quiet: #8c97a8;
   --tone-0: #7d92d8;
@@ -42,6 +55,10 @@
   --tone-2: #d3819f;
   --tone-3: #76abb6;
   --tone-4: #a3a56e;
+}
+/* the footer would make the blue of the paper stronger */
+:root[data-theme="light"] .app:has(> :is(.atlas, .hub-list)) .footer {
+  backdrop-filter: blur(6px);
 }
 .atlas > :not(h1, .hidden) {
   position: absolute;
@@ -85,6 +102,9 @@
   position: relative;
   z-index: 0;
 }
+.hub-list :is(.search label, .hub-kind > ul) {
+  box-shadow: var(--float);
+}
 .hub-sky {
   position: fixed;
   z-index: -1;
@@ -93,10 +113,17 @@
   height: 100%;
   fill: #cfd8e6;
 }
+/* paper has points instead of stars */
+:root[data-theme="light"] :is(.atlas, .hub-sky) {
+  background:
+    radial-gradient(circle at 13px 13px, #2238632b 0.5px, transparent 1.1px) 0 0 / 26px 26px,
+    radial-gradient(75% 85% at 45% 42%, var(--lift), var(--bg));
+}
 :root[data-theme="light"] .hub-sky circle {
   display: none;
 }
 :is(.atlas, .hub-list) > .hub-views {
+  box-shadow: var(--float);
   position: absolute;
   z-index: 1;
   top: 14px;
@@ -117,6 +144,7 @@
   width: 240px;
 }
 .atlas-find input {
+  box-shadow: var(--float);
   width: 100%;
   height: 34px;
   padding: 0 13px;
@@ -263,6 +291,7 @@
   pointer-events: none;
 }
 .atlas-legend > div {
+  box-shadow: var(--float);
   display: flex;
   flex-wrap: wrap;
   gap: 2px;
@@ -312,6 +341,7 @@
   gap: 6px;
 }
 .atlas-zoom button {
+  box-shadow: var(--float);
   min-width: 34px;
   height: 34px;
   padding: 0 11px;
@@ -346,6 +376,7 @@
   border: 1px solid var(--edge);
   border-radius: 14px;
   background: var(--sheet);
+  box-shadow: var(--float);
 }
 .atlas[data-timed="true"] :is(.atlas-legend, .atlas-zoom) {
   bottom: calc(var(--footer) + 72px);

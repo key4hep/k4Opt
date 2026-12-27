@@ -653,14 +653,25 @@ export class Engine {
     const dim = connected ? 0.4 : 1;
     g.imageSmoothingQuality = isMoving ? "low" : "high";
     const arrived = this.before ? clamp((now - this.before.at) / 260, 0, 1) : 1;
-    const paint = ({ area, image, x, y, w, h }: Cloud, shown: number) => {
-      const at = seenAt({ x, y }, frame);
-      const isKept = this.before?.clouds.some((cloud) => cloud.area === area) === true;
-      g.globalAlpha = fade * dim * (isKept ? shown : 1);
-      g.drawImage(image, at.x, at.y, w * camera.z, h * camera.z);
-    };
-    for (const cloud of this.before?.clouds ?? []) paint(cloud, 1 - arrived);
-    for (const cloud of this.clouds) paint(cloud, arrived);
+    const isKept = ({ area }: Cloud) => this.before?.clouds.some((cloud) => cloud.area === area);
+    const shown = [
+      ...(this.before?.clouds ?? []).map((cloud) => ({ cloud, share: 1 - arrived })),
+      ...this.clouds.map((cloud) => ({ cloud, share: isKept(cloud) ? arrived : 1 })),
+    ];
+    for (const { cloud, share } of shown) {
+      const at = seenAt(cloud, frame);
+      g.globalAlpha = fade * share * (isDark ? dim : dim ** 2); // a shadow beside faint areas would be dirt
+      g.drawImage(
+        cloud.image,
+        at.x,
+        at.y + (isDark ? 0 : 5),
+        cloud.w * camera.z,
+        cloud.h * camera.z,
+      );
+    }
+    if (!isDark)
+      for (const { cloud, share } of shown)
+        this.drawIsland(cloud, fade * share * (connected ? 0.55 : 1));
     if (arrived === 1) this.before = null;
     g.lineWidth = 1;
     for (const { key, tone, x, y, w, h } of this.plan.boxes) {
@@ -670,9 +681,13 @@ export class Engine {
       g.globalAlpha = fade * (isOn ? 1 : dim) * (this.byKey.get(key)?.isThere ? 1 : 0);
       g.beginPath();
       g.roundRect(at.x, at.y, w * camera.z, h * camera.z, Math.min(28, 60 * camera.z));
-      g.fillStyle = alpha(color, isDark ? 0.11 : 0.1);
+      if (!isDark) {
+        g.fillStyle = alpha(ink.paper, 0.8);
+        g.fill();
+      }
+      g.fillStyle = alpha(color, isDark ? 0.11 : 0.09);
       g.fill();
-      g.strokeStyle = alpha(color, 0.28);
+      g.strokeStyle = alpha(color, isDark ? 0.28 : 0.45);
       g.stroke();
     }
 
@@ -686,7 +701,7 @@ export class Engine {
     g.globalAlpha =
       (isMany ? (frame.isColumns ? 0.16 : 0.2) : 0.42) *
       (connected ? 0.25 : look.kind ? 0.4 : 1) *
-      (isDark ? 1 : 1.25) *
+      (isDark ? 1 : 1.7) *
       (this.glide?.isFirst ? fade : 1);
     for (const kind of ["study", "samples", "evaluator", "problem"] as const) {
       g.strokeStyle = ink[kind];
@@ -775,6 +790,33 @@ export class Engine {
       g.drawImage(image, snap(x), snap(top - 4), w, h);
     }
     g.globalAlpha = 1;
+  }
+
+  /** An area on paper: a sheet with a clear border, deeper in color where its entries are dense. */
+  private drawIsland({ area, heights }: Cloud, shown: number) {
+    const { g, ink } = this;
+    const { x, y, z } = this.frame.camera;
+    const color = toneOf(ink, area.tone);
+    const isApart = area.tone === null;
+    g.save();
+    g.transform(z, 0, 0, z, x, y);
+    heights.forEach((path, i) => {
+      if (isApart && i > 0) return;
+      if (i === 0) {
+        g.globalAlpha = shown * (isApart ? 0.45 : 0.88);
+        g.fillStyle = ink.paper;
+        g.fill(path);
+      }
+      g.globalAlpha = shown * (isApart ? 0.05 : 0.085);
+      g.fillStyle = color;
+      g.fill(path);
+      g.globalAlpha = shown * (isApart ? 0.5 : i === 0 ? 0.75 : 0.14);
+      g.strokeStyle = color;
+      g.lineWidth = (i === 0 ? 1.4 : 1) / z;
+      g.setLineDash(isApart ? [4 / z, 4 / z] : []);
+      g.stroke(path);
+    });
+    g.restore();
   }
 
   /** Where a name stood, while it fades. */

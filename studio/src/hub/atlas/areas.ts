@@ -1,6 +1,6 @@
 // The soft area around the entries of a detector: where they are dense enough.
 
-import { smooth } from "./camera";
+import { clamp, smooth } from "./camera";
 import { type Ink, rgb, sheet, toneOf } from "./ink";
 import type { Network } from "./network";
 import type { Area, Plan, Point } from "./places";
@@ -51,6 +51,58 @@ export function densityOf(
   return { x, y, cell, columns, rows, values };
 }
 
+/** Where `values`, a grid as wide as `columns`, cross `level`: closed lines, in steps of the grid. */
+export function contoursOf(values: Float32Array, columns: number, level: number): Point[][] {
+  const rows = values.length / columns;
+  // nothing lies on the rim, so that each line is closed
+  const at = (i: number, j: number) =>
+    i < 1 || j < 1 || i > columns - 2 || j > rows - 2 ? 0 : (values[j * columns + i] ?? 0);
+  const next = new Map<number, number>();
+  const points = new Map<number, Point>();
+  for (let j = 0; j < rows - 1; j++)
+    for (let i = 0; i < columns - 1; i++) {
+      const held = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+      const isIn = held.map((value) => value > level);
+      if (isIn.every((each) => each === isIn[0])) continue;
+      const cross = (from: number, to: number) =>
+        (level - (held[from] ?? 0)) / ((held[to] ?? 0) - (held[from] ?? 0));
+      const place = j * columns + i;
+      // the four sides, clockwise from the top: the same number from the cells on both sides
+      const sides: [number, () => Point][] = [
+        [2 * place, () => ({ x: i + cross(0, 1), y: j })],
+        [2 * (place + 1) + 1, () => ({ x: i + 1, y: j + cross(1, 2) })],
+        [2 * (place + columns), () => ({ x: i + cross(3, 2), y: j + 1 })],
+        [2 * place + 1, () => ({ x: i, y: j + cross(0, 3) })],
+      ];
+      for (let corner = 0; corner < 4; corner++) {
+        if (!isIn[corner] || isIn[(corner + 3) % 4]) continue;
+        let last = corner;
+        while (isIn[(last + 1) % 4]) last += 1;
+        const [from, to] = [sides[(corner + 3) % 4], sides[last % 4]];
+        if (!from || !to) continue;
+        next.set(from[0], to[0]);
+        points.set(from[0], from[1]());
+      }
+    }
+  const lines: Point[][] = [];
+  for (const start of next.keys()) {
+    const line: Point[] = [];
+    let side: number | undefined = start;
+    while (side !== undefined) {
+      const point = points.get(side);
+      const then = next.get(side);
+      next.delete(side);
+      if (point && then !== undefined) line.push(point);
+      side = then;
+    }
+    if (line.length > 2) lines.push(line);
+  }
+  return lines;
+}
+
+/** The heights at which an area on paper gets a deeper color, from its border inwards. */
+const HEIGHTS = [EDGE, 0.85, 1.7];
+
 /** An area as a picture at its place, and the place of its name: close above its entries. */
 export interface Cloud {
   area: Area;
@@ -63,6 +115,8 @@ export interface Cloud {
   /** Those of its entries that are there, and of all others: another picture is for others. */
   id: string;
   isEmpty: boolean;
+  /** On paper, in the light theme: its border and the lines of equal height within. */
+  heights: Path2D[];
 }
 
 /** Tells the pictures of an area on different days apart. */
@@ -82,35 +136,64 @@ export function cloudOf(
   const data = g.createImageData(columns, rows);
   const color = rgb(toneOf(ink, area.tone));
   const { isDark } = ink;
+  const shadow = rgb(ink.shadow);
   values.forEach((value, i) => {
+    if (!isDark) {
+      const share =
+        area.tone === null
+          ? 0
+          : 0.17 * smooth({ few: 0.18, some: 0.14, many: 0.04 }[network.size], EDGE, value);
+      data.data.set([...shadow, 255 * share], i * 4);
+      return;
+    }
     const within = smooth(EDGE, 0.56, value);
     const edge = within * (1 - smooth(0.56, 0.95, value));
     const deep = smooth(0.8, 3.2, value);
-    const share =
-      within * 0.1 +
-      edge * (isDark ? 0.13 : 0.12) +
-      deep * (isDark ? 0.09 : 0.05) +
-      (isDark ? 0.05 * smooth(0.02, 0.4, value) : 0);
+    const share = within * 0.1 + edge * 0.13 + deep * 0.09 + 0.05 * smooth(0.02, 0.4, value);
     data.data.set([...color, 255 * share * (area.tone === null ? 0.45 : 1)], i * 4);
   });
   g.putImageData(data, 0, 0);
   const seen = area.keys.filter(isThere);
-  const title = titleOf(seen.length > 0 ? { ...area, keys: seen } : area, plan, network);
-  const size = { w: columns * cell, h: rows * cell };
+  /** The upper border of the area between two places. */
+  const topOf = (from: number, to: number) => {
+    const [first, last] = [from, to].map((at) =>
+      clamp(Math.round((at - x) / cell), 0, columns - 1),
+    );
+    const at = values.findIndex(
+      (value, i) => value > EDGE && i % columns >= (first ?? 0) && i % columns <= (last ?? 0),
+    );
+    return at < 0 ? null : y + Math.floor(at / columns) * cell;
+  };
   return {
     area,
     image,
     x,
     y,
-    ...size,
-    title,
+    w: columns * cell,
+    h: rows * cell,
+    title: titleOf(seen.length > 0 ? { ...area, keys: seen } : area, plan, network, topOf),
     id: cloudId(area, there),
     isEmpty: seen.length === 0,
+    heights: isDark
+      ? []
+      : HEIGHTS.map((level) => {
+          const path = new Path2D();
+          for (const line of contoursOf(values, columns, level)) {
+            for (const point of line) path.lineTo(x + point.x * cell, y + point.y * cell);
+            path.closePath();
+          }
+          return path;
+        }),
   };
 }
 
-/** Close above the entries of an area, where no other entry is. */
-function titleOf({ name, keys }: Area, { places }: Plan, { size }: Network): Point {
+/** Close above the border of an area, where no other entry is. */
+function titleOf(
+  { name, keys }: Area,
+  { places }: Plan,
+  { size }: Network,
+  topOf: (from: number, to: number) => number | null,
+): Point {
   const points = keys.flatMap((key) => places.get(key) ?? []);
   const middle = points.reduce((sum, { x }) => sum + x, 0) / points.length;
   const top = Math.min(...points.map(({ y }) => y)) - REACH[size] * 1.35;
@@ -120,8 +203,11 @@ function titleOf({ name, keys }: Area, { places }: Plan, { size }: Network): Poi
       ({ x, y }) => Math.abs(x - at.x) > wide || y > at.y + 40 || y < at.y - 55,
     );
   for (let up = 0; up < 5; up++)
-    for (const side of [0, -1, 1, -2, 2]) {
-      const at = { x: middle + side * 60, y: top - up * 30 };
+    for (const side of [0, -1, 1, -2, 2, -3, 3]) {
+      const x = middle + side * 60;
+      const border = topOf(x - wide, x + wide);
+      if (border === null) continue;
+      const at = { x, y: border - (size === "few" ? 10 : 20) - up * 30 };
       if (isFree(at)) return at;
     }
   return { x: middle, y: top };

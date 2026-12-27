@@ -3,21 +3,25 @@
 import type { Kind } from "../read";
 
 export const FONT = '"Inter Variable", ui-sans-serif, system-ui, sans-serif';
-const NAMES = ["bg", "text", "soft", "muted", "quiet"] as const;
+const NAMES = ["bg", "text", "soft", "muted", "quiet", "shadow", "paper"] as const;
 const KIND_NAMES: Kind[] = ["study", "problem", "samples", "evaluator"];
 
 export type Ink = Record<(typeof NAMES)[number] | Kind, string> & {
   isDark: boolean;
   /** The colors of the detectors. */
   tones: string[];
+  /** What a mark casts on paper. */
+  shade: HTMLCanvasElement;
   /** A soft light in the color of each kind. */
   glows: Record<Kind, HTMLCanvasElement>;
 };
 
-/** `color`, written `#rrggbb`, let through by `share`. */
+/** `color`, written `#rrggbb` or `#rgb`, let through by `share`. */
 export const alpha = (color: string, share: number) => `rgba(${rgb(color).join(",")},${share})`;
-export const rgb = (color: string) =>
-  [1, 3, 5].map((i) => Number.parseInt(color.slice(i, i + 2), 16)) as [number, number, number];
+export function rgb(color: string) {
+  const all = color.length === 4 ? color.replace(/[^#]/g, "$&$&") : color; // the build shortens it
+  return [1, 3, 5].map((i) => Number.parseInt(all.slice(i, i + 2), 16)) as [number, number, number];
+}
 
 export function inkOf(element: HTMLElement): Ink {
   const css = getComputedStyle(element);
@@ -33,6 +37,7 @@ export function inkOf(element: HTMLElement): Ink {
     >),
     ...kinds,
     isDark: css.colorScheme === "dark",
+    shade: shade(read("shadow")),
     tones: [0, 1, 2, 3, 4].map((i) => read(`tone-${i}`)),
     glows: Object.fromEntries(KIND_NAMES.map((kind) => [kind, glow(kinds[kind])])) as Ink["glows"],
   };
@@ -57,6 +62,17 @@ function glow(color: string): HTMLCanvasElement {
   light.addColorStop(1, alpha(color, 0));
   g.fillStyle = light;
   g.fillRect(0, 0, 128, 128);
+  return canvas;
+}
+
+function shade(color: string): HTMLCanvasElement {
+  const [canvas, g] = sheet(64, 64);
+  const dark = g.createRadialGradient(32, 32, 12, 32, 32, 32);
+  dark.addColorStop(0, alpha(color, 0.42));
+  dark.addColorStop(0.5, alpha(color, 0.14));
+  dark.addColorStop(1, alpha(color, 0));
+  g.fillStyle = dark;
+  g.fillRect(0, 0, 64, 64);
   return canvas;
 }
 
@@ -85,9 +101,14 @@ export function drawMark(
     g.strokeStyle = ink[kind];
     g.stroke();
   };
+  if (!ink.isDark) {
+    // it lies on the paper, with a white rim
+    g.drawImage(ink.shade, x - r * 1.75, y - r * 1.75 + r * 0.28 + 0.5, r * 3.5, r * 3.5);
+    disc(r + Math.min(2, 0.5 + r * 0.12), ink.paper);
+  }
   if (kind === "study") return disc(r * 0.88, ink.study);
   if (r < 3.2 && kind !== "problem") return disc(r * 0.9, ink[kind]);
-  disc(r * 0.9, ink.bg);
+  disc(r * 0.9, ink.isDark ? ink.bg : ink.paper);
   if (kind === "problem") ring(r * 0.8, Math.max(1.1, r * 0.28));
   else if (kind === "evaluator") ring(r * 0.66, r * 0.58);
   else {
