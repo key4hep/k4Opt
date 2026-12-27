@@ -399,6 +399,26 @@ test("the Hub as it was on a day", async ({ page }) => {
   await expect(strip).toContainText("299 entries");
 });
 
+test("on a day before, an entry is not found by what it was used with later", async ({ page }) => {
+  const dated = (all: object[], added: string) => all.map((each) => ({ ...each, added }));
+  await publish(page, {
+    ...hub,
+    evaluators: dated(hub.evaluators, "2026-01-01"),
+    ...Object.fromEntries(
+      ["studies", "problems", "samples"].map((name) => [name, dated(hub[name], "2026-02-01")]),
+    ),
+  });
+  await page.goto("./?hub");
+  await find(page).fill("CLD");
+  const found = page.locator(".atlas-found a[data-key]");
+  await expect(found.first()).toBeVisible();
+  const strip = page.getByRole("group", { name: "The Hub over time" });
+  await strip.getByRole("slider", { name: "Day" }).fill("0");
+  await expect(page.locator(".atlas-found")).toContainText("Nothing found");
+  await strip.getByRole("button", { name: "Now" }).click();
+  await expect(found.first()).toBeVisible();
+});
+
 test("the day stays while an entry is read, and leads to none that was not there", async ({
   page,
 }) => {

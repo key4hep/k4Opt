@@ -1062,7 +1062,7 @@ export class Engine {
   /** To the next entry in their order, or the one before: the arrows can miss one between others. */
   private step(by: 1 | -1) {
     const now = this.pointed ?? this.look.chosen;
-    const all = this.dots;
+    const all = this.dots.filter((dot) => dot.isThere);
     const at = all.findIndex(({ mark }) => mark.key === now);
     const to = at < 0 && by < 0 ? all.length - 1 : (at + by + all.length) % all.length;
     if (all[to]) this.reach(all[to]);

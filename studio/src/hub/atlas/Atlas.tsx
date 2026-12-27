@@ -25,7 +25,7 @@ import { includedIn } from "../connections";
 import { LIST, linkToHub, type MapLink, ORDER } from "../link";
 import type { Place } from "../place";
 import { type Entry, entriesOf, type Hub, type Kind } from "../read";
-import { type Indexed, search } from "../search";
+import { type Indexed, indexHub, search } from "../search";
 import { Views } from "../Views";
 import { KINDS } from "../words";
 import { Engine } from "./engine";
@@ -184,13 +184,13 @@ export function Atlas(props: Props) {
   useSlash(field);
   useEscape("window", main, at.focus !== null || kind ? () => choose(null) : null);
 
-  const found = useMemo(
-    () =>
-      query.trim() === ""
-        ? []
-        : search(entries, query).filter(({ entry }) => present.byKey.has(entry.key)),
-    [entries, query, present],
+  const isAsked = query.trim() !== "";
+  /** The entries of this day, each with what it was used with then. */
+  const indexed = useMemo(
+    () => (hub === today ? entries : isAsked ? indexHub(hub) : []),
+    [hub, today, entries, isAsked],
   );
+  const found = useMemo(() => (isAsked ? search(indexed, query) : []), [indexed, query, isAsked]);
   const open = (key: string) => {
     keep();
     onGo(linkToHub({ key }));
@@ -241,9 +241,9 @@ export function Atlas(props: Props) {
           }}
         />
         <span className="hidden" role="status">
-          {query.trim() !== "" && count(found.length, "match", "matches")}
+          {isAsked && count(found.length, "match", "matches")}
         </span>
-        {query.trim() !== "" && (
+        {isAsked && (
           <div className="atlas-found atlas-sheet">
             {found.length === 0 && <p>Nothing found</p>}
             <ul>
