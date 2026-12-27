@@ -11,13 +11,15 @@ const SCAN = "studies/allegro/o1_v03/ecal_plate_inclination/scan.yaml";
 const PROBLEM = "problems/allegro/o1_v03/ecal_plate_inclination.yaml";
 const GRID = "samples/photons/barrel_energy_grid.yaml";
 
-/** The Hub with one study: the files it holds, by their path, and the strategy of the study. */
-function hubOf(files: Record<string, string>, strategy = "grid"): Hub {
+/** The Hub with one study: the files it holds, by their path, and the strategy of each level. */
+function hubOf(files: Record<string, string>, ...strategies: string[]): Hub {
   const hub = structuredClone(written) as Any;
   const [study] = hub.studies;
   const [configuration] = study.configurations;
   const [problem] = hub.problems;
-  const [level] = [{ searches: [], strategy, trials: 4 }];
+  const levels = (strategies.length > 0 ? strategies : ["grid"]).map((strategy) => ({
+    ...{ searches: [], strategy, trials: 4 },
+  }));
   const own = Object.keys(files).filter((path) => path === SCAN || path.startsWith("strategies/"));
   const bind = (binding: string, implementation: string) => ({
     ...problem.bindings[0],
@@ -29,9 +31,7 @@ function hubOf(files: Record<string, string>, strategy = "grid"): Hub {
     studies: [
       {
         ...study,
-        configurations: [
-          { ...configuration, file: SCAN, problem: PROBLEM, levels: [level], files: own },
-        ],
+        configurations: [{ ...configuration, file: SCAN, problem: PROBLEM, levels, files: own }],
       },
     ],
     problems: [
@@ -56,6 +56,7 @@ const run = (): Any => ({
     { role: "problem", name: GRID, sha256: "5a899e84" },
   ],
   inputs: {},
+  problem: { definition: { samples: {}, evaluators: {} } },
   implementations: {
     "geometry.check": {
       source: { sha256: "b0ff8b88", helpers: { "dd4hep_geometry.py": "7c012d5e" } },
@@ -145,8 +146,11 @@ describe("a published run compared with k4OptHub", () => {
     expect(changes(hubOf(SAME), bare).verdict).toBe("unknown");
     // code without its helpers: those of now are not called new
     const silent = sameRun();
-    delete silent.implementations["calo.energy_resolution"].source.helpers;
-    expect(changes(hubOf(SAME), silent).verdict).toBe("unknown");
+    for (const helpers of [undefined, null]) {
+      silent.implementations["calo.energy_resolution"].source.helpers = helpers;
+      const { verdict, of } = changes(hubOf(SAME), silent);
+      expect([verdict, of("added")]).toEqual(["unknown", []]);
+    }
     const renamed = sameRun();
     renamed.sources[0].name = "studies/other.yaml";
     const lost = compare(hubOf(SAME), renamed);
@@ -155,97 +159,135 @@ describe("a published run compared with k4OptHub", () => {
     expect(changes(hubOf(SAME), {}).verdict).toBe("unknown");
   });
 
-  it("leaves open what comes from outside k4OptHub, and finds other files by content", () => {
+  it("compares each file at the path the problem gives it", () => {
+    const template = (name: string) => `evaluators.calo.energy_resolution.data.${name}`;
+    const labels: [string, string][] = [
+      ["samples.photons.simulation.physics.pdgfile", "samples/a.txt"],
+      ["samples.photons.generation.file", "samples/b.txt"],
+      ["samples.photons.reconstruction.options[1]", "samples/c.txt"],
+      ["samples.photons.reconstruction.data.maps", "samples/d.txt"],
+      [template("low"), "./samples/e.txt"],
+      [template("high"), "samples/f.txt"],
+    ];
+    const paths = labels.map(([, path]) => path.replace("./", ""));
+    const given = Object.fromEntries(labels);
     const study = sameRun();
-    study.inputs = { "steering.py": { sha256: "22222222" } };
-    expect(changes(hubOf(SAME), study)).toMatchObject({ verdict: "unknown" });
-    const hub = hubOf({ ...SAME, "samples/steering.py": "22222222" });
-    expect(changes(hub, study).verdict).toBe("same");
-    const copies = { ...SAME, "samples/a.py": "22222222", "samples/b.py": "22222222" };
-    expect(changes(hubOf(copies), study).verdict).toBe("unknown");
+    study.problem.definition = {
+      samples: {
+        photons: {
+          generation: { file: given["samples.photons.generation.file"] },
+          simulation: { executor: "ddsim", "physics.pdgfile": "samples/a.txt" },
+          reconstruction: {
+            executor: "k4run",
+            options: ["$STACK/first.py", "samples/c.txt"],
+            data: { maps: "samples/d.txt" },
+          },
+        },
+      },
+      evaluators: {
+        "calo.energy_resolution": { data: { low: "./samples/e.txt", high: "samples/f.txt" } },
+      },
+    };
+    study.inputs = Object.fromEntries(labels.map(([label], i) => [label, { sha256: `${i}` }]));
+    const holding = (checksums: string[]) =>
+      changes(
+        hubOf({
+          ...SAME,
+          ...Object.fromEntries(paths.map((path, i) => [path, `${checksums[i]}`])),
+        }),
+        study,
+      );
+    const all = ["0", "1", "2", "3", "4", "5"];
+    expect(holding(all).verdict).toBe("same");
+    // any two that changed places hold the same contents, and yet the run is another
+    for (let i = 0; i < 6; i++)
+      for (let j = 0; j < i; j++) {
+        const swapped = all.with(i, `${j}`).with(j, `${i}`);
+        const { verdict, of } = holding(swapped);
+        expect([verdict, of("modified").sort()]).toEqual(["different", [paths[j], paths[i]]]);
+      }
   });
 
-  it("gives each file of the run a counterpart of its own", () => {
+  it("compares the files of a directory, too", () => {
     const study = sameRun();
-    // two files, of which k4OptHub has one now
-    study.inputs = { "a.py": { sha256: "22222222" }, "b.py": { sha256: "22222222" } };
-    const one = hubOf({ ...SAME, "samples/steering.py": "22222222" });
-    const { verdict, of } = changes(one, study);
-    expect([verdict, of("unknown")]).toEqual(["unknown", ["a.py", "b.py", "samples/steering.py"]]);
-    // a copy of a file that has its counterpart already
-    study.inputs = { "copy.yaml": { sha256: SAME[GRID] } };
-    const copied = changes(hubOf(SAME), study);
-    expect([copied.verdict, copied.of("unknown")]).toEqual(["unknown", ["copy.yaml"]]);
-    expect(copied.of("same")).toContain(GRID);
+    const at = "samples.photons.reconstruction.directory";
+    const reconstruction = { executor: "k4run", directory: "samples/reco/" };
+    study.problem.definition.samples = { photons: { reconstruction } };
+    study.inputs = {
+      [`${at}/a.py`]: { sha256: "2" },
+      [`${at}/sub/b.py`]: { sha256: "2" },
+      [`${at}/c.py`]: { sha256: "3" },
+      [`${at}/__pycache__/c.pyc`]: { sha256: "5" },
+    };
+    const [a, b, c] = ["samples/reco/a.py", "samples/reco/sub/b.py", "samples/reco/c.py"];
+    const held = (files: Record<string, string>) => changes(hubOf({ ...SAME, ...files }), study);
+    expect(held({ [a]: "2", [b]: "2", [c]: "3" }).verdict).toBe("same");
+    const swapped = held({ [a]: "3", [b]: "2", [c]: "2" });
+    expect([swapped.verdict, swapped.of("modified")]).toEqual(["different", [a, c]]);
+    const gone = held({ [a]: "2", [c]: "3" });
+    expect([gone.verdict, gone.of("removed")]).toEqual(["different", [b]]);
+    const more = held({ [a]: "2", [b]: "2", [c]: "3", "samples/reco/new.py": "4" });
+    expect(more.of("added")).toEqual(["samples/reco/new.py"]);
+    const renamed = held({ [a]: "2", [b]: "2", "samples/reco/z.py": "3" });
+    expect(renamed.of("moved")).toEqual(["samples/reco/z.py"]);
   });
 
-  it("calls no file new that may be one of the run, changed since", () => {
+  it("knows a file that samples share, and one that is outside k4OptHub", () => {
     const study = sameRun();
-    study.inputs = { "steering.py": { sha256: "22222222" } };
-    const hub = hubOf({ ...SAME, "samples/steering.py": "33333333" });
-    const { verdict, of } = changes(hub, study);
-    expect([verdict, of("added")]).toEqual(["unknown", []]);
-    expect(of("unknown")).toEqual(["steering.py", "samples/steering.py"]);
+    const sample = (pdgfile: string) => ({ simulation: { "physics.pdgfile": pdgfile } });
+    const label = (name: string) => `samples.${name}.simulation.physics.pdgfile`;
+    study.problem.definition.samples = { a: sample("samples/p.txt"), b: sample("samples/p.txt") };
+    study.inputs = { [label("a")]: { sha256: "2" }, [label("b")]: { sha256: "2" } };
+    const held = (files: Record<string, string>) => changes(hubOf({ ...SAME, ...files }), study);
+    expect(held({ "samples/p.txt": "2" }).verdict).toBe("same");
+    for (const path of ["/data/p.txt", "~/p.txt", "$DATA/p.txt"]) {
+      study.problem.definition.samples.b = sample(path);
+      // k4OptHub cannot tell, but it is none of its files
+      const { verdict, of } = held({ "samples/p.txt": "2" });
+      expect([verdict, of("unknown")]).toEqual(["unknown", [label("b")]]);
+      expect(held({ "samples/p.txt": "2", "samples/q.txt": "2" }).of("added")).toEqual([
+        "samples/q.txt",
+      ]);
+    }
+  });
+
+  it("does not go by the content where a run does not say the path", () => {
+    const study = sameRun();
+    study.inputs = { "samples.photons.simulation.physics.pdgfile": { sha256: "2" } };
+    const { verdict, of } = changes(hubOf({ ...SAME, "samples/p.txt": "2" }), study);
+    expect(verdict).toBe("unknown");
+    expect(of("unknown")).toEqual([...Object.keys(study.inputs), "samples/p.txt"]);
+  });
+
+  it("does not take one empty file for another", () => {
+    const empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    const { [GRID]: _, ...others } = SAME;
+    const study = sameRun();
+    study.sources[2].sha256 = empty;
+    const { of } = changes(hubOf({ ...others, "samples/__init__.py": empty }), study);
+    expect([of("moved"), of("removed"), of("added")]).toEqual([
+      [],
+      [GRID],
+      ["samples/__init__.py"],
+    ]);
   });
 
   it("knows a module from another directory by its name and content", () => {
     const study = sameRun();
     const { source } = study.implementations["calo.energy_resolution"];
-    source.elsewhere = { "geometry.dd4hep_check": "b0ff8b88" };
+    source.elsewhere = { "geometry.dd4hep_check": "sha256:b0ff8b88" };
     expect(changes(hubOf(SAME), study).verdict).toBe("same");
-    source.elsewhere = { shared: "66666666" };
+    source.elsewhere = { shared: "sha256:66666666" };
     const whole = { ...SAME, "evaluators/shared/__init__.py": "66666666" };
     expect(changes(hubOf(whole), study).verdict).toBe("same");
-    source.elsewhere = { "geometry.other": "b0ff8b88" };
-    expect(changes(hubOf(SAME), study).verdict).toBe("unknown");
-  });
-
-  it("knows a file of a directory by its place in it, too", () => {
-    const study = sameRun();
-    const label = "samples.photons.reconstruction.directory";
-    study.inputs = {
-      [`${label}/a.py`]: { sha256: "22222222" },
-      [`${label}/sub/b.py`]: { sha256: "22222222" },
-      [`${label}/c.py`]: { sha256: "33333333" },
-    };
-    const verdict = (files: Record<string, string>) =>
-      changes(hubOf({ ...SAME, ...files }), study).verdict;
-    const [a, b, c] = ["samples/reco/a.py", "samples/reco/sub/b.py", "samples/reco/c.py"];
-    expect(verdict({ [a]: "22222222", [b]: "22222222", [c]: "33333333" })).toBe("same");
-    // one is gone, one has another name, two have changed places
-    expect(verdict({ [a]: "22222222", [c]: "33333333" })).not.toBe("same");
-    expect(verdict({ [a]: "22222222", [b]: "22222222", "samples/reco/z.py": "33333333" })).not.toBe(
-      "same",
-    );
-    expect(verdict({ [a]: "33333333", [b]: "22222222", [c]: "22222222" })).toBe("different");
-    // one is deeper than it was
-    const deeper = { "samples/reco/new/a.py": "22222222", [b]: "22222222", [c]: "33333333" };
-    expect(verdict(deeper)).not.toBe("same");
-    // a second directory with the same names, but other content
-    const second = {
-      "samples/x/a.py": "1",
-      "samples/x/sub/b.py": "22222222",
-      "samples/x/c.py": "2",
-    };
-    const whole = { [a]: "22222222", [b]: "22222222", [c]: "33333333" };
-    const { of } = changes(hubOf({ ...SAME, ...whole, ...second }), study);
-    expect(of("same")).toEqual(expect.arrayContaining([a, b, c]));
-    expect(of("added").sort()).toEqual(Object.keys(second).sort());
-  });
-
-  it("does not call files the same that two samples had with other content", () => {
-    const now = { ...SAME, "samples/reco/steer.py": "a", "samples/reco/config.xml": "b" };
-    const of = (sample: string, steer: string, config: string) => ({
-      [`samples.${sample}.reconstruction.directory/steer.py`]: { sha256: steer },
-      [`samples.${sample}.reconstruction.directory/config.xml`]: { sha256: config },
-    });
-    const verdict = (...inputs: object[]) =>
-      changes(hubOf(now), { ...sameRun(), inputs: Object.assign({}, ...inputs) }).verdict;
-    const [first, second] = [of("photons", "a", "b"), of("pions", "a", "c")];
-    expect(verdict(first, second)).toBe("unknown");
-    expect(verdict(second, first)).toBe("unknown");
-    expect(verdict(first, of("pions", "a", "b"))).toBe("same");
-    expect(verdict(of("photons", "a", "d"), second)).toBe("different");
+    for (const elsewhere of [
+      { "geometry.other": "sha256:b0ff8b88" },
+      { "geometry.dd4hep_check": "cvmfs:b0ff8b88" },
+      { "geometry.dd4hep_check": null },
+    ]) {
+      source.elsewhere = elsewhere;
+      expect(changes(hubOf(SAME), study).verdict).toBe("unknown");
+    }
   });
 
   it("calls a helper modified that one of two evaluators had with other content", () => {
@@ -263,27 +305,6 @@ describe("a published run compared with k4OptHub", () => {
     }
   });
 
-  it("knows a file that several samples or evaluators share", () => {
-    const file = { sha256: "22222222" };
-    const one = { ...SAME, "samples/steering.py": "22222222" };
-    for (const names of [
-      ["samples.photons.simulation.steering", "samples.pions.simulation.steering"],
-      ["evaluators.calo.a.data.template", "evaluators.calo.b.data.template"],
-    ]) {
-      const study = { ...sameRun(), inputs: Object.fromEntries(names.map((name) => [name, file])) };
-      const verdict = (files: Record<string, string>) => changes(hubOf(files), study).verdict;
-      expect(verdict(one)).toBe("same");
-      // there were two, and one has changed
-      expect(verdict({ ...one, "samples/other.py": "33333333" })).toBe("unknown");
-      // another problem file may name other files
-      const { verdict: other, of } = changes(hubOf({ ...one, [PROBLEM]: "new" }), study);
-      expect([other, of("unknown")]).toEqual(["different", [...names, "samples/steering.py"]]);
-    }
-    const study = { ...sameRun() };
-    study.inputs = { "samples.a.simulation.steering": file, "samples.a.simulation.other": file };
-    expect(changes(hubOf(one), study).verdict).toBe("unknown");
-  });
-
   it("does not wonder about the helpers of an evaluator that is gone", () => {
     const study = sameRun();
     const helpers = { "resolution_fit.py": "5bd995cf" };
@@ -295,6 +316,7 @@ describe("a published run compared with k4OptHub", () => {
   });
 
   it("compares a strategy of the study's own", () => {
+    const MINE = "strategies/mine.py:Mine";
     const study = sameRun();
     study.optimization = {
       strategy: { name: "grid" },
@@ -303,9 +325,26 @@ describe("a published run compared with k4OptHub", () => {
       },
     };
     const files = { ...SAME, "strategies/mine.py": "33333333" };
-    expect(changes(hubOf(files), study).verdict).toBe("same");
+    expect(changes(hubOf(files, "grid", MINE, MINE), study).verdict).toBe("same");
     const other = { ...SAME, "strategies/mine.py": "44444444" };
-    expect(changes(hubOf(other), study).verdict).toBe("different");
+    expect(changes(hubOf(other, "grid", MINE), study).verdict).toBe("different");
+    // its helpers, which it may not say
+    study.optimization.inner.strategy.source.helpers = null;
+    const more = changes(hubOf({ ...files, "strategies/fit.py": "1" }, "grid", MINE), study);
+    expect([more.verdict, more.of("added")]).toEqual(["unknown", []]);
+    study.optimization.inner.strategy.source.helpers = {};
+    // a file its settings name
+    study.optimization.inner.strategy.settings = { table: "strategies/table.csv" };
+    study.optimization.inner.strategy.files = { table: { sha256: "7" } };
+    const table = (sha256: string) =>
+      changes(hubOf({ ...files, "strategies/table.csv": sha256 }, "grid", MINE), study).verdict;
+    expect([table("7"), table("8")]).toEqual(["same", "different"]);
+    study.optimization.inner.strategy.files = {};
+    // the level below takes it over
+    study.optimization.inner.inner = {
+      strategy: { ...study.optimization.inner.strategy, inherited: true },
+    };
+    expect(changes(hubOf(files, "grid", MINE, MINE), study).verdict).toBe("same");
     // one of an installed package, which k4OptHub cannot hold
     study.optimization = study.optimization.inner;
     expect(changes(hubOf(SAME, "package.search:Mine"), study).verdict).toBe("unknown");
