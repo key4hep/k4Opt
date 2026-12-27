@@ -53,6 +53,20 @@ test("the Hub opens with the map, and the list is one step away", async ({ page 
   expect(query(page)).toBe("?hub&kind=study");
 });
 
+for (const width of [1440, 390])
+  test(`the views stay in their place, ${width} px wide`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto("./?hub");
+    const box = () => page.getByRole("navigation", { name: "View" }).boundingBox();
+    const before = await box();
+    expect(before).not.toBeNull();
+    for (const name of ["Columns", "Groups", "List", "Map"]) {
+      await view(page, name).click();
+      await expect(view(page, name)).toHaveAttribute("aria-current", "page");
+      expect(await box(), name).toEqual(before);
+    }
+  });
+
 test("an address opens the map as it was, with all that is connected as links", async ({
   page,
 }) => {
@@ -114,6 +128,10 @@ test("the keyboard reaches and chooses entries, and the map is one stop", async 
   await expect(panel(page)).toBeVisible();
   await expect(map(page)).toBeFocused();
   await expect(said).toContainText("Chosen: ");
+  await page.keyboard.press("ArrowUp");
+  await expect(said).not.toContainText("Chosen: ");
+  await page.keyboard.press("Escape");
+  await expect(said).toBeEmpty(); // so that the next one is read out, even the same
 
   await page.keyboard.press("/");
   await expect(find(page)).toBeFocused();
@@ -213,6 +231,40 @@ test("Back returns to the part of the map that was seen", async ({ page }) => {
   await page.waitForTimeout(400);
   const after = await spot();
   for (const of of ["x", "y", "zoom"]) expect(after[of]).toBeCloseTo(before[of], 3);
+});
+
+test("the map fits a window that changed meanwhile, and keeps what is left of a choice", async ({
+  page,
+}) => {
+  await publish(page, many);
+  const spot = async () => {
+    await expect(map(page)).toBeVisible();
+    await page.waitForTimeout(400);
+    return page.evaluate(() => history.state?.spot);
+  };
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 800, height: 800 });
+  await page.goto("./?hub");
+  const small = await spot();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  expect((await spot()).zoom).toBeGreaterThan(small.zoom * 1.2);
+  await view(page, "List").click();
+  await page.setViewportSize({ width: 800, height: 800 });
+  await page.goBack();
+  expect((await spot()).zoom).toBeCloseTo(small.zoom, 3);
+
+  // an entry that is out of sight is come back to by finding it again
+  await find(page).fill(many.problems[3].title);
+  await page.keyboard.press("Enter");
+  const near = await spot();
+  await page.getByRole("button", { name: "Show all" }).click();
+  expect((await spot()).zoom).toBeLessThan(near.zoom);
+  await find(page).fill(many.problems[3].title);
+  await page.keyboard.press("Enter");
+  expect((await spot()).zoom).toBeCloseTo(near.zoom, 3);
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 800, height: 780 });
+  expect((await spot()).zoom).toBeCloseTo(near.zoom, 3);
 });
 
 test("on a phone, nothing is wider than the window and the panel is below", async ({ page }) => {

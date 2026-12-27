@@ -3,9 +3,17 @@
   height: auto;
   min-height: 100dvh;
 }
+:is(.atlas, .hub-list) {
+  --lift: #ffffff;
+  --edge: #16191d1f;
+  --sheet: color-mix(in srgb, var(--lift) 96%, transparent);
+}
+:root[data-theme="dark"] :is(.atlas, .hub-list) {
+  --lift: #121722;
+  --edge: #ffffff1a;
+}
 .atlas {
   --bg: #eef1f4;
-  --lift: #ffffff;
   --soft: #414a55;
   --quiet: #5d6878;
   --tone-0: #4d66b8;
@@ -13,8 +21,6 @@
   --tone-2: #b3557a;
   --tone-3: #3d7f8c;
   --tone-4: #77793a;
-  --edge: #16191d1f;
-  --sheet: color-mix(in srgb, var(--lift) 96%, transparent);
 
   position: relative;
   flex: 1;
@@ -24,7 +30,6 @@
 }
 :root[data-theme="dark"] .atlas {
   --bg: #090b10;
-  --lift: #121722;
   --soft: #b7c0cc;
   --quiet: #8c97a8;
   --tone-0: #7d92d8;
@@ -32,7 +37,6 @@
   --tone-2: #d3819f;
   --tone-3: #76abb6;
   --tone-4: #a3a56e;
-  --edge: #ffffff1a;
 }
 .atlas > :not(h1, .hidden) {
   position: absolute;
@@ -67,12 +71,16 @@
   box-shadow: var(--shadow);
 }
 
-/* The views: over the map, and beside the search of the list */
+/* The views: in the same place over the map and above the list */
 .hub-views a {
   display: grid;
   place-items: center;
 }
-.atlas .hub-views {
+.hub-list {
+  position: relative;
+}
+:is(.atlas, .hub-list) > .hub-views {
+  position: absolute;
   z-index: 1;
   top: 14px;
   left: 16px;
@@ -81,7 +89,7 @@
   border-radius: 10px;
   background: var(--sheet);
 }
-.atlas .hub-views [aria-current] {
+.hub-views [aria-current] {
   background: var(--sunken);
 }
 
@@ -280,11 +288,6 @@
   color: var(--muted);
   font-size: 12px;
 }
-.atlas-legend a {
-  color: inherit;
-  pointer-events: auto;
-  text-underline-offset: 3px;
-}
 .atlas-zoom {
   display: flex;
   right: 16px;
@@ -428,7 +431,7 @@
     gap: 6px;
     padding: 0 6px;
   }
-  .atlas-legend :is(p[data-gone="false"], button > span:last-child) {
+  .atlas-legend button > span:last-child {
     display: none;
   }
   .atlas > .atlas-panel {
