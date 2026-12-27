@@ -13,6 +13,7 @@ import { follow, isPlain } from "../links";
 import { count } from "../results/format";
 import { useSlash } from "../useSlash";
 import { Sky } from "./atlas/Sky";
+import { connectedText } from "./Connected";
 import { type Arrangement, type ListLink, linkToHub, ORDER } from "./link";
 import { DetectorLabel, Particles, Prose, Sign, Symbols } from "./parts";
 import { type Place, usePlace } from "./place";
@@ -271,6 +272,7 @@ function Row({ hub, found, scale }: { hub: Catalog; found: Found; scale: number[
       <span className="hub-said">
         <strong>{entry.title}</strong>
         <About found={found} />
+        {entry.kind !== "study" && <span className="hub-used">{connectedText(hub, entry)}</span>}
         {why !== null && <span className="hub-why">{why}</span>}
       </span>
       <span className="hub-with">
