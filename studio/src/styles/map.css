@@ -94,13 +94,6 @@
 .canvas .react-flow {
   --xy-background-color: transparent;
 }
-.canvas .react-flow__attribution {
-  right: 8px;
-  bottom: 2px;
-  left: auto;
-  background: none;
-  font-size: 10px;
-}
 .canvas .react-flow__node {
   pointer-events: none;
   transition: transform 0.3s cubic-bezier(0.3, 0.8, 0.25, 1);
