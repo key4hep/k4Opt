@@ -2,6 +2,7 @@
 
 import { symbolOf } from "../catalog/particles";
 import { exact, type Scalar, shownUnit } from "../results/format";
+import { problemsNamed } from "./connections";
 import type { Binding, Hub, Kind, Parameter, Problem, Reach, Sample, Study } from "./read";
 
 export const KINDS: Record<Kind, { one: string; many: string; about: string }> = {
@@ -102,9 +103,7 @@ export const defaultText = (parameter: Parameter) =>
 
 /** The problems that the configurations of `study` use, each once. */
 export const problemsOf = (hub: Hub, study: Study): Problem[] =>
-  distinct(study.configurations.map(({ problem }) => problem)).flatMap(
-    (key) => hub.problems.find((each) => each.key === key) ?? [],
-  );
+  problemsNamed(hub, study).flatMap(({ entry }) => entry ?? []);
 
 /** `binding` and all it reads from, each after those it reads. */
 export function chainOf(problem: Problem, binding: Binding, after: Binding[] = []): Binding[] {

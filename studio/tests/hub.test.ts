@@ -1,8 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { type Language, tokensOf, wordsOf } from "../src/code";
+import { partsOf, problemsNamed, studiesOf, usesOf } from "../src/hub/connections";
 import { scaleOf } from "../src/hub/Hub";
 import { codeOf, type HubLink, linkToHub, readHubLink } from "../src/hub/link";
-import { entriesOf, readHub, sourceOf } from "../src/hub/read";
+import {
+  type Evaluator,
+  entriesOf,
+  type Hub,
+  readHub,
+  type Study,
+  sourceOf,
+} from "../src/hub/read";
 import { evaluatorsByCode, recipeOf } from "../src/hub/recipe";
 import { indexHub, search } from "../src/hub/search";
 import { usageOf } from "../src/hub/usage";
@@ -75,15 +83,148 @@ describe("the recipe of a published study", () => {
   it("is the only study of its problem, or else the problem", () => {
     expect(recipeOf(hub, "cld-pi0")).toBe("studies/cld");
     expect(recipeOf(hub, "cld-ecal-pi0-rejection")).toBe("problems/cld-ecal-pi0-rejection.yaml");
-    const usedBy = ["studies/cld", "studies/other"];
-    const twice = { problems: [{ ...problem("problems/cld-pi0.yaml"), usedBy }] };
+    const [study] = hub.studies as [Study];
+    const twice = { ...hub, studies: [study, { ...study, key: "studies/other" }] };
     expect(recipeOf(twice, "cld-pi0")).toBe("problems/cld-pi0.yaml");
   });
 
   it("is not guessed", () => {
     expect(recipeOf(hub, "trade")).toBeNull();
     const namesake = { ...problem("problems/cld-pi0.yaml"), key: "problems/other.yaml" };
-    expect(recipeOf({ problems: [...hub.problems, namesake] }, "cld-pi0")).toBeNull();
+    expect(recipeOf({ ...hub, problems: [...hub.problems, namesake] }, "cld-pi0")).toBeNull();
+  });
+});
+
+describe("the connections of the Hub", () => {
+  it("lead back to what uses an entry, as k4opt says it", () => {
+    for (const { key, usedBy } of written.problems)
+      expect(studiesOf(hub, key).map(({ study }) => study.key)).toEqual(usedBy);
+    for (const { key, usedBy } of written.samples) {
+      const { problems, samples } = usesOf(hub, key);
+      const direct = problems.filter(({ through }) => through.length === 0);
+      expect([...direct.map((use) => use.problem.key), ...samples.map((s) => s.key)]).toEqual(
+        usedBy,
+      );
+    }
+    for (const { key, usedBy } of written.evaluators)
+      expect(usesOf(hub, key).problems.map((use) => use.problem.key)).toEqual([
+        ...new Set(usedBy.map((use) => use.problem)),
+      ]);
+  });
+
+  const [P, Q] = ["problems/cld-pi0.yaml", "problems/cld-ecal-granularity.yaml"];
+  const [A, B, C] = ["samples/pi0.yaml", "samples/b.yaml", "samples/c.yaml"];
+  /** The Hub with sample files that include others as `includes` says. */
+  const including = (includes: Record<string, string[]>, used: Record<string, string[]>) =>
+    readHub(
+      changed((catalog) => {
+        const [first] = catalog.samples;
+        catalog.samples = Object.entries(includes).map(([key, held]) => ({
+          ...first,
+          key,
+          includes: held,
+        }));
+        for (const each of catalog.problems) each.sampleFiles = used[each.key] ?? [];
+      }),
+    );
+  const usedIn = (of: Hub, key: string) =>
+    usesOf(of, key).problems.map((use) => [use.problem.key, use.through.map((by) => by.key)]);
+
+  it("tell what a problem uses itself from what it uses through another", () => {
+    const nested = including({ [A]: [B], [B]: [C], [C]: [] }, { [P]: [A], [Q]: [B, A] });
+    expect(partsOf(nested, P).samples.map(({ key, through }) => [key, through.length])).toEqual([
+      [A, 0],
+      [B, 1],
+      [C, 1],
+    ]);
+    // Q uses B itself, too: that comes first, and C through both
+    expect(usedIn(nested, B)).toEqual([
+      [Q, []],
+      [P, [A]],
+    ]);
+    expect(new Map(usedIn(nested, C) as [string, string[]][])).toEqual(
+      new Map([
+        [P, [A]],
+        [Q, [B, A]],
+      ]),
+    );
+    expect(usesOf(nested, B).samples.map(({ key }) => key)).toEqual([A]);
+  });
+
+  it("end where sample files include each other", () => {
+    const round = including({ [A]: [B], [B]: [A], [C]: [] }, { [P]: [A] });
+    expect(partsOf(round, P).samples.map(({ key }) => key)).toEqual([A, B]);
+    expect(usesOf(round, C)).toEqual({ problems: [], samples: [], studies: [] });
+  });
+
+  it("say what an evaluator reads in one problem only, and count it once", () => {
+    const [first, second, third] = hub.evaluators as [Evaluator, Evaluator, Evaluator];
+    const bind = (binding: string, { key }: Evaluator, upstream: string[] = []) => ({
+      ...problem(P).bindings[0],
+      binding,
+      evaluator: key,
+      upstream,
+    });
+    const chained = readHub(
+      changed((catalog) => {
+        const at = (key: string) => catalog.problems.find((each: Any) => each.key === key);
+        at(P).bindings = [
+          bind("a", first, ["b"]),
+          bind("b", second, ["a"]), // a circle
+          bind("again", second),
+        ];
+        at(Q).bindings = [bind("a", second, ["b"]), bind("b", third)];
+      }),
+    );
+    const read = (key: string) =>
+      partsOf(chained, key).evaluators.map((each) => [each.key, each.bindings, each.reads]);
+    expect(read(P)).toEqual([
+      [first.key, ["a"], [second.title]],
+      [second.key, ["b", "again"], [first.title]],
+    ]);
+    expect(read(Q)).toEqual([
+      [second.key, ["a"], [third.title]],
+      [third.key, ["b"], []],
+    ]);
+    const uses = usesOf(chained, second.key).problems.map((use) => use.problem.key);
+    expect(uses.filter((key) => key === P)).toHaveLength(1);
+    // P uses the second, which reads the third in Q alone: that does not make P use the third
+    expect(usedIn(chained, third.key).map(([key]) => key)).toContain(Q);
+    expect(usedIn(chained, third.key).map(([key]) => key)).not.toContain(P);
+  });
+
+  it("name what is not in the Hub, and take nothing from a list of files", () => {
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const [gone] = hub.evaluators as [Evaluator];
+    const without = readHub(
+      changed((catalog) => {
+        catalog.evaluators.shift();
+        catalog.samples = [];
+        catalog.studies[0].configurations[0].problem = "problems/gone.yaml";
+        for (const each of catalog.problems) each.files.push("evaluators/ecal_channels.py");
+        catalog.problems[0].bindings[0].evaluator = null;
+        catalog.problems[0].bindings[0].implementation = "package.module:Mine";
+      }),
+    );
+    const [study] = without.studies as [Study];
+    expect(problemsNamed(without, study)).toContainEqual({
+      key: "problems/gone.yaml",
+      entry: null,
+    });
+    expect(partsOf(without, P).samples).toEqual([{ key: A, entry: null, through: [] }]);
+    const named = without.problems.flatMap(({ key }) => partsOf(without, key).evaluators);
+    expect(named.filter(({ key }) => key === gone.key).every(({ entry }) => entry === null)).toBe(
+      true,
+    );
+    expect(partsOf(without, without.problems[0]?.key ?? "").others).toEqual([
+      "package.module:Mine",
+    ]);
+    const channels = written.evaluators.find((e) => e.file === "evaluators/ecal_channels.py");
+    expect(usesOf(without, channels?.key ?? "").problems.map((use) => use.problem.key)).toEqual([
+      ...new Set(channels?.usedBy.map((use) => use.problem)),
+    ]);
+    expect(warned).toHaveBeenCalledOnce();
+    warned.mockRestore();
   });
 });
 
@@ -123,18 +264,18 @@ describe("the search", () => {
     const nested = readHub(
       changed((catalog) => {
         const [direct] = catalog.samples;
-        const through = (key: string, usedBy: string[]) => ({
+        const file = (key: string, includes: string[]) => ({
           ...direct,
           key,
           title: key,
           note: null, // it names the detector itself
-          usedBy,
+          includes,
         });
         catalog.samples = [
-          direct,
-          through("samples/b.yaml", [direct.key]),
-          through("samples/c.yaml", ["samples/b.yaml"]),
-          through("samples/unused.yaml", []),
+          { ...direct, includes: ["samples/b.yaml"] },
+          file("samples/b.yaml", ["samples/c.yaml"]),
+          file("samples/c.yaml", []),
+          file("samples/unused.yaml", []),
         ];
       }),
     );

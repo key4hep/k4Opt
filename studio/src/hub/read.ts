@@ -78,10 +78,11 @@ export interface Problem extends Item {
   geometry: string | null;
   parameters: Parameter[];
   samples: Sample[];
+  /** The files of k4OptHub's `samples` it includes itself. */
+  sampleFiles: string[];
   includes: string[];
   bindings: Binding[];
   map: Plan | null;
-  usedBy: string[];
 }
 
 export interface Parameter {
@@ -124,7 +125,8 @@ export interface SampleFile extends Item {
   kind: "samples";
   note: string | null;
   members: Sample[];
-  usedBy: string[];
+  /** The sample files it includes itself. */
+  includes: string[];
 }
 
 export interface Evaluator extends Item {
@@ -162,7 +164,6 @@ export interface Evaluator extends Item {
   artifacts: { name: string; about: string }[];
   /** Whether its settings add further metrics: those of a problem are in its bindings. */
   namesMetrics: boolean;
-  usedBy: { problem: string; binding: string }[];
 }
 
 export interface Setting {
@@ -326,10 +327,10 @@ function problem(value: unknown, where: string): Problem {
     geometry: optional(held.geometry, `${where}'s geometry`, text),
     parameters: each(held, "parameters", where, parameter),
     samples: each(held, "samples", where, sample),
+    sampleFiles: each(held, "sampleFiles", where, text),
     includes: each(held, "includes", where, text),
     bindings: each(held, "bindings", where, binding),
     map: optional(held.map, `${where}'s map`, plan),
-    usedBy: each(held, "usedBy", where, text),
   };
 }
 
@@ -340,7 +341,7 @@ function sampleFile(value: unknown, where: string): SampleFile {
     ...item(held, where),
     note: optional(held.note, `${where}'s note`, text),
     members: each(held, "members", where, sample),
-    usedBy: each(held, "usedBy", where, text),
+    includes: each(held, "includes", where, text),
   };
 }
 
@@ -416,10 +417,6 @@ function evaluator(value: unknown, where: string): Evaluator {
       return { name: text(found.name, at), about: text(found.about, at) };
     }),
     namesMetrics: flag(held.namesMetrics),
-    usedBy: each(held, "usedBy", where, (use, at) => {
-      const found = fields(use, at);
-      return { problem: text(found.problem, at), binding: text(found.binding, at) };
-    }),
   };
 }
 

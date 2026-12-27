@@ -444,6 +444,59 @@ test("an evaluator is copied into a problem, and leads to its results", async ({
   await expect(page.getByRole("combobox", { name: "Search the studies" })).toBeVisible();
 });
 
+for (const width of [390, 1440])
+  test(`an entry leads to what uses it, and Back to the link at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("./?hub=pfo.pi0");
+    await expect(heading(page)).toBeFocused();
+    const jump = page.getByRole("button", { name: "Used in 1 problem, 1 study" });
+    await expect(jump).toBeInViewport();
+    await page.keyboard.press("Tab");
+    await expect(jump).toBeFocused();
+    await page.keyboard.press("Enter");
+    const used = page.getByRole("heading", { name: "Used in" });
+    await expect(used).toBeFocused();
+    await expect(used).toBeInViewport();
+    expect(query(page)).toBe("?hub=pfo.pi0");
+
+    const study = page.locator(".hub-links .hub-links a");
+    await expect(study).toContainText("Study · cld-pi0-nested");
+    await study.focus();
+    await page.waitForTimeout(150); // the page keeps where it is
+    const y = await scrolled(page);
+    await page.keyboard.press("Enter");
+    await expect(heading(page)).toHaveText(hub.studies[0].title);
+    await expect(heading(page)).toBeFocused();
+    await page.goBack();
+    await expect(study).toBeFocused();
+    expect(await scrolled(page)).toBe(y);
+  });
+
+test("an entry says what is not used, and what is not in the Hub", async ({ page }) => {
+  const other = structuredClone(hub);
+  const [pi0] = other.problems.filter(({ key }: { key: string }) => key.endsWith("cld-pi0.yaml"));
+  const [file] = other.samples;
+  other.samples = [
+    { ...file, includes: ["samples/shared.yaml"] },
+    { ...file, key: "samples/shared.yaml", title: "Shared", includes: [] },
+  ];
+  pi0.sampleFiles = [file.key, "samples/gone.yaml"];
+  pi0.bindings = pi0.bindings.filter(({ binding }: { binding: string }) => binding !== "pi0");
+  await publish(page, { "catalog.json": catalog, "hub.json": other });
+
+  await page.goto("./?hub=pfo.pi0");
+  await expect(page.getByRole("button", { name: "Not used in a problem yet" })).toBeVisible();
+  await expect(page.getByText("No problem in the Hub uses it yet.")).toBeVisible();
+  await expect(page.getByText("none in the Hub uses it now")).toBeVisible();
+
+  await page.goto(`./?hub=${pi0.key}`);
+  await expect(page.locator(".hub-unlinked")).toHaveText("samples/gone.yamlNot in the Hub");
+  await page.getByRole("link", { name: "Shared" }).click();
+  await expect(page.locator(`.hub-links a[data-key="${pi0.key}"]`)).toContainText(
+    `through ${file.title}`,
+  );
+});
+
 test("how an evaluator measures is told in full on its page", async ({ page }) => {
   const long = structuredClone(hub);
   const about = "Leaves out what converts in the tracker. ".repeat(12).trim();

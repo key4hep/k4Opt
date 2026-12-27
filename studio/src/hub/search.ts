@@ -2,6 +2,7 @@
 
 import { isCharged, namesOf, particlesOf as particlesNamed, symbolOf } from "../catalog/particles";
 import { mapOfPlan } from "../map/model";
+import { usesOf } from "./connections";
 import { type Binding, type Entry, entriesOf, type Hub, type Problem, type Sample } from "./read";
 import { detectorOf, metricName, problemsOf, samplesOf } from "./words";
 
@@ -70,17 +71,11 @@ const distinctBy = <T>(items: T[], of: (item: T) => string) => [
   ...new Map(items.map((item) => [of(item), item])).values(),
 ];
 
-/** The problems an entry is part of; those of a sample file also through the sample files that
- * include it. */
+/** The problems an entry is part of. */
 function problemsWith(hub: Hub, entry: Entry): Problem[] {
   if (entry.kind === "problem") return [entry];
   if (entry.kind === "study") return problemsOf(hub, entry);
-  if (entry.kind === "evaluator")
-    return hub.problems.filter(({ key }) => entry.usedBy.some(({ problem }) => problem === key));
-  const users = new Set(entry.usedBy); // grows while it is gone through
-  for (const user of users)
-    for (const by of hub.samples.find(({ key }) => key === user)?.usedBy ?? []) users.add(by);
-  return hub.problems.filter(({ key }) => users.has(key));
+  return usesOf(hub, entry.key).problems.map(({ problem }) => problem);
 }
 
 export function indexHub(hub: Hub): Indexed[] {
