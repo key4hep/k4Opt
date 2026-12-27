@@ -1,0 +1,155 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Icon } from "../../components/Icon";
+import { follow, isPlain } from "../../links";
+import { count } from "../../results/format";
+import { useSlash } from "../../useSlash";
+import { linkToHub } from "../link";
+import { KindMark } from "../parts";
+import { type Found, type Indexed, marked, search } from "../search";
+import { KINDS } from "../words";
+import type { Network } from "./network";
+
+/** How many entries the search field offers: of one kind, and of each of several. */
+const OFFERED = 8;
+const OF_EACH = 4;
+
+interface Props {
+  entries: Indexed[];
+  /** The entries that are there on the day that is shown. */
+  present: Network;
+  query: string;
+  onQuery: (query: string) => void;
+  linkOf: (key: string) => string;
+  onChoose: (key: string) => void;
+  /** Point an entry out on the map. */
+  onHint: (key: string | null) => void;
+  onList: (address: string) => void;
+}
+
+/** Finds an entry by words. The keys go through what is found, and the map points it out. */
+export function Find(props: Props) {
+  const { entries, present, query, onQuery, linkOf, onChoose, onHint, onList } = props;
+  const field = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState(0);
+  const isAsked = query.trim() !== "";
+  const found = useMemo(
+    () =>
+      isAsked ? search(entries, query).filter(({ entry }) => present.byKey.has(entry.key)) : [],
+    [entries, query, isAsked, present],
+  );
+  const groups = useMemo(() => groupsOf(found), [found]);
+  const rows = groups.flatMap(({ rows }) => rows);
+  const order = rows.map(({ entry }) => entry.key);
+  const active = order[Math.min(at, rows.length - 1)] ?? null;
+  const hint = useRef(onHint);
+  hint.current = onHint;
+  useEffect(() => hint.current(active), [active]);
+  useSlash(field);
+
+  const go = (by: number) => {
+    const to = (Math.min(at, rows.length - 1) + by + rows.length) % rows.length;
+    setAt(to);
+    list.current?.querySelectorAll("a[data-key]")[to]?.scrollIntoView({ block: "nearest" });
+  };
+  const all = linkToHub({ query, kind: null });
+  return (
+    <div className="atlas-find glass" data-over data-asked={isAsked}>
+      <label>
+        <Icon name="search" />
+        <input
+          ref={field}
+          type="search"
+          className="shown"
+          value={query}
+          placeholder="Find an entry"
+          aria-label="Find an entry"
+          aria-controls={isAsked ? "atlas-found" : undefined}
+          aria-activedescendant={active === null ? undefined : `found ${active}`}
+          autoComplete="off"
+          onChange={(event) => {
+            onQuery(event.target.value);
+            setAt(0);
+          }}
+          onKeyDown={(event) => {
+            const { key } = event;
+            if (key === "Enter" && active !== null) onChoose(active);
+            else if (key === "Escape" && query !== "") onQuery("");
+            else if (key === "ArrowDown" && rows.length > 0) go(1);
+            else if (key === "ArrowUp" && rows.length > 0) go(-1);
+            else return;
+            event.preventDefault();
+          }}
+        />
+        <kbd>/</kbd>
+      </label>
+      <span className="hidden" role="status">
+        {isAsked && count(found.length, "match", "matches")}
+      </span>
+      {isAsked && (
+        <div ref={list} id="atlas-found" className="atlas-found">
+          {found.length === 0 && <p>Nothing found</p>}
+          {groups.map(({ kind, total, rows }) => (
+            <section key={kind} aria-label={KINDS[kind].many}>
+              <h2>
+                {KINDS[kind].many} <span>{total}</span>
+              </h2>
+              <ul>
+                {rows.map(({ entry, why }) => {
+                  const mark = present.byKey.get(entry.key);
+                  const said = why ?? mark?.line;
+                  return (
+                    <li key={entry.key}>
+                      <a
+                        id={`found ${entry.key}`}
+                        href={linkOf(entry.key)}
+                        data-key={entry.key}
+                        data-active={entry.key === active}
+                        onPointerMove={() => setAt(order.indexOf(entry.key))}
+                        onClick={(event) => {
+                          if (isPlain(event)) follow(event, () => onChoose(entry.key));
+                        }}
+                      >
+                        <KindMark kind={kind} />
+                        <span>
+                          <strong>
+                            {marked(entry.title, query).map(({ text, isFound, from }) =>
+                              isFound ? <mark key={from}>{text}</mark> : text,
+                            )}
+                          </strong>
+                          {said && <span>{said}</span>}
+                        </span>
+                        {mark?.detector && <em>{mark.detector}</em>}
+                      </a>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ))}
+          {found.length > rows.length && (
+            <a
+              className="atlas-all"
+              href={all}
+              onClick={(event) => {
+                if (isPlain(event)) follow(event, () => onList(all));
+              }}
+            >
+              All {found.length} matches
+              <Icon name="next" />
+            </a>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** What is found, by kind: that of the best match first. */
+function groupsOf(found: Found[]) {
+  const kinds = [...new Set(found.map(({ entry }) => entry.kind))];
+  return kinds.map((kind) => {
+    const of = found.filter(({ entry }) => entry.kind === kind);
+    return { kind, total: of.length, rows: of.slice(0, kinds.length === 1 ? OFFERED : OF_EACH) };
+  });
+}

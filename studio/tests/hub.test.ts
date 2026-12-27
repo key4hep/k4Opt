@@ -12,7 +12,7 @@ import {
   sourceOf,
 } from "../src/hub/read";
 import { evaluatorsByCode, recipeOf } from "../src/hub/recipe";
-import { indexHub, search } from "../src/hub/search";
+import { indexHub, marked, search } from "../src/hub/search";
 import { usageOf } from "../src/hub/usage";
 import {
   chainOf,
@@ -829,4 +829,13 @@ describe("an evaluator that a study ran", () => {
     expect(keys("converted in the tracker")).toContain("pfo.pi0"); // how it measures
     expect(keys("divided by the cell area")).toContain("ecal.channels"); // a metric
   });
+});
+
+it("marks what a search found in a title, at the start of its words", () => {
+  const found = (text: string, query: string) =>
+    marked(text, query).flatMap(({ text, isFound }) => (isFound ? text : []));
+  expect(found("Photons of set 1, 1–10 GeV", "set 1")).toEqual(["set", "1", "1"]);
+  expect(found("Energy resolution (barrel)", "ener reso (")).toEqual(["Ener", "reso"]);
+  expect(found("Resolution", "solution")).toEqual([]);
+  expect(marked("a+b", "").map(({ text }) => text)).toEqual(["a+b"]);
 });

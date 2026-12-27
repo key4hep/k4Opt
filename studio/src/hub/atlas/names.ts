@@ -155,7 +155,7 @@ export class Names {
     this.pictures.clear();
   }
 
-  /** `text` on up to two lines of up to `most` pixels. */
+  /** `text` on up to two lines of up to `most` pixels, as even as they can be. */
   private wrap(text: string, font: string, most: number): Text {
     const id = `${font}/${most}/${text}`;
     const known = this.wrapped.get(id);
@@ -169,10 +169,17 @@ export class Names {
       return `${kept.trimEnd()}…`;
     };
     const words = text.split(" ");
-    let line = words.shift() ?? "";
-    while (words[0] !== undefined && widthOf(`${line} ${words[0]}`) <= most)
-      line += ` ${words.shift()}`;
-    const lines = [cut(line), ...(words.length > 0 ? [cut(words.join(" "))] : [])];
+    let lines = [text];
+    if (widthOf(text) > most) {
+      const splits = words
+        .slice(1)
+        .map((_, i) => [words.slice(0, i + 1).join(" "), words.slice(i + 1).join(" ")]);
+      const longest = (split: string[]) => Math.max(...split.map(widthOf));
+      const even = splits.toSorted((a, b) => longest(a) - longest(b))[0] ?? lines;
+      // what is too long fills the first line
+      const full = splits.findLast(([first = ""]) => widthOf(first) <= most) ?? lines;
+      lines = (longest(even) <= most ? even : full).map(cut);
+    }
     const made = { lines, w: Math.max(...lines.map(widthOf)) };
     this.wrapped.set(id, made);
     return made;
@@ -186,9 +193,9 @@ export class Names {
     const { near, view, isFirst, isFocused } = at;
     const isFew = size === "few";
     const isLarge = size === "many" && degree >= 9;
-    const letters = isFew ? 13.5 : isLarge ? 12.5 : 11.5;
-    const font = `${isFirst ? 560 : isLarge || isFew ? 500 : 420} ${letters}px ${FONT}`;
-    const most = isFew ? 190 : 156;
+    const letters = isFew ? 13.5 : isLarge || isFirst ? 12.5 : 11.5;
+    const font = `${isFirst ? 620 : isLarge || isFew ? 500 : 420} ${letters}px ${FONT}`;
+    const most = isFew ? 200 : 172;
     // within its area an entry need not say its detector again
     const isWithin = !isFirst && view === "map" && detectors.length > 1 && mark.detector !== null;
     const title = this.wrap(isWithin ? without(mark.title, mark.detector) : mark.title, font, most);
@@ -222,14 +229,18 @@ export class Names {
     g.scale(dots, dots);
     g.textAlign = align;
     g.lineJoin = "round";
-    g.lineWidth = 4;
-    g.strokeStyle = alpha(ink.bg, 0.82);
+    // a soft edge in the color of the ground, no outline
+    g.lineWidth = 3;
+    g.strokeStyle = alpha(ink.bg, 0.6);
+    g.shadowColor = ink.bg;
     const x = align === "left" ? 4 : align === "right" ? w - 4 : w / 2;
     let y = 4;
     const write = (line: string, font: string, letters: number, lead: number, color: string) => {
       g.font = font;
       g.fillStyle = color;
+      g.shadowBlur = 5 * dots;
       g.strokeText(line, x, y + letters);
+      g.shadowBlur = 0;
       g.fillText(line, x, y + letters);
       y += lead;
     };

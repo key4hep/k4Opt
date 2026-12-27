@@ -448,3 +448,60 @@ test("on a phone, the strip of time leaves the panel its size", async ({ page })
   const [box, field] = [await panel(page).boundingBox(), await find(page).boundingBox()];
   expect(box?.y).toBeGreaterThan((field?.y ?? 999) + (field?.height ?? 0) + 100);
 });
+
+test("the arrow keys go through what is found, and all of it is one step away", async ({
+  page,
+}) => {
+  await publish(page, many);
+  await page.goto("./?hub");
+  await find(page).fill("energy");
+  const active = page.locator('.atlas-found [data-active="true"]');
+  const first = await active.getAttribute("data-key");
+  await page.keyboard.press("ArrowDown");
+  await expect(active).not.toHaveAttribute("data-key", first ?? "");
+  const key = await active.getAttribute("data-key");
+  await expect(find(page)).toHaveAttribute("aria-activedescendant", `found ${key}`);
+  await page.keyboard.press("Enter");
+  await expect.poll(() => focusOf(page)).toBe(key);
+  await find(page).fill("energy");
+  await page.getByRole("link", { name: /^All \d+ matches/ }).click();
+  await expect(page.locator(".hub-row").first()).toBeVisible();
+  expect(query(page)).toBe("?hub&q=energy");
+});
+
+test("a long group shows its first entries, and all when asked", async ({ page }) => {
+  await publish(page, many);
+  await page.goto(`./?hub&view=map&focus=${encodeURIComponent(many.evaluators[0].key)}`);
+  const problems = panel(page).locator("section").first();
+  await expect(problems.getByRole("link")).toHaveCount(5);
+  await problems.getByRole("button", { name: /^All/ }).click();
+  expect(await problems.getByRole("link").count()).toBeGreaterThan(50);
+  // the picture leads to what it shows, too
+  await panel(page).locator("svg [data-key]").first().click();
+  await expect.poll(() => focusOf(page)).not.toBe(many.evaluators[0].key);
+});
+
+test("on a phone, the panel is dragged larger, smaller and away", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto(`./?hub&view=map&focus=${encodeURIComponent(PROBLEM)}`);
+  await page.waitForTimeout(500);
+  const drag = async (to: number) => {
+    const box = await panel(page).boundingBox();
+    if (!box) throw new Error("no panel");
+    await page.mouse.move(150, box.y + 30);
+    await page.mouse.down();
+    await page.mouse.move(150, to + 30, { steps: 5 });
+    await page.waitForTimeout(120); // held still, it stays about there
+    await page.mouse.up();
+  };
+  await drag(160);
+  await expect(panel(page)).toHaveAttribute("data-size", "full");
+  await page.waitForTimeout(400);
+  await drag(580);
+  await expect(panel(page)).toHaveAttribute("data-size", "peek");
+  await panel(page).getByRole("button", { name: "Make larger" }).click();
+  await expect(panel(page)).toHaveAttribute("data-size", "half");
+  await page.waitForTimeout(400);
+  await drag(690);
+  await expect(panel(page)).toHaveCount(0);
+});

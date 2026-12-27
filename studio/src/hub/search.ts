@@ -243,6 +243,22 @@ export function search(entries: Indexed[], query: string): Found[] {
   return found.sort((a, b) => b.score - a.score).map((each) => each.found);
 }
 
+/** `text` in parts, with those that begin a word as a word of `query` does. */
+export function marked(text: string, query: string) {
+  const words = wordsOf(query)
+    .map((word) => {
+      const said = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return /\d$/.test(word) ? `${said}(?![.\\d])` : said; // 1 is not 10
+    })
+    .sort((a, b) => b.length - a.length);
+  if (words.length === 0) return [{ text, isFound: false, from: 0 }];
+  let from = 0;
+  return text.split(new RegExp(`(?<![\\p{L}\\p{N}])(${words.join("|")})`, "giu")).map((part, i) => {
+    from += part.length;
+    return { text: part, isFound: i % 2 === 1, from };
+  });
+}
+
 function shownTerm({ text, what }: Term): string {
   if (isParticle({ what })) return symbolOf(text);
   return text.length > 70 ? `${text.slice(0, 68).replace(/\s+\S*$/, "")} …` : text;

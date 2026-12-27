@@ -84,3 +84,22 @@ export const dateText = ({ first }: Period, day: number) =>
   new Date((first + day) * DAY).toLocaleDateString("en-GB", {
     ...{ day: "numeric", month: "short", year: "numeric", timeZone: "UTC" },
   });
+
+/** Where the months of the period begin, in days, and what stands there: at most 12 names. */
+export function ticksOf({ first, days }: Period) {
+  const start = new Date(first * DAY);
+  const months = Array.from({ length: Math.ceil(days / 28) + 1 }, (_, i) => {
+    const date = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + i + 1));
+    return { day: date.getTime() / DAY - first, date };
+  }).filter(({ day }) => day < days);
+  const step = [1, 3, 6, 12].find((each) => months.length / each <= 12) ?? 12;
+  // of a long period only the months with a name are marked
+  return months
+    .filter(({ date }) => months.length <= 60 || date.getUTCMonth() % step === 0)
+    .map(({ day, date }) => {
+      const month = date.getUTCMonth();
+      const form = month === 0 ? ({ year: "numeric" } as const) : ({ month: "short" } as const);
+      const name = date.toLocaleDateString("en-GB", { ...form, timeZone: "UTC" });
+      return { day, name: month % step === 0 ? name : null, isYear: month === 0 };
+    });
+}

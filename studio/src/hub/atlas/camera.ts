@@ -10,7 +10,7 @@ export interface Camera extends Point {
 
 export type Side = "below" | "right" | "left" | "above";
 
-/** An entry as it is drawn: where it is now on its way `from` one arrangement `to` another, how
+/** An entry as it is drawn: where it is now on its way `to` its place, and how fast it moves; how
  * clearly it and its name are seen, and where its name stands. */
 export interface Dot extends Point {
   mark: Mark;
@@ -21,8 +21,11 @@ export interface Dot extends Point {
   since: number;
   /** How far in front of the map it floats, or behind it. */
   depth: number;
-  from: Point;
   to: Point;
+  speed: Point;
+  /** How much it is pointed at, and drawn to another one that is, in pixels. */
+  lift: number;
+  pull: Point;
   shown: number;
   named: number;
   side: Side | null;
@@ -37,8 +40,10 @@ export const dotsOf = (network: Network): Dot[] =>
       ...{ mark, degree: degreeOf(mark), radius: radiusOf(network, mark), depth: depthOf(mark) },
       ...{
         ...NOWHERE,
-        from: NOWHERE,
         to: NOWHERE,
+        speed: NOWHERE,
+        lift: 0,
+        pull: { ...NOWHERE },
         shown: 0,
         named: 0,
         side: null,
@@ -63,8 +68,12 @@ export interface Frame {
   whole: number;
   /** How the map leans to the pointer. */
   tilt: Point;
+  /** How much what floats in front of it moves apart while it comes nearer. */
+  rush: number;
   size: Network["size"];
   isColumns: boolean;
+  /** From 0 to 1 on the way to columns: lines leave and arrive level there, and marks are smaller. */
+  bend: number;
 }
 
 export const clamp = (value: number, low: number, high: number) =>
@@ -75,30 +84,34 @@ export function smooth(low: number, high: number, value: number) {
   const t = clamp((value - low) / (high - low), 0, 1);
   return t * t * (3 - 2 * t);
 }
-export const ease = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2);
 
 export const seenAt = ({ x, y }: Point, { camera }: Frame): Point => ({
   x: x * camera.z + camera.x,
   y: y * camera.z + camera.y,
 });
 
-export const dotAt = (dot: Dot, { camera, tilt }: Frame): Point => ({
-  x: dot.x * camera.z + camera.x + tilt.x * dot.depth * 9,
-  y: dot.y * camera.z + camera.y + tilt.y * dot.depth * 9,
-});
+export function dotAt(dot: Dot, { camera, tilt, rush, width, height }: Frame): Point {
+  const x = dot.x * camera.z + camera.x;
+  const y = dot.y * camera.z + camera.y;
+  return {
+    x: x + dot.pull.x + (tilt.x * 9 + (x - width / 2) * rush) * dot.depth,
+    y: y + dot.pull.y + (tilt.y * 9 + (y - height / 2) * rush) * dot.depth,
+  };
+}
 
 /** How many times nearer than the whole map. */
 export const nearness = ({ camera, whole }: Frame) => camera.z / whole;
 
 /** The radius on the screen. It grows more slowly than the map: zooming in makes room for names. */
-export const dotSize = ({ radius }: Dot, frame: Frame) =>
+export const dotSize = ({ radius, lift }: Dot, frame: Frame) =>
+  (1 + 0.18 * lift) *
   Math.max(
     2.2,
     // in a column of many, the next one is close
-    (frame.isColumns && frame.size === "many" ? Math.min(17, radius) : radius) *
+    mix(radius, frame.size === "many" ? Math.min(17, radius) : radius, frame.bend) *
       frame.whole *
       Math.sqrt(nearness(frame)) *
-      (frame.isColumns ? 0.85 : 1) *
+      mix(1, 0.85, frame.bend) *
       (frame.size === "many" ? 1.25 : 1),
   );
 

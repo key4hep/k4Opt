@@ -4,7 +4,7 @@ import { type Dot, dotsOf, type Frame, fitTo } from "../src/hub/atlas/camera";
 import { boxAt, placeNames } from "../src/hub/atlas/names";
 import { connectedTo, networkOf } from "../src/hub/atlas/network";
 import { planOf } from "../src/hub/atlas/places";
-import { barsOf, dateText, hubAt, networkAt, periodOf } from "../src/hub/atlas/time";
+import { barsOf, dateText, hubAt, networkAt, periodOf, ticksOf } from "../src/hub/atlas/time";
 import { partsOf, problemsNamed, usesOf } from "../src/hub/connections";
 import { ARRANGEMENTS } from "../src/hub/link";
 import { type Evaluator, entriesOf, readHub } from "../src/hub/read";
@@ -141,8 +141,8 @@ describe.each(Object.entries(HUBS))("the map of a Hub %s", (_, data) => {
     for (const dot of dots) Object.assign(dot, places.get(dot.mark.key), { to: dot });
     const [width, height] = [1440, 800];
     const frame: Frame = {
-      ...{ width, height, whole: 1, camera: { x: 0, y: 0, z: 1 }, tilt: { x: 0, y: 0 } },
-      ...{ size: network.size, isColumns: view === "columns" },
+      ...{ width, height, whole: 1, camera: { x: 0, y: 0, z: 1 }, tilt: { x: 0, y: 0 }, rush: 0 },
+      ...{ size: network.size, isColumns: view === "columns", bend: view === "columns" ? 1 : 0 },
     };
     const all = fitTo(dots, { left: 20, top: 60, right: width - 20, bottom: height - 100 }, frame);
     frame.whole = all.z;
@@ -226,5 +226,14 @@ describe("the Hub over time", () => {
     const bars = barsOf(hub, period, 36);
     const sum = bars.reduce((sum, bar) => sum + Object.values(bar).reduce((a, b) => a + b), 0);
     expect(sum).toBe(299);
+  });
+
+  it("names at most 12 months, however long the period is", () => {
+    const first = Date.parse("2026-11-20") / 86_400_000;
+    const named = (days: number) =>
+      ticksOf({ first, days, added: new Map() }).flatMap(({ name }) => name ?? []);
+    expect(named(60)).toEqual(["Dec", "2027"]);
+    for (const days of [5, 300, 1100, 3500]) expect(named(days).length).toBeLessThanOrEqual(12);
+    expect(named(1100)).toContain("2028");
   });
 });

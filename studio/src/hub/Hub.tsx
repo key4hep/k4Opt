@@ -14,7 +14,7 @@ import { count } from "../results/format";
 import { useSlash } from "../useSlash";
 import { Sky } from "./atlas/Sky";
 import { type Arrangement, type ListLink, linkToHub, ORDER } from "./link";
-import { DetectorLabel, Particles, Prose, Sign, Symbols } from "./parts";
+import { DetectorLabel, KindMark, Particles, Prose, Sign, Symbols } from "./parts";
 import { type Place, usePlace } from "./place";
 import type { Hub as Catalog, Kind, Sample } from "./read";
 import { type Found, type Indexed, SHOWN_METRICS, search } from "./search";
@@ -178,6 +178,7 @@ export function Hub(props: Props) {
             return tabTo(
               each,
               <>
+                <KindMark kind={each} />
                 {KINDS[each].many} <span>{n}</span>
               </>,
               n === 0,
