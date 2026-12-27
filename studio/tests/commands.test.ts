@@ -108,18 +108,16 @@ describe("a trial run again", () => {
     expect(run(0).prepare).toMatchInlineSnapshot(`
       "source /cvmfs/sft-nightlies.cern.ch/lcg/views/devkey-head/Tue/x86_64-el9-gcc16-opt/setup.sh &&
       mkdir trial-0-pi0_50gev &&
-      cp -rL "$CLDCONFIG"/share/CLDConfig/. trial-0-pi0_50gev/ &&
+      cp -rL "\${CLDCONFIG:?is not set}"/share/CLDConfig/. trial-0-pi0_50gev/ &&
       cd trial-0-pi0_50gev &&
       mkdir geometry &&
-      (cd "$K4GEO" && cp -rL --parents FCCee/CLD/compact/CLD_o2_v09 "$OLDPWD"/geometry/)"
+      (cd "\${K4GEO:?is not set}" && cp -rL --parents FCCee/CLD/compact/CLD_o2_v09 "$OLDPWD"/geometry/)"
     `);
     expect(run(2, () => {}, [4, 2]).prepare).toContain("cd trial-4-2-pi0_50gev &&\n");
     expect(run(0).isNightly).toBe(true);
     const release = "/cvmfs/sw.hsf.org/key4hep/releases/2026-11-01/setup.sh";
     expect(run(0, (data) => (data.folders[0].setup = release)).isNightly).toBe(false);
-    expect(run(0, (data) => (data.folders[0].job = null)).prepare).not.toContain(
-      'cp -rL "$CLDCONFIG',
-    );
+    expect(run(0, (data) => (data.folders[0].job = null)).prepare).not.toContain("CLDCONFIG");
   });
 
   it("works in bash, and its check finds a file that was not added", () => {
@@ -203,6 +201,30 @@ describe("a trial run again", () => {
     expect(existsSync(join(root, "trial-0-pi0_50gev/geometry/FCCee"))).toBe(false);
     if (what !== "without a detector")
       expect(existsSync(join(root, "trial-0-pi0_50gev"))).toBe(false);
+  });
+
+  it.each(["CLDCONFIG", "K4GEO"])("copies nothing where its Key4hep sets no %s", (name) => {
+    for (const value of [undefined, ""]) {
+      const root = folder();
+      const bin = join(root, "bin");
+      mkdirSync(bin);
+      // tells what it was asked to copy, and copies nothing
+      writeFileSync(join(bin, "cp"), `#!/bin/bash\necho "$@" >> ${join(root, "copied")}\n`);
+      chmodSync(join(bin, "cp"), 0o755);
+      const { prepare } = run(0, (data) => {
+        data.folders[0].job = "$CLDCONFIG";
+      });
+      const env: Any = { PATH: `${bin}:${process.env.PATH}`, K4GEO: root, CLDCONFIG: root };
+      if (value === undefined) delete env[name];
+      else env[name] = value;
+      const text = prepared(prepare, root);
+      expect(() =>
+        execFileSync("bash", ["--norc", "-c", text], { cwd: root, env, stdio: "pipe" }),
+      ).toThrow(`${name}: is not set`);
+      const copied = join(root, "copied");
+      const asked = existsSync(copied) ? readFileSync(copied, "utf8") : "";
+      expect(asked).toBe(name === "K4GEO" ? `-rL ${root}/. trial-0-pi0_50gev/\n` : "");
+    }
   });
 
   it("names the values to set where a file is not there, and does not check for it", () => {
