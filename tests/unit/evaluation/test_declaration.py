@@ -160,6 +160,34 @@ def test_a_recorded_description_that_is_no_text_is_refused(part: str) -> None:
         Declaration.from_dict("test.reader", held, K4OptError)
 
 
+class Above(Reader):
+    """Its metrics, and what they are, depend on the settings."""
+
+    metrics = {"cells": Metric("1", about="Cells per event")}
+
+    @classmethod
+    def metrics_for(cls, settings: Any) -> dict[str, Metric]:
+        cut = settings["cut"]
+        return {
+            "efficiency": Metric("1", about=f"Share above {cut} GeV"),
+            f"rms_{cut}": Metric("mm", about=f"Width above {cut} GeV"),
+        }
+
+
+@pytest.mark.parametrize("cuts", [(1, 5), (5, 1), (1, 5, 5), (5, 1, 1)])
+def test_a_metric_that_is_another_for_each_entry_is_not_said_to_be_one(
+    cuts: tuple[int, ...],
+) -> None:
+    declared = Declaration.of(Above, [{"cut": cut} for cut in cuts])
+    assert declared.said == {
+        ("simulation", "cells"): "Cells per event",
+        ("simulation", "rms_1"): "Width above 1 GeV",
+        ("simulation", "rms_5"): "Width above 5 GeV",
+    }
+    alike = Declaration.of(Above, [{"cut": 5}, {"cut": 5}])
+    assert alike.said["simulation", "efficiency"] == "Share above 5 GeV"
+
+
 @pytest.mark.parametrize("about", ["", "  ", 3])
 def test_a_description_is_a_text(about: Any) -> None:
     said_of_itself = type("Bad", (Reader,), {"about": about})

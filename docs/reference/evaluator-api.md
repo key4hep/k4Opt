@@ -50,7 +50,9 @@ the helpers below. Attributes must be plain data on the class.
 
 The `about` of the evaluator and of its metrics are recorded with a study and shown to everyone who
 opens it. They are texts for readers: changing one changes no result and needs no new `version`.
-Like any other change of the evaluator's file, it cannot be made between a study and its `--resume`.
+If the entries of an evaluator describe one metric differently (`metrics_for` with other settings), none of
+the descriptions is recorded. Like any other change of the evaluator's file, a new text cannot come between a
+study and its `--resume`.
 
 A `Quantity` setting is written `{value: 70, unit: keV}` in the problem and arrives as a float in
 the declared unit. Units: energy `eV`, `keV`, `MeV`, `GeV`, `TeV`; length `um`, `mm`, `cm`, `m`. A bare number is refused.

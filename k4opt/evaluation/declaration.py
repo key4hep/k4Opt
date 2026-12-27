@@ -537,6 +537,9 @@ class Declaration:
                         f"metric {key[0]}/{key[1]}: metrics_for declares unit {metric.unit!r} for "
                         f"one entry and {metrics[key].unit!r} for another"
                     )
+                before = (metrics or {}).get(key, metric)
+                if before.about != metric.about:  # what it is of one entry is wrong of another
+                    metric = Metric(metric.unit)
                 metrics = {**(metrics or {}), key: metric}
         return cls(
             evaluator.name,
