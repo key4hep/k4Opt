@@ -17,6 +17,8 @@ export interface Place {
   tab?: Kind;
   /** On the map: what part of it is seen. */
   spot?: Spot;
+  /** And the day it shows, counted from the first; not there for today. */
+  day?: number;
 }
 
 /** The folds of the page itself: those in the details of its map come and go. */

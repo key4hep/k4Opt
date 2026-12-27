@@ -7,7 +7,7 @@ import { planOf } from "../src/hub/atlas/places";
 import { barsOf, dateText, hubAt, networkAt, periodOf } from "../src/hub/atlas/time";
 import { partsOf, problemsNamed, usesOf } from "../src/hub/connections";
 import { ARRANGEMENTS } from "../src/hub/link";
-import { entriesOf, readHub } from "../src/hub/read";
+import { type Evaluator, entriesOf, readHub } from "../src/hub/read";
 import written from "./hub.json";
 import { manyOf } from "./many";
 
@@ -75,6 +75,23 @@ describe.each(Object.entries(HUBS))("the map of a Hub %s", (_, data) => {
         if (!area.keys.includes(key)) expect(density, `${key} in ${area.name}`).toBeLessThan(EDGE);
       }
     }
+  });
+
+  it("keeps the groups readable where most entries are not used yet", () => {
+    const { evaluators, problems, ...rest } = hub;
+    const [one] = evaluators as [Evaluator];
+    const loose = Array.from({ length: 60 }, (_, i) => ({ ...one, key: `loose.${i}` }));
+    const { places } = planOf(
+      networkOf({ ...rest, problems, evaluators: [...evaluators, ...loose] }),
+      "groups",
+    );
+    const xs = [...places.values()].map(({ x }) => x);
+    const ys = [...places.values()].map(({ y }) => y);
+    const [wide, high] = [xs, ys].map((of) => Math.max(...of) - Math.min(...of)) as [
+      number,
+      number,
+    ];
+    expect(wide / high).toBeLessThan(4);
   });
 
   it.each(ARRANGEMENTS)("writes no name over another one: %s", (view) => {

@@ -22,6 +22,7 @@ export function Timeline({ hub, period, day, entries, onDay }: Props) {
   const { days } = period;
   const [isPlaying, setPlaying] = useState(false);
   const strip = useRef<HTMLDivElement>(null);
+  const slider = useRef<HTMLInputElement>(null);
   const latest = useRef({ day, onDay });
   latest.current = { day, onDay };
   useEffect(() => {
@@ -30,7 +31,7 @@ export function Timeline({ hub, period, day, entries, onDay }: Props) {
     let last = performance.now();
     let frame = 0;
     const step = (now: number) => {
-      at = Math.min(days, at + (Math.min(100, now - last) / LENGTH) * days);
+      at = Math.min(days, at + (Math.min(100, Math.max(0, now - last)) / LENGTH) * days);
       last = now;
       latest.current.onDay(Math.floor(at));
       if (at < days) frame = requestAnimationFrame(step);
@@ -42,13 +43,18 @@ export function Timeline({ hub, period, day, entries, onDay }: Props) {
   // the wheel over the strip moves through time; React would not let it keep the page still
   useEffect(() => {
     const element = strip.current;
+    let rest = 0; // a touchpad sends many small steps, which add up to a day
     const turn = (event: WheelEvent) => {
       event.preventDefault();
       setPlaying(false);
       const by = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
-      const far = Math.max(1, Math.abs(by) * days * 0.00025);
+      const lines = event.deltaMode === 1 ? 40 : 1; // Firefox may count in lines
+      rest += by * lines * Math.max(0.01, days * 0.00025);
+      const whole = Math.trunc(rest);
+      if (whole === 0) return;
+      rest -= whole;
       const { day, onDay } = latest.current;
-      onDay(Math.round(Math.min(days, Math.max(0, day + Math.sign(by) * far))));
+      onDay(Math.min(days, Math.max(0, day + whole)));
     };
     element?.addEventListener("wheel", turn, { passive: false });
     return () => element?.removeEventListener("wheel", turn);
@@ -104,6 +110,7 @@ export function Timeline({ hub, period, day, entries, onDay }: Props) {
           })}
         </svg>
         <input
+          ref={slider}
           type="range"
           min={0}
           max={days}
@@ -123,6 +130,7 @@ export function Timeline({ hub, period, day, entries, onDay }: Props) {
         onClick={() => {
           setPlaying(false);
           onDay(days);
+          slider.current?.focus(); // this button can do no more
         }}
       >
         Now

@@ -380,6 +380,7 @@ function groupsPlan(network: Network): Plan {
   const all = around(bodies);
   const row = h + 18;
   const per = Math.max(3, Math.floor((all.h * 0.75) / row));
+  const inRow = Math.max(4, Math.floor(all.w / (w + 24)));
   unused.forEach(({ key }, i) => {
     places.set(
       key,
@@ -389,8 +390,8 @@ function groupsPlan(network: Network): Plan {
             y: all.y + ((i % per) - (Math.min(per, unused.length) - 1) / 2) * row,
           }
         : {
-            x: all.x + (i - (unused.length - 1) / 2) * (w + 24),
-            y: all.y + all.h / 2 + h / 2 + (isFew ? 26 : 50),
+            x: all.x + ((i % inRow) - (Math.min(inRow, unused.length) - 1) / 2) * (w + 24),
+            y: all.y + all.h / 2 + h / 2 + (isFew ? 26 : 50) + Math.floor(i / inRow) * row,
           },
     );
   });

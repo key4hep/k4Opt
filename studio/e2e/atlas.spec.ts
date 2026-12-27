@@ -40,6 +40,9 @@ test("from the list to the map and back", async ({ page }) => {
   await expect(map(page)).toBeFocused();
   expect(query(page)).toBe("?hub&view=map");
   // another arrangement is no step for Back
+  await view(page, "List").press("Enter");
+  await expect(view(page, "List")).toBeFocused();
+  await page.goBack();
   await view(page, "Groups").click();
   await expect(view(page, "Groups")).toHaveAttribute("aria-current", "page");
   expect(query(page)).toBe("?hub&view=groups");
@@ -108,6 +111,7 @@ test("the keyboard reaches and chooses entries, and the map is one stop", async 
   await page.keyboard.press("Enter");
   await expect(panel(page)).toBeVisible();
   await expect(map(page)).toBeFocused();
+  await expect(said).toContainText("Chosen: ");
 
   await page.keyboard.press("/");
   await expect(find(page)).toBeFocused();
@@ -118,7 +122,7 @@ test("the keyboard reaches and chooses entries, and the map is one stop", async 
 });
 
 test("a click on a mark chooses it, one beside it clears", async ({ page }) => {
-  await page.goto("./?hub&view=map");
+  await page.goto("./?hub&view=columns"); // no names of areas here, which could be clicked, too
   await page.waitForTimeout(1300); // the entries have spread
   const box = await map(page).boundingBox();
   if (!box) throw new Error("no map");
@@ -126,16 +130,57 @@ test("a click on a mark chooses it, one beside it clears", async ({ page }) => {
   for (let y = box.y + 90; y < box.y + box.height - 110 && !at; y += 22)
     for (let x = box.x + 60; x < box.x + box.width - 60 && !at; x += 22) {
       await page.mouse.move(x, y);
-      if ((await map(page).getAttribute("data-over")) === "true") at = [x, y];
+      if ((await map(page).getAttribute("data-pointing")) === "true") at = [x, y];
     }
   if (!at) throw new Error("no entry on the map");
   await page.mouse.click(...at);
-  // the name of an area shows it whole, and chooses nothing
-  if (await panel(page).isVisible()) {
-    expect(focusOf(page)).not.toBeNull();
-    await page.mouse.click(box.x + 30, box.y + box.height / 2);
-    await expect(panel(page)).toHaveCount(0);
+  await expect(panel(page)).toBeVisible();
+  expect(focusOf(page)).not.toBeNull();
+  await page.waitForTimeout(700); // it came nearer
+  await page.mouse.click(box.x + 6, box.y + 100);
+  await expect(panel(page)).toHaveCount(0);
+});
+
+test("a pointer that crosses the map leaves its names", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("./?hub&view=map");
+  await page.waitForTimeout(400);
+  const before = await map(page).screenshot();
+  await page.mouse.move(6, 300);
+  await page.mouse.move(8, 302);
+  await expect(map(page)).toHaveAttribute("data-pointing", "false");
+  await page.waitForTimeout(200);
+  expect((await map(page).screenshot()).equals(before)).toBe(true);
+});
+
+test("another entry is read from its start, and the one chosen is not gone back to", async ({
+  page,
+}) => {
+  await publish(page, many);
+  await page.setViewportSize({ width: 1200, height: 420 });
+  await page.goto(`./?hub&view=map&focus=${encodeURIComponent(many.problems[3].key)}`);
+  const top = () => panel(page).evaluate((each) => each.scrollTop);
+  await panel(page).evaluate((each) => each.scrollTo(0, 200));
+  expect(await top()).toBeGreaterThan(0);
+  const back = panel(page).getByRole("button", { name: "Back to the entry before" });
+  for (const [title, times] of [
+    [many.problems[3].title, 0],
+    [many.problems[4].title, 1],
+  ] as const) {
+    await find(page).fill(title);
+    await page.keyboard.press("Enter");
+    await expect(panel(page).getByRole("heading", { level: 2 })).toHaveText(title);
+    await expect(back).toHaveCount(times);
   }
+  expect(await top()).toBe(0);
+});
+
+test("an entry that is gone is said on a phone, too, and Escape forgets it", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto("./?hub&view=map&focus=problems/gone.yaml");
+  await expect(page.getByText("problems/gone.yaml is not in the Hub.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect.poll(() => query(page)).toBe("?hub&view=map");
 });
 
 test("a kind is highlighted, and the address says so", async ({ page }) => {
@@ -218,4 +263,48 @@ test("the Hub as it was on a day", async ({ page }) => {
   await strip.getByRole("button", { name: "Pause" }).click();
   await strip.getByRole("button", { name: "Now" }).click();
   await expect(strip).toContainText("299 entries");
+});
+
+test("the day stays while an entry is read, and leads to none that was not there", async ({
+  page,
+}) => {
+  const day = (of: { added: string }) => of.added;
+  const problem = many.problems.find(
+    ({ sampleFiles, added }: { sampleFiles: string[]; added: string }) =>
+      many.samples.some(
+        (file: { key: string; added: string }) =>
+          sampleFiles.includes(file.key) && file.added < added,
+      ),
+  );
+  const sample = many.samples.find(
+    (file: { key: string; added: string }) =>
+      problem.sampleFiles.includes(file.key) && file.added < problem.added,
+  );
+  const all = [many.studies, many.problems, many.samples, many.evaluators].flat().map(day).sort();
+  const since = (Date.parse(sample.added) - Date.parse(all[0] ?? "")) / 86_400_000;
+  await publish(page, many);
+  await page.goto(`./?hub&view=map&focus=${encodeURIComponent(problem.key)}`);
+  await panel(page).locator(`a[data-key="${sample.key}"]`).first().click();
+  const back = panel(page).getByRole("button", { name: "Back to the entry before" });
+  await expect(back).toBeVisible();
+  const strip = page.getByRole("group", { name: "The Hub over time" });
+  const slider = strip.getByRole("slider", { name: "Day" });
+  await slider.fill(String(since));
+  await expect(panel(page)).toContainText(sample.title);
+  await expect(back).toHaveCount(0);
+
+  await panel(page).getByRole("link", { name: "Open page" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(sample.title);
+  await page.goBack();
+  await expect(slider).toHaveValue(String(since));
+  await expect(panel(page)).toContainText(sample.title);
+
+  // many small steps of a touchpad are few days
+  await strip.hover();
+  for (let i = 0; i < 3; i++) await page.mouse.wheel(0, 1);
+  await expect(slider).toHaveValue(String(since));
+  await page.mouse.wheel(0, 100);
+  await expect(slider).not.toHaveValue(String(since));
+  await strip.getByRole("button", { name: "Now" }).click();
+  await expect(slider).toBeFocused();
 });

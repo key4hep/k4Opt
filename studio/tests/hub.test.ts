@@ -130,6 +130,13 @@ describe("the connections of the Hub", () => {
   const usedIn = (of: Hub, key: string) =>
     usesOf(of, key).problems.map((use) => [use.problem.key, use.through.map((by) => by.key)]);
 
+  it("name a study once, and of its runs only those of the problem", () => {
+    expect(studiesOf(hub, P).map(({ runs }) => runs)).toEqual([["cld-pi0-nested"]]);
+    const { problems, studies } = usesOf(hub, "calo.photon"); // in two problems of one study
+    expect(problems.flatMap((use) => use.studies)).toHaveLength(2);
+    expect(studies.map(({ key }) => key)).toEqual(["studies/cld"]);
+  });
+
   it("tell what a problem uses itself from what it uses through another", () => {
     const nested = including({ [A]: [B], [B]: [C], [C]: [] }, { [P]: [A], [Q]: [B, A] });
     expect(partsOf(nested, P).samples.map(({ key, through }) => [key, through.length])).toEqual([

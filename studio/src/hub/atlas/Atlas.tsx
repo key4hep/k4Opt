@@ -62,7 +62,10 @@ export function Atlas(props: Props) {
   const { hub: today, entries, theme, at, isStep, onMove, onPlace, onGo } = props;
   const network = useMemo(() => networkOf(today), [today]);
   const period = useMemo(() => periodOf(today), [today]);
-  const [day, setDay] = useState(period?.days ?? 0);
+  const [day, setDay] = useState(() => {
+    const kept = ((history.state ?? {}) as Partial<Place>).day;
+    return Math.min(period?.days ?? 0, kept ?? Number.POSITIVE_INFINITY);
+  });
   // the day on which it became what it is on `day`
   const since = useMemo(
     () => Math.max(0, ...[...(period?.added.values() ?? [])].filter((each) => each <= day)),
@@ -81,32 +84,44 @@ export function Atlas(props: Props) {
     () => entriesOf(hub).find(({ key }) => key === at.focus) ?? null,
     [hub, at.focus],
   );
+  const isGone = at.focus !== null && !network.byKey.has(at.focus);
   const { view, kind } = at;
   const look = useMemo(() => ({ view, kind, chosen: chosen?.key ?? null }), [view, kind, chosen]);
 
   const main = useRef<HTMLElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const light = useRef<HTMLCanvasElement>(null);
+  const panel = useRef<HTMLElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const engine = useRef<Engine | null>(null);
   const [query, setQuery] = useState("");
   const [reached, setReached] = useState("");
-  /** The entries that were chosen before, to go back to. */
-  const [past, setPast] = useState<string[]>([]);
+  /** The entries that were chosen before, to go back to those that are there on this day. */
+  const [allPast, setPast] = useState<string[]>([]);
+  const past = allPast.filter((key) => present.byKey.has(key));
 
-  const placeNow = (): Place => ({ y: 0, spot: engine.current?.spot() });
+  const placeNow = (): Place => ({
+    ...{ y: 0, spot: engine.current?.spot() },
+    day: day === period?.days ? undefined : day, // now stays now when the Hub grows
+  });
   const move = (to: Partial<MapLink>) => onMove({ ...at, ...to }, placeNow());
+  const titleOf = (key: string) => network.byKey.get(key)?.title ?? key;
   /** Chooses an entry; `isBeside` if what was clicked goes away with it. */
   const choose = (key: string | null, isBeside = false, before?: string[]) => {
-    setPast(before ?? (key !== null && chosen ? [...past, chosen.key] : []));
+    if (before) setPast(before);
+    else if (key === null || !chosen) setPast([]);
+    else if (key !== chosen.key) setPast([...past, chosen.key]);
     setQuery("");
+    // beside the map, the title takes the focus and is read out
+    if (!isBeside) setReached(key === null ? "Nothing chosen." : `Chosen: ${titleOf(key)}.`);
     move({ focus: key, kind: null });
     if (key === null) canvas.current?.focus({ preventScroll: true });
     else if (isBeside) requestAnimationFrame(() => title.current?.focus({ preventScroll: true }));
   };
-  const latest = useRef({ choose, onPlace });
-  latest.current = { choose, onPlace };
+  const keep = () => onPlace(placeNow());
+  const latest = useRef({ choose, keep });
+  latest.current = { choose, keep };
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: what it shows later is told below
   useLayoutEffect(() => {
@@ -128,7 +143,7 @@ export function Atlas(props: Props) {
           clearTimeout(timer);
           const { href } = window.location;
           timer = window.setTimeout(() => {
-            if (href === window.location.href) latest.current.onPlace({ y: 0, spot: made.spot() });
+            if (href === window.location.href) latest.current.keep();
           }, 150);
         },
       },
@@ -143,11 +158,23 @@ export function Atlas(props: Props) {
     };
   }, [network]);
   useEffect(() => engine.current?.showDay(present), [present]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another day is kept, once it stays
+  useEffect(() => {
+    const { href } = window.location;
+    const timer = setTimeout(() => href === window.location.href && latest.current.keep(), 150);
+    return () => clearTimeout(timer);
+  }, [day]);
   useEffect(() => engine.current?.show(look), [look]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the theme has set the colors it reads
   useEffect(() => engine.current?.recolor(), [theme]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: what the pointer was on is gone
+  useEffect(() => engine.current?.hint(null), [query]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another entry is read from its start
+  useLayoutEffect(() => {
+    panel.current?.scrollTo(0, 0);
+  }, [chosen?.key]);
   useSlash(field);
-  useEscape("window", main, chosen || kind ? () => choose(null) : null);
+  useEscape("window", main, at.focus !== null || kind ? () => choose(null) : null);
 
   const found = useMemo(
     () =>
@@ -157,7 +184,7 @@ export function Atlas(props: Props) {
     [entries, query, present],
   );
   const open = (key: string) => {
-    onPlace(placeNow());
+    keep();
     onGo(linkToHub({ key }));
   };
   const linkOf = (key: string) => linkToHub({ ...at, focus: key, kind: null });
@@ -178,7 +205,13 @@ export function Atlas(props: Props) {
       />
       {/* biome-ignore lint/a11y/noStaticElementInteractions: it is the links within that are followed */}
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: and Enter on a link is a click */}
-      <div className="atlas-find" data-over onClick={pick} onPointerMove={point}>
+      <div
+        className="atlas-find"
+        data-over
+        onClick={pick}
+        onPointerMove={point}
+        onPointerLeave={() => engine.current?.hint(null)}
+      >
         <input
           ref={field}
           type="search"
@@ -230,6 +263,7 @@ export function Atlas(props: Props) {
       {chosen && (
         // biome-ignore lint/a11y/useKeyWithClickEvents: Enter on a link is a click
         <aside
+          ref={panel}
           className="atlas-panel atlas-sheet hub"
           aria-label="Chosen entry"
           data-over
@@ -300,8 +334,8 @@ export function Atlas(props: Props) {
             </button>
           ))}
         </div>
-        <p>
-          {at.focus !== null && !network.byKey.has(at.focus) ? (
+        <p data-gone={isGone}>
+          {isGone ? (
             <>
               <code>{at.focus}</code> is not in the Hub.
             </>
