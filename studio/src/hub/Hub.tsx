@@ -12,6 +12,7 @@ import { Icon } from "../components/Icon";
 import { follow, isPlain } from "../links";
 import { count } from "../results/format";
 import { useSlash } from "../useSlash";
+import { Sky } from "./atlas/Sky";
 import { connectedText } from "./Connected";
 import { type Arrangement, type ListLink, linkToHub, ORDER } from "./link";
 import { DetectorLabel, Particles, Prose, Sign, Symbols } from "./parts";
@@ -131,6 +132,7 @@ export function Hub(props: Props) {
   return (
     <main ref={page} className="hub hub-list">
       <h1 className="hidden">Hub</h1>
+      <Sky />
       <Views at={null} linkOf={mapLink} onView={(view) => view && onView(view)} />
       <div className="hub-top">
         <div className="search">
