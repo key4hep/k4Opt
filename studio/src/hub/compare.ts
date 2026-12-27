@@ -31,6 +31,8 @@ interface Recorded {
   sha256: string | null;
   /** Whether it may come from outside k4OptHub, which then does not list it. */
   mayBeOutside?: boolean;
+  /** If the run recorded a Python module by its name: how its path ends, as `/a/b.py`. */
+  end?: string;
   /** If the run recorded a directory: which one, and where in it the file was, as `/a/b.py`. */
   within?: { directory: string; at: string };
 }
@@ -72,6 +74,7 @@ function codeOf(source: Fields, reference: string | null | undefined, name: stri
     // modules from other directories: by name, not by path
     ...Object.entries(part(source.elsewhere)).map(([module, sha256]) => ({
       ...{ path: null, name: module, sha256: said(sha256), mayBeOutside: true },
+      end: `/${module.replaceAll(".", "/")}.py`,
     })),
   ];
 }
@@ -124,7 +127,7 @@ function recordedBy(study: Fields, bindings: Binding[], strategies: (string | nu
 }
 
 /** `files` with the paths of those of a directory, if just one in k4OptHub has them all by name, and at
- * least one with its content. */
+ * least one with its content; and of modules, if just one file has the name and the content. */
 function placed(files: Recorded[], now: Set<string>, checksums: Hub["checksums"]): Recorded[] {
   const homes = new Map<string, string | null>();
   const isIn = (home: string, { within, sha256 }: Recorded) =>
@@ -142,6 +145,12 @@ function placed(files: Recorded[], now: Set<string>, checksums: Hub["checksums"]
     homes.set(directory, home !== undefined && others.length === 0 ? home : null);
   }
   return files.map((file) => {
+    if (file.end !== undefined && file.sha256 !== null) {
+      const [path = null, ...others] = [...now].filter(
+        (each) => `/${each}`.endsWith(file.end ?? "") && checksums.get(each) === file.sha256,
+      );
+      return others.length === 0 ? { ...file, path } : file;
+    }
     const home = file.within && homes.get(file.within.directory);
     return home && file.within ? { ...file, path: home + file.within.at } : file;
   });
@@ -185,34 +194,29 @@ export function compare(hub: Hub, study: Fields): Comparison {
     else if (sha256 === null || !checksums.has(path)) add("unknown", path);
     else add(checksums.get(path) === sha256 ? "same" : "modified", path);
   }
-  // the others by their content, which only says something if one file alone has it
-  const alike = (sha256: string) => [...now].filter((path) => checksums.get(path) === sha256);
-  for (const { path, name, sha256, mayBeOutside, within } of left) {
-    const known = path ?? name;
-    if (sha256 === null) {
-      add("unknown", known);
-      continue;
-    }
-    const all = alike(sha256);
-    const [free, ...others] = all.filter((each) => !files.has(each));
-    const rivals = new Set(
-      left.flatMap((each) => (each.sha256 === sha256 && each.path !== null ? each.path : [])),
-    );
-    if (path !== null) {
-      if (free !== undefined && others.length === 0 && rivals.size === 1) {
-        add("moved", free);
-      } else add("removed", known);
-      continue;
-    }
-    if (all.length === 1 && !within) add("same", all[0] ?? known);
+  // the others by their content, which only says something if one file alone has it, on either side
+  const known = ({ path, name }: Recorded) => path ?? name;
+  let isAnyOpen = !isWhole(study, recorded);
+  const taken = new Set(files.keys());
+  for (const each of left) {
+    const { path, sha256, mayBeOutside, within } = each;
+    const alike =
+      sha256 === null ? [] : [...now].filter((other) => checksums.get(other) === sha256);
+    const free = alike.filter((other) => !taken.has(other));
+    const rivals = new Set(left.filter((other) => other.sha256 === sha256).map(known));
+    const [only] = alike.length === 1 && rivals.size === 1 && !within ? free : [];
+    const [moved] = free.length === 1 && rivals.size === 1 ? free : [];
+    if (sha256 === null) add("unknown", known(each));
+    else if (path !== null) add(moved ? "moved" : "removed", moved ?? path);
+    else if (only !== undefined) add("same", only);
+    else if (alike.length === 0 && !mayBeOutside) add("removed", known(each));
     else {
-      add(all.length > 1 || mayBeOutside ? "unknown" : "removed", known);
-      // it is one of these, so none of them can be called new
-      for (const each of all) add("unknown", each);
+      add("unknown", known(each));
+      // it may be any file that has no counterpart, as it was or changed since
+      isAnyOpen = true;
     }
   }
-  const added = isWhole(study, recorded) ? "added" : "unknown";
-  for (const path of now) add(added, path);
+  for (const path of now) add(isAnyOpen ? "unknown" : "added", path);
 
   const found = [...files.values()];
   const isDifferent = found.some(({ change }) => change !== "same" && change !== "unknown");

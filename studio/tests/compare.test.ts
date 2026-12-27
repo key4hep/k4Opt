@@ -165,6 +165,38 @@ describe("a published run compared with k4OptHub", () => {
     expect(changes(hubOf(copies), study).verdict).toBe("unknown");
   });
 
+  it("gives each file of the run a counterpart of its own", () => {
+    const study = sameRun();
+    // two files, of which k4OptHub has one now
+    study.inputs = { "a.py": { sha256: "22222222" }, "b.py": { sha256: "22222222" } };
+    const one = hubOf({ ...SAME, "samples/steering.py": "22222222" });
+    const { verdict, of } = changes(one, study);
+    expect([verdict, of("unknown")]).toEqual(["unknown", ["a.py", "b.py", "samples/steering.py"]]);
+    // a copy of a file that has its counterpart already
+    study.inputs = { "copy.yaml": { sha256: SAME[GRID] } };
+    const copied = changes(hubOf(SAME), study);
+    expect([copied.verdict, copied.of("unknown")]).toEqual(["unknown", ["copy.yaml"]]);
+    expect(copied.of("same")).toContain(GRID);
+  });
+
+  it("calls no file new that may be one of the run, changed since", () => {
+    const study = sameRun();
+    study.inputs = { "steering.py": { sha256: "22222222" } };
+    const hub = hubOf({ ...SAME, "samples/steering.py": "33333333" });
+    const { verdict, of } = changes(hub, study);
+    expect([verdict, of("added")]).toEqual(["unknown", []]);
+    expect(of("unknown")).toEqual(["steering.py", "samples/steering.py"]);
+  });
+
+  it("knows a module from another directory by its name and content", () => {
+    const study = sameRun();
+    const { source } = study.implementations["calo.energy_resolution"];
+    source.elsewhere = { "geometry.dd4hep_check": "b0ff8b88" };
+    expect(changes(hubOf(SAME), study).verdict).toBe("same");
+    source.elsewhere = { "geometry.other": "b0ff8b88" };
+    expect(changes(hubOf(SAME), study).verdict).toBe("unknown");
+  });
+
   it("knows a file of a directory by its place in it, too", () => {
     const study = sameRun();
     const label = "samples.photons.reconstruction.directory";
