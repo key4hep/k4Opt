@@ -237,6 +237,9 @@ def test_arguments_that_do_not_name_each_path_once_give_no_command(
         ('<a b="../x"/></lccdd>', True),  # a detector includes its neighbors so
         ('<a b="(x+1)/y/z"/> <!-- a / b, and/or/not -->', True),
         ('<a b="${K4GEO}/FCCee/x.xml"/>', True),
+        ('<argument value="/InnerTrackerEndcap/"/>', True),  # as CLD names a detector
+        ('<argument value="/data/x"/>', False),
+        ('<argument value="/home/"/>', False),
         ("<a>https://www.w3.org/2001/XMLSchema</a>", True),
     ],
 )
