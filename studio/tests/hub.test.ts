@@ -106,7 +106,7 @@ describe("the connections of the Hub", () => {
       const { problems, samples } = usesOf(hub, key);
       const direct = problems.filter(({ through }) => through.length === 0);
       expect(direct.map((use) => use.problem.key)).toEqual(
-        keys(written.problems.filter((each) => each.sampleFiles.includes(key))),
+        keys(written.problems.filter((each) => (each.sampleFiles as string[]).includes(key))),
       );
       expect(keys(samples)).toEqual(
         keys(written.samples.filter((each) => (each.includes as string[]).includes(key))),
