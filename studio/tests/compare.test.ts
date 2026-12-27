@@ -230,6 +230,36 @@ describe("a published run compared with k4OptHub", () => {
     expect(of("added").sort()).toEqual(Object.keys(second).sort());
   });
 
+  it("does not call files the same that two samples had with other content", () => {
+    const now = { ...SAME, "samples/reco/steer.py": "a", "samples/reco/config.xml": "b" };
+    const of = (sample: string, steer: string, config: string) => ({
+      [`samples.${sample}.reconstruction.directory/steer.py`]: { sha256: steer },
+      [`samples.${sample}.reconstruction.directory/config.xml`]: { sha256: config },
+    });
+    const verdict = (...inputs: object[]) =>
+      changes(hubOf(now), { ...sameRun(), inputs: Object.assign({}, ...inputs) }).verdict;
+    const [first, second] = [of("photons", "a", "b"), of("pions", "a", "c")];
+    expect(verdict(first, second)).toBe("unknown");
+    expect(verdict(second, first)).toBe("unknown");
+    expect(verdict(first, of("pions", "a", "b"))).toBe("same");
+    expect(verdict(of("photons", "a", "d"), second)).toBe("different");
+  });
+
+  it("calls a helper modified that one of two evaluators had with other content", () => {
+    for (const [one, two] of [
+      ["5bd995cf", "other"],
+      ["other", "5bd995cf"],
+    ]) {
+      const study = sameRun();
+      const { source } = study.implementations["calo.energy_resolution"];
+      source.helpers["resolution_fit.py"] = one;
+      study.implementations["geometry.check"].source.helpers["../calorimetry/resolution_fit.py"] =
+        two;
+      const { verdict, of } = changes(hubOf(SAME), study);
+      expect([verdict, of("modified")]).toEqual(["different", [`${CALO}resolution_fit.py`]]);
+    }
+  });
+
   it("compares a strategy of the study's own", () => {
     const study = sameRun();
     study.optimization = {

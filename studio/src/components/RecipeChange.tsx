@@ -1,4 +1,5 @@
 import type { Change, Comparison } from "../hub/compare";
+import { sourceOf } from "../hub/read";
 import { useMenu } from "../useMenu";
 import { Icon } from "./Icon";
 
@@ -20,7 +21,7 @@ const MOST = 12;
 
 /** Whether the recipe in k4OptHub is still the one of the run shown, with the files that say so. */
 export function RecipeChange({ comparison }: { comparison: Comparison }) {
-  const { verdict, files, repository, revision } = comparison;
+  const { verdict, files, revision } = comparison;
   const { panel, open } = useMenu();
   return (
     <>
@@ -56,11 +57,7 @@ export function RecipeChange({ comparison }: { comparison: Comparison }) {
                 {those.slice(0, MOST).map(({ name, isThere }) => (
                   <li key={name}>
                     {isThere ? (
-                      <a
-                        href={`${repository}/blob/${revision}/${name}`}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
+                      <a href={sourceOf(comparison, name)} target="_blank" rel="noreferrer">
                         {name}
                       </a>
                     ) : (

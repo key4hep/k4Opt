@@ -466,5 +466,5 @@ export const entriesOf = (hub: Hub): Entry[] => [
 ];
 
 /** The page of `file` on GitHub, as the catalog describes it. */
-export const sourceOf = (hub: Hub, file: string) =>
+export const sourceOf = (hub: Pick<Hub, "repository" | "revision">, file: string) =>
   `${hub.repository}/blob/${hub.revision}/${file.split("/").map(encodeURIComponent).join("/")}`;

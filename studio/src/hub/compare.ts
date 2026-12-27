@@ -166,6 +166,17 @@ function isWhole(study: Fields, files: Recorded[]): boolean {
   );
 }
 
+/** What became of the file that is `now` there, if the run recorded it as `all`. Samples can each have
+ * a directory that seems to be the same one: where their files differ, one of them was another. */
+function changeOf(all: Recorded[], now: string | undefined): "same" | "modified" | "unknown" {
+  if (now === undefined) return "unknown";
+  const others = all.filter(({ sha256 }) => sha256 !== null && sha256 !== now);
+  if (others.length === 0) return all.every(({ sha256 }) => sha256 !== null) ? "same" : "unknown";
+  return others.length === all.length || others.some(({ within }) => !within)
+    ? "modified"
+    : "unknown";
+}
+
 /** Compares what `study`, the record of a run, was made with to what k4OptHub would run in its place. */
 export function compare(hub: Hub, study: Fields): Comparison {
   const { repository, revision, checksums } = hub;
@@ -188,15 +199,17 @@ export function compare(hub: Hub, study: Fields): Comparison {
     if (!files.has(name)) files.set(name, { change, name, isThere: now.has(name) });
   };
   const left: Recorded[] = [];
+  const at = new Map<string, Recorded[]>();
   for (const each of recorded) {
-    const { path, sha256 } = each;
+    const { path } = each;
     if (path === null || !now.has(path)) left.push(each);
-    else if (sha256 === null || !checksums.has(path)) add("unknown", path);
-    else add(checksums.get(path) === sha256 ? "same" : "modified", path);
+    else at.set(path, [...(at.get(path) ?? []), each]);
   }
+  for (const [path, all] of at) add(changeOf(all, checksums.get(path)), path);
   // the others by their content, which only says something if one file alone has it, on either side
   const known = ({ path, name }: Recorded) => path ?? name;
-  let isAnyOpen = !isWhole(study, recorded);
+  let isAnyOpen =
+    !isWhole(study, recorded) || [...files.values()].some(({ change }) => change === "unknown");
   const taken = new Set(files.keys());
   for (const each of left) {
     const { path, sha256, mayBeOutside, within } = each;
