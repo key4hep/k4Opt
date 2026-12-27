@@ -383,7 +383,8 @@ export class Engine {
 
   private point(key: string | null) {
     clearTimeout(this.wait); // the keys went on from where the pointer is
-    this.pointed = key;
+    // it may have gone since, on another day
+    this.pointed = key !== null && this.today.byKey.has(key) ? key : null;
     this.connect();
     this.wake();
   }
@@ -906,7 +907,7 @@ export class Engine {
       }
     }
     const named = (dot: Dot) => {
-      if (!dot.side) return false;
+      if (!dot.side || !dot.isThere) return false;
       const [left, top, right, bottom] = boxAt(dot, dot.side, this.nameOf(dot), this.frame);
       return x > left && x < right && y > top && y < bottom;
     };
