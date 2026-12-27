@@ -353,6 +353,7 @@
   line-height: 24px;
   letter-spacing: -0.015em;
   text-wrap: balance;
+  overflow-wrap: anywhere;
 }
 .atlas-panel h2:focus {
   outline: none;
@@ -692,5 +693,28 @@
 @media (prefers-reduced-motion: reduce) {
   .atlas > .atlas-panel {
     animation: none;
+  }
+}
+/* the system's colors leave out backgrounds, which show here what is chosen */
+@media (forced-colors: active) {
+  :is(
+    .hub-views [aria-current],
+    .atlas-found [data-active="true"],
+    .atlas-legend [aria-pressed="true"]
+  ) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .atlas-found mark {
+    forced-color-adjust: none;
+  }
+  .atlas .sign[data-kind] {
+    --k: CanvasText;
+
+    forced-color-adjust: none;
+  }
+  :is(.hub-tabs [aria-current], .atlas-time > div)::after {
+    background: Highlight;
+    forced-color-adjust: none;
   }
 }

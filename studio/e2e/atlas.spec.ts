@@ -472,6 +472,44 @@ test("the arrow keys go through what is found, and all of it is one step away", 
   expect(query(page)).toBe("?hub&q=energy");
 });
 
+test("Escape closes the search from its results, too, and keeps the entry", async ({ page }) => {
+  await publish(page, many);
+  await page.goto(`./?hub&view=map&focus=${encodeURIComponent(many.problems[3].key)}`);
+  await find(page).fill("energy");
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".atlas-found a").first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".atlas-found")).toHaveCount(0);
+  await expect(find(page)).toBeFocused();
+  await expect(panel(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(panel(page)).toHaveCount(0);
+});
+
+test("what is picked in the search stays picked while days are played", async ({ page }) => {
+  await publish(page, many);
+  await page.goto("./?hub");
+  const strip = page.locator(".atlas-time");
+  const day = (at: number) =>
+    strip.locator("input").evaluate((each: HTMLInputElement, at) => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      set?.call(each, String(Math.round(Number(each.max) * at)));
+      each.dispatchEvent(new Event("input", { bubbles: true }));
+    }, at);
+  await day(0.5);
+  await find(page).fill("energy");
+  await page.keyboard.press("ArrowDown");
+  const rows = page.locator(".atlas-found a[data-key]");
+  const keys = () => rows.evaluateAll((all) => all.map((each) => each.getAttribute("data-key")));
+  const before = await keys();
+  await day(0.6);
+  await expect.poll(keys).not.toEqual(before);
+  await expect(page.locator('.atlas-found [data-active="true"]')).toHaveAttribute(
+    "data-key",
+    before[1] ?? "",
+  );
+});
+
 test("a long group shows its first entries, and all when asked", async ({ page }) => {
   await publish(page, many);
   await page.goto(`./?hub&view=map&focus=${encodeURIComponent(many.evaluators[0].key)}`);

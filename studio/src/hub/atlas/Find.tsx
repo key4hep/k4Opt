@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../../components/Icon";
 import { follow, isPlain } from "../../links";
 import { count } from "../../results/format";
+import { useEscape } from "../../useEscape";
 import { useSlash } from "../../useSlash";
 import { linkToHub } from "../link";
 import { KindMark } from "../parts";
@@ -31,7 +32,9 @@ export function Find(props: Props) {
   const { entries, present, query, onQuery, linkOf, onChoose, onHint, onList } = props;
   const field = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const [at, setAt] = useState(0);
+  const root = useRef<HTMLDivElement>(null);
+  /** The entry the keys or the pointer went to: it stays the one while entries come and go. */
+  const [picked, setPicked] = useState<string | null>(null);
   const isAsked = query.trim() !== "";
   const found = useMemo(
     () =>
@@ -41,20 +44,27 @@ export function Find(props: Props) {
   const groups = useMemo(() => groupsOf(found), [found]);
   const rows = groups.flatMap(({ rows }) => rows);
   const order = rows.map(({ entry }) => entry.key);
-  const active = order[Math.min(at, rows.length - 1)] ?? null;
+  const at = Math.max(0, picked === null ? 0 : order.indexOf(picked));
+  const active = order[at] ?? null;
   const hint = useRef(onHint);
   hint.current = onHint;
   useEffect(() => hint.current(active), [active]);
   useSlash(field);
+  useEscape("document", root, isAsked ? () => close() : null);
+
+  const close = () => {
+    if (root.current?.contains(document.activeElement)) field.current?.focus();
+    onQuery("");
+  };
 
   const go = (by: number) => {
-    const to = (Math.min(at, rows.length - 1) + by + rows.length) % rows.length;
-    setAt(to);
+    const to = (at + by + rows.length) % rows.length;
+    setPicked(order[to] ?? null);
     list.current?.querySelectorAll("a[data-key]")[to]?.scrollIntoView({ block: "nearest" });
   };
   const all = linkToHub({ query, kind: null });
   return (
-    <div className="atlas-find" data-over data-asked={isAsked}>
+    <div ref={root} className="atlas-find" data-over data-asked={isAsked}>
       <label>
         <Icon name="search" />
         <input
@@ -69,12 +79,11 @@ export function Find(props: Props) {
           autoComplete="off"
           onChange={(event) => {
             onQuery(event.target.value);
-            setAt(0);
+            setPicked(null);
           }}
           onKeyDown={(event) => {
             const { key } = event;
             if (key === "Enter" && active !== null) onChoose(active);
-            else if (key === "Escape" && query !== "") onQuery("");
             else if (key === "ArrowDown" && rows.length > 0) go(1);
             else if (key === "ArrowUp" && rows.length > 0) go(-1);
             else return;
@@ -106,7 +115,7 @@ export function Find(props: Props) {
                         data-key={entry.key}
                         data-active={entry.key === active}
                         onPointerMove={() => {
-                          setAt(order.indexOf(entry.key));
+                          setPicked(entry.key);
                           onHint(entry.key); // also if it was the active one before
                         }}
                         onClick={(event) => {
