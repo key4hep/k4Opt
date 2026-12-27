@@ -51,18 +51,21 @@ const fileOf = (reference: string | null | undefined) =>
 const isInstalled = (reference: string | null | undefined) =>
   fileOf(reference) === null && (reference ?? "").includes(":");
 
-/** `path` seen from `directory`, both in the workspace: `../c.py` from `a/b` gives `a/c.py`. */
-function resolve(directory: string, path: string): string {
+/** `path` seen from `directory`, which is in the workspace: `../c.py` from `a/b` gives `a/c.py`; `null`
+ * for one outside the workspace. */
+function resolve(directory: string, path: string): string | null {
   const steps: string[] = [];
   for (const step of [...directory.split("/"), ...path.split("/")]) {
-    if (step === "..") steps.pop();
-    else if (step !== "." && step !== "") steps.push(step);
+    if (step === "..") {
+      if (steps.pop() === undefined) return null;
+    } else if (step !== "." && step !== "") steps.push(step);
   }
   return steps.join("/");
 }
 
 /** The SHA-256 of a module, which a run records as `sha256:…`; `null` for one it knows otherwise. */
-const digestOf = (value: unknown) => /^(?:sha256:)?([^:]+)$/.exec(said(value) ?? "")?.[1] ?? null;
+const digestOf = (value: unknown) =>
+  /^(?:sha256:)?([0-9a-f]+)$/.exec(said(value) ?? "")?.[1] ?? null;
 
 /** The code a run recorded as `source`, which k4OptHub names as `reference` now, with what it imports.
  * The run does not say where it was. */
@@ -72,12 +75,13 @@ function codeOf(source: Fields, reference: string | null | undefined, name: stri
   const isGone = file === null && !isOutside;
   return [
     { path: file, name, sha256: said(source.sha256), isOutside, isGone },
-    ...Object.entries(part(source.helpers)).map(([helper, sha256]) => ({
-      path: file === null ? null : resolve(`${file}/..`, helper),
-      name: `${helper}, imported by ${name}`,
-      sha256: said(sha256),
-      ...{ isOutside, isGone },
-    })),
+    ...Object.entries(part(source.helpers)).map(([helper, sha256]) => {
+      const path = file === null ? null : resolve(`${file}/..`, helper);
+      return {
+        ...{ path, name: `${helper}, imported by ${name}`, sha256: said(sha256), isGone },
+        isOutside: isOutside || (file !== null && path === null),
+      };
+    }),
     // modules from other directories: by name, not by path
     ...Object.entries(part(source.elsewhere)).map(([module, identity]) => ({
       ...{ path: null, name: module, sha256: digestOf(identity), isOutside: true },
@@ -110,8 +114,9 @@ function inputsOf(study: Fields): Recorded[] {
     const [label = "", ...inner] = name.split("/");
     const at = declared.get(label);
     // an absolute path, one of the home directory or of a variable, or a file given by hand
-    const isOutside = at === undefined ? label.startsWith("supplied.") : /^[/~]|\$/.test(at);
-    const path = at === undefined || isOutside ? null : resolve(at, inner.join("/"));
+    const isElsewhere = at !== undefined && /^[/~]|\$/.test(at);
+    const path = at === undefined || isElsewhere ? null : resolve(at, inner.join("/"));
+    const isOutside = at === undefined ? label.startsWith("supplied.") : path === null;
     return { path, name, sha256: said(part(file).sha256), isOutside };
   });
 }
@@ -145,13 +150,17 @@ function recordedBy(study: Fields, bindings: Binding[], levels: Level[]): Record
   });
   const own = strategiesOf(study).flatMap(({ strategy, at }) => {
     const name = `Strategy ${strategy.class} of level ${at + 1}`;
+    const code = codeOf(part(strategy.source), levels[at]?.strategy, name);
     return [
-      ...codeOf(part(strategy.source), levels[at]?.strategy, name),
+      ...code,
       ...Object.entries(part(strategy.files)).map(([key, file]) => {
         // the run does not say where it was
         const path = levels[at]?.strategyFiles.get(key);
         const sha256 = said(part(file).sha256);
-        return { path: path ?? null, name: `${key} of ${name}`, sha256, isOutside: path === null };
+        return {
+          ...{ path: path ?? null, name: `${key} of ${name}`, sha256 },
+          ...{ isOutside: path === null, isGone: code[0]?.isGone },
+        };
       }),
     ];
   });
@@ -235,6 +244,9 @@ export function compare(hub: Hub, study: Fields): Comparison {
     else add("unknown", known(each));
     // another evaluator may run the code of one that is gone
     if (isGone) for (const other of alike) add("unknown", other);
+    // it may be the module of that name, also where its content does not say so
+    for (const other of free)
+      if (each.ends?.some((end) => `/${other}`.endsWith(end))) add("unknown", other);
     // it may be any file that has no counterpart, as it was or changed since
     if (path === null ? !isOutside && !isGone : sha256 === null) isAnyOpen = true;
   }

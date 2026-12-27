@@ -778,8 +778,9 @@ def test_a_link_to_a_directory_in_a_directory_a_problem_names_is_refused(tmp_pat
     hub = Hub(tmp_path, "0" * 40, False, tracked)
     assert hub.part(tmp_path / "steering", "p") == ["steering/a.py", "steering/sub/b.py"]
     (tmp_path / "steering" / "link").symlink_to(tmp_path / "elsewhere")
-    with pytest.raises(HubError, match="steering/link is a link to a directory"):
-        hub.part(tmp_path / "steering", "p")
+    for named in ("steering", "steering/link"):
+        with pytest.raises(HubError, match="steering/link is a link to a directory"):
+            hub.part(tmp_path / named, "p")
 
 
 def test_what_is_left_out_is_said_also_when_the_export_fails(

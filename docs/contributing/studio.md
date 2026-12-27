@@ -63,8 +63,8 @@ directory of a study.
 - The links between the two compare names alone: of the evaluator, or of the problem. The code may have changed
   since. For a published study `src/hub/compare.ts` says whether it has: it compares the path and the checksum of every
   file the run recorded with those the same study file uses in k4OptHub now. The recorded problem says where each input
-  was; the content alone never makes a file "the same". A file from outside k4OptHub, such as a steering file, leaves
-  it open. While a file of the run may be any file of k4OptHub, none of them is called added.
+  was; the content alone never makes a file "the same". A file from outside k4OptHub, such as a steering file of the
+  reconstruction, leaves it open. While a file of the run may be any file of k4OptHub, none of them is called added.
 
 ## The map of a study
 

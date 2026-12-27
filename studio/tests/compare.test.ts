@@ -290,6 +290,25 @@ describe("a published run compared with k4OptHub", () => {
     }
   });
 
+  it("does not call a module of another directory added that its content does not tell", () => {
+    const EMPTY = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    const now = { ...SAME, "evaluators/shared/__init__.py": EMPTY };
+    for (const identity of [`sha256:${EMPTY}`, "cvmfs:1", "special", null]) {
+      const study = sameRun();
+      study.implementations["calo.energy_resolution"].source.elsewhere = { shared: identity };
+      const { verdict, of } = changes(hubOf(now), study);
+      expect([verdict, of("added")]).toEqual(["unknown", []]);
+    }
+  });
+
+  it("takes no file from outside the workspace for one in it", () => {
+    const study = sameRun();
+    const { source } = study.implementations["calo.energy_resolution"];
+    source.helpers["../../../fit.py"] = "77777777";
+    const { verdict, of } = changes(hubOf({ ...SAME, "fit.py": "77777777" }), study);
+    expect([verdict, of("same").includes("fit.py")]).toEqual(["different", false]);
+  });
+
   it("calls a helper modified that one of two evaluators had with other content", () => {
     for (const [one, two] of [
       ["5bd995cf", "other"],
@@ -345,6 +364,9 @@ describe("a published run compared with k4OptHub", () => {
     expect([table("7", held), table("8", held)]).toEqual(["same", "different"]);
     // a k4OptHub that does not say which file it is, or that does not hold it
     expect([table("7"), table("7", { table: null })]).toEqual(["unknown", "different"]);
+    // a strategy that is gone took its file with it: what is new is new
+    const { of } = changes(hubOf({ ...SAME, "strategies/new.py": "1" }), study);
+    expect([of("added"), of("removed").length]).toEqual([["strategies/new.py"], 2]);
     study.optimization.inner.strategy.files = {};
     // the level below takes it over
     study.optimization.inner.inner = {

@@ -69,22 +69,23 @@ class Hub:
     def part(self, path: Path, what: str) -> list[str]:
         """The files of the checkout that ``path`` names, itself or those of a directory; none for
         a path elsewhere. Refuses one that is not there or that git does not track: a catalog of a
-        revision must not depend on it. Refuses a link to another directory in one, too. ``what``
+        revision must not depend on it. Refuses a link to a directory, too. ``what``
         names it in the message."""
         path = Path(os.path.abspath(path))
         if not path.is_relative_to(self.root):
             return []
         if not path.exists():
             raise HubError(f"{what} is no file of k4OptHub")
-        below = sorted(path.rglob("*")) if path.is_dir() else [path]
+        below = [path, *sorted(path.rglob("*"))] if path.is_dir() else [path]
         for each in below:  # a run reads what is behind it, which git knows by other paths
-            if each != path and each.is_symlink() and each.is_dir():
+            if each.is_symlink() and each.is_dir():
                 link = each.relative_to(self.root).as_posix()
                 raise HubError(
                     f"{what}: {link} is a link to a directory; put the files themselves there"
                 )
-        inside = (p for p in below if p == path or (p.is_file() and p.suffix != ".pyc"))
-        files = [p.relative_to(self.root).as_posix() for p in inside]
+        if path.is_dir():
+            below = [p for p in below if p.is_file() and p.suffix != ".pyc"]
+        files = [p.relative_to(self.root).as_posix() for p in below]
         self.check_tracked(files, what)
         return sorted(files)
 
