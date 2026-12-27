@@ -150,7 +150,7 @@ export function cloudOf(
   const data = g.createImageData(columns, rows);
   const color = rgb(toneOf(ink, area.tone));
   const { isDark } = ink;
-  const shadow = rgb(ink.shadow);
+  const shadow = rgb(ink.cast);
   values.forEach((value, i) => {
     if (!isDark) {
       const share =

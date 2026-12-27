@@ -53,6 +53,10 @@ export interface Spot {
   isFitted: boolean;
   /** And whether to the chosen entry with its connections, not to all. */
   isNear: boolean;
+  /** The window and the Hub it was in: in others, a fitted map is fitted anew. */
+  width: number;
+  height: number;
+  entries: number;
 }
 
 interface Events {
@@ -175,14 +179,13 @@ export class Engine {
     this.measure();
     this.connect();
     this.arrange(true);
-    if (spot?.isFitted) {
-      // anew: the window or the Hub may be another one now
-      this.isNear = spot.isNear && look.chosen !== null;
-      this.see(this.fitted(this.isNear ? this.around() : this.dots));
-    } else if (spot) {
-      const { width, height } = this.frame;
-      this.isFitted = false;
-      this.isNear = false;
+    const { width, height } = this.frame;
+    const isSame =
+      spot?.width === width && spot.height === height && spot.entries === network.marks.length;
+    this.isNear = spot?.isFitted === true && spot.isNear && look.chosen !== null;
+    if (spot?.isFitted && !isSame) this.see(this.fitted(this.isNear ? this.around() : this.dots));
+    else if (spot) {
+      this.isFitted = spot.isFitted;
       this.see({
         z: spot.zoom,
         x: width / 2 - spot.x * spot.zoom,
@@ -289,6 +292,9 @@ export class Engine {
       zoom: z,
       isFitted: this.isFitted,
       isNear: this.isNear,
+      width,
+      height,
+      entries: this.network.marks.length,
     };
   }
 
