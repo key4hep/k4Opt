@@ -4,7 +4,7 @@ import { type Dot, dotsOf, type Frame, fitTo } from "../src/hub/atlas/camera";
 import { boxAt, placeNames } from "../src/hub/atlas/names";
 import { connectedTo, networkOf } from "../src/hub/atlas/network";
 import { planOf } from "../src/hub/atlas/places";
-import { barsOf, dateText, hubAt, networkAt, periodOf } from "../src/hub/atlas/time";
+import { barsOf, dateText, hubAt, periodOf } from "../src/hub/atlas/time";
 import { partsOf, problemsNamed, usesOf } from "../src/hub/connections";
 import { ARRANGEMENTS } from "../src/hub/link";
 import { type Evaluator, entriesOf, readHub } from "../src/hub/read";
@@ -176,7 +176,7 @@ describe("the Hub over time", () => {
   const today = networkOf(hub);
   const period = periodOf(hub);
   if (!period) throw new Error("no time has passed");
-  const at = (day: number) => networkAt(hubAt(hub, period, day), today);
+  const at = (day: number) => networkOf(hubAt(hub, period, day));
 
   it("ends with the Hub of today, and has nothing to show of a single day", () => {
     expect(at(period.days)).toEqual(today);

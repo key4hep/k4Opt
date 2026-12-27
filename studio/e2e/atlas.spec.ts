@@ -415,8 +415,36 @@ test("on a day before, an entry is not found by what it was used with later", as
   const strip = page.getByRole("group", { name: "The Hub over time" });
   await strip.getByRole("slider", { name: "Day" }).fill("0");
   await expect(page.locator(".atlas-found")).toContainText("Nothing found");
+  // nor does its panel say so
+  const { key } = hub.evaluators.find(({ title }: { title: string }) => !title.includes("CLD"));
+  await page.goto(`./?hub&focus=${encodeURIComponent(key)}`);
+  await expect(panel(page)).toContainText("Evaluator · CLD");
+  await strip.getByRole("slider", { name: "Day" }).fill("0");
+  await expect(panel(page)).toContainText("Evaluator");
+  await expect(panel(page)).not.toContainText("CLD");
+  await find(page).fill("CLD");
   await strip.getByRole("button", { name: "Now" }).click();
   await expect(found.first()).toBeVisible();
+});
+
+test("on a phone, the days stop where the panel covers them", async ({ page }) => {
+  await publish(page, many);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto("./?hub");
+  const strip = page.locator(".atlas-time");
+  const day = () => strip.locator("input").inputValue();
+  await strip.getByRole("button", { name: "Play" }).click();
+  await expect.poll(async () => Number(await day())).toBeGreaterThan(300);
+  await find(page).fill("energy");
+  await page.keyboard.press("Enter");
+  await expect(panel(page)).toBeVisible();
+  await expect(strip).toBeHidden();
+  await page.waitForTimeout(100);
+  const before = await day();
+  await page.waitForTimeout(500);
+  expect(await day()).toBe(before);
+  await page.keyboard.press("Escape");
+  await expect(strip.getByRole("button", { name: "Play" })).toBeVisible();
 });
 
 test("the day stays while an entry is read, and leads to none that was not there", async ({

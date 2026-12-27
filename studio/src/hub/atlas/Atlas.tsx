@@ -31,7 +31,7 @@ import { KINDS } from "../words";
 import { Engine } from "./engine";
 import { degreeOf, networkOf } from "./network";
 import { Timeline } from "./Timeline";
-import { hubAt, networkAt, periodOf } from "./time";
+import { hubAt, periodOf } from "./time";
 import "../../styles/atlas.css";
 
 /** How many entries the search field offers. */
@@ -70,10 +70,7 @@ export function Atlas(props: Props) {
     () => (isToday || period === null ? today : hubAt(today, period, since)),
     [today, period, since, isToday],
   );
-  const present = useMemo(
-    () => (hub === today ? network : networkAt(hub, network)),
-    [hub, today, network],
-  );
+  const present = useMemo(() => (hub === today ? network : networkOf(hub)), [hub, today, network]);
   const chosen = useMemo(
     () => entriesOf(hub).find(({ key }) => key === at.focus) ?? null,
     [hub, at.focus],
@@ -297,7 +294,7 @@ export function Atlas(props: Props) {
             )}
             <KindMark kind={chosen.kind} />
             <span>
-              {[KINDS[chosen.kind].one, network.byKey.get(chosen.key)?.detector]
+              {[KINDS[chosen.kind].one, present.byKey.get(chosen.key)?.detector]
                 .filter(Boolean)
                 .join(" · ")}
             </span>

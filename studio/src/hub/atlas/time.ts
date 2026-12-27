@@ -1,7 +1,6 @@
 // The Hub as it was on a day: the entries that had been added, and the connections between them.
 
 import { entriesOf, type Hub, type Kind } from "../read";
-import { type Network, networkOf } from "./network";
 
 const DAY = 86_400_000;
 const numberOf = (date: string) => Date.parse(`${date}T00:00:00Z`) / DAY;
@@ -52,17 +51,6 @@ export function hubAt(hub: Hub, { added }: Period, day: number): Hub {
     })),
     evaluators: hub.evaluators.filter(isThere),
   };
-}
-
-/** The entries of `hub`, the Hub on a day, as marks. Their detector is that of `today`, which decides
- * where they are. */
-export function networkAt(hub: Hub, today: Network): Network {
-  const network = networkOf(hub);
-  const marks = network.marks.map((mark) => ({
-    ...mark,
-    detector: today.byKey.get(mark.key)?.detector ?? null,
-  }));
-  return { ...network, marks, byKey: new Map(marks.map((mark) => [mark.key, mark])) };
 }
 
 /** How many entries of each kind were added in each of `n` equal parts of the period. */
