@@ -88,6 +88,17 @@ test("values are named where a changed file is not there", async ({ page }) => {
   await unfold(page);
   await expect(section(page)).toContainText("Not here (not published). Set by hand");
   await expect(section(page)).toContainText("ECal_cell_size: 5.1*mm → 2.5*mm");
+
+  for (const file of Object.values<{ check: string; values?: unknown }>(
+    left.runs[id]["0"].pi0_50gev.files,
+  ))
+    if (file.check === "left_out") {
+      file.check = "withheld";
+      delete file.values;
+    }
+  await open(page, { ...grid, commands: left });
+  await unfold(page);
+  await expect(section(page)).toContainText("Ask the author which values k4Opt set in it.");
 });
 
 test("a file without commands has no such section, and one of no use says so", async ({ page }) => {

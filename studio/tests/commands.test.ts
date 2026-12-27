@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -99,16 +100,19 @@ describe("a trial run again", () => {
   it("is prepared in a folder of its own, named by the way to it", () => {
     expect(run(0).prepare).toMatchInlineSnapshot(`
       "source /cvmfs/sft-nightlies.cern.ch/lcg/views/devkey-head/Tue/x86_64-el9-gcc16-opt/setup.sh
-      cp -rL "$CLDCONFIG"/share/CLDConfig trial-0-pi0_50gev
-      cd trial-0-pi0_50gev
-      mkdir geometry
+      mkdir trial-0-pi0_50gev &&
+      cp -rL "$CLDCONFIG"/share/CLDConfig/. trial-0-pi0_50gev/ &&
+      cd trial-0-pi0_50gev &&
+      mkdir geometry &&
       (cd "$K4GEO" && cp -rL --parents FCCee/CLD/compact/CLD_o2_v09 "$OLDPWD"/geometry/)"
     `);
-    expect(run(2, () => {}, [4, 2]).prepare).toContain("cd trial-4-2-pi0_50gev\n");
+    expect(run(2, () => {}, [4, 2]).prepare).toContain("cd trial-4-2-pi0_50gev &&\n");
     expect(run(0).isNightly).toBe(true);
     const release = "/cvmfs/sw.hsf.org/key4hep/releases/2026-11-01/setup.sh";
     expect(run(0, (data) => (data.folders[0].setup = release)).isNightly).toBe(false);
-    expect(run(0, (data) => (data.folders[0].job = null)).prepare).toContain("mkdir trial-0-");
+    expect(run(0, (data) => (data.folders[0].job = null)).prepare).not.toContain(
+      'cp -rL "$CLDCONFIG',
+    );
   });
 
   it("works in bash, and its check finds a file that was not added", () => {
@@ -153,6 +157,29 @@ describe("a trial run again", () => {
       const read = readFileSync(join(there, `${name}.args`), "utf8");
       expect(read.split("\0").slice(0, -1)).toEqual(argv);
     }
+  });
+
+  it.each(["job", null])("is never prepared in a folder that is there already (job: %s)", (job) => {
+    const root = folder();
+    const [geo, settings] = [join(root, "geo"), join(root, "config/share/CLDConfig/settings")];
+    mkdirSync(join(geo, "FCCee/CLD/compact/CLD_o2_v09"), { recursive: true });
+    mkdirSync(dirname(settings), { recursive: true });
+    const found = run(0, (data) => {
+      if (job === null) data.folders[0].job = null;
+    });
+    const prepare = found.prepare.split("\n").slice(1).join("\n");
+    const env = { PATH: process.env.PATH, K4GEO: geo, CLDCONFIG: join(root, "config") };
+    // as pasted into a shell, which goes on after a command that failed
+    const bash = () =>
+      execFileSync("bash", ["-c", prepare], { cwd: root, env, encoding: "utf8", stdio: "pipe" });
+    writeFileSync(settings, "first");
+    bash();
+    const there = join(root, "trial-0-pi0_50gev");
+    const before = readdirSync(there).sort();
+    writeFileSync(settings, "second");
+    expect(bash).toThrow("File exists");
+    expect(readdirSync(there).sort()).toEqual(before);
+    if (job !== null) expect(readFileSync(join(there, "settings"), "utf8")).toBe("first");
   });
 
   it("names the values to set where a file is not there, and does not check for it", () => {
@@ -210,7 +237,7 @@ describe("a file that is not k4opt's", () => {
     const trial = data.runs[STUDY]["0"];
     data.runs[STUDY]["0"] = { "../$(id) x": trial[SAMPLE] };
     const [found] = runsOf(readCommands(data), STUDY, [0]);
-    expect(found?.prepare).toContain("cd trial-0-..___id__x\n");
+    expect(found?.prepare).toContain("cd trial-0-..___id__x &&\n");
   });
 
   it("is refused where it is of another form or another snapshot", () => {

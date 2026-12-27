@@ -192,9 +192,12 @@ function preparation(folder: Record<string, unknown>, name: string): string {
   const job = optional(folder.job, "a folder's job", text);
   return [
     `source ${quote(setup)}`,
-    job === null ? `mkdir ${quote(name)}` : `cp -rL ${directory(job)} ${quote(name)}`,
-    `cd ${quote(name)}`,
-    "mkdir geometry",
+    // each step only after the one before it: a folder left from another run stops it here, before its
+    // files are taken for those of this one
+    `mkdir ${quote(name)} &&`,
+    ...(job === null ? [] : [`cp -rL ${directory(job)}/. ${quote(name)}/ &&`]),
+    `cd ${quote(name)} &&`,
+    "mkdir geometry &&",
     `(cd "$K4GEO" && cp -rL --parents ${detector.map(quote).join(" ")} "$OLDPWD"/geometry/)`,
   ].join("\n");
 }

@@ -165,7 +165,10 @@ function Changed({ file }: { file: ChangedFile }) {
           <Icon name="download" />
         </button>
       )}
-      {content === null && (
+      {content === null && values.length === 0 && (
+        <p>Not here ({said}). Ask the author which values k4Opt set in it.</p>
+      )}
+      {content === null && values.length > 0 && (
         <p>
           Not here ({said}). Set by hand before you run:
           {values.map((value) => (

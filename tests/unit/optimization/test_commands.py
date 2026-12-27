@@ -260,6 +260,36 @@ def test_a_changed_file_with_a_private_path_is_withheld_alone(
     assert all("command" in step for step in entry["steps"])
 
 
+@pytest.mark.parametrize("state", ["whole", "missing", "modified"])
+@pytest.mark.parametrize("part", ["name", "old", "new"])
+def test_a_private_changed_value_is_withheld_whatever_became_of_the_file(
+    study: Path, monkeypatch: pytest.MonkeyPatch, part: str, state: str
+) -> None:
+    private = "/home/someone/map.xml"
+    read = made._value
+
+    def with_private(name: str, entry: Any) -> dict[str, Any]:
+        value = read(name, entry)
+        if part == "name":
+            return value | {"name": f"/a/b[@file='{private}']"}
+        return value | {part: private}
+
+    monkeypatch.setattr(made, "_value", with_private)
+    path = job(study, 0) / "job" / SETTINGS
+    if state == "missing":
+        path.unlink()
+    elif state == "modified":
+        change(path, lambda text: text + "\n")
+    held = found(study)
+    assert sample(held, 0)["files"][SETTINGS] == {"text": None, "check": "withheld"}
+    for given in (held, without_changed_files(held)):  # as either is published
+        assert private not in json.dumps(given)
+
+
+def test_where_a_value_is_in_its_file_is_no_private_path() -> None:
+    made._refuse_private_location("/pandora/algorithm[@type='ECal/Clustering']/Cut")
+
+
 def test_without_the_changed_files_their_values_are_left(study: Path) -> None:
     held = found(study)
     assert changed_files(held)[SETTINGS] == 2
