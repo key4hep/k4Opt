@@ -29,7 +29,7 @@ const map = (page: Page) => page.getByRole("application", { name: "Map of the Hu
 const panel = (page: Page) => page.getByRole("complementary", { name: "Chosen entry" });
 const view = (page: Page, name: string) =>
   page.getByRole("navigation", { name: "View" }).getByRole("link", { name });
-const find = (page: Page) => page.getByRole("searchbox", { name: "Find an entry" });
+const find = (page: Page) => page.getByRole("combobox", { name: "Find an entry" });
 const query = (page: Page) => new URL(page.url()).search;
 const focusOf = (page: Page) => new URLSearchParams(query(page)).get("focus");
 
@@ -431,6 +431,7 @@ test("on a day before, an entry is not found by what it was used with later", as
   const strip = page.getByRole("group", { name: "The Hub over time" });
   await strip.getByRole("slider", { name: "Day" }).fill("0");
   await expect(page.locator(".atlas-found")).toContainText("Nothing found");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
   // nor does its panel say so
   const { key } = hub.evaluators.find(({ title }: { title: string }) => !title.includes("CLD"));
   await page.goto(`./?hub&focus=${encodeURIComponent(key)}`);
@@ -532,4 +533,192 @@ test("on a phone, the strip of time leaves the panel its size", async ({ page })
   await page.goto(`./?hub&view=map&focus=${encodeURIComponent(many.problems[3].key)}`);
   const [box, field] = [await panel(page).boundingBox(), await find(page).boundingBox()];
   expect(box?.y).toBeGreaterThan((field?.y ?? 999) + (field?.height ?? 0) + 100);
+});
+
+test("the search is small, and grows while it is used", async ({ page }) => {
+  await page.goto("./?hub");
+  const width = async () => (await page.locator(".atlas-find").boundingBox())?.width ?? 0;
+  expect(await width()).toBeLessThan(250);
+  await find(page).click();
+  await expect.poll(width).toBeGreaterThan(330);
+  await map(page).focus();
+  await expect.poll(width).toBeLessThan(250);
+});
+
+test("the arrow keys go through what is found, and all of it is one step away", async ({
+  page,
+}) => {
+  await publish(page, many);
+  await page.goto("./?hub");
+  await find(page).fill("energy");
+  const active = page.locator('.atlas-found [data-active="true"]');
+  const first = await active.getAttribute("data-key");
+  await page.keyboard.press("ArrowDown");
+  await expect(active).not.toHaveAttribute("data-key", first ?? "");
+  const key = await active.getAttribute("data-key");
+  await expect(find(page)).toHaveAttribute("aria-activedescendant", "atlas-found-1");
+  await expect(page.locator("#atlas-found-1")).toHaveAttribute("data-key", key ?? "");
+  await expect(page.getByRole("option", { selected: true })).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect.poll(() => focusOf(page)).toBe(key);
+  await find(page).fill("energy");
+  await page.getByRole("link", { name: /^All \d+ matches/ }).click();
+  await expect(page.locator(".hub-row").first()).toBeVisible();
+  expect(query(page)).toBe("?hub&q=energy");
+});
+
+test("another search is shown from its first result", async ({ page }) => {
+  await publish(page, many);
+  await page.setViewportSize({ width: 390, height: 500 });
+  await page.goto("./?hub");
+  await find(page).fill("energy");
+  await page.keyboard.press("ArrowUp");
+  const active = page.locator('.atlas-found [data-active="true"]');
+  const list = page.locator(".atlas-found");
+  const isSeen = async () => {
+    const [box, all] = [await active.boundingBox(), await list.boundingBox()];
+    return box !== null && all !== null && box.y >= all.y - 1 && box.y < all.y + all.height;
+  };
+  await expect.poll(() => list.evaluate((each) => each.scrollTop)).toBeGreaterThan(0);
+  await page.keyboard.press("Space");
+  await expect(page.locator(".atlas-found a").first()).toHaveAttribute("data-active", "true");
+  expect(await isSeen()).toBe(true);
+});
+
+test("Escape closes the search from its results, too, and keeps the entry", async ({ page }) => {
+  await publish(page, many);
+  await page.goto(`./?hub&view=map&focus=${encodeURIComponent(many.problems[3].key)}`);
+  await find(page).fill("energy");
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".atlas-found a").first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".atlas-found")).toHaveCount(0);
+  await expect(find(page)).toBeFocused();
+  await expect(panel(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(panel(page)).toHaveCount(0);
+});
+
+test("what is picked in the search stays picked while days are played", async ({ page }) => {
+  await publish(page, many);
+  await page.goto("./?hub");
+  const strip = page.locator(".atlas-time");
+  const day = (at: number) =>
+    strip.locator("input").evaluate((each: HTMLInputElement, at) => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      set?.call(each, String(Math.round(Number(each.max) * at)));
+      each.dispatchEvent(new Event("input", { bubbles: true }));
+    }, at);
+  await day(0.5);
+  await find(page).fill("energy");
+  await page.keyboard.press("ArrowDown");
+  const rows = page.locator(".atlas-found a[data-key]");
+  const keys = () => rows.evaluateAll((all) => all.map((each) => each.getAttribute("data-key")));
+  const before = await keys();
+  await day(0.6);
+  await expect.poll(keys).not.toEqual(before);
+  await expect(page.locator('.atlas-found [data-active="true"]')).toHaveAttribute(
+    "data-key",
+    before[1] ?? "",
+  );
+  // the list it leads to is of today
+  const said = await page.getByRole("link", { name: "matches in today’s Hub" }).textContent();
+  await day(1);
+  const all = Number.parseInt(said ?? "", 10);
+  await expect(page.getByRole("link", { name: `All ${all} matches` })).toBeVisible();
+});
+
+test("a long group shows its first entries, and all when asked", async ({ page }) => {
+  await publish(page, many);
+  await page.goto(`./?hub&view=map&focus=${encodeURIComponent(many.evaluators[0].key)}`);
+  const problems = panel(page).locator("section").first();
+  await expect(problems.getByRole("link")).toHaveCount(5);
+  await problems.getByRole("button", { name: /^All/ }).click();
+  expect(await problems.getByRole("link").count()).toBeGreaterThan(50);
+  // the picture leads to what it shows, too
+  await panel(page).locator("svg [data-key]").first().click();
+  await expect.poll(() => focusOf(page)).not.toBe(many.evaluators[0].key);
+});
+
+test("a press stops the map where it is, and keeps the choice", async ({ page }) => {
+  await page.clock.install(); // so that the press comes while the map still moves
+  await publish(page, many);
+  await page.goto(`./?hub&focus=${encodeURIComponent(many.problems[3].key)}`);
+  await expect(panel(page)).toBeVisible();
+  await page.clock.pauseAt(Date.now() + 60_000);
+  await page.clock.runFor(3000);
+  const spot = () => page.evaluate(() => history.state?.spot);
+  const before = await spot();
+  await page.getByRole("button", { name: "Show all" }).click();
+  await page.mouse.move(30, 200);
+  await page.clock.runFor(120);
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.clock.runFor(1500);
+  const caught = await spot();
+  expect(caught.isFitted).toBe(false);
+  expect(caught.zoom).toBeLessThan(before.zoom);
+  expect(focusOf(page)).toBe(many.problems[3].key);
+  await page.reload();
+  await expect(panel(page)).toBeVisible();
+  await page.clock.runFor(1500);
+  expect((await spot()).zoom).toBeCloseTo(caught.zoom, 3);
+});
+
+test("the wheel loses nothing of a fast swipe, is soft in lines, and catches a thrown map", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await publish(page, many);
+  await page.goto("./?hub");
+  await expect(map(page)).toBeVisible();
+  await page.clock.pauseAt(Date.now() + 60_000);
+  const spot = async () => {
+    await page.clock.runFor(2000);
+    return page.evaluate(() => history.state?.spot);
+  };
+  const showAll = async () => {
+    await page.getByRole("button", { name: "Show all" }).click();
+    return spot();
+  };
+  const wheel = (deltaY: number, deltaMode = 0) =>
+    map(page).dispatchEvent("wheel", { deltaY, deltaMode, clientX: 640, clientY: 360 });
+  const all = await spot();
+
+  const swipe = [20, 40, 70, 90, 80, 45, 30, 15];
+  for (const by of swipe) {
+    await wheel(-by);
+    await page.clock.runFor(16);
+  }
+  const asked = Math.exp(0.0016 * swipe.reduce((sum, by) => sum + by, 0));
+  expect((await spot()).zoom / all.zoom).toBeCloseTo(asked, 2);
+
+  // Firefox: three lines are one notch, which takes more than a frame
+  await showAll();
+  await wheel(-3, 1);
+  await page.clock.runFor(20);
+  await page.mouse.move(30, 200);
+  await page.mouse.down();
+  await page.mouse.up();
+  expect((await spot()).zoom / all.zoom).toBeLessThan(Math.exp(0.0016 * 48) - 0.01);
+
+  const start = await showAll();
+  const toss = async () => {
+    await page.mouse.move(700, 300);
+    await page.mouse.down();
+    for (let x = 680; x >= 560; x -= 20) {
+      await page.mouse.move(x, 300);
+      await page.clock.runFor(16);
+    }
+    await page.mouse.up();
+  };
+  await toss();
+  const far = (await spot()).x - start.x;
+  await showAll();
+  await toss();
+  await page.clock.runFor(50);
+  await wheel(-1);
+  const near = (await spot()).x - start.x;
+  expect(near).toBeGreaterThan(0);
+  expect(near).toBeLessThan(far * 0.8);
 });

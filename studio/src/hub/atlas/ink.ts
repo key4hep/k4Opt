@@ -8,6 +8,8 @@ const KIND_NAMES: Kind[] = ["study", "problem", "samples", "evaluator"];
 
 export type Ink = Record<(typeof NAMES)[number] | Kind, string> & {
   isDark: boolean;
+  /** What the middle of a mark has: a tone of its color. */
+  cores: Record<Kind, string>;
   /** The colors of the detectors. */
   tones: string[];
   /** What a mark casts on paper. */
@@ -23,6 +25,12 @@ export function rgb(color: string) {
   return [1, 3, 5].map((i) => Number.parseInt(all.slice(i, i + 2), 16)) as [number, number, number];
 }
 
+/** `color`, with a `share` of another one. */
+function toward(other: string, color: string, share: number) {
+  const [a, b] = [rgb(color), rgb(other)];
+  return `rgb(${a.map((each, i) => Math.round(each + ((b[i] ?? 0) - each) * share)).join(",")})`;
+}
+
 export function inkOf(element: HTMLElement): Ink {
   const css = getComputedStyle(element);
   const read = (name: string) => css.getPropertyValue(`--${name}`).trim();
@@ -30,13 +38,23 @@ export function inkOf(element: HTMLElement): Ink {
     Kind,
     string
   >;
+  // not `color-scheme`, which high contrast changes
+  const isDark = document.documentElement.dataset.theme === "dark";
+  const gap = (kind: Kind) =>
+    toward(isDark ? "#000000" : "#ffffff", kinds[kind], isDark ? 0.6 : 0.75);
   return {
     ...(Object.fromEntries(NAMES.map((name) => [name, read(name)])) as Record<
       (typeof NAMES)[number],
       string
     >),
     ...kinds,
-    isDark: css.colorScheme === "dark",
+    isDark,
+    cores: {
+      study: kinds.study,
+      problem: toward("#ffffff", kinds.problem, isDark ? 0.75 : 0.7),
+      samples: gap("samples"),
+      evaluator: gap("evaluator"),
+    },
     shade: shade(read("cast")),
     tones: [0, 1, 2, 3, 4].map((i) => read(`tone-${i}`)),
     glows: Object.fromEntries(KIND_NAMES.map((kind) => [kind, glow(kinds[kind])])) as Ink["glows"],
@@ -76,8 +94,13 @@ function shade(color: string): HTMLCanvasElement {
   return canvas;
 }
 
-/** A disc, a ring, a target or a donut: the kinds differ without their colors, too. `KindMark` draws
- * the same ones for the page. */
+/** How much of a mark its middle takes: the kinds differ without their colors, too. */
+export const CORES = { study: 0, problem: 0.5, samples: 0.72, evaluator: 0.82 };
+/** Samples have a point in it, evaluators nearly fill it. */
+export const POINTS = { study: 0, problem: 0, samples: 0.46, evaluator: 0.63 };
+
+/** A disc in the color of its kind, with a middle in a tone of it. `KindMark` (atlas.css) and `Picture`
+ * draw the same ones for the page. */
 export function drawMark(
   g: CanvasRenderingContext2D,
   ink: Ink,
@@ -86,33 +109,20 @@ export function drawMark(
   y: number,
   r: number,
 ) {
-  const circle = (radius: number) => {
+  const disc = (radius: number, color: string) => {
     g.beginPath();
     g.arc(x, y, radius, 0, 2 * Math.PI);
-  };
-  const disc = (radius: number, color: string) => {
-    circle(radius);
     g.fillStyle = color;
     g.fill();
-  };
-  const ring = (radius: number, width: number) => {
-    circle(radius);
-    g.lineWidth = width;
-    g.strokeStyle = ink[kind];
-    g.stroke();
   };
   if (!ink.isDark) {
     // it lies on the paper, with a white rim
     g.drawImage(ink.shade, x - r * 1.75, y - r * 1.75 + r * 0.28 + 0.5, r * 3.5, r * 3.5);
     disc(r + Math.min(2, 0.5 + r * 0.12), ink.paper);
   }
-  if (kind === "study") return disc(r * 0.88, ink.study);
-  if (r < 3.2 && kind !== "problem") return disc(r * 0.9, ink[kind]);
-  disc(r * 0.9, ink.isDark ? ink.bg : ink.paper);
-  if (kind === "problem") ring(r * 0.8, Math.max(1.1, r * 0.28));
-  else if (kind === "evaluator") ring(r * 0.66, r * 0.58);
-  else {
-    disc(r * 0.52, ink.samples);
-    ring(r * 0.92, Math.max(1, r * 0.14));
-  }
+  const size = r * 0.92;
+  disc(size, ink[kind]);
+  if (kind === "study" || (r < 3.2 && kind !== "problem")) return;
+  disc(size * CORES[kind], ink.cores[kind]);
+  if (kind !== "problem") disc(size * POINTS[kind], ink[kind]);
 }

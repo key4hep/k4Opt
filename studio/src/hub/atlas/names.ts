@@ -56,8 +56,10 @@ export function placeNames(asked: Asked): Map<Dot, Side> {
   const taken = [...asked.taken];
   const steps = (dot: Dot) =>
     dot.mark.key === connected?.key ? 0 : connected?.steps.get(dot.mark.key);
-  const active = dots.filter((dot) =>
-    connected ? steps(dot) !== undefined : kind === null || dot.mark.kind === kind,
+  const active = dots.filter(
+    (dot) =>
+      first.has(dot.mark.key) ||
+      (connected ? steps(dot) !== undefined : kind === null || dot.mark.kind === kind),
   );
   const near = nearness(frame);
   const least = leastOf(frame, kind);

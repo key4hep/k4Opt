@@ -5,7 +5,6 @@ import type { Arrangement } from "../link";
 import type { Kind } from "../read";
 import { type Cloud, cloudId, cloudOf } from "./areas";
 import {
-  between,
   type Camera,
   clamp,
   type Dot,
@@ -23,6 +22,23 @@ import {
 } from "./camera";
 import { DUST } from "./dust";
 import { alpha, drawMark, FONT, type Ink, inkOf, toneOf } from "./ink";
+import {
+  backOf,
+  type Curve,
+  type Flight,
+  flown,
+  NOTCH,
+  PUSH,
+  partOf,
+  pointOn,
+  pushed,
+  type Speed,
+  STILL,
+  speedOf,
+  type Trace,
+  thrown,
+  timeFor,
+} from "./motion";
 import { type Box, boxAt, Names, placeNames } from "./names";
 import {
   type Connected,
@@ -86,6 +102,7 @@ interface Title extends Point {
 
 const LIGHT = 7000; // ms that light runs for a chosen entry
 const ARRIVAL = 900; // ms that a new entry is ringed
+const GROWTH = 450; // ms in which the lines of a new entry reach what it is connected to
 const PANEL = 372; // what the panel covers of a wide window: styles/atlas.css
 const NARROW = 760; // from here on the panel is below: styles/atlas.css, too
 const ARROWS: Record<string, [number, number]> = {
@@ -129,7 +146,10 @@ export class Engine {
   private connectedAt = 0;
   private isLit = false;
 
-  private flight: { from: Camera; to: Camera; at: number; ms: number } | null = null;
+  private flight: Flight | null = null;
+  /** How fast the camera moves, and where it was in the frame before. */
+  private speed: Speed = STILL;
+  private seen: Camera | null = null;
   private glide: { at: number; ms: number; bend: number; isFirst: boolean } | null = null;
   /** How much the lines leave and arrive level, as between columns. */
   private bend = 0;
@@ -144,7 +164,16 @@ export class Engine {
   private sharpness = 1;
 
   private touches = new Map<number, Point>();
-  private press: { at: Point; camera: Camera; isMoved: boolean; isPinch: boolean } | null = null;
+  private press: {
+    at: Point;
+    camera: Camera;
+    isMoved: boolean;
+    isPinch: boolean;
+    /** It stopped the map. */
+    isCatch: boolean;
+  } | null = null;
+  /** Where a finger or the mouse was in the last moments of a drag, for the speed it lets go with. */
+  private trail: Trace[] = [];
   private wait = 0;
 
   constructor(
@@ -261,6 +290,11 @@ export class Engine {
     this.wake();
   }
 
+  /** Something beside the map has another size: there may be room for more names, or less. */
+  makeRoom() {
+    this.wake();
+  }
+
   /** Points out an entry that is named beside the map. */
   hint(key: string | null) {
     if (key === this.hinted) return;
@@ -270,7 +304,8 @@ export class Engine {
 
   zoom(by: number) {
     const { width, height } = this.frame;
-    this.nearer(by, { x: width / 2, y: height / 2 }, 260);
+    if (!this.isZooming()) this.flight = null; // from what is seen, not from where it was flying to
+    this.nearer(by, { x: width / 2, y: height / 2 }, true);
   }
 
   all() {
@@ -416,13 +451,20 @@ export class Engine {
   private see(camera: Camera) {
     this.frame.camera = camera;
     this.flight = null;
+    // a jump is no movement that a flight could go on with
+    this.seen = camera;
+    this.speed = STILL;
     this.events.onMoved();
     this.wake();
   }
 
-  private fly(to: Camera, ms = 620) {
-    if (this.still.matches) return this.see(to);
-    this.flight = { from: this.frame.camera, to, at: performance.now(), ms };
+  private fly(to: Camera, ms = timeFor(this.frame.camera, to, this.frame)) {
+    this.set({ from: this.frame.camera, to, at: performance.now(), ms, speed: this.speed });
+  }
+
+  private set(flight: Flight) {
+    if (this.still.matches) return this.see(flight.to);
+    this.flight = flight;
     this.events.onMoved();
     this.wake();
   }
@@ -443,15 +485,21 @@ export class Engine {
     }
   }
 
+  /** Whether a step of the wheel or of a button still goes on. */
+  private isZooming() {
+    const { flight } = this;
+    return flight !== null && "slows" in flight && flight.slows === NOTCH;
+  }
+
   /** Zooms, and brings what was at `from` to `at`. */
-  private nearer(by: number, at: Point, ms = 0, from = at) {
+  private nearer(by: number, at: Point, isSoft = false, from = at) {
     const { camera, whole } = this.frame;
     const base = this.flight?.to ?? camera;
     const z = clamp(base.z * by, whole * 0.6, Math.max(2.4, whole * 9));
     const k = z / base.z;
     const to = { z, x: at.x - (from.x - base.x) * k, y: at.y - (from.y - base.y) * k };
     this.isFitted = false;
-    if (ms > 0) this.fly(to, ms);
+    if (isSoft) this.set({ to, slows: NOTCH });
     else this.see(to);
   }
 
@@ -543,13 +591,14 @@ export class Engine {
       else this.land();
     }
     if (this.flight) {
-      const { from, to, at, ms } = this.flight;
-      const t = clamp((now - at) / ms, 0, 1);
-      const middle = { x: frame.width / 2, y: frame.height / 2 };
-      frame.camera = t < 1 ? between(from, to, ease(t), middle) : to;
-      if (t < 1) isBusy = true;
+      const at = flown(this.flight, frame.camera, now, passed, frame);
+      frame.camera = at ?? this.flight.to;
+      if (at) isBusy = true;
       else this.flight = null;
     }
+    this.speed =
+      passed < 1 ? STILL : speedOf(this.seen ?? frame.camera, frame.camera, passed, frame);
+    this.seen = frame.camera;
     if (this.before) isBusy = true;
     const leans = isStill || frame.isColumns ? 0 : 1;
     frame.tilt = {
@@ -562,9 +611,11 @@ export class Engine {
     }
     for (const dot of this.dots) {
       const { key, kind } = dot.mark;
-      const isOn = connected
-        ? key === connected.key || connected.steps.has(key)
-        : look.kind === null || kind === look.kind;
+      const isOn =
+        key === this.hinted ||
+        (connected
+          ? key === connected.key || connected.steps.has(key)
+          : look.kind === null || kind === look.kind);
       dot.shown = near(dot.shown, !dot.isThere ? 0 : isOn ? 1 : 0.13, 90, 0.01);
       if (!isStill && now - dot.since < ARRIVAL) isBusy = true;
       dot.named = near(dot.named, dot.side ? 1 : 0, 90, 0.01);
@@ -574,6 +625,7 @@ export class Engine {
     this.isChanged = isBusy;
     if (this.run(now) || isFresh) isBusy = true;
     if (isBusy) this.request = requestAnimationFrame(this.tick);
+    else this.speed = STILL;
   };
 
   private first() {
@@ -644,6 +696,24 @@ export class Engine {
       to.x,
       to.y,
     ] as Curve;
+  }
+
+  /** The light at the ends of the lines that grow in this frame. */
+  private sparks: (Point & { kind: Kind; shown: number })[] = [];
+
+  /** A line that has just come begins at the entry that is new, with a light at its end as
+   * bright as `light`. */
+  private grow(wire: Wire, now: number, follow: (curve: Curve) => void, light: number) {
+    const { a, b } = wire;
+    const share = this.still.matches ? 1 : (now - Math.max(a.since, b.since)) / GROWTH;
+    const curve = this.curve(wire);
+    if (share >= 1) follow(curve);
+    else if (share > 0) {
+      const part = partOf(b.since > a.since ? backOf(curve) : curve, share);
+      follow(part);
+      const shown = Math.sin(Math.PI * share) * light;
+      if (light > 0) this.sparks.push({ kind: wire.kind, x: part[6], y: part[7], shown });
+    }
   }
 
   private draw(now: number, isMoving: boolean) {
@@ -728,7 +798,7 @@ export class Engine {
       g.beginPath();
       for (const wire of this.wires)
         if (wire.kind === kind && !wire.isQuiet && wire.a.isThere && wire.b.isThere)
-          follow(this.curve(wire));
+          this.grow(wire, now, follow, connected?.lines.has(wire.id) ? 0 : connected ? 0.25 : 1);
       g.stroke();
     }
     if (connected) {
@@ -741,7 +811,7 @@ export class Engine {
         g.lineWidth = (step === 1 ? 2 : 1.3) * (isCrowd ? 0.6 : 1);
         g.globalAlpha = appears * (step === 1 ? 0.85 : 0.55) * (isCrowd ? 0.7 : 1);
         g.beginPath();
-        follow(this.curve(wire));
+        this.grow(wire, now, follow, 1);
         g.stroke();
       }
     }
@@ -753,11 +823,16 @@ export class Engine {
         if (mark.isUnused) continue;
         const { x, y } = dotAt(dot, frame);
         const r = dotSize(dot, frame) * (isCommon(mark) ? 5 : 4.2) + 3;
-        g.globalAlpha = shown * (mark.kind === "problem" ? 0.35 : 0.75);
+        g.globalAlpha = shown * (mark.kind === "problem" ? 0.5 : 0.75);
         g.drawImage(ink.glows[mark.kind], x - r, y - r, 2 * r, 2 * r);
       }
       g.globalCompositeOperation = "source-over";
     }
+    for (const { kind, x, y, shown } of this.sparks) {
+      g.globalAlpha = shown;
+      for (const r of [9, 4]) g.drawImage(ink.glows[kind], x - r, y - r, 2 * r, 2 * r);
+    }
+    this.sparks = [];
     const first = this.first();
     for (const dot of this.dots) {
       const { mark, shown } = dot;
@@ -768,11 +843,11 @@ export class Engine {
       drawMark(g, ink, mark.kind, x, y, r);
       const age = Math.max(0, now - dot.since) / ARRIVAL; // a frame can begin before its day
       if (age < 1 && !this.still.matches) {
-        g.globalAlpha = (1 - age) * 0.8;
+        g.globalAlpha = (1 - age) ** 2 * 0.7;
         g.strokeStyle = ink[mark.kind];
         g.lineWidth = 1.5;
         g.beginPath();
-        g.arc(x, y, r + 4 + 20 * (1 - (1 - age) ** 3), 0, 2 * Math.PI);
+        g.arc(x, y, r + 3 + 14 * (1 - (1 - age) ** 3), 0, 2 * Math.PI);
         g.stroke();
       }
       if (!first.has(mark.key)) continue;
@@ -857,12 +932,8 @@ export class Engine {
     const shown = smooth(100, 500, passed) * (1 - smooth(LIGHT - 1000, LIGHT, passed));
     for (const wire of this.wires) {
       if (!connected.lines.has(wire.id)) continue;
-      const [x0, y0, x1, y1, x2, y2, x3, y3] = this.curve(wire);
       const u = 1 - ((now / 2400 + wire.phase) % 1);
-      const v = 1 - u;
-      const on = (a: number, b: number, c: number, d: number) =>
-        v ** 3 * a + 3 * v * v * u * b + 3 * v * u * u * c + u ** 3 * d;
-      const [x, y] = [on(x0, x1, x2, x3), on(y0, y1, y2, y3)];
+      const [x, y] = pointOn(this.curve(wire), u);
       over.globalAlpha = shown * Math.sin(Math.PI * u) * (isCrowd ? 0.7 : 1);
       for (const r of isCrowd ? [5, 2.5] : [9, 4.5])
         over.drawImage(ink.glows[wire.kind], x - r, y - r, 2 * r, 2 * r);
@@ -940,16 +1011,23 @@ export class Engine {
       canvas.setPointerCapture(event.pointerId);
       const at = spot(event);
       this.touches.set(event.pointerId, at);
-      this.flight = null;
+      const isCatch = this.flight !== null;
+      if (isCatch) {
+        // whatever moves is caught, and stays where it is
+        this.flight = null;
+        this.isFitted = false;
+        this.events.onMoved();
+      }
+      this.trail = [];
       const isPinch = this.touches.size > 1;
-      this.press = { at, camera: this.frame.camera, isMoved: isPinch, isPinch };
+      this.press = { at, camera: this.frame.camera, isMoved: isPinch, isPinch, isCatch };
     });
     on("pointermove", (event) => {
       const at = spot(event);
       const before = this.touches.get(event.pointerId);
       if (before && this.press) {
         this.touches.set(event.pointerId, at);
-        this.drag(event.pointerId, before, at);
+        this.drag(event.pointerId, before, at, event.timeStamp);
       } else if (event.pointerType !== "touch") this.hover(at);
     });
     const release = (event: PointerEvent) => {
@@ -957,7 +1035,11 @@ export class Engine {
       this.touches.delete(event.pointerId);
       delete canvas.dataset.drag;
       if (this.touches.size === 0) this.press = null;
-      if (event.type === "pointerup" && press && !press.isMoved) this.choose(spot(event));
+      if (event.type !== "pointerup" || !press) return;
+      // who only stops the map does not mean to clear the choice
+      if (!press.isMoved && !(press.isCatch && !this.dotUnder(spot(event))))
+        this.choose(spot(event));
+      else if (!press.isPinch) this.letGo(event.timeStamp);
     };
     on("pointerup", release);
     on("pointercancel", release);
@@ -976,12 +1058,19 @@ export class Engine {
         // Firefox may count in lines, or in pages
         const unit = [1, 16, this.frame.height][event.deltaMode] ?? 1;
         const by = event.deltaY * unit * (event.ctrlKey ? 0.01 : 0.0016);
-        this.flight = null;
         const at = spot(event);
-        this.nearer(Math.exp(-by), at);
+        // a touchpad leads the map itself, the wheel of a mouse jumps
+        const isNotch = event.deltaMode > 0 || Math.abs(event.deltaY) >= 50;
+        // what still zooms goes on: a fast swipe has long and short steps
+        const { press } = this;
+        const isZooming = !press && this.isZooming();
+        if (!isZooming) this.flight = null;
+        this.nearer(Math.exp(-by), at, isZooming || (isNotch && !press));
         // a drag goes on from here
-        if (this.press)
+        if (this.press) {
           this.press = { ...this.press, at, camera: this.frame.camera, isMoved: true };
+          this.trail = [];
+        }
       },
       false,
     );
@@ -989,7 +1078,7 @@ export class Engine {
     on("blur", () => this.leave());
   }
 
-  private drag(id: number, before: Point, at: Point) {
+  private drag(id: number, before: Point, at: Point, now: number) {
     const { press } = this;
     if (!press) return;
     const other = [...this.touches].find(([each]) => each !== id)?.[1];
@@ -1000,7 +1089,7 @@ export class Engine {
         x: (point.x + other.x) / 2,
         y: (point.y + other.y) / 2,
       });
-      this.nearer(far(at) / far(before), middle(at), 0, middle(before));
+      this.nearer(far(at) / far(before), middle(at), false, middle(before));
       return;
     }
     if (press.isPinch) return;
@@ -1010,6 +1099,27 @@ export class Engine {
     this.isFitted = false;
     this.canvas.dataset.drag = "true";
     this.see({ ...press.camera, x: press.camera.x + dx, y: press.camera.y + dy });
+    this.trail = [...this.trail.filter((each) => now - each.at < 90), { ...at, at: now }];
+  }
+
+  /** The map goes on as it was dragged, but not away from what is on it. */
+  private letGo(now: number) {
+    const speed = thrown(this.trail, now);
+    if (!speed || this.still.matches) return;
+    const { camera, width, height } = this.frame;
+    const to = pushed(camera, speed, PUSH, this.frame);
+    const held = (from: number, to: number, middle: number, at: number[]) => {
+      const [low, high] = [
+        middle - Math.max(...at) * camera.z,
+        middle - Math.min(...at) * camera.z,
+      ];
+      return clamp(to, Math.min(low, from), Math.max(high, from));
+    };
+    const places = this.dots.map((dot) => dot.to);
+    const [xs, ys] = [places.map(({ x }) => x), places.map(({ y }) => y)];
+    to.x = held(camera.x, to.x, width / 2, xs);
+    to.y = held(camera.y, to.y, height / 2, ys);
+    if (Math.hypot(to.x - camera.x, to.y - camera.y) > 6) this.set({ to, slows: PUSH });
   }
 
   private hover(at: Point) {
@@ -1105,8 +1215,6 @@ export class Engine {
 }
 
 const sharpnessNow = () => Math.min(2, window.devicePixelRatio || 1);
-
-type Curve = [number, number, number, number, number, number, number, number];
 
 function boxOfTitle({ name, x, y, letters }: Title): Box {
   const half = name.length * letters * 0.3;
