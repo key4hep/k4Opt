@@ -5,6 +5,7 @@
 import { useEffect, useRef } from "react";
 import { exact, number, type Scalar } from "../results/format";
 import { evaluatorSays } from "./Cards";
+import { GeometrySettings } from "./GeometrySettings";
 import {
   bestOf,
   eventsOf,
@@ -101,10 +102,16 @@ export function Details({ model, thing, things, onSelect, onClose, way, onWay }:
       ]);
   }
   if (thing.geometry) {
+    const { file, varies, fixed } = thing.geometry;
+    const held = fixed.map((p) =>
+      `${p.title} ${p.fixed === null ? p.held : `${p.fixed} ${p.unit}`}`.trim(),
+    );
     rows.push(
-      ["File", thing.geometry.file],
-      ["Varied", thing.geometry.varies.join(", ") || (model.isSearched ? "nothing" : "")],
-      [model.isSearched ? "Fixed" : "Set", thing.geometry.fixed.join(", ")],
+      ["File", file],
+      ["Varied", varies.map((p) => p.title).join(", ") || (model.isSearched ? "nothing" : "")],
+      model.isSearched
+        ? ["Fixed", held.join(", ")]
+        : ["Parameters", fixed.map((p) => p.title).join(", ")],
     );
     plan.push([
       "Definition",
@@ -314,7 +321,7 @@ export function Details({ model, thing, things, onSelect, onClose, way, onWay }:
   };
   // of an evaluator alone, what stands for the reader's own says nothing
   const said = rows.filter(([, v]) => v && !(model.isSketch && /\byours\b/.test(v)));
-  const rules = thing.geometry?.rules ?? [];
+  const settings = thing.geometry?.settings ?? [];
   const along = searched.length === 1 ? searched[0] : undefined;
   return (
     <aside ref={aside} className="details" aria-label="Details">
@@ -408,20 +415,10 @@ export function Details({ model, thing, things, onSelect, onClose, way, onWay }:
           )}
         </section>
       )}
-      {rules.length > 0 && (
+      {settings.length > 0 && (
         <section>
-          <h3>{some(rules.length, "rule")}, as written</h3>
-          <p>
-            DD4hep evaluates them for every candidate. k4Opt does not know which depends on which.
-          </p>
-          <dl className="code">
-            {rules.map(([name, rule]) => (
-              <div key={name}>
-                <dt>{name}</dt>
-                <dd>{rule}</dd>
-              </div>
-            ))}
-          </dl>
+          <h3>Geometry modifications</h3>
+          <GeometrySettings settings={settings} />
         </section>
       )}
       {links("Depends on", linked("up"), "up")}

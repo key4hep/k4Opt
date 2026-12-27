@@ -1636,6 +1636,35 @@ code {
     flex: 1;
   }
 }
+
+/* What a problem writes into its geometry: on the page of the Hub and in the details of the map */
+.geometry-settings > summary {
+  padding: 6px 0;
+  font-weight: 500;
+  cursor: pointer;
+}
+details.geometry-settings dl {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 4px 0;
+}
+details.geometry-settings dl > div {
+  display: block;
+  padding: 0;
+}
+details.geometry-settings :is(dt, dd) {
+  margin: 0;
+  font: 12px / 18px var(--mono);
+  overflow-wrap: anywhere;
+}
+details.geometry-settings dt {
+  color: inherit;
+}
+details.geometry-settings dd {
+  opacity: 0.75;
+}
+
 /* A finger needs more room than a pointer */
 @media (pointer: coarse) {
   .cuts {

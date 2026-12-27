@@ -167,12 +167,13 @@ export interface Geometry {
   ids: string[];
   title: string;
   file: string;
-  /** Rules the definition writes into it, which DD4hep evaluates. */
-  rules: [string, string][];
-  /** The constants of it that searched parameters set: they vary from candidate to candidate. */
-  varies: string[];
-  /** The constants of it that parameters fixed for the whole study set. */
-  fixed: string[];
+  /** What the definition writes into it for every candidate, by attribute: values, and expressions
+   * that DD4hep evaluates. Layer 2 comes before layer 10. */
+  settings: [string, string][];
+  /** The searched parameters that set something of it: they vary from candidate to candidate. */
+  varies: Param[];
+  /** The parameters fixed for the whole study that set something of it. */
+  fixed: Param[];
 }
 
 /** A trial of the top study, as far as the cards show it. */
@@ -747,18 +748,12 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
     };
   };
 
-  /** What parameters set of the geometry: by those searched (`varied`), or by those fixed. */
-  const constantsOf = (varied: boolean) => [
-    ...new Set(
-      edges.flatMap((e) =>
-        e.kind === "sets" &&
-        nodes.get(e.target)?.kind === "geometry" &&
-        (byName.get(e.parameter ?? "")?.level !== null) === varied
-          ? [e.what ?? ""]
-          : [],
-      ),
+  const shaping = params.filter((p) =>
+    edges.some(
+      (e) =>
+        e.kind === "sets" && e.parameter === p.name && nodes.get(e.target)?.kind === "geometry",
     ),
-  ];
+  );
 
   const passes: Pass[] = [];
   for (let level = depth; level >= 0; level--) passes.push(pass(level));
@@ -791,11 +786,11 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
       ids: map.levels.map((l) => `${l.level}/geometry`).filter((id) => nodes.has(id)),
       title: file.replace(/^.*\//, "").replace(/\.xml$/, ""),
       file,
-      rules: Object.entries(fields(geometryFields?.set ?? {}, "the geometry's rules")).map(
-        ([name, rule]) => [name, String(rule)],
-      ),
-      varies: constantsOf(true),
-      fixed: constantsOf(false),
+      settings: Object.entries(fields(geometryFields?.set ?? {}, "the geometry's settings"))
+        .map(([target, value]): [string, string] => [target, String(value)])
+        .sort(([a], [b]) => a.localeCompare(b, "en", { numeric: true })),
+      varies: shaping.filter((p) => p.level !== null),
+      fixed: shaping.filter((p) => p.level === null),
     },
     tried: results.trials.map((trial) => ({
       number: trial.number,

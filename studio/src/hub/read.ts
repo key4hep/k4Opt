@@ -74,7 +74,6 @@ export interface Problem extends Item {
   name: string | null;
   note: string | null;
   geometry: string | null;
-  rules: { target: string; value: string }[];
   parameters: Parameter[];
   samples: Sample[];
   includes: string[];
@@ -320,10 +319,6 @@ function problem(value: unknown, where: string): Problem {
     name: optional(held.name, `${where}'s name`, text),
     note: optional(held.note, `${where}'s note`, text),
     geometry: optional(held.geometry, `${where}'s geometry`, text),
-    rules: each(held, "rules", where, (rule, at) => {
-      const { target, value: set } = fields(rule, at);
-      return { target: text(target, at), value: text(set, at) };
-    }),
     parameters: each(held, "parameters", where, parameter),
     samples: each(held, "samples", where, sample),
     includes: each(held, "includes", where, text),

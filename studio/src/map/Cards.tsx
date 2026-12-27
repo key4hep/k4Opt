@@ -273,15 +273,13 @@ export function GeometryCard() {
     </div>
   );
   const varies =
-    geometry.varies.length > 1
-      ? `${geometry.varies.length} constants vary`
-      : geometry.varies.length
-        ? `${geometry.varies[0]} varies`
-        : model.isSketch
-          ? "as you describe it"
-          : geometry.fixed.length > 0 && !model.isSearched
-            ? `${some(geometry.fixed.length, "constant")} set`
-            : "nothing varies";
+    geometry.varies.length > 0
+      ? some(geometry.varies.length, "varied parameter")
+      : model.isSketch
+        ? "as you describe it"
+        : geometry.fixed.length > 0 && !model.isSearched
+          ? some(geometry.fixed.length, "parameter")
+          : "nothing varies";
   return (
     <Part
       k={geometry.key}
@@ -299,12 +297,7 @@ export function GeometryCard() {
       <div className="text">
         <b>{geometry.title}</b>
         <small>{varies}</small>
-        {geometry.rules.length > 0 && (
-          <small className="rule">
-            <MapIcon name="gather" size={14} />
-            {some(geometry.rules.length, "rule")} follow from it
-          </small>
-        )}
+        {geometry.settings.length > 0 && <small>With geometry modifications</small>}
         {model.isSearched && (
           <small>
             {model.passes.length > 1 ? "Built anew in each step" : "Built anew for every candidate"}

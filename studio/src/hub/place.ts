@@ -14,7 +14,12 @@ export interface Place {
   tab?: Kind;
 }
 
-const foldsOf = () => [...document.querySelectorAll<HTMLDetailsElement>("details.hub-fold")];
+/** The folds of the page itself: those in the details of its map come and go. */
+const foldsOf = () => [
+  ...document.querySelectorAll<HTMLDetailsElement>(
+    "details:is(.hub-fold, .geometry-settings):not(.map *)",
+  ),
+];
 
 /** Goes to where the reader was, and keeps where they go; `more` is kept with it. Gives what was
  * kept. */
