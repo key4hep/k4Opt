@@ -536,6 +536,32 @@ def test_an_entry_says_since_when_it_is_there(make: Make, tmp_path: Path) -> Non
     assert open_hub(shallow).added == {}  # nothing, rather than the day of its only commit
 
 
+def test_a_file_that_takes_the_name_of_another_has_a_date_of_its_own(make: Make) -> None:
+    hub = make().hub
+    samples, day = hub / "samples", "2026-12-0{}".format
+
+    def record(on: int) -> None:
+        git(hub, "add", "-A")
+        git(hub, "commit", "-q", "-m", "samples", "--no-verify", day=day(on))
+
+    def added(name: str) -> str | None:
+        return open_hub(hub).added.get(f"samples/{name}.yaml")
+
+    (samples / "a.yaml").write_text("a: 1\n" * 9)
+    record(6)
+    assert added("a") == day(6)
+    (samples / "a.yaml").unlink()
+    record(7)
+    (samples / "a.yaml").write_text("b: 2\n" * 9)
+    git(hub, "add", "-A")
+    assert added("a") is None  # not committed yet
+    record(8)
+    assert added("a") == day(8)
+    (samples / "a.yaml").rename(samples / "b.yaml")
+    record(9)
+    assert (added("a"), added("b")) == (None, day(8))
+
+
 def test_a_study_says_what_it_runs(make: Make) -> None:
     study = make().entry("studies", "studies/det/s")
     assert study["authors"] == ["Ben", "Cleo", "Ada"]

@@ -75,8 +75,8 @@ and only files that git tracks are read. The file (`k4opt.hub/1`) holds:
 - `map` of a problem, a configuration and an evaluator is what Studio draws, as for recorded
   results. An evaluator is shown in the smallest problem that can use it.
 - `added` is the day the entry's file was first committed, also under an earlier name; for a study,
-  that of its first configuration. It is `null` for a file that is not committed yet and for a
-  checkout without its whole history (`git clone --depth`).
+  that of its first configuration. A file that was deleted counts from its return. It is `null` for
+  a file that is not committed yet and for a checkout without its whole history (`git clone --depth`).
 - `sampleFiles` of a problem and `includes` of a sample file name the sample files it includes itself.
   What one of these includes in turn is only in that one's `includes`.
 - `files` of a problem lists every file it is made of, with those of its evaluators. `files` of a

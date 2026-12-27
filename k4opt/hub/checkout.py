@@ -97,25 +97,29 @@ def _git(root: Path, *arguments: str) -> str:
 
 
 def _added(root: Path) -> dict[str, str]:
-    """The day each file was first committed (``2026-12-05``), also under an earlier name. Empty for
-    a checkout without its whole history, which cannot say it."""
+    """The day each file was first committed (``2026-12-05``), also under an earlier name; a file
+    that was deleted and is there again counts from its return. Empty for a checkout without its
+    whole history, which cannot say it."""
     if _git(root, "rev-parse", "--is-shallow-repository").strip() != "false":
         return {}
     # oldest first; one walk for all files: 'git log --follow' takes a copy for a renamed file
     listed = _git(
         root, "-c", "log.showSignature=false", "log", "--reverse", "--topo-order", "--date=short",
-        "--format=%x01%cd", "--name-status", "--find-renames", "--diff-filter=AR", "-z",
+        "--format=%x01%cd", "--name-status", "--find-renames", "--diff-filter=ADR", "-z",
     )  # fmt: skip
     added: dict[str, str] = {}
     for commit in listed.split("\x01")[1:]:
         day, *changes = (part.strip("\n") for part in commit.split("\0"))
         parts = iter(part for part in changes if part)
+        new = {}
         for status in parts:
-            path = next(parts)
-            first = day
-            if status.startswith("R"):
-                first, path = added.pop(path, day), next(parts)
-            added.setdefault(path, first)
+            path, first = next(parts), day
+            if status != "A":  # the name is free again, also for another file of this commit
+                first = added.pop(path, day)
+            if status != "D":
+                new[path if status == "A" else next(parts)] = first
+        for path, first in new.items():
+            added.setdefault(path, first)  # two branches may both have added it
     return added
 
 
