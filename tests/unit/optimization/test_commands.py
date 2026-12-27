@@ -233,6 +233,7 @@ def test_arguments_that_do_not_name_each_path_once_give_no_command(
         ("<a>/home/ada/x</a>", False),
         ("<!-- from /home/ada/x -->", False),
         ('<a b="~/x"/>', False),
+        ('<a b="/cvmfs/sw.hsf.org/../../home/ada/x"/>', False),
         ('<a b="../x"/></lccdd>', True),  # a detector includes its neighbors so
         ('<a b="(x+1)/y/z"/> <!-- a / b, and/or/not -->', True),
         ('<a b="${K4GEO}/FCCee/x.xml"/>', True),
@@ -258,6 +259,16 @@ def test_a_changed_file_with_a_private_path_is_withheld_alone(
     assert entry["files"][SETTINGS]["check"] == ("verified" if shown else "withheld")
     assert (entry["files"][SETTINGS]["text"] is not None) == shown
     assert all("command" in step for step in entry["steps"])
+
+
+def test_the_name_of_an_account_is_private_but_not_in_cvmfs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HOME", "/root")  # as in a container
+    made._refuse_private('<a b="/cvmfs/sw.hsf.org/root/x.xml"/>')
+    monkeypatch.setenv("HOME", "/afs/cern.ch/user/a/ada")
+    with pytest.raises(made._Withheld):
+        made._refuse_private("root://eosuser.cern.ch//eos/user/a/ada/x.root")
 
 
 @pytest.mark.parametrize("state", ["whole", "missing", "modified"])

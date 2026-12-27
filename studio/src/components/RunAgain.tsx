@@ -22,6 +22,7 @@ export function RunAgain(props: { level: Level; trial: Trial; rerun: Rerun }) {
   useEffect(() => {
     if (!isOpen) return;
     let isWanted = true;
+    setHeld(null); // asked for again, also after they could not be read
     rerun.load().then(
       (commands) => isWanted && setHeld(commands),
       (error) => isWanted && setHeld(refusal(error)),
@@ -86,7 +87,7 @@ function Runs(props: { commands: Commands; study: string; path: number[]; isChec
       ) : (
         <Steps key={run.sample} run={run} study={study} />
       )}
-      {!run.fault && (
+      {run.steps.some(({ command }) => command !== null) && (
         <p className="note">
           Same settings. Results also depend on the software, detector and input files.
           {!isChecked && " These commands are from your file, not checked by k4Opt."}
@@ -98,6 +99,9 @@ function Runs(props: { commands: Commands; study: string; path: number[]; isChec
 
 function Steps({ run, study }: { run: Run; study: string }) {
   const { files, check, steps } = run;
+  // nothing to prepare a folder for
+  if (steps.every(({ command }) => command === null))
+    return steps.map((step) => <Stage key={step.stage} step={step} study={study} />);
   return (
     <ol>
       <li>

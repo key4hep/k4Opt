@@ -28,7 +28,9 @@ export function Local() {
   const averages = useMemo(() => top && levels && averagesIn(top, levels), [top, levels]);
   const rerun = useMemo(
     () =>
-      top?.commands ? { load: async () => readCommands(top.commands), isChecked: false } : null,
+      top && top.commands !== null
+        ? { load: async () => readCommands(top.commands), isChecked: false }
+        : null,
     [top],
   );
   const isDragging = useDroppedFile(openFile);

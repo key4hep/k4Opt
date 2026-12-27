@@ -286,7 +286,10 @@ def _sample(
             other, its = where
             if other is not record:
                 step["reused"] = {"study": other.study, "trial": other.trial}
-                if _detector(other, made)[1] != changed:  # what is reused read the same detector
+                if _detector(other, made) != (
+                    folder,
+                    changed,
+                ):  # what is reused read the same detector
                     raise _Withheld("detector")
             argv = _argv(other, its, stage, made)
             if stage == "reconstruction":
@@ -353,11 +356,15 @@ def _refuse_private(text: str) -> None:
     not public: absolute and outside ``/cvmfs``, or of a home directory."""
     if secrets_in(text.encode()):
         raise _Withheld("secret")
+    if any(_UP.search(path) for path in _PUBLIC.findall(text)):  # which may lead out of it
+        raise _Withheld("path")
     local = _PUBLIC.sub("", _REMOTE.sub("", text))
     if _HOME.search(local) or _ABSOLUTE.search(local):
         raise _Withheld("path")
     account = PurePosixPath(os.path.expanduser("~")).name
-    if account and f"/{account}/" in f"{text}/":  # root://host//eos/user/a/account/...
+    if (
+        account and f"/{account}/" in f"{_PUBLIC.sub('', text)}/"
+    ):  # root://host//eos/user/a/account/...
         raise _Withheld("path")
 
 

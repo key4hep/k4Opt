@@ -189,6 +189,7 @@ function preparation(folder: Record<string, unknown>, name: string): string {
   const detector = list(folder.detector, "a folder's detector").map((each) =>
     within(text(each, "a folder of the detector")),
   );
+  if (detector.length === 0) throw new Unsafe("it names no folder of the detector");
   const job = optional(folder.job, "a folder's job", text);
   return [
     // each step only after the one before it: without its Key4hep the shell may still have another, and
@@ -222,7 +223,8 @@ function within(path: string): string {
   return path;
 }
 
-const isLeaving = (path: string) => path.split("/").includes("..");
+/** Whether a part of `path` leads out of it, or nowhere: `.` alone would be all there is. */
+const isLeaving = (path: string) => path.split("/").some((part) => part === ".." || part === ".");
 
 /** Why what a file says is not put into a command. */
 class Unsafe extends Error {}
