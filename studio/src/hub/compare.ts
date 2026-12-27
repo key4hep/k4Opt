@@ -31,8 +31,10 @@ interface Recorded {
   sha256: string | null;
   /** Whether it may come from outside k4OptHub, which then does not list it. */
   mayBeOutside?: boolean;
-  /** If the run recorded a Python module by its name: how its path ends, as `/a/b.py`. */
-  end?: string;
+  /** If the run recorded a Python module by its name: how its path can end, as `/a/b.py`. */
+  ends?: string[];
+  /** If the problem names it: with which option, whatever the sample or the evaluator. */
+  option?: string;
   /** If the run recorded a directory: which one, and where in it the file was, as `/a/b.py`. */
   within?: { directory: string; at: string };
 }
@@ -74,7 +76,7 @@ function codeOf(source: Fields, reference: string | null | undefined, name: stri
     // modules from other directories: by name, not by path
     ...Object.entries(part(source.elsewhere)).map(([module, sha256]) => ({
       ...{ path: null, name: module, sha256: said(sha256), mayBeOutside: true },
-      end: `/${module.replaceAll(".", "/")}.py`,
+      ends: [".py", "/__init__.py"].map((end) => `/${module.replaceAll(".", "/")}${end}`),
     })),
   ];
 }
@@ -90,6 +92,7 @@ const filesOf = (held: unknown): Recorded[] =>
   Object.entries(part(held)).map(([name, file]) => ({
     ...{ path: null, name, sha256: said(part(file).sha256), mayBeOutside: true },
     within: withinOf(name),
+    option: name.replace(/^samples\.[^.]+\.|^evaluators\..+\.data\./, ""),
   }));
 
 /** The files of the study and its problem, by their path in the workspace they were in. */
@@ -145,9 +148,11 @@ function placed(files: Recorded[], now: Set<string>, checksums: Hub["checksums"]
     homes.set(directory, home !== undefined && others.length === 0 ? home : null);
   }
   return files.map((file) => {
-    if (file.end !== undefined && file.sha256 !== null) {
+    const { ends } = file;
+    if (ends && file.sha256 !== null) {
       const [path = null, ...others] = [...now].filter(
-        (each) => `/${each}`.endsWith(file.end ?? "") && checksums.get(each) === file.sha256,
+        (each) =>
+          ends.some((end) => `/${each}`.endsWith(end)) && checksums.get(each) === file.sha256,
       );
       return others.length === 0 ? { ...file, path } : file;
     }
@@ -211,18 +216,28 @@ export function compare(hub: Hub, study: Fields): Comparison {
   let isAnyOpen =
     !isWhole(study, recorded) || [...files.values()].some(({ change }) => change === "unknown");
   const taken = new Set(files.keys());
+  // samples often share a file: as long as nothing that names files has changed, the same option with
+  // the same content is one file
+  const isNamedAlike = sourcesOf(study).every(
+    ({ path }) => files.get(path ?? "")?.change === "same",
+  );
+  const fileOfIt = (each: Recorded) => (isNamedAlike && each.option) || known(each);
   for (const each of left) {
     const { path, sha256, mayBeOutside, within } = each;
     const alike =
       sha256 === null ? [] : [...now].filter((other) => checksums.get(other) === sha256);
     const free = alike.filter((other) => !taken.has(other));
-    const rivals = new Set(left.filter((other) => other.sha256 === sha256).map(known));
+    const likes = left.filter((other) => other.sha256 === sha256);
+    const rivals = new Set(likes.map(fileOfIt));
     const [only] = alike.length === 1 && rivals.size === 1 && !within ? free : [];
     const [moved] = free.length === 1 && rivals.size === 1 ? free : [];
     if (sha256 === null) add("unknown", known(each));
     else if (path !== null) add(moved ? "moved" : "removed", moved ?? path);
-    else if (only !== undefined) add("same", only);
-    else if (alike.length === 0 && !mayBeOutside) add("removed", known(each));
+    else if (only !== undefined) {
+      add("same", only);
+      // of two that were alike, one may have changed since
+      if (new Set(likes.map(known)).size > 1) isAnyOpen = true;
+    } else if (free.length === 0 && !mayBeOutside) add("removed", known(each));
     else {
       add("unknown", known(each));
       // it may be any file that has no counterpart, as it was or changed since

@@ -193,6 +193,9 @@ describe("a published run compared with k4OptHub", () => {
     const { source } = study.implementations["calo.energy_resolution"];
     source.elsewhere = { "geometry.dd4hep_check": "b0ff8b88" };
     expect(changes(hubOf(SAME), study).verdict).toBe("same");
+    source.elsewhere = { shared: "66666666" };
+    const whole = { ...SAME, "evaluators/shared/__init__.py": "66666666" };
+    expect(changes(hubOf(whole), study).verdict).toBe("same");
     source.elsewhere = { "geometry.other": "b0ff8b88" };
     expect(changes(hubOf(SAME), study).verdict).toBe("unknown");
   });
@@ -258,6 +261,37 @@ describe("a published run compared with k4OptHub", () => {
       const { verdict, of } = changes(hubOf(SAME), study);
       expect([verdict, of("modified")]).toEqual(["different", [`${CALO}resolution_fit.py`]]);
     }
+  });
+
+  it("knows a file that several samples or evaluators share", () => {
+    const file = { sha256: "22222222" };
+    const one = { ...SAME, "samples/steering.py": "22222222" };
+    for (const names of [
+      ["samples.photons.simulation.steering", "samples.pions.simulation.steering"],
+      ["evaluators.calo.a.data.template", "evaluators.calo.b.data.template"],
+    ]) {
+      const study = { ...sameRun(), inputs: Object.fromEntries(names.map((name) => [name, file])) };
+      const verdict = (files: Record<string, string>) => changes(hubOf(files), study).verdict;
+      expect(verdict(one)).toBe("same");
+      // there were two, and one has changed
+      expect(verdict({ ...one, "samples/other.py": "33333333" })).toBe("unknown");
+      // another problem file may name other files
+      const { verdict: other, of } = changes(hubOf({ ...one, [PROBLEM]: "new" }), study);
+      expect([other, of("unknown")]).toEqual(["different", [...names, "samples/steering.py"]]);
+    }
+    const study = { ...sameRun() };
+    study.inputs = { "samples.a.simulation.steering": file, "samples.a.simulation.other": file };
+    expect(changes(hubOf(one), study).verdict).toBe("unknown");
+  });
+
+  it("does not wonder about the helpers of an evaluator that is gone", () => {
+    const study = sameRun();
+    const helpers = { "resolution_fit.py": "5bd995cf" };
+    study.implementations["calo.other"] = { source: { sha256: "44444444", helpers } };
+    const { of } = changes(hubOf({ ...SAME, [`${CALO}new.py`]: "1" }), study);
+    expect(of("unknown")).toEqual([]);
+    expect(of("added")).toEqual([`${CALO}new.py`]);
+    expect(of("same")).toContain(`${CALO}resolution_fit.py`);
   });
 
   it("compares a strategy of the study's own", () => {
