@@ -14,7 +14,7 @@ import { Find } from "./Find";
 import { degreeOf, networkOf } from "./network";
 import { Panel } from "./Panel";
 import { Timeline } from "./Timeline";
-import { hubAt, networkAt, periodOf } from "./time";
+import { hubAt, periodOf } from "./time";
 import "../../styles/atlas.css";
 
 interface Props {
@@ -50,10 +50,7 @@ export function Atlas(props: Props) {
     () => (isToday || period === null ? today : hubAt(today, period, since)),
     [today, period, since, isToday],
   );
-  const present = useMemo(
-    () => (hub === today ? network : networkAt(hub, network)),
-    [hub, today, network],
-  );
+  const present = useMemo(() => (hub === today ? network : networkOf(hub)), [hub, today, network]);
   const chosen = useMemo(
     () => entriesOf(hub).find(({ key }) => key === at.focus) ?? null,
     [hub, at.focus],
