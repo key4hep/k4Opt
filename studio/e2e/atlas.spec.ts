@@ -317,9 +317,12 @@ test("a map that shows all does so again, also of a Hub that has grown", async (
   // with an entry chosen, too, before and after another size
   await page.goto(`./?hub&view=map&focus=${encodeURIComponent(many.problems[3].key)}`);
   const near = await zoom();
+  await page.setViewportSize({ width: 1200, height: 700 });
+  const resized = await zoom();
   await page.getByRole("button", { name: "Show all" }).click();
   const all = await zoom();
   expect(all).toBeLessThan(near * 0.8);
+  expect(resized).toBeGreaterThan(all * 1.5);
   await page.reload();
   expect(await zoom()).toBeCloseTo(all, 3);
   await page.setViewportSize({ width: 1440, height: 890 });
