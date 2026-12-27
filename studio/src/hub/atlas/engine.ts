@@ -182,7 +182,7 @@ export class Engine {
     const { width, height } = this.frame;
     const isSame =
       spot?.width === width && spot.height === height && spot.entries === network.marks.length;
-    this.isNear = spot?.isFitted === true && spot.isNear && look.chosen !== null;
+    if (spot) this.isNear = spot.isFitted && spot.isNear && look.chosen !== null;
     if (spot?.isFitted && !isSame) this.see(this.fitted(this.isNear ? this.around() : this.dots));
     else if (spot) {
       this.isFitted = spot.isFitted;
