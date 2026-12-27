@@ -25,11 +25,13 @@ import { includedIn } from "../connections";
 import { LIST, linkToHub, type MapLink, ORDER } from "../link";
 import type { Place } from "../place";
 import { type Entry, entriesOf, type Hub, type Kind } from "../read";
-import { type Indexed, search } from "../search";
+import { type Indexed, indexHub, search } from "../search";
 import { Views } from "../Views";
 import { KINDS } from "../words";
 import { Engine } from "./engine";
 import { degreeOf, networkOf } from "./network";
+import { Timeline } from "./Timeline";
+import { hubAt, periodOf } from "./time";
 import "../../styles/atlas.css";
 
 /** How many entries the search field offers. */
@@ -50,13 +52,30 @@ interface Props {
 }
 
 /** The entries of the Hub and how they are connected, on a map. */
-export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }: Props) {
-  const network = useMemo(() => networkOf(hub), [hub]);
+export function Atlas(props: Props) {
+  const { hub: today, entries, theme, at, isStep, onMove, onPlace, onGo } = props;
+  const network = useMemo(() => networkOf(today), [today]);
+  const period = useMemo(() => periodOf(today), [today]);
+  const [day, setDay] = useState(() => {
+    const kept = ((history.state ?? {}) as Partial<Place>).day;
+    return Math.min(period?.days ?? 0, kept ?? Number.POSITIVE_INFINITY);
+  });
+  // the day on which it became what it is on `day`
+  const since = useMemo(
+    () => Math.max(0, ...[...(period?.added.values() ?? [])].filter((each) => each <= day)),
+    [period, day],
+  );
+  const isToday = period === null || since === period.days;
+  const hub = useMemo(
+    () => (isToday || period === null ? today : hubAt(today, period, since)),
+    [today, period, since, isToday],
+  );
+  const present = useMemo(() => (hub === today ? network : networkOf(hub)), [hub, today, network]);
   const chosen = useMemo(
     () => entriesOf(hub).find(({ key }) => key === at.focus) ?? null,
     [hub, at.focus],
   );
-  const isGone = at.focus !== null && !chosen;
+  const isGone = at.focus !== null && !network.byKey.has(at.focus);
   const { view, kind } = at;
   const look = useMemo(() => ({ view, kind, chosen: chosen?.key ?? null }), [view, kind, chosen]);
 
@@ -69,11 +88,15 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
   const engine = useRef<Engine | null>(null);
   const [query, setQuery] = useState("");
   const [reached, setReached] = useState("");
-  /** The entries that were chosen before, to go back to. */
-  const [past, setPast] = useState<string[]>([]);
+  /** The entries that were chosen before, to go back to those that are there on this day. */
+  const [allPast, setPast] = useState<string[]>([]);
+  const past = allPast.filter((key) => present.byKey.has(key));
 
-  const placeNow = (): Place => ({ y: 0, spot: engine.current?.spot() });
-  const move = (to: Partial<MapLink>) => onMove({ ...at, ...to }, placeNow());
+  const placeNow = (on = day): Place => ({
+    ...{ y: 0, spot: engine.current?.spot() },
+    day: period === null || on === period.days ? undefined : on, // now stays now when the Hub grows
+  });
+  const move = (to: Partial<MapLink>, on = day) => onMove({ ...at, ...to }, placeNow(on));
   const titleOf = (key: string) => network.byKey.get(key)?.title ?? key;
   /** Chooses an entry; `isBeside` if what was clicked goes away with it. */
   const choose = (key: string | null, isBeside = false, before?: string[]) => {
@@ -90,8 +113,9 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
     if (key === null) canvas.current?.focus({ preventScroll: true });
     else if (isBeside) requestAnimationFrame(() => title.current?.focus({ preventScroll: true }));
   };
-  const latest = useRef({ choose, onPlace });
-  latest.current = { choose, onPlace };
+  const keep = () => onPlace(placeNow());
+  const latest = useRef({ choose, keep });
+  latest.current = { choose, keep };
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: what it shows later is told below
   useLayoutEffect(() => {
@@ -102,6 +126,7 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
       canvas.current,
       light.current,
       network,
+      present,
       look,
       {
         onChoose: (key) => latest.current.choose(key),
@@ -115,7 +140,7 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
           clearTimeout(timer);
           const { href } = window.location;
           timer = window.setTimeout(() => {
-            if (href === window.location.href) latest.current.onPlace({ y: 0, spot: made.spot() });
+            if (href === window.location.href) latest.current.keep();
           }, 150);
         },
       },
@@ -129,6 +154,21 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
       engine.current = null;
     };
   }, [network]);
+  useEffect(() => engine.current?.showDay(present), [present]);
+  // another day is kept once it stays, and now and then while it plays
+  const keptAt = useRef(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: that it is another day is all it needs
+  useEffect(() => {
+    const { href } = window.location;
+    const keepDay = () => {
+      if (href !== window.location.href) return;
+      keptAt.current = performance.now();
+      latest.current.keep();
+    };
+    if (performance.now() - keptAt.current > 500) return keepDay();
+    const timer = setTimeout(keepDay, 150);
+    return () => clearTimeout(timer);
+  }, [day]);
   useEffect(() => engine.current?.show(look), [look]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the theme has set the colors it reads
   useEffect(() => engine.current?.recolor(), [theme]);
@@ -141,15 +181,18 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
   useSlash(field);
   useEscape("window", main, at.focus !== null || kind ? () => choose(null) : null);
 
-  const found = useMemo(
-    () => (query.trim() === "" ? [] : search(entries, query)),
-    [entries, query],
+  const isAsked = query.trim() !== "";
+  /** The entries of this day, each with what it was used with then. */
+  const indexed = useMemo(
+    () => (hub === today ? entries : isAsked ? indexHub(hub) : []),
+    [hub, today, entries, isAsked],
   );
+  const found = useMemo(() => (isAsked ? search(indexed, query) : []), [indexed, query, isAsked]);
   const leave = (to: string) => {
-    onPlace(placeNow());
+    keep();
     onGo(to);
   };
-  const line = chosen && network.byKey.get(chosen.key)?.line;
+  const line = chosen && present.byKey.get(chosen.key)?.line;
   const linkOf = (key: string) => linkToHub({ ...at, focus: key, kind: null });
   /** A click on an entry beside the map chooses it on the map. */
   const pick = (event: MouseEvent) => {
@@ -159,7 +202,7 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
   const point = (event: PointerEvent) => engine.current?.hint(keyAt(event));
 
   return (
-    <main ref={main} className="atlas" data-chosen={chosen !== null}>
+    <main ref={main} className="atlas" data-chosen={chosen !== null} data-timed={period !== null}>
       <h1 className="hidden">Map of the Hub</h1>
       <Views
         at={view}
@@ -192,9 +235,9 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
           }}
         />
         <span className="hidden" role="status">
-          {query.trim() !== "" && count(found.length, "match", "matches")}
+          {isAsked && count(found.length, "match", "matches")}
         </span>
-        {query.trim() !== "" && (
+        {isAsked && (
           <div className="atlas-found atlas-sheet">
             {found.length === 0 && <p>Nothing found</p>}
             <ul>
@@ -248,7 +291,7 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
             )}
             <KindMark kind={chosen.kind} />
             <span>
-              {[KINDS[chosen.kind].one, network.byKey.get(chosen.key)?.detector]
+              {[KINDS[chosen.kind].one, present.byKey.get(chosen.key)?.detector]
                 .filter(Boolean)
                 .join(" · ")}
             </span>
@@ -293,7 +336,7 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
             >
               <KindMark kind={each} />
               {KINDS[each].many}{" "}
-              <span>{network.marks.filter((mark) => mark.kind === each).length}</span>
+              <span>{present.marks.filter((mark) => mark.kind === each).length}</span>
             </button>
           ))}
         </div>
@@ -315,6 +358,22 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
           +
         </button>
       </div>
+      {period && (
+        <Timeline
+          hub={today}
+          period={period}
+          day={day}
+          entries={present.marks.length}
+          onDay={(to) => {
+            setDay(to);
+            // an entry that was not there yet cannot stay chosen
+            if (chosen && (period.added.get(chosen.key) ?? 0) > to) {
+              setPast([]);
+              move({ focus: null }, to);
+            }
+          }}
+        />
+      )}
     </main>
   );
 }

@@ -385,3 +385,151 @@ test("with less motion wanted, the map stands still at once", async ({ page }) =
   const picture = () => map(page).screenshot();
   expect((await picture()).equals(await picture())).toBe(true);
 });
+
+test("the Hub as it was on a day", async ({ page }) => {
+  const strip = page.getByRole("group", { name: "The Hub over time" });
+  await page.goto("./?hub&view=map");
+  await expect(map(page)).toBeVisible();
+  await expect(strip).toHaveCount(0); // all came on one day
+
+  await publish(page, many);
+  const last = many.problems.toSorted((a: { added: string }, b: { added: string }) =>
+    b.added.localeCompare(a.added),
+  )[0];
+  await page.goto(`./?hub&view=map&focus=${encodeURIComponent(last.key)}`);
+  await expect(panel(page)).toBeVisible();
+  await expect(strip).toContainText("299 entries");
+  const day = strip.getByRole("slider", { name: "Day" });
+  await day.focus();
+  await page.keyboard.press("Home");
+  await expect(strip).not.toContainText("299 entries");
+  // an entry that was not there yet is no longer chosen
+  await expect(panel(page)).toHaveCount(0);
+  expect(focusOf(page)).toBeNull();
+  const count = () => strip.locator("p span").textContent();
+  const first = await count();
+  await strip.getByRole("button", { name: "Play" }).click();
+  await expect.poll(count).not.toBe(first);
+  await strip.getByRole("button", { name: "Pause" }).click();
+  await strip.getByRole("button", { name: "Now" }).click();
+  await expect(strip).toContainText("299 entries");
+});
+
+test("on a day before, an entry is not found by what it was used with later", async ({ page }) => {
+  const dated = (all: object[], added: string) => all.map((each) => ({ ...each, added }));
+  await publish(page, {
+    ...hub,
+    evaluators: dated(hub.evaluators, "2026-01-01"),
+    ...Object.fromEntries(
+      ["studies", "problems", "samples"].map((name) => [name, dated(hub[name], "2026-02-01")]),
+    ),
+  });
+  await page.goto("./?hub");
+  await find(page).fill("CLD");
+  const found = page.locator(".atlas-found a[data-key]");
+  await expect(found.first()).toBeVisible();
+  const strip = page.getByRole("group", { name: "The Hub over time" });
+  await strip.getByRole("slider", { name: "Day" }).fill("0");
+  await expect(page.locator(".atlas-found")).toContainText("Nothing found");
+  // nor does its panel say so
+  const { key } = hub.evaluators.find(({ title }: { title: string }) => !title.includes("CLD"));
+  await page.goto(`./?hub&focus=${encodeURIComponent(key)}`);
+  await expect(panel(page)).toContainText("Evaluator · CLD");
+  await strip.getByRole("slider", { name: "Day" }).fill("0");
+  await expect(panel(page)).toContainText("Evaluator");
+  await expect(panel(page)).not.toContainText("CLD");
+  await find(page).fill("CLD");
+  await strip.getByRole("button", { name: "Now" }).click();
+  await expect(found.first()).toBeVisible();
+});
+
+test("on a phone, the days stop where the panel covers them", async ({ page }) => {
+  await publish(page, many);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto("./?hub");
+  const strip = page.locator(".atlas-time");
+  const day = () => strip.locator("input").inputValue();
+  await strip.getByRole("button", { name: "Play" }).click();
+  await expect.poll(async () => Number(await day()), { timeout: 15_000 }).toBeGreaterThan(300);
+  await find(page).fill("energy");
+  await page.keyboard.press("Enter");
+  await expect(panel(page)).toBeVisible();
+  await expect(strip).toBeHidden();
+  await page.waitForTimeout(100);
+  const before = await day();
+  await page.waitForTimeout(500);
+  expect(await day()).toBe(before);
+  await page.keyboard.press("Escape");
+  await expect(strip.getByRole("button", { name: "Play" })).toBeVisible();
+});
+
+test("the day stays while an entry is read, and leads to none that was not there", async ({
+  page,
+}) => {
+  const day = (of: { added: string }) => of.added;
+  const problem = many.problems.find(
+    ({ sampleFiles, added }: { sampleFiles: string[]; added: string }) =>
+      many.samples.some(
+        (file: { key: string; added: string }) =>
+          sampleFiles.includes(file.key) && file.added < added,
+      ),
+  );
+  const sample = many.samples.find(
+    (file: { key: string; added: string }) =>
+      problem.sampleFiles.includes(file.key) && file.added < problem.added,
+  );
+  const all = [many.studies, many.problems, many.samples, many.evaluators].flat().map(day).sort();
+  const since = (Date.parse(sample.added) - Date.parse(all[0] ?? "")) / 86_400_000;
+  await publish(page, many);
+  await page.goto(`./?hub&view=map&focus=${encodeURIComponent(problem.key)}`);
+  await panel(page).locator(`a[data-key="${sample.key}"]`).first().click();
+  const back = panel(page).getByRole("button", { name: "Back to the entry before" });
+  await expect(back).toBeVisible();
+  const strip = page.getByRole("group", { name: "The Hub over time" });
+  const slider = strip.getByRole("slider", { name: "Day" });
+  await slider.fill(String(since));
+  await expect(panel(page)).toContainText(sample.title);
+  await expect(back).toHaveCount(0);
+
+  await panel(page).getByRole("link", { name: "Open page" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(sample.title);
+  await page.goBack();
+  await expect(slider).toHaveValue(String(since));
+  await expect(panel(page)).toContainText(sample.title);
+
+  // many small steps of a touchpad are few days
+  await strip.hover();
+  for (let i = 0; i < 3; i++) await page.mouse.wheel(0, 1);
+  await expect(slider).toHaveValue(String(since));
+  await page.mouse.wheel(0, 100);
+  await expect(slider).not.toHaveValue(String(since));
+  await strip.getByRole("button", { name: "Now" }).click();
+  await expect(slider).toBeFocused();
+});
+
+test("a Hub that has grown shows what is new, and a day that played is come back to", async ({
+  page,
+}) => {
+  await page.goto("./?hub");
+  await expect(map(page)).toBeVisible();
+  await page.waitForTimeout(400); // the place is kept
+  await publish(page, many);
+  await page.reload();
+  const strip = page.getByRole("group", { name: "The Hub over time" });
+  await expect(strip).toContainText("299 entries");
+
+  await strip.getByRole("button", { name: "Play" }).click();
+  await page.waitForTimeout(1200);
+  await view(page, "List").click();
+  await page.goBack();
+  await expect(strip).toBeVisible();
+  await expect(strip).not.toContainText("299 entries");
+});
+
+test("on a phone, the strip of time leaves the panel its size", async ({ page }) => {
+  await publish(page, many);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto(`./?hub&view=map&focus=${encodeURIComponent(many.problems[3].key)}`);
+  const [box, field] = [await panel(page).boundingBox(), await find(page).boundingBox()];
+  expect(box?.y).toBeGreaterThan((field?.y ?? 999) + (field?.height ?? 0) + 100);
+});

@@ -364,6 +364,97 @@
   max-width: calc(100% - 590px);
 }
 
+/* The strip of time below the map */
+.atlas > .atlas-time {
+  display: flex;
+  right: 16px;
+  bottom: calc(var(--footer) + 10px);
+  left: 16px;
+  gap: 14px;
+  align-items: center;
+  height: 52px;
+  padding: 0 10px;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  background: var(--sheet);
+  box-shadow: var(--float);
+}
+.atlas[data-timed="true"] :is(.atlas-legend, .atlas-zoom) {
+  bottom: calc(var(--footer) + 72px);
+}
+.atlas[data-chosen="true"] > .atlas-time {
+  right: 372px;
+}
+.atlas-time p {
+  width: 92px;
+  margin: 0;
+  line-height: 17px;
+  font-variant-numeric: tabular-nums;
+}
+.atlas-time :is(strong, p span) {
+  display: block;
+  font-size: 13px;
+}
+.atlas-time strong {
+  font-weight: 600;
+}
+.atlas-time p span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.atlas-time button svg {
+  width: 16px;
+  height: 16px;
+  fill: currentcolor;
+}
+.atlas-time > div {
+  position: relative;
+  flex: 1;
+  height: 38px;
+  border-radius: 4px;
+}
+.atlas-time > div:focus-within:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.atlas-time > div > svg {
+  position: absolute;
+  bottom: 5px;
+  left: 0;
+  width: 100%;
+  height: 29px;
+  mask: linear-gradient(90deg, #000 var(--at), #0004 var(--at));
+}
+.atlas-time > div::before {
+  position: absolute;
+  right: 0;
+  bottom: 2px;
+  left: 0;
+  height: 2px;
+  background: linear-gradient(90deg, var(--soft) var(--at), var(--border-strong) var(--at));
+  content: "";
+}
+.atlas-time > div::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--at) - 1px);
+  width: 2px;
+  border-radius: 2px;
+  background: var(--text);
+  content: "";
+  pointer-events: none;
+}
+.atlas-time input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: ew-resize;
+}
+
 /* no room for both beside each other */
 @media (max-width: 1000px) {
   .atlas[data-chosen="true"] .atlas-legend {
@@ -406,7 +497,19 @@
     width: auto;
     max-height: 46%;
   }
-  .atlas[data-chosen="true"] :is(.atlas-legend, .atlas-zoom) {
+  .atlas > .atlas-time {
+    right: 8px;
+    bottom: 8px;
+    left: 8px;
+    gap: 8px;
+  }
+  .atlas[data-timed="true"] .atlas-legend {
+    bottom: 114px;
+  }
+  .atlas[data-timed="true"] .atlas-zoom {
+    bottom: 70px;
+  }
+  .atlas[data-chosen="true"] :is(.atlas-legend, .atlas-zoom, .atlas-time) {
     display: none;
   }
 }

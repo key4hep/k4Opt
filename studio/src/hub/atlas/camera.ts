@@ -16,6 +16,9 @@ export interface Dot extends Point {
   mark: Mark;
   degree: number;
   radius: number;
+  /** Whether it is there on the day that is shown, and since when it is seen to be. */
+  isThere: boolean;
+  since: number;
   /** How far in front of the map it floats, or behind it. */
   depth: number;
   from: Point;
@@ -32,7 +35,16 @@ export const dotsOf = (network: Network): Dot[] =>
   network.marks
     .map((mark) => ({
       ...{ mark, degree: degreeOf(mark), radius: radiusOf(network, mark), depth: depthOf(mark) },
-      ...{ ...NOWHERE, from: NOWHERE, to: NOWHERE, shown: 0, named: 0, side: null },
+      ...{
+        ...NOWHERE,
+        from: NOWHERE,
+        to: NOWHERE,
+        shown: 0,
+        named: 0,
+        side: null,
+        isThere: true,
+        since: Number.NEGATIVE_INFINITY,
+      },
     }))
     .sort((a, b) => a.depth - b.depth);
 

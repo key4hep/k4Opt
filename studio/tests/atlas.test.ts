@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
-import { addLine, contoursOf, densityOf, EDGE } from "../src/hub/atlas/areas";
+import { describe, expect, it, vi } from "vitest";
+import { addLine, cloudId, contoursOf, densityOf, EDGE } from "../src/hub/atlas/areas";
 import { type Dot, dotsOf, type Frame, fitTo } from "../src/hub/atlas/camera";
 import { boxAt, placeNames, usedText } from "../src/hub/atlas/names";
 import { connectedTo, type Mark, networkOf } from "../src/hub/atlas/network";
 import { planOf } from "../src/hub/atlas/places";
+import { barsOf, dateText, hubAt, periodOf } from "../src/hub/atlas/time";
 import { partsOf, problemsNamed, usesOf } from "../src/hub/connections";
 import { ARRANGEMENTS } from "../src/hub/link";
 import { type Evaluator, entriesOf, type Problem, readHub, type SampleFile } from "../src/hub/read";
@@ -167,6 +168,117 @@ describe.each(Object.entries(HUBS))("the map of a Hub %s", (_, data) => {
         if (key === null) expect(boxes.length > 0).toBe(network.size !== "many" || zoom > 1);
       }
     }
+  });
+});
+
+describe("the Hub over time", () => {
+  const hub = readHub(HUBS["of 299"]);
+  const today = networkOf(hub);
+  const period = periodOf(hub);
+  if (!period) throw new Error("no time has passed");
+  const at = (day: number) => networkOf(hubAt(hub, period, day));
+
+  it("ends with the Hub of today, and has nothing to show of a single day", () => {
+    expect(at(period.days)).toEqual(today);
+    expect(periodOf(readHub(written))).toBeNull();
+    expect(dateText(period, 0)).toMatch(/^\d+ \w+ 202\d$/);
+  });
+
+  it("only grows, and connects two entries once both are there", () => {
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let before = new Set<string>();
+    for (const day of [0, 100, 400, 800, period.days]) {
+      const { byKey, lines } = at(day);
+      const isThere = (key: string) => (period.added.get(key) ?? 0) <= day;
+      expect([...byKey.keys()].sort()).toEqual(
+        today.marks.flatMap(({ key }) => (isThere(key) ? key : [])),
+      );
+      expect([...before].every((key) => byKey.has(key))).toBe(true);
+      expect(new Set(lines.map(({ id }) => id))).toEqual(
+        new Set(today.lines.filter((l) => isThere(l.from) && isThere(l.to)).map(({ id }) => id)),
+      );
+      before = new Set(byKey.keys());
+    }
+    expect(warned).not.toHaveBeenCalled(); // what came later is no missing entry
+    warned.mockRestore();
+  });
+
+  it("draws an area anew only for an entry that shapes it", () => {
+    const plan = planOf(today, "map");
+    const seen = new Map<string, Float32Array>();
+    let kept = 0;
+    for (let day = period.days - 60; day <= period.days; day += 6) {
+      const there = new Set(at(day).byKey.keys());
+      for (const area of plan.areas) {
+        const id = `${area.keys[0]} ${cloudId(area, plan, today, there)}`;
+        const { values } = densityOf(area, plan, today, (key) => there.has(key));
+        const known = seen.get(id);
+        if (known) expect(values).toEqual(known);
+        if (known) kept += 1;
+        seen.set(id, values);
+      }
+    }
+    expect(kept).toBeGreaterThan(0);
+    expect(seen.size).toBeGreaterThan(plan.areas.length);
+  });
+
+  it("draws nothing anew for an area whose entries are all to come", () => {
+    const plan = planOf(today, "map");
+    for (const area of plan.areas) {
+      const others = new Set([...plan.places.keys()].filter((key) => !area.keys.includes(key)));
+      expect(cloudId(area, plan, today, others)).toBe(cloudId(area, plan, today, new Set()));
+    }
+  });
+
+  it("knows no samples of a file that came later", () => {
+    const catalog = structuredClone(written);
+    const [file] = catalog.samples;
+    if (!file) throw new Error("no samples");
+    for (const each of [...catalog.studies, ...catalog.problems, ...catalog.evaluators])
+      Object.assign(each, { added: "2026-01-01" });
+    for (const each of catalog.samples) Object.assign(each, { added: "2026-01-02" });
+    const hub = readHub(catalog);
+    const period = periodOf(hub);
+    if (!period) throw new Error("no time has passed");
+    const samplesOn = (day: number) =>
+      hubAt(hub, period, day)
+        .problems.flatMap(({ samples }) => samples)
+        .filter((each) => each.file === file.key);
+    expect(samplesOn(0)).toEqual([]);
+    expect(samplesOn(1).length).toBeGreaterThan(0);
+  });
+
+  it("knows no samples of a file that only a later one includes", () => {
+    const [file] = hub.samples as [SampleFile];
+    const [problem] = hub.problems as [Problem];
+    const [sample] = hub.problems.flatMap(({ samples }) => samples);
+    if (!sample) throw new Error("no samples");
+    const small = {
+      ...hub,
+      samples: [
+        { ...file, key: "outer", includes: ["inner"] },
+        { ...file, key: "inner", includes: [] },
+      ],
+      problems: [{ ...problem, sampleFiles: ["outer"], samples: [{ ...sample, file: "inner" }] }],
+    };
+    const added = new Map([["outer", 2]]);
+    const on = (day: number) =>
+      hubAt(small, { first: 0, days: 2, added }, day).problems[0]?.samples.length;
+    expect([on(0), on(2)]).toEqual([0, 1]);
+  });
+
+  it("reads no day that a calendar does not have", () => {
+    const on = (added: string) => () =>
+      readHub({ ...written, samples: written.samples.map((each) => ({ ...each, added })) });
+    expect(on("2028-02-29")).not.toThrow();
+    for (const day of ["2026-02-31", "2026-02-29", "2026-13-01", "2026-1-1"])
+      expect(on(day), day).toThrow("is no date");
+  });
+
+  it("counts every entry in one bar", () => {
+    const bars = barsOf(hub, period, 36);
+    const sum = bars.reduce((sum, bar) => sum + Object.values(bar).reduce((a, b) => a + b), 0);
+    expect(sum).toBe(299);
   });
 });
 

@@ -63,7 +63,9 @@ samples, or the directory of a study.
   arranges them, `names.ts` finds room for their names and `engine.ts` draws it all on a canvas, with the running
   lights on a second one above, and follows the pointer and the keyboard. The same catalog always gives the same
   places. Up to 60 entries are all named; of more, names come with zooming in. What the canvas shows, the panel
-  beside it says in links.
+  beside it says in links. Once the entries were added on different days (`added`), a strip below the map shows the
+  Hub as it was on any of them (`time.ts`): places stay those of today, and two entries are connected once both are
+  there.
 - The map of an entry is the map of a study without results, drawn by the same code (`mapOfPlan` in
   `src/map/model.ts`).
 - The links between the two compare names alone: of the evaluator, or of the problem. The code may have changed

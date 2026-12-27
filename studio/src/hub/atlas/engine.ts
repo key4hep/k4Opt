@@ -3,7 +3,7 @@
 
 import type { Arrangement } from "../link";
 import type { Kind } from "../read";
-import { type Cloud, cloudOf } from "./areas";
+import { type Cloud, cloudId, cloudOf } from "./areas";
 import {
   between,
   type Camera,
@@ -27,11 +27,13 @@ import { type Box, boxAt, Names, placeNames } from "./names";
 import {
   type Connected,
   connectedTo,
+  degreeOf,
   hash,
   isCommon,
   type Line,
   type Mark,
   type Network,
+  radiusOf,
 } from "./network";
 import { gatesOf, type Plan, type Point, planOf } from "./places";
 
@@ -83,6 +85,7 @@ interface Title extends Point {
 }
 
 const LIGHT = 7000; // ms that light runs for a chosen entry
+const ARRIVAL = 900; // ms that a new entry is ringed
 const PANEL = 372; // what the panel covers of a wide window: styles/atlas.css
 const NARROW = 760; // from here on the panel is below: styles/atlas.css, too
 const ARROWS: Record<string, [number, number]> = {
@@ -105,10 +108,16 @@ export class Engine {
   private ink: Ink;
   private plan: Plan;
   private clouds: Cloud[] = [];
+  /** The clouds that give way to others of the same area, and since when. */
+  private before: { clouds: Cloud[]; at: number } | null = null;
+  /** The entries and connections of the day that is shown; places are those of today. */
+  private today: Network;
   private gates = new Map<string, Point>();
   private look: Look;
   private frame: Frame;
+  /** What the footer and the strip of time cover. */
   private footer = 0;
+  private strip = 0;
   /** The reader has not moved the map: it is fitted to the window anew. */
   private isFitted = true;
   /** It is fitted to the chosen entry with its connections, not to all. */
@@ -142,12 +151,14 @@ export class Engine {
     private canvas: HTMLCanvasElement,
     private light: HTMLCanvasElement,
     private network: Network,
+    day: Network,
     look: Look,
     private events: Events,
     spot: Spot | null,
   ) {
     this.g = canvas.getContext("2d") as CanvasRenderingContext2D;
     this.over = light.getContext("2d") as CanvasRenderingContext2D;
+    this.today = network;
     this.names = new Names(network);
     this.ink = inkOf(canvas);
     this.look = look;
@@ -164,6 +175,7 @@ export class Engine {
       ...{ size: network.size, isColumns: look.view === "columns" },
     };
     this.plan = planOf(network, look.view);
+    this.showDay(day);
     this.measure();
     this.connect();
     this.arrange(true);
@@ -207,6 +219,7 @@ export class Engine {
     this.look = look;
     if (look.chosen !== before.chosen) {
       this.pointed = this.hinted = null;
+      this.measureStrip(); // on a phone, the panel takes its place
       this.connect();
     }
     if (look.chosen === null && this.isNear) {
@@ -217,6 +230,34 @@ export class Engine {
     }
     if (look.view !== before.view) this.arrange(false);
     else if (look.chosen !== before.chosen && look.chosen !== null) this.approach();
+    this.wake();
+  }
+
+  /** Shows the entries of another day: they come and go where they belong, and none moves. */
+  showDay(network: Network) {
+    if (network === this.today) return;
+    const now = performance.now();
+    this.today = network;
+    for (const dot of this.dots) {
+      const mark = network.byKey.get(dot.mark.key);
+      if (mark) {
+        dot.mark = mark;
+        dot.degree = degreeOf(mark);
+        dot.radius = radiusOf(this.network, mark);
+        if (!dot.isThere) dot.since = now;
+      }
+      dot.isThere = mark !== undefined;
+    }
+    for (const wire of this.wires) wire.isQuiet = isCommon(wire.b.mark);
+    if (this.hinted !== null && !network.byKey.has(this.hinted)) this.hinted = null;
+    if (this.pointed !== null && !network.byKey.has(this.pointed)) {
+      this.pointed = null;
+      this.events.onReach(null);
+    }
+    this.connected = null;
+    this.connect();
+    this.connectedAt = Math.min(this.connectedAt, now - LIGHT);
+    this.cover();
     this.wake();
   }
 
@@ -242,6 +283,7 @@ export class Engine {
   recolor() {
     this.ink = inkOf(this.canvas);
     this.names.clear();
+    this.clouds = [];
     this.cover();
     this.wake();
   }
@@ -264,7 +306,20 @@ export class Engine {
   // ------------------------------------------------------------------------------------ arrangement
 
   private cover() {
-    this.clouds = this.plan.areas.map((area) => cloudOf(area, this.plan, this.network, this.ink));
+    const { plan, network, ink, clouds } = this;
+    const { byKey, detectors } = this.today;
+    const all = new Set(byKey.keys());
+    const none = new Set<string>();
+    this.clouds = plan.areas.map((area) => {
+      // that of a detector comes with its first problem
+      const there = area.tone === null || detectors.includes(area.name) ? all : none;
+      const known = clouds.find((cloud) => cloud.area === area);
+      if (known?.id === cloudId(area, plan, network, there)) return known;
+      return cloudOf(area, plan, network, ink, there);
+    });
+    const old = clouds.filter((cloud) => !this.clouds.includes(cloud));
+    const isSame = old.every(({ area }) => plan.areas.includes(area));
+    this.before = old.length > 0 && isSame ? { clouds: old, at: performance.now() } : null;
     this.gates = gatesOf(this.plan, this.network);
   }
 
@@ -307,15 +362,16 @@ export class Engine {
   /** The chosen entry with all that is connected to it. */
   private around() {
     const { chosen } = this.look;
-    if (chosen === null || !this.byKey.has(chosen)) return this.dots;
-    const { steps } = connectedTo(this.network, chosen);
+    if (chosen === null || !this.today.byKey.has(chosen)) return this.dots;
+    const { steps } = connectedTo(this.today, chosen);
     return this.dots.filter(({ mark: { key } }) => key === chosen || steps.has(key));
   }
 
   private connect() {
     const key = this.pointed ?? this.look.chosen;
     if (key === (this.connected?.key ?? null)) return;
-    this.connected = key === null || !this.byKey.has(key) ? null : connectedTo(this.network, key);
+    this.connected =
+      key === null || !this.today.byKey.has(key) ? null : connectedTo(this.today, key);
     this.connectedAt = performance.now();
     this.wake();
   }
@@ -327,7 +383,8 @@ export class Engine {
 
   private point(key: string | null) {
     clearTimeout(this.wait); // the keys went on from where the pointer is
-    this.pointed = key;
+    // it may have gone since, on another day
+    this.pointed = key !== null && this.today.byKey.has(key) ? key : null;
     this.connect();
     this.wake();
   }
@@ -337,7 +394,11 @@ export class Engine {
   private room(hasPanel = this.look.chosen !== null): Room {
     const { width, height } = this.frame;
     const isWide = width > NARROW;
-    const below = isWide ? 58 + this.footer : hasPanel ? height * 0.48 : 104;
+    const below = isWide
+      ? 58 + this.footer + this.strip
+      : hasPanel
+        ? height * 0.48
+        : 104 + this.strip;
     return {
       left: 20,
       top: isWide ? 62 : 108,
@@ -394,12 +455,18 @@ export class Engine {
     else this.see(to);
   }
 
+  private measureStrip() {
+    const strip = this.canvas.parentElement?.querySelector<HTMLElement>(".atlas-time");
+    this.strip = strip?.offsetHeight ? strip.offsetHeight + 8 : 0;
+  }
+
   /** Takes the size of the page. */
   private measure() {
     const { canvas, frame } = this;
     frame.width = Math.max(1, canvas.clientWidth);
     frame.height = Math.max(1, canvas.clientHeight);
     this.footer = Number.parseFloat(getComputedStyle(canvas).getPropertyValue("--footer")) || 0;
+    this.measureStrip();
     this.sharpness = sharpnessNow();
     for (const each of [canvas, this.light]) {
       each.width = frame.width * this.sharpness;
@@ -483,6 +550,7 @@ export class Engine {
       if (t < 1) isBusy = true;
       else this.flight = null;
     }
+    if (this.before) isBusy = true;
     const leans = isStill || frame.isColumns ? 0 : 1;
     frame.tilt = {
       x: near(frame.tilt.x, this.lean.x * leans, 160, 0.004),
@@ -497,7 +565,8 @@ export class Engine {
       const isOn = connected
         ? key === connected.key || connected.steps.has(key)
         : look.kind === null || kind === look.kind;
-      dot.shown = near(dot.shown, isOn ? 1 : 0.13, 90, 0.01);
+      dot.shown = near(dot.shown, !dot.isThere ? 0 : isOn ? 1 : 0.13, 90, 0.01);
+      if (!isStill && now - dot.since < ARRIVAL) isBusy = true;
       dot.named = near(dot.named, dot.side ? 1 : 0, 90, 0.01);
     }
     const isFresh = connected !== null && !isStill && now - this.connectedAt < 400;
@@ -534,7 +603,8 @@ export class Engine {
       taken.push([0, frame.height - this.footer, frame.width, frame.height + this.footer]);
     if (!connected) for (const title of this.titles()) taken.push(boxOfTitle(title));
     const sides = placeNames({
-      ...{ dots, frame, connected, kind: look.kind, taken, first: this.first() },
+      ...{ frame, connected, kind: look.kind, taken, first: this.first() },
+      dots: dots.filter(({ isThere }) => isThere),
       sizeOf: (dot) => this.nameOf(dot),
     });
     for (const dot of dots) dot.side = sides.get(dot) ?? null;
@@ -548,7 +618,9 @@ export class Engine {
     const { detector, kind } = a.mark;
     // lines that leave an area run together first
     const gate =
-      kind === "problem" && detector !== null && b.mark.detector !== detector
+      kind === "problem" &&
+      detector !== null &&
+      this.network.byKey.get(b.mark.key)?.detector !== detector
         ? this.gates.get(detector)
         : undefined;
     if (gate && !frame.isColumns) {
@@ -599,19 +671,34 @@ export class Engine {
 
     const dim = connected ? 0.4 : 1;
     g.imageSmoothingQuality = isMoving ? "low" : "high";
-    g.globalAlpha = fade * (isDark ? dim : dim ** 2); // a shadow beside faint areas would be dirt
-    for (const { image, x, y, w, h } of this.clouds) {
-      const at = seenAt({ x, y }, frame);
-      g.drawImage(image, at.x, at.y + (isDark ? 0 : 5), w * camera.z, h * camera.z);
+    const arrived =
+      this.before && !this.still.matches ? clamp((now - this.before.at) / 260, 0, 1) : 1;
+    const isKept = ({ area }: Cloud) => this.before?.clouds.some((cloud) => cloud.area === area);
+    const shown = [
+      ...(this.before?.clouds ?? []).map((cloud) => ({ cloud, share: 1 - arrived })),
+      ...this.clouds.map((cloud) => ({ cloud, share: isKept(cloud) ? arrived : 1 })),
+    ];
+    for (const { cloud, share } of shown) {
+      const at = seenAt(cloud, frame);
+      g.globalAlpha = fade * share * (isDark ? dim : dim ** 2); // a shadow beside faint areas would be dirt
+      g.drawImage(
+        cloud.image,
+        at.x,
+        at.y + (isDark ? 0 : 5),
+        cloud.w * camera.z,
+        cloud.h * camera.z,
+      );
     }
     if (!isDark)
-      for (const cloud of this.clouds) this.drawIsland(cloud, fade * (connected ? 0.55 : 1));
+      for (const { cloud, share } of shown)
+        this.drawIsland(cloud, fade * share * (connected ? 0.55 : 1));
+    if (arrived === 1) this.before = null;
     g.lineWidth = 1;
     for (const { key, tone, x, y, w, h } of this.plan.boxes) {
       const isOn = connected && (key === connected.key || connected.steps.has(key));
       const at = seenAt({ x: x - w / 2, y: y - h / 2 }, frame);
       const color = toneOf(ink, tone);
-      g.globalAlpha = fade * (isOn ? 1 : dim);
+      g.globalAlpha = fade * (isOn ? 1 : dim) * (this.byKey.get(key)?.isThere ? 1 : 0);
       g.beginPath();
       g.roundRect(at.x, at.y, w * camera.z, h * camera.z, Math.min(28, 60 * camera.z));
       if (!isDark) {
@@ -640,7 +727,8 @@ export class Engine {
       g.strokeStyle = ink[kind];
       g.beginPath();
       for (const wire of this.wires)
-        if (wire.kind === kind && !wire.isQuiet) follow(this.curve(wire));
+        if (wire.kind === kind && !wire.isQuiet && wire.a.isThere && wire.b.isThere)
+          follow(this.curve(wire));
       g.stroke();
     }
     if (connected) {
@@ -674,10 +762,19 @@ export class Engine {
     for (const dot of this.dots) {
       const { mark, shown } = dot;
       const { x, y } = dotAt(dot, frame);
-      if (x < -60 || y < -60 || x > width + 60 || y > height + 60) continue;
+      if (shown < 0.01 || x < -60 || y < -60 || x > width + 60 || y > height + 60) continue;
       const r = dotSize(dot, frame) * (mark.isUnused ? 0.85 : 1);
       g.globalAlpha = shown * (mark.isUnused ? 0.6 : 1);
       drawMark(g, ink, mark.kind, x, y, r);
+      const age = Math.max(0, now - dot.since) / ARRIVAL; // a frame can begin before its day
+      if (age < 1 && !this.still.matches) {
+        g.globalAlpha = (1 - age) * 0.8;
+        g.strokeStyle = ink[mark.kind];
+        g.lineWidth = 1.5;
+        g.beginPath();
+        g.arc(x, y, r + 4 + 20 * (1 - (1 - age) ** 3), 0, 2 * Math.PI);
+        g.stroke();
+      }
       if (!first.has(mark.key)) continue;
       g.globalAlpha = mark.key === look.chosen ? 0.9 : 0.5;
       g.strokeStyle = ink[mark.kind];
@@ -782,7 +879,8 @@ export class Engine {
         shown: connected ? 0.5 : 1,
       }));
     const isNear = 1 - 0.7 * smooth(2, 4.5, nearness(frame));
-    return this.clouds.map((cloud) => {
+    return this.clouds.flatMap((cloud) => {
+      if (cloud.isEmpty) return [];
       const { name, tone } = cloud.area;
       const isApart = tone === null;
       return {
@@ -801,6 +899,7 @@ export class Engine {
     let least = 9; // pixels beside a mark that still count
     for (const dot of this.dots) {
       const at = dotAt(dot, this.frame);
+      if (!dot.isThere) continue;
       const far = Math.hypot(at.x - x, at.y - y) - dotSize(dot, this.frame);
       if (far < least) {
         least = far;
@@ -808,7 +907,7 @@ export class Engine {
       }
     }
     const named = (dot: Dot) => {
-      if (!dot.side) return false;
+      if (!dot.side || !dot.isThere) return false;
       const [left, top, right, bottom] = boxAt(dot, dot.side, this.nameOf(dot), this.frame);
       return x > left && x < right && y > top && y < bottom;
     };
@@ -966,7 +1065,7 @@ export class Engine {
     let best: Dot | null = null;
     let least = Number.POSITIVE_INFINITY;
     for (const dot of this.dots) {
-      if (dot === now) continue;
+      if (dot === now || !dot.isThere) continue;
       const [dx, dy] = [dot.to.x - (now?.to.x ?? 0), dot.to.y - (now?.to.y ?? 0)];
       const along = dx * right + dy * down;
       if (now && along <= 1) continue;
@@ -982,7 +1081,7 @@ export class Engine {
   /** To the next entry in their order, or the one before: the arrows can miss one between others. */
   private step(by: 1 | -1) {
     const now = this.pointed ?? this.look.chosen;
-    const all = this.dots;
+    const all = this.dots.filter((dot) => dot.isThere);
     const at = all.findIndex(({ mark }) => mark.key === now);
     const to = at < 0 && by < 0 ? all.length - 1 : (at + by + all.length) % all.length;
     if (all[to]) this.reach(all[to]);

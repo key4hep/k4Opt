@@ -10,16 +10,30 @@ export const EDGE = 0.34;
 
 const REACH = { few: 92, some: 80, many: 50 };
 
-/** How dense the entries of `area` are, on a grid that begins at `x`, `y`. */
-export function densityOf({ keys }: Area, { places }: Plan, { size }: Network) {
-  const own = new Set(keys);
-  const reach = REACH[size];
-  const margin = reach * 3;
+/** What the entries of `area` reach. */
+function boxOf({ keys }: Area, { places }: Plan, { size }: Network) {
+  const margin = REACH[size] * 3;
   const mine = keys.flatMap((key) => places.get(key) ?? []);
   const xs = mine.map(({ x }) => x);
   const ys = mine.map(({ y }) => y);
   const [x, y] = [Math.min(...xs) - margin, Math.min(...ys) - margin];
   const [right, bottom] = [Math.max(...xs) + margin, Math.max(...ys) + margin];
+  const isWithin = (at: Point) => at.x > x && at.x < right && at.y > y && at.y < bottom;
+  return { x, y, right, bottom, margin, isWithin };
+}
+
+/** How dense the entries of `area` are, on a grid that begins at `x`, `y`; of those that are there. */
+export function densityOf(
+  area: Area,
+  plan: Plan,
+  network: Network,
+  isThere: (key: string) => boolean = () => true,
+) {
+  const { keys } = area;
+  const { places } = plan;
+  const own = new Set(keys);
+  const reach = REACH[network.size];
+  const { x, y, right, bottom, margin, isWithin } = boxOf(area, plan, network);
   const cell = Math.max(6, (right - x) / 260, (bottom - y) / 260);
   const columns = Math.ceil((right - x) / cell);
   const rows = Math.ceil((bottom - y) / cell);
@@ -35,11 +49,13 @@ export function densityOf({ keys }: Area, { places }: Plan, { size }: Network) {
         values[at] = (values[at] ?? 0) + by;
       }
   };
-  for (const at of mine) add(at, 1, reach);
+  for (const key of keys) {
+    const at = isThere(key) ? places.get(key) : undefined;
+    if (at) add(at, 1, reach);
+  }
   // the others push the border away, so that no area seems to hold them
   for (const [key, at] of places)
-    if (!own.has(key) && at.x > x && at.x < right && at.y > y && at.y < bottom)
-      add(at, -1.7, reach * 0.62);
+    if (!own.has(key) && isThere(key) && isWithin(at)) add(at, -1.7, reach * 0.62);
   return { x, y, cell, columns, rows, values };
 }
 
@@ -118,12 +134,32 @@ export interface Cloud {
   w: number;
   h: number;
   title: Point;
+  /** Those of its entries that are there, and of all others: another picture is for others. */
+  id: string;
+  isEmpty: boolean;
   /** On paper, in the light theme: its border and the lines of equal height within. */
   heights: Path2D[];
 }
 
-export function cloudOf(area: Area, plan: Plan, network: Network, ink: Ink): Cloud {
-  const { x, y, cell, columns, rows, values } = densityOf(area, plan, network);
+/** Tells the pictures of an area on different days apart: by the entries that shape it. */
+export function cloudId(area: Area, plan: Plan, network: Network, there: ReadonlySet<string>) {
+  // before the first of its own is there, no other shapes it
+  if (!area.keys.some((key) => there.has(key))) return "";
+  const { isWithin } = boxOf(area, plan, network);
+  return [...plan.places]
+    .flatMap(([key, at]) => (there.has(key) && isWithin(at) ? key : []))
+    .join();
+}
+
+export function cloudOf(
+  area: Area,
+  plan: Plan,
+  network: Network,
+  ink: Ink,
+  there: ReadonlySet<string>,
+): Cloud {
+  const isThere = (key: string) => there.has(key);
+  const { x, y, cell, columns, rows, values } = densityOf(area, plan, network, isThere);
   const [image, g] = sheet(columns, rows);
   const data = g.createImageData(columns, rows);
   const color = rgb(toneOf(ink, area.tone));
@@ -145,6 +181,7 @@ export function cloudOf(area: Area, plan: Plan, network: Network, ink: Ink): Clo
     data.data.set([...color, 255 * share * (area.tone === null ? 0.45 : 1)], i * 4);
   });
   g.putImageData(data, 0, 0);
+  const seen = area.keys.filter(isThere);
   /** The upper border of the area between two places. */
   const topOf = (from: number, to: number) => {
     const [first, last] = [from, to].map((at) =>
@@ -162,7 +199,9 @@ export function cloudOf(area: Area, plan: Plan, network: Network, ink: Ink): Clo
     y,
     w: columns * cell,
     h: rows * cell,
-    title: titleOf(area, plan, network, topOf),
+    title: titleOf(seen.length > 0 ? { ...area, keys: seen } : area, plan, network, topOf),
+    id: cloudId(area, plan, network, there),
+    isEmpty: seen.length === 0,
     heights: isDark
       ? []
       : HEIGHTS.map((level) => {
