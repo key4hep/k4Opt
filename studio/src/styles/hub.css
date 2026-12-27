@@ -249,6 +249,10 @@
   color: var(--border-strong);
   content: "·" / "";
 }
+.hub-used {
+  color: var(--muted);
+  font-size: 12.5px;
+}
 .hub-why {
   color: var(--text);
   font-size: 12.5px;
