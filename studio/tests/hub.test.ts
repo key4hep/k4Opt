@@ -118,6 +118,33 @@ describe("an address of the Hub", () => {
 
 describe("the search", () => {
   const entries = indexHub(hub);
+
+  it("finds a sample file by the detector of a problem that uses it through others", () => {
+    const nested = readHub(
+      changed((catalog) => {
+        const [direct] = catalog.samples;
+        const through = (key: string, usedBy: string[]) => ({
+          ...direct,
+          key,
+          title: key,
+          note: null, // it names the detector itself
+          usedBy,
+        });
+        catalog.samples = [
+          direct,
+          through("samples/b.yaml", [direct.key]),
+          through("samples/c.yaml", ["samples/b.yaml"]),
+          through("samples/unused.yaml", []),
+        ];
+      }),
+    );
+    const found = search(indexHub(nested), "CLD").map(({ entry }) => entry);
+    expect(found.flatMap(({ kind, key }) => (kind === "samples" ? key : [])).sort()).toEqual([
+      "samples/b.yaml",
+      "samples/c.yaml",
+      "samples/pi0.yaml",
+    ]);
+  });
   const keys = (query: string) => search(entries, query).map(({ entry }) => entry.key);
 
   it("shows everything in its order without a word", () => {

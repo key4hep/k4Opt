@@ -74,6 +74,15 @@ and only files that git tracks are read. The file (`k4opt.hub/1`) holds:
 - `null` means that the source does not say.
 - `map` of a problem, a configuration and an evaluator is what Studio draws, as for recorded
   results. An evaluator is shown in the smallest problem that can use it.
+- `added` is the day the entry's file was first committed, also under an earlier name; for a study,
+  that of its first configuration. A file that was deleted counts from its return. It is `null` for
+  a file that is not committed yet and for a checkout without its whole history (`git clone --depth`).
+- `sampleFiles` of a problem and `includes` of a sample file name the sample files it includes itself.
+  What one of these includes in turn is only in that one's `includes`.
+- `files` of a problem lists every file it is made of, with those of its evaluators. `files` of a
+  configuration lists what it adds to its problem's: the study file, what that includes, and the
+  code of its own strategies. Being in such a list does not mean that an entry is used directly.
+- `usedBy` names what uses an entry directly.
 - `namesMetrics` says that an evaluator has further metrics, which its settings name. Those of a
   problem are in the problem's `bindings`.
 - `required` says that a problem should mark the evaluator `required: true`.

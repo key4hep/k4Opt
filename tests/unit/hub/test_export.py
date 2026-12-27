@@ -18,6 +18,7 @@ import pytest
 
 from k4opt.cli import build_parser, main
 from k4opt.hub.catalog import _shared
+from k4opt.hub.checkout import open_hub
 
 ROOT = Path(__file__).resolve().parents[3]
 STUDIO = ROOT / "studio" / "tests" / "hub.json"
@@ -200,9 +201,11 @@ HELPERS = count()
 type Make = Callable[..., "Made"]
 
 
-def git(directory: Path, *arguments: str) -> None:
+def git(directory: Path, *arguments: str, day: str = "2026-12-05") -> None:
     identity = ["-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false"]
-    subprocess.run(["git", *identity, *arguments], cwd=directory, check=True, capture_output=True)
+    dated = {**os.environ, "GIT_COMMITTER_DATE": f"{day}T12:00:00+0000"}
+    command = ["git", *identity, *arguments]
+    subprocess.run(command, cwd=directory, check=True, capture_output=True, env=dated)
 
 
 def commit(hub: Path) -> None:
@@ -445,6 +448,118 @@ def test_the_files_a_sample_file_includes_are_among_the_files(
     assert Made(made.hub).status == 1
     error = capsys.readouterr().err
     assert "samples/more.yaml" in error and "git does not track parts/gun.yaml" in error
+
+
+GUN = (
+    "{generation: {particle: gamma, energy: {value: 1, unit: GeV}, "
+    "direction: {distribution: uniform, theta: [85, 95], phi: [0, 360], unit: deg}}, "
+    "simulation: {}}"
+)
+
+
+@pytest.mark.parametrize(
+    ("samples", "changes", "direct", "of_a"),
+    [
+        ("!include samples/a.yaml",
+         {"samples/a.yaml": "!include samples/b.yaml\n"},
+         ["samples/a.yaml"], ["samples/b.yaml"]),
+        ("!join [!include samples/a.yaml, !include samples/b.yaml]",
+         {"samples/a.yaml": f"high: {GUN}\n"},
+         ["samples/a.yaml", "samples/b.yaml"], []),
+        ("!include parts/all.yaml",
+         {"parts/all.yaml": "!include samples/a.yaml\n",
+          "samples/a.yaml": "!include parts/b.yaml\n",
+          "parts/b.yaml": "!include samples/b.yaml\n"},
+         ["samples/a.yaml"], ["samples/b.yaml"]),
+    ],
+    ids=["through another", "both", "through fragments"],
+)  # fmt: skip
+def test_a_sample_file_is_used_by_what_includes_it_itself(
+    make: Make, samples: str, changes: dict[str, str], direct: list[str], of_a: list[str]
+) -> None:
+    problem = PROBLEM.replace("!include samples/s.yaml", samples)
+    if of_a:  # then there is one sample, that of b.yaml
+        problem = problem.replace("[low, high]", "[low]")
+    made = make({"problems/q.yaml": problem, "samples/b.yaml": f"low: {GUN}\n", **changes})
+    found = made.entry("problems", "problems/q.yaml")
+    assert found["sampleFiles"] == direct
+    assert {"samples/b.yaml", *changes} <= set(found["files"])  # all it is made of
+    assert made.entry("samples", "samples/a.yaml")["includes"] == of_a
+    assert made.entry("samples", "samples/a.yaml")["usedBy"] == ["problems/q.yaml"]
+    by = ["problems/q.yaml"] if "samples/b.yaml" in direct else []
+    by += ["samples/a.yaml"] if of_a else []
+    assert made.entry("samples", "samples/b.yaml")["usedBy"] == by
+
+
+def test_a_problem_and_a_configuration_list_the_files_they_are_made_of(make: Make) -> None:
+    study = SCAN.replace("{name: grid}", "{implementation: strategies/mine.py:Mine}")
+    study = study.replace("{low: 10, high: 20}", "!include parts/events.yaml")
+    changes = {
+        "studies/det/s/scan.yaml": study,
+        "strategies/mine.py": STRATEGY,
+        "parts/events.yaml": "{low: 10, high: 20}\n",
+    }
+    made = make(changes)
+    check, scan = made.entry("studies", "studies/det/s")["configurations"]
+    assert check["files"] == ["studies/det/s/check.yaml"]
+    assert scan["files"] == ["parts/events.yaml", "strategies/mine.py", "studies/det/s/scan.yaml"]
+    problem = made.entry("problems", "problems/p.yaml")
+    assert problem["files"] == [
+        "evaluators/combined.py", "evaluators/far.py", "evaluators/near.py", "evaluators/thing.py",
+        "problems/p.yaml", "samples/s.yaml",
+    ]  # fmt: skip
+    assert {*scan["files"], *problem["files"]} <= made.json["files"].keys()
+
+
+def test_an_entry_says_since_when_it_is_there(make: Make, tmp_path: Path) -> None:
+    hub = make().hub
+    # a copy is new, a file under another name is not
+    shutil.copy(hub / "problems" / "p.yaml", hub / "problems" / "copy.yaml")
+    git(hub, "add", "problems/copy.yaml")
+    git(hub, "commit", "-q", "-m", "a copy", "--no-verify", day="2026-12-10")
+    git(hub, "mv", "problems/p.yaml", "problems/named.yaml")
+    for path in (hub / "studies" / "det" / "s").glob("*.yaml"):
+        path.write_text(path.read_text().replace("problems/p.yaml", "problems/named.yaml"))
+    shutil.copy(hub / "studies/det/s/check.yaml", hub / "studies/det/s/again.yaml")
+    git(hub, "add", "-A")
+    git(hub, "commit", "-q", "-m", "a name", "--no-verify", day="2026-12-20")
+    (hub / "samples" / "new.yaml").write_text(SAMPLES)
+    git(hub, "add", "samples/new.yaml")
+    made = Made(hub)
+    assert made.entry("problems", "problems/copy.yaml")["added"] == "2026-12-10"
+    assert made.entry("problems", "problems/named.yaml")["added"] == "2026-12-05"
+    assert made.entry("evaluators", "calo.sum")["added"] == "2026-12-05"
+    assert made.entry("studies", "studies/det/s")["added"] == "2026-12-05"  # its first study file
+    assert made.entry("samples", "samples/new.yaml")["added"] is None  # not committed yet
+    shallow = tmp_path / "shallow"
+    git(tmp_path, "clone", "-q", "--depth", "1", hub.as_uri(), str(shallow))
+    assert open_hub(shallow).added == {}  # nothing, rather than the day of its only commit
+
+
+def test_a_file_that_takes_the_name_of_another_has_a_date_of_its_own(make: Make) -> None:
+    hub = make().hub
+    samples, day = hub / "samples", "2026-12-0{}".format
+
+    def record(on: int) -> None:
+        git(hub, "add", "-A")
+        git(hub, "commit", "-q", "-m", "samples", "--no-verify", day=day(on))
+
+    def added(name: str) -> str | None:
+        return open_hub(hub).added.get(f"samples/{name}.yaml")
+
+    (samples / "a.yaml").write_text("a: 1\n" * 9)
+    record(6)
+    assert added("a") == day(6)
+    (samples / "a.yaml").unlink()
+    record(7)
+    (samples / "a.yaml").write_text("b: 2\n" * 9)
+    git(hub, "add", "-A")
+    assert added("a") is None  # not committed yet
+    record(8)
+    assert added("a") == day(8)
+    (samples / "a.yaml").rename(samples / "b.yaml")
+    record(9)
+    assert (added("a"), added("b")) == (None, day(8))
 
 
 def test_a_study_says_what_it_runs(make: Make) -> None:
