@@ -334,11 +334,17 @@ describe("a published run compared with k4OptHub", () => {
     expect([more.verdict, more.of("added")]).toEqual(["unknown", []]);
     study.optimization.inner.strategy.source.helpers = {};
     // a file its settings name
-    study.optimization.inner.strategy.settings = { table: "strategies/table.csv" };
     study.optimization.inner.strategy.files = { table: { sha256: "7" } };
-    const table = (sha256: string) =>
-      changes(hubOf({ ...files, "strategies/table.csv": sha256 }, "grid", MINE), study).verdict;
-    expect([table("7"), table("8")]).toEqual(["same", "different"]);
+    const table = (sha256: string, held?: Any) => {
+      const hub = hubOf({ ...files, "strategies/table.csv": sha256 }, "grid", MINE);
+      const level = hub.studies[0]?.configurations[0]?.levels[1];
+      if (level && held !== undefined) level.strategyFiles = new Map(Object.entries(held));
+      return changes(hub, study).verdict;
+    };
+    const held = { table: "strategies/table.csv" };
+    expect([table("7", held), table("8", held)]).toEqual(["same", "different"]);
+    // a k4OptHub that does not say which file it is, or that does not hold it
+    expect([table("7"), table("7", { table: null })]).toEqual(["unknown", "different"]);
     study.optimization.inner.strategy.files = {};
     // the level below takes it over
     study.optimization.inner.inner = {

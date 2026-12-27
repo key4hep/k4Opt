@@ -2,7 +2,7 @@
 // by path and checksum, never by a name or a version alone. Where anything is left open, it says so.
 
 import type { Fields } from "../results/read";
-import type { Binding, Hub } from "./read";
+import type { Binding, Hub, Level } from "./read";
 
 /** What became of a file of the run, or that k4OptHub uses one the run did not. */
 export type Change = "modified" | "moved" | "added" | "removed" | "unknown" | "same";
@@ -137,22 +137,21 @@ function strategiesOf(study: Fields): { strategy: Fields; at: number }[] {
   return found;
 }
 
-/** Every file the run recorded; `bindings` and `strategies` say where k4OptHub has its code now. */
-function recordedBy(study: Fields, bindings: Binding[], strategies: (string | null)[]): Recorded[] {
+/** Every file the run recorded; `bindings` and `levels` say where k4OptHub has its code now. */
+function recordedBy(study: Fields, bindings: Binding[], levels: Level[]): Recorded[] {
   const code = Object.entries(part(study.implementations)).flatMap(([name, held]) => {
     const binding = bindings.find((each) => each.binding === name);
     return codeOf(part(part(held).source), binding?.implementation, `Code of ${name}`);
   });
   const own = strategiesOf(study).flatMap(({ strategy, at }) => {
     const name = `Strategy ${strategy.class} of level ${at + 1}`;
-    const settings = part(strategy.settings);
     return [
-      ...codeOf(part(strategy.source), strategies[at], name),
+      ...codeOf(part(strategy.source), levels[at]?.strategy, name),
       ...Object.entries(part(strategy.files)).map(([key, file]) => {
-        const given = said(settings[key]);
-        const isOutside = given !== null && /^[/~]/.test(given);
-        const path = given === null || isOutside ? null : resolve("", given);
-        return { path, name: `${key} of ${name}`, sha256: said(part(file).sha256), isOutside };
+        // the run does not say where it was
+        const path = levels[at]?.strategyFiles.get(key);
+        const sha256 = said(part(file).sha256);
+        return { path: path ?? null, name: `${key} of ${name}`, sha256, isOutside: path === null };
       }),
     ];
   });
@@ -206,7 +205,6 @@ export function compare(hub: Hub, study: Fields): Comparison {
     return { verdict: "unknown", files, repository, revision };
   }
 
-  const strategies = configuration.levels.map(({ strategy }) => strategy);
   const now = new Set([...configuration.files, ...problem.files]);
   const files = new Map<string, Compared>();
   const add = (change: Change, name: string) => {
@@ -214,7 +212,7 @@ export function compare(hub: Hub, study: Fields): Comparison {
   };
   const left: Recorded[] = [];
   const at = new Map<string, Recorded[]>();
-  for (const recorded of recordedBy(study, problem.bindings, strategies)) {
+  for (const recorded of recordedBy(study, problem.bindings, configuration.levels)) {
     const each = placed(recorded, now, checksums);
     if (each.path === null || !now.has(each.path)) left.push(each);
     else at.set(each.path, [...(at.get(each.path) ?? []), each]);

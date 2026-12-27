@@ -53,6 +53,14 @@ export interface Study extends Item {
 
 export type Reach = { parameter: string } & ({ values: Scalar[] } | { range: [number, number] });
 
+export interface Level {
+  searches: Reach[];
+  strategy: string | null;
+  /** The file each setting of a strategy of its own names; `null` for one not in k4OptHub. */
+  strategyFiles: Map<string, string | null>;
+  trials: number | null;
+}
+
 export interface Configuration {
   name: string;
   title: string | null;
@@ -65,7 +73,7 @@ export interface Configuration {
   events: Map<string, number>;
   fixed: Map<string, Scalar>;
   /** The study itself, and each level tuned within its trials. */
-  levels: { searches: Reach[]; strategy: string | null; trials: number | null }[];
+  levels: Level[];
   objectives: { binding: string; metric: string; title: string | null; direction: string }[];
   commands: string[];
   map: Plan | null;
@@ -241,6 +249,7 @@ function configuration(value: unknown, where: string): Configuration {
       return {
         searches: each(found, "searches", at, reach),
         strategy: optional(found.strategy, at, text),
+        strategyFiles: map(found.strategyFiles ?? {}, at, (file, of) => optional(file, of, text)),
         trials: optional(found.trials, at, finite),
       };
     }),
