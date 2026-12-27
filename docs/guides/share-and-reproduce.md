@@ -82,8 +82,9 @@ open **Run this trial yourself** in its details. Copy the command into a new bas
 It stops at the first step that fails: if that build is gone, for example, or if a folder of that name is there
 already. Then work in another directory, or rename the old folder.
 
-For a study you open from your own file, Studio lists the steps one by one, with the changed files to download
-from the page. It does so, too, where something is left to set by hand.
+Studio lists the steps one by one where a single command would not do: for a study you open from your own file,
+if k4opt changed files, which you then download from the page; where a value is left to set by hand; and where a
+step has no command.
 
 The settings are those of the trial. The results also depend on the software, the detector and the input
 files: a nightly build may have been replaced since.

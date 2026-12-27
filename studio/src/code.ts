@@ -15,7 +15,7 @@ const YAML =
 // of the commands Studio shows: programs, options, variables, and as comments what only joins them (a
 // list of checksums, too)
 const SHELL =
-  /(?<comment>\\$|&&|\||<<'END'|^END$|(?<=^|\s)[\da-f]{64}(?!\w))|(?<blank><[a-z][\w ]*>)|(?<word>"\$(?:\w+|\{[^"}]*\})")|(?<text>(?:'[^']*'|\\')+|"[^"]*")|(?<name>(?<=^|&& |\(|\|\n {2})[a-z]\w*(?= ))|(?<key>(?<=\s)--?[a-z][\w.-]*)|(?<number>(?<=[ =])[+-]?\d+(?:\.\d*)?(?:e[+-]?\d+)?(?=\s|$))/gim;
+  /(?<comment>\\$|&&|\||<<'END'|^END$|(?<=^|\s)[\da-f]{64}(?!\w))|(?<blank><[a-z][\w ]*>)|(?<word>"\$(?:\w+|\{[^"}]*\})")|(?<text>(?:'[^']*'|\\')+|"[^"]*")|(?<name>(?<=^|&& |; |\(|\|\n {2})[a-z]\w*(?= ))|(?<key>(?<=\s)--?[a-z][\w.-]*)|(?<number>(?<=[ =])[+-]?\d+(?:\.\d*)?(?:e[+-]?\d+)?(?=\s|$))/gim;
 
 const PATTERNS = { python: PYTHON, yaml: YAML, shell: SHELL };
 

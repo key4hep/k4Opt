@@ -119,14 +119,7 @@ function Whole({ run, text, study }: { run: Run; text: string; study: string }) 
       {files.length > 0 && (
         <p className="note">Downloads what k4Opt changed: {files.map(nameOf).join(", ")}.</p>
       )}
-      {files.map(
-        (file) =>
-          file.said && (
-            <p key={file.path} className="note">
-              {nameOf(file)}: {file.said}
-            </p>
-          ),
-      )}
+      <Doubts run={run} />
       {run.isNightly && <p className="note">{NIGHTLY}</p>}
       {steps.map((step) => (
         <Reused key={step.stage} step={step} study={study} />
@@ -134,6 +127,19 @@ function Whole({ run, text, study }: { run: Run; text: string; study: string }) 
     </>
   );
 }
+
+/** What is not known of the files that `run` downloads. */
+const Doubts = ({ run: { isFetching, files } }: { run: Run }) =>
+  files.map(
+    ({ path, content, said }) =>
+      isFetching &&
+      content !== null &&
+      said && (
+        <p key={path} className="note">
+          {nameOf({ path })}: {said}
+        </p>
+      ),
+  );
 
 function Steps({ run, study }: { run: Run; study: string }) {
   const { check, steps } = run;
@@ -145,6 +151,7 @@ function Steps({ run, study }: { run: Run; study: string }) {
     <ol>
       <li>
         <Command title="Prepare a folder" text={run.prepare} />
+        <Doubts run={run} />
         {run.isNightly && <p className="note">{NIGHTLY}</p>}
       </li>
       {files.length > 0 && (
@@ -190,7 +197,7 @@ const Reused = ({ step: { reused }, study }: { step: Step; study: string }) =>
     </p>
   );
 
-const nameOf = ({ path }: ChangedFile) => path.slice(path.lastIndexOf("/") + 1);
+const nameOf = ({ path }: Pick<ChangedFile, "path">) => path.slice(path.lastIndexOf("/") + 1);
 
 /** One file k4opt changed: to download, or what to change in it by hand. */
 function Changed({ file }: { file: ChangedFile }) {

@@ -199,21 +199,34 @@ describe("a trial run again", () => {
     const [found] = runsOf(readCommands(grid), STUDY, [0], `file://${published}`);
     expect(found).toMatchObject({ isFetching: true, check: null });
     const text = prepared(found?.whole ?? "", root);
-    const env = { PATH: `${bin}:${process.env.PATH}`, K4GEO: geo, CLDCONFIG: config };
+    // Python leaves out its assertions where it is told to optimize
+    const env = {
+      PATH: `${bin}:${process.env.PATH}`,
+      K4GEO: geo,
+      CLDCONFIG: config,
+      PYTHONOPTIMIZE: "1",
+    };
     const there = join(root, "trial-0-pi0_50gev");
     const bash = () => {
       rmSync(there, { recursive: true, force: true });
-      execFileSync("bash", ["-c", text], { cwd: root, env, encoding: "utf8", stdio: "pipe" });
+      const options = { cwd: root, env, encoding: "utf8", stdio: "pipe" } as const;
+      execFileSync("bash", ["--norc", "-c", text], options);
     };
     // one that cannot be downloaded, or is another, stops it before anything is simulated
     expect(bash).toThrow("curl");
     const other: Any = structuredClone(grid);
     for (const key of Object.keys(other.files)) other.files[key] += " ";
     writeFileSync(published, JSON.stringify(other));
-    expect(bash).toThrow("AssertionError");
+    expect(bash).toThrow("its checksum differs");
     expect(existsSync(join(there, "ddsim.ran"))).toBe(false);
     expect(readFileSync(join(there, BARREL), "utf8")).toBe("as released");
     writeFileSync(published, JSON.stringify(grid));
+    // a download that is broken off after all that is needed of it
+    const curl = join(bin, "curl");
+    writeFileSync(curl, `#!/bin/bash\ncat ${published}\nexit 18\n`, { mode: 0o755 });
+    expect(bash).toThrow();
+    expect(existsSync(join(there, "ddsim.ran"))).toBe(false);
+    rmSync(curl);
     bash();
     for (const { path, content } of found?.files ?? [])
       expect(readFileSync(join(there, path), "utf8")).toBe(content);

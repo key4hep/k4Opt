@@ -238,16 +238,18 @@ const FETCH = `import hashlib, json, pathlib, sys
 files = json.load(sys.stdin)["files"]
 for path, sha256 in zip(sys.argv[1::2], sys.argv[2::2]):
     data = files[sha256].encode()
-    assert hashlib.sha256(data).hexdigest() == sha256, path
+    if hashlib.sha256(data).hexdigest() != sha256:
+        sys.exit(f"{path}: not the file of this trial, its checksum differs")
     pathlib.Path(path).unlink(missing_ok=True)
     pathlib.Path(path).write_bytes(data)`;
 
-/** What puts `files`, which the commands' file at `address` holds, into the folder. */
+/** What puts `files`, which the commands' file at `address` holds, into the folder. It fails also where
+ * only `curl` does. */
 const download = (address: string, files: ChangedFile[]) =>
-  [
-    `curl -fsS ${quote(address)} |\n  python3 -c '${FETCH}'`,
+  `${[
+    `(set -o pipefail; curl -fsS ${quote(address)} |\n  python3 -c '${FETCH}'`,
     ...files.map(({ path, sha256 }) => `${path} ${sha256}`),
-  ].join(" \\\n  ");
+  ].join(" \\\n  ")})`;
 
 /** The value of a variable, `$NAME`, that has to have one: without it `$NAME/.` is the root of the disk. */
 const variable = (name: string) => `"\${${name.slice(1)}:?is not set}"`;

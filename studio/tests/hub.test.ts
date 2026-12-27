@@ -464,8 +464,10 @@ describe("code in colors", () => {
       "number -1",
       "key --all",
     ]);
-    const fetch = `curl -fsS https://a.org/x.json |\n  python3 -c 'if "a":\n  b' \\\n  x/y.xml ${"0a".repeat(32)}`;
+    const fetch = `(set -o pipefail; curl -fsS https://a.org/x.json |\n  python3 -c 'if "a":\n  b' \\\n  x/y.xml ${"0a".repeat(32)})`;
     expect(parts(fetch, "shell")).toEqual([
+      "name set",
+      "key -o",
       "name curl",
       "key -fsS",
       "comment |",

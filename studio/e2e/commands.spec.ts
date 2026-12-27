@@ -173,18 +173,18 @@ test.describe("of a published study", () => {
   const snapshot = digest(study);
   const file = JSON.stringify({ format: "k4opt.commands/1", snapshot, ...commands });
 
-  async function publish(page: Page, held: string) {
+  async function publish(page: Page, held: string, sha256 = digest(file)) {
     const asked: string[] = [];
     const entry = {
       ...listed,
       id,
       snapshot: { sha256: snapshot },
-      commands: { sha256: digest(file) },
+      commands: { sha256 },
     };
     const files: Record<string, string> = {
       "catalog.json": JSON.stringify({ format: "k4opt.catalog/1", studies: [entry] }),
       [`studies/${id}/snapshots/${snapshot.slice(0, 16)}.json`]: study,
-      [`studies/${id}/commands/${digest(file).slice(0, 16)}.json`]: held,
+      [`studies/${id}/commands/${sha256.slice(0, 16)}.json`]: held,
     };
     await page.route("**/data/**", (route) => {
       const path = new URL(route.request().url()).pathname.replace(/^.*\/data\//, "");
@@ -215,6 +215,25 @@ test.describe("of a published study", () => {
     await page.locator("tbody tr").filter({ hasText: /^1\D/ }).first().click();
     await expect(section(page)).toContainText("cd trial-1-pi0_50gev");
     expect(asked()).toBe(1);
+  });
+
+  test("a file to change by hand leaves the others downloaded, with what is not known of them", async ({
+    page,
+  }) => {
+    const left = structuredClone(commands);
+    const files = left.runs[id]["0"].pi0_50gev.files;
+    for (const [path, file] of Object.entries<object>(files))
+      Object.assign(
+        file,
+        path === "k4opt.opts.py" ? { check: "unverified" } : { text: null, check: "left_out" },
+      );
+    const held = JSON.stringify({ format: "k4opt.commands/1", snapshot, ...left });
+    await publish(page, held, digest(held));
+    await unfold(page);
+    await expect(steps(page)).toHaveCount(4);
+    await expect(steps(page).first()).toContainText("k4opt.opts.py: This run did not record");
+    await expect(steps(page).nth(1)).toContainText("Set by hand before you run");
+    await expect(page.getByRole("button", { name: /^Download k4opt/ })).toHaveCount(0);
   });
 
   test("others than those published are refused", async ({ page }) => {
