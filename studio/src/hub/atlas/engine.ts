@@ -900,7 +900,7 @@ export class Engine {
       return {
         ...{ name, ...seenAt(cloud.title, frame), cloud },
         letters: isApart ? 12 : frame.size === "few" ? 15 : 17,
-        color: isApart ? ink.muted : toneOf(ink, tone),
+        color: (isApart ? undefined : ink.names[tone]) ?? ink.muted,
         shown: isNear * (connected ? 0.35 : isApart ? 0.75 : 0.9),
       };
     });

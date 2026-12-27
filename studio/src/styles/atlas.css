@@ -729,12 +729,14 @@
     color: LinkText;
     forced-color-adjust: none;
   }
-  .atlas .sign[data-kind] {
-    --k: CanvasText;
-
+  .atlas .sign {
     forced-color-adjust: none;
   }
-  .atlas .sign:not([data-kind="study"]) {
+  /* the marks in the menu of colors show those */
+  .atlas .sign[data-kind]:not(.atlas-colors *) {
+    --k: CanvasText;
+  }
+  .atlas .sign:not([data-kind="study"], .atlas-colors *) {
     --core: Canvas;
   }
   :is(.hub-tabs [aria-current], .atlas-time > div)::after {

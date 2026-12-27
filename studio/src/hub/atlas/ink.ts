@@ -12,6 +12,8 @@ export type Ink = Record<(typeof NAMES)[number] | Kind, string> & {
   cores: Record<Kind, string>;
   /** The colors of the detectors. */
   tones: string[];
+  /** The same for their names, dark enough to read. */
+  names: string[];
   /** The light that shines from them. */
   auras: string[];
   /** A soft light in the color of each kind. */
@@ -31,6 +33,9 @@ function toward(other: string, color: string, share: number) {
   const mixed = a.map((each, i) => Math.round(each + ((b[i] ?? 0) - each) * share));
   return `#${mixed.map((each) => each.toString(16).padStart(2, "0")).join("")}`;
 }
+
+/** A color of a detector in the light theme, for its name. */
+export const nameTone = (tone: string) => toward("#000000", tone, 0.3);
 
 export function inkOf(element: HTMLElement): Ink {
   const css = getComputedStyle(element);
@@ -60,6 +65,7 @@ export function inkOf(element: HTMLElement): Ink {
       evaluator: gap("evaluator"),
     },
     tones,
+    names: isDark ? tones : tones.map(nameTone),
     auras: tones.map((tone) => lit(tone, 0.3)),
     glows: Object.fromEntries(
       KIND_NAMES.map((kind) => [kind, glow(lit(kinds[kind], 0.22))]),

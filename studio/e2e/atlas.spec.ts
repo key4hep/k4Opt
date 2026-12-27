@@ -620,6 +620,21 @@ test("the wheel loses nothing of a fast swipe, is soft in lines, and catches a t
   expect(near).toBeLessThan(far * 0.8);
 });
 
+test("the menu of colors shows them in high contrast, too", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce", forcedColors: "active" });
+  await page.goto("./?hub");
+  await page.getByRole("button", { name: "Colors" }).click();
+  const marks = page.locator('.atlas-colors .sign[data-kind="evaluator"]');
+  await expect(marks).toHaveCount(7);
+  const looks = await marks.evaluateAll((all) =>
+    all.map((each) => {
+      const css = getComputedStyle(each);
+      return css.backgroundColor + css.backgroundImage + css.color;
+    }),
+  );
+  expect(new Set(looks).size).toBeGreaterThan(4);
+});
+
 test("the colors of the Hub are the reader's choice, on every page and next time", async ({
   page,
 }) => {
