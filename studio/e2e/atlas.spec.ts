@@ -482,25 +482,27 @@ test("a long group shows its first entries, and all when asked", async ({ page }
 });
 
 test("a press stops the map where it is, and keeps the choice", async ({ page }) => {
+  await page.clock.install(); // so that the press comes while the map still moves
   await publish(page, many);
   await page.goto(`./?hub&focus=${encodeURIComponent(many.problems[3].key)}`);
   await expect(panel(page)).toBeVisible();
-  await page.waitForTimeout(1200);
+  await page.clock.pauseAt(Date.now() + 60_000);
+  await page.clock.runFor(3000);
   const spot = () => page.evaluate(() => history.state?.spot);
   const before = await spot();
   await page.getByRole("button", { name: "Show all" }).click();
   await page.mouse.move(30, 200);
-  await page.waitForTimeout(80);
+  await page.clock.runFor(120);
   await page.mouse.down();
   await page.mouse.up();
-  await page.waitForTimeout(400);
+  await page.clock.runFor(1500);
   const caught = await spot();
   expect(caught.isFitted).toBe(false);
   expect(caught.zoom).toBeLessThan(before.zoom);
   expect(focusOf(page)).toBe(many.problems[3].key);
   await page.reload();
   await expect(panel(page)).toBeVisible();
-  await page.waitForTimeout(400);
+  await page.clock.runFor(1500);
   expect((await spot()).zoom).toBeCloseTo(caught.zoom, 3);
 });
 
