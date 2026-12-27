@@ -44,9 +44,9 @@ Without `study`, the address is that of the list, and says what is searched, fil
 
 ## The Hub
 
-`?hub` lists what k4OptHub offers, with a tab for each kind (`&kind=evaluator`) and one search for all
-(`&q=photon`). `?hub=KEY` opens an entry, by the name of an evaluator, the file of a problem or of samples, or the
-directory of a study.
+`?hub` opens the map of what k4OptHub offers. Its list has a tab for each kind (`?hub&kind=evaluator`) and one search
+for all (`?hub&q=photon`). `?hub=KEY` opens an entry, by the name of an evaluator, the file of a problem or of
+samples, or the directory of a study.
 
 - **Everything comes from `hub.json`**, which [k4OptHub publishes](documentation.md#k4opthub-as-one-file) with each
   merge into its `main`. A new entry is in Studio soon after, without a change here.

@@ -1,5 +1,5 @@
 import { follow, isPlain } from "../links";
-import { ARRANGEMENTS, type Arrangement, linkToHub } from "./link";
+import { ARRANGEMENTS, type Arrangement, LIST } from "./link";
 
 const NAMES = { map: "Map", columns: "Columns", groups: "Groups" };
 
@@ -14,10 +14,10 @@ interface Props {
 export function Views({ at, linkOf, onView }: Props) {
   return (
     <nav className="views hub-views" aria-label="View" data-over>
-      {[null, ...ARRANGEMENTS].map((view) => (
+      {[...ARRANGEMENTS, null].map((view) => (
         <a
           key={view}
-          href={view === null ? linkToHub({ query: "", kind: "study" }) : linkOf(view)}
+          href={view === null ? LIST : linkOf(view)}
           aria-current={view === at ? "page" : undefined}
           onClick={(event) => {
             if (isPlain(event)) follow(event, () => view !== at && onView(view));

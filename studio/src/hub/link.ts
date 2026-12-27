@@ -1,4 +1,4 @@
-// The addresses of the Hub: a tab of its list, a search in it, and the page of one of its entries.
+// The addresses of the Hub: its map, a tab of its list, a search in it, and the page of one of its entries.
 
 import type { Kind } from "./read";
 
@@ -31,14 +31,19 @@ export function readHubLink(search: string): HubLink | null {
   if (key !== "") return { key };
   const query = asked.get("q") ?? "";
   const kind = ORDER.find((each) => each === asked.get("kind")) ?? null;
-  const view = ARRANGEMENTS.find((each) => each === asked.get("view"));
-  if (view) return { view, focus: asked.get("focus") || null, kind };
+  const isList = !asked.has("view") && (asked.has("q") || asked.has("kind"));
+  if (!isList) {
+    const view = ARRANGEMENTS.find((each) => each === asked.get("view")) ?? "map";
+    return { view, focus: asked.get("focus") || null, kind };
+  }
   return { query, kind: kind ?? (query.trim() === "" ? "study" : null) };
 }
 
+/** What the Hub opens with is the map, and its address says no more than that. */
 export function linkToHub(link: HubLink): string {
   if ("key" in link) return `?${new URLSearchParams({ hub: link.key })}`;
   if ("view" in link) {
+    if (link.view === "map" && link.focus === null && link.kind === null) return "?hub";
     const said = new URLSearchParams({ view: link.view });
     if (link.focus !== null) said.set("focus", link.focus);
     if (link.kind !== null) said.set("kind", link.kind);
@@ -47,9 +52,12 @@ export function linkToHub(link: HubLink): string {
   const { query, kind } = link;
   const said = new URLSearchParams();
   if (query !== "") said.set("q", query);
-  if (kind !== null && (kind !== "study" || query.trim() !== "")) said.set("kind", kind);
-  return said.size === 0 ? "?hub" : `?hub&${said}`;
+  if (kind !== null || said.size === 0) said.set("kind", kind ?? "study");
+  return `?hub&${said}`;
 }
+
+/** The list from its start. */
+export const LIST = linkToHub({ query: "", kind: "study" });
 
 /** Names the class of an evaluator in a file of that content, which imports files of the contents
  * `helpers` beside it. */

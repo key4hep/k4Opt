@@ -22,7 +22,7 @@ import {
   UsedIn,
 } from "../Connected";
 import { includedIn } from "../connections";
-import { linkToHub, type MapLink, ORDER } from "../link";
+import { LIST, linkToHub, type MapLink, ORDER } from "../link";
 import type { Place } from "../place";
 import { type Entry, entriesOf, type Hub, type Kind } from "../read";
 import { type Indexed, search } from "../search";
@@ -164,7 +164,7 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
       <Views
         at={view}
         linkOf={(view) => linkToHub({ ...at, view })}
-        onView={(to) => (to === null ? onGo("?hub") : move({ view: to }))}
+        onView={(to) => (to === null ? onGo(LIST) : move({ view: to }))}
       />
       {/* biome-ignore lint/a11y/noStaticElementInteractions: it is the links within that are followed */}
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: and Enter on a link is a click */}
