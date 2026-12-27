@@ -588,7 +588,7 @@ def test_explain_says_what_changes_in_the_geometry(tmp_path: Path) -> None:
     def said(geometry: object) -> list[str]:
         out = io.StringIO()
         render_problem(parse_problem(document | {"geometry": geometry}), out)
-        lines = [line.strip() for line in out.getvalue().splitlines()]
+        lines = [line.removeprefix("  ") for line in out.getvalue().splitlines()]
         start = "Geometry · for every candidate"
         if start not in lines:
             return []

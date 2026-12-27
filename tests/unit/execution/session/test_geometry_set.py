@@ -165,6 +165,44 @@ def test_a_dry_run_shows_what_is_written(
     assert not fake.calls  # a dry run simulates nothing
 
 
+def test_a_dry_run_shows_each_value_below_its_change(
+    problem_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    import io
+
+    from k4opt.optimization import load_study
+    from k4opt.optimization._evaluate import preview
+    from k4opt.optimization._report import render_preview
+    from tests.support.evaluators import implementations
+    from tests.support.studies import evaluation_study
+
+    doc: dict[str, Any] = yaml.safe_load(problem_file.read_text())
+    changes = [  # not in the order of their references
+        {"title": "World size", "set": SET},
+        {"title": "Idle", "set": {"ExtraConstant": "3*mm"}},
+    ]
+    doc["geometry"] = {"file": doc["geometry"], "changes": changes}
+    path = problem_file.with_name("two.yaml")
+    path.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    out = io.StringIO()
+    shown = preview(
+        load_study(evaluation_study(path)),
+        {RADIUS: 450.0},
+        implementations=implementations(cell_count()),
+    )
+    render_preview(shown, out)
+    lines = out.getvalue().splitlines()
+    world, idle = lines.index("World size"), lines.index("Idle")
+    assert world < idle
+    assert lines[world + 1].startswith("  constants.world_side (")
+    assert lines[world + 2] == f"    6100*mm -> {SET['world_side']}"
+    assert lines[idle + 1].startswith("  constants.ExtraConstant (")
+    assert lines[idle + 2].endswith(" -> 3*mm")
+    with EvaluationSession.open(path, [cell_count()]) as session:
+        warnings = "\n".join(session.warnings)
+    assert "geometry.changes[1].set sets constants.ExtraConstant, which no XML file" in warnings
+
+
 def test_a_constant_that_nothing_uses_is_warned_about(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:

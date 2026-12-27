@@ -819,9 +819,8 @@ def _geometry(spec: ProblemSpec) -> tuple[RenderableType, ...]:
         said = [_text(f"geometry.set writes {n} value{'' if n == 1 else 's'}")]
     if spec.geometry_description:
         said.insert(0, _text((" ".join(spec.geometry_description.split()), QUIET)))
-    return (
-        Group(_heading("Geometry", "for every candidate"), Padding(Group(*said), (0, 0, 0, 2))),
-    )
+    lines = [Padding(each, (0, 0, 0, 2), expand=False) for each in said]
+    return (Group(_heading("Geometry", "for every candidate"), *lines),)
 
 
 def _print(console: Console, *blocks: RenderableType) -> None:

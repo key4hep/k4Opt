@@ -849,7 +849,8 @@ def _written(geometry: object) -> object:
             return found
         del found["changes"]
         found["set"] = values
-    return found["file"] if found.keys() == {"file"} else found
+    alone = found.keys() == {"file"} and isinstance(found["file"], str)
+    return found["file"] if alone else found
 
 
 def _merged(changes: object) -> dict[str, str] | None:

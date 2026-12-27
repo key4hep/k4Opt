@@ -648,6 +648,7 @@ test("each geometry change is told in words, and opens to what is written", asyn
   await expect(layers).toBeVisible();
 
   // the same in the details of the map, whose folds are not those of the page
+  await expect(page.locator(".card.geometry")).toContainText("2 geometry modifications");
   await page.locator(".card.geometry").click();
   const details = page.locator("aside.details");
   await expect(details).toContainText("As many as fit.");

@@ -268,6 +268,7 @@ def test_what_the_author_says_is_no_part_of_what_two_problems_are_compared_by(
     "damaged",
     [
         {"set": {"world_side": "7*m"}},
+        {"file": {"file": MINI_COMPACT, "set": WORLD["set"]}},
         {"file": MINI_COMPACT, "changes": []},
         {"file": MINI_COMPACT, "changes": ["x"]},
         {"file": MINI_COMPACT, "changes": [{"title": "World", "set": ["world_side"]}]},
