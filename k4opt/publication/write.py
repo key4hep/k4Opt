@@ -88,7 +88,7 @@ def publish(
     published of the same snapshot stay. Raises
     :class:`PublicationError` if its authors say nothing of it (a study older than its title),
     what would be published looks like it holds a secret (the
-    software sheet included), its snapshot would not read back as a reader reads it
+    software sheet and the commands included), its snapshot would not read back as a reader reads it
     (:meth:`~k4opt.optimization.StudyResults.from_dict`, within the size and the number of JSON
     values a reader takes), the catalog is malformed, another publication holds its lock, or
     the catalog's entry of this study is further along (more trials, more of them ended, more
@@ -221,6 +221,11 @@ def _commands_file(
     """The file of the ``commands`` of the snapshot of ``study`` with the SHA-256 ``snapshot``:
     where it goes, and its bytes."""
     held = {"format": COMMANDS_FORMAT, "snapshot": snapshot, **commands}
+    found = exposed(held, "the commands'")
+    if found:
+        raise PublicationError(
+            f"{found[0].label} looks like it holds {found[0].what}; nothing was published"
+        )
     data = (jsonio.compact(held) + "\n").encode()
     if len(data) > MAX_COMMANDS_BYTES:
         raise PublicationError(

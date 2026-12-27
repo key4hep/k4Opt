@@ -101,6 +101,19 @@ test("values are named where a changed file is not there", async ({ page }) => {
   await expect(section(page)).toContainText("Ask the author which values k4Opt set in it.");
 });
 
+test("without any command there is nothing to prepare, only why", async ({ page }) => {
+  const none = structuredClone(commands);
+  none.runs[id]["0"].pi0_50gev.steps = [
+    { stage: "simulation", none: "path" },
+    { stage: "reconstruction", none: "events" },
+  ];
+  await open(page, { ...grid, commands: none });
+  await unfold(page);
+  await expect(section(page).getByText("No command:")).toHaveCount(2);
+  await expect(section(page)).not.toContainText("Prepare a folder");
+  await expect(section(page)).not.toContainText("Same settings.");
+});
+
 test("a file without commands has no such section, and one of no use says so", async ({ page }) => {
   await open(page, grid);
   await expect(section(page)).toHaveCount(0);

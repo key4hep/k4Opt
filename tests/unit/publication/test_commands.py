@@ -56,6 +56,16 @@ def test_those_published_stay_for_the_same_results_alone(
     assert publish(results, tmp_path).commands is None
 
 
+def test_commands_with_a_secret_are_refused_before_anything_is_written(
+    tmp_path: Path, results: StudyResults
+) -> None:
+    held = json.loads(json.dumps(COMMANDS))
+    held["commands"][0].append("--url=https://ada:" + "hunter2hunter2@example.org/x")
+    with pytest.raises(PublicationError, match=r"the commands' .*looks like it holds"):
+        publish(results, tmp_path, commands=held)
+    assert not (tmp_path / "studies").exists()
+
+
 def test_commands_too_large_are_refused_before_anything_is_written(
     tmp_path: Path, results: StudyResults, monkeypatch: pytest.MonkeyPatch
 ) -> None:
