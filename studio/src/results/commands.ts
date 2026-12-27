@@ -191,9 +191,9 @@ function preparation(folder: Record<string, unknown>, name: string): string {
   );
   const job = optional(folder.job, "a folder's job", text);
   return [
-    `source ${quote(setup)}`,
-    // each step only after the one before it: a folder left from another run stops it here, before its
-    // files are taken for those of this one
+    // each step only after the one before it: without its Key4hep the shell may still have another, and
+    // a folder left from another run has the files of that one
+    `source ${quote(setup)} &&`,
     `mkdir ${quote(name)} &&`,
     ...(job === null ? [] : [`cp -rL ${directory(job)}/. ${quote(name)}/ &&`]),
     `cd ${quote(name)} &&`,

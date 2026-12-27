@@ -41,6 +41,13 @@ function folder(): string {
   return path;
 }
 
+/** The preparation with a stand-in for its Key4hep, in `root`, whose setup ends with `status`. */
+function prepared(text: string, root: string, status = 0): string {
+  const setup = join(root, "setup.sh");
+  writeFileSync(setup, `return ${status}\n`);
+  return text.replace(/^source \S+/, `source ${setup}`);
+}
+
 describe("the text for the shell", () => {
   it("is read back by bash as the arguments it is of", () => {
     const argv = [
@@ -99,7 +106,7 @@ describe("a trial run again", () => {
 
   it("is prepared in a folder of its own, named by the way to it", () => {
     expect(run(0).prepare).toMatchInlineSnapshot(`
-      "source /cvmfs/sft-nightlies.cern.ch/lcg/views/devkey-head/Tue/x86_64-el9-gcc16-opt/setup.sh
+      "source /cvmfs/sft-nightlies.cern.ch/lcg/views/devkey-head/Tue/x86_64-el9-gcc16-opt/setup.sh &&
       mkdir trial-0-pi0_50gev &&
       cp -rL "$CLDCONFIG"/share/CLDConfig/. trial-0-pi0_50gev/ &&
       cd trial-0-pi0_50gev &&
@@ -137,8 +144,7 @@ describe("a trial run again", () => {
       chmodSync(join(bin, name), 0o755);
     }
     const found = run(0);
-    // the release is a stand-in
-    const prepare = found.prepare.split("\n").slice(1).join("\n");
+    const prepare = prepared(found.prepare, root);
     const env = { PATH: `${bin}:${process.env.PATH}`, K4GEO: geo, CLDCONFIG: config };
     const bash = (text: string, cwd: string) =>
       execFileSync("bash", ["-e", "-c", text], { cwd, env, encoding: "utf8", stdio: "pipe" });
@@ -167,7 +173,7 @@ describe("a trial run again", () => {
     const found = run(0, (data) => {
       if (job === null) data.folders[0].job = null;
     });
-    const prepare = found.prepare.split("\n").slice(1).join("\n");
+    const prepare = prepared(found.prepare, root);
     const env = { PATH: process.env.PATH, K4GEO: geo, CLDCONFIG: join(root, "config") };
     // as pasted into a shell, which goes on after a command that failed
     const bash = () =>
@@ -180,6 +186,23 @@ describe("a trial run again", () => {
     expect(bash).toThrow("File exists");
     expect(readdirSync(there).sort()).toEqual(before);
     if (job !== null) expect(readFileSync(join(there, "settings"), "utf8")).toBe("first");
+  });
+
+  it.each(["gone", "failed", "without a detector"])("stops where its Key4hep is %s", (what) => {
+    const root = folder();
+    // what the shell has from another setup, which would do
+    const [geo, config] = [join(root, "geo"), join(root, "config")];
+    mkdirSync(join(geo, "FCCee/CLD/compact/CLD_o2_v09"), { recursive: true });
+    mkdirSync(join(config, "share/CLDConfig"), { recursive: true });
+    const prepare = prepared(run(0).prepare, root, what === "failed" ? 1 : 0);
+    if (what === "gone") rmSync(join(root, "setup.sh"));
+    const other = { K4GEO: geo, CLDCONFIG: config };
+    const env = { PATH: process.env.PATH, ...(what === "without a detector" ? {} : other) };
+    const bash = () => execFileSync("bash", ["-c", prepare], { cwd: root, env, stdio: "pipe" });
+    expect(bash).toThrow();
+    expect(existsSync(join(root, "trial-0-pi0_50gev/geometry/FCCee"))).toBe(false);
+    if (what !== "without a detector")
+      expect(existsSync(join(root, "trial-0-pi0_50gev"))).toBe(false);
   });
 
   it("names the values to set where a file is not there, and does not check for it", () => {
