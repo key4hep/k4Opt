@@ -11,6 +11,7 @@ import { inputsOf } from "../figure/effects";
 import type { Theme } from "../figure/figure";
 import { axesOf, hasLines, shadeOf } from "../figure/parallel";
 import { EVERYTHING, type Filter, matchingOf } from "../filter";
+import type { Aim } from "../map/trials";
 import type { Sorting } from "../results/columns";
 import type { Averages } from "../results/effects";
 import { type Level, placeOf } from "../results/levels";
@@ -44,6 +45,8 @@ interface Props {
   onView: (view: View) => void;
   /** What a link asks for: anew each time a link is followed. */
   asked: Asked | null;
+  /** What the map leads to: another object each time. */
+  aim: Aim | null;
   /** Called with the view that is shown, of whichever study. */
   onShown: (view: View) => void;
   averages: Averages;
@@ -65,12 +68,13 @@ export const viewAsked = (asked: Asked, view: View): View =>
 
 /** The levels of one file, one at a time, each as the reader left it. Nothing here outlives the file:
  * the next one starts whole. */
-export function Explorer({ view, onView, asked, onShown, ...props }: Props) {
+export function Explorer({ view, onView, asked, aim, onShown, ...props }: Props) {
   const { results } = props.level;
   const { id } = results;
   const quantities = useMemo(() => quantitiesOf(results), [results]);
   const [explored, setExplored] = useState<ReadonlyMap<string, Exploration>>(() => new Map());
   const [followed, setFollowed] = useState(asked);
+  const [reached, setReached] = useState<Aim | null>(null);
   const views = useMemo(() => viewsOf(results, quantities), [results, quantities]);
   const chosen = explored.get(id) ?? {
     ...firstAxes(quantities),
@@ -90,6 +94,14 @@ export function Explorer({ view, onView, asked, onShown, ...props }: Props) {
     setFollowed(asked);
     if (asked)
       setExplored(new Map(explored).set(id, { ...chosen, view: viewAsked(asked, chosen.view) }));
+  }
+  if (aim !== null && aim !== reached && aim.study === id) {
+    setReached(aim);
+    const y = `objective:${aim.objective}`;
+    if (aim.objective !== null && quantities.some((q) => q.key === y)) {
+      const x = chosen.x === y ? chosen.y : chosen.x;
+      setExplored(new Map(explored).set(id, { ...chosen, x, y, view: "scatter" }));
+    }
   }
   const shown = views.includes(chosen.view) ? chosen.view : "scatter";
   useEffect(() => onShown(shown), [onShown, shown]);
@@ -126,7 +138,7 @@ function viewsOf(results: Results, quantities: Quantity[]): View[] {
   ];
 }
 
-interface TrialsProps extends Omit<Props, "view" | "onView" | "asked" | "onShown"> {
+interface TrialsProps extends Omit<Props, "view" | "onView" | "asked" | "aim" | "onShown"> {
   quantities: Quantity[];
   views: View[];
   chosen: Exploration;

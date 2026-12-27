@@ -1376,6 +1376,88 @@
   white-space: nowrap;
 }
 
+.details td button,
+.details dd button:not(.square) {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--map-text);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+}
+.details td button:hover,
+.details dd button:not(.square):hover {
+  text-decoration: underline;
+}
+.details dd small {
+  display: block;
+  color: var(--map-muted);
+  overflow-wrap: anywhere;
+}
+.details .whole {
+  white-space: nowrap;
+}
+.details .copy {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+.details .copy svg {
+  width: 14px;
+  height: 14px;
+}
+.map .details p.goal {
+  margin: 0 0 12px;
+  color: var(--map-text);
+  font-size: 13px;
+}
+/* The trial and the sample shown */
+.details .pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  margin-top: 12px;
+  font-weight: 640;
+}
+.details .pick select {
+  max-width: 100%;
+  height: 28px;
+  padding: 0 4px 0 6px;
+  appearance: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--map-card);
+  color: var(--map-text);
+  font: inherit;
+  font-weight: 560;
+}
+.details .pick small {
+  color: var(--map-muted);
+  font-weight: 400;
+}
+.map .details .candidate {
+  margin: 6px 0 8px;
+  color: var(--map-text);
+}
+.details .statistics {
+  margin-top: 18px;
+  font-size: 12.5px;
+}
+.details .statistics summary {
+  cursor: pointer;
+  font-weight: 640;
+}
+.details .statistics summary span {
+  color: var(--map-muted);
+  font-weight: 400;
+}
+.details .statistics dl {
+  margin: 6px 0 0;
+}
+
 /* On a phone: one card below the other */
 .stack {
   display: flex;

@@ -102,6 +102,9 @@ export interface End {
   title: string;
   /** The label of the metric, as the trials record it: `[sample/]evaluator/stage/metric`. */
   label: string;
+  /** The evaluator and the metric of it that it asks for, as the study names them. */
+  evaluator: string;
+  metric: string;
   /** The sample it is measured on, if of one. */
   sample: string | null;
   /** All its definition says but the sample: the same for two that ask the same of two samples. */
@@ -200,6 +203,8 @@ export interface Model {
   metrics: Map<string, { stage: string; metric: string; unit: string }[]>;
   /** The class that implements each evaluator. */
   classes: Map<string, string>;
+  /** The file each evaluator is from: its SHA-256, and the commit of it, where they are recorded. */
+  sources: Map<string, { sha256: string | null; commit: string | null; isChanged: boolean }>;
   /** The trials the top study recorded, and how many it had. */
   tried: Tried[];
 }
@@ -255,10 +260,6 @@ const number = (value: unknown) =>
 
 /** A value to choose from, or a fixed one, as the results write it: rounded, it could be another's. */
 const exactly = (value: unknown) => exact(value as Scalar);
-
-/** What a trial has of `param`: rounded if it is of a range, but one of the values listed as it is. */
-export const triedText = (param: Param, value: unknown): string =>
-  param.range && typeof value === "number" ? String(+value.toPrecision(4)) : exactly(value);
 
 /** A unit as it is written beside a value; none for a pure number. */
 export function unitOf(unit: unknown): string {
@@ -316,7 +317,7 @@ function labelsOf(titles: string[], names: string[]): string[] {
   return new Set(titles).size === titles.length ? titles : names;
 }
 
-const GLYPHS: Record<string, string> = {
+export const GLYPHS: Record<string, string> = {
   gamma: "γ",
   pi0: "π⁰",
   "pi-": "π⁻",
@@ -350,9 +351,18 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
 
   const metrics = new Map<string, { stage: string; metric: string; unit: string }[]>();
   const classes = new Map<string, string>();
+  const sources: Model["sources"] = new Map();
   for (const [name, value] of Object.entries(fields(study.implementations ?? {}, "evaluators"))) {
     const held = fields(value, `the evaluator ${name}`);
     if (typeof held.class === "string") classes.set(name, held.class);
+    const source = fields(held.source ?? {}, `the source of ${name}`);
+    const revision = fields(source.revision ?? {}, `the revision of ${name}`);
+    const said = (value: unknown) => (typeof value === "string" ? value : null);
+    sources.set(name, {
+      sha256: said(source.sha256),
+      commit: said(revision.commit),
+      isChanged: revision.dirty === true,
+    });
     metrics.set(
       name,
       list(held.metrics ?? [], `the metrics of ${name}`).map((entry) => {
@@ -523,6 +533,8 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
     const { sample, ...rest } = held;
     const about = {
       label: labelOf(held),
+      evaluator: String(held.evaluator),
+      metric: String(held.metric),
       sample: typeof sample === "string" ? sample : null,
       asks: canonical([node.kind, rest]),
     };
@@ -773,6 +785,7 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
     loops,
     metrics,
     classes,
+    sources,
     geometry: {
       ...geometry,
       key: "geometry",

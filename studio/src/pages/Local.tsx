@@ -11,7 +11,7 @@ import { selectedOf, useOpening } from "../useOpening";
  * here stays in the browser, and nothing of it is kept or put into the address. */
 export function Local() {
   const [theme, setTheme] = useTheme();
-  const { shown, problem, setProblem, isBusy, open, go, see, select } = useOpening<null>();
+  const { shown, problem, setProblem, isBusy, open, go, see, select, pick } = useOpening<null>();
   const openFile = useCallback(
     (file: File) =>
       void open(async () => {
@@ -53,6 +53,7 @@ export function Local() {
       {shown && averages ? (
         <StudyView
           top={shown.top}
+          levels={shown.levels}
           level={shown.level}
           opening={shown.opening}
           view={shown.view}
@@ -60,7 +61,10 @@ export function Local() {
           averages={averages}
           theme={theme}
           selected={selectedOf(shown)}
+          trials={shown.trials}
+          chosen={shown.chosen}
           onSelect={select}
+          onPick={pick}
           onGo={go}
           title={<h1>{shown.top.title ?? shortName(shown.top)}</h1>}
           origin={{

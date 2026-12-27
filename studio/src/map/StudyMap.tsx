@@ -65,6 +65,7 @@ import {
   thingsOf,
   traceOf,
 } from "./model";
+import type { Reader } from "./trials";
 
 const phone = window.matchMedia("(max-width: 760px)");
 // within a page, also where the canvas would be too small to read, or a swipe on it held the page
@@ -93,10 +94,12 @@ interface Props {
   isShown: boolean;
   /** Within a page that scrolls: as high as the study needs, and the wheel moves the page. */
   isInPage?: boolean;
+  /** The trials of the study, and which are selected; none of a study that did not run. */
+  reader?: Reader;
 }
 
 /** The map of a study, and the details of what is selected on it. */
-export function StudyMap({ model, theme, isShown, isInPage = false }: Props) {
+export function StudyMap({ model, theme, isShown, isInPage = false, reader }: Props) {
   const isPhone = useMatch(isInPage ? small : phone);
   const [selected, setSelected] = useState<string | null>(null);
   const [way, setWay] = useState<Way>("both");
@@ -169,6 +172,7 @@ export function StudyMap({ model, theme, isShown, isInPage = false }: Props) {
           onClose={close}
           way={way}
           onWay={setWay}
+          reader={reader}
         />
       )}
     </section>
