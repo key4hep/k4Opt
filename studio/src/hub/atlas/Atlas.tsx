@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Icon } from "../../components/Icon";
 import type { Theme } from "../../figure/figure";
 import { count } from "../../results/format";
 import { useEscape } from "../../useEscape";
@@ -97,15 +96,8 @@ export function Atlas(props: Props) {
     else if (isBeside) requestAnimationFrame(() => title.current?.focus({ preventScroll: true }));
   };
   const keep = () => onPlace(placeNow());
-  // while the map moves, what lies below the panel is not softened anew for every frame: styles/atlas.css
-  const moving = useRef(0);
-  const stir = () => {
-    clearTimeout(moving.current);
-    main.current?.setAttribute("data-moving", "true");
-    moving.current = window.setTimeout(() => main.current?.removeAttribute("data-moving"), 160);
-  };
-  const latest = useRef({ choose, keep, stir });
-  latest.current = { choose, keep, stir };
+  const latest = useRef({ choose, keep });
+  latest.current = { choose, keep };
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: what it shows later is told below
   useLayoutEffect(() => {
@@ -127,7 +119,6 @@ export function Atlas(props: Props) {
               : `${KINDS[mark.kind].one}: ${mark.title}. ${count(degreeOf(mark), "connection")}.`,
           ),
         onMoved: () => {
-          latest.current.stir();
           clearTimeout(timer);
           const { href } = window.location;
           timer = window.setTimeout(() => {
@@ -150,7 +141,6 @@ export function Atlas(props: Props) {
   const keptAt = useRef(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: that it is another day is all it needs
   useEffect(() => {
-    latest.current.stir();
     const { href } = window.location;
     const keepDay = () => {
       if (href !== window.location.href) return;
@@ -232,12 +222,11 @@ export function Atlas(props: Props) {
       )}
       <div className="atlas-legend" data-over>
         {/* biome-ignore lint/a11y/useSemanticElements: no fields */}
-        <div className="glass" role="group" aria-label="Highlight">
+        <div role="group" aria-label="Highlight">
           {ORDER.map((each) => (
             <button
               key={each}
               type="button"
-              data-kind={each}
               aria-pressed={kind === each}
               onClick={() => {
                 setPast([]);
@@ -257,10 +246,9 @@ export function Atlas(props: Props) {
         )}
       </div>
       {/* biome-ignore lint/a11y/useSemanticElements: no fields */}
-      <div className="atlas-zoom glass" role="group" aria-label="Zoom" data-over>
+      <div className="atlas-zoom" role="group" aria-label="Zoom" data-over>
         <button type="button" onClick={() => engine.current?.all()}>
-          <Icon name="expand" />
-          <span>Show all</span>
+          Show all
         </button>
         <button type="button" aria-label="Zoom out" onClick={() => engine.current?.zoom(1 / 1.6)}>
           −

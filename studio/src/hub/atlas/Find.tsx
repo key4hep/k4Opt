@@ -54,7 +54,7 @@ export function Find(props: Props) {
   };
   const all = linkToHub({ query, kind: null });
   return (
-    <div className="atlas-find glass" data-over data-asked={isAsked}>
+    <div className="atlas-find" data-over data-asked={isAsked}>
       <label>
         <Icon name="search" />
         <input

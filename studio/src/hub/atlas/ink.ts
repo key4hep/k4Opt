@@ -1,7 +1,6 @@
 // The colors of the map, from styles/atlas.css, and the marks drawn in them.
 
 import type { Kind } from "../read";
-import { smooth } from "./camera";
 
 export const FONT = '"Inter Variable", ui-sans-serif, system-ui, sans-serif';
 const NAMES = ["bg", "text", "soft", "muted", "quiet", "cast", "paper"] as const;
@@ -15,8 +14,6 @@ export type Ink = Record<(typeof NAMES)[number] | Kind, string> & {
   shade: HTMLCanvasElement;
   /** A soft light in the color of each kind. */
   glows: Record<Kind, HTMLCanvasElement>;
-  /** The marks drawn so far, by kind and size. */
-  marks: Map<string, HTMLCanvasElement>;
 };
 
 /** `color`, written `#rrggbb` or `#rgb`, let through by `share`. */
@@ -24,13 +21,6 @@ export const alpha = (color: string, share: number) => `rgba(${rgb(color).join("
 export function rgb(color: string) {
   const all = color.length === 4 ? color.replace(/[^#]/g, "$&$&") : color; // the build shortens it
   return [1, 3, 5].map((i) => Number.parseInt(all.slice(i, i + 2), 16)) as [number, number, number];
-}
-
-/** `color` on its way to `other`, written `#rrggbb`. */
-export function mixed(color: string, other: string, share: number) {
-  const [from, to] = [rgb(color), rgb(other)];
-  const two = (value: number) => Math.round(value).toString(16).padStart(2, "0");
-  return `#${from.map((value, i) => two(value + ((to[i] ?? 0) - value) * share)).join("")}`;
 }
 
 export function inkOf(element: HTMLElement): Ink {
@@ -49,7 +39,6 @@ export function inkOf(element: HTMLElement): Ink {
     isDark: css.colorScheme === "dark",
     shade: shade(read("cast")),
     tones: [0, 1, 2, 3, 4].map((i) => read(`tone-${i}`)),
-    marks: new Map(),
     glows: Object.fromEntries(KIND_NAMES.map((kind) => [kind, glow(kinds[kind])])) as Ink["glows"],
   };
 }
@@ -89,7 +78,7 @@ function shade(color: string): HTMLCanvasElement {
 
 /** A disc, a ring, a target or a donut: the kinds differ without their colors, too. `KindMark` draws
  * the same ones for the page. */
-function flatMark(
+export function drawMark(
   g: CanvasRenderingContext2D,
   ink: Ink,
   kind: Kind,
@@ -112,7 +101,11 @@ function flatMark(
     g.strokeStyle = ink[kind];
     g.stroke();
   };
-  if (!ink.isDark) disc(r + Math.min(2, 0.5 + r * 0.12), ink.paper); // a white rim
+  if (!ink.isDark) {
+    // it lies on the paper, with a white rim
+    g.drawImage(ink.shade, x - r * 1.75, y - r * 1.75 + r * 0.28 + 0.5, r * 3.5, r * 3.5);
+    disc(r + Math.min(2, 0.5 + r * 0.12), ink.paper);
+  }
   if (kind === "study") return disc(r * 0.88, ink.study);
   if (r < 3.2 && kind !== "problem") return disc(r * 0.9, ink[kind]);
   disc(r * 0.9, ink.isDark ? ink.bg : ink.paper);
@@ -122,45 +115,4 @@ function flatMark(
     disc(r * 0.52, ink.samples);
     ring(r * 0.92, Math.max(1, r * 0.14));
   }
-}
-
-/** A mark in the light that comes from the upper left, as all on the map: like glass in the dark, on
- * paper like a pin with its shadow. */
-export function drawMark(
-  g: CanvasRenderingContext2D,
-  ink: Ink,
-  kind: Kind,
-  x: number,
-  y: number,
-  r: number,
-) {
-  const size = Math.max(2, Math.round(r * 4) / 4);
-  const half = Math.ceil(size * 2.1 + 3);
-  const id = `${kind}${size}`;
-  let image = ink.marks.get(id);
-  if (!image) {
-    const [canvas, on] = sheet(4 * half, 4 * half); // for sharp screens
-    on.scale(2, 2);
-    on.translate(half, half);
-    flatMark(on, ink, kind, 0, 0, size);
-    on.globalCompositeOperation = "source-atop";
-    // a slope of light, hardly any on a small one: that has to be bright and clear
-    const share = smooth(3, 9, size);
-    const light = on.createLinearGradient(-size * 0.7, -size * 0.7, size * 0.7, size * 0.7);
-    light.addColorStop(0, `rgba(255,255,255,${share * (ink.isDark ? 0.42 : 0.3)})`);
-    light.addColorStop(0.5, "rgba(255,255,255,0)");
-    light.addColorStop(0.51, alpha(ink.cast, 0));
-    light.addColorStop(1, alpha(ink.cast, share * (ink.isDark ? 0.34 : 0.22)));
-    on.fillStyle = light;
-    on.fillRect(-half, -half, 2 * half, 2 * half);
-    if (!ink.isDark) {
-      on.globalCompositeOperation = "destination-over";
-      const wide = size * 1.8;
-      on.drawImage(ink.shade, size * 0.22 - wide, size * 0.34 + 0.5 - wide, 2 * wide, 2 * wide);
-    }
-    image = canvas;
-    ink.marks.set(id, image);
-  }
-  const wide = half * (r / size);
-  g.drawImage(image, x - wide, y - wide, 2 * wide, 2 * wide);
 }

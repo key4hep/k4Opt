@@ -1,10 +1,9 @@
 // The soft area around the entries of a detector: where they are dense enough.
 
-import { clamp } from "./camera";
-import { type Ink, toneOf } from "./ink";
+import { clamp, smooth } from "./camera";
+import { type Ink, rgb, sheet, toneOf } from "./ink";
 import type { Network } from "./network";
 import type { Area, Plan, Point } from "./places";
-import { reliefOf } from "./relief";
 
 /** From this density on, a place is seen as within the area. */
 export const EDGE = 0.34;
@@ -46,7 +45,7 @@ export function densityOf(
     for (let j = Math.max(0, Math.floor(cy - far)); j < Math.min(rows, cy + far); j++)
       for (let i = Math.max(0, Math.floor(cx - far)); i < Math.min(columns, cx + far); i++) {
         const at = j * columns + i;
-        const by = weight * Math.max(0, Math.exp(-((i - cx) ** 2 + (j - cy) ** 2) * scale) - 0.011);
+        const by = weight * Math.exp(-((i - cx) ** 2 + (j - cy) ** 2) * scale);
         values[at] = (values[at] ?? 0) + by;
       }
   };
@@ -125,7 +124,6 @@ export function addLine(path: Pick<Path2D, "moveTo" | "lineTo" | "closePath">, l
 
 /** The heights at which an area on paper gets a deeper color, from its border inwards. */
 const HEIGHTS = [EDGE, 0.85, 1.7];
-const SHALLOWS = { few: [0.27, 0.215, 0.17], some: [0.26, 0.2, 0.15], many: [0.2, 0.11, 0.055] };
 
 /** An area as a picture at its place, and the place of its name: close above its entries. */
 export interface Cloud {
@@ -139,12 +137,8 @@ export interface Cloud {
   /** Those of its entries that are there, and of all others: another picture is for others. */
   id: string;
   isEmpty: boolean;
-  /** Made in a hurry, while days are played. */
-  isBrief: boolean;
-  /** Its border and, on paper, the lines of equal height within. */
+  /** On paper, in the light theme: its border and the lines of equal height within. */
   heights: Path2D[];
-  /** The lines around its coast, as on a printed map. */
-  shallows: Path2D[];
 }
 
 /** Tells the pictures of an area on different days apart: by the entries that shape it. */
@@ -161,15 +155,30 @@ export function cloudOf(
   network: Network,
   ink: Ink,
   there: ReadonlySet<string>,
-  isBrief: boolean,
 ): Cloud {
   const isThere = (key: string) => there.has(key);
   const { x, y, cell, columns, rows, values } = densityOf(area, plan, network, isThere);
-  const { isDark, cast } = ink;
-  const image = reliefOf({
-    ...{ values, columns, rows, cell, reach: REACH[network.size], edge: EDGE },
-    ...{ color: toneOf(ink, area.tone), cast, isDark, isFlat: area.tone === null, isBrief },
+  const [image, g] = sheet(columns, rows);
+  const data = g.createImageData(columns, rows);
+  const color = rgb(toneOf(ink, area.tone));
+  const { isDark } = ink;
+  const shadow = rgb(ink.cast);
+  values.forEach((value, i) => {
+    if (!isDark) {
+      const share =
+        area.tone === null
+          ? 0
+          : 0.17 * smooth({ few: 0.18, some: 0.14, many: 0.04 }[network.size], EDGE, value);
+      data.data.set([...shadow, 255 * share], i * 4);
+      return;
+    }
+    const within = smooth(EDGE, 0.56, value);
+    const edge = within * (1 - smooth(0.56, 0.95, value));
+    const deep = smooth(0.8, 3.2, value);
+    const share = within * 0.1 + edge * 0.13 + deep * 0.09 + 0.05 * smooth(0.02, 0.4, value);
+    data.data.set([...color, 255 * share * (area.tone === null ? 0.45 : 1)], i * 4);
   });
+  g.putImageData(data, 0, 0);
   const seen = area.keys.filter(isThere);
   /** The upper border of the area between two places. */
   const topOf = (from: number, to: number) => {
@@ -181,15 +190,6 @@ export function cloudOf(
     );
     return at < 0 ? null : y + Math.floor(at / columns) * cell;
   };
-  const pathAt = (level: number) => {
-    const path = new Path2D();
-    for (const line of contoursOf(values, columns, level))
-      addLine(
-        path,
-        line.map((point) => ({ x: x + point.x * cell, y: y + point.y * cell })),
-      );
-    return path;
-  };
   return {
     area,
     image,
@@ -199,10 +199,19 @@ export function cloudOf(
     h: rows * cell,
     title: titleOf(seen.length > 0 ? { ...area, keys: seen } : area, plan, network, topOf),
     id: cloudId(area, plan, network, there),
-    isBrief,
     isEmpty: seen.length === 0,
-    heights: (isDark ? [EDGE] : HEIGHTS).map(pathAt),
-    shallows: isDark || area.tone === null ? [] : SHALLOWS[network.size].map(pathAt),
+    heights: isDark
+      ? []
+      : HEIGHTS.map((level) => {
+          const path = new Path2D();
+          for (const line of contoursOf(values, columns, level)) {
+            addLine(
+              path,
+              line.map((point) => ({ x: x + point.x * cell, y: y + point.y * cell })),
+            );
+          }
+          return path;
+        }),
   };
 }
 

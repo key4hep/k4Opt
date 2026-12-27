@@ -2,10 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { count } from "../../results/format";
 import { ORDER } from "../link";
 import type { Hub } from "../read";
-import { barsOf, dateText, type Period, ticksOf } from "./time";
+import { barsOf, dateText, type Period } from "./time";
 
-/** How many bars there are, on a phone and on a wider screen. */
-const BARS = [48, 96] as const;
+const BARS = 36;
 /** How long the whole period plays, in ms. */
 const LENGTH = 14_000;
 
@@ -60,17 +59,15 @@ export function Timeline({ hub, period, day, entries, onDay }: Props) {
     element?.addEventListener("wheel", turn, { passive: false });
     return () => element?.removeEventListener("wheel", turn);
   }, [days]);
-  const [n] = useState(() => BARS[window.innerWidth > 760 ? 1 : 0]);
-  const bars = useMemo(() => barsOf(hub, period, n), [hub, period, n]);
+  const bars = useMemo(() => barsOf(hub, period, BARS), [hub, period]);
   const most = Math.max(...bars.map((bar) => ORDER.reduce((sum, kind) => sum + bar[kind], 0)));
-  const ticks = useMemo(() => ticksOf(period), [period]);
   const date = dateText(period, day);
   const said = count(entries, "entry", "entries");
   return (
     // biome-ignore lint/a11y/useSemanticElements: no fields of a form
     <div
       ref={strip}
-      className="atlas-time glass"
+      className="atlas-time"
       role="group"
       aria-label="The Hub over time"
       data-over
@@ -78,7 +75,7 @@ export function Timeline({ hub, period, day, entries, onDay }: Props) {
     >
       <button
         type="button"
-        className="atlas-play"
+        className="button square quiet"
         aria-label={isPlaying ? "Pause" : "Play"}
         title={isPlaying ? "Pause" : "Play"}
         onClick={() => {
@@ -96,7 +93,7 @@ export function Timeline({ hub, period, day, entries, onDay }: Props) {
         <span>{said}</span>
       </p>
       <div>
-        <svg viewBox={`0 0 ${n} ${most}`} preserveAspectRatio="none" aria-hidden="true">
+        <svg viewBox={`0 0 ${BARS} ${most}`} preserveAspectRatio="none" aria-hidden="true">
           {bars.flatMap((bar, i) => {
             let top = most;
             return ORDER.map((kind) => {
@@ -105,18 +102,13 @@ export function Timeline({ hub, period, day, entries, onDay }: Props) {
                 <rect
                   // biome-ignore lint/suspicious/noArrayIndexKey: a bar is its place
                   key={`${i}${kind}`}
-                  {...{ x: i + 0.17, y: top, width: 0.66, height: bar[kind] }}
+                  {...{ x: i + 0.08, y: top, width: 0.84, height: bar[kind] }}
                   fill={`var(--${kind})`}
                 />
               );
             });
           })}
         </svg>
-        {ticks.map(({ day, name, isYear }) => (
-          <i key={day} data-year={isYear} style={{ left: `${(day / days) * 100}%` }}>
-            {name}
-          </i>
-        ))}
         <input
           ref={slider}
           type="range"
@@ -133,7 +125,7 @@ export function Timeline({ hub, period, day, entries, onDay }: Props) {
       </div>
       <button
         type="button"
-        className="atlas-now"
+        className="button"
         disabled={day === days}
         onClick={() => {
           setPlaying(false);

@@ -1,7 +1,7 @@
-// How the map moves. Every movement can be caught and led elsewhere at any time: a new one takes over
+// How the map is moved. Every flight can be caught and led elsewhere at any time: a new one takes over
 // the speed of the one before.
 
-import { between, type Camera, clamp, type Dot, type Frame, mix, smooth } from "./camera";
+import { between, type Camera, clamp, type Frame, mix, smooth } from "./camera";
 import type { Point } from "./places";
 
 /** How fast the camera moves, in pixels per ms, and its zoom, as the logarithm per ms. */
@@ -111,37 +111,17 @@ export function flown(
   return pathOf(pushed(flight.from, flight.speed, since, frame), to, frame).at(leave(t));
 }
 
-/** Draws an entry to its place, the more connected ones more slowly, and without swinging past it.
- * Gives how far it still is. */
-export function spring(dot: Dot, ms: number): number {
-  const { to, speed, radius } = dot;
-  const pull = 0.0155 - 0.0055 * clamp((radius - 8) / 24, 0, 1);
-  const left = Math.exp(-pull * ms);
-  const [dx, dy] = [dot.x - to.x, dot.y - to.y];
-  const [ax, ay] = [(speed.x + pull * dx) * ms, (speed.y + pull * dy) * ms];
-  dot.x = to.x + (dx + ax) * left;
-  dot.y = to.y + (dy + ay) * left;
-  dot.speed = { x: (speed.x - pull * ax) * left, y: (speed.y - pull * ay) * left };
-  return Math.max(Math.abs(dot.x - to.x), Math.abs(dot.y - to.y));
-}
-
 /** A line on the screen: its start, two points that bend it, and its end. */
 export type Curve = [number, number, number, number, number, number, number, number];
 
-/** The piece of a line between two shares of its way. */
-export function pieceOf(curve: Curve, from: number, to: number): Curve {
-  const [ax, ay, bx, by, cx, cy, dx, dy] = curve;
-  const on = (a: number, b: number, c: number, d: number, s: number, t: number, u: number) => {
-    const [ab, bc, cd] = [mix(a, b, s), mix(b, c, s), mix(c, d, s)];
-    return mix(mix(ab, bc, t), mix(bc, cd, t), u);
-  };
-  const at = (s: number, t: number, u: number) =>
-    [on(ax, bx, cx, dx, s, t, u), on(ay, by, cy, dy, s, t, u)] as const;
-  return [...at(from, from, from), ...at(from, from, to), ...at(from, to, to), ...at(to, to, to)];
-}
-
 /** The first `share` of a line. */
-export const partOf = (curve: Curve, share: number) => pieceOf(curve, 0, share);
+export function partOf([x0, y0, x1, y1, x2, y2, x3, y3]: Curve, share: number): Curve {
+  const [ax, ay] = [mix(x0, x1, share), mix(y0, y1, share)];
+  const [bx, by] = [mix(x1, x2, share), mix(y1, y2, share)];
+  const [cx, cy] = [mix(ax, bx, share), mix(ay, by, share)];
+  const [dx, dy] = [mix(bx, mix(x2, x3, share), share), mix(by, mix(y2, y3, share), share)];
+  return [x0, y0, ax, ay, cx, cy, mix(cx, dx, share), mix(cy, dy, share)];
+}
 
 export function pointOn(curve: Curve, share: number): readonly [number, number] {
   const part = partOf(curve, share);

@@ -11,6 +11,7 @@ import {
   dotAt,
   dotSize,
   dotsOf,
+  ease,
   type Frame,
   fitTo,
   mix,
@@ -20,7 +21,7 @@ import {
   smooth,
 } from "./camera";
 import { DUST } from "./dust";
-import { alpha, drawMark, FONT, type Ink, inkOf, mixed, toneOf } from "./ink";
+import { alpha, drawMark, FONT, type Ink, inkOf, toneOf } from "./ink";
 import {
   backOf,
   type Curve,
@@ -29,13 +30,11 @@ import {
   NOTCH,
   PUSH,
   partOf,
-  pieceOf,
   pointOn,
   pushed,
   type Speed,
   STILL,
   speedOf,
-  spring,
   type Trace,
   thrown,
   timeFor,
@@ -52,7 +51,7 @@ import {
   type Network,
   radiusOf,
 } from "./network";
-import { type Area, gatesOf, type Plan, type Point, planOf } from "./places";
+import { gatesOf, type Plan, type Point, planOf } from "./places";
 
 /** What the map shows. */
 export interface Look {
@@ -102,24 +101,8 @@ interface Title extends Point {
 }
 
 const LIGHT = 7000; // ms that light runs for a chosen entry
-const STEP = 170; // ms after which the light of a choice goes on from an entry to the next ones
-const REACH = 300; // ms that it takes along a line
-const SPREAD = 1200; // ms until it is everywhere
-const OPENING = 380; // ms until the last entry has appeared
-const GROWTH = 450; // ms in which the lines of a new entry reach what it is connected to
 const ARRIVAL = 900; // ms that a new entry is ringed
-const PIECES = 5; // of a line at rest
-const CROWD_PIECES = [[0, 0.2] as const, [0.2, 0.4] as const, [0.4, 1] as const];
-/** How a line in focus is drawn: how much wider, how clearly, and whether as paper. */
-const DARK_STROKES: [number, number, boolean][] = [
-  [11, 0.05, false],
-  [5, 0.12, false],
-  [0, 1, false],
-];
-const PAPER_STROKES: [number, number, boolean][] = [
-  [2.8, 0.85, true],
-  [0, 1, false],
-];
+const GROWTH = 450; // ms in which the lines of a new entry reach what it is connected to
 const PANEL = 372; // what the panel covers of a wide window: styles/atlas.css
 const NARROW = 760; // from here on the panel is below: styles/atlas.css, too
 const ARROWS: Record<string, [number, number]> = {
@@ -142,8 +125,8 @@ export class Engine {
   private ink: Ink;
   private plan: Plan;
   private clouds: Cloud[] = [];
-  /** What gives way to others: how clearly it was seen, and since when. */
-  private before: { clouds: Cloud[]; boxes: Plan["boxes"]; fade: number; at: number } | null = null;
+  /** The clouds that give way to others of the same area, and since when. */
+  private before: { clouds: Cloud[]; at: number } | null = null;
   /** The entries and connections of the day that is shown; places are those of today. */
   private today: Network;
   private gates = new Map<string, Point>();
@@ -162,24 +145,16 @@ export class Engine {
   private connected: Connected | null = null;
   private connectedAt = 0;
   private isLit = false;
-  /** Since when light spreads from the chosen entry, and whether its connections were seen before, as
-   * it was pointed at. */
-  private spread = { at: Number.NEGATIVE_INFINITY, isSeen: false };
 
   private flight: Flight | null = null;
-  /** How fast the map moved in the last frame, and where it was. */
+  /** How fast the camera moves, and where it was in the frame before. */
   private speed: Speed = STILL;
   private seen: Camera | null = null;
-  /** Since when the entries are on their way to another arrangement. */
-  private glide: { at: number; isFirst: boolean } | null = null;
+  private glide: { at: number; ms: number; bend: number; isFirst: boolean } | null = null;
+  /** How much the lines leave and arrive level, as between columns. */
+  private bend = 0;
   /** How clearly the areas of this arrangement are seen. */
   private fade = 1;
-  /** How much what is not in focus steps back: a little for a pointer, much for a choice. */
-  private hush = 0;
-  /** When the last entry of the opening has appeared: those that come later are new. */
-  private opened = Number.NEGATIVE_INFINITY;
-  /** The areas that stay clearer then. */
-  private inFocus = new Set<Area>();
   private lean: Point = { x: 0, y: 0 };
   private request = 0;
   private last = 0;
@@ -194,12 +169,12 @@ export class Engine {
     camera: Camera;
     isMoved: boolean;
     isPinch: boolean;
+    /** It stopped the map. */
     isCatch: boolean;
   } | null = null;
   /** Where a finger or the mouse was in the last moments of a drag, for the speed it lets go with. */
   private trail: Trace[] = [];
   private wait = 0;
-  private finish = 0;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -225,22 +200,14 @@ export class Engine {
       return [{ ...line, a, b, kind, phase: hash(line.id), isQuiet: isCommon(b.mark) }];
     });
     this.frame = {
-      ...{
-        width: 1,
-        height: 1,
-        camera: { x: 0, y: 0, z: 1 },
-        whole: 1,
-        tilt: { x: 0, y: 0 },
-        rush: 0,
-        bend: 0,
-      },
+      ...{ width: 1, height: 1, camera: { x: 0, y: 0, z: 1 }, whole: 1, tilt: { x: 0, y: 0 } },
       ...{ size: network.size, isColumns: look.view === "columns" },
     };
     this.plan = planOf(network, look.view);
     this.showDay(day);
     this.measure();
     this.connect();
-    this.arrange(true, spot !== null);
+    this.arrange(true);
     const { width, height } = this.frame;
     const isSame =
       spot?.width === width && spot.height === height && spot.entries === network.marks.length;
@@ -272,7 +239,6 @@ export class Engine {
     this.sizes.disconnect();
     cancelAnimationFrame(this.request);
     clearTimeout(this.wait);
-    clearTimeout(this.finish);
   }
 
   // ---------------------------------------------------------------------------- what is asked of it
@@ -283,7 +249,6 @@ export class Engine {
     if (look.chosen !== before.chosen) {
       this.pointed = this.hinted = null;
       this.measureStrip(); // on a phone, the panel takes its place
-      this.spread = { at: performance.now(), isSeen: look.chosen === this.connected?.key };
       this.connect();
     }
     if (look.chosen === null && this.isNear) {
@@ -316,8 +281,7 @@ export class Engine {
     this.connected = null;
     this.connect();
     this.connectedAt = Math.min(this.connectedAt, now - LIGHT);
-    this.spread.at = Math.min(this.spread.at, now - LIGHT);
-    this.cover(true);
+    this.cover();
     this.wake();
   }
 
@@ -370,37 +334,24 @@ export class Engine {
 
   // ------------------------------------------------------------------------------------ arrangement
 
-  /** `isBrief` while days are played: the finest detail follows when they rest. */
-  private cover(isBrief = false, boxes: Plan["boxes"] = []) {
-    clearTimeout(this.finish);
-    if (isBrief) this.finish = window.setTimeout(() => this.refine(), 350);
-    const { plan, network, ink, clouds, fade } = this;
+  private cover() {
+    const { plan, network, ink, clouds } = this;
     const there = new Set(this.today.byKey.keys());
     this.clouds = plan.areas.map((area) => {
       const known = clouds.find((cloud) => cloud.area === area);
-      const id = cloudId(area, plan, network, there);
-      if (known?.id === id && (isBrief || !known.isBrief)) return known;
-      return cloudOf(area, plan, network, ink, there, isBrief);
+      if (known?.id === cloudId(area, plan, network, there)) return known;
+      return cloudOf(area, plan, network, ink, there);
     });
     const old = clouds.filter((cloud) => !this.clouds.includes(cloud));
-    this.before =
-      old.length + boxes.length > 0 && !this.still.matches
-        ? { clouds: old, boxes, fade, at: performance.now() }
-        : null;
+    const isSame = old.every(({ area }) => plan.areas.includes(area));
+    this.before = old.length > 0 && isSame ? { clouds: old, at: performance.now() } : null;
     this.gates = gatesOf(this.plan, this.network);
   }
 
-  private refine() {
-    this.cover();
-    this.before = null; // it looks the same, only finer
-    this.wake();
-  }
-
-  private arrange(isFirst: boolean, isBack = false) {
-    const { boxes } = this.plan;
+  private arrange(isFirst: boolean) {
     this.plan = planOf(this.network, this.look.view);
     this.frame.isColumns = this.look.view === "columns";
-    this.cover(false, isFirst ? [] : boxes);
+    this.cover();
     const places = [...this.plan.places.values()];
     const middle = {
       x: places.reduce((sum, { x }) => sum + x, 0) / (places.length || 1),
@@ -408,48 +359,27 @@ export class Engine {
     };
     for (const dot of this.dots) {
       dot.to = this.plan.places.get(dot.mark.key) ?? middle;
-      if (isFirst) Object.assign(dot, dot.to);
+      // at first they spread from the middle
+      dot.from = isFirst
+        ? { x: mix(middle.x, dot.to.x, 0.55), y: mix(middle.y, dot.to.y, 0.55) }
+        : { x: dot.x, y: dot.y };
+      Object.assign(dot, this.still.matches ? dot.to : dot.from);
     }
-    if (isFirst && !isBack && !this.still.matches) this.open(middle);
-    this.glide = { at: performance.now(), isFirst };
-    this.fade = 0;
+    const ms = isFirst ? 1100 : 850;
+    this.glide = { at: performance.now(), ms, bend: this.bend, isFirst };
     if (this.still.matches) this.land();
     this.frame.whole = this.fitted(this.dots, false).z;
     const { chosen } = this.look;
     this.isFitted = true;
     this.isNear = chosen !== null;
     const to = this.fitted(this.isNear ? this.around() : this.dots);
-    if (!isFirst) return this.fly(to, 620);
-    this.see(to);
-    if (isBack) return;
-    // it comes a little nearer meanwhile
-    const { width, height } = this.frame;
-    const by = (at: number, middle: number) => middle - (middle - at) * 0.9;
-    this.frame.camera = { z: to.z * 0.9, x: by(to.x, width / 2), y: by(to.y, height / 2) };
-    this.fly(to, 900);
-  }
-
-  /** The entries appear from the middle outwards, in columns from the left, and then their lines. */
-  private open(middle: Point) {
-    const now = performance.now();
-    const left = Math.min(...this.dots.map(({ to }) => to.x));
-    const farOf = ({ to }: Dot) =>
-      this.frame.isColumns ? to.x - left : Math.hypot(to.x - middle.x, to.y - middle.y);
-    const all = this.dots.map(farOf);
-    const least = Math.min(...all);
-    const most = Math.max(least + 1, ...all);
-    for (const dot of this.dots) {
-      dot.since = now + (OPENING * (farOf(dot) - least)) / (most - least);
-      dot.x = mix(middle.x, dot.to.x, 0.86);
-      dot.y = mix(middle.y, dot.to.y, 0.86);
-    }
-    this.spread = { at: now + OPENING / 2, isSeen: false };
-    this.opened = now + OPENING;
+    if (isFirst) this.see(to);
+    else this.fly(to, ms);
   }
 
   private land() {
-    for (const dot of this.dots) Object.assign(dot, dot.to, { speed: { x: 0, y: 0 } });
-    this.frame.bend = this.frame.isColumns ? 1 : 0;
+    for (const dot of this.dots) Object.assign(dot, dot.to);
+    this.bend = this.frame.isColumns ? 1 : 0;
     this.fade = 1;
     this.glide = null;
   }
@@ -471,15 +401,7 @@ export class Engine {
     this.wake();
   }
 
-  /** How far the light of a choice has come on a line that ends `step` steps away; beyond 1 it has
-   * arrived. */
-  private reach(step: number, now: number): number {
-    if (this.still.matches || this.connected?.key !== this.look.chosen) return 9;
-    return Math.max(0, (now - this.spread.at - (step - 1) * STEP) / REACH);
-  }
-
   private leave() {
-    this.hinted = null;
     this.point(null);
     this.events.onReach(null);
   }
@@ -499,10 +421,10 @@ export class Engine {
       ? 58 + this.footer + this.strip
       : hasPanel
         ? height * 0.48
-        : 58 + this.strip;
+        : 104 + this.strip;
     return {
       left: 20,
-      top: 62,
+      top: isWide ? 62 : 108,
       right: width - (hasPanel && isWide ? PANEL : 20),
       bottom: height - below,
     };
@@ -635,14 +557,16 @@ export class Engine {
     };
 
     if (this.glide) {
-      let far = 0;
-      for (const dot of this.dots) if (now > dot.since) far = Math.max(far, spring(dot, passed));
-      frame.bend = near(frame.bend, frame.isColumns ? 1 : 0, 130, 0.002);
-      // the areas come once most entries are in their place
-      this.fade = this.glide.isFirst
-        ? smooth(0, 600, now - this.glide.at)
-        : smooth(120, 520, now - this.glide.at);
-      if (far * frame.camera.z > 0.3 || this.fade < 1) isBusy = true;
+      const { at, ms, bend, isFirst } = this.glide;
+      const t = clamp((now - at) / ms, 0, 1);
+      const share = isFirst ? 1 - (1 - t) ** 4 : ease(t);
+      for (const dot of this.dots) {
+        dot.x = mix(dot.from.x, dot.to.x, share);
+        dot.y = mix(dot.from.y, dot.to.y, share);
+      }
+      this.bend = mix(bend, frame.isColumns ? 1 : 0, share);
+      this.fade = t;
+      if (t < 1) isBusy = true;
       else this.land();
     }
     if (this.flight) {
@@ -657,19 +581,13 @@ export class Engine {
     if (this.before) isBusy = true;
     const leans = isStill || frame.isColumns ? 0 : 1;
     frame.tilt = {
-      x: near(frame.tilt.x, (this.lean.x + clamp(this.speed.x * 0.7, -2, 2)) * leans, 160, 0.004),
-      y: near(frame.tilt.y, (this.lean.y + clamp(this.speed.y * 0.7, -2, 2)) * leans, 160, 0.004),
+      x: near(frame.tilt.x, this.lean.x * leans, 160, 0.004),
+      y: near(frame.tilt.y, this.lean.y * leans, 160, 0.004),
     };
-    frame.rush = near(frame.rush, clamp(this.speed.z * 30, -0.12, 0.12) * leans, 120, 0.0004);
     if (now - this.namedAt > 110 || !isBusy) {
       this.placeNames();
       this.namedAt = now;
     }
-    const hushed = !connected ? 0 : look.chosen === null ? 0.6 : 1;
-    this.hush = near(this.hush, hushed, 90, 0.005);
-    if (!isStill && now - this.spread.at < SPREAD) isBusy = true;
-    const pointed = isStill ? undefined : this.byKey.get(this.pointed ?? this.hinted ?? "");
-    const other = connected ? mix(1, 0.13, hushed) : 0.13;
     for (const dot of this.dots) {
       const { key, kind } = dot.mark;
       const isOn =
@@ -677,24 +595,9 @@ export class Engine {
         (connected
           ? key === connected.key || connected.steps.has(key)
           : look.kind === null || kind === look.kind);
-      const step = connected?.steps.get(key) ?? 0;
-      const isReached = step === 0 || this.spread.isSeen || this.reach(step, now) > 0.6;
-      dot.shown = near(
-        dot.shown,
-        !dot.isThere || now < dot.since ? 0 : isOn ? (isReached ? 1 : 0.4) : other,
-        90,
-        0.01,
-      );
-      // what is pointed at grows, and what is connected to it leans towards it
-      dot.lift = near(dot.lift, dot === pointed ? 1 : 0, 55, 0.01);
-      const isPulled = pointed?.mark.key === connected?.key && connected?.steps.get(key) === 1;
-      const [dx, dy] = isPulled && pointed ? [pointed.x - dot.x, pointed.y - dot.y] : [0, 0];
-      const pull =
-        Math.min(5, Math.hypot(dx, dy) * frame.camera.z * 0.15) / (Math.hypot(dx, dy) || 1);
-      dot.pull.x = near(dot.pull.x, dx * pull, 80, 0.05);
-      dot.pull.y = near(dot.pull.y, dy * pull, 80, 0.05);
+      dot.shown = near(dot.shown, !dot.isThere ? 0 : isOn ? 1 : 0.13, 90, 0.01);
       if (!isStill && now - dot.since < ARRIVAL) isBusy = true;
-      dot.named = near(dot.named, dot.side && isReached && now >= dot.since ? 1 : 0, 90, 0.01);
+      dot.named = near(dot.named, dot.side ? 1 : 0, 90, 0.01);
     }
     const isFresh = connected !== null && now - this.connectedAt < 400;
     if (isBusy || this.isChanged || isFresh) this.draw(now, isBusy);
@@ -729,7 +632,7 @@ export class Engine {
     });
     if (this.footer > 0)
       taken.push([0, frame.height - this.footer, frame.width, frame.height + this.footer]);
-    if (look.chosen === null) for (const title of this.titles()) taken.push(boxOfTitle(title));
+    if (!connected) for (const title of this.titles()) taken.push(boxOfTitle(title));
     const sides = placeNames({
       ...{ frame, connected, kind: look.kind, taken, first: this.first() },
       dots: dots.filter(({ isThere }) => isThere),
@@ -740,8 +643,7 @@ export class Engine {
 
   /** The line between two entries: its start, two points that bend it, and its end. */
   private curve({ a, b }: Wire) {
-    const { frame } = this;
-    const { bend } = frame;
+    const { frame, bend } = this;
     const from = dotAt(a, frame);
     const to = dotAt(b, frame);
     const { detector, kind } = a.mark;
@@ -785,24 +687,13 @@ export class Engine {
     else if (share > 0) {
       const part = partOf(b.since > a.since ? backOf(curve) : curve, share);
       follow(part);
-      this.sparks.push({
-        kind: wire.kind,
-        x: part[6],
-        y: part[7],
-        shown: Math.sin(Math.PI * share),
-      });
+      const shown = Math.sin(Math.PI * share);
+      this.sparks.push({ kind: wire.kind, x: part[6], y: part[7], shown });
     }
   }
 
-  /** The same, from what is nearer to the chosen entry. */
-  private wayOf(wire: Wire): Curve {
-    const curve = this.curve(wire);
-    const stepsTo = (key: string) => this.connected?.steps.get(key) ?? 0;
-    return stepsTo(wire.from) <= stepsTo(wire.to) ? curve : backOf(curve);
-  }
-
   private draw(now: number, isMoving: boolean) {
-    const { g, ink, frame, look, connected, fade, hush } = this;
+    const { g, ink, frame, look, connected, fade } = this;
     const { width, height, camera, tilt } = frame;
     const { isDark } = ink;
     const isMany = frame.size === "many";
@@ -814,57 +705,49 @@ export class Engine {
       g.fillStyle = "#cfd8e6";
       for (const { x, y, depth, r, shown } of DUST) {
         g.globalAlpha = shown;
-        const at = wrap(x * width + camera.x * depth - tilt.x * 5, width);
-        const down = wrap(y * height + camera.y * depth - tilt.y * 5, height);
         g.beginPath();
-        if (r < 0.8) g.rect(at - r, down - r, 2 * r, 2 * r);
-        else g.arc(at, down, r, 0, 2 * Math.PI);
+        g.arc(
+          wrap(x * width + camera.x * depth - tilt.x * 5, width),
+          wrap(y * height + camera.y * depth - tilt.y * 5, height),
+          ...([r, 0, 2 * Math.PI] as const),
+        );
         g.fill();
       }
     }
 
-    const dim = mix(1, 0.4, hush);
+    const dim = connected ? 0.4 : 1;
     g.imageSmoothingQuality = isMoving ? "low" : "high";
-    const { before } = this;
-    const arrived = before ? clamp((now - before.at) / 260, 0, 1) : 1;
-    const leaving = (1 - arrived) * (before?.fade ?? 0);
-    const isKept = ({ area }: Cloud) => before?.clouds.some((cloud) => cloud.area === area);
+    const arrived = this.before ? clamp((now - this.before.at) / 260, 0, 1) : 1;
+    const isKept = ({ area }: Cloud) => this.before?.clouds.some((cloud) => cloud.area === area);
     const shown = [
-      ...(before?.clouds ?? []).map((cloud) => ({ cloud, share: leaving })),
-      ...this.clouds.map((cloud) => ({ cloud, share: fade * (isKept(cloud) ? arrived : 1) })),
+      ...(this.before?.clouds ?? []).map((cloud) => ({ cloud, share: 1 - arrived })),
+      ...this.clouds.map((cloud) => ({ cloud, share: isKept(cloud) ? arrived : 1 })),
     ];
-    // an area with an entry in focus stays clearer
-    const isOn = (key: string) => key === connected?.key || connected?.steps.has(key);
-    if (connected) this.inFocus = new Set(this.plan.areas.filter(({ keys }) => keys.some(isOn)));
-    for (const { cloud, share } of shown)
-      this.drawArea(cloud, share * mix(1, this.inFocus.has(cloud.area) ? 0.75 : 0.4, hush));
+    for (const { cloud, share } of shown) {
+      const at = seenAt(cloud, frame);
+      g.globalAlpha = fade * share * (isDark ? dim : dim ** 2); // a shadow beside faint areas would be dirt
+      g.drawImage(
+        cloud.image,
+        at.x,
+        at.y + (isDark ? 0 : 5),
+        cloud.w * camera.z,
+        cloud.h * camera.z,
+      );
+    }
+    if (!isDark)
+      for (const { cloud, share } of shown)
+        this.drawIsland(cloud, fade * share * (connected ? 0.55 : 1));
     if (arrived === 1) this.before = null;
     g.lineWidth = 1;
-    const boxes = [
-      ...(before?.boxes ?? []).map((box) => ({ box, share: leaving })),
-      ...this.plan.boxes.map((box) => ({ box, share: fade })),
-    ];
-    for (const { box, share } of boxes) {
-      const { key, tone, x, y, w, h } = box;
+    for (const { key, tone, x, y, w, h } of this.plan.boxes) {
       const isOn = connected && (key === connected.key || connected.steps.has(key));
       const at = seenAt({ x: x - w / 2, y: y - h / 2 }, frame);
       const color = toneOf(ink, tone);
-      g.globalAlpha = share * (isOn ? 1 : dim) * (this.byKey.get(key)?.isThere ? 1 : 0);
-      const shape = (by: number) => {
-        g.beginPath();
-        const round = Math.min(28, 60 * camera.z);
-        g.roundRect(at.x + by, at.y + by * 1.5, w * camera.z, h * camera.z, round);
-      };
+      g.globalAlpha = fade * (isOn ? 1 : dim) * (this.byKey.get(key)?.isThere ? 1 : 0);
+      g.beginPath();
+      g.roundRect(at.x, at.y, w * camera.z, h * camera.z, Math.min(28, 60 * camera.z));
       if (!isDark) {
-        g.fillStyle = alpha(ink.cast, 0.045);
-        for (const by of [3, 2, 1]) {
-          shape(by);
-          g.fill();
-        }
-      }
-      shape(0);
-      if (!isDark) {
-        g.fillStyle = alpha(ink.paper, 0.9);
+        g.fillStyle = alpha(ink.paper, 0.8);
         g.fill();
       }
       g.fillStyle = alpha(color, isDark ? 0.11 : 0.09);
@@ -879,83 +762,34 @@ export class Engine {
       g.moveTo(x, y);
       g.bezierCurveTo(...rest);
     };
-    // light adds up where many lines run together, ink does not
-    const isCrowd = connected !== null && connected.steps.size > 40;
-    if (isDark && !isCrowd) g.globalCompositeOperation = "lighter";
     g.lineWidth = isMany ? 0.9 : 1.2;
-    const rest =
-      (isMany ? (frame.isColumns ? 0.22 : 0.36) : 0.62) *
-      mix(look.kind ? 0.4 : 1, isCrowd ? 0 : 0.2, hush) *
-      (isDark ? 1 : 1.5);
-    const curves: { kind: Kind; curve: Curve }[] = [];
-    if (rest > 0.002)
-      for (const wire of this.wires)
-        if (!wire.isQuiet && wire.a.isThere && wire.b.isThere)
-          this.grow(wire, now, (curve) => curves.push({ kind: wire.kind, curve }));
-    // they grow stronger towards what is used: drawn in pieces, as a gradient for each takes too long
-    const pieces = connected ? 1 : PIECES; // behind others it is not seen
-    g.lineCap = "butt";
+    g.globalAlpha =
+      (isMany ? (frame.isColumns ? 0.16 : 0.2) : 0.42) *
+      (connected ? 0.25 : look.kind ? 0.4 : 1) *
+      (isDark ? 1 : 1.7) *
+      (this.glide?.isFirst ? fade : 1);
     for (const kind of ["study", "samples", "evaluator", "problem"] as const) {
       g.strokeStyle = ink[kind];
-      for (let i = 0; i < pieces; i++) {
-        g.globalAlpha = rest * (kind === "study" ? 0.8 : mix(0.28, 1, ((i + 0.5) / pieces) ** 2));
+      g.beginPath();
+      for (const wire of this.wires)
+        if (wire.kind === kind && !wire.isQuiet && wire.a.isThere && wire.b.isThere)
+          this.grow(wire, now, follow);
+      g.stroke();
+    }
+    if (connected) {
+      const isCrowd = connected.steps.size > 40;
+      const appears = this.still.matches ? 1 : smooth(0, 320, now - this.connectedAt);
+      for (const wire of this.wires) {
+        const step = connected.lines.get(wire.id);
+        if (step === undefined) continue;
+        g.strokeStyle = ink[wire.kind];
+        g.lineWidth = (step === 1 ? 2 : 1.3) * (isCrowd ? 0.6 : 1);
+        g.globalAlpha = appears * (step === 1 ? 0.85 : 0.55) * (isCrowd ? 0.7 : 1);
         g.beginPath();
-        for (const each of curves)
-          if (each.kind === kind) follow(pieceOf(each.curve, i / pieces, (i + 1) / pieces));
+        follow(this.curve(wire));
         g.stroke();
       }
     }
-    g.lineCap = "round";
-    if (connected) {
-      const appears = this.still.matches ? 1 : smooth(0, 180, now - this.connectedAt);
-      const isChosen = connected.key === look.chosen;
-      const lit = this.wires.flatMap((wire) => {
-        const step = connected.lines.get(wire.id);
-        if (step === undefined) return [];
-        const come = this.reach(step, now);
-        const whole = this.curve(wire);
-        const colors = { from: ink[wire.a.mark.kind], to: ink[wire.b.mark.kind], step, whole };
-        const at = (curve: Curve, strong: number) => {
-          return { ...colors, curve, strong, like: `${colors.from}${colors.to}${step}/${strong}` };
-        };
-        return [
-          // seen before it was chosen, it stays while the light is on its way
-          ...(!isChosen || (come < 1 && this.spread.isSeen) ? [at(whole, 0.75)] : []),
-          ...(isChosen && come > 0
-            ? [at(come < 1 ? partOf(this.wayOf(wire), come) : whole, 1)]
-            : []),
-        ];
-      });
-      if (isCrowd) {
-        // in pieces, too
-        g.lineCap = "butt";
-        const alike = new Map(lit.map((each) => [each.like, each]));
-        for (const { from, to, step, strong, like } of alike.values())
-          for (const [i, [start, end]] of CROWD_PIECES.entries()) {
-            g.strokeStyle = mixed(from, to, i / 2);
-            g.lineWidth = step === 1 ? 1.2 : 0.8;
-            g.globalAlpha = appears * strong * (step === 1 ? 0.62 : 0.4);
-            g.beginPath();
-            for (const each of lit) if (each.like === like) follow(pieceOf(each.curve, start, end));
-            g.stroke();
-          }
-      }
-      // first what sets them apart: a glow in the dark, on paper a white edge as roads have
-      else
-        for (const [wider, share, isPaper] of isDark ? DARK_STROKES : PAPER_STROKES)
-          for (const { curve, whole, step, strong, from, to } of lit) {
-            const color = g.createLinearGradient(whole[0], whole[1], whole[6], whole[7]);
-            color.addColorStop(0, from);
-            color.addColorStop(0.5, to);
-            g.strokeStyle = isPaper ? ink.paper : color;
-            g.lineWidth = (step === 1 ? 2 : 1.3) + wider;
-            g.globalAlpha = appears * strong * (step === 1 ? 0.95 : 0.6) * share;
-            g.beginPath();
-            follow(curve);
-            g.stroke();
-          }
-    }
-    g.globalCompositeOperation = "source-over";
 
     if (isDark) {
       g.globalCompositeOperation = "lighter";
@@ -966,11 +800,6 @@ export class Engine {
         const r = dotSize(dot, frame) * (isCommon(mark) ? 5 : 4.2) + 3;
         g.globalAlpha = shown * (mark.kind === "problem" ? 0.35 : 0.75);
         g.drawImage(ink.glows[mark.kind], x - r, y - r, 2 * r, 2 * r);
-        // the light of what many use reaches far
-        if (!isCommon(mark) && mark.key !== look.chosen) continue;
-        const far = Math.min(260, r * 2.4);
-        g.globalAlpha *= 0.7;
-        g.drawImage(ink.glows[mark.kind], x - far, y - far, 2 * far, 2 * far);
       }
       g.globalCompositeOperation = "source-over";
     }
@@ -988,7 +817,7 @@ export class Engine {
       g.globalAlpha = shown * (mark.isUnused ? 0.6 : 1);
       drawMark(g, ink, mark.kind, x, y, r);
       const age = (now - dot.since) / ARRIVAL;
-      if (age > 0 && age < 1 && dot.since > this.opened && !this.still.matches) {
+      if (age < 1 && !this.still.matches) {
         g.globalAlpha = (1 - age) ** 2 * 0.7;
         g.strokeStyle = ink[mark.kind];
         g.lineWidth = 1.5;
@@ -1001,9 +830,7 @@ export class Engine {
       g.strokeStyle = ink[mark.kind];
       g.lineWidth = 1.5;
       g.beginPath();
-      // around what is chosen it closes in, which leads the eye there
-      const left = this.still.matches ? 0 : clamp(1 - (now - this.spread.at) / 420, 0, 1) ** 3;
-      g.arc(x, y, r + 6 + (mark.key === look.chosen ? 46 * left : 0), 0, 2 * Math.PI);
+      g.arc(x, y, r + 6, 0, 2 * Math.PI);
       g.stroke();
     }
 
@@ -1014,12 +841,10 @@ export class Engine {
     for (const { name, x, y, letters, color, shown, cloud } of this.titles()) {
       g.globalAlpha = shown * fade;
       g.font = `${cloud ? 560 : 500} ${letters}px ${FONT}`;
-      g.letterSpacing = cloud?.area.tone == null ? "0px" : "0.14em"; // wide, as lands on maps
       g.fillStyle = color;
       g.strokeText(name, x, y);
       g.fillText(name, x, y);
     }
-    g.letterSpacing = "0px";
     // at rest, names are on whole pixels and crisp
     const snap = isMoving ? (value: number) => value : Math.round;
     for (const dot of this.dots) {
@@ -1037,49 +862,28 @@ export class Engine {
     g.globalAlpha = 1;
   }
 
-  /** An area: gas with a rim of light in the dark; on paper land with a coast, deeper in color where its
-   * entries are dense. */
-  private drawArea({ area, image, heights, shallows, ...at }: Cloud, shown: number) {
+  /** An area on paper: a sheet with a clear border, deeper in color where its entries are dense. */
+  private drawIsland({ area, heights }: Cloud, shown: number) {
     const { g, ink } = this;
-    const { isDark } = ink;
     const { x, y, z } = this.frame.camera;
     const color = toneOf(ink, area.tone);
     const isApart = area.tone === null;
     g.save();
     g.transform(z, 0, 0, z, x, y);
-    g.strokeStyle = color;
-    g.lineWidth = 1 / z;
-    shallows.forEach((path, i) => {
-      g.globalAlpha = (shown * 0.34) / (i + 1);
-      g.stroke(path);
-    });
-    if (!isDark)
-      heights.forEach((path, i) => {
-        if (isApart && i > 0) return;
-        if (i === 0) {
-          g.globalAlpha = shown * (isApart ? 0.45 : 0.9);
-          g.fillStyle = ink.paper;
-          g.fill(path);
-        }
-        g.globalAlpha = shown * (isApart ? 0.05 : 0.12);
-        g.fillStyle = color;
-        g.fill(path);
-      });
-    g.globalAlpha = shown;
-    g.drawImage(image, at.x, at.y, at.w, at.h);
-    if (isApart) g.setLineDash([4 / z, 4 / z]);
-    else if (isDark) {
-      // the light comes from the upper left
-      const light = g.createLinearGradient(at.x, at.y, at.x + at.w, at.y + at.h);
-      light.addColorStop(0.2, alpha(mixed(color, "#ffffff", 0.55), 0.95));
-      light.addColorStop(0.55, alpha(color, 0.5));
-      light.addColorStop(0.85, alpha(color, 0.22));
-      g.strokeStyle = light;
-    }
     heights.forEach((path, i) => {
       if (isApart && i > 0) return;
-      g.globalAlpha = shown * (isApart ? (isDark ? 0.3 : 0.5) : i > 0 ? 0.16 : isDark ? 1 : 0.8);
+      if (i === 0) {
+        g.globalAlpha = shown * (isApart ? 0.45 : 0.88);
+        g.fillStyle = ink.paper;
+        g.fill(path);
+      }
+      g.globalAlpha = shown * (isApart ? 0.05 : 0.085);
+      g.fillStyle = color;
+      g.fill(path);
+      g.globalAlpha = shown * (isApart ? 0.5 : i === 0 ? 0.75 : 0.14);
+      g.strokeStyle = color;
       g.lineWidth = (i === 0 ? 1.4 : 1) / z;
+      g.setLineDash(isApart ? [4 / z, 4 / z] : []);
       g.stroke(path);
     });
     g.restore();
@@ -1091,7 +895,7 @@ export class Engine {
   /** Lets light run from what is used to what uses it, for a while. Gives whether it goes on. */
   private run(now: number): boolean {
     const { over, frame, connected, ink } = this;
-    const passed = now - Math.max(this.connectedAt, this.spread.at);
+    const passed = now - this.connectedAt;
     const isOn = connected !== null && !this.still.matches && passed < LIGHT;
     if (!isOn && !this.isLit) return false;
     this.isLit = isOn;
@@ -1100,39 +904,25 @@ export class Engine {
     over.clearRect(0, 0, frame.width, frame.height);
     if (!isOn) return false;
     const isCrowd = connected.steps.size > 40;
-    const isChosen = connected.key === this.look.chosen;
-    const begin = isChosen ? 500 : 100;
-    const shown = smooth(begin, begin + 400, passed) * (1 - smooth(LIGHT - 1000, LIGHT, passed));
+    const shown = smooth(100, 500, passed) * (1 - smooth(LIGHT - 1000, LIGHT, passed));
     for (const wire of this.wires) {
-      const step = connected.lines.get(wire.id);
-      if (step === undefined) continue;
-      const glow = ([x, y]: readonly [number, number], r: number, strong: number) => {
-        over.globalAlpha = strong * (isCrowd ? 0.7 : 1);
-        for (const size of isCrowd ? [r * 0.55, r * 0.28] : [r, r / 2])
-          over.drawImage(ink.glows[wire.kind], x - size, y - size, 2 * size, 2 * size);
-      };
-      const come = this.reach(step, now);
-      const end = connected.steps.get(wire.from) === step ? wire.a : wire.b;
-      // the light of the choice leads each line, and flares up around what it reaches
-      if (come > 0 && come < 1.8)
-        glow(
-          pointOn(this.wayOf(wire), Math.min(1, come)),
-          mix(16, 8 + 2.4 * dotSize(end, frame), smooth(0.7, 1.1, come)),
-          1.8 - Math.max(1, come),
-        );
+      if (!connected.lines.has(wire.id)) continue;
       const u = 1 - ((now / 2400 + wire.phase) % 1);
-      if (shown > 0) glow(pointOn(this.curve(wire), u), 9, shown * Math.sin(Math.PI * u));
+      const [x, y] = pointOn(this.curve(wire), u);
+      over.globalAlpha = shown * Math.sin(Math.PI * u) * (isCrowd ? 0.7 : 1);
+      for (const r of isCrowd ? [5, 2.5] : [9, 4.5])
+        over.drawImage(ink.glows[wire.kind], x - r, y - r, 2 * r, 2 * r);
     }
     return true;
   }
 
   /** The names of the areas, or of the columns. */
   private titles(): Title[] {
-    const { frame, ink, hush } = this;
+    const { frame, ink, connected } = this;
     if (frame.isColumns)
       return this.plan.titles.map(({ name, ...at }) => ({
         ...{ name, ...seenAt(at, frame), letters: 13, color: ink.muted, cloud: null },
-        shown: mix(1, 0.5, hush),
+        shown: connected ? 0.5 : 1,
       }));
     const isNear = 1 - 0.7 * smooth(2, 4.5, nearness(frame));
     return this.clouds.flatMap((cloud) => {
@@ -1142,9 +932,8 @@ export class Engine {
       return {
         ...{ name, ...seenAt(cloud.title, frame), cloud },
         letters: isApart ? 12 : frame.size === "few" ? 15 : 17,
-        // on paper darker than the coast, to be read well
-        color: isApart ? ink.muted : mixed(toneOf(ink, tone), "#000000", ink.isDark ? 0 : 0.25),
-        shown: isNear * mix(isApart ? 0.75 : 0.9, 0.35, hush),
+        color: isApart ? ink.muted : toneOf(ink, tone),
+        shown: isNear * (connected ? 0.35 : isApart ? 0.75 : 0.9),
       };
     });
   }
@@ -1232,7 +1021,6 @@ export class Engine {
     on("pointerleave", () => {
       clearTimeout(this.wait);
       this.lean = { x: 0, y: 0 };
-      this.hinted = null;
       this.point(null);
     });
     on(
@@ -1285,7 +1073,6 @@ export class Engine {
     if (!speed || this.still.matches) return;
     const { camera, width, height } = this.frame;
     const to = pushed(camera, speed, PUSH, this.frame);
-    const places = this.dots.map((dot) => dot.to);
     const held = (from: number, to: number, middle: number, at: number[]) => {
       const [low, high] = [
         middle - Math.max(...at) * camera.z,
@@ -1293,18 +1080,10 @@ export class Engine {
       ];
       return clamp(to, Math.min(low, from), Math.max(high, from));
     };
-    to.x = held(
-      camera.x,
-      to.x,
-      width / 2,
-      places.map(({ x }) => x),
-    );
-    to.y = held(
-      camera.y,
-      to.y,
-      height / 2,
-      places.map(({ y }) => y),
-    );
+    const places = this.dots.map((dot) => dot.to);
+    const [xs, ys] = [places.map(({ x }) => x), places.map(({ y }) => y)];
+    to.x = held(camera.x, to.x, width / 2, xs);
+    to.y = held(camera.y, to.y, height / 2, ys);
     if (Math.hypot(to.x - camera.x, to.y - camera.y) > 6) this.set({ to, slows: PUSH });
   }
 
@@ -1315,9 +1094,9 @@ export class Engine {
     this.canvas.dataset.pointing = String(dot !== null || this.cloudUnder(at) !== null);
     const key = dot && dot.mark.key !== this.look.chosen ? dot.mark.key : null;
     clearTimeout(this.wait);
-    this.hinted = key; // at once; its connections, only where the pointer stays for a moment
-    if (key !== this.pointed) this.wait = window.setTimeout(() => this.point(key), key ? 40 : 110);
-    this.wake();
+    // only where the pointer stays for a moment
+    if (key !== this.pointed) this.wait = window.setTimeout(() => this.point(key), key ? 60 : 110);
+    else this.wake();
   }
 
   private choose(at: Point) {
@@ -1370,7 +1149,6 @@ export class Engine {
       }
     }
     if (!best) return;
-    this.hinted = null;
     this.point(best.mark.key);
     this.events.onReach(best.mark);
     // keep it in sight
@@ -1390,6 +1168,6 @@ export class Engine {
 const sharpnessNow = () => Math.min(2, window.devicePixelRatio || 1);
 
 function boxOfTitle({ name, x, y, letters }: Title): Box {
-  const half = name.length * letters * 0.38;
+  const half = name.length * letters * 0.3;
   return [x - half, y - letters, x + half, y + 4];
 }

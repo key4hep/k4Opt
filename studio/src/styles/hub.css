@@ -90,7 +90,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 18px;
-  padding: 76px 0 22px;
+  padding: 64px 0 22px;
 }
 /* as wide as the window, for the views at its edge */
 .hub-list {
@@ -958,7 +958,7 @@ a.hub-label:hover {
   }
   .hub-top {
     gap: 10px;
-    padding: 68px 0 16px;
+    padding: 60px 0 16px;
   }
   .hub-tabs {
     gap: 15px;

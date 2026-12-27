@@ -51,7 +51,7 @@ function Tile({ kind, icon, size }: { kind: string; icon: string; size: number }
 
 /** The mark of a kind, as on the map. */
 export const KindMark = ({ kind }: { kind: Kind }) => (
-  <span className="kind-mark" data-kind={kind} aria-hidden="true" />
+  <span className="sign" data-kind={kind} aria-hidden="true" />
 );
 
 /** The symbols of the first particles that samples fire. */

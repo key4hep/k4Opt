@@ -13,7 +13,7 @@ interface Props {
 /** The ways to look at the Hub: its list, and the arrangements of its map. */
 export function Views({ at, linkOf, onView }: Props) {
   return (
-    <nav className="views hub-views glass" aria-label="View" data-over>
+    <nav className="views hub-views" aria-label="View" data-over>
       {[...ARRANGEMENTS, null].map((view) => (
         <a
           key={view}

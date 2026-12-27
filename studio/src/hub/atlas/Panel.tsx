@@ -1,12 +1,4 @@
-import {
-  type MouseEvent,
-  type PointerEvent,
-  type ReactNode,
-  type RefObject,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type MouseEvent, type ReactNode, type RefObject, useMemo, useState } from "react";
 import { listed } from "../../catalog/words";
 import { Icon } from "../../components/Icon";
 import { follow, isPlain } from "../../links";
@@ -43,15 +35,13 @@ export function Panel(props: Props) {
   const { onBack, onClear, onChoose, onHint, onOpen } = props;
   const mark = network.byKey.get(entry.key);
   const groups = useMemo(() => groupsOf(hub, entry), [hub, entry]);
-  const sheet = useSheet(ref, onClear);
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Enter on a link is a click
     <aside
       ref={ref}
-      className="atlas-panel glass"
+      className="atlas-panel atlas-sheet"
       aria-label="Chosen entry"
       data-over
-      data-size={sheet.size}
       onClick={(event: MouseEvent) => {
         const key = keyAt(event);
         if (key !== null && isPlain(event)) follow(event, () => onChoose(key));
@@ -59,18 +49,11 @@ export function Panel(props: Props) {
       onPointerMove={(event) => onHint(keyAt(event))}
       onPointerLeave={() => onHint(null)}
     >
-      <header onPointerDown={sheet.onDrag} onClickCapture={sheet.onClick}>
-        <button
-          type="button"
-          className="atlas-grab"
-          aria-label={sheet.size === "full" ? "Make smaller" : "Make larger"}
-          onClick={sheet.onNext}
-        />
+      <header>
         {canGoBack && (
           <button
             type="button"
             className="button square quiet"
-            data-back
             aria-label="Back to the entry before"
             title="Back to the entry before"
             onClick={onBack}
@@ -79,8 +62,7 @@ export function Panel(props: Props) {
           </button>
         )}
         <KindMark kind={entry.kind} />
-        <span>{KINDS[entry.kind].one}</span>
-        {mark?.detector && <em>{mark.detector}</em>}
+        <span>{[KINDS[entry.kind].one, mark?.detector].filter(Boolean).join(" · ")}</span>
         <button
           type="button"
           className="button square quiet"
@@ -103,7 +85,6 @@ export function Panel(props: Props) {
         }}
       >
         Open page
-        <Icon name="next" />
       </a>
       <Picture network={network} chosen={entry.key} />
       {groups.map((group) => (
@@ -264,58 +245,4 @@ function groupsOf(hub: Hub, entry: Entry): Group[] {
     },
     ...others.filter(({ rows }) => rows.length > 0),
   ];
-}
-
-const SIZES = ["peek", "half", "full"] as const;
-/** How much of the map each size covers: styles/atlas.css. */
-const SHARES = { peek: 0.22, half: 0.46, full: 0.9 };
-
-/** On a phone the panel is a sheet, whose header is dragged to one of three sizes, or away. */
-function useSheet(panel: RefObject<HTMLElement | null>, onClear: () => void) {
-  const [size, setSize] = useState<(typeof SIZES)[number]>("half");
-  const wasDragged = useRef(false);
-  const settle = (element: HTMLElement, rest: number) => {
-    const share = rest / (element.parentElement?.offsetHeight ?? 1);
-    delete element.dataset.drag;
-    element.style.height = "";
-    if (share < SHARES.peek / 2) return onClear();
-    const far = (each: keyof typeof SHARES) => Math.abs(SHARES[each] - share);
-    const next = SIZES.reduce((best, each) => (far(each) < far(best) ? each : best));
-    if (next === "peek") element.scrollTo(0, 0); // it shows the title, and does not scroll
-    setSize(next);
-  };
-  return {
-    size,
-    onNext: () => setSize(size === "half" ? "full" : "half"),
-    /** The click that ends a drag means no button; one of the keyboard does. */
-    onClick: (event: MouseEvent) => {
-      if (wasDragged.current && event.detail > 0) event.stopPropagation();
-      wasDragged.current = false;
-    },
-    onDrag: ({ clientY, timeStamp }: PointerEvent) => {
-      wasDragged.current = false;
-      const { current: element } = panel;
-      if (!element || !window.matchMedia("(max-width: 760px)").matches) return;
-      const full = element.offsetHeight + clientY;
-      let last = { y: clientY, at: timeStamp, speed: 0 };
-      const listening = new AbortController();
-      const { signal } = listening;
-      const move = ({ clientY: y, timeStamp: at }: globalThis.PointerEvent) => {
-        if (!wasDragged.current && Math.abs(y - clientY) < 5) return;
-        wasDragged.current = true;
-        element.dataset.drag = "true";
-        element.style.height = `${full - y}px`;
-        last = { y, at, speed: (y - last.y) / Math.max(1, at - last.at) };
-      };
-      const end = ({ timeStamp: at }: globalThis.PointerEvent) => {
-        listening.abort();
-        // where it would come to rest, unless it was held still before
-        const on = at - last.at < 80 ? last.speed * 180 : 0;
-        if (wasDragged.current && element.isConnected) settle(element, full - last.y - on);
-      };
-      window.addEventListener("pointermove", move, { signal });
-      window.addEventListener("pointerup", end, { signal });
-      window.addEventListener("pointercancel", end, { signal });
-    },
-  };
 }

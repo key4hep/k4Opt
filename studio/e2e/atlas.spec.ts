@@ -505,30 +505,3 @@ test("a press stops the map where it is, and keeps the choice", async ({ page })
   await page.clock.runFor(1500);
   expect((await spot()).zoom).toBeCloseTo(caught.zoom, 3);
 });
-
-test("on a phone, the panel is dragged larger, smaller and away", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 800 });
-  await page.goto(`./?hub&view=map&focus=${encodeURIComponent(PROBLEM)}`);
-  await page.waitForTimeout(500);
-  const drag = async (to: number) => {
-    const box = await panel(page).boundingBox();
-    if (!box) throw new Error("no panel");
-    await page.mouse.move(150, box.y + 30);
-    await page.mouse.down();
-    await page.mouse.move(150, to + 30, { steps: 5 });
-    await page.waitForTimeout(120); // held still, it stays about there
-    await page.mouse.up();
-  };
-  await drag(160);
-  await expect(panel(page)).toHaveAttribute("data-size", "full");
-  await page.waitForTimeout(400);
-  await panel(page).evaluate((element) => element.scrollTo(0, 40));
-  await drag(580);
-  await expect(panel(page)).toHaveAttribute("data-size", "peek");
-  expect(await panel(page).evaluate((element) => element.scrollTop)).toBe(0);
-  await panel(page).getByRole("button", { name: "Make larger" }).press("Enter");
-  await expect(panel(page)).toHaveAttribute("data-size", "half");
-  await page.waitForTimeout(400);
-  await drag(690);
-  await expect(panel(page)).toHaveCount(0);
-});

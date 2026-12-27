@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Camera, Dot, Frame } from "../src/hub/atlas/camera";
+import type { Camera, Frame } from "../src/hub/atlas/camera";
 import {
   backOf,
   type Curve,
@@ -12,7 +12,6 @@ import {
   pushed,
   STILL,
   speedOf,
-  spring,
   thrown,
 } from "../src/hub/atlas/motion";
 
@@ -67,21 +66,6 @@ describe("a flight", () => {
 
 it("a speed leads from one camera to the other", () => {
   expectNear(pushed(FAR, speedOf(FAR, NEAR, 40, frame), 40, frame), NEAR);
-});
-
-it("an entry comes to its place without swinging past it, however long a frame takes", () => {
-  for (const ms of [4, 16, 60]) {
-    const dot = { x: 0, y: 300, radius: 20, to: { x: 900, y: 300 }, speed: { x: 0, y: 0 } } as Dot;
-    let before = dot.x;
-    for (let passed = 0; passed < 1000; passed += ms) {
-      spring(dot, ms);
-      expect(dot.x).toBeGreaterThanOrEqual(before);
-      expect(dot.x).toBeLessThanOrEqual(900);
-      before = dot.x;
-    }
-    expect(dot.x).toBeCloseTo(900, 0);
-    expect(dot.y).toBe(300);
-  }
 });
 
 it("a part of a line lies on the line", () => {
