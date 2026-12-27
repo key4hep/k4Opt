@@ -2,6 +2,8 @@
 
 import { Fragment, type ReactNode, useState } from "react";
 import { Copy } from "../components/Copy";
+import { codeOf, linkToHub } from "../hub/link";
+import { follow, isPlain } from "../links";
 import { count } from "../results/format";
 import { evaluatorSays } from "./Cards";
 import { GLYPHS, type Model, some, type Thing } from "./model";
@@ -88,7 +90,7 @@ function stageRows(model: Model, node: MapNode): Row[] {
 }
 
 /** How an evaluator is set up; `node` is the one of the sample chosen. */
-function evaluatorRows({ model, thing, things, node, onSelect }: Props): Row[] {
+function evaluatorRows({ model, thing, things, node, onSelect, reader }: Props): Row[] {
   const { evaluator } = thing;
   if (evaluator === undefined) return [];
   const held = settingsAt(model, node.defined);
@@ -99,6 +101,10 @@ function evaluatorRows({ model, thing, things, node, onSelect }: Props): Row[] {
   );
   const metrics = model.metrics.get(evaluator.title) ?? [];
   const source = model.sources.get(evaluator.title);
+  const named = model.classes.get(evaluator.title);
+  const shelf = reader?.shelf;
+  const inHub = source?.sha256 && named && shelf?.evaluators.get(codeOf(source.sha256, named));
+  const hub = inHub ? linkToHub({ key: inHub }) : null;
   const decides = model.map.edges
     .filter((e) => e.kind === "measures" && e.source === node.id)
     .flatMap((e) => things.get(e.target) ?? []);
@@ -116,12 +122,13 @@ function evaluatorRows({ model, thing, things, node, onSelect }: Props): Row[] {
       "Measures",
       metrics.length > 0 && (
         <ul>
-          {metrics.map(({ metric, stage, unit }) => {
+          {metrics.map(({ metric, stage, unit, about }) => {
             const uses = decides.filter(({ end }) => end?.metric === metric && end.stage === stage);
             return (
               <li key={`${stage}/${metric}`}>
                 {metric}
                 {unit && ` (${unit})`}
+                {about && <small>{about}</small>}
                 {uses.map(({ key, kind, title }) => (
                   <small key={key}>
                     {kind}{" "}
@@ -141,6 +148,18 @@ function evaluatorRows({ model, thing, things, node, onSelect }: Props): Row[] {
       node.required
         ? evaluator.role === "required" && "required: without it a candidate is not valid"
         : "diagnostic: it decides nothing",
+    ],
+    [
+      "Source",
+      hub !== null && (
+        <a
+          href={hub}
+          onClick={(event) => isPlain(event) && follow(event, () => shelf?.onGo(hub))}
+          title="k4OptHub has the same file, by its SHA-256."
+        >
+          View in k4OptHub
+        </a>
+      ),
     ],
     [
       "Commit",
@@ -216,8 +235,10 @@ export function TaskDetails(props: Props) {
   ).filter(
     ([, value]) => !(model.isSketch && typeof value === "string" && /\byours\b/.test(value)),
   );
+  const about = thing.evaluator && model.abouts.get(thing.evaluator.title);
   return (
     <>
+      {about && <p className="about">{about}</p>}
       {samples.length > 1 && (
         <label className="pick">
           Sample

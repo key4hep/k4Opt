@@ -34,8 +34,15 @@ def map_of(study: StudySpec, implementations: Mapping[str, Entry]) -> Entry:
             "implementations": {
                 binding: {
                     "class": each["class"],
+                    "title": each["title"],
+                    "about": each["about"],
                     "metrics": [
-                        {"stage": m["stage"], "metric": m["name"], "unit": m["unit"]}
+                        {
+                            "stage": m["stage"],
+                            "metric": m["name"],
+                            "unit": m["unit"],
+                            "about": m["about"],
+                        }
                         for m in each["metrics"]
                     ],
                 }

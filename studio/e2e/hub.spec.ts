@@ -444,6 +444,28 @@ test("an evaluator is copied into a problem, and leads to its results", async ({
   await expect(page.getByRole("combobox", { name: "Search the studies" })).toBeVisible();
 });
 
+test("an evaluator of a study leads to the same file in the Hub", async ({ page }) => {
+  const [{ id, snapshot }] = catalog.studies;
+  const study = readFileSync(new URL("../tests/fixtures/quickstart.json", import.meta.url), "utf8");
+  const held = JSON.parse(study).study.implementations["calo.photon"];
+  const same = structuredClone(hub);
+  same.files["evaluators/calo_photon.py"].sha256 = held.source.sha256;
+  await publish(page, {
+    "catalog.json": catalog,
+    [`studies/${id}/snapshots/${snapshot.sha256.slice(0, 16)}.json`]: "quickstart" as const,
+    "hub.json": same,
+  });
+  await page.goto(`./?study=${id}`);
+  await page
+    .getByRole("region", { name: "Map of the study" })
+    .getByRole("button", { name: /calo\.photon/ })
+    .first()
+    .click();
+  await page.getByRole("link", { name: "View in k4OptHub" }).click();
+  expect(query(page)).toContain("hub=calo.photon");
+  await expect(heading(page)).toHaveText("Photon direction from the calorimeter");
+});
+
 test("a study of the Hub and its results lead to each other", async ({ page }) => {
   const [{ id, snapshot }] = catalog.studies;
   const files = {

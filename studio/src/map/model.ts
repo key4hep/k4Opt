@@ -4,7 +4,7 @@
 
 import { exact, type Scalar } from "../results/format";
 import { type Measured, measured, titled } from "../results/names";
-import { fields, list, ReadError, type Results, text } from "../results/read";
+import { fields, list, optional, ReadError, type Results, text } from "../results/read";
 import { type GeometryDefinition, geometryOf } from "./geometry";
 import { type MapData, type MapEdge, type MapNode, readMap, resolve } from "./read";
 
@@ -74,6 +74,15 @@ export interface Evaluator {
   /** Whether a later evaluator reads what it measures. */
   feeds: boolean;
   node: MapNode;
+}
+
+/** A metric an evaluator declares. */
+export interface Declared {
+  stage: string;
+  metric: string;
+  unit: string;
+  /** What it is, in the words of the evaluator; `null` where it does not say. */
+  about: string | null;
 }
 
 /** The tasks of one sample, or of a group of alike samples shown as one. */
@@ -201,7 +210,9 @@ export interface Model {
   /** The loops around the passes, from the outermost; none in a study of one level. */
   loops: Loop[];
   /** What each evaluator measures, by its name. */
-  metrics: Map<string, { stage: string; metric: string; unit: string }[]>;
+  metrics: Map<string, Declared[]>;
+  /** What each evaluator says of how it measures, of those that say it. */
+  abouts: Map<string, string>;
   /** The class that implements each evaluator. */
   classes: Map<string, string>;
   /** The file each evaluator is from: its SHA-256, and the commit of it, where they are recorded. */
@@ -350,12 +361,15 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
     level === 0 ? topTrials : (map.levels[level]?.trials ?? null);
   const fixed = fields(optimization[0]?.fixed ?? {}, "the fixed values");
 
-  const metrics = new Map<string, { stage: string; metric: string; unit: string }[]>();
+  const metrics = new Map<string, Declared[]>();
+  const abouts = new Map<string, string>();
   const classes = new Map<string, string>();
   const sources: Model["sources"] = new Map();
   for (const [name, value] of Object.entries(fields(study.implementations ?? {}, "evaluators"))) {
     const held = fields(value, `the evaluator ${name}`);
     if (typeof held.class === "string") classes.set(name, held.class);
+    const about = optional(held.about, `the description of ${name}`, text);
+    if (about !== null) abouts.set(name, about);
     const source = fields(held.source ?? {}, `the source of ${name}`);
     const revision = fields(source.revision ?? {}, `the revision of ${name}`);
     const said = (value: unknown) => (typeof value === "string" ? value : null);
@@ -372,6 +386,7 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
           stage: String(metric.stage),
           metric: text(metric.metric, `a metric of ${name}`),
           unit: unitOf(metric.unit),
+          about: optional(metric.about, `the description of a metric of ${name}`, text),
         };
       }),
     );
@@ -786,6 +801,7 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
     passes,
     loops,
     metrics,
+    abouts,
     classes,
     sources,
     geometry: {

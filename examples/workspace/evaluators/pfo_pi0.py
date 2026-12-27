@@ -23,7 +23,7 @@ It measures the reconstruction as configured, not the cells alone: Pandora's set
 for CLD's cells. It is a demonstration, not a validated pi0 identification.
 """
 
-from k4opt.evaluation import Collection, Evaluator, Quantity
+from k4opt.evaluation import Collection, Evaluator, Metric, Quantity
 
 PHOTON, PI0 = 22, 111  # PDG codes
 
@@ -73,6 +73,10 @@ class PfoPi0(Evaluator):
     name = "pfo.pi0"
     version = "1"
     title = "Photons resolved from neutral pions"
+    about = (
+        "Uses the pions that decayed into two photons, neither converted in the tracker and each "
+        "of at least the minimum energy."
+    )
     stage = "reconstruction"
     # the particle-flow objects the problem names; the generated particles and the links between
     # the two, which CLD's reconstruction writes under these names
@@ -83,7 +87,15 @@ class PfoPi0(Evaluator):
     }
     # a photon below this energy, generated or reconstructed, is not one of the pair asked about
     settings = {"min_energy": Quantity("GeV", about="Photons below this energy are left out")}
-    metrics = {"pi0.resolved": "1", "pi0.photons": "1"}
+    metrics = {
+        "pi0.resolved": Metric(
+            "1",
+            about="Share of these pions with a reconstructed photon for each of the two photons",
+        ),
+        "pi0.photons": Metric(
+            "1", about="Mean number of reconstructed photons of at least the minimum energy"
+        ),
+    }
 
     def evaluate(self, request):
         threshold = request.settings["min_energy"]

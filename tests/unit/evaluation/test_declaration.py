@@ -14,12 +14,14 @@ from k4opt.evaluation import (
     Declaration,
     EvaluationContractError,
     Evaluator,
+    Metric,
     Quantity,
     Role,
     check_class,
     collections_stage,
     declared_collections,
     declared_labels,
+    metric_units,
     with_defaults,
 )
 from k4opt.frozen import thaw
@@ -104,6 +106,8 @@ def test_a_declaration_holds_what_the_record_needs_and_nothing_python() -> None:
     )
     assert thaw(declared.to_dict()) == {
         "version": "3",
+        "title": None,
+        "about": None,
         "stage": "simulation",
         "metrics": [
             {"stage": "simulation", "metric": "ecal.rms", "unit": "mm"},
@@ -112,6 +116,44 @@ def test_a_declaration_holds_what_the_record_needs_and_nothing_python() -> None:
         "artifacts": ["histogram", "plot"],
         "roles": None,
     }  # no settings, collections or what each artifact holds: those stay with the instance
+
+
+class Told(Reader):
+    """Says of itself and of one metric what they are."""
+
+    title = "ECAL shower width"
+    about = "Leaves out photons that convert in the tracker."
+    metrics = {
+        "ecal.rms": Metric("mm", about="Mean distance of the cells from the shower axis"),
+        ("analysis", "cells"): "1",
+    }
+
+
+def test_what_an_evaluator_says_is_recorded_and_changes_nothing_else() -> None:
+    told, plain = Declaration.of(Told), Declaration.of(Reader)
+    assert told == plain  # the same contract
+    assert metric_units(Told) == metric_units(Reader)
+    held = thaw(told.to_dict())
+    assert (held["title"], held["about"]) == (Told.title, Told.about)
+    assert held["metrics"] == [
+        {
+            "stage": "simulation",
+            "metric": "ecal.rms",
+            "unit": "mm",
+            "about": "Mean distance of the cells from the shower axis",
+        },
+        {"stage": "analysis", "metric": "cells", "unit": "1"},
+    ]
+    assert Declaration.from_dict(told.name, held, K4OptError) == plain
+
+
+@pytest.mark.parametrize("about", ["", "  ", 3])
+def test_a_description_is_a_text(about: Any) -> None:
+    said_of_itself = type("Bad", (Reader,), {"about": about})
+    said_of_a_metric = type("Bad", (Reader,), {"metrics": {"rms": Metric("mm", about=about)}})
+    for cls in (said_of_itself, said_of_a_metric):
+        with pytest.raises(EvaluationContractError, match="about"):
+            Declaration.of(cls)
 
 
 def test_none_and_empty_declarations_stay_apart() -> None:

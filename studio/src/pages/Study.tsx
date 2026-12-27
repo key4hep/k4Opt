@@ -10,8 +10,9 @@ import { StudyHeading } from "../components/StudyHeading";
 import { StudyView } from "../components/StudyView";
 import type { Theme } from "../figure/figure";
 import { linkToHub } from "../hub/link";
-import { findRecipe } from "../hub/recipe";
+import { findEvaluators, findRecipe } from "../hub/recipe";
 import { follow as followLink, isPlain } from "../links";
+import type { Shelf } from "../map/trials";
 import {
   fetchCommands,
   fetchEffects,
@@ -104,6 +105,19 @@ function useRecipe(problem: string | null): string | null {
   }, [problem]);
   if (found === null || found.key === null || found.problem !== problem) return null;
   return linkToHub({ key: found.key });
+}
+
+/** What k4OptHub holds of the evaluators, once it is known. */
+function useShelf(onGo: Shelf["onGo"]): Shelf {
+  const [evaluators, setEvaluators] = useState<Shelf["evaluators"]>(new Map());
+  useEffect(() => {
+    let isWanted = true;
+    void findEvaluators().then((found) => isWanted && setEvaluators(found));
+    return () => {
+      isWanted = false;
+    };
+  }, []);
+  return { evaluators, onGo };
 }
 
 /** What an entry of the history says beside its address, where the reader left no trial selected: the
@@ -316,6 +330,7 @@ export function Study(props: Props) {
       document.title = before;
     };
   }, [title]);
+  const shelf = useShelf(onGo);
   const isLatest = current?.snapshot === shown?.about.snapshot;
   const rerun = useRerun(current, isLatest);
   const newest = (isLatest ? current?.effects?.slice(0, 16) : null) ?? null;
@@ -349,6 +364,7 @@ export function Study(props: Props) {
           onView={switchTo}
           averages={averages}
           rerun={rerun}
+          shelf={shelf}
           asked={shown.about.asked}
           onFigure={seeFigure}
           theme={theme}

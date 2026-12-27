@@ -541,9 +541,12 @@ function Metrics({ hub, evaluator }: { hub: Hub; evaluator: Evaluator }) {
   return (
     <>
       <ul className="hub-metrics">
-        {metrics.map(({ stage, name, unit }) => (
+        {metrics.map(({ stage, name, unit, about }) => (
           <li key={`${stage}: ${name}`}>
-            <code>{name}</code>
+            <div>
+              <code>{name}</code>
+              {about && <p>{about}</p>}
+            </div>
             <span>{unitText(unit)}</span>
           </li>
         ))}

@@ -24,6 +24,7 @@ from k4opt.evaluation import (
     EvaluationResult,
     Evaluator,
     Measurement,
+    Metric,
     Role,
     Setting,
 )
@@ -49,15 +50,23 @@ def counted(passed, total):
 class Separation(Evaluator):
     name, version = "calo.separation", "1"
     title = "Background rejection at a fixed signal efficiency"
+    about = (
+        "Accepts values of one variable up to a cut: the first bin edge at which enough of the "
+        "signal events are kept."
+    )
     roles = {
         "signal": Role(artifacts=("histogram",), about="The sample to keep"),
         "background": Role(artifacts=("histogram",), about="The sample to reject"),
     }
     settings = {"signal_efficiency": Setting(float, about="Share of the signal to keep, 0 to 1")}
     metrics = {
-        ("analysis", "background_rejection"): "1",
-        ("analysis", "signal_efficiency"): "1",
-        ("analysis", "cut"): "1",
+        ("analysis", "background_rejection"): Metric(
+            "1", about="Share of the background events above the cut"
+        ),
+        ("analysis", "signal_efficiency"): Metric(
+            "1", about="Share of the signal events below the cut"
+        ),
+        ("analysis", "cut"): Metric("1", about="Upper edge of the accepted values"),
     }
 
     @classmethod

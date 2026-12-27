@@ -1,16 +1,20 @@
 """What an evaluator implementation declares of itself: read from its class, kept as plain data.
 
-An evaluator declares, as plain data on its class: ``name`` and ``version``, a ``title`` and
-``labels`` (by group: ``{"Detector": ["ECAL"]}``) for those who look for one, the ``stage`` it
+An evaluator declares, as plain data on its class: ``name`` and ``version``, a ``title``,
+``about`` (how it measures, in a sentence or two) and ``labels`` (by group:
+``{"Detector": ["ECAL"]}``) for those who look for one or read what it measured, the ``stage`` it
 reads, the ``collections`` it reads from that stage's file (:class:`Collection`, by role), its
-``settings`` (:mod:`k4opt.evaluation.settings`), its ``metrics`` with their units, the
-``artifacts`` a ``valid`` result returns and, for a combined evaluator, its ``roles``
-(:class:`Role`). k4opt reads them from the class, never from an instance, and without running any
-of the class's code (:func:`check_class`): binding an evaluator to a problem creates nothing, and
-an instance, created only where an evaluation runs, cannot declare otherwise.
+``settings`` (:mod:`k4opt.evaluation.settings`), its ``metrics`` with their units
+(:class:`Metric`, to say what one is), the ``artifacts`` a ``valid`` result returns and, for a
+combined evaluator, its ``roles`` (:class:`Role`). k4opt reads them from the class, never from an
+instance, and without running any of the class's code (:func:`check_class`): binding an evaluator to
+a problem creates nothing, and an instance, created only where an evaluation runs, cannot declare
+otherwise.
 
 :class:`Declaration` is the scientific part of that contract in a normalized form: the name and
-version, the stage, the metrics with their units, the names of the artifacts and the roles.
+version, the stage, the metrics with their units, the names of the artifacts and the roles. It
+also holds what the evaluator says of itself and of its metrics, which a record keeps for its
+readers and nothing is checked against.
 :meth:`Declaration.of` reads it from a class, :meth:`~Declaration.to_dict` writes it as a record
 holds it and :meth:`Declaration.from_dict` reads it back, so a record is checked against what its
 implementation declared without that implementation. Nothing in it is Python-specific: the
@@ -34,8 +38,8 @@ from k4opt.frozen import FrozenMap, Json
 from k4opt.usercode import raised
 
 DECLARED = (
-    "name", "version", "title", "labels", "required", "stage", "collections", "settings", "metrics",
-    "artifacts", "roles",
+    "name", "version", "title", "about", "labels", "required", "stage", "collections", "settings",
+    "metrics", "artifacts", "roles",
 )  # fmt: skip
 """What an evaluator class declares, as plain data on the class."""
 
@@ -102,6 +106,16 @@ class Collection:
         if link is not None:
             return f"podio::Link<{_podio(link['a'])},{_podio(link['b'])}>"
         return _podio(self.type)
+
+
+@dataclass(frozen=True, slots=True)
+class Metric:
+    """A metric an evaluator declares: its ``unit`` (``"mm"``, ``"1"`` for a dimensionless one)
+    and, in ``about``, what it is: ``"Share of the events in which both photons are found"``. A
+    metric that needs no words is declared as its unit alone."""
+
+    unit: str
+    about: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -296,6 +310,14 @@ def metric_units(
     its ``metrics``, and with ``settings`` (those of a binding, defaults included) also what its
     classmethod ``metrics_for(settings)`` declares, if it has one: metrics whose names depend on
     the settings (a value at each energy a setting lists, say)."""
+    declared = declared_metrics(evaluator, settings)
+    return None if declared is None else {key: metric.unit for key, metric in declared.items()}
+
+
+def declared_metrics(
+    evaluator: object, settings: Mapping[str, object] | None = None
+) -> dict[tuple[str, str], Metric] | None:
+    """The metrics of :func:`metric_units`, each with what ``evaluator`` says it is."""
     declared = getattr(evaluator, "metrics", None)
     units = None if declared is None else _units(evaluator, declared, "metrics")
     more = getattr(evaluator, "metrics_for", None)
@@ -321,17 +343,19 @@ def metric_units(
     return {**(units or {}), **extra}
 
 
-def _units(evaluator: object, declared: object, what: str) -> dict[tuple[str, str], str]:
+def _units(evaluator: object, declared: object, what: str) -> dict[tuple[str, str], Metric]:
     """``declared`` (``metrics``, or what ``metrics_for`` returned) as ``{(stage, metric):
-    unit}``; raises :class:`EvaluationContractError` for what is not such a mapping."""
+    Metric}``; raises :class:`EvaluationContractError` for what is not such a mapping."""
     if not isinstance(declared, Mapping):
         raise EvaluationContractError(
             f"{what}: declare a mapping of metric to its unit, such as "
             f"{{'ecal.cells': '1', ('analysis', 'rms'): 'mm'}}; got {declared!r}"
         )
-    units: dict[tuple[str, str], str] = {}
-    for key, unit in declared.items():
+    units: dict[tuple[str, str], Metric] = {}
+    for key, given in declared.items():
         qualified = _qualified(evaluator, key)
+        metric = given if isinstance(given, Metric) else Metric(given)
+        unit = metric.unit
         if not isinstance(unit, str) or not unit.strip():
             raise EvaluationContractError(
                 f"metric {qualified[0]}/{qualified[1]}: unit must be a nonblank string such as "
@@ -341,7 +365,8 @@ def _units(evaluator: object, declared: object, what: str) -> dict[tuple[str, st
             raise EvaluationContractError(
                 f"metric {qualified[0]}/{qualified[1]} is declared twice (as {key!r} too)"
             )
-        units[qualified] = unit
+        check_about(f"metric {qualified[0]}/{qualified[1]}", metric.about)
+        units[qualified] = metric
     return units
 
 
@@ -442,6 +467,7 @@ def check_class(cls: object) -> type:
     title = getattr(cls, "title", None)
     if title is not None and (not isinstance(title, str) or not title.strip()):
         raise EvaluationContractError(f"{label}.title must be a text, got {title!r}")
+    check_about(label, getattr(cls, "about", None))
     required = getattr(cls, "required", False)
     if not isinstance(required, bool):
         raise EvaluationContractError(f"{label}.required must be True or False, got {required!r}")
@@ -474,8 +500,14 @@ class Declaration:
     metrics: Mapping[tuple[str, str], str] | None = None
     artifacts: tuple[str, ...] | None = None
     roles: Mapping[str, Role] | None = field(default=None)
+    # not of the contract a record holds and is checked against
+    title: str | None = field(default=None, compare=False)
+    about: str | None = field(default=None, compare=False)
+    said: Mapping[tuple[str, str], str] = field(default_factory=dict, compare=False)
+    """What each metric is, of those the evaluator says it of."""
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "said", FrozenMap(dict(self.said)))
         if self.metrics is not None:
             object.__setattr__(self, "metrics", FrozenMap(dict(self.metrics)))
         if self.artifacts is not None:
@@ -494,35 +526,40 @@ class Declaration:
         declaration that cannot be read."""
         evaluator: Any = check_class(implementation)
         artifacts = declared_artifacts(evaluator)
-        metrics = metric_units(evaluator)
+        metrics = declared_metrics(evaluator)
         for each in settings:
-            found = metric_units(evaluator, each)
+            found = declared_metrics(evaluator, each)
             if found is not None and metrics is None:
                 metrics = {}  # declared, if empty: no metric is measured
-            for key, unit in (found or {}).items():
-                if metrics is not None and metrics.get(key, unit) != unit:
+            for key, metric in (found or {}).items():
+                if metrics is not None and metrics.get(key, metric).unit != metric.unit:
                     raise EvaluationContractError(
-                        f"metric {key[0]}/{key[1]}: metrics_for declares unit {unit!r} for one "
-                        f"entry and {metrics[key]!r} for another"
+                        f"metric {key[0]}/{key[1]}: metrics_for declares unit {metric.unit!r} for "
+                        f"one entry and {metrics[key].unit!r} for another"
                     )
-                metrics = {**(metrics or {}), key: unit}
+                metrics = {**(metrics or {}), key: metric}
         return cls(
             evaluator.name,
             evaluator.version,
             getattr(evaluator, "stage", None),
-            metrics,
+            None if metrics is None else {key: metric.unit for key, metric in metrics.items()},
             None if artifacts is None else tuple(artifacts),
             declared_roles(evaluator),
+            getattr(evaluator, "title", None),
+            getattr(evaluator, "about", None),
+            {key: metric.about for key, metric in (metrics or {}).items() if metric.about},
         )
 
     def to_dict(self) -> dict[str, Json]:
         """The declaration as a record holds it, by its implementation's name: all but the
-        name, each metric as ``{stage, metric, unit}`` and each role as ``{many, stage, metrics,
-        artifacts}``."""
+        name, each metric as ``{stage, metric, unit}``, with its ``about`` if there is one, and
+        each role as ``{many, stage, metrics, artifacts}``."""
         metrics: tuple[Json, ...] | None = None
         if self.metrics is not None:
             metrics = tuple(
-                {"stage": s, "metric": m, "unit": u} for (s, m), u in self.metrics.items()
+                {"stage": s, "metric": m, "unit": u}
+                | ({"about": self.said[(s, m)]} if (s, m) in self.said else {})
+                for (s, m), u in self.metrics.items()
             )
         roles: dict[str, Json] | None = None
         if self.roles is not None:
@@ -537,6 +574,8 @@ class Declaration:
             }
         return {
             "version": self.version,
+            "title": self.title,
+            "about": self.about,
             "stage": self.stage,
             "metrics": metrics,
             "artifacts": self.artifacts,

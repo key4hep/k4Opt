@@ -28,6 +28,8 @@ export interface Hub {
   groups: string[];
   /** The text of the files, by their path. */
   texts: Map<string, string>;
+  /** The SHA-256 of the files, by their path. */
+  checksums: Map<string, string>;
   studies: Study[];
   problems: Problem[];
   samples: SampleFile[];
@@ -94,6 +96,7 @@ export interface Metric {
   stage: string | null;
   name: string;
   unit: string;
+  about: string | null;
 }
 
 export interface Binding {
@@ -345,6 +348,7 @@ function metric(value: unknown, where: string): Metric {
     stage: optional(held.stage, where, text),
     name: text(held.name, where),
     unit: text(held.unit, where),
+    about: optional(held.about, `${where}'s description`, text),
   };
 }
 
@@ -426,11 +430,16 @@ export function readHub(data: unknown): Hub {
     const written = fields(file, path).text;
     return typeof written === "string" ? [[path, written] as const] : [];
   });
+  const checksums = Object.entries(fields(held.files, "files")).flatMap(([path, file]) => {
+    const sha256 = fields(file, path).sha256;
+    return typeof sha256 === "string" ? [[path, sha256] as const] : [];
+  });
   const found: Hub = {
     repository: text(hub.repository, "hub's repository"),
     revision: text(hub.revision, "hub's revision"),
     groups: each(held, "labels", "hub.json", text),
     texts: new Map(texts),
+    checksums: new Map(checksums),
     studies: each(held, "studies", "k4OptHub", study),
     problems: each(held, "problems", "k4OptHub", problem),
     samples: each(held, "samples", "k4OptHub", sampleFile),

@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { tokensOf } from "../src/hub/code";
 import { scaleOf } from "../src/hub/Hub";
-import { type HubLink, linkToHub, readHubLink } from "../src/hub/link";
+import { codeOf, type HubLink, linkToHub, readHubLink } from "../src/hub/link";
 import { entriesOf, readHub, sourceOf } from "../src/hub/read";
-import { recipeOf } from "../src/hub/recipe";
+import { evaluatorsByCode, recipeOf } from "../src/hub/recipe";
 import { indexHub, search } from "../src/hub/search";
 import { usageOf } from "../src/hub/usage";
 import {
@@ -516,5 +516,27 @@ describe("the maps", () => {
     const broken = readHub(changed((c) => (c.problems[0].map.map = { format: "another" })));
     const [first] = broken.problems;
     expect(first?.map && mapOfPlan(first.map)).toBeNull();
+  });
+});
+
+describe("what evaluators and metrics are said to be", () => {
+  it("is read where the author says it, and may be missing", () => {
+    const data = changed((catalog) => {
+      catalog.evaluators[0].metrics[0].about = "Mean share of the energy in one cell";
+    });
+    const [first, second] = readHub(data).evaluators;
+    expect(first?.metrics[0]?.about).toBe("Mean share of the energy in one cell");
+    expect(second?.metrics[0]?.about).toBeNull();
+  });
+});
+
+describe("an evaluator that a study ran", () => {
+  it("is found by its file and class, never by its name", () => {
+    const [{ key, file, class: name }] = written.evaluators as [Any];
+    const sha256 = (written.files as Any)[file].sha256;
+    const found = evaluatorsByCode(hub);
+    expect(found.get(codeOf(sha256, name))).toBe(key);
+    expect(found.get(codeOf(sha256, "Another"))).toBeUndefined();
+    expect(found.get(codeOf("0".repeat(64), name))).toBeUndefined();
   });
 });
