@@ -1,5 +1,5 @@
 /** Whose work Studio is, and where its code is: the footer of the documentation, as a pane of glass that
- * the panels scroll behind. */
+ * the panels scroll behind, or below the page in a narrow window. */
 export function Footer() {
   return (
     <footer className="footer">
