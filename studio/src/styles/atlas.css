@@ -35,7 +35,6 @@
   --far: #fff;
   --light: 70%;
   --gap: 75%;
-  --hole: 85%;
 
   position: relative;
   flex: 1;
@@ -62,7 +61,6 @@
   --far: #000;
   --light: 75%;
   --gap: 60%;
-  --hole: 70%;
 }
 /* the footer would make the blue of the paper stronger */
 :root[data-theme="light"] .app:has(> :is(.atlas, .hub-list)) .footer {
@@ -310,8 +308,9 @@
 }
 .atlas [data-kind="evaluator"] {
   --k: var(--evaluator);
-  --core: color-mix(in srgb, var(--far) var(--hole), var(--k));
-  --size: 40%;
+  --core: color-mix(in srgb, var(--far) var(--gap), var(--k));
+  --size: 82%;
+  --point: 63%;
 }
 .atlas .sign {
   flex: none;
@@ -710,9 +709,11 @@
   }
   .atlas .sign[data-kind] {
     --k: CanvasText;
-    --core: Canvas;
 
     forced-color-adjust: none;
+  }
+  .atlas .sign:not([data-kind="study"]) {
+    --core: Canvas;
   }
   :is(.hub-tabs [aria-current], .atlas-time > div)::after {
     background: Highlight;

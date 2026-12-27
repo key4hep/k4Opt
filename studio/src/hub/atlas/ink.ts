@@ -38,7 +38,10 @@ export function inkOf(element: HTMLElement): Ink {
     Kind,
     string
   >;
-  const isDark = css.colorScheme === "dark";
+  // not `color-scheme`, which high contrast changes
+  const isDark = document.documentElement.dataset.theme === "dark";
+  const gap = (kind: Kind) =>
+    toward(isDark ? "#000000" : "#ffffff", kinds[kind], isDark ? 0.6 : 0.75);
   return {
     ...(Object.fromEntries(NAMES.map((name) => [name, read(name)])) as Record<
       (typeof NAMES)[number],
@@ -49,8 +52,8 @@ export function inkOf(element: HTMLElement): Ink {
     cores: {
       study: kinds.study,
       problem: toward("#ffffff", kinds.problem, isDark ? 0.75 : 0.7),
-      samples: toward(isDark ? "#000000" : "#ffffff", kinds.samples, isDark ? 0.6 : 0.75),
-      evaluator: toward(isDark ? "#000000" : "#ffffff", kinds.evaluator, isDark ? 0.7 : 0.85),
+      samples: gap("samples"),
+      evaluator: gap("evaluator"),
     },
     shade: shade(read("cast")),
     tones: [0, 1, 2, 3, 4].map((i) => read(`tone-${i}`)),
@@ -92,9 +95,9 @@ function shade(color: string): HTMLCanvasElement {
 }
 
 /** How much of a mark its middle takes: the kinds differ without their colors, too. */
-export const CORES = { study: 0, problem: 0.5, samples: 0.72, evaluator: 0.4 };
-/** Samples have a point in the middle. */
-export const POINT = 0.46;
+export const CORES = { study: 0, problem: 0.5, samples: 0.72, evaluator: 0.82 };
+/** Samples have a point in it, evaluators nearly fill it. */
+export const POINTS = { study: 0, problem: 0, samples: 0.46, evaluator: 0.63 };
 
 /** A disc in the color of its kind, with a middle in a tone of it. `KindMark` (atlas.css) and `Picture`
  * draw the same ones for the page. */
@@ -121,5 +124,5 @@ export function drawMark(
   disc(size, ink[kind]);
   if (kind === "study" || (r < 3.2 && kind !== "problem")) return;
   disc(size * CORES[kind], ink.cores[kind]);
-  if (kind === "samples") disc(size * POINT, ink.samples);
+  if (kind !== "problem") disc(size * POINTS[kind], ink[kind]);
 }
