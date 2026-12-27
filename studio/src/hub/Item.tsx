@@ -175,7 +175,7 @@ function Lead(props: { hub: Hub; entry: Entry; onGo: (search: string) => void })
               <Prose text={entry.summary} isInline />
             </p>
           )}
-          {entry.about !== null && <p className="hub-about">{entry.about}</p>}
+          {entry.about !== null && <p className="hub-how">{entry.about}</p>}
           <Facts>
             <Named name="Name">
               <CodeToCopy text={entry.key} name="the name" />

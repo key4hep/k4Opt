@@ -444,6 +444,18 @@ test("an evaluator is copied into a problem, and leads to its results", async ({
   await expect(page.getByRole("combobox", { name: "Search the studies" })).toBeVisible();
 });
 
+test("how an evaluator measures is told in full on its page", async ({ page }) => {
+  const long = structuredClone(hub);
+  const about = "Leaves out what converts in the tracker. ".repeat(12).trim();
+  long.evaluators.find(({ key }: { key: string }) => key === "pfo.pi0").about = about;
+  await publish(page, { "catalog.json": catalog, "hub.json": long });
+  await page.goto("./?hub=pfo.pi0");
+  const told = page.getByText(about, { exact: true });
+  await expect(told).toBeVisible();
+  const hidden = await told.evaluate((p) => p.scrollHeight - p.clientHeight);
+  expect(hidden).toBeLessThanOrEqual(1);
+});
+
 test("an evaluator of a study leads to the same file in the Hub", async ({ page }) => {
   const [{ id, snapshot }] = catalog.studies;
   const study = readFileSync(new URL("../tests/fixtures/quickstart.json", import.meta.url), "utf8");
