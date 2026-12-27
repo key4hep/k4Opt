@@ -1,0 +1,113 @@
+import { describe, expect, it } from "vitest";
+import { densityOf, EDGE } from "../src/hub/atlas/areas";
+import { type Dot, dotsOf, type Frame, fitTo } from "../src/hub/atlas/camera";
+import { boxAt, placeNames } from "../src/hub/atlas/names";
+import { connectedTo, networkOf } from "../src/hub/atlas/network";
+import { planOf } from "../src/hub/atlas/places";
+import { partsOf, problemsNamed, usesOf } from "../src/hub/connections";
+import { ARRANGEMENTS } from "../src/hub/link";
+import { entriesOf, readHub } from "../src/hub/read";
+import written from "./hub.json";
+import { manyOf } from "./many";
+
+const HUBS = {
+  "of k4opt": written,
+  "of 25": manyOf(written, { problems: 8, studies: 6, samples: 4, evaluators: 7 }),
+  "of 299": manyOf(written),
+};
+
+describe.each(Object.entries(HUBS))("the map of a Hub %s", (_, data) => {
+  const hub = readHub(data);
+  const network = networkOf(hub);
+
+  it("highlights what the pages say is connected, and nothing else", () => {
+    for (const entry of entriesOf(hub)) {
+      const { steps, lines } = connectedTo(network, entry.key);
+      const { problems, samples, studies } = usesOf(hub, entry.key);
+      const made =
+        entry.kind === "study"
+          ? problemsNamed(hub, entry).flatMap(({ key }) => [key, ...madeOf(key)])
+          : entry.kind === "problem"
+            ? [...madeOf(entry.key), ...(network.byKey.get(entry.key)?.usedBy ?? [])]
+            : [...problems.map((use) => use.problem.key), ...studies.map(({ key }) => key)];
+      // samples also lead to the samples they include, which a page lists apart
+      const isOf = (key: string) =>
+        entry.kind !== "samples" || network.byKey.get(key)?.kind !== "samples";
+      expect(new Set([...steps.keys()].filter(isOf))).toEqual(new Set(made));
+      for (const { key } of samples) expect(steps.get(key)).toBe(1);
+      for (const [key, step] of steps) expect([...lines.values()].includes(step), key).toBe(true);
+    }
+    function madeOf(key: string) {
+      const parts = partsOf(hub, key);
+      return [...parts.samples, ...parts.evaluators].map((part) => part.key);
+    }
+  });
+
+  it.each(ARRANGEMENTS)("places every entry, always the same: %s", (view) => {
+    const { places } = planOf(network, view);
+    expect([...places.keys()].sort()).toEqual(
+      entriesOf(hub)
+        .map(({ key }) => key)
+        .sort(),
+    );
+    expect([...places.values()].every(({ x, y }) => Number.isFinite(x + y))).toBe(true);
+    const turned = {
+      ...hub,
+      problems: hub.problems.toReversed(),
+      studies: hub.studies.toReversed(),
+    };
+    const again = planOf(networkOf(turned), view);
+    for (const [key, { x, y }] of places) {
+      expect(again.places.get(key)?.x).toBeCloseTo(x, 3);
+      expect(again.places.get(key)?.y).toBeCloseTo(y, 3);
+    }
+  });
+
+  it("draws the area of a detector around its own entries alone", () => {
+    const plan = planOf(network, "map");
+    for (const area of plan.areas) {
+      const { x, y, cell, columns, rows, values } = densityOf(area, plan, network);
+      for (const [key, at] of plan.places) {
+        const [i, j] = [Math.round((at.x - x) / cell), Math.round((at.y - y) / cell)];
+        const isThere = i >= 0 && j >= 0 && i < columns && j < rows;
+        const density = isThere ? (values[j * columns + i] ?? 0) : 0;
+        if (!area.keys.includes(key)) expect(density, `${key} in ${area.name}`).toBeLessThan(EDGE);
+      }
+    }
+  });
+
+  it.each(ARRANGEMENTS)("writes no name over another one: %s", (view) => {
+    const { places } = planOf(network, view);
+    const dots = dotsOf(network);
+    for (const dot of dots) Object.assign(dot, places.get(dot.mark.key), { to: dot });
+    const [width, height] = [1440, 800];
+    const frame: Frame = {
+      ...{ width, height, whole: 1, camera: { x: 0, y: 0, z: 1 }, tilt: { x: 0, y: 0 } },
+      ...{ size: network.size, isColumns: view === "columns" },
+    };
+    const all = fitTo(dots, { left: 20, top: 60, right: width - 20, bottom: height - 100 }, frame);
+    frame.whole = all.z;
+    const sizeOf = ({ mark }: Dot) => ({ w: Math.min(150, mark.title.length * 6), h: 32 });
+    const busiest = network.marks.toSorted((a, b) => b.usedBy.length - a.usedBy.length)[0]?.key;
+    const middle = { x: width / 2, y: height / 2 };
+    for (const zoom of [1, 1.7, 2.5, 4]) {
+      const z = all.z * zoom;
+      const by = (at: number, from: number) => at - ((at - from) / all.z) * z;
+      frame.camera = { z, x: by(middle.x, all.x), y: by(middle.y, all.y) };
+      for (const key of [null, busiest ?? null]) {
+        const sides = placeNames({
+          ...{ dots, frame, kind: null, taken: [], sizeOf },
+          connected: key === null ? null : connectedTo(network, key),
+          first: new Set(key === null ? [] : [key]),
+        });
+        const boxes = [...sides].map(([dot, side]) => boxAt(dot, side, sizeOf(dot), frame));
+        boxes.forEach((a, i) => {
+          for (const b of boxes.slice(i + 1))
+            expect(a[0] >= b[2] || a[2] <= b[0] || a[1] >= b[3] || a[3] <= b[1]).toBe(true);
+        });
+        // a large Hub is quiet from afar; nearer, and in a small one, there are names
+        if (key === null) expect(boxes.length > 0).toBe(network.size !== "many" || zoom > 1);
+      }
+    }
+  });
+});

@@ -1,6 +1,7 @@
 // Where the reader is on a page of the Hub, kept with its entry of the browser's history.
 
 import { useLayoutEffect, useRef, useState } from "react";
+import type { Spot } from "./atlas/engine";
 import type { Kind } from "./read";
 
 export interface Place {
@@ -14,6 +15,8 @@ export interface Place {
   /** In the list: the entry opened from it last, and the tab a search began at. */
   opened?: string | null;
   tab?: Kind;
+  /** On the map: what part of it is seen. */
+  spot?: Spot;
 }
 
 /** The folds of the page itself: those in the details of its map come and go. */

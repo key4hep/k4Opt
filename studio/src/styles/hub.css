@@ -9,24 +9,26 @@
   top: 0;
   flex: none;
 }
+/* The colors of the kinds, the same in the list, on the pages and on the map */
+:is(.hub, .atlas) {
+  --study: #2f6be6;
+  --problem: #3c4653;
+  --samples: #c2600c;
+  --evaluator: #0a8a7b;
+}
+:root[data-theme="dark"] :is(.hub, .atlas) {
+  --study: #7fb0ff;
+  --problem: #eef2f7;
+  --samples: #ffb267;
+  --evaluator: #4fe0c4;
+}
 .hub {
-  --study: #2b66dd;
-  --problem: #586579;
-  --samples: #6554d9;
-  --evaluator: #0c8577;
-
   flex: 1;
   width: 100%;
   max-width: 1288px;
   margin: 0 auto;
   padding: 0 24px calc(var(--footer) + 40px);
   font-variant-numeric: normal;
-}
-:root[data-theme="dark"] .hub {
-  --study: #719fff;
-  --problem: #a3aebd;
-  --samples: #a497ff;
-  --evaluator: #4cc4b3;
 }
 .hub a {
   text-underline-offset: 3px;
@@ -45,7 +47,7 @@
   background: var(--surface);
 }
 
-/* The sign of a kind of entry, in the color the study map gives it */
+/* The sign of a kind of entry */
 .hub .sign {
   --k: var(--problem);
 
@@ -86,7 +88,9 @@
 /* The list: one search, and a tab for each kind */
 .hub-top {
   display: grid;
-  gap: 18px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 18px 14px;
+  align-items: center;
   padding: 28px 0 22px;
 }
 .hub .search {
@@ -100,8 +104,18 @@
 .hub .search input {
   font-size: 15.5px;
 }
+.hub-top .hub-views {
+  padding: 3px;
+  border-radius: 11px;
+}
+.hub-top .hub-views a {
+  height: 40px;
+  border-radius: 8px;
+  font-size: 13.5px;
+}
 .hub-tabs {
   display: flex;
+  grid-column: 1 / -1;
   gap: 26px;
   overflow-x: auto;
   border-bottom: 1px solid var(--border);
@@ -697,8 +711,13 @@ a.hub-label:hover {
   font-size: 12px;
   line-height: 17px;
 }
-.hub-jump {
+.hub-jumps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
   margin-top: 8px;
+}
+.hub-jump {
   padding: 0;
   border: 0;
   background: none;
@@ -912,6 +931,18 @@ a.hub-label:hover {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
     gap: 0 32px;
+  }
+}
+@media (max-width: 760px) {
+  .hub-top {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hub-top .hub-views {
+    order: -1;
+    justify-self: start;
+  }
+  .hub-top .hub-views a {
+    height: 28px;
   }
 }
 @media (max-width: 640px) {

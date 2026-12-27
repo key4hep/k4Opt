@@ -1,0 +1,360 @@
+/* The map of the Hub: the colors of its canvas (hub/atlas/ink.ts), and what lies over it. */
+.app:has(> .atlas) {
+  height: auto;
+  min-height: 100dvh;
+}
+.atlas {
+  --bg: #eef1f4;
+  --lift: #ffffff;
+  --soft: #414a55;
+  --quiet: #5d6878;
+  --tone-0: #4d66b8;
+  --tone-1: #7d55b3;
+  --tone-2: #b3557a;
+  --tone-3: #3d7f8c;
+  --tone-4: #77793a;
+  --edge: #16191d1f;
+  --sheet: color-mix(in srgb, var(--lift) 96%, transparent);
+
+  position: relative;
+  flex: 1;
+  min-height: 460px;
+  overflow: hidden;
+  background: radial-gradient(75% 85% at 45% 42%, var(--lift), var(--bg));
+}
+:root[data-theme="dark"] .atlas {
+  --bg: #090b10;
+  --lift: #121722;
+  --soft: #b7c0cc;
+  --quiet: #8c97a8;
+  --tone-0: #7d92d8;
+  --tone-1: #aa86d6;
+  --tone-2: #d3819f;
+  --tone-3: #76abb6;
+  --tone-4: #a3a56e;
+  --edge: #ffffff1a;
+}
+.atlas > :not(h1, .hidden) {
+  position: absolute;
+}
+.atlas-map,
+.atlas-light {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.atlas-map {
+  cursor: grab;
+  outline: none;
+  touch-action: none;
+}
+.atlas-map:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.atlas-map[data-over="true"] {
+  cursor: pointer;
+}
+.atlas-map[data-drag] {
+  cursor: grabbing;
+}
+.atlas-light {
+  pointer-events: none;
+}
+.atlas-sheet {
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  background: var(--sheet);
+  box-shadow: var(--shadow);
+}
+
+/* The views: over the map, and beside the search of the list */
+.hub-views a {
+  display: grid;
+  place-items: center;
+}
+.atlas .hub-views {
+  z-index: 1;
+  top: 14px;
+  left: 16px;
+  padding: 3px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--sheet);
+}
+.atlas .hub-views [aria-current] {
+  background: var(--sunken);
+}
+
+.atlas-find {
+  z-index: 2;
+  top: 14px;
+  right: 16px;
+  width: 240px;
+}
+.atlas-find input {
+  width: 100%;
+  height: 34px;
+  padding: 0 13px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--sheet);
+  color: var(--text);
+  font: inherit;
+}
+.atlas-found {
+  position: absolute;
+  top: 42px;
+  right: 0;
+  width: 340px;
+  max-width: calc(100vw - 32px);
+  max-height: 60vh;
+  padding: 8px;
+  overflow: auto;
+}
+.atlas-found ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.atlas-found a {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 8px;
+  border-radius: 8px;
+  color: var(--text);
+  text-decoration: none;
+}
+.atlas-found a:hover {
+  background: var(--sunken);
+}
+.atlas-found p {
+  padding: 5px 8px;
+  color: var(--muted);
+}
+
+/* The marks of the kinds: disc, ring, target and donut, as ink.ts draws them */
+.atlas :is(.sign, .hub-links .sign) {
+  flex: none;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--k);
+}
+.atlas :is(.sign, .hub-links .sign) > * {
+  display: none;
+}
+.atlas :is(.sign, .hub-links .sign)[data-kind="study"] {
+  --k: var(--study);
+
+  background: var(--k);
+}
+.atlas :is(.sign, .hub-links .sign)[data-kind="problem"] {
+  --k: var(--problem);
+
+  border: 2.5px solid;
+}
+.atlas :is(.sign, .hub-links .sign)[data-kind="samples"] {
+  --k: var(--samples);
+
+  border: 1.5px solid;
+  background: radial-gradient(circle, var(--k) 45%, transparent 52%);
+}
+.atlas :is(.sign, .hub-links .sign)[data-kind="evaluator"] {
+  --k: var(--evaluator);
+
+  border: 4.5px solid;
+}
+
+.atlas > .atlas-panel {
+  z-index: 1;
+  top: 62px;
+  right: 16px;
+  width: 340px;
+  max-height: calc(100% - 76px - var(--footer));
+  margin: 0;
+  padding: 14px 18px 18px;
+  overflow: auto;
+  animation: atlas-in 0.28s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+@keyframes atlas-in {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}
+.atlas-panel > header {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  margin-right: -8px;
+  color: var(--muted);
+}
+.atlas-panel > header button:last-child {
+  margin-left: auto;
+}
+.atlas-panel > header button:first-child {
+  margin-left: -8px;
+  transform: scaleX(-1); /* the way back */
+}
+.atlas-panel h2 {
+  margin: 6px 0 0;
+  font-size: 17.5px;
+  font-weight: 600;
+  line-height: 24px;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+.atlas-panel h2:focus {
+  outline: none;
+}
+.atlas-panel > p {
+  margin: 5px 0 0;
+  color: var(--muted);
+}
+.atlas-panel > .button {
+  margin-top: 14px;
+}
+.atlas-panel h3 {
+  margin: 20px 0 3px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.atlas-panel .hub-links a {
+  padding-block: 5px;
+}
+.atlas-panel .hub-links .hub-links {
+  margin-left: 6px;
+}
+
+.atlas-legend {
+  bottom: calc(var(--footer) + 12px);
+  left: 16px;
+  max-width: calc(100% - 230px);
+  pointer-events: none;
+}
+.atlas-legend > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  width: fit-content;
+  padding: 3px;
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  background: var(--sheet);
+}
+.atlas-legend button {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  height: 27px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  color: var(--soft);
+  font: 450 12.5px / 1 var(--font);
+  cursor: pointer;
+  pointer-events: auto;
+}
+.atlas-legend button:hover {
+  background: var(--sunken);
+}
+.atlas-legend button[aria-pressed="true"] {
+  background: var(--border-strong);
+  color: var(--text);
+}
+.atlas-legend button > span:last-child {
+  color: var(--muted);
+}
+.atlas-legend p {
+  width: fit-content;
+  margin: 6px 0 0;
+  padding: 0 9px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  color: var(--muted);
+  font-size: 12px;
+}
+.atlas-legend a {
+  color: inherit;
+  pointer-events: auto;
+  text-underline-offset: 3px;
+}
+.atlas-zoom {
+  display: flex;
+  right: 16px;
+  bottom: calc(var(--footer) + 12px);
+  gap: 6px;
+}
+.atlas-zoom button {
+  min-width: 34px;
+  height: 34px;
+  padding: 0 11px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--sheet);
+  color: var(--text);
+  font: 500 13px / 1 var(--font);
+  cursor: pointer;
+}
+.atlas-zoom button:hover {
+  border-color: var(--border-strong);
+}
+/* beside the panel: engine.ts knows these widths, too */
+.atlas[data-chosen="true"] .atlas-zoom {
+  right: 372px;
+}
+.atlas[data-chosen="true"] .atlas-legend {
+  max-width: calc(100% - 590px);
+}
+
+@media (max-width: 760px) {
+  .atlas-find {
+    top: 60px;
+    right: 16px;
+    left: 16px;
+    width: auto;
+  }
+  .atlas-found {
+    right: 0;
+    left: 0;
+    width: auto;
+  }
+  .atlas-legend {
+    right: 16px;
+    bottom: 56px;
+    max-width: none;
+  }
+  .atlas-legend > div {
+    width: auto;
+    justify-content: space-between;
+  }
+  .atlas-legend button {
+    gap: 6px;
+    padding: 0 6px;
+  }
+  .atlas-legend :is(p, button > span:last-child) {
+    display: none;
+  }
+  .atlas > .atlas-panel {
+    top: auto;
+    right: 8px;
+    bottom: 8px;
+    left: 8px;
+    width: auto;
+    max-height: 46%;
+  }
+  .atlas[data-chosen="true"] :is(.atlas-legend, .atlas-zoom) {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .atlas > .atlas-panel {
+    animation: none;
+  }
+}

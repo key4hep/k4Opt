@@ -4,11 +4,12 @@ import { Icon } from "../components/Icon";
 import { follow, isPlain } from "../links";
 import { count } from "../results/format";
 import { useSlash } from "../useSlash";
-import { type ListLink, linkToHub, ORDER } from "./link";
+import { type Arrangement, type ListLink, linkToHub, ORDER } from "./link";
 import { DetectorLabel, Particles, Prose, Sign, Symbols } from "./parts";
 import { type Place, usePlace } from "./place";
 import type { Hub as Catalog, Kind, Sample } from "./read";
 import { type Found, type Indexed, SHOWN_METRICS, search } from "./search";
+import { Views } from "./Views";
 import {
   closingQuestion,
   directionOf,
@@ -30,10 +31,11 @@ interface Props {
   /** Keep where the reader is. */
   onPlace: (place: Place) => void;
   onOpen: (key: string) => void;
+  onView: (view: Arrangement) => void;
 }
 
 /** What k4OptHub offers: a tab for each kind, and one search for all. */
-export function Hub({ hub, entries, at, onMove: moveTo, onPlace, onOpen }: Props) {
+export function Hub({ hub, entries, at, onMove: moveTo, onPlace, onOpen, onView }: Props) {
   const { query, kind } = at;
   const isSearch = query.trim() !== "";
   const found = useMemo(() => search(entries, query), [entries, query]);
@@ -149,6 +151,7 @@ export function Hub({ hub, entries, at, onMove: moveTo, onPlace, onOpen }: Props
             {isSearch && count(kind === null ? found.length : of(kind).length, "match", "matches")}
           </span>
         </div>
+        <Views at={null} linkOf={mapLink} onView={(view) => view && onView(view)} />
         <nav ref={tabs} className="hub-tabs" aria-label="Kinds">
           {isSearch &&
             tabTo(
@@ -231,6 +234,8 @@ export function Hub({ hub, entries, at, onMove: moveTo, onPlace, onOpen }: Props
     </main>
   );
 }
+
+export const mapLink = (view: Arrangement) => linkToHub({ view, focus: null, kind: null });
 
 const position = (found: Found[], kind: Kind) => {
   const at = found.findIndex(({ entry }) => entry.kind === kind);
