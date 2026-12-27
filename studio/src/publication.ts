@@ -2,6 +2,7 @@
 // and the snapshot of each, the JSON export of the study under a name its content gives.
 
 import { type Entry, ID, readEntry } from "./catalog/entry";
+import { type Commands, readPublishedCommands } from "./results/commands";
 import { type Effects, readPublished } from "./results/effects";
 import type { Levels } from "./results/levels";
 import { fields, LARGEST, list, parseResults, ReadError, type Results } from "./results/read";
@@ -146,6 +147,26 @@ export async function fetchEffects(
     throw new ReadError("they are not JSON");
   }
   return readPublished(data, snapshot, levels);
+}
+
+/** The commands to run the trials of the study `id` again, made of the snapshot with the checksum
+ * `snapshot`, once their bytes have their own, `sha256`. */
+export async function fetchCommands(
+  id: string,
+  snapshot: string,
+  sha256: string,
+): Promise<Commands> {
+  const path = `studies/${id}/commands/${sha256.slice(0, 16)}.json`;
+  const bytes = await read(path, undefined, "commands");
+  if ((await digestOf(bytes)) !== sha256)
+    throw new ReadError("they are not those that were published: their checksum differs");
+  let data: unknown;
+  try {
+    data = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    throw new ReadError("they are not JSON");
+  }
+  return readPublishedCommands(data, snapshot);
 }
 
 /** The link in `search`, the query of an address; `null` without one, `undefined` for one that is no

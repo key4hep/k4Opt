@@ -198,6 +198,8 @@ def _run_reconstruction(
         provenance["edited"] = {file: dict(found) for file, found in run.edited.items()}
         prepared = {file: run.cwd / file for file in run.edited}
     logs = {role: path for role, path in run.files.items() if role != "edm4hep"}
+    if "options" in logs:  # what the stage sets that no argument says: who runs it again needs it
+        provenance["options_file"] = readable_identity(logs["options"])
     outputs = {} if error is not None else {"events": run.output}
     return StageOutcome(
         outputs,

@@ -89,7 +89,9 @@ front, and whether the strategy was exhausted. It also holds `effects`: for each
 the other parameters, for every parameter (with the band from `low` to `high` that holds the middle 68% of
 the settings of the others) and pair of parameters, with the settings and software that made them
 ([Parameter effects](../guides/inspect-results.md#in-the-browser)). `--no-effects` leaves them out, and so does
-k4opt if the file would pass the 50 MB that Studio opens. A file exported
+k4opt if the file would pass the 50 MB that Studio opens. `commands` holds what it takes to
+[run a trial again by hand](../guides/share-and-reproduce.md#run-one-trial-yourself): the `ddsim` and `k4run`
+commands, and the detector and job files k4opt changed. A file exported
 without a map is not read: export the study again.
 `k4opt.optimization.StudyResults.from_dict` reads it back.
 
@@ -101,8 +103,9 @@ without a map is not read: export the study again.
 PUBLICATION/
 ├── catalog.json                       every published study
 └── studies/<id>/
-    ├── snapshots/<hash>.json          the study's JSON export, without `about` and `effects`
+    ├── snapshots/<hash>.json          the study's JSON export, without `about`, `effects` and `commands`
     ├── effects/<hash>.json            its parameter effects
+    ├── commands/<hash>.json           the commands to run its trials again by hand
     ├── software/<hash>.json           what it ran on
     └── artifacts/<hash>               files it chose to include
 ```

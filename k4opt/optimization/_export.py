@@ -2,8 +2,9 @@
 
 ``k4opt study export`` writes one of them (both are in the documentation's Outputs). JSON is the
 typed form, :meth:`~k4opt.optimization.StudyResults.to_json`, with every value as recorded and no
-location, as a publication holds it (:mod:`k4opt.publication`), and with ``effects``, the averages
-of its parameters (:mod:`k4opt.optimization.effects`), if they are given. CSV
+location, as a publication holds it (:mod:`k4opt.publication`), and with what is given of
+``commands``, those to run its trials again by hand (:mod:`k4opt.optimization.commands`), and
+``effects``, the averages of its parameters (:mod:`k4opt.optimization.effects`). CSV
 is one row per trial, by number, with columns that only the problem decides, so that the exports
 of a study line up however many trials it has; a missing value is an empty cell, never 0 or NaN,
 a float is written with all its digits, and text with its control characters escaped. Either is
@@ -30,8 +31,8 @@ from k4opt.record import SUMMARY_NAME
 
 FORMATS = ("csv", "json")
 LARGEST = 50 * 2**20
-"""The largest file k4Opt Studio opens (``LARGEST`` in ``studio/src/results/read.ts``): averages
-never make an export larger."""
+"""The largest file k4Opt Studio opens (``LARGEST`` in ``studio/src/results/read.ts``): commands
+and averages never make an export larger."""
 
 
 def _stages(results: StudyResults) -> list[str]:
@@ -159,17 +160,19 @@ def to_csv(results: StudyResults) -> str:
     return buffer.getvalue()
 
 
-def room_for_effects(results: StudyResults) -> int:
-    """How many bytes of averages the JSON export of ``results`` has room for; below 1, none."""
-    return LARGEST - len(results.to_json().encode()) - 2**10
+def room_beside(results: StudyResults, added: Mapping[str, object] | None = None) -> int:
+    """How many bytes the JSON export of ``results`` has room for, beside what is ``added`` to it
+    already; below 1, none."""
+    held = 0 if added is None else len(compact(added).encode())
+    return LARGEST - len(results.to_json().encode()) - held - 2**10
 
 
-def with_effects(text: str, effects: Mapping[str, object]) -> str:
-    """The JSON form ``text`` of a study with its ``effects``, on one line: a study has thousands
-    of averages, which no one reads one by one."""
+def _with(text: str, name: str, added: Mapping[str, object]) -> str:
+    """The JSON form ``text`` of a study with ``added`` as ``name``, on one line: no one reads
+    thousands of averages or commands one by one."""
     ending = "\n}\n"
     assert text.endswith(ending)
-    return f'{text[: -len(ending)]},\n  "effects": {compact(effects)}{ending}'
+    return f'{text[: -len(ending)]},\n  "{name}": {compact(added)}{ending}'
 
 
 def check_output(results: StudyResults, output: str | os.PathLike[str]) -> Path:
@@ -195,13 +198,17 @@ def export(
     out: TextIO,
     output: str | os.PathLike[str] | None,
     effects: Mapping[str, object] | None = None,
+    commands: Mapping[str, object] | None = None,
 ) -> None:
     """Write the ``form`` (``csv`` or ``json``) export of ``results`` to ``out``, or to the new
     file ``output``: published whole (:func:`k4opt.jsonio.publish`), never over an existing file
-    and never into the study directory. The JSON holds the ``effects`` given."""
+    and never into the study directory. The JSON holds the ``effects`` and the
+    ``commands`` given."""
     text = results.to_json() if form == "json" else to_csv(results)
-    if form == "json" and effects is not None:
-        text = with_effects(text, effects)
+    if form == "json":
+        for name, added in (("commands", commands), ("effects", effects)):
+            if added is not None:
+                text = _with(text, name, added)
     if output is None:
         out.write(text)
         return

@@ -12,7 +12,7 @@ needs any of it, and developing Studio needs neither the Key4hep stack nor CERN.
 
 | Page | Shows | May connect to |
 | --- | --- | --- |
-| `index.html` | the published studies (Results) and k4OptHub (Hub) | its own server, for the catalog, the snapshots, the parameter effects and the catalog of k4OptHub |
+| `index.html` | the published studies (Results) and k4OptHub (Hub) | its own server, for the catalog, the snapshots, the parameter effects, the commands and the catalog of k4OptHub |
 | `local.html` | results someone opens from their disk | nothing, not even its own server |
 
 The browser enforces this: each page has a content security policy of its own, written into it by the
@@ -90,6 +90,18 @@ them once, with the same reader, and finds them by their ids (`src/results/level
 - On the published page, a change of level is an entry of the browser's history, and a selection replaces the
   entry. An entry left with no trial selected says so in its state, not in the address, so that a link passed on
   opens with the usual one. Neither reads the snapshot again. On the page for private files neither touches the address.
+
+## Commands to run a trial again
+
+k4opt makes them from the records of a study (`k4opt/optimization/commands.py`), and Studio only shows them:
+
+- An export holds them as `commands`. A publication holds them in a file of its own, `commands/`, which is read
+  when someone opens **Run this trial yourself**.
+- k4opt leaves out what is private or was changed since the run, and gives the reason. A new reason needs its text
+  in `src/results/commands.ts`.
+- `src/results/commands.ts` makes the text for the shell. A file may come from anyone, so it quotes every value and
+  refuses what could run or write anything else. Studio runs nothing.
+- `tests/commands.json` holds the commands of the study in `tests/fixtures/grid.json`.
 
 ## Parameter effects
 

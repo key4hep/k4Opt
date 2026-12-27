@@ -188,7 +188,7 @@ k4opt study check [-h] --output FILE DIR NUMBER
 
 ### `k4opt study export`
 
-Write one CSV row per trial, or the whole study as JSON, every value as recorded. The JSON also holds the parameter effects k4Opt Studio shows: how each objective changes with one or two parameters, averaged over the others.
+Write one CSV row per trial, or the whole study as JSON, every value as recorded. The JSON also holds the parameter effects k4Opt Studio shows: how each objective changes with one or two parameters, averaged over the others; and the ddsim and k4run commands to run a trial again by hand.
 
 ```text
 k4opt study export [-h] --format {csv,json} [--output FILE] [--no-effects] DIR
@@ -203,10 +203,10 @@ k4opt study export [-h] --format {csv,json} [--output FILE] [--no-effects] DIR
 
 ## `k4opt publish`
 
-Read a study as k4opt study reads it, checked and unchanged, and publish it into a publication directory: its JSON form, without any location, as a snapshot named by its content, what a rerun needs in public form, and its entry in the directory's catalog.json. Local code that ran and input files the stages read are listed and published only if you approve them, in two separate questions. Serve the directory (WebEOS, any web server) or copy it anywhere; publishing again adds the study's newer state. Everything published is readable by whoever can read the directory. Needs Optuna, which holds the trials.
+Read a study as k4opt study reads it, checked and unchanged, and publish it into a publication directory: its JSON form, without any location, as a snapshot named by its content, what a rerun needs in public form, and its entry in the directory's catalog.json. Local code that ran and input files the stages read are listed and published only if you approve them, in separate questions, as are the detector and job files k4opt changed, for running a trial again by hand. Serve the directory (WebEOS, any web server) or copy it anywhere; publishing again adds the study's newer state. Everything published is readable by whoever can read the directory. Needs Optuna, which holds the trials.
 
 ```text
-k4opt publish [-h] --output PUBLICATION [--about FILE] [--yes] [--include-inputs NAME] [--include NAME] [--exclude NAME] [--include-large] [--no-effects] DIR
+k4opt publish [-h] --output PUBLICATION [--about FILE] [--yes] [--include-inputs NAME] [--include NAME] [--exclude NAME] [--include-large] [--include-changed] [--no-effects] DIR
 ```
 
 | Argument | Meaning |
@@ -219,6 +219,7 @@ k4opt publish [-h] --output PUBLICATION [--about FILE] [--yes] [--include-inputs
 | `--include NAME` | offer code that is held back (untracked and not used, binary); may be repeated (repeatable) |
 | `--exclude NAME` | leave out this file or package, which is then named as on request; may be repeated (repeatable) |
 | `--include-large` | publish also what passes the budget of 10 MB per group |
+| `--include-changed` | publish the detector and job files k4opt changed without asking; without them, whoever runs a trial again sets the changed values by hand |
 | `--no-effects` | publish without making the parameter effects k4Opt Studio shows; those published of the same state stay |
 
 ## `k4opt auth`

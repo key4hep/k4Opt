@@ -34,11 +34,13 @@ from k4opt.publication.averages import effects_file, fewer_than_published
 from k4opt.publication.catalog import (
     CATALOG_NAME,
     MAX_CATALOG_BYTES,
+    MAX_COMMANDS_BYTES,
     MAX_SHEET_BYTES,
     MAX_SNAPSHOT_BYTES,
     Catalog,
     CatalogEntry,
     Snapshot,
+    commands_path,
     sheet_path,
     snapshot_path,
 )
@@ -56,6 +58,7 @@ def publish(
     warn: Callable[[str], None] | None = None,
     release: Release | None = None,
     effects: Mapping[str, object] | None = None,
+    commands: Mapping[str, object] | None = None,
     about: About | None = None,
 ) -> CatalogEntry:
     """Publish ``results`` in the publication directory ``root``; its catalog entry.
@@ -79,7 +82,10 @@ def publish(
     ``effects`` are the averages of its parameters (:mod:`k4opt.optimization.effects`), published
     beside the snapshot; without them, those published of the same snapshot stay, as they do if
     ``effects`` lack some of them because a model failed or none could be fitted. If they cannot be
-    written, ``warn`` is told and the study is published without them. Raises
+    written, ``warn`` is told and the study is published without them.
+    ``commands`` are those to run its trials again (:mod:`k4opt.optimization.commands`), with the
+    changed files its author approves, published beside the snapshot too; without them, those
+    published of the same snapshot stay. Raises
     :class:`PublicationError` if its authors say nothing of it (a study older than its title),
     what would be published looks like it holds a secret (the
     software sheet included), its snapshot would not read back as a reader reads it
@@ -153,10 +159,13 @@ def publish(
         else:  # its JSON form says nothing of its software: what was published of it stays
             software = current.software if same and current is not None else None
         if same and current is not None:  # the same results: neither new nor published again
-            made, averages = current.published, current.effects
+            made, averages, rerun = current.published, current.effects, current.commands
         else:
-            made, averages = datetime.now(UTC).isoformat(timespec="seconds"), None
-        entry = CatalogEntry.of(results, says, snapshot, made, software, averages)
+            made, averages, rerun = datetime.now(UTC).isoformat(timespec="seconds"), None, None
+        by_hand = None if commands is None else _commands_file(results.id, sha256, commands)
+        if by_hand is not None:
+            rerun = by_hand[0]
+        entry = CatalogEntry.of(results, says, snapshot, made, software, averages, rerun)
         written: list[Path] = []
         try:  # all of it or nothing: a file of a failed publication is never left to be read
             text = None
@@ -177,6 +186,8 @@ def publish(
             if entry != current:
                 text = _checked_catalog(catalog.with_entry(entry), results)
             _write_once(directory / snapshot.path, data, written)
+            if by_hand is not None:
+                _write_once(directory / by_hand[0].path, by_hand[1], written)
             for artifact, content in artifacts:
                 _write_once(directory / artifact.path, content, written)
             if sheet is not None:
@@ -199,6 +210,25 @@ def publish(
                     "next"
                 ) from None
     return entry
+
+
+COMMANDS_FORMAT = "k4opt.commands/1"
+
+
+def _commands_file(
+    study: str, snapshot: str, commands: Mapping[str, object]
+) -> tuple[Snapshot, bytes]:
+    """The file of the ``commands`` of the snapshot of ``study`` with the SHA-256 ``snapshot``:
+    where it goes, and its bytes."""
+    held = {"format": COMMANDS_FORMAT, "snapshot": snapshot, **commands}
+    data = (jsonio.compact(held) + "\n").encode()
+    if len(data) > MAX_COMMANDS_BYTES:
+        raise PublicationError(
+            f"the commands would be {len(data)} bytes, more than the {MAX_COMMANDS_BYTES} a "
+            "publication holds; nothing was published"
+        )
+    digest = hashlib.sha256(data).hexdigest()
+    return Snapshot(commands_path(study, digest), digest, len(data)), data
 
 
 def said(results: StudyResults) -> About:

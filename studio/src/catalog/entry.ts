@@ -39,6 +39,8 @@ export interface Entry {
   sha256: string;
   /** The SHA-256 of the averages made of that snapshot last; `null` if there are none. */
   effects: string | null;
+  /** The SHA-256 of the commands to run its trials again; `null` if there are none. */
+  commands: string | null;
 }
 
 export interface Limit {
@@ -53,10 +55,16 @@ export function readEntry(value: unknown): Entry {
   const held = fields(value, "a study of the catalog");
   const id = text(held.id, "a study's id");
   const digest = text(fields(held.snapshot, `${id}'s snapshot`).sha256, `${id}'s sha256`);
-  const effects = optional(held.effects, `${id}'s averages`, (value, where) =>
-    text(fields(value, where).sha256, `${where}' sha256`),
-  );
-  if (!ID.test(id) || !DIGEST.test(digest) || (effects !== null && !DIGEST.test(effects)))
+  const digestOf = (key: "effects" | "commands") =>
+    optional(held[key], `${id}'s ${key}`, (value, where) =>
+      text(fields(value, where).sha256, `${where}' sha256`),
+    );
+  const effects = digestOf("effects");
+  const commands = digestOf("commands");
+  if (
+    !ID.test(id) ||
+    ![digest, effects, commands].every((each) => each === null || DIGEST.test(each))
+  )
     throw new ReadError("the catalog names a study by no id or digest of k4opt's");
   const said = (key: string) => text(held[key], `${id}'s ${key}`);
   const texts = (key: string) =>
@@ -113,6 +121,7 @@ export function readEntry(value: unknown): Entry {
     snapshot: digest.slice(0, 16),
     sha256: digest,
     effects,
+    commands,
   };
 }
 

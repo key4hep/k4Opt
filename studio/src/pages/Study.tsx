@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Entry } from "../catalog/entry";
 import type { Indexed } from "../catalog/search";
 import type { Asked } from "../components/Explorer";
 import type { View as Figure } from "../components/FigurePanel";
 import { PublishedPage } from "../components/PublishedPage";
+import type { Rerun } from "../components/RunAgain";
 import type { Sections } from "../components/Sections";
 import { StudyHeading } from "../components/StudyHeading";
 import { StudyView } from "../components/StudyView";
@@ -12,6 +13,7 @@ import { linkToHub } from "../hub/link";
 import { findRecipe } from "../hub/recipe";
 import { follow as followLink, isPlain } from "../links";
 import {
+  fetchCommands,
   fetchEffects,
   fetchStudy,
   type Link,
@@ -19,6 +21,7 @@ import {
   readLink,
   type Snapshot,
 } from "../publication";
+import type { Commands } from "../results/commands";
 import { type Averages, refused } from "../results/effects";
 import { ReadError, shortName, type TrialRef } from "../results/read";
 import {
@@ -68,6 +71,24 @@ function useAverages(
   if (name === null) return { state: "none", said: "No averages for this study." };
   if (held?.of !== name) return { state: "loading" };
   return held.averages.state === "there" ? { ...held.averages, newer } : held.averages;
+}
+
+/** The commands of a published study, asked for once, when someone opens them; again if they could not be
+ * read. Those the catalog names are of its current snapshot alone. */
+function useRerun(current: Entry | undefined, isLatest: boolean): Rerun | null {
+  const { id, sha256, commands } = current ?? {};
+  return useMemo(() => {
+    if (!isLatest || !id || !sha256 || !commands) return null;
+    let asked: Promise<Commands> | null = null;
+    const load = () => {
+      asked ??= fetchCommands(id, sha256, commands).catch((error) => {
+        asked = null;
+        throw error;
+      });
+      return asked;
+    };
+    return { load, isChecked: true };
+  }, [isLatest, id, sha256, commands]);
 }
 
 /** The address of what k4OptHub holds of the problem named `problem`, once it is known to hold it. */
@@ -296,6 +317,7 @@ export function Study(props: Props) {
     };
   }, [title]);
   const isLatest = current?.snapshot === shown?.about.snapshot;
+  const rerun = useRerun(current, isLatest);
   const newest = (isLatest ? current?.effects?.slice(0, 16) : null) ?? null;
   const newer =
     shown === null || newest === null || newest === shown.about.effects
@@ -326,6 +348,7 @@ export function Study(props: Props) {
           view={shown.view}
           onView={switchTo}
           averages={averages}
+          rerun={rerun}
           asked={shown.about.asked}
           onFigure={seeFigure}
           theme={theme}

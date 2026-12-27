@@ -12,6 +12,7 @@ import type { View as Shown } from "../useOpening";
 import { type Asked, Explorer, viewAsked } from "./Explorer";
 import type { View } from "./FigurePanel";
 import { Overview } from "./Overview";
+import type { Rerun } from "./RunAgain";
 import { Splitter } from "./Splitter";
 
 interface Props {
@@ -36,6 +37,8 @@ interface Props {
   view: Shown;
   onView: (view: Shown) => void;
   averages: Averages;
+  /** The commands to run its trials again; `null` if there are none. */
+  rerun: Rerun | null;
   /** The figure a link asks for, and what is told of the one shown (Explorer.tsx). */
   asked?: Asked | null;
   onFigure?: (view: View) => void;
@@ -109,6 +112,7 @@ export function StudyView(props: Props) {
             aim={aim}
             onShown={props.onFigure ?? ignore}
             averages={props.averages}
+            rerun={props.rerun}
             selected={selected}
             onSelect={onSelect}
             onGo={onGo}

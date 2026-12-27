@@ -119,9 +119,11 @@ export interface Results {
   /** What the study was made with, a row per fact; a digest or id apart from what it identifies. */
   provenance: Fact[];
   /** Of the study a file is the export of: its map, and the record it is a map of (map/model.ts); and
-   * the averages of its parameters, if the file holds them (effects.ts). */
+   * the averages of its parameters (effects.ts) and the commands to run its trials again
+   * (commands.ts), if the file holds them. */
   source: { map: unknown; study: Fields } | null;
   effects: unknown;
+  commands: unknown;
 }
 
 export interface Fact {
@@ -335,6 +337,7 @@ export function readResults(data: unknown): Results {
     provenance: provenance(study, statistics, form.exhausted),
     source: form.map === undefined ? null : { map: form.map, study },
     effects: form.effects ?? null,
+    commands: form.commands ?? null,
   };
 }
 

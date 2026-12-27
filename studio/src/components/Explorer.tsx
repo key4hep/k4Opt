@@ -18,6 +18,7 @@ import { type Level, placeOf } from "../results/levels";
 import { type Results, type TrialRef, trialOf } from "../results/read";
 import { FigurePanel, type View } from "./FigurePanel";
 import { Inspector } from "./Inspector";
+import type { Rerun } from "./RunAgain";
 import { TrialTable } from "./TrialTable";
 
 /** What the reader chose to see of one study: what is drawn, which trials are kept, and their order. */
@@ -50,6 +51,7 @@ interface Props {
   /** Called with the view that is shown, of whichever study. */
   onShown: (view: View) => void;
   averages: Averages;
+  rerun: Rerun | null;
   selected: TrialRef | null;
   onSelect: (ref: TrialRef | null) => void;
   onGo: (study: string, trial: number | null) => void;
@@ -149,7 +151,7 @@ interface TrialsProps extends Omit<Props, "view" | "onView" | "asked" | "aim" | 
  * anew for another one: what is pointed at, dragged or still to be drawn here never gets there. */
 function Trials(props: TrialsProps) {
   const { level, opening, theme, quantities, chosen, onChange, selected, onSelect, onGo } = props;
-  const { views, averages, inspector, onInspector } = props;
+  const { views, averages, rerun, inspector, onInspector } = props;
   const { results } = level;
   const [hovered, setHovered] = useState<TrialRef | null>(null);
   const { filter } = chosen;
@@ -182,6 +184,7 @@ function Trials(props: TrialsProps) {
         trial={trial}
         isExcluded={trial !== null && kept !== null && !kept.matching.has(trial.number)}
         isOpen={inspector}
+        rerun={rerun}
         onToggle={onInspector}
         onSelect={onSelect}
         onGo={onGo}

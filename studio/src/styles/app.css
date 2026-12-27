@@ -1346,6 +1346,68 @@ tr:focus-visible {
   width: 100%;
   margin-top: 8px;
 }
+.run-again summary {
+  cursor: pointer;
+}
+.run-again summary h3 {
+  display: inline;
+}
+.run-again ol {
+  margin: 0;
+  padding: 0;
+  counter-reset: step;
+  list-style: none;
+}
+.run-again li {
+  margin-top: 14px;
+  counter-increment: step;
+}
+.run-again h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.run-again h4::before {
+  content: counter(step) ". ";
+}
+.run-again pre {
+  max-height: 150px;
+  margin-top: 4px;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: var(--radius);
+  background: var(--sunken);
+  font: 11.5px / 1.55 var(--mono);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.run-again .note {
+  margin-top: 6px;
+}
+.command-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 28px;
+}
+.changed-file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding: 5px 0;
+  overflow-wrap: anywhere;
+}
+.changed-file > p {
+  grid-column: 1 / -1;
+  color: var(--muted);
+}
+.changed-file[data-missing="true"] > p {
+  color: var(--bad);
+}
+.changed-file > p > span {
+  display: block;
+  color: var(--text);
+}
 .role {
   margin-top: 10px;
   padding: 8px 10px;
