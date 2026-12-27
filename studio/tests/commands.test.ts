@@ -215,7 +215,9 @@ describe("a trial run again", () => {
     // one that cannot be downloaded, or is another, stops it before anything is simulated
     expect(bash).toThrow("curl");
     const other: Any = structuredClone(grid);
-    for (const key of Object.keys(other.files)) other.files[key] += " ";
+    // the second of them: the first, which is right, is not written either
+    const last = found?.files.at(-1)?.sha256 ?? "";
+    other.files[last] += " ";
     writeFileSync(published, JSON.stringify(other));
     expect(bash).toThrow("its checksum differs");
     expect(existsSync(join(there, "ddsim.ran"))).toBe(false);
@@ -252,7 +254,11 @@ describe("a trial run again", () => {
       entry.steps[1] = { stage: "reconstruction", none: "options" };
     });
     expect(failed?.whole).toBeNull();
-    expect(whole((entry) => (entry.files = {}))?.whole).not.toContain("curl");
+    for (const at of [address, null]) {
+      const unchanged = whole((entry) => (entry.files = {}), at)?.whole;
+      expect(unchanged).toContain("ddsim");
+      expect(unchanged).not.toContain("curl");
+    }
   });
 
   it.each(["job", null])("is never prepared in a folder that is there already (job: %s)", (job) => {

@@ -11,7 +11,7 @@ import {
 } from "react";
 import { writeAsked } from "../catalog/search";
 import { listed } from "../catalog/words";
-import { type Token, tokensOf } from "../code";
+import { tokensOf, wordsOf } from "../code";
 import { Tokens } from "../components/Colored";
 import { CopyText } from "../components/CopyText";
 import { Icon } from "../components/Icon";
@@ -938,17 +938,6 @@ function Way({ hub, configuration }: { hub: Hub; configuration: Configuration })
       </Fold>
     </article>
   );
-}
-
-/** The words of a command, each in its colored parts: a line breaks between them. */
-function wordsOf(command: string): Token[][] {
-  const words: Token[][] = [[]];
-  for (const { part, text } of tokensOf(command, "shell"))
-    text.split(" ").forEach((text, i) => {
-      if (i > 0) words.push([]);
-      if (text) words.at(-1)?.push({ part, text });
-    });
-  return words;
 }
 
 function Command({ text }: { text: string }) {

@@ -76,7 +76,7 @@ test("another trial has steps of its own, and says whose output it reused", asyn
   await open(page, { ...grid, commands }, 1);
   await unfold(page);
   await expect(section(page)).toContainText("cd trial-1-pi0_50gev");
-  await expect(section(page)).toContainText("This trial reused the output of trial 0.");
+  await expect(section(page)).toContainText("The simulation was reused from trial 0.");
 });
 
 test("values are named where a changed file is not there", async ({ page }) => {
@@ -214,6 +214,9 @@ test.describe("of a published study", () => {
     await expect(section(page)).not.toContainText("not checked");
     await page.locator("tbody tr").filter({ hasText: /^1\D/ }).first().click();
     await expect(section(page)).toContainText("cd trial-1-pi0_50gev");
+    await expect(section(page).getByText(/reused/)).toHaveText(
+      "The simulation was reused from trial 0.",
+    );
     expect(asked()).toBe(1);
   });
 
@@ -231,6 +234,7 @@ test.describe("of a published study", () => {
     await publish(page, held, digest(held));
     await unfold(page);
     await expect(steps(page)).toHaveCount(4);
+    await expect(steps(page).first()).toContainText("Downloads what k4Opt changed: k4opt.opts.py.");
     await expect(steps(page).first()).toContainText("k4opt.opts.py: This run did not record");
     await expect(steps(page).nth(1)).toContainText("Set by hand before you run");
     await expect(page.getByRole("button", { name: /^Download k4opt/ })).toHaveCount(0);

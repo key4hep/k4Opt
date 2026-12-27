@@ -1370,6 +1370,9 @@ tr:focus-visible {
 .run-again :is(li, .command-title) h4 {
   margin: 0;
 }
+.run-again details > .command-title {
+  margin-top: 8px;
+}
 .run-again li h4::before {
   content: counter(step) ". ";
 }

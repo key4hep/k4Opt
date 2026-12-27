@@ -33,3 +33,18 @@ export function tokensOf(text: string, language: Language): Token[] {
   if (end < text.length) tokens.push({ part: null, text: text.slice(end) });
   return tokens;
 }
+
+/** The words of a command, each in its colored parts: a line may break between them. What is in quotes
+ * or to be filled in stays whole. */
+export function wordsOf(command: string): Token[][] {
+  const words: Token[][] = [[]];
+  for (const token of tokensOf(command, "shell"))
+    for (const [i, text] of (token.part === null
+      ? token.text.split(" ")
+      : [token.text]
+    ).entries()) {
+      if (i > 0) words.push([]);
+      if (text) words.at(-1)?.push({ part: token.part, text });
+    }
+  return words;
+}

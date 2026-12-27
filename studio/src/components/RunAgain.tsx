@@ -111,15 +111,12 @@ const NIGHTLY = "This nightly build may have been replaced since the run.";
 
 /** The run in one command, which also downloads the files k4Opt changed. */
 function Whole({ run, text, study }: { run: Run; text: string; study: string }) {
-  const { files, steps } = run;
+  const { steps } = run;
   const title = steps.map(({ stage }) => TITLES[stage] ?? stage).join(" and ");
   return (
     <>
       <Command title={title.charAt(0) + title.slice(1).toLowerCase()} text={text} />
-      {files.length > 0 && (
-        <p className="note">Downloads what k4Opt changed: {files.map(nameOf).join(", ")}.</p>
-      )}
-      <Doubts run={run} />
+      <Downloads run={run} />
       {run.isNightly && <p className="note">{NIGHTLY}</p>}
       {steps.map((step) => (
         <Reused key={step.stage} step={step} study={study} />
@@ -128,18 +125,24 @@ function Whole({ run, text, study }: { run: Run; text: string; study: string }) 
   );
 }
 
-/** What is not known of the files that `run` downloads. */
-const Doubts = ({ run: { isFetching, files } }: { run: Run }) =>
-  files.map(
-    ({ path, content, said }) =>
-      isFetching &&
-      content !== null &&
-      said && (
-        <p key={path} className="note">
-          {nameOf({ path })}: {said}
-        </p>
-      ),
+/** The files that `run` downloads, and what is not known of them. */
+function Downloads({ run: { isFetching, files } }: { run: Run }) {
+  if (!isFetching) return null;
+  const fetched = files.filter(({ content }) => content !== null);
+  return (
+    <>
+      <p className="note">Downloads what k4Opt changed: {fetched.map(nameOf).join(", ")}.</p>
+      {fetched.map(
+        (file) =>
+          file.said && (
+            <p key={file.path} className="note">
+              {nameOf(file)}: {file.said}
+            </p>
+          ),
+      )}
+    </>
   );
+}
 
 function Steps({ run, study }: { run: Run; study: string }) {
   const { check, steps } = run;
@@ -151,7 +154,7 @@ function Steps({ run, study }: { run: Run; study: string }) {
     <ol>
       <li>
         <Command title="Prepare a folder" text={run.prepare} />
-        <Doubts run={run} />
+        <Downloads run={run} />
         {run.isNightly && <p className="note">{NIGHTLY}</p>}
       </li>
       {files.length > 0 && (
@@ -189,15 +192,15 @@ function Stage({ step, study }: { step: Step; study: string }) {
   );
 }
 
-const Reused = ({ step: { reused }, study }: { step: Step; study: string }) =>
+const Reused = ({ step: { stage, reused }, study }: { step: Step; study: string }) =>
   reused && (
     <p className="note">
-      This trial reused the output of trial {reused.trial}
+      The {stage} was reused from trial {reused.trial}
       {reused.study !== study && " of another level of the study"}.
     </p>
   );
 
-const nameOf = ({ path }: Pick<ChangedFile, "path">) => path.slice(path.lastIndexOf("/") + 1);
+const nameOf = ({ path }: ChangedFile) => path.slice(path.lastIndexOf("/") + 1);
 
 /** One file k4opt changed: to download, or what to change in it by hand. */
 function Changed({ file }: { file: ChangedFile }) {

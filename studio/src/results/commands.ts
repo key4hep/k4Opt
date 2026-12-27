@@ -46,6 +46,10 @@ export interface ChangedFile {
   values: { name: string; old: string; new: string }[];
 }
 
+/** One that is there, which is named by its checksum. */
+type Added = ChangedFile & { content: string; sha256: string };
+const isAdded = (file: ChangedFile): file is Added => file.content !== null && file.sha256 !== null;
+
 export interface Step {
   stage: string;
   /** The text for the shell, or why there is none. */
@@ -136,7 +140,7 @@ function runOf(
     const files = Object.entries(fields(held.files, "a run's files")).map(([to, file]) =>
       fileOf(all, to, file),
     );
-    const added = files.filter((file) => file.content !== null);
+    const added = files.filter(isAdded);
     const isFetching = address !== null && added.length > 0;
     const steps = list(held.steps, "a run's steps").map((step) => stepOf(all, step));
     const prepare = [
@@ -233,19 +237,21 @@ function preparation(folder: Record<string, unknown>, name: string): string {
   ].join("\n");
 }
 
-// each is named by its checksum, which is checked before it takes the place of the one copied
+// each is named by its checksum; all are checked before the first takes the place of the one copied
 const FETCH = `import hashlib, json, pathlib, sys
-files = json.load(sys.stdin)["files"]
+files = json.load(sys.stdin.buffer)["files"]
+found = {}
 for path, sha256 in zip(sys.argv[1::2], sys.argv[2::2]):
-    data = files[sha256].encode()
-    if hashlib.sha256(data).hexdigest() != sha256:
+    found[path] = files.get(sha256, "").encode()
+    if hashlib.sha256(found[path]).hexdigest() != sha256:
         sys.exit(f"{path}: not the file of this trial, its checksum differs")
+for path, data in found.items():
     pathlib.Path(path).unlink(missing_ok=True)
     pathlib.Path(path).write_bytes(data)`;
 
 /** What puts `files`, which the commands' file at `address` holds, into the folder. It fails also where
  * only `curl` does. */
-const download = (address: string, files: ChangedFile[]) =>
+const download = (address: string, files: Added[]) =>
   `${[
     `(set -o pipefail; curl -fsS ${quote(address)} |\n  python3 -c '${FETCH}'`,
     ...files.map(({ path, sha256 }) => `${path} ${sha256}`),

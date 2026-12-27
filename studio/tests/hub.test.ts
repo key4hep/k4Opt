@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Language, tokensOf } from "../src/code";
+import { type Language, tokensOf, wordsOf } from "../src/code";
 import { scaleOf } from "../src/hub/Hub";
 import { codeOf, type HubLink, linkToHub, readHubLink } from "../src/hub/link";
 import { entriesOf, readHub, sourceOf } from "../src/hub/read";
@@ -485,6 +485,23 @@ describe("code in colors", () => {
       `comment ${"0a".repeat(32)}`,
       "comment END",
     ]);
+  });
+
+  it("breaks a command only between its words", () => {
+    const words = (text: string) =>
+      wordsOf(text).map((word) => word.map(({ text }) => text).join(""));
+    const text = "k4opt run study.yaml --output <your directory> --name='a b' -n 5";
+    expect(words(text)).toEqual([
+      "k4opt",
+      "run",
+      "study.yaml",
+      "--output",
+      "<your directory>",
+      "--name='a b'",
+      "-n",
+      "5",
+    ]);
+    expect(words(text).join(" ")).toBe(text);
   });
 
   it("tells the parts of YAML apart", () => {
