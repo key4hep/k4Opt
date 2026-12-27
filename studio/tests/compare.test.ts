@@ -182,7 +182,20 @@ describe("a published run compared with k4OptHub", () => {
     expect(verdict({ [a]: "22222222", [b]: "22222222", "samples/reco/z.py": "33333333" })).not.toBe(
       "same",
     );
-    expect(verdict({ [a]: "33333333", [b]: "22222222", [c]: "22222222" })).not.toBe("same");
+    expect(verdict({ [a]: "33333333", [b]: "22222222", [c]: "22222222" })).toBe("different");
+    // one is deeper than it was
+    const deeper = { "samples/reco/new/a.py": "22222222", [b]: "22222222", [c]: "33333333" };
+    expect(verdict(deeper)).not.toBe("same");
+    // a second directory with the same names, but other content
+    const second = {
+      "samples/x/a.py": "1",
+      "samples/x/sub/b.py": "22222222",
+      "samples/x/c.py": "2",
+    };
+    const whole = { [a]: "22222222", [b]: "22222222", [c]: "33333333" };
+    const { of } = changes(hubOf({ ...SAME, ...whole, ...second }), study);
+    expect(of("same")).toEqual(expect.arrayContaining([a, b, c]));
+    expect(of("added").sort()).toEqual(Object.keys(second).sort());
   });
 
   it("compares a strategy of the study's own", () => {
