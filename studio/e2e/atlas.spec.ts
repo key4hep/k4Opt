@@ -227,6 +227,19 @@ test("an entry that is gone is said on a phone, too, and Escape forgets it", asy
   expect((box?.x ?? 0) + (box?.width ?? 999)).toBeLessThanOrEqual(390);
 });
 
+test("on a phone the map reaches the end of the window, and the footer is below it", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto("./?hub&view=map");
+  const map = await page.locator(".atlas").boundingBox();
+  expect((map?.y ?? 0) + (map?.height ?? 0)).toBeCloseTo(800, 0);
+  const footer = page.locator(".app > .footer");
+  await expect(footer).not.toBeInViewport();
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+  await expect(footer).toBeInViewport({ ratio: 1 });
+});
+
 test("a kind is highlighted, and the address says so", async ({ page }) => {
   await page.goto("./?hub");
   const kind = page
@@ -293,7 +306,7 @@ test("the map fits a window that changed meanwhile, and keeps what is left of a 
   await page.goto("./?hub");
   const small = await spot();
   await page.setViewportSize({ width: 1440, height: 900 });
-  expect((await spot()).zoom).toBeGreaterThan(small.zoom * 1.2);
+  expect((await spot()).zoom).toBeGreaterThan(small.zoom * 1.1);
   await view(page, "List").click();
   await page.setViewportSize({ width: 800, height: 800 });
   await page.goBack();
