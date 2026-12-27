@@ -2,7 +2,7 @@
 // its problems, a problem its samples and evaluators, and a sample file may include others. The lists
 // of files (`files`) only say what a recipe is made of: no connection comes from them.
 
-import type { Entry, Evaluator, Hub, Problem, SampleFile, Study } from "./read";
+import type { Binding, Entry, Evaluator, Hub, Problem, SampleFile, Study } from "./read";
 
 type Held = Pick<Hub, "studies" | "problems" | "samples" | "evaluators">;
 
@@ -26,7 +26,8 @@ export interface SamplesPart extends Named<SampleFile> {
 export interface EvaluatorPart extends Named<Evaluator> {
   /** What the problem calls it: several names if it is used several times. */
   bindings: string[];
-  /** The names of the evaluators whose results it reads, in this problem. */
+  /** The evaluators whose results it reads, in this problem: by title, and also by what the problem
+   * calls it for one that is used several times. */
   reads: string[];
 }
 
@@ -64,6 +65,9 @@ function reached(from: string, next: (key: string) => string[]): string[] {
   for (const key of found) for (const each of next(key)) found.add(each);
   return [...found];
 }
+
+/** What a binding runs: an evaluator of the Hub, or the code of any other. */
+const codeOf = ({ evaluator, implementation }: Binding) => evaluator ?? implementation;
 
 function connect(hub: Held) {
   const problems = byKey(hub.problems);
@@ -108,10 +112,13 @@ function connect(hub: Held) {
         const bound = problem.bindings.filter(({ evaluator }) => evaluator === key);
         const read = new Set(bound.flatMap(({ upstream }) => upstream));
         const reads = problem.bindings
-          .filter(({ binding, evaluator }) => read.has(binding) && evaluator !== key)
-          .map(({ evaluator, implementation }) =>
-            evaluator === null ? implementation : (evaluators.get(evaluator)?.title ?? evaluator),
-          );
+          .filter(({ binding }) => read.has(binding))
+          .map((each) => {
+            const code = codeOf(each);
+            const title = evaluators.get(code)?.title ?? code;
+            const alike = problem.bindings.filter((other) => codeOf(other) === code);
+            return alike.length > 1 ? `${title} (${each.binding})` : title;
+          });
         const bindings = bound.map(({ binding }) => binding);
         return { ...find(evaluators, key), bindings, reads: distinct(reads) };
       }),

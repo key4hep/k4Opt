@@ -179,7 +179,7 @@ describe("the connections of the Hub", () => {
     const read = (key: string) =>
       partsOf(chained, key).evaluators.map((each) => [each.key, each.bindings, each.reads]);
     expect(read(P)).toEqual([
-      [first.key, ["a"], [second.title]],
+      [first.key, ["a"], [`${second.title} (b)`]], // not the one called "again"
       [second.key, ["b", "again"], [first.title]],
     ]);
     expect(read(Q)).toEqual([
@@ -191,6 +191,33 @@ describe("the connections of the Hub", () => {
     // P uses the second, which reads the third in Q alone: that does not make P use the third
     expect(usedIn(chained, third.key).map(([key]) => key)).toContain(Q);
     expect(usedIn(chained, third.key).map(([key]) => key)).not.toContain(P);
+  });
+
+  it("tell which of two uses of an evaluator is read", () => {
+    const [shape, separation] = hub.evaluators as [Evaluator, Evaluator];
+    const reads = (upstream: string[]) => {
+      const twice = readHub(
+        changed((catalog) => {
+          const { bindings } = catalog.problems[0];
+          const bind = (binding: string, { key }: Evaluator, from: string[] = []) => ({
+            ...bindings[0],
+            binding,
+            evaluator: key,
+            upstream: from,
+          });
+          catalog.problems[0].bindings = [
+            bind("barrel", shape),
+            bind("endcap", shape, ["barrel"]),
+            bind("rejection", separation, upstream),
+          ];
+        }),
+      );
+      return partsOf(twice, twice.problems[0]?.key ?? "").evaluators.map((each) => each.reads);
+    };
+    const [barrel, endcap] = [`${shape.title} (barrel)`, `${shape.title} (endcap)`];
+    expect(reads(["barrel"])).toEqual([[barrel], [barrel]]);
+    expect(reads(["endcap"])).toEqual([[barrel], [endcap]]);
+    expect(reads(["barrel", "endcap"])).toEqual([[barrel], [barrel, endcap]]);
   });
 
   it("name what is not in the Hub, and take nothing from a list of files", () => {
