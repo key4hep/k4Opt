@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contoursOf, densityOf, EDGE } from "../src/hub/atlas/areas";
+import { addLine, contoursOf, densityOf, EDGE } from "../src/hub/atlas/areas";
 import { type Dot, dotsOf, type Frame, fitTo } from "../src/hub/atlas/camera";
 import { boxAt, placeNames } from "../src/hub/atlas/names";
 import { connectedTo, networkOf } from "../src/hub/atlas/network";
@@ -100,6 +100,21 @@ describe.each(Object.entries(HUBS))("the map of a Hub %s", (_, data) => {
         if (values[Math.round((at.y - y) / cell) * columns + Math.round((at.x - x) / cell)] ?? 0)
           expect(isWithin((at.x - x) / cell, (at.y - y) / cell), key).toBe(area.keys.includes(key));
     }
+  });
+
+  it("draws the pieces of an area without a line from one to the next", () => {
+    const steps: string[] = [];
+    const path = {
+      moveTo: (x: number, y: number) => steps.push(`move ${x},${y}`),
+      lineTo: (x: number, y: number) => steps.push(`line ${x},${y}`),
+      closePath: () => steps.push("close"),
+    };
+    for (const x of [0, 10])
+      addLine(path, [
+        { x, y: 0 },
+        { x, y: 1 },
+      ]);
+    expect(steps).toEqual(["move 0,0", "line 0,1", "close", "move 10,0", "line 10,1", "close"]);
   });
 
   it("keeps the groups readable where most entries are not used yet", () => {
