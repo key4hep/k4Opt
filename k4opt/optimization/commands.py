@@ -76,10 +76,11 @@ _SETUP = re.compile(
 _DUMPED = re.compile(r"^JobOptionsSvc\(\)\.DUMPFILE = .*$", re.MULTILINE)
 _REMOTE = re.compile(r"\b(?!file:)[a-z][a-z0-9+.-]*://[^\s\"'<>]*")
 _PUBLIC = re.compile(r"(?<![\w./-])/cvmfs/[^\s\"'<>:,;]*")
-# an absolute path of two parts or more (not a closing tag, a division or a comment), or one of a
+# an absolute path of two parts or more (not a closing tag, a division, a comment or the name of a
+# detector as DD4hep's plugins take it, "/InnerTrackerEndcap/"), or one of a
 # place people keep their files in, whatever stands before it (-I/home/...)
 _ABSOLUTE = re.compile(
-    r"(?:(?<![\w.)\]}/<~*-])|(?<=file:/)|(?<=file://))/[\w.+-]+/|/(?:afs|eos|home|tmp|Users)/"
+    r"(?:(?<![\w.)\]}/<~*-])|(?<=file:/)|(?<=file://))/[\w.+-]+/[\w.+-]|/(?:afs|eos|home|tmp|Users)/"
 )
 _HOME = re.compile(r"(?<![\w.)\]}/-])~[\w.-]*/")
 _UP = re.compile(r"(?:^|[=/\s:,\"'])\.\.(?:/|$)")
