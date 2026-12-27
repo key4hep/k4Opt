@@ -1206,8 +1206,7 @@
      "alike": []
     }
    },
-   "files": ["evaluators/calo_photon.py", "problems/cld-ecal-granularity.yaml"],
-   "usedBy": ["studies/cld"]
+   "files": ["evaluators/calo_photon.py", "problems/cld-ecal-granularity.yaml"]
   },
   {
    "key": "problems/cld-ecal-hottest-cell.yaml",
@@ -1476,8 +1475,7 @@
     "evaluators/calo_photon.py",
     "evaluators/hottest_cell.py",
     "problems/cld-ecal-hottest-cell.yaml"
-   ],
-   "usedBy": ["studies/cld"]
+   ]
   },
   {
    "key": "problems/cld-ecal-pi0-rejection.yaml",
@@ -1899,8 +1897,7 @@
     "evaluators/separation.py",
     "evaluators/shower_shape.py",
     "problems/cld-ecal-pi0-rejection.yaml"
-   ],
-   "usedBy": []
+   ]
   },
   {
    "key": "problems/cld-pi0.yaml",
@@ -2230,8 +2227,7 @@
     "parameters/cld/pandora.yaml",
     "problems/cld-pi0.yaml",
     "samples/pi0.yaml"
-   ],
-   "usedBy": ["studies/cld"]
+   ]
   }
  ],
  "samples": [
@@ -2252,8 +2248,7 @@
      "stages": ["generation", "simulation", "reconstruction"]
     }
    ],
-   "includes": [],
-   "usedBy": ["problems/cld-pi0.yaml"]
+   "includes": []
   }
  ],
  "evaluators": [
@@ -2290,7 +2285,6 @@
    ],
    "namesMetrics": false,
    "artifacts": [],
-   "usedBy": [{"problem": "problems/cld-ecal-hottest-cell.yaml", "binding": "calo.hottest_cell"}],
    "map": {
     "study": {
      "problem": {
@@ -2462,10 +2456,6 @@
    ],
    "namesMetrics": false,
    "artifacts": [],
-   "usedBy": [
-    {"problem": "problems/cld-ecal-granularity.yaml", "binding": "calo.photon"},
-    {"problem": "problems/cld-ecal-hottest-cell.yaml", "binding": "calo.photon"}
-   ],
    "map": {
     "study": {
      "problem": {
@@ -2650,7 +2640,6 @@
    ],
    "namesMetrics": false,
    "artifacts": [],
-   "usedBy": [{"problem": "problems/cld-ecal-pi0-rejection.yaml", "binding": "pi0_rejection"}],
    "map": {
     "study": {
      "problem": {
@@ -2938,7 +2927,6 @@
    ],
    "namesMetrics": false,
    "artifacts": [{"name": "histogram", "about": "halo fractions: JSON edges, counts, underflow, overflow"}],
-   "usedBy": [{"problem": "problems/cld-ecal-pi0-rejection.yaml", "binding": "calo.shower_shape"}],
    "map": {
     "study": {
      "problem": {
@@ -3111,10 +3099,6 @@
    ],
    "namesMetrics": false,
    "artifacts": [],
-   "usedBy": [
-    {"problem": "problems/cld-ecal-pi0-rejection.yaml", "binding": "readout"},
-    {"problem": "problems/cld-pi0.yaml", "binding": "readout"}
-   ],
    "map": {
     "study": {
      "problem": {
@@ -3244,7 +3228,6 @@
    ],
    "namesMetrics": false,
    "artifacts": [],
-   "usedBy": [{"problem": "problems/cld-pi0.yaml", "binding": "pi0"}],
    "map": {
     "study": {
      "problem": {

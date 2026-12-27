@@ -166,7 +166,6 @@ def evaluator_entry(hub: Hub, reference: str, cls: Any) -> Entry:
         # whether its settings name further ones: those of a problem are with its binding
         "namesMetrics": hasattr(cls, "metrics_for"),
         "artifacts": [{"name": key, "about": each} for key, each in artifacts.items()],
-        "usedBy": [],
     }
 
 
