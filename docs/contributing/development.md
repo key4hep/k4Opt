@@ -54,7 +54,12 @@ k4Opt Studio has tests of its own ([k4Opt Studio](studio.md)).
 | `visualization` | every pull request (required) | tests of what reads studies, without the stack; a minimal installation |
 | `studio` | every pull request (required) | Studio's tests and container, when something it depends on changed |
 | `docs` | every pull request | builds this site strictly and checks the generated pages |
+| `k4opthub` | every pull request | the quick tests of k4OptHub, and its export, with your k4opt |
 | `integration` | nightly, and by hand | integration tests in the Key4hep container, about an hour |
+
+A failure of `k4opthub` does not stop a merge. It says that a study, a problem or an evaluator of k4OptHub
+does not work with your change. If you did not mean that, fix it here. If you did, adapt k4OptHub: it
+stays on the k4opt it pins until every one of its tests passes with the newest one.
 
 Run the integration tests on a branch, all of them or those of one folder or file:
 

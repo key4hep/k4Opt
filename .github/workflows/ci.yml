@@ -126,6 +126,35 @@ jobs:
           report_type: test_results
           flags: integration
 
+  # k4OptHub's quick tests and its export, with the k4opt of this pull request instead of the one it
+  # pins: whether its studies and evaluators still work. Not a required check: where a change breaks
+  # them on purpose, k4OptHub follows (docs/contributing/development.md)
+  k4opthub:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: k4Opt
+
+      - uses: actions/checkout@v7
+        with:
+          repository: key4hep/k4OptHub
+          path: k4OptHub
+
+      - uses: cvmfs-contrib/github-action-cvmfs@v5
+
+      - name: Test k4OptHub with this k4opt
+        run: |
+          docker run --rm --volume /cvmfs:/cvmfs:shared --volume "${PWD}:/workspace" \
+            --workdir /workspace/k4OptHub -e CI=true -e K4OPT_SOURCE=/workspace/k4Opt \
+            "${CONTAINER_IMAGE}" bash -c '
+            set -e
+            source setup.sh
+            python -m pytest tests -m "not stack and not slow"
+            k4opt hub export --output generated/hub.json'
+
   # What reads studies back, outside the Key4hep stack, as a user's own Python runs it
   visualization:
     runs-on: ubuntu-latest
