@@ -18,6 +18,7 @@ import { type Arrangement, type ListLink, linkToHub, ORDER } from "./link";
 import { DetectorLabel, Particles, Prose, Sign, Symbols } from "./parts";
 import { type Place, usePlace } from "./place";
 import type { Hub as Catalog, Kind, Sample } from "./read";
+import { useScheme } from "./scheme";
 import { type Found, type Indexed, SHOWN_METRICS, search } from "./search";
 import { Views } from "./Views";
 import {
@@ -50,6 +51,7 @@ interface Props {
 export function Hub(props: Props) {
   const { hub, entries, at, onMove: moveTo, onPlace, onOpen, onView, isFromMap } = props;
   const { query, kind } = at;
+  const [scheme] = useScheme();
   const isSearch = query.trim() !== "";
   const found = useMemo(() => search(entries, query), [entries, query]);
   const of = (kind: Kind) => found.filter(({ entry }) => entry.kind === kind);
@@ -130,7 +132,7 @@ export function Hub(props: Props) {
     </a>
   );
   return (
-    <main ref={page} className="hub hub-list">
+    <main ref={page} className="hub hub-list" data-scheme={scheme}>
       <h1 className="hidden">Hub</h1>
       <Sky />
       <Views at={null} linkOf={mapLink} onView={(view) => view && onView(view)} />

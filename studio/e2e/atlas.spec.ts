@@ -722,3 +722,59 @@ test("the wheel loses nothing of a fast swipe, is soft in lines, and catches a t
   expect(near).toBeGreaterThan(0);
   expect(near).toBeLessThan(far * 0.8);
 });
+
+test("the menu of colors shows them in high contrast, too", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce", forcedColors: "active" });
+  await page.goto("./?hub");
+  await page.getByRole("button", { name: "Colors" }).click();
+  const marks = page.locator('.atlas-colors .sign[data-kind="evaluator"]');
+  await expect(marks).toHaveCount(7);
+  const looks = await marks.evaluateAll((all) =>
+    all.map((each) => {
+      const css = getComputedStyle(each);
+      return css.backgroundColor + css.backgroundImage + css.color;
+    }),
+  );
+  expect(new Set(looks).size).toBeGreaterThan(4);
+});
+
+test("the colors of the Hub are the reader's choice, on every page and next time", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("./?hub");
+  const picture = () => map(page).evaluate((each: HTMLCanvasElement) => each.toDataURL());
+  const main = page.locator("main");
+  await expect(main).toHaveAttribute("data-scheme", "graphite");
+  await page.waitForTimeout(400);
+  const before = await picture();
+  const button = page.getByRole("button", { name: "Colors" });
+  await button.click();
+  await expect(page.getByRole("radio", { name: "Graphite" })).toBeChecked();
+  await page.getByText("Steel", { exact: true }).click();
+  await expect(main).toHaveAttribute("data-scheme", "steel");
+  await expect.poll(picture).not.toBe(before);
+  await page.keyboard.press("ArrowDown");
+  await expect(main).toHaveAttribute("data-scheme", "titanium");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Colors" })).toBeHidden();
+  await expect(button).toBeFocused();
+
+  await view(page, "List").click();
+  await expect(page.locator("main.hub")).toHaveAttribute("data-scheme", "titanium");
+  await page.goto(`./?hub=${encodeURIComponent(PROBLEM)}`);
+  await expect(main).toHaveAttribute("data-scheme", "titanium");
+});
+
+test("the keyboard chooses the colors, and Escape leads back to the button", async ({ page }) => {
+  await page.goto("./?hub");
+  const button = page.getByRole("button", { name: "Colors" });
+  await button.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("radio", { name: "Graphite" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator("main")).toHaveAttribute("data-scheme", "silver");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Colors" })).toBeHidden();
+  await expect(button).toBeFocused();
+});

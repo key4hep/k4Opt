@@ -45,6 +45,7 @@ import {
   type Study,
   sourceOf,
 } from "./read";
+import { useScheme } from "./scheme";
 import { nameInYaml, usageOf } from "./usage";
 import {
   defaultText,
@@ -77,6 +78,7 @@ interface Props {
 /** The page of one entry of the Hub. */
 export function Item({ hub, entry, theme, list, onList, onPlace, onGo }: Props) {
   const onMove = (to: ListLink) => onGo(linkToHub(to));
+  const [scheme] = useScheme();
   const title = useRef<HTMLHeadingElement>(null);
   const run = useRef<string | null>(null);
   const left = usePlace(
@@ -104,7 +106,7 @@ export function Item({ hub, entry, theme, list, onList, onPlace, onGo }: Props) 
         : null;
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: and Enter on a link is a click
-    <main className="hub hub-item" data-kind={entry.kind} onClick={open}>
+    <main className="hub hub-item" data-scheme={scheme} data-kind={entry.kind} onClick={open}>
       <nav className="hub-path" aria-label="Where this is">
         <a
           href={list}
