@@ -10,7 +10,7 @@
   flex: none;
 }
 .hub {
-  --deep: 72%; /* a line needs more than a mark of the map */
+  --deep: 58%; /* letters need more than a mark of the map: tests/scheme.test.ts */
 
   flex: 1;
   width: 100%;
@@ -710,6 +710,7 @@ a.hub-label:hover {
   background: none;
   color: var(--muted);
   font: inherit;
+  text-align: left;
   cursor: pointer;
   text-decoration: underline;
   text-decoration-color: var(--border-strong);

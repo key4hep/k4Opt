@@ -13,7 +13,15 @@ export function Colors({ scheme, onScheme }: Props) {
   const { panel, open } = useMenu();
   return (
     <>
-      <button type="button" aria-haspopup="dialog" onClick={(event) => open(event.currentTarget)}>
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        onClick={(event) => {
+          open(event.currentTarget);
+          // the keyboard goes on within, and Escape leads back to the button
+          panel.current?.querySelector<HTMLElement>(":checked")?.focus({ preventScroll: true });
+        }}
+      >
         Colors
       </button>
       <div

@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { type Language, tokensOf, wordsOf } from "../src/code";
+import { connectedText } from "../src/hub/Connected";
 import { partsOf, problemsNamed, studiesOf, usesOf } from "../src/hub/connections";
 import { scaleOf } from "../src/hub/Hub";
 import { codeOf, type HubLink, linkToHub, readHubLink } from "../src/hub/link";
 import {
+  type Entry,
   type Evaluator,
   entriesOf,
   type Hub,
@@ -260,6 +262,39 @@ describe("the connections of the Hub", () => {
     expect(warned).toHaveBeenCalledOnce();
     warned.mockRestore();
   });
+});
+
+describe("what the section on the connections is called", () => {
+  const said = (change: (hub: Any) => void, kind: "samples" | "evaluators" | "studies") => {
+    const catalog = structuredClone(written) as Any;
+    change(catalog);
+    const hub = readHub(catalog);
+    return connectedText(hub, hub[kind][0] as Entry);
+  };
+  it("counts what uses an entry", () => {
+    expect(said(() => {}, "samples")).toMatch(/^Used in \d+ problems?(, \d+ (study|studies))?$/);
+    expect(
+      said((hub) => {
+        for (const problem of hub.problems) problem.sampleFiles = [];
+      }, "samples"),
+    ).toBe("Not used in a problem yet");
+    expect(
+      said((hub) => {
+        for (const { configurations } of hub.studies)
+          for (const each of configurations) each.problem = null;
+      }, "studies"),
+    ).toBe("Made of 0 problems");
+  });
+});
+
+it("reads each file that an entry names once, and never the entry itself", () => {
+  const catalog = structuredClone(written) as Any;
+  const [file] = catalog.samples;
+  file.includes = ["samples/b.yaml", file.key, "samples/b.yaml"];
+  catalog.problems[0].sampleFiles = [file.key, file.key];
+  const hub = readHub(catalog);
+  expect(hub.samples[0]?.includes).toEqual(["samples/b.yaml"]);
+  expect(hub.problems[0]?.sampleFiles).toEqual([file.key]);
 });
 
 describe("an address of the Hub", () => {
@@ -837,5 +872,6 @@ it("marks what a search found in a title, at the start of its words", () => {
   expect(found("Photons of set 1, 1–10 GeV", "set 1")).toEqual(["set", "1", "1"]);
   expect(found("Energy resolution (barrel)", "ener reso (")).toEqual(["Ener", "reso"]);
   expect(found("Resolution", "solution")).toEqual([]);
+  expect(found("10g of iron", "1 10g")).toEqual(["10g"]); // the longest word there is
   expect(marked("a+b", "").map(({ text }) => text)).toEqual(["a+b"]);
 });

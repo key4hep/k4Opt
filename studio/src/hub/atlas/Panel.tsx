@@ -146,10 +146,9 @@ function Links({ group, linkOf }: { group: Group; linkOf: (key: string) => strin
         <button
           type="button"
           onClick={(event) => {
-            // the button goes away: the keyboard goes on with the last that was there
-            event.currentTarget.parentElement
-              ?.querySelector<HTMLElement>("li:last-child a")
-              ?.focus({ preventScroll: true });
+            // the button goes away: the keyboard goes on with the last link that was there
+            const links = event.currentTarget.parentElement?.querySelectorAll<HTMLElement>("li a");
+            [...(links ?? [])].at(-1)?.focus({ preventScroll: true });
             setOpen(true);
           }}
         >

@@ -34,7 +34,7 @@ export function densityOf(
   const own = new Set(keys);
   const reach = REACH[network.size];
   const { x, y, right, bottom, margin, isWithin } = boxOf(area, plan, network);
-  const cell = Math.max(6, (right - x) / 260);
+  const cell = Math.max(6, (right - x) / 260, (bottom - y) / 260);
   const columns = Math.ceil((right - x) / cell);
   const rows = Math.ceil((bottom - y) / cell);
   const values = new Float32Array(columns * rows);
@@ -78,6 +78,8 @@ export interface Cloud {
 
 /** Tells the pictures of an area on different days apart: by the entries that shape it. */
 export function cloudId(area: Area, plan: Plan, network: Network, there: ReadonlySet<string>) {
+  // before the first of its own is there, no other shapes it
+  if (!area.keys.some((key) => there.has(key))) return "";
   const { isWithin } = boxOf(area, plan, network);
   return [...plan.places]
     .flatMap(([key, at]) => (there.has(key) && isWithin(at) ? key : []))

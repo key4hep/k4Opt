@@ -5,6 +5,8 @@ import { connectedTo, type Mark, type Network } from "./network";
 const WIDTH = 304;
 /** What it is high at most. */
 const HEIGHT = 124;
+/** What a column is wide at most: more of them stand closer together. */
+const WIDE = 72;
 /** From left to right: what uses it, and what it is made of. Samples stand above evaluators. */
 const COLUMNS = [["study"], ["problem"], ["samples", "evaluator"]];
 
@@ -49,7 +51,7 @@ export function Picture({ network, chosen }: { network: Network; chosen: string 
   );
 }
 
-function pictureOf(network: Network, chosen: string) {
+export function pictureOf(network: Network, chosen: string) {
   const { steps, lines } = connectedTo(network, chosen);
   const marks = network.marks.filter(({ key }) => key === chosen || steps.has(key));
   const kept = network.lines.filter(({ id }) => lines.has(id));
@@ -58,7 +60,14 @@ function pictureOf(network: Network, chosen: string) {
   ).filter((blocks) => blocks.length > 0);
   // as large as the longest column leaves room for
   const most = Math.max(...columns.map((blocks) => blocks.reduce((sum, of) => sum + of.length, 0)));
-  const gap = most <= 5 ? 22 : most <= 10 ? 12 : most <= 40 ? 9.5 : 7;
+  const isWithin = (gap: number) => {
+    const inRows = Math.floor((HEIGHT - 8) / gap);
+    return columns.every((blocks) =>
+      blocks.every((of) => Math.ceil(of.length / Math.floor(inRows / blocks.length)) * gap <= WIDE),
+    );
+  };
+  const usual = most <= 5 ? 22 : most <= 10 ? 12 : most <= 40 ? 9.5 : 7;
+  const gap = [usual, 5.5, 4.5, 3.5, 2.7, 2].find(isWithin) ?? 1.5;
   const height = Math.min(HEIGHT, Math.max(3, most) * gap + 14);
   const room = Math.floor((height - 8) / gap);
   const spots = new Map<string, Spot>();

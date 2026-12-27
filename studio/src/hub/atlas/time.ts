@@ -42,6 +42,7 @@ export function hubAt(hub: Hub, { added }: Period, day: number): Hub {
     })),
     problems: hub.problems.filter(isThere).map((problem) => ({
       ...problem,
+      samples: problem.samples.filter(({ file }) => !isLater(file ?? "")),
       sampleFiles: problem.sampleFiles.filter((key) => !isLater(key)),
       bindings: problem.bindings.filter(({ evaluator }) => !isLater(evaluator ?? "")),
     })),

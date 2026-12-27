@@ -2,7 +2,7 @@
 // screen, the time or chance: the same Hub always gives the same map.
 
 import type { Arrangement } from "../link";
-import { hash, type Mark, type Network, radiusOf } from "./network";
+import { hash, lineId, type Mark, type Network, radiusOf } from "./network";
 
 export interface Point {
   x: number;
@@ -261,18 +261,20 @@ function columnsPlan({ marks, byKey, size }: Network): Plan {
     .filter(({ kind }) => kind === "problem")
     .sort((a, b) => (nameOf(a) < nameOf(b) ? -1 : 1));
   const rank = new Map(problems.map(({ key }, i) => [key, i]));
-  /** In the order of the problems they are connected to; samples through others count by those. */
+  /** In the order of the problems they are connected to; samples through others count by those. One that
+   * leads to no problem comes last. */
   const near = (list: Mark[], next: (mark: Mark) => string[]) => {
-    const middle = (mark: Mark, seen: string[] = []): number => {
+    const middle = (mark: Mark, seen: string[] = []): number | null => {
       const ranks = next(mark).flatMap((key) => {
         const other = byKey.get(key);
         if (seen.includes(key) || !other) return [];
-        return rank.get(key) ?? middle(other, [...seen, mark.key]);
+        return rank.get(key) ?? middle(other, [...seen, mark.key]) ?? [];
       });
-      return ranks.reduce((sum, each) => sum + each, 0) / (ranks.length || 1);
+      if (ranks.length === 0) return null;
+      return ranks.reduce((sum, each) => sum + each, 0) / ranks.length;
     };
     return list
-      .map((mark) => [middle(mark), mark] as const)
+      .map((mark) => [middle(mark) ?? problems.length, mark] as const)
       .sort(([a, one], [b, other]) => a - b || byKind(one, other))
       .map(([, mark]) => mark);
   };
@@ -359,7 +361,17 @@ function groupsPlan(network: Network): Plan {
       .filter(({ key, isUnused }) => !placed.has(key) && !isUnused)
       .map(({ key }) => ({ key, x: 0, y: 0, w: w + 36, h: h + 36, mass: 1 })),
   ];
-  settle(bodies, network.lines, {
+  // what leads into a group pulls the whole of it
+  const groupOf = new Map(
+    groups.flatMap(({ problem, members }) => members.map(({ key }) => [key, problem.key])),
+  );
+  const between = new Map(
+    network.lines.flatMap(({ from, to }) => {
+      const [a, b] = [groupOf.get(from) ?? from, groupOf.get(to) ?? to];
+      return a === b ? [] : [[lineId(a, b), { from: a, to: b }] as const];
+    }),
+  );
+  settle(bodies, [...between.values()], {
     spread: 210 * Math.sqrt(bodies.length),
     charge: isMany ? 9000 : 5000,
     rest: (a, b) => (a.w + b.w + a.h + b.h) / 4 + 20,

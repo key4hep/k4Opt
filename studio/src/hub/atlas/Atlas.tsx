@@ -154,7 +154,7 @@ export function Atlas(props: Props) {
   useEffect(() => engine.current?.show(look), [look]);
   const colors = `${scheme} ${theme}`;
   const colored = useRef(colors); // it is made in the colors of then
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (colored.current !== colors) engine.current?.recolor();
     colored.current = colors;
   }, [colors]);
@@ -174,9 +174,9 @@ export function Atlas(props: Props) {
     () => (hub === today ? entries : isAsked ? indexHub(hub) : []),
     [hub, today, entries, isAsked],
   );
-  const open = (key: string) => {
+  const leave = (to: string) => {
     keep();
-    onGo(linkToHub({ key }));
+    onGo(to);
   };
   const linkOf = (key: string) => linkToHub({ ...at, focus: key, kind: null });
 
@@ -192,11 +192,7 @@ export function Atlas(props: Props) {
       <Views
         at={view}
         linkOf={(view) => linkToHub({ ...at, view })}
-        onView={(to) => {
-          if (to !== null) return move({ view: to });
-          keep();
-          onGo(LIST);
-        }}
+        onView={(to) => (to === null ? leave(LIST) : move({ view: to }))}
       />
       <Find
         {...{ present, query, linkOf }}
@@ -205,10 +201,7 @@ export function Atlas(props: Props) {
         onQuery={setQuery}
         onChoose={(key) => choose(key, true)}
         onHint={(key) => engine.current?.hint(key)}
-        onList={(address) => {
-          keep();
-          onGo(address);
-        }}
+        onList={leave}
       />
       {/* biome-ignore lint/a11y/noInteractiveElementToNoninteractiveRole: it takes the keys itself */}
       <canvas
@@ -232,7 +225,7 @@ export function Atlas(props: Props) {
           onClear={() => choose(null)}
           onChoose={(key) => choose(key, true)}
           onHint={(key) => engine.current?.hint(key)}
-          onOpen={() => open(chosen.key)}
+          onOpen={() => leave(linkToHub({ key: chosen.key }))}
         />
       )}
       <div className="atlas-legend" data-over>
@@ -255,7 +248,7 @@ export function Atlas(props: Props) {
           ))}
         </div>
         {isGone && (
-          <p>
+          <p role="status">
             <code>{at.focus}</code> is not in the Hub.
           </p>
         )}
