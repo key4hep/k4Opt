@@ -1,8 +1,9 @@
-// The parts of Python and YAML that are colored when a file is shown. It tells apart what a reader
-// looks for, no more: a text it does not know stays as it is.
+// The parts of Python, YAML and shell commands that are colored when they are shown. It tells apart
+// what a reader looks for, no more: a text it does not know stays as it is.
 
 export type Part = "comment" | "text" | "key" | "word" | "name" | "number" | "blank";
-type Token = { part: Part | null; text: string };
+export type Language = "python" | "yaml" | "shell";
+export type Token = { part: Part | null; text: string };
 
 // a text on lines of its own describes the code, as a comment does
 const PYTHON =
@@ -11,11 +12,18 @@ const PYTHON =
 const YAML =
   /(?<comment>(?<=^|\s)#.*)|(?<blank><[a-z][\w ]*>)|(?<text>"(?:\\.|[^"\\\n])*"|'[^'\n]*')|(?<key>(?<=^\s*(?:- +)?|[{,] *)[\w.[\]/-]+(?=:(?:\s|$)))|(?<word>(?<=[\s[{])(?:![\w]+|[&*][\w-]+)|(?<=[:[,-] +|\[)(?:true|false|null)(?=\s*(?:[,\]}#]|$)))|(?<number>(?<=[:,-] +|\[ *)[+-]?\d+(?:\.\d*)?(?:e[+-]?\d+)?(?=\s*(?:[,\]}#]|$)))/gim;
 
-/** The text of a `.py` or a YAML file in parts, which together are the whole text again. */
-export function tokensOf(text: string, language: "python" | "yaml"): Token[] {
+// of the commands Studio shows: programs, options, variables, and as comments what only joins them (a
+// list of checksums, too)
+const SHELL =
+  /(?<comment>\\$|&&|\||<<'END'|^END$|(?<=^|\s)[\da-f]{64}(?!\w))|(?<blank><[a-z][\w ]*>)|(?<word>"\$(?:\w+|\{[^"}]*\})")|(?<text>(?:'[^']*'|\\')+|"[^"]*")|(?<name>(?<=^|&& |\(|\|\n {2})[a-z]\w*(?= ))|(?<key>(?<=\s)--?[a-z][\w.-]*)|(?<number>(?<=[ =])[+-]?\d+(?:\.\d*)?(?:e[+-]?\d+)?(?=\s|$))/gim;
+
+const PATTERNS = { python: PYTHON, yaml: YAML, shell: SHELL };
+
+/** The text of a `.py` or a YAML file, or a command, in parts, which together are the whole text again. */
+export function tokensOf(text: string, language: Language): Token[] {
   const tokens: Token[] = [];
   let end = 0;
-  for (const found of text.matchAll(language === "python" ? PYTHON : YAML)) {
+  for (const found of text.matchAll(PATTERNS[language])) {
     if (found.index > end) tokens.push({ part: null, text: text.slice(end, found.index) });
     const [part] =
       Object.entries(found.groups ?? {}).find(([, value]) => value !== undefined) ?? [];

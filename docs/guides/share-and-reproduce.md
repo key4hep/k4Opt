@@ -71,15 +71,19 @@ access to add one.
 
 To look at one design more closely, you can run its simulation and reconstruction by hand, without k4opt:
 open the study in [k4Opt Studio](inspect-results.md#in-the-browser), select a trial under **Results**, and
-open **Run this trial yourself** in its details. It lists the steps, each to copy into a bash or zsh shell:
+open **Run this trial yourself** in its details. Copy the command into a new bash or zsh shell. It
 
-1. **Prepare a folder**, in a new shell, with the job files and the detector of the Key4hep build the study
-   ran on. Each trial and sample gets a folder of its own. The step stops if that build is gone, or if a
-   folder of that name is there already: then work in another directory, or rename the old folder.
-2. **Add the changed files.** Download the detector and job files in which k4opt set the parameter values,
-   and `k4opt.opts.py`, which holds the seed and options of the reconstruction. The check that follows
-   reports a file that is missing or in the wrong place.
-3. **Simulate** with `ddsim`, then **reconstruct** with `k4run`.
+1. sets up the Key4hep build the study ran on, and makes a folder for this trial and sample;
+2. copies the job files and the detector of that build into it;
+3. downloads and checks the files k4opt changed: those in which it set the parameter values, and
+   `k4opt.opts.py`, which holds the seed and options of the reconstruction;
+4. simulates with `ddsim`, then reconstructs with `k4run`, if the trial did.
+
+It stops at the first step that fails: if that build is gone, for example, or if a folder of that name is there
+already. Then work in another directory, or rename the old folder.
+
+For a study you open from your own file, Studio lists the steps one by one, with the changed files to download
+from the page. It does so, too, where something is left to set by hand.
 
 The settings are those of the trial. The results also depend on the software, the detector and the input
 files: a nightly build may have been replaced since.

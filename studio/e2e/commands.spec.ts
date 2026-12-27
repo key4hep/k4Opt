@@ -55,8 +55,9 @@ test("the steps of a trial, each to copy as it is shown", async ({ page, context
   const simulate = steps(page).nth(2);
   await simulate.getByRole("button", { name: "Copy command to simulate" }).click();
   const copied = await page.evaluate(() => navigator.clipboard.readText());
-  expect(copied).toMatch(/^ddsim --compactFile=geometry\//);
+  expect(copied).toMatch(/^ddsim \\\n {2}--compactFile=geometry\//);
   expect(await simulate.locator("pre").textContent()).toBe(copied);
+  await expect(simulate.locator("[data-part=name]")).toHaveText("ddsim");
 });
 
 test("a changed file is downloaded as it ran", async ({ page }) => {
@@ -151,7 +152,7 @@ test("a browser that refuses to copy marks the command", async ({ page }) => {
   await unfold(page);
   await page.getByRole("button", { name: "Copy command to reconstruct" }).click();
   const marked = await page.evaluate(() => getSelection()?.toString().trim());
-  expect(marked).toMatch(/^k4run CLDReconstruction\.py k4opt\.opts\.py /);
+  expect(marked).toMatch(/^k4run CLDReconstruction\.py k4opt\.opts\.py \\\n {2}--/);
 });
 
 test("on a phone, nothing is wider than the page", async ({ page }) => {
@@ -201,7 +202,15 @@ test.describe("of a published study", () => {
     const asked = await publish(page, file);
     expect(asked()).toBe(0);
     await unfold(page);
-    await expect(steps(page)).toHaveCount(4);
+    const whole = section(page).locator("pre");
+    await expect(whole).toHaveCount(1);
+    const { origin } = new URL(page.url());
+    const path = `data/studies/${id}/commands/${digest(file).slice(0, 16)}.json`;
+    await expect(whole).toContainText(`curl -fsS ${origin}/${path} |`);
+    await expect(whole).toContainText("ddsim");
+    await expect(whole).toContainText("k4run");
+    await expect(section(page)).toContainText("Simulate and reconstruct");
+    await expect(section(page)).toContainText("Downloads what k4Opt changed: ECalBarrel");
     await expect(section(page)).not.toContainText("not checked");
     await page.locator("tbody tr").filter({ hasText: /^1\D/ }).first().click();
     await expect(section(page)).toContainText("cd trial-1-pi0_50gev");
@@ -212,6 +221,6 @@ test.describe("of a published study", () => {
     await publish(page, file.replace("--gun.particle=pi0", "--gun.particle=mu-"));
     await unfold(page);
     await expect(section(page)).toContainText("their checksum differs");
-    await expect(steps(page)).toHaveCount(0);
+    await expect(section(page).locator("pre")).toHaveCount(0);
   });
 });

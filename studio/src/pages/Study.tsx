@@ -14,6 +14,7 @@ import { findEvaluators, findRecipe } from "../hub/recipe";
 import { follow as followLink, isPlain } from "../links";
 import type { Shelf } from "../map/trials";
 import {
+  addressOfCommands,
   fetchCommands,
   fetchEffects,
   fetchStudy,
@@ -88,7 +89,7 @@ function useRerun(current: Entry | undefined, isLatest: boolean): Rerun | null {
       });
       return asked;
     };
-    return { load, isChecked: true };
+    return { load, address: addressOfCommands(id, commands) };
   }, [isLatest, id, sha256, commands]);
 }
 

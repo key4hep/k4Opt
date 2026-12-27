@@ -27,6 +27,11 @@
   --ramp-5: #104281;
   --ramp-6: #0d366b;
   --bad: #c2410c;
+  --code-name: #2b66dd;
+  --code-key: #0e7167;
+  --code-word: #6554d9;
+  --code-text: #3b7a2a;
+  --code-number: #a8501a;
   --shadow: 0 12px 40px #16191d26;
 
   --radius: 6px;
@@ -54,5 +59,10 @@
   --ramp-5: #9ec5f4;
   --ramp-6: #cde2fb;
   --bad: #fb8a4c;
+  --code-name: #719fff;
+  --code-key: #68cbbe;
+  --code-word: #a497ff;
+  --code-text: #9ccc83;
+  --code-number: #eaa670;
   --shadow: 0 12px 40px #000000a6;
 }

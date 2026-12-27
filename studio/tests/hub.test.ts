@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { tokensOf } from "../src/hub/code";
+import { type Language, tokensOf } from "../src/code";
 import { scaleOf } from "../src/hub/Hub";
 import { codeOf, type HubLink, linkToHub, readHubLink } from "../src/hub/link";
 import { entriesOf, readHub, sourceOf } from "../src/hub/read";
@@ -425,7 +425,7 @@ describe("labels", () => {
 });
 
 describe("code in colors", () => {
-  const parts = (text: string, language: "python" | "yaml") =>
+  const parts = (text: string, language: Language) =>
     tokensOf(text, language)
       .filter(({ part }) => part !== null)
       .map(({ part, text }) => `${part} ${text}`);
@@ -442,6 +442,46 @@ describe("code in colors", () => {
       `comment """One\n    def two."""`,
       "word return",
       `text rf"a#{n}"`,
+    ]);
+  });
+
+  it("tells the parts of a command apart", () => {
+    const text = `(cd "\${K4GEO:?is not set}" && cp -rL a-b/c "$OLDPWD"/x/) &&\nddsim \\\n  --gun.energy='50*GeV' \\\n  --n=-1 --all`;
+    expect(parts(text, "shell")).toEqual([
+      "name cd",
+      `word "\${K4GEO:?is not set}"`,
+      "comment &&",
+      "name cp",
+      "key -rL",
+      `word "$OLDPWD"`,
+      "comment &&",
+      "name ddsim",
+      "comment \\",
+      "key --gun.energy",
+      "text '50*GeV'",
+      "comment \\",
+      "key --n",
+      "number -1",
+      "key --all",
+    ]);
+    const fetch = `curl -fsS https://a.org/x.json |\n  python3 -c 'if "a":\n  b' \\\n  x/y.xml ${"0a".repeat(32)}`;
+    expect(parts(fetch, "shell")).toEqual([
+      "name curl",
+      "key -fsS",
+      "comment |",
+      "name python3",
+      "key -c",
+      `text 'if "a":\n  b'`,
+      "comment \\",
+      `comment ${"0a".repeat(32)}`,
+    ]);
+    const check = `sha256sum --check <<'END'\n${"0a".repeat(32)}  x/y.xml\nEND`;
+    expect(parts(check, "shell")).toEqual([
+      "name sha256sum",
+      "key --check",
+      "comment <<'END'",
+      `comment ${"0a".repeat(32)}`,
+      "comment END",
     ]);
   });
 

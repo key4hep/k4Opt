@@ -14,8 +14,6 @@
   --problem: #586579;
   --samples: #6554d9;
   --evaluator: #0c8577;
-  --code-text: #3b7a2a;
-  --code-number: #a8501a;
 
   flex: 1;
   width: 100%;
@@ -29,8 +27,6 @@
   --problem: #a3aebd;
   --samples: #a497ff;
   --evaluator: #4cc4b3;
-  --code-text: #9ccc83;
-  --code-number: #eaa670;
 }
 .hub a {
   text-underline-offset: 3px;
@@ -622,31 +618,6 @@ a.hub-label:hover {
   text-align: right;
   user-select: none;
 }
-.hub [data-part="comment"] {
-  color: var(--muted);
-}
-.hub [data-part="text"] {
-  color: var(--code-text);
-}
-.hub [data-part="key"] {
-  color: color-mix(in srgb, var(--evaluator) 82%, var(--text));
-  font-weight: 500;
-}
-.hub [data-part="word"] {
-  color: var(--samples);
-}
-.hub [data-part="name"] {
-  color: var(--study);
-  font-weight: 500;
-}
-.hub [data-part="number"] {
-  color: var(--code-number);
-}
-.hub [data-part="blank"] {
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: color-mix(in srgb, #e6a91f 20%, var(--surface));
-}
 .hub-first {
   margin-bottom: 12px;
 }
@@ -789,7 +760,7 @@ a.hub-label:hover {
   line-height: 18px;
   overflow-wrap: anywhere;
 }
-.hub-command code span {
+.hub-command code > span {
   display: inline-block; /* a path or an option breaks only if it is longer than the line */
   max-width: 100%;
 }
