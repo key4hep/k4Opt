@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { Page } from "../components/Page";
 import { StudyView } from "../components/StudyView";
+import { readCommands } from "../results/commands";
 import { averagesIn } from "../results/effects";
 import { LARGEST, parseResults, ReadError, shortName } from "../results/read";
 import { useTheme } from "../theme";
@@ -25,6 +26,13 @@ export function Local() {
   );
   const [top, levels] = [shown?.top, shown?.levels];
   const averages = useMemo(() => top && levels && averagesIn(top, levels), [top, levels]);
+  const rerun = useMemo(
+    () =>
+      top && top.commands !== null
+        ? { load: async () => readCommands(top.commands), isChecked: false }
+        : null,
+    [top],
+  );
   const isDragging = useDroppedFile(openFile);
   const picker = (
     <label className="button primary">
@@ -59,6 +67,7 @@ export function Local() {
           view={shown.view}
           onView={see}
           averages={averages}
+          rerun={rerun}
           theme={theme}
           selected={selectedOf(shown)}
           trials={shown.trials}

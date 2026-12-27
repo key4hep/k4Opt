@@ -67,6 +67,31 @@ The shared publication of k4Opt is at `https://k4opt-data.web.cern.ch`, and
 [k4Opt Studio](inspect-results.md#in-the-browser) shows every study in it. Ask the k4Opt maintainers for
 access to add one.
 
+## Run one trial yourself
+
+To look at one design more closely, you can run its simulation and reconstruction by hand, without k4opt:
+open the study in [k4Opt Studio](inspect-results.md#in-the-browser), select a trial under **Results**, and
+open **Run this trial yourself** in its details. It lists the steps, each to copy into a bash or zsh shell:
+
+1. **Prepare a folder**, in a new shell, with the job files and the detector of the Key4hep build the study
+   ran on. Each trial and sample gets a folder of its own. The step stops if that build is gone, or if a
+   folder of that name is there already: then work in another directory, or rename the old folder.
+2. **Add the changed files.** Download the detector and job files in which k4opt set the parameter values,
+   and `k4opt.opts.py`, which holds the seed and options of the reconstruction. The check that follows
+   reports a file that is missing or in the wrong place.
+3. **Simulate** with `ddsim`, then **reconstruct** with `k4run`.
+
+The settings are those of the trial. The results also depend on the software, the detector and the input
+files: a nightly build may have been replaced since.
+
+There is no command where one would not work elsewhere: the trial used a file or a detector from its
+author's own directories, for example. Studio then says why.
+
+A study published or exported before this existed only needs to be published or exported again, from its study
+directory. When you publish, k4opt asks whether to include the detector and job files it changed. Say yes for the
+public Key4hep detectors. Otherwise the steps name the values to set by hand, unless one looks like a private path or a secret. In a script,
+`--include-changed` includes them.
+
 ## Reproduce a study
 
 - **The same study again** on the same software: run the same study file with a new output

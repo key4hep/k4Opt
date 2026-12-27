@@ -6,6 +6,7 @@ A publication is a directory, served as static files or copied anywhere::
     studies/<study id>/snapshots/<sha256[:16]>.json    each the JSON form of a study, never changed
     studies/<study id>/software/<sha256[:16]>.json     its software sheet: what a rerun needs
     studies/<study id>/effects/<sha256[:16]>.json      averages of its parameters, never changed
+    studies/<study id>/commands/<sha256[:16]>.json     to run its trials again, never changed
     studies/<study id>/artifacts/<sha256[:16]>         the files its author approved
 
 A snapshot is the JSON form of a study (:meth:`~k4opt.optimization.StudyResults.to_json`) without
@@ -49,6 +50,8 @@ MAX_SHEET_BYTES = 8 * 2**20
 
 MAX_EFFECTS_BYTES = 32 * 2**20
 """The largest file of averages published or read."""
+MAX_COMMANDS_BYTES = 32 * 2**20
+"""The largest file of commands published or read."""
 
 _ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -88,6 +91,7 @@ FORM: Mapping[str, Any] = {
     "snapshot": _FILE,
     "software": (_FILE, None),
     "effects": (_FILE, None),
+    "commands": (_FILE, None),
 }
 """The form of an entry, each key there: a type, ``(form, None)`` for what may be ``null``,
 ``[form]`` for a list, ``{key: form}`` for an object. An ``int`` is a count, never negative, a
@@ -112,6 +116,11 @@ def sheet_path(study: str, sha256: str) -> str:
 def effects_path(study: str, sha256: str) -> str:
     """Where the averages of ``study`` with this SHA-256 are, relative to the publication."""
     return snapshot_path(study, sha256).replace("/snapshots/", "/effects/")
+
+
+def commands_path(study: str, sha256: str) -> str:
+    """Where the commands of ``study`` with this SHA-256 are, relative to the publication."""
+    return snapshot_path(study, sha256).replace("/snapshots/", "/commands/")
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,7 +168,8 @@ class CatalogEntry:
 
     ``software`` is its software sheet (:class:`~k4opt.publication.SoftwareSheet`), ``None`` for a
     study published from its JSON form, which has no directory to read what it ran on from;
-    ``effects`` the averages of its parameters, ``None`` where there are none.
+    ``effects`` the averages of its parameters, and ``commands`` those to run its trials again by
+    hand (:mod:`k4opt.optimization.commands`), each ``None`` where there are none.
     """
 
     id: str
@@ -186,6 +196,7 @@ class CatalogEntry:
     snapshot: Snapshot
     software: Snapshot | None = None
     effects: Snapshot | None = None
+    commands: Snapshot | None = None
 
     @property
     def finished(self) -> int:
@@ -206,10 +217,11 @@ class CatalogEntry:
         published: str,
         software: Snapshot | None = None,
         effects: Snapshot | None = None,
+        commands: Snapshot | None = None,
     ) -> CatalogEntry:
         """The entry of ``results``, of which its authors say ``about``, published at ``snapshot``
-        at the time ``published``, its software sheet at ``software`` and its averages at
-        ``effects``."""
+        at the time ``published``, its software sheet at ``software``, its averages at
+        ``effects`` and its commands at ``commands``."""
         derived = freeze(_derived(results), "the entry", PublicationError)
         assert isinstance(derived, Mapping)
         return cls(
@@ -226,6 +238,7 @@ class CatalogEntry:
             snapshot=snapshot,
             software=software,
             effects=effects,
+            commands=commands,
             **cast(dict[str, Any], dict(derived)),
         )
 
@@ -275,6 +288,7 @@ class CatalogEntry:
                 ("snapshot", snapshot_path, MAX_SNAPSHOT_BYTES),
                 ("software", sheet_path, MAX_SHEET_BYTES),
                 ("effects", effects_path, MAX_EFFECTS_BYTES),
+                ("commands", commands_path, MAX_COMMANDS_BYTES),
             )
         }
         entry = freeze({k: v for k, v in data.items() if k not in files}, where, PublicationError)

@@ -12,6 +12,7 @@ import {
 import { Copy } from "./Copy";
 import { Icon } from "./Icon";
 import { Outcome } from "./Outcome";
+import { type Rerun, RunAgain } from "./RunAgain";
 
 const ROLES = {
   searched: "searched by this study",
@@ -25,6 +26,8 @@ interface Props {
   /** Whether the filter leaves it out. It stays selected: no other trial takes its place. */
   isExcluded: boolean;
   isOpen: boolean;
+  /** The commands to run trials of its study again; `null` if there are none. */
+  rerun: Rerun | null;
   onToggle: () => void;
   onSelect: (ref: TrialRef | null) => void;
   onGo: (study: string, trial: number | null) => void;
@@ -33,7 +36,7 @@ interface Props {
 /** Everything the export says of the selected trial. Closed, it leaves the room to the figure, but for
  * the way to the study that tuned the trial. */
 export function Inspector(props: Props) {
-  const { level, trial, isExcluded, isOpen, onToggle, onSelect, onGo } = props;
+  const { level, trial, isExcluded, isOpen, rerun, onToggle, onSelect, onGo } = props;
   const toggle = useRef<HTMLButtonElement>(null);
   const deselect = () => {
     onSelect(null);
@@ -70,7 +73,9 @@ export function Inspector(props: Props) {
         </button>
       </div>
       {isOpen && trial && isExcluded && <p className="note">Does not match the filter.</p>}
-      {isOpen && trial && <Details level={level} trial={trial} onSelect={onSelect} onGo={onGo} />}
+      {isOpen && trial && (
+        <Details level={level} trial={trial} rerun={rerun} onSelect={onSelect} onGo={onGo} />
+      )}
       {isOpen && !trial && (
         <p className="notice">
           {isEmpty
@@ -100,8 +105,8 @@ function Explore({ trial: { inner }, onGo }: { trial: Trial; onGo: Props["onGo"]
   );
 }
 
-function Details(props: Pick<Props, "level" | "onSelect" | "onGo"> & { trial: Trial }) {
-  const { level, trial, onSelect, onGo } = props;
+function Details(props: Pick<Props, "level" | "rerun" | "onSelect" | "onGo"> & { trial: Trial }) {
+  const { level, trial, rerun, onSelect, onGo } = props;
   const { results } = level;
   const [isExact, setExact] = useState(false);
   const tuned = tuning(results, trial);
@@ -206,6 +211,8 @@ function Details(props: Pick<Props, "level" | "onSelect" | "onGo"> & { trial: Tr
           <Row key={stage.label} name={stage.label} value={duration(stage.seconds)} />
         ))}
       </Section>
+
+      {trial.record && rerun && <RunAgain level={level} trial={trial} rerun={rerun} />}
 
       {trial.record && (
         <Section title="Record">

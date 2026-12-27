@@ -163,6 +163,9 @@ Use predicted averages to choose what to measure next, not to rule out designs:
 The averages are made by `k4opt study export --format json` and `k4opt publish`, with scikit-learn. The Key4hep
 stack has it; elsewhere, `pip install scikit-learn`. `--no-effects` leaves them out.
 
+**Run a trial yourself.** The details of a trial list the steps to run it by hand, with the `ddsim` and `k4run`
+commands to copy: [Run one trial yourself](share-and-reproduce.md#run-one-trial-yourself).
+
 **Which trials match.** **+ Cut** keeps the trials with a value in a range, or with some of the choices of a
 parameter: every design with at least half of the photons resolved and no more than 150 M channels, say. Write
 a number as `150000000`, `1.5e8` or, where it has no unit, `150 M`. The key above the figure leaves out the

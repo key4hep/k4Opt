@@ -53,7 +53,7 @@ from k4opt.optimization import (
 from k4opt.optimization._check import check_command, write_check
 from k4opt.optimization._config import is_study, load_study
 from k4opt.optimization._evaluate import preview
-from k4opt.optimization._export import FORMATS, check_output, export, room_for_effects
+from k4opt.optimization._export import FORMATS, check_output, export, room_beside
 from k4opt.optimization._grid import level_values
 from k4opt.optimization._grid import points as points_of
 from k4opt.optimization._outline import render_evaluation, render_outline, render_problem
@@ -62,6 +62,7 @@ from k4opt.optimization._render import Progress, render_study
 from k4opt.optimization._report import render_outcome, render_preview
 from k4opt.optimization._show import render_results, render_trial
 from k4opt.optimization._spec import StudySpec
+from k4opt.optimization.commands import fitting
 from k4opt.optimization.effects import watched
 from k4opt.problem import read_problem
 from k4opt.problem.candidate import parse_candidate
@@ -335,7 +336,8 @@ def _register_study(commands: argparse._SubParsersAction[argparse.ArgumentParser
         "the results of a study as CSV or JSON, for plotting and analysis",
         "Write one CSV row per trial, or the whole study as JSON, every value as recorded. The "
         "JSON also holds the parameter effects k4Opt Studio shows: how each objective changes "
-        "with one or two parameters, averaged over the others.",
+        "with one or two parameters, averaged over the others; and the ddsim and k4run commands to "
+        "run a trial again by hand.",
     )
     exported.add_argument("--format", required=True, choices=FORMATS, help="csv or json")
     exported.add_argument(
@@ -524,14 +526,20 @@ def cmd_export(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     _warn(results, err)
     if args.output is not None:  # before anything is computed for it
         check_output(results, args.output)
-    effects = None
+    commands = effects = None
+    if args.format == "json":
+        commands = fitting(
+            results,
+            room_beside(results),
+            lambda message: print(f"k4opt: warning: {printable(message)}", file=err),
+        )
     if args.format == "json" and not args.no_effects:
         try:
-            effects = watched(results, err, room=room_for_effects(results))
+            effects = watched(results, err, room=room_beside(results, commands))
         except KeyboardInterrupt:
             print("k4opt: interrupted; nothing was written (--no-effects skips this)", file=err)
             return 1
-    export(results, args.format, out, args.output, effects)
+    export(results, args.format, out, args.output, effects, commands)
     if live and args.output is not None:
         style = Style(color(err))
         print(f"  {style.green('written')}   {printable(args.output)}", file=err)

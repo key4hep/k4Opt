@@ -821,10 +821,12 @@ def _from_dict(data: object, *, mapped: bool = True) -> StudyResults:
     """:meth:`StudyResults.from_dict`; of a study of a level below the top (not ``mapped``),
     which has no map of its own. The map is what the study's definition makes of it, and is made
     anew from it: it is checked to be an object, and nothing it says is taken."""
-    if mapped and isinstance(data, Mapping) and "effects" in data:
-        # averages an export adds: made from what follows, so nothing is taken from them
-        _mapping(data["effects"], "effects", None)
-        data = {key: value for key, value in data.items() if key != "effects"}
+    if mapped and isinstance(data, Mapping):
+        # what an export adds, made from the study: nothing is taken from it
+        added = [key for key in ("commands", "effects") if key in data]
+        for key in added:
+            _mapping(data[key], key, None)
+        data = {key: value for key, value in data.items() if key not in added}
     keys = _MAPPED if mapped else _KEYS
     form = _mapping(freeze(data, "the JSON form of a study", OptimizationError), "it", keys)
     if mapped:

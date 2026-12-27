@@ -1,12 +1,14 @@
 """Command-line interface of the publication component: ``k4opt publish``.
 
     k4opt publish DIR --output PUBLICATION [--about FILE] [--yes] [--include-inputs NAME ...]
-                      [--include NAME ...] [--exclude NAME ...] [--include-large] [--no-effects]
+                      [--include NAME ...] [--exclude NAME ...] [--include-large]
+                      [--include-changed] [--no-effects]
 
 A thin wrapper over :func:`k4opt.optimization.load_results`, :func:`k4opt.publication.offer` and
 :func:`k4opt.publication.publish`; :func:`register` plugs it into the top-level ``k4opt`` command
 (:mod:`k4opt.cli`). It lists what would be published, asks about the code and then, separately,
-about the inputs, and publishes exactly what was approved. It exits 0 once the study's snapshot is
+about the inputs and about the detector and job files k4opt changed, and publishes exactly what was
+approved. It exits 0 once the study's snapshot is
 in the publication's catalog, also when it was already, and 1 when the study cannot be read or
 published, a secret was found, or there is no one to ask. The study directory is only read, but
 that ``--about`` keeps the title, description, topics and authors it takes from a file in it.
@@ -16,10 +18,10 @@ from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
 from k4opt.optimization import (
     About,
@@ -27,8 +29,10 @@ from k4opt.optimization import (
     load_about,
     load_results,
 )
+from k4opt.optimization.commands import changed_files, fitting, without_changed_files
 from k4opt.publication import BUDGET, Offer, Piece, PublicationError, offer, publish
 from k4opt.publication.averages import averaged
+from k4opt.publication.catalog import MAX_COMMANDS_BYTES
 from k4opt.publication.exposure import said_of_path, said_of_withheld
 from k4opt.publication.write import check_target, said
 from k4opt.terminal import Style, color, is_tty, printable
@@ -48,7 +52,8 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
             "publication directory: its JSON form, without any location, as a snapshot named by "
             "its content, what a rerun needs in public form, and its entry in the directory's "
             "catalog.json. Local code that ran and input files the stages read are listed and "
-            "published only if you approve them, in two separate questions. Serve the directory "
+            "published only if you approve them, in separate questions, as are the detector and "
+            "job files k4opt changed, for running a trial again by hand. Serve the directory "
             "(WebEOS, any web server) or copy it anywhere; publishing again adds the study's "
             "newer state. Everything published is readable by whoever can read the directory. "
             "Needs Optuna, which holds the trials."
@@ -99,6 +104,12 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         help=f"publish also what passes the budget of {BUDGET / 1e6:g} MB per group",
     )
     parser.add_argument(
+        "--include-changed",
+        action="store_true",
+        help="publish the detector and job files k4opt changed without asking; without them, "
+        "whoever runs a trial again sets the changed values by hand",
+    )
+    parser.add_argument(
         "--no-effects",
         action="store_true",
         help="publish without making the parameter effects k4Opt Studio shows; those published of "
@@ -128,6 +139,8 @@ def cmd_publish(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         include_large=args.include_large,
     )
     _about(results, about, out, style)
+    commands = fitting(results, MAX_COMMANDS_BYTES - 2**10, warn)
+    _changed_lines(commands, args.include_changed or is_tty(sys.stdin), out, style)
     _list(found, args.output, out, style)
     if any(finding.snapshot for finding in found.findings):
         print(
@@ -141,6 +154,8 @@ def cmd_publish(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     code = _code(found, args.yes, out, style)
     inputs = _inputs(found, args.include_inputs, args.output, out, style)
     release = found.release(code=code, inputs=inputs)
+    if commands is not None and not _changed(commands, args.include_changed, out, style):
+        commands = without_changed_files(commands)
     effects = None
     if not args.no_effects:
         check_target(results, args.output, found.snapshot, correction)
@@ -150,7 +165,13 @@ def cmd_publish(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             print("k4opt: interrupted; nothing was published (--no-effects skips this)", file=err)
             return 1
     entry = publish(
-        results, args.output, warn=warn, release=release, effects=effects, about=correction
+        results,
+        args.output,
+        warn=warn,
+        release=release,
+        effects=effects,
+        commands=commands,
+        about=correction,
     )
     owners = {piece.owner or piece.name for piece in release.pieces if piece.group == "code"}
     sent = sum(piece.group == "inputs" for piece in release.pieces)
@@ -203,6 +224,32 @@ def _inputs(
         f"{printable(where)} can read them."
     )
     return _ask(question, out, style)
+
+
+def _changed(commands: Mapping[str, Any], approved: bool, out: TextIO, style: Style) -> bool:
+    """Whether the files k4opt changed are approved; not when there is no one to ask: a copy of a
+    detector's file is not always the author's to publish."""
+    if approved or not changed_files(commands):
+        return approved
+    if not is_tty(sys.stdin):
+        return False
+    question = (
+        "Also publish the detector and job files k4opt changed? Whoever runs a trial again\n"
+        "downloads them, and sets the changed values by hand without them."
+    )
+    return _ask(question, out, style)
+
+
+def _changed_lines(
+    commands: Mapping[str, Any] | None, is_offered: bool, out: TextIO, style: Style
+) -> None:
+    """The files k4opt changed, which the last question is about."""
+    held = "" if is_offered else "   not published (--include-changed to publish them)"
+    label = "changed"
+    for path, versions in changed_files(commands or {"runs": {}}).items():
+        count = "1 version" if versions == 1 else f"{versions} versions"
+        _line(out, style, label, f"{style.bold(printable(path))}   {count}{held}")
+        label = ""
 
 
 def _all(found: Offer, group: str) -> list[Piece]:

@@ -16,7 +16,7 @@ import yaml
 pytest.importorskip("optuna")
 
 from k4opt.optimization import About, OptimizationError, StudyResults, load_results
-from k4opt.optimization._export import LARGEST, export, room_for_effects
+from k4opt.optimization._export import LARGEST, export, room_beside
 from k4opt.optimization._identity import digest
 from k4opt.optimization._study import PORTABLE, portable
 from k4opt.optimization.about import correct
@@ -93,12 +93,12 @@ def test_what_a_study_is_about_and_where_it_comes_from_leave_with_it(
 
 def test_an_export_leaves_room_for_what_was_corrected(tmp_path: Path, mixed_problem: Path) -> None:
     run(mixed_problem, tmp_path / "s", 1)
-    before = room_for_effects(load_results(tmp_path / "s"))
+    before = room_beside(load_results(tmp_path / "s"))
     correct(tmp_path / "s", About("π⁰", "π⁰" * 100, ("tests",), ("Ada Example",)))
     results = load_results(tmp_path / "s")
     text = io.StringIO()
     export(results, "json", text, None)
-    assert room_for_effects(results) == LARGEST - len(text.getvalue().encode()) - 2**10 < before
+    assert room_beside(results) == LARGEST - len(text.getvalue().encode()) - 2**10 < before
 
 
 def test_a_study_reads_back_from_its_json_form_as_it_is(
