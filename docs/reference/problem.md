@@ -61,7 +61,7 @@ is either written here or set by a parameter, not both.
 `set` is enough for a value that needs no explanation. Otherwise list the `changes`, each with what
 it is for. k4Opt Studio shows the titles and descriptions, and the expressions on demand:
 
-```yaml
+```yaml title="Excerpt: not a complete geometry"
 geometry:
   file: FCCee/ALLEGRO/compact/ALLEGRO_o1_v03/ALLEGRO_o1_v03.xml
   description: For each inclination, the readout layers are adapted to the plate length.
@@ -71,6 +71,7 @@ geometry:
       set:
         EM_barrel.layers.layer[1].thickness: planeLength*2.33596/57.39372
         EM_barrel.layers.layer[2].thickness: planeLength*4.75685/57.39372
+        # layers 3 to 11: each with its own nominal length
 ```
 
 | Key | Required | Meaning |
