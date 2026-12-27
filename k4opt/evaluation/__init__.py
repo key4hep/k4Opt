@@ -30,6 +30,7 @@ from k4opt.evaluation.base import Evaluator, result_from
 from k4opt.evaluation.declaration import (
     Collection,
     Declaration,
+    Metric,
     Role,
     check_class,
     collection_names,
@@ -100,6 +101,7 @@ __all__ = [
     "Event",
     "FileUnread",
     "Measurement",
+    "Metric",
     "Quantity",
     "ReaderUnavailable",
     "Role",

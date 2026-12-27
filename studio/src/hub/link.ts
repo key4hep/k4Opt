@@ -31,3 +31,8 @@ export function linkToHub(link: HubLink): string {
   if (kind !== null && (kind !== "study" || query.trim() !== "")) said.set("kind", kind);
   return said.size === 0 ? "?hub" : `?hub&${said}`;
 }
+
+/** Names the class of an evaluator in a file of that content, which imports files of the contents
+ * `helpers` beside it. */
+export const codeOf = (sha256: string, name: string, helpers: string[] = []) =>
+  [sha256, name, ...helpers.toSorted()].join(" ");

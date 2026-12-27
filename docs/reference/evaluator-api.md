@@ -35,17 +35,24 @@ the helpers below. Attributes must be plain data on the class.
 | `name` | The measurement's name, such as `calo.photon`. Recorded with every result. |
 | `version` | The version of what the metrics mean. Change it when their definition changes. |
 | `title` | The measurement in a few words, for people who look for one. |
+| `about` | How it measures, in one or two sentences: what is compared, which events are left out. Shown in Studio with the results. |
 | `labels` | Group → list of labels, such as `{"Detector": ["ECAL"]}`. What k4OptHub sorts evaluators by; k4opt itself takes any. |
 | `required` | `True` for a check that should decide whether a candidate is valid, such as one for overlaps. k4OptHub then shows it with `required: true`; k4opt itself goes by the problem file. |
 | `stage` | The stage it reads (`simulation`, `reconstruction`). Omit for an evaluator that reads no stage. |
 | `collections` | Role → `Collection(type, default=None)`. The type is an EDM4hep type without `edm4hep::` (`"SimCalorimeterHit"`), or a link (`"Link<ReconstructedParticle,MCParticle>"`). The problem names the collection of each role; a `default` makes that optional. For a combined evaluator, the collections of the stage its roles read. |
 | `settings` | Key → a type (`str`, `int`, `float`, `bool`, `list`, `dict`) for a required setting, a default value for an optional one, or `Quantity(unit, default=...)` for a number with a unit. `Setting(type or default, about="...")` also says what it is. |
-| `metrics` | Metric → unit (`"1"` for dimensionless). A metric under another stage is written `("analysis", "rms")`. Every metric that a study optimizes or limits must be here, so that all candidates are compared in one unit. |
+| `metrics` | Metric → unit (`"1"` for dimensionless), or `Metric(unit, about="...")` to also say what the metric is. A metric under another stage is written `("analysis", "rms")`. Every metric that a study optimizes or limits must be here, so that all candidates are compared in one unit. |
 | `artifacts` | Name → description of the files a valid result returns. |
 | `roles` | For combined evaluators: role → `Role(metrics=..., artifacts=..., many=False, stage=None)`. |
 
 `Setting`, `Quantity`, `Collection` and `Role` take `about="..."`, what to put there in a few words
 (`"Number of layers"`). k4opt repeats it when one is missing or wrong, and k4OptHub shows it.
+
+The `about` of the evaluator and of its metrics are recorded with a study and shown to everyone who
+opens it. They are texts for readers: changing one changes no result and needs no new `version`.
+If the entries of an evaluator describe one metric differently (`metrics_for` with other settings), none of
+the descriptions is recorded. Like any other change of the evaluator's file, a new text cannot come between a
+study and its `--resume`.
 
 A `Quantity` setting is written `{value: 70, unit: keV}` in the problem and arrives as a float in
 the declared unit. Units: energy `eV`, `keV`, `MeV`, `GeV`, `TeV`; length `um`, `mm`, `cm`, `m`. A bare number is refused.

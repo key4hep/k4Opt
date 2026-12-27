@@ -175,6 +175,7 @@ function Lead(props: { hub: Hub; entry: Entry; onGo: (search: string) => void })
               <Prose text={entry.summary} isInline />
             </p>
           )}
+          {entry.about !== null && <p className="hub-how">{entry.about}</p>}
           <Facts>
             <Named name="Name">
               <CodeToCopy text={entry.key} name="the name" />
@@ -541,9 +542,12 @@ function Metrics({ hub, evaluator }: { hub: Hub; evaluator: Evaluator }) {
   return (
     <>
       <ul className="hub-metrics">
-        {metrics.map(({ stage, name, unit }) => (
+        {metrics.map(({ stage, name, unit, about }) => (
           <li key={`${stage}: ${name}`}>
-            <code>{name}</code>
+            <div>
+              <code>{name}</code>
+              {about && <p>{about}</p>}
+            </div>
             <span>{unitText(unit)}</span>
           </li>
         ))}

@@ -116,6 +116,8 @@ PORTABLE: Mapping[str, _Kept] = {
             "name": True,
             "version": True,
             "class": True,
+            "title": True,
+            "about": True,
             "stage": True,
             "metrics": True,
             "artifacts": True,

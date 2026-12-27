@@ -1,6 +1,8 @@
-// The way from a published study to what k4OptHub holds of it: found by the name of its problem alone.
+// The way from a published study to what k4OptHub holds of it: its problem, found by its name alone, and
+// its evaluators, found by their code alone.
 
 import { fetchHub } from "../publication";
+import { codeOf } from "./link";
 import { type Hub, readHub } from "./read";
 
 let held: Promise<Hub> | null = null;
@@ -24,6 +26,24 @@ export function recipeOf(hub: Pick<Hub, "problems">, problem: string): string | 
   const [study, ...others] = found.usedBy;
   return study !== undefined && others.length === 0 ? study : found.key;
 }
+
+/** The keys of the evaluators of k4OptHub by their code (`codeOf`). Never by their name: a study may
+ * have run an older version. */
+export const evaluatorsByCode = (
+  hub: Pick<Hub, "evaluators" | "checksums">,
+): ReadonlyMap<string, string> =>
+  new Map(
+    hub.evaluators.flatMap(({ key, file, class: name, helpers }) => {
+      const [sha256, ...others] = [file, ...helpers].map((path) => hub.checksums.get(path));
+      const known = others.filter((other) => other !== undefined);
+      if (sha256 === undefined || known.length < others.length) return [];
+      return [[codeOf(sha256, name, known), key] as const];
+    }),
+  );
+
+/** `evaluatorsByCode` of what k4OptHub publishes; none while that is out of reach. */
+export const findEvaluators = (): Promise<ReadonlyMap<string, string>> =>
+  heldHub().then(evaluatorsByCode, () => new Map());
 
 /** `recipeOf` in what k4OptHub publishes; `null` also while that is out of reach. */
 export const findRecipe = (problem: string): Promise<string | null> =>

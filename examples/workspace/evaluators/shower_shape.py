@@ -18,6 +18,7 @@ from k4opt.evaluation import (
     EvaluationResult,
     Evaluator,
     Measurement,
+    Metric,
     Quantity,
     Setting,
 )
@@ -32,7 +33,11 @@ class ShowerShape(Evaluator):
         "radius": Quantity("mm", about="Distance from the shower axis where the halo starts"),
         "bins": Setting(dict, about="Bins of the histogram: low, high and count"),
     }
-    metrics = {"ecal_barrel.halo_fraction": "1"}
+    metrics = {
+        "ecal_barrel.halo_fraction": Metric(
+            "1", about="Mean share of the energy farther than the radius from the shower axis"
+        )
+    }
     artifacts = {"histogram": "halo fractions: JSON edges, counts, underflow, overflow"}
 
     @classmethod

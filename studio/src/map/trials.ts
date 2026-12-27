@@ -20,6 +20,15 @@ export interface Reader {
   /** The trial selected last in each study, by its id; `null` for none. */
   trials: ReadonlyMap<string, number | null>;
   onResults: (aim: Aim) => void;
+  /** What k4OptHub holds of the evaluators, for a published study. */
+  shelf?: Shelf | undefined;
+}
+
+export interface Shelf {
+  /** The keys of its evaluators, by their code (`codeOf`). */
+  evaluators: ReadonlyMap<string, string>;
+  /** Go to an address of Studio. */
+  onGo: (search: string) => void;
 }
 
 /** The study the results show at `depth`, and its trial selected there: `null` where the trial above

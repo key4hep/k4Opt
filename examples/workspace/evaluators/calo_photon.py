@@ -27,7 +27,7 @@ no noise, digitization or reconstruction, which would change both.
 
 import numpy as np
 
-from k4opt.evaluation import Collection, Evaluator, Quantity
+from k4opt.evaluation import Collection, Evaluator, Metric, Quantity
 
 PHOTON = 22  # PDG code
 CORE = 20.0  # mm, the radius of the core of a shower, across the photon's direction
@@ -64,6 +64,11 @@ class CaloPhoton(Evaluator):
     # must match the name of an entry of evaluators in the problem file
     name = "calo.photon"
     title = "Photon direction from the calorimeter"
+    # how it measures, for those who look at a study of it
+    about = (
+        "Compares the direction from the photon's vertex to the center of its shower with the "
+        "photon's true direction. Photons that convert in the tracker are left out."
+    )
     # must match the version of that entry
     version = "1"
     # the stage it reads: k4opt runs the gun and ddsim first and checks the event count; the
@@ -78,8 +83,15 @@ class CaloPhoton(Evaluator):
     # the settings of that entry: the threshold above which a cell fires (required). The problem
     # writes it with any energy unit; the evaluator gets it in GeV, the energy unit of EDM4hep
     settings = {"threshold": Quantity("GeV", about="Energy above which a cell fires")}
-    # metric -> unit; the metrics are classified under `stage`
-    metrics = {"ecal_barrel.angular_residual": "mrad", "ecal_barrel.fired_cells": "1"}
+    # metric -> unit and what it is; the metrics are classified under `stage`
+    metrics = {
+        "ecal_barrel.angular_residual": Metric(
+            "mrad", about="Mean angle between the measured and the true direction"
+        ),
+        "ecal_barrel.fired_cells": Metric(
+            "1", about="Mean number of cells per photon with at least the threshold energy"
+        ),
+    }
 
     def evaluate(self, request):
         threshold = request.settings["threshold"]

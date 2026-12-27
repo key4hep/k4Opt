@@ -361,6 +361,12 @@
   line-height: 25px;
   text-wrap: pretty;
 }
+.hub-how {
+  max-width: 68ch;
+  margin-top: 8px;
+  color: var(--muted);
+  text-wrap: pretty;
+}
 .hub-named {
   display: flex;
   flex-wrap: wrap;
@@ -483,6 +489,11 @@ a.hub-label:hover {
   justify-content: space-between;
   padding: 7px 0;
   border-bottom: 1px solid var(--border);
+}
+.hub-metrics li p {
+  margin: 2px 16px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
 }
 .hub-metrics li > :last-child {
   color: var(--muted);

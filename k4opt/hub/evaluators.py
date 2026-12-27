@@ -86,7 +86,12 @@ def _evaluates(node: ast.ClassDef) -> bool:
 
 def metrics_of(declaration: Declaration) -> list[Entry]:
     return [
-        {"stage": stage, "name": metric, "unit": unit}
+        {
+            "stage": stage,
+            "name": metric,
+            "unit": unit,
+            "about": declaration.said.get((stage, metric)),
+        }
         for (stage, metric), unit in (declaration.metrics or {}).items()
     ]
 
@@ -99,7 +104,12 @@ def implementations(
     ``criteria`` name, are checked as before a study runs."""
     classes = implementations_of(problem, hub.root)
     return {
-        binding: {"class": classes[binding].__name__, "metrics": metrics_of(declaration)}
+        binding: {
+            "class": classes[binding].__name__,
+            "title": declaration.title,
+            "about": declaration.about,
+            "metrics": metrics_of(declaration),
+        }
         for binding, declaration in check_evaluators(problem, classes, criteria).items()
     }
 
@@ -140,6 +150,7 @@ def evaluator_entry(hub: Hub, reference: str, cls: Any) -> Entry:
         "file": path,
         "class": name,
         "helpers": [each for each in code_files(hub, cls, path) if each != path],
+        "about": declaration.about,
         "summary": summary or None,
         "applies": applicability(docstring),
         "labels": labels,

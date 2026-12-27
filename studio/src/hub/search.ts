@@ -130,12 +130,15 @@ export function indexHub(hub: Hub): Indexed[] {
     ];
     if (entry.kind === "evaluator") {
       add("Measures", [entry.summary], 3);
+      add("How it measures", [entry.about]);
       add("Class", [entry.class]);
       add("File", [entry.file], 1);
       entry.metrics.forEach(({ name }, i) => {
         add("Metric", [metricName(name)], 5, i < SHOWN_METRICS);
         add("Metric", [name], 5, i < SHOWN_METRICS);
       });
+      for (const { name, about } of entry.metrics)
+        if (about !== null) add("Metric", [`${metricName(name)}: ${about}`]);
       for (const name of measured(
         problems.flatMap(({ bindings }) => bindings.filter((b) => b.evaluator === entry.key)),
       ))

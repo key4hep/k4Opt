@@ -2,7 +2,7 @@ import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } 
 import type { Theme } from "../figure/figure";
 import { mapOf } from "../map/model";
 import { StudyMap } from "../map/StudyMap";
-import type { Aim, Reader } from "../map/trials";
+import type { Aim, Reader, Shelf } from "../map/trials";
 import type { Averages } from "../results/effects";
 import { type Level, type Levels, wayTo } from "../results/levels";
 import type { Results, TrialRef } from "../results/read";
@@ -39,6 +39,8 @@ interface Props {
   averages: Averages;
   /** The commands to run its trials again; `null` if there are none. */
   rerun: Rerun | null;
+  /** What k4OptHub holds of its evaluators, for a published study. */
+  shelf?: Shelf;
   /** The figure a link asks for, and what is told of the one shown (Explorer.tsx). */
   asked?: Asked | null;
   onFigure?: (view: View) => void;
@@ -76,7 +78,8 @@ export function StudyView(props: Props) {
     title?.scrollIntoView({ block: "start" });
     title?.focus({ preventScroll: true });
   }, [aim]);
-  const reader: Reader = { levels: props.levels, level, trials: props.trials, onResults };
+  const { levels, trials, shelf } = props;
+  const reader: Reader = { levels, level, trials, onResults, shelf };
   // a study whose map is refused still shows its results
   const shown = "model" in map ? props.view : "results";
   const isSelected = shown === "results" && selected !== null;

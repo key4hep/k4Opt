@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { tokensOf } from "../src/hub/code";
 import { scaleOf } from "../src/hub/Hub";
-import { type HubLink, linkToHub, readHubLink } from "../src/hub/link";
+import { codeOf, type HubLink, linkToHub, readHubLink } from "../src/hub/link";
 import { entriesOf, readHub, sourceOf } from "../src/hub/read";
-import { recipeOf } from "../src/hub/recipe";
+import { evaluatorsByCode, recipeOf } from "../src/hub/recipe";
 import { indexHub, search } from "../src/hub/search";
 import { usageOf } from "../src/hub/usage";
 import {
@@ -516,5 +516,48 @@ describe("the maps", () => {
     const broken = readHub(changed((c) => (c.problems[0].map.map = { format: "another" })));
     const [first] = broken.problems;
     expect(first?.map && mapOfPlan(first.map)).toBeNull();
+  });
+});
+
+describe("what evaluators and metrics are said to be", () => {
+  it("is read where the author says it, and may be missing", () => {
+    const data = changed((catalog) => {
+      catalog.evaluators[0].metrics[0].about = "Mean share of the energy in one cell";
+      delete catalog.evaluators[1].metrics[0].about;
+    });
+    const [first, second] = readHub(data).evaluators;
+    expect(first?.metrics[0]?.about).toBe("Mean share of the energy in one cell");
+    expect(second?.metrics[0]?.about).toBeNull();
+  });
+});
+
+describe("an evaluator that a study ran", () => {
+  it("is found by its file and class, never by its name", () => {
+    const [{ key, file, class: name }] = written.evaluators as [Any];
+    const sha256 = (written.files as Any)[file].sha256;
+    const found = evaluatorsByCode(hub);
+    expect(found.get(codeOf(sha256, name))).toBe(key);
+    expect(found.get(codeOf(sha256, "Another"))).toBeUndefined();
+    expect(found.get(codeOf("0".repeat(64), name))).toBeUndefined();
+  });
+
+  it("is another where a file it imports is", () => {
+    const [{ key, file, class: name }] = written.evaluators as [Any];
+    const data = changed((catalog) => {
+      catalog.evaluators[0].helpers = ["evaluators/far.py"];
+      catalog.files["evaluators/far.py"] = { sha256: "a".repeat(64), text: "" };
+    });
+    const sha256 = data.files[file].sha256;
+    const found = evaluatorsByCode(readHub(data));
+    expect(found.get(codeOf(sha256, name, ["a".repeat(64)]))).toBe(key);
+    expect(found.get(codeOf(sha256, name, ["b".repeat(64)]))).toBeUndefined();
+    expect(found.get(codeOf(sha256, name))).toBeUndefined();
+  });
+
+  it("is searched for by what it says of itself and its metrics", () => {
+    const keys = (query: string) => search(indexHub(hub), query).map(({ entry }) => entry.key);
+    expect(keys("particle flow")).toContain("pfo.pi0"); // its first sentence
+    expect(keys("converted in the tracker")).toContain("pfo.pi0"); // how it measures
+    expect(keys("divided by the cell area")).toContain("ecal.channels"); // a metric
   });
 });

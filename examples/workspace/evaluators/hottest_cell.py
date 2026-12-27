@@ -5,7 +5,7 @@ layers. Coarser cells collect more of the shower core in one cell, so the share 
 cell size. The guide "Write a performance metric" builds this evaluator step by step.
 """
 
-from k4opt.evaluation import Collection, Evaluator
+from k4opt.evaluation import Collection, Evaluator, Metric
 
 
 class HottestCell(Evaluator):
@@ -14,7 +14,11 @@ class HottestCell(Evaluator):
     title = "Energy of the hottest cell"
     stage = "simulation"
     collections = {"hits": Collection("SimCalorimeterHit", about="Hits of the calorimeter")}
-    metrics = {"ecal_barrel.hottest_cell_fraction": "1"}
+    metrics = {
+        "ecal_barrel.hottest_cell_fraction": Metric(
+            "1", about="Mean share of the calorimeter energy that is in the hottest cell"
+        )
+    }
 
     def evaluate(self, request):
         fractions = []

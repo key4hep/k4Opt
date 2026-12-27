@@ -18,7 +18,9 @@ the readout.
 - `collections` declares the EDM4hep collections it reads, by role and type. Which collection
   fills a role is the problem's choice, so the same code serves other detectors.
 - `metrics` declares each metric with its unit (`"1"` for a ratio). A study can only optimize
-  or limit declared metrics, and every value is recorded with this unit.
+  or limit declared metrics, and every value is recorded with this unit. `Metric(unit, about=...)`
+  also says what the metric is, which Studio shows to those who look at your study. For a metric
+  that needs no words, write the unit alone.
 - `self.events(request)` yields one event at a time, with each declared collection as an
   attribute.
 - Returning a **list** of per-event values makes k4opt report their mean with the standard error

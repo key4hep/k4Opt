@@ -34,6 +34,9 @@ export function EndDetails({ model, thing, onSelect, reader }: Props) {
   if (end === undefined) return null;
   const place = reader && pass ? placeAt(reader, pass.level) : null;
   const implemented = model.classes.get(end.evaluator);
+  const about = model.metrics
+    .get(end.evaluator)
+    ?.find((each) => each.metric === end.metric && each.stage === end.stage)?.about;
   const rows: Row[] = [
     ["Measured by", implemented ? `${end.evaluator} · ${implemented}` : end.evaluator],
     ["Metric", end.metric],
@@ -42,6 +45,7 @@ export function EndDetails({ model, thing, onSelect, reader }: Props) {
   return (
     <>
       <p className="goal">{goalOf(end)}</p>
+      {about && <p className="about">{about}</p>}
       {!group && reader && place && place.study.trials.length > 0 && (
         <button
           type="button"

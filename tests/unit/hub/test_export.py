@@ -46,7 +46,7 @@ EVALUATOR = '''"""``calo.thing``: a measurement. It has more to say.
 An ordinary paragraph about ALLEGRO.
 """
 
-from k4opt.evaluation import Collection, Evaluator, Quantity, Setting
+from k4opt.evaluation import Collection, Evaluator, Metric, Quantity, Setting
 
 import near
 
@@ -56,7 +56,8 @@ class Thing(Evaluator):
     name, version, stage = "calo.thing", "1", "simulation"
     collections = {"hits": Collection("SimCalorimeterHit", default="Hits")}
     settings = {"layers": int, "cut": Quantity("GeV", default=0.5), "window": 2.0}
-    metrics = {"energy": "GeV"}
+    metrics = {"energy": Metric("GeV", about="Mean energy per event")}
+    about = "Adds up the energy of all cells."
     artifacts = {"table": "all of it"}
 
     def evaluate(self, request):
@@ -279,6 +280,8 @@ def test_an_evaluator_is_listed_with_what_it_declares(make: Make) -> None:
     assert thing["version"] == "1" and thing["stage"] == "simulation"
     assert thing["helpers"] == ["evaluators/far.py", "evaluators/near.py"]
     assert thing["title"] == "A measurement"  # it declares none: its first sentence
+    assert thing["about"] == "Adds up the energy of all cells."
+    assert thing["summary"] != thing["about"]  # what it measures, by its docstring
     assert thing["applies"] == "**For which calorimeters.** Any."
     assert thing["collections"] == [
         {"name": "hits", "type": "SimCalorimeterHit", "default": "Hits", "about": None}
@@ -289,7 +292,9 @@ def test_an_evaluator_is_listed_with_what_it_declares(make: Make) -> None:
         {"name": "cut", "type": "number", "unit": "GeV", "required": False, "default": 0.5},
         {"name": "window", "type": "float", "unit": None, "required": False, "default": 2.0},
     ]
-    assert thing["metrics"] == [{"stage": "simulation", "name": "energy", "unit": "GeV"}]
+    assert thing["metrics"] == [
+        {"stage": "simulation", "name": "energy", "unit": "GeV", "about": "Mean energy per event"}
+    ]
     assert thing["namesMetrics"] is False
     assert thing["usedBy"] == [{"problem": "problems/p.yaml", "binding": "thing"}]
 
@@ -779,7 +784,8 @@ def test_each_problem_run_and_evaluator_has_its_map(make: Make) -> None:
 def test_an_evaluator_is_shown_with_one_that_has_what_it_reads(
     make: Make, role: str, writer: str | None
 ) -> None:
-    other = EVALUATOR.replace("calo.thing", "calo.zz").replace('"energy": "GeV"', '"depth": "mm"')
+    energy = '"energy": Metric("GeV", about="Mean energy per event")'
+    other = EVALUATOR.replace("calo.thing", "calo.zz").replace(energy, '"depth": "mm"')
     combined = COMBINED.replace('artifacts=("table",)', role)
     problem = PROBLEM.split("  sum:\n")[0]
     study = SCAN.replace(

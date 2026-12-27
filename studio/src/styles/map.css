@@ -1413,6 +1413,11 @@
   color: var(--map-text);
   font-size: 13px;
 }
+/* What an evaluator says of itself or of a metric */
+.map .details p.about {
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
+}
 /* The sample shown */
 .details .pick {
   display: flex;

@@ -15,7 +15,7 @@ import yaml
 from k4opt.execution import _session
 from k4opt.frozen import thaw
 from k4opt.optimization import OptimizationError, load_results
-from k4opt.optimization._identity import compared, differences
+from k4opt.optimization._identity import compared, differences, implementation
 from k4opt.publication import local_paths, publish
 from tests.support import simulation
 from tests.support.common import accepted, tree_digest
@@ -158,6 +158,15 @@ def test_the_identity_holds_where_each_value_is_and_tells_another_apart() -> Non
         "the parameters set other values in the files of the stages, or those values are "
         "elsewhere in them or hold other values now"
     ]
+
+
+def test_what_an_evaluator_says_in_words_is_not_its_identity() -> None:
+    metric = {"stage": "simulation", "metric": "rms", "unit": "mm"}
+    entry = {"name": "e", "version": "1", "source": {"sha256": "s"}, "metrics": [metric]}
+    told = entry | {"title": "Width", "about": "How.", "metrics": [metric | {"about": "What."}]}
+    assert implementation(told) == implementation(entry)
+    other = entry | {"metrics": [metric | {"unit": "cm"}]}
+    assert implementation(other) != implementation(entry)
 
 
 def test_an_inner_level_that_tunes_values_in_files_shares_each_simulation(

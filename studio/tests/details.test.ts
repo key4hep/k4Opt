@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { codeOf } from "../src/hub/link";
 import { Details } from "../src/map/Details";
 import { mapOf, thingsOf } from "../src/map/model";
 import { gunOf } from "../src/map/TaskDetails";
@@ -31,8 +32,14 @@ function readerOf(data: Any, trials: [string, number | null][] = [], at?: string
   return { top, reader };
 }
 
-function pageOf(data: Any, key: string, trials: [string, number | null][] = []) {
-  const { top, reader } = readerOf(data, trials);
+function pageOf(
+  data: Any,
+  key: string,
+  trials: [string, number | null][] = [],
+  shelf?: Reader["shelf"],
+) {
+  const { top, reader: own } = readerOf(data, trials);
+  const reader = { ...own, shelf };
   const map = mapOf(top);
   if ("problem" in map) throw new Error(map.problem);
   const things = thingsOf(map.model);
@@ -41,6 +48,11 @@ function pageOf(data: Any, key: string, trials: [string, number | null][] = []) 
   const props = { model: map.model, thing, things, way: "both", reader };
   const html = renderToStaticMarkup(createElement(Details, props as Any));
   return { html, text: html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ") };
+}
+
+function keysOf(data: Any) {
+  const map = mapOf(readResults(data));
+  return "problem" in map ? [] : thingsOf(map.model).keys();
 }
 
 describe("the trial the details lead to", () => {
@@ -160,5 +172,38 @@ describe("the details of an objective", () => {
     expect(
       pageOf(grid, "0/objective:pi0_50gev/pi0/reconstruction/pi0.resolved").text,
     ).not.toContain("View in Results");
+  });
+});
+
+describe("what an evaluator says of itself", () => {
+  const grid = read("grid");
+  const told = structuredClone(grid);
+  const held = told.study.implementations.pi0;
+  held.about = "Uses the pions <b>that</b> decayed into two photons.";
+  held.metrics[0].about = "Share of these pions with both photons found.";
+  const evaluator = "0/pi0_50gev/pi0";
+  const objective = [...keysOf(told)].find((key) => key.startsWith("0/objective")) ?? "";
+
+  it("stands with the evaluator and with what its metric decides, as plain text", () => {
+    const { html, text } = pageOf(told, evaluator);
+    expect(html).toContain("Uses the pions &lt;b&gt;that&lt;/b&gt; decayed");
+    expect(text).toContain("pi0.resolved Share of these pions with both photons found.");
+    expect(pageOf(told, objective).text).toContain("Share of these pions with both photons found.");
+  });
+
+  it("is left out where it says nothing", () => {
+    expect(pageOf(grid, evaluator).html).not.toContain('class="about"');
+    expect(pageOf(grid, objective).html).not.toContain('class="about"');
+  });
+
+  it("leads to k4OptHub only for the same code", () => {
+    const { sha256 } = held.source;
+    const shelf = (code: string) => ({ evaluators: new Map([[code, "pfo.pi0"]]), onGo: () => {} });
+    const link = "View in k4OptHub";
+    expect(pageOf(grid, evaluator, [], shelf(codeOf(sha256, "PfoPi0"))).text).toContain(link);
+    expect(pageOf(grid, evaluator, [], shelf(codeOf("0".repeat(64), "PfoPi0"))).text).not.toContain(
+      link,
+    );
+    expect(pageOf(grid, evaluator).text).not.toContain(link);
   });
 });
