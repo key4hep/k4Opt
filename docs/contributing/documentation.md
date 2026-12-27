@@ -82,7 +82,8 @@ and only files that git tracks are read. The file (`k4opt.hub/1`) holds:
 - `files` of a problem lists every file it is made of, with those of its evaluators. `files` of a
   configuration lists what it adds to its problem's: the study file, what that includes, and the
   code of its own strategies. Being in such a list does not mean that an entry is used directly.
-- `usedBy` names what uses an entry directly.
+- What uses an entry is not said twice: it follows from `problem` of a configuration, and from `sampleFiles`,
+  `bindings` and `includes`.
 - `namesMetrics` says that an evaluator has further metrics, which its settings name. Those of a
   problem are in the problem's `bindings`.
 - `required` says that a problem should mark the evaluator `required: true`.

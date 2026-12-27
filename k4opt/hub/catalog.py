@@ -105,7 +105,7 @@ def _samples(hub: Hub) -> tuple[list[Entry], set[str]]:
     found, files = [], set()
     for path in hub.files("samples", "*.yaml"):
         entry: Entry = {"key": path, "title": path, "note": note(hub.text(path))}
-        entry |= {"added": hub.added.get(path), "members": [], "includes": [], "usedBy": []}
+        entry |= {"added": hub.added.get(path), "members": [], "includes": []}
         with _naming(hub, path):
             composed = compose(hub.root / path, hub.root)
             if not isinstance(composed.data, dict) or not composed.data:
@@ -221,7 +221,7 @@ def _problem(
         "key": path, "name": None, "title": hub.titles.get(path) or first_sentence(said) or path,
         "note": said, "added": hub.added.get(path), "geometry": None, "parameters": [],
         "samples": [], "sampleFiles": [], "includes": [], "bindings": [], "map": None,
-        "files": [], "usedBy": [],
+        "files": [],
     }  # fmt: skip
     with _naming(hub, path):
         composed = compose(hub.root / path, hub.root)
@@ -430,28 +430,6 @@ def _check_json(entry: Entry) -> None:
         ) from exc
 
 
-def _connect(studies: list[Entry], problems: list[Entry], samples: list[Entry],
-             evaluators: list[Entry]) -> None:  # fmt: skip
-    """Writes into each entry what uses it."""
-    by_key = {entry["key"]: entry for entry in (*problems, *samples, *evaluators)}
-
-    def used(key: str | None, by: Any) -> None:
-        if key in by_key and by not in by_key[key]["usedBy"]:
-            by_key[key]["usedBy"].append(by)
-
-    for study in studies:
-        for configuration in study["configurations"]:
-            used(configuration["problem"], study["key"])
-    for problem in problems:
-        for file in problem["sampleFiles"]:
-            used(file, problem["key"])
-        for binding in problem["bindings"]:
-            used(binding["evaluator"], {"problem": problem["key"], "binding": binding["binding"]})
-    for each in samples:
-        for file in each["includes"]:
-            used(file, each["key"])
-
-
 def inventory(hub: Hub) -> Entry:
     """Everything the checkout ``hub`` holds. Raises :class:`HubError` for what no catalog can be
     made from: two evaluators of one name, a reference that leads nowhere."""
@@ -493,7 +471,6 @@ def inventory(hub: Hub) -> Entry:
         hub.warnings.append(f"titles.yaml: {key} is no problem or samples file")
     for entry in (*studies, *problems, *samples, *evaluators):
         _check_json(entry)
-    _connect(studies, problems, samples, evaluators)
     return {
         "format": FORMAT,
         "hub": {"repository": REPOSITORY, "revision": hub.revision, "modified": hub.modified},

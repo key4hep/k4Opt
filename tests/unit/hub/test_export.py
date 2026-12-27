@@ -299,7 +299,6 @@ def test_an_evaluator_is_listed_with_what_it_declares(make: Make) -> None:
         {"stage": "simulation", "name": "energy", "unit": "GeV", "about": "Mean energy per event"}
     ]
     assert thing["namesMetrics"] is False
-    assert thing["usedBy"] == [{"problem": "problems/p.yaml", "binding": "thing"}]
 
 
 def test_two_evaluators_of_one_file_that_inherit_from_a_third(make: Make) -> None:
@@ -314,7 +313,6 @@ def test_two_evaluators_of_one_file_that_inherit_from_a_third(make: Make) -> Non
     drawn = made.entry("problems", "problems/p.yaml")["map"]["study"]["implementations"]["sum"]
     assert drawn["class"] == "Sum" and drawn["metrics"][-1]["metric"] == "within_2"
     assert found["applies"] == "Where `calo.thing` does.\n\nAt any energy."
-    assert made.entry("evaluators", "calo.other")["usedBy"] == []
 
 
 def test_without_a_marker_nothing_is_taken_for_applicability(make: Make) -> None:
@@ -392,7 +390,6 @@ def test_a_problem_says_what_it_is_made_of(make: Make) -> None:
     assert problem["parameters"][0]["default"] == 50
     assert [m["file"] for m in problem["samples"]] == ["samples/s.yaml"] * 2
     assert problem["includes"] == []
-    assert problem["usedBy"] == ["studies/det/s"]
     thing, combined = problem["bindings"]
     assert thing["evaluator"] == "calo.thing" and combined["upstream"] == ["thing"]
     assert combined["samples"] == ["low", "high"]
@@ -403,7 +400,6 @@ def test_samples_are_named_by_what_is_fired(make: Make) -> None:
     assert samples["title"] == "Photons, 1–50 GeV"
     assert samples["note"] == "Photons for tests.\n\nSecond paragraph."  # without the command
     assert samples["members"][0]["stages"] == ["generation", "simulation"]
-    assert samples["usedBy"] == ["problems/p.yaml"]
 
 
 def test_a_sample_file_may_leave_the_rest_to_the_problem(make: Make) -> None:
@@ -474,7 +470,7 @@ GUN = (
     ],
     ids=["through another", "both", "through fragments"],
 )  # fmt: skip
-def test_a_sample_file_is_used_by_what_includes_it_itself(
+def test_a_problem_names_the_sample_files_it_includes_itself(
     make: Make, samples: str, changes: dict[str, str], direct: list[str], of_a: list[str]
 ) -> None:
     problem = PROBLEM.replace("!include samples/s.yaml", samples)
@@ -485,10 +481,6 @@ def test_a_sample_file_is_used_by_what_includes_it_itself(
     assert found["sampleFiles"] == direct
     assert {"samples/b.yaml", *changes} <= set(found["files"])  # all it is made of
     assert made.entry("samples", "samples/a.yaml")["includes"] == of_a
-    assert made.entry("samples", "samples/a.yaml")["usedBy"] == ["problems/q.yaml"]
-    by = ["problems/q.yaml"] if "samples/b.yaml" in direct else []
-    by += ["samples/a.yaml"] if of_a else []
-    assert made.entry("samples", "samples/b.yaml")["usedBy"] == by
 
 
 def test_a_problem_and_a_configuration_list_the_files_they_are_made_of(make: Make) -> None:

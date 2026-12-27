@@ -98,20 +98,26 @@ describe("the recipe of a published study", () => {
 });
 
 describe("the connections of the Hub", () => {
-  it("lead back to what uses an entry, as k4opt says it", () => {
-    for (const { key, usedBy } of written.problems)
-      expect(studiesOf(hub, key).map(({ study }) => study.key)).toEqual(usedBy);
-    for (const { key, usedBy } of written.samples) {
+  it("lead back to what names an entry", () => {
+    const keys = (all: { key: string }[]) => all.map(({ key }) => key);
+    for (const { key } of written.problems)
+      expect(studiesOf(hub, key).map(({ study }) => study.key)).toEqual(
+        keys(written.studies.filter((s) => s.configurations.some((run) => run.problem === key))),
+      );
+    for (const { key } of written.samples) {
       const { problems, samples } = usesOf(hub, key);
       const direct = problems.filter(({ through }) => through.length === 0);
-      expect([...direct.map((use) => use.problem.key), ...samples.map((s) => s.key)]).toEqual(
-        usedBy,
+      expect(direct.map((use) => use.problem.key)).toEqual(
+        keys(written.problems.filter((each) => (each.sampleFiles as string[]).includes(key))),
+      );
+      expect(keys(samples)).toEqual(
+        keys(written.samples.filter((each) => (each.includes as string[]).includes(key))),
       );
     }
-    for (const { key, usedBy } of written.evaluators)
-      expect(usesOf(hub, key).problems.map((use) => use.problem.key)).toEqual([
-        ...new Set(usedBy.map((use) => use.problem)),
-      ]);
+    for (const { key } of written.evaluators)
+      expect(usesOf(hub, key).problems.map((use) => use.problem.key)).toEqual(
+        keys(written.problems.filter((p) => p.bindings.some((bound) => bound.evaluator === key))),
+      );
   });
 
   const [P, Q] = ["problems/cld-pi0.yaml", "problems/cld-ecal-granularity.yaml"];
@@ -255,9 +261,10 @@ describe("the connections of the Hub", () => {
     expect(partsOf(without, without.problems[0]?.key ?? "").others).toEqual([
       "package.module:Mine",
     ]);
-    const channels = written.evaluators.find((e) => e.file === "evaluators/ecal_channels.py");
-    expect(usesOf(without, channels?.key ?? "").problems.map((use) => use.problem.key)).toEqual([
-      ...new Set(channels?.usedBy.map((use) => use.problem)),
+    // being in a list of files is no use
+    expect(usesOf(without, "ecal.channels").problems.map((use) => use.problem.key)).toEqual([
+      "problems/cld-ecal-pi0-rejection.yaml",
+      "problems/cld-pi0.yaml",
     ]);
     expect(warned).toHaveBeenCalledOnce();
     warned.mockRestore();
