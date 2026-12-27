@@ -129,8 +129,9 @@ export function Hub(props: Props) {
     </a>
   );
   return (
-    <main ref={page} className="hub">
+    <main ref={page} className="hub hub-list">
       <h1 className="hidden">Hub</h1>
+      <Views at={null} linkOf={mapLink} onView={(view) => view && onView(view)} />
       <div className="hub-top">
         <div className="search">
           <label>
@@ -163,7 +164,6 @@ export function Hub(props: Props) {
             {isSearch && count(kind === null ? found.length : of(kind).length, "match", "matches")}
           </span>
         </div>
-        <Views at={null} linkOf={mapLink} onView={(view) => view && onView(view)} />
         <nav ref={tabs} className="hub-tabs" aria-label="Kinds">
           {isSearch &&
             tabTo(

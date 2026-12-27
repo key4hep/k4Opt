@@ -88,10 +88,14 @@
 /* The list: one search, and a tab for each kind */
 .hub-top {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 18px 14px;
-  align-items: center;
-  padding: 28px 0 22px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  padding: 64px 0 22px;
+}
+/* as wide as the window, for the views at its edge */
+.hub-list {
+  max-width: none;
+  padding-inline: max(24px, 50% - 620px);
 }
 .hub .search {
   width: 100%;
@@ -103,15 +107,6 @@
 }
 .hub .search input {
   font-size: 15.5px;
-}
-.hub-top .hub-views {
-  padding: 3px;
-  border-radius: 11px;
-}
-.hub-top .hub-views a {
-  height: 40px;
-  border-radius: 8px;
-  font-size: 13.5px;
 }
 .hub-tabs {
   display: flex;
@@ -937,18 +932,6 @@ a.hub-label:hover {
     gap: 0 32px;
   }
 }
-@media (max-width: 760px) {
-  .hub-top {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .hub-top .hub-views {
-    order: -1;
-    justify-self: start;
-  }
-  .hub-top .hub-views a {
-    height: 28px;
-  }
-}
 @media (max-width: 640px) {
   .hub-blanks thead {
     display: none;
@@ -979,7 +962,7 @@ a.hub-label:hover {
   }
   .hub-top {
     gap: 10px;
-    padding: 16px 0 16px;
+    padding: 60px 0 16px;
   }
   .hub-tabs {
     gap: 15px;
