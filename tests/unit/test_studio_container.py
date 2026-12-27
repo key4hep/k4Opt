@@ -104,8 +104,10 @@ def ask(path: str, method: str = "GET", **headers: str) -> tuple[int, str, http.
 def test_the_container_serves_studio_and_passes_on_the_publication_alone(tmp_path: Path) -> None:
     study = f"studies/{uuid.uuid4()}"
     snapshot = f"{study}/snapshots/0123456789abcdef.json"
-    effects = f"{study}/effects/fedcba9876543210.json"
-    files = {"catalog.json": "{}", snapshot: '{"a": "study"}', effects: '{"its": "averages"}'}
+    # each kind of file k4opt publishes that Studio asks for: one not passed on is a 404 there alone
+    beside = [f"{study}/{kind}/fedcba9876543210.json" for kind in ("effects", "commands")]
+    files = {"catalog.json": "{}", snapshot: '{"a": "study"}'}
+    files |= {path: f'{{"of": "{path}"}}' for path in beside}
     files["private/notes.json"] = "secret"
     for name, text in files.items():
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
@@ -136,7 +138,8 @@ def test_the_container_serves_studio_and_passes_on_the_publication_alone(tmp_pat
             assert (status, text) == (200, files[snapshot])
             assert headers["Cache-Control"] == "public, max-age=31536000, immutable"
             assert "Set-Cookie" not in headers
-            assert ask(f"/data/{effects}")[:2] == (200, files[effects])
+            for path in beside:
+                assert ask(f"/data/{path}")[:2] == (200, files[path])
 
             for other in (
                 "",
