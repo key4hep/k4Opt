@@ -36,6 +36,35 @@ describe("a flight", () => {
     expectNear(path.at(1), to);
   });
 
+  it("ends where it should from far out, too", () => {
+    // a map that shows all, and one entry of it: here large numbers would cancel each other
+    const wide: Camera = { x: 500, y: 300, z: 1e-5 };
+    for (const z of [1, 50, 900]) {
+      const close: Camera = { x: 500 - 1300 * z, y: 300 + 700 * z, z };
+      for (const [from, to] of [
+        [wide, close],
+        [close, wide],
+      ] as const) {
+        const path = pathOf(from, to, frame);
+        for (const [share, end] of [
+          [0, from],
+          [1, to],
+        ] as const) {
+          const { x, y, z } = path.at(share);
+          expect(z / end.z).toBeCloseTo(1, 6);
+          expect(Math.hypot(x - end.x, y - end.y)).toBeLessThan(0.01);
+        }
+      }
+    }
+  });
+
+  it("does not run away with a speed that no flight has", () => {
+    const speed = speedOf({ ...FAR, z: 0.01 }, { ...FAR, z: 4 }, 1, frame);
+    const { x, y, z } = pushed(FAR, speed, 110, frame);
+    expect(z / FAR.z).toBeLessThan(10.1);
+    expect(Number.isFinite(x + y)).toBe(true);
+  });
+
   it("goes out and in again to what is far, and not to what is close", () => {
     const zoom = (x: number) => pathOf(NEAR, { ...NEAR, x: NEAR.x + x }, frame).at(0.5).z;
     expect(zoom(4000)).toBeLessThan(NEAR.z * 0.6);

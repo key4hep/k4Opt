@@ -78,12 +78,15 @@ export function Find(props: Props) {
         <input
           ref={field}
           type="search"
+          role="combobox"
+          aria-expanded={rows.length > 0}
+          aria-autocomplete="list"
           className="shown"
           value={query}
           placeholder="Find an entry"
           aria-label="Find an entry"
-          aria-controls={isAsked ? "atlas-found" : undefined}
-          aria-activedescendant={active === null ? undefined : `found ${active}`}
+          aria-controls={rows.length > 0 ? "atlas-found" : undefined}
+          aria-activedescendant={active === null ? undefined : `atlas-found-${at}`}
           autoComplete="off"
           onChange={(event) => {
             onQuery(event.target.value);
@@ -104,49 +107,54 @@ export function Find(props: Props) {
         {isAsked && count(found.length, "match", "matches")}
       </span>
       {isAsked && (
-        <div ref={list} id="atlas-found" className="atlas-found">
+        <div ref={list} className="atlas-found">
           {found.length === 0 && <p>Nothing found</p>}
-          {groups.map(({ kind, total, rows }) => (
-            <section key={kind} aria-label={KINDS[kind].many}>
-              <h2>
-                {KINDS[kind].many} <span>{total}</span>
-              </h2>
-              <ul>
-                {rows.map(({ entry, why }) => {
-                  const mark = present.byKey.get(entry.key);
-                  const said = why ?? mark?.line;
-                  return (
-                    <li key={entry.key}>
-                      <a
-                        id={`found ${entry.key}`}
-                        href={linkOf(entry.key)}
-                        data-key={entry.key}
-                        data-active={entry.key === active}
-                        onPointerMove={() => {
-                          setPicked(entry.key);
-                          onHint(entry.key); // also if it was the active one before
-                        }}
-                        onClick={(event) => {
-                          if (isPlain(event)) follow(event, () => onChoose(entry.key));
-                        }}
-                      >
-                        <KindMark kind={kind} />
-                        <span>
-                          <strong>
-                            {marked(entry.title, query).map(({ text, isFound, from }) =>
-                              isFound ? <mark key={from}>{text}</mark> : text,
-                            )}
-                          </strong>
-                          {said && <span>{said}</span>}
-                        </span>
-                        {mark?.detector && <em>{mark.detector}</em>}
-                      </a>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          ))}
+          <div id="atlas-found" role="listbox" aria-label="Found entries">
+            {groups.map(({ kind, total, rows }) => (
+              // biome-ignore lint/a11y/useSemanticElements: no fields of a form
+              <div key={kind} role="group" aria-label={KINDS[kind].many}>
+                <p aria-hidden="true">
+                  {KINDS[kind].many} <span>{total}</span>
+                </p>
+                <ul role="presentation">
+                  {rows.map(({ entry, why }) => {
+                    const mark = present.byKey.get(entry.key);
+                    const said = why ?? mark?.line;
+                    return (
+                      <li key={entry.key} role="presentation">
+                        <a
+                          id={`atlas-found-${order.indexOf(entry.key)}`}
+                          role="option"
+                          aria-selected={entry.key === active}
+                          href={linkOf(entry.key)}
+                          data-key={entry.key}
+                          data-active={entry.key === active}
+                          onPointerMove={() => {
+                            setPicked(entry.key);
+                            onHint(entry.key); // also if it was the active one before
+                          }}
+                          onClick={(event) => {
+                            if (isPlain(event)) follow(event, () => onChoose(entry.key));
+                          }}
+                        >
+                          <KindMark kind={kind} />
+                          <span>
+                            <strong>
+                              {marked(entry.title, query).map(({ text, isFound, from }) =>
+                                isFound ? <mark key={from}>{text}</mark> : text,
+                              )}
+                            </strong>
+                            {said && <span>{said}</span>}
+                          </span>
+                          {mark?.detector && <em>{mark.detector}</em>}
+                        </a>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
+          </div>
           {all > rows.length && (
             <a
               className="atlas-all"

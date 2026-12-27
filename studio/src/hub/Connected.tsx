@@ -152,9 +152,12 @@ export function MadeOfProblem({ hub, problem }: { hub: Hub; problem: Problem }) 
 
 /** The problems of a study, each with its samples and evaluators. */
 export function MadeOfProblems({ hub, study }: { hub: Hub; study: Study }) {
+  const problems = problemsNamed(hub, study);
+  if (problems.length === 0)
+    return <p className="hub-hint">The Hub does not say which problem it studies.</p>;
   return (
     <List>
-      {problemsNamed(hub, study).map((of) => {
+      {problems.map((of) => {
         const runs = study.configurations.filter(({ problem }) => problem === of.key);
         const parts = partsOf(hub, of.key);
         return (

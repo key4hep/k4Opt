@@ -29,7 +29,7 @@ const map = (page: Page) => page.getByRole("application", { name: "Map of the Hu
 const panel = (page: Page) => page.getByRole("complementary", { name: "Chosen entry" });
 const view = (page: Page, name: string) =>
   page.getByRole("navigation", { name: "View" }).getByRole("link", { name });
-const find = (page: Page) => page.getByRole("searchbox", { name: "Find an entry" });
+const find = (page: Page) => page.getByRole("combobox", { name: "Find an entry" });
 const query = (page: Page) => new URL(page.url()).search;
 const focusOf = (page: Page) => new URLSearchParams(query(page)).get("focus");
 
@@ -219,6 +219,12 @@ test("an entry that is gone is said on a phone, too, and Escape forgets it", asy
   await expect(page.getByText("problems/gone.yaml is not in the Hub.")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect.poll(() => query(page)).toBe("?hub");
+  // also one that is too long for the window
+  const long = `problems/${"gone_".repeat(20)}.yaml`;
+  await page.goto(`./?hub&view=map&focus=${long}`);
+  const said = page.getByRole("status").filter({ hasText: "is not in the Hub." });
+  const box = await said.boundingBox();
+  expect((box?.x ?? 0) + (box?.width ?? 999)).toBeLessThanOrEqual(390);
 });
 
 test("a kind is highlighted, and the address says so", async ({ page }) => {
@@ -314,6 +320,16 @@ test("the map fits a window that changed meanwhile, and keeps what is left of a 
   await expect(panel(page)).toHaveCount(0);
   await page.setViewportSize({ width: 800, height: 780 });
   expect((await spot()).zoom).toBeCloseTo(again.zoom, 3);
+});
+
+test("what is left of a choice is kept without another move", async ({ page }) => {
+  await page.goto(`./?hub&focus=${encodeURIComponent(PROBLEM)}`);
+  await expect(panel(page)).toBeVisible();
+  await expect.poll(() => page.evaluate(() => history.state?.spot?.isNear)).toBe(true);
+  await map(page).focus();
+  await page.keyboard.press("Escape");
+  await expect(panel(page)).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => history.state?.spot?.isNear)).toBe(false);
 });
 
 test("a map that shows all does so again, also of a Hub that has grown", async ({ page }) => {
@@ -539,7 +555,9 @@ test("the arrow keys go through what is found, and all of it is one step away", 
   await page.keyboard.press("ArrowDown");
   await expect(active).not.toHaveAttribute("data-key", first ?? "");
   const key = await active.getAttribute("data-key");
-  await expect(find(page)).toHaveAttribute("aria-activedescendant", `found ${key}`);
+  await expect(find(page)).toHaveAttribute("aria-activedescendant", "atlas-found-1");
+  await expect(page.locator("#atlas-found-1")).toHaveAttribute("data-key", key ?? "");
+  await expect(page.getByRole("option", { selected: true })).toHaveCount(1);
   await page.keyboard.press("Enter");
   await expect.poll(() => focusOf(page)).toBe(key);
   await find(page).fill("energy");

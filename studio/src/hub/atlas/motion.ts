@@ -27,7 +27,7 @@ const middleOf = ({ width, height }: Frame) => ({ x: width / 2, y: height / 2 })
 /** `camera` after `ms` at this speed. */
 export function pushed(camera: Camera, speed: Speed, ms: number, frame: Frame): Camera {
   const { x, y } = middleOf(frame);
-  const k = Math.exp(speed.z * ms);
+  const k = Math.exp(clamp(speed.z * ms, -2.3, 2.3)); // ten times nearer at most
   return {
     z: camera.z * k,
     x: x - (x - camera.x) * k + speed.x * ms,
@@ -77,7 +77,8 @@ export function pathOf(from: Camera, to: Camera, frame: Frame) {
     length: (r1 - r0) / bend,
     at: (share: number): Camera => {
       const r = mix(r0, r1, share);
-      const way = (w0 / far) * (Math.cosh(r0) * Math.tanh(r) - Math.sinh(r0));
+      // cosh r0 · tanh r − sinh r0, of which nothing would be left where both are large
+      const way = ((w0 / far) * Math.sinh(r - r0)) / Math.cosh(r);
       const z = (window * Math.cosh(r)) / (w0 * Math.cosh(r0));
       return { z, x: middle.x - (x0 + dx * way) * z, y: middle.y - (y0 + dy * way) * z };
     },

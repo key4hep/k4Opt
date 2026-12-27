@@ -207,13 +207,13 @@
   border-top: 1px solid var(--edge);
   scrollbar-width: thin;
 }
-.atlas-found h2 {
+.atlas-found [role="group"] > p {
   margin: 10px 8px 4px;
   color: var(--muted);
   font-size: 12px;
   font-weight: 500;
 }
-.atlas-found h2 span {
+.atlas-found [role="group"] > p span {
   margin-left: 3px;
   font-weight: 400;
 }
@@ -511,6 +511,7 @@
   background: color-mix(in srgb, var(--bg) 78%, transparent);
   color: var(--muted);
   font-size: 12px;
+  overflow-wrap: anywhere;
 }
 .atlas-zoom {
   display: flex;
@@ -686,6 +687,19 @@
   }
   .atlas[data-chosen="true"] :is(.atlas-legend, .atlas-zoom, .atlas-time) {
     display: none;
+  }
+}
+/* room for a finger */
+@media (pointer: coarse) {
+  .atlas-legend button {
+    height: 36px;
+  }
+  .atlas-found a {
+    padding-block: 11px;
+  }
+  .atlas-zoom button {
+    min-width: 40px;
+    height: 40px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -245,12 +245,13 @@ export function search(entries: Indexed[], query: string): Found[] {
 
 /** `text` in parts, with those that begin a word as a word of `query` does. */
 export function marked(text: string, query: string) {
+  // the longest first, by what is read, not by how it is searched for
   const words = wordsOf(query)
+    .toSorted((a, b) => b.length - a.length)
     .map((word) => {
       const said = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       return /\d$/.test(word) ? `${said}(?![.\\d])` : said; // 1 is not 10
-    })
-    .sort((a, b) => b.length - a.length);
+    });
   if (words.length === 0) return [{ text, isFound: false, from: 0 }];
   let from = 0;
   return text.split(new RegExp(`(?<![\\p{L}\\p{N}])(${words.join("|")})`, "giu")).map((part, i) => {
