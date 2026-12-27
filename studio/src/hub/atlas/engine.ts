@@ -1093,6 +1093,8 @@ export class Engine {
     const { key } = event;
     const way = ARROWS[key];
     if (way) this.go(way);
+    else if (key === "PageDown") this.step(1);
+    else if (key === "PageUp") this.step(-1);
     else if (key === "Enter" && this.pointed !== null) {
       if (this.pointed !== this.look.chosen) this.events.onChoose(this.pointed);
     } else if (key === "Escape" && this.pointed !== null) this.leave();
@@ -1119,7 +1121,19 @@ export class Engine {
         best = dot;
       }
     }
-    if (!best) return;
+    if (best) this.reach(best);
+  }
+
+  /** To the next entry in their order, or the one before: the arrows can miss one between others. */
+  private step(by: 1 | -1) {
+    const now = this.pointed ?? this.look.chosen;
+    const all = this.dots.filter((dot) => dot.isThere);
+    const at = all.findIndex(({ mark }) => mark.key === now);
+    const to = at < 0 && by < 0 ? all.length - 1 : (at + by + all.length) % all.length;
+    if (all[to]) this.reach(all[to]);
+  }
+
+  private reach(best: Dot) {
     this.point(best.mark.key);
     this.events.onReach(best.mark);
     // keep it in sight

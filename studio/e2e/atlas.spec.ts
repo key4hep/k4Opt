@@ -141,6 +141,24 @@ test("the keyboard reaches and chooses entries, and the map is one stop", async 
   await expect(find(page)).toHaveValue("");
 });
 
+test("Page Down reaches every entry, and Page Up goes back", async ({ page }) => {
+  await publish(page, many);
+  await page.goto("./?hub&view=groups");
+  await map(page).focus();
+  const said = page.locator("main > [role=status]");
+  const seen = new Set<string | null>();
+  for (let i = 0; i < 299; i++) {
+    await page.keyboard.press("PageDown");
+    seen.add(await said.textContent());
+  }
+  expect(seen.size).toBeGreaterThan(290); // some may have the same title
+  const last = await said.textContent();
+  await page.keyboard.press("PageDown");
+  await expect(said).toHaveText([...seen][0] ?? "");
+  await page.keyboard.press("PageUp");
+  await expect(said).toHaveText(last ?? "");
+});
+
 test("a click on a mark chooses it, one beside it clears", async ({ page }) => {
   await page.goto("./?hub&view=columns"); // no names of areas here, which could be clicked, too
   await page.waitForTimeout(1300); // the entries have spread
@@ -381,6 +399,26 @@ test("the Hub as it was on a day", async ({ page }) => {
   await expect(strip).toContainText("299 entries");
 });
 
+test("on a day before, an entry is not found by what it was used with later", async ({ page }) => {
+  const dated = (all: object[], added: string) => all.map((each) => ({ ...each, added }));
+  await publish(page, {
+    ...hub,
+    evaluators: dated(hub.evaluators, "2026-01-01"),
+    ...Object.fromEntries(
+      ["studies", "problems", "samples"].map((name) => [name, dated(hub[name], "2026-02-01")]),
+    ),
+  });
+  await page.goto("./?hub");
+  await find(page).fill("CLD");
+  const found = page.locator(".atlas-found a[data-key]");
+  await expect(found.first()).toBeVisible();
+  const strip = page.getByRole("group", { name: "The Hub over time" });
+  await strip.getByRole("slider", { name: "Day" }).fill("0");
+  await expect(page.locator(".atlas-found")).toContainText("Nothing found");
+  await strip.getByRole("button", { name: "Now" }).click();
+  await expect(found.first()).toBeVisible();
+});
+
 test("the day stays while an entry is read, and leads to none that was not there", async ({
   page,
 }) => {
@@ -482,6 +520,24 @@ test("the arrow keys go through what is found, and all of it is one step away", 
   expect(query(page)).toBe("?hub&q=energy");
 });
 
+test("another search is shown from its first result", async ({ page }) => {
+  await publish(page, many);
+  await page.setViewportSize({ width: 390, height: 500 });
+  await page.goto("./?hub");
+  await find(page).fill("energy");
+  await page.keyboard.press("ArrowUp");
+  const active = page.locator('.atlas-found [data-active="true"]');
+  const list = page.locator(".atlas-found");
+  const isSeen = async () => {
+    const [box, all] = [await active.boundingBox(), await list.boundingBox()];
+    return box !== null && all !== null && box.y >= all.y - 1 && box.y < all.y + all.height;
+  };
+  await expect.poll(() => list.evaluate((each) => each.scrollTop)).toBeGreaterThan(0);
+  await page.keyboard.press("Space");
+  await expect(page.locator(".atlas-found a").first()).toHaveAttribute("data-active", "true");
+  expect(await isSeen()).toBe(true);
+});
+
 test("Escape closes the search from its results, too, and keeps the entry", async ({ page }) => {
   await publish(page, many);
   await page.goto(`./?hub&view=map&focus=${encodeURIComponent(many.problems[3].key)}`);
@@ -519,10 +575,10 @@ test("what is picked in the search stays picked while days are played", async ({
     before[1] ?? "",
   );
   // the list it leads to is of today
-  const all = page.getByRole("link", { name: /^All \d+ matches/ });
-  const said = await all.textContent();
+  const said = await page.getByRole("link", { name: "matches in today’s Hub" }).textContent();
   await day(1);
-  await expect(all).toHaveText(said ?? "");
+  const all = Number.parseInt(said ?? "", 10);
+  await expect(page.getByRole("link", { name: `All ${all} matches` })).toBeVisible();
 });
 
 test("a long group shows its first entries, and all when asked", async ({ page }) => {

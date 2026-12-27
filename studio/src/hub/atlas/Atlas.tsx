@@ -7,7 +7,7 @@ import { KindMark } from "../parts";
 import type { Place } from "../place";
 import { entriesOf, type Hub } from "../read";
 import { useScheme } from "../scheme";
-import type { Indexed } from "../search";
+import { type Indexed, indexHub } from "../search";
 import { Views } from "../Views";
 import { KINDS } from "../words";
 import { Colors } from "./Colors";
@@ -171,6 +171,12 @@ export function Atlas(props: Props) {
   }, [chosen?.key]);
   useEscape("window", main, at.focus !== null || kind ? () => choose(null) : null);
 
+  const isAsked = query.trim() !== "";
+  /** The entries of this day, each with what it was used with then. */
+  const indexed = useMemo(
+    () => (hub === today ? entries : isAsked ? indexHub(hub) : []),
+    [hub, today, entries, isAsked],
+  );
   const open = (key: string) => {
     keep();
     onGo(linkToHub({ key }));
@@ -196,7 +202,9 @@ export function Atlas(props: Props) {
         }}
       />
       <Find
-        {...{ entries, present, query, linkOf }}
+        {...{ present, query, linkOf }}
+        entries={indexed}
+        ofToday={entries}
         onQuery={setQuery}
         onChoose={(key) => choose(key, true)}
         onHint={(key) => engine.current?.hint(key)}
@@ -211,7 +219,7 @@ export function Atlas(props: Props) {
         className="atlas-map"
         tabIndex={0}
         role="application"
-        aria-label="Map of the Hub. Arrow keys go from entry to entry, Enter chooses, Escape clears, plus and minus zoom."
+        aria-label="Map of the Hub. Arrow keys go from entry to entry, Page Down and Page Up through all of them, Enter chooses, Escape clears, plus and minus zoom."
       />
       <canvas ref={light} className="atlas-light" />
       <p className="hidden" role="status">

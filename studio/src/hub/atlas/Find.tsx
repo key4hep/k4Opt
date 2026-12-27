@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../../components/Icon";
 import { follow, isPlain } from "../../links";
 import { count } from "../../results/format";
@@ -15,9 +15,11 @@ const OFFERED = 8;
 const OF_EACH = 4;
 
 interface Props {
+  /** The entries of the day that is shown, as the search and as the map know them. */
   entries: Indexed[];
-  /** The entries that are there on the day that is shown. */
   present: Network;
+  /** Those of today, which the list shows. */
+  ofToday: Indexed[];
   query: string;
   onQuery: (query: string) => void;
   linkOf: (key: string) => string;
@@ -29,18 +31,19 @@ interface Props {
 
 /** Finds an entry by words. The keys go through what is found, and the map points it out. */
 export function Find(props: Props) {
-  const { entries, present, query, onQuery, linkOf, onChoose, onHint, onList } = props;
+  const { entries, present, ofToday, query, onQuery, linkOf, onChoose, onHint, onList } = props;
   const field = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLDivElement>(null);
   /** The entry the keys or the pointer went to: it stays the one while entries come and go. */
   const [picked, setPicked] = useState<string | null>(null);
   const isAsked = query.trim() !== "";
-  /** Of today, as in the list. */
-  const all = useMemo(() => (isAsked ? search(entries, query) : []), [entries, query, isAsked]);
-  const found = useMemo(
-    () => all.filter(({ entry }) => present.byKey.has(entry.key)),
-    [all, present],
+  const found = useMemo(() => (isAsked ? search(entries, query) : []), [entries, query, isAsked]);
+  const isPast = entries !== ofToday;
+  /** How many the list has. */
+  const all = useMemo(
+    () => (isPast && isAsked ? search(ofToday, query) : found).length,
+    [isPast, isAsked, ofToday, query, found],
   );
   const groups = useMemo(() => groupsOf(found), [found]);
   const rows = groups.flatMap(({ rows }) => rows);
@@ -50,6 +53,10 @@ export function Find(props: Props) {
   const hint = useRef(onHint);
   hint.current = onHint;
   useEffect(() => hint.current(active), [active]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another search is read from its start
+  useLayoutEffect(() => {
+    list.current?.scrollTo(0, 0);
+  }, [query]);
   useSlash(field);
   useEscape("document", root, isAsked ? () => close() : null);
 
@@ -105,7 +112,7 @@ export function Find(props: Props) {
                 {KINDS[kind].many} <span>{total}</span>
               </h2>
               <ul>
-                {rows.map(({ entry, why }) => {
+                {rows.map(({ entry, why, detectors }) => {
                   const mark = present.byKey.get(entry.key);
                   const said = why ?? mark?.line;
                   return (
@@ -132,7 +139,10 @@ export function Find(props: Props) {
                           </strong>
                           {said && <span>{said}</span>}
                         </span>
-                        {mark?.detector && <em>{mark.detector}</em>}
+                        {mark?.detector &&
+                          detectors.some(({ concept }) => concept === mark.detector) && (
+                            <em>{mark.detector}</em>
+                          )}
                       </a>
                     </li>
                   );
@@ -140,7 +150,7 @@ export function Find(props: Props) {
               </ul>
             </section>
           ))}
-          {all.length > rows.length && (
+          {all > rows.length && (
             <a
               className="atlas-all"
               href={address}
@@ -148,7 +158,7 @@ export function Find(props: Props) {
                 if (isPlain(event)) follow(event, () => onList(address));
               }}
             >
-              All {all.length} matches
+              {isPast ? `${count(all, "match", "matches")} in today’s Hub` : `All ${all} matches`}
               <Icon name="next" />
             </a>
           )}
