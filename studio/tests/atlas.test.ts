@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { addLine, contoursOf, densityOf, EDGE } from "../src/hub/atlas/areas";
+import { addLine, cloudId, contoursOf, densityOf, EDGE } from "../src/hub/atlas/areas";
 import { type Dot, dotsOf, type Frame, fitTo } from "../src/hub/atlas/camera";
 import { boxAt, placeNames } from "../src/hub/atlas/names";
 import { connectedTo, networkOf } from "../src/hub/atlas/network";
@@ -201,6 +201,25 @@ describe("the Hub over time", () => {
     }
     expect(warned).not.toHaveBeenCalled(); // what came later is no missing entry
     warned.mockRestore();
+  });
+
+  it("draws an area anew only for an entry that shapes it", () => {
+    const plan = planOf(today, "map");
+    const seen = new Map<string, Float32Array>();
+    let kept = 0;
+    for (let day = period.days - 60; day <= period.days; day += 6) {
+      const there = new Set(at(day).byKey.keys());
+      for (const area of plan.areas) {
+        const id = `${area.keys[0]} ${cloudId(area, plan, today, there)}`;
+        const { values } = densityOf(area, plan, today, (key) => there.has(key));
+        const known = seen.get(id);
+        if (known) expect(values).toEqual(known);
+        if (known) kept += 1;
+        seen.set(id, values);
+      }
+    }
+    expect(kept).toBeGreaterThan(0);
+    expect(seen.size).toBeGreaterThan(plan.areas.length);
   });
 
   it("counts every entry in one bar", () => {

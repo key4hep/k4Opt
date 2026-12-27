@@ -10,21 +10,30 @@ export const EDGE = 0.34;
 
 const REACH = { few: 92, some: 80, many: 50 };
 
-/** How dense the entries of `area` are, on a grid that begins at `x`, `y`; of those that are there. */
-export function densityOf(
-  { keys }: Area,
-  { places }: Plan,
-  { size }: Network,
-  isThere: (key: string) => boolean = () => true,
-) {
-  const own = new Set(keys);
-  const reach = REACH[size];
-  const margin = reach * 3;
+/** What the entries of `area` reach. */
+function boxOf({ keys }: Area, { places }: Plan, { size }: Network) {
+  const margin = REACH[size] * 3;
   const mine = keys.flatMap((key) => places.get(key) ?? []);
   const xs = mine.map(({ x }) => x);
   const ys = mine.map(({ y }) => y);
   const [x, y] = [Math.min(...xs) - margin, Math.min(...ys) - margin];
   const [right, bottom] = [Math.max(...xs) + margin, Math.max(...ys) + margin];
+  const isWithin = (at: Point) => at.x > x && at.x < right && at.y > y && at.y < bottom;
+  return { x, y, right, bottom, margin, isWithin };
+}
+
+/** How dense the entries of `area` are, on a grid that begins at `x`, `y`; of those that are there. */
+export function densityOf(
+  area: Area,
+  plan: Plan,
+  network: Network,
+  isThere: (key: string) => boolean = () => true,
+) {
+  const { keys } = area;
+  const { places } = plan;
+  const own = new Set(keys);
+  const reach = REACH[network.size];
+  const { x, y, right, bottom, margin, isWithin } = boxOf(area, plan, network);
   const cell = Math.max(6, (right - x) / 260);
   const columns = Math.ceil((right - x) / cell);
   const rows = Math.ceil((bottom - y) / cell);
@@ -46,8 +55,7 @@ export function densityOf(
   }
   // the others push the border away, so that no area seems to hold them
   for (const [key, at] of places)
-    if (!own.has(key) && isThere(key) && at.x > x && at.x < right && at.y > y && at.y < bottom)
-      add(at, -1.7, reach * 0.62);
+    if (!own.has(key) && isThere(key) && isWithin(at)) add(at, -1.7, reach * 0.62);
   return { x, y, cell, columns, rows, values };
 }
 
@@ -133,9 +141,13 @@ export interface Cloud {
   heights: Path2D[];
 }
 
-/** Tells the pictures of an area on different days apart. */
-export const cloudId = ({ keys }: Area, there: ReadonlySet<string>) =>
-  `${keys.filter((key) => there.has(key)).length}/${there.size}`;
+/** Tells the pictures of an area on different days apart: by the entries that shape it. */
+export function cloudId(area: Area, plan: Plan, network: Network, there: ReadonlySet<string>) {
+  const { isWithin } = boxOf(area, plan, network);
+  return [...plan.places]
+    .flatMap(([key, at]) => (there.has(key) && isWithin(at) ? key : []))
+    .join();
+}
 
 export function cloudOf(
   area: Area,
@@ -186,7 +198,7 @@ export function cloudOf(
     w: columns * cell,
     h: rows * cell,
     title: titleOf(seen.length > 0 ? { ...area, keys: seen } : area, plan, network, topOf),
-    id: cloudId(area, there),
+    id: cloudId(area, plan, network, there),
     isEmpty: seen.length === 0,
     heights: isDark
       ? []

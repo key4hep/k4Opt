@@ -305,7 +305,7 @@ export class Engine {
     const there = new Set(this.today.byKey.keys());
     this.clouds = plan.areas.map((area) => {
       const known = clouds.find((cloud) => cloud.area === area);
-      if (known?.id === cloudId(area, there)) return known;
+      if (known?.id === cloudId(area, plan, network, there)) return known;
       return cloudOf(area, plan, network, ink, there);
     });
     const old = clouds.filter((cloud) => !this.clouds.includes(cloud));
