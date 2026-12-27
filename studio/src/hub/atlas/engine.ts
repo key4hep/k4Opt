@@ -304,6 +304,7 @@ export class Engine {
 
   zoom(by: number) {
     const { width, height } = this.frame;
+    if (!this.isZooming()) this.flight = null; // from what is seen, not from where it was flying to
     this.nearer(by, { x: width / 2, y: height / 2 }, true);
   }
 
@@ -416,7 +417,9 @@ export class Engine {
   }
 
   private point(key: string | null) {
-    this.pointed = key;
+    clearTimeout(this.wait); // the keys went on from where the pointer is
+    // it may have gone since, on another day
+    this.pointed = key !== null && this.today.byKey.has(key) ? key : null;
     this.connect();
     this.wake();
   }
@@ -480,6 +483,12 @@ export class Engine {
       this.isNear = true;
       this.fly(to);
     }
+  }
+
+  /** Whether a step of the wheel or of a button still goes on. */
+  private isZooming() {
+    const { flight } = this;
+    return flight !== null && "slows" in flight && flight.slows === NOTCH;
   }
 
   /** Zooms, and brings what was at `from` to `at`. */
@@ -611,7 +620,7 @@ export class Engine {
       if (!isStill && now - dot.since < ARRIVAL) isBusy = true;
       dot.named = near(dot.named, dot.side ? 1 : 0, 90, 0.01);
     }
-    const isFresh = connected !== null && now - this.connectedAt < 400;
+    const isFresh = connected !== null && !isStill && now - this.connectedAt < 400;
     if (isBusy || this.isChanged || isFresh) this.draw(now, isBusy);
     this.isChanged = isBusy;
     if (this.run(now) || isFresh) isBusy = true;
@@ -935,7 +944,7 @@ export class Engine {
       }
     }
     const named = (dot: Dot) => {
-      if (!dot.side) return false;
+      if (!dot.side || !dot.isThere) return false;
       const [left, top, right, bottom] = boxAt(dot, dot.side, this.nameOf(dot), this.frame);
       return x > left && x < right && y > top && y < bottom;
     };
@@ -1019,8 +1028,8 @@ export class Engine {
         // a touchpad leads the map itself, the wheel of a mouse jumps
         const isNotch = event.deltaMode > 0 || Math.abs(event.deltaY) >= 50;
         // what still zooms goes on: a fast swipe has long and short steps
-        const { flight, press } = this;
-        const isZooming = !press && flight !== null && "slows" in flight && flight.slows === NOTCH;
+        const { press } = this;
+        const isZooming = !press && this.isZooming();
         if (!isZooming) this.flight = null;
         this.nearer(Math.exp(-by), at, isZooming || (isNotch && !press));
         // a drag goes on from here
