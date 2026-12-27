@@ -647,6 +647,21 @@ test("each geometry change is told in words, and opens to what is written", asyn
   await said.getByText("Readout layers").click();
   await expect(layers).toBeVisible();
 
+  // on a phone too, each title stands beside its triangle, and nothing is wider than the window
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 800 });
+  for (const title of ["Number of plates", "Readout layers"]) {
+    const summary = await said.locator("summary", { hasText: title }).boundingBox();
+    const words = await said.getByText(title).boundingBox();
+    expect((words?.y ?? 99) - (summary?.y ?? 0)).toBeLessThan(16);
+  }
+  const beyond = await page.evaluate(() => {
+    const { scrollWidth, clientWidth } = document.documentElement;
+    return scrollWidth - clientWidth;
+  });
+  expect(beyond).toBeLessThanOrEqual(0);
+  if (size) await page.setViewportSize(size);
+
   // the same in the details of the map, whose folds are not those of the page
   await expect(page.locator(".card.geometry")).toContainText("2 geometry modifications");
   await page.locator(".card.geometry").click();

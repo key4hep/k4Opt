@@ -80,8 +80,8 @@ def test_each_trial_and_the_publication_say_what_set_wrote(tmp_path: Path) -> No
     output = tmp_path / "study"
     optimize_problem(problem(tmp_path, SET), [trade_off()], output, trials=2, seed=1)
     results = load_results(output)
-    assert dict(results.problem.geometry_set) == SET
+    assert dict(results.problem.geometry_values) == SET
     publish(results, tmp_path / "pub")
     publication = open_publication(tmp_path / "pub")
     (entry,) = publication.catalog().studies
-    assert dict(publication.study(entry).problem.geometry_set) == SET
+    assert dict(publication.study(entry).problem.geometry_values) == SET

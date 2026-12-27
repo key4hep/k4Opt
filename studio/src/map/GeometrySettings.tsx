@@ -25,7 +25,8 @@ export function GeometrySettings({ geometry }: { geometry: GeometryDefinition })
             <details className="geometry-settings" key={i}>
               <summary>
                 <span className="geometry-change">
-                  <b>{change.title}</b> <span>{change.description}</span>
+                  <b>{change.title}</b>{" "}
+                  {change.description !== null && <span>{change.description}</span>}
                 </span>
               </summary>
               <Written settings={change.settings} />

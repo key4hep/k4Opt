@@ -5,13 +5,14 @@ parameter."""
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 
-from k4opt.problem import ProblemConfigError, parse_problem
+from k4opt.problem import GeometryChange, ProblemConfigError, parse_problem
 from k4opt.problem.candidate import configure, geometry_overrides
 from k4opt.problem.config import resolve_problem
 from k4opt.problem.models import essential, same_problem
@@ -242,7 +243,7 @@ def test_changes_are_read_in_the_order_of_the_author_and_written_back(
 def test_changes_write_what_set_writes(tmp_path: Path, problem_doc: dict[str, Any]) -> None:
     plain = parse_problem(problem_doc)
     spec = parse_problem(explained(problem_doc))
-    assert list(spec.geometry_set.items()) == list(plain.geometry_set.items())
+    assert list(spec.geometry_values.items()) == list(plain.geometry_values.items())
     overrides = []
     for name, doc in (("plain", problem_doc), ("explained", explained(problem_doc))):
         (tmp_path / name).mkdir()
@@ -333,6 +334,21 @@ def test_malformed_changes_say_what_to_write(
         parse_problem(problem_doc)
 
 
+def test_a_problem_changed_in_python_writes_what_it_says_or_is_refused(
+    problem_doc: dict[str, Any],
+) -> None:
+    spec = parse_problem(explained(problem_doc))
+    with pytest.raises(ProblemConfigError, match="geometry: has both set and changes"):
+        replace(spec, geometry_set={"world_side": "9*m"})
+    world = GeometryChange("World", {"world_side": "9*m"})
+    assert dict(replace(spec, geometry_changes=(world,)).geometry_values) == {"world_side": "9*m"}
+    plain = replace(spec, geometry_changes=(), geometry_set={"world_side": "9*m"})
+    assert dict(plain.geometry_values) == {"world_side": "9*m"}
+    again = GeometryChange("Again", {"constants.world_side": "8*m"})
+    with pytest.raises(ProblemConfigError, match=r"changes\[1\].*is written by .*\[0\]"):
+        replace(spec, geometry_changes=(world, again))
+
+
 def test_errors_name_the_change_and_the_file_it_is_included_from(
     tmp_path: Path, problem_doc: dict[str, Any]
 ) -> None:
@@ -353,6 +369,9 @@ def test_errors_name_the_change_and_the_file_it_is_included_from(
 
     said = refused("world_side: 7*m", "Study_layers: 2.5")
     assert "geometry.changes[1].set.Study_layers: 2.5 has no unit" in said
+    assert "(in changes.yaml, line 4)" in said
+    said = refused("world_side: 7*m", "constants.world_side: 8*m")
+    assert "geometry.changes[1].set.constants.world_side: constants.world_side is written" in said
     assert "(in changes.yaml, line 4)" in said
     said = refused("world_side: 7*m", "world_sides: 7*m")
     assert "geometry.changes[1].set: 'world_sides' (in changes.yaml, line 4) cannot be" in said

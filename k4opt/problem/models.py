@@ -21,6 +21,7 @@ from k4opt.frozen import FrozenMap, Json, same_json, thaw
 from k4opt.frozen import freeze as _freeze_json
 from k4opt.geometry import Catalog, GeometrySource
 from k4opt.geometry import Parameter as GeometryParameter
+from k4opt.problem._fields import _fail
 from k4opt.problem.errors import ProblemConfigError
 from k4opt.xmlio import Edit
 from k4opt.yamlio import Source
@@ -653,7 +654,7 @@ class GeometryChange:
     description: str | None = None
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "values", FrozenMap(self.values))
+        object.__setattr__(self, "values", FrozenMap(by_reference(self.values)))
 
     def to_dict(self) -> dict[str, object]:
         data: dict[str, object] = {"title": self.title}
@@ -683,25 +684,25 @@ class ProblemSpec:
     name: str | None = None
     # seconds each stage that runs and each evaluation may take, unless it sets its own
     timeout: Number | None = None
-    # what the problem writes into the geometry for every candidate (``geometry.set``, or all that
-    # ``geometry_changes`` write): the text of each attribute, by reference, ordered by reference
-    # (the file's order means nothing); a DD4hep expression is written as it is and evaluated by
-    # DD4hep, so it may follow the values the parameters set
-    geometry_set: Mapping[str, str] = field(default_factory=lambda: FrozenMap({}))
-    # what the author says of the detector the problem studies, and the same values of
-    # ``geometry_set`` explained in groups (``geometry.changes``), in the file's order; empty for a
-    # problem that uses ``geometry.set``
+    # what the author says of the detector the problem studies
     geometry_description: str | None = None
+    # what the problem writes into the geometry for every candidate, as its file gives it: the text
+    # of each attribute by reference (``geometry.set``), or the same explained in groups, in the
+    # file's order (``geometry.changes``); never both. :attr:`geometry_values` holds either
+    geometry_set: Mapping[str, str] = field(default_factory=lambda: FrozenMap({}))
     geometry_changes: tuple[GeometryChange, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "evaluators", tuple(self.evaluators))
         object.__setattr__(self, "samples", FrozenMap(self.samples))
         object.__setattr__(self, "geometry_changes", tuple(self.geometry_changes))
-        written = by_reference(
-            {key: text for change in self.geometry_changes for key, text in change.values.items()}
-        )
-        object.__setattr__(self, "geometry_set", FrozenMap(written or self.geometry_set))
+        object.__setattr__(self, "geometry_set", FrozenMap(by_reference(self.geometry_set)))
+        if self.geometry_set and self.geometry_changes:
+            raise _fail(
+                "geometry",
+                "has both set and changes; move what set writes into changes, with a title",
+            )
+        _check_changes(self.geometry_changes)
         for sample in self.samples.values():
             for stage in sample.stages.values():
                 if stage.events is not None or stage.seed is not None or stage.edits:
@@ -726,8 +727,17 @@ class ProblemSpec:
         attribute each, and one override each per candidate."""
         return tuple((p, d) for p, d in self.destinations if isinstance(d, GeometryDestination))
 
+    @property
+    def geometry_values(self) -> Mapping[str, str]:
+        """All the problem writes into the geometry for every candidate, by ``geometry.set`` or by
+        ``geometry.changes``: the text of each attribute, by reference, ordered by reference (the
+        file's order means nothing). A DD4hep expression is written as it is and evaluated by
+        DD4hep, so it may follow the values the parameters set."""
+        groups = [change.values for change in self.geometry_changes] or [self.geometry_set]
+        return FrozenMap(by_reference({key: text for each in groups for key, text in each.items()}))
+
     def geometry_place(self, reference: str) -> str:
-        """Where the problem writes ``reference`` of :attr:`geometry_set`: ``geometry.set``, or
+        """Where the problem writes ``reference`` of :attr:`geometry_values`: ``geometry.set``, or
         ``geometry.changes[0].set``."""
         for index, change in enumerate(self.geometry_changes):
             if reference in change.values:
@@ -779,6 +789,21 @@ class ProblemSpec:
             for binding in self.bindings
         }
         return data
+
+
+def _check_changes(changes: tuple[GeometryChange, ...]) -> None:
+    """Refuse an attribute that two of ``changes`` write, or one of them by two references."""
+    owner: dict[str, str] = {}  # the change that writes each attribute, by its full reference
+    for index, change in enumerate(changes):
+        path = f"geometry.changes[{index}]"
+        for reference in change.values:
+            full = canonical_reference(reference)
+            if full in owner:
+                raise _fail(
+                    f"{path}.set.{reference}",
+                    f"{full} is written by {owner[full]} already; keep one of them",
+                )
+            owner[full] = f"{path} ({change.title!r})"
 
 
 def _binding_dict(entries: list[EvaluatorSpec]) -> dict[str, object]:
@@ -938,6 +963,6 @@ class ResolvedProblem:
     # (an expression, another unit, different values where it sets it), by name: said where that
     # default is needed, never before
     unsettled: Mapping[str, str] = field(default_factory=lambda: FrozenMap({}))
-    # the attribute each value of ``geometry.set`` is written to, in the order of
-    # :attr:`ProblemSpec.geometry_set`
+    # the attribute each value the problem writes itself is written to, in the order of
+    # :attr:`ProblemSpec.geometry_values`
     set_targets: tuple[GeometryParameter, ...] = ()

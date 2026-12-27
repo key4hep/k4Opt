@@ -66,9 +66,10 @@ k4opt optimize examples/workspace/studies/cld-ecal-granularity.yaml --workers 8 
 Often a parameter cannot change alone: in the ALLEGRO ECAL, changing the absorber inclination
 changes how many plates fit and how long each readout layer is. `geometry.changes` writes such
 values into the geometry of every candidate, as DD4hep expressions of the parameters' constants,
-and says what they are for:
+and says what they are for. This excerpt shows the first of the 11 readout layers; the others are
+written in the same way, and without them the plates do not fit:
 
-```yaml
+```yaml title="Excerpt: not a complete geometry"
 geometry:
   file: FCCee/ALLEGRO/compact/ALLEGRO_o1_v03/ALLEGRO_o1_v03.xml
   description: For each inclination, the plates and readout layers are adapted to fit.
@@ -77,10 +78,15 @@ geometry:
       description: As many as keep the liquid-argon gap at the inner radius close to nominal.
       set:
         ECalBarrelNumPlanes: 2*round(pi/asin((Pb_thickness + 0.1*mm + 0.1*mm + Sensitive_thickness + 1.2*mm)/(2*EMBarrel_rmin*cos(InclinationAngle)))/2)
+    - title: Liquid-argon gap
+      description: The gap that this number of plates leaves.
+      set:
+        EM_barrel.active.thickness: 2*EMBarrel_rmin*cos(InclinationAngle)*sin(pi/ECalBarrelNumPlanes) - Pb_thickness - Steel_thickness - Glue_thickness - readout_thickness
     - title: Readout layers
       description: Each layer keeps its nominal share of the plate length.
       set:
         EM_barrel.layers.layer[1].thickness: planeLength*2.33596/57.39372
+        # layers 2 to 11: each with its own nominal length
 parameters:
   ecal_plate_inclination: {type: continuous, unit: deg, default: 50.18, targets: {geometry: InclinationAngle}}
 ```

@@ -811,11 +811,11 @@ def _problem(spec: ProblemSpec) -> str:
 def _geometry(spec: ProblemSpec) -> tuple[RenderableType, ...]:
     """What the problem changes in its geometry besides the parameters, in its author's words, or
     how many values it writes where they give none; nothing for a problem that changes nothing."""
-    if not (spec.geometry_set or spec.geometry_description):
+    if not (spec.geometry_values or spec.geometry_description):
         return ()
     said = [_text("• ", change.title) for change in spec.geometry_changes]
-    if spec.geometry_set and not said:
-        n = len(spec.geometry_set)
+    if spec.geometry_values and not said:
+        n = len(spec.geometry_values)
         said = [_text(f"geometry.set writes {n} value{'' if n == 1 else 's'}")]
     if spec.geometry_description:
         said.insert(0, _text((" ".join(spec.geometry_description.split()), QUIET)))

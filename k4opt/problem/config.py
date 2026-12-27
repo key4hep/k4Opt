@@ -65,7 +65,6 @@ from k4opt.problem.models import (
     ProblemSpec,
     ResolvedProblem,
     Sample,
-    by_reference,
     canonical_reference,
 )
 from k4opt.workspace import check_reference, find_root
@@ -175,7 +174,7 @@ def _resolve_geometry(
     catalog = source.discover()
     fixed: dict[tuple[str, str, str], str] = {}  # each attribute: where the problem writes it
     set_targets: list[GeometryParameter] = []
-    for reference in spec.geometry_set:
+    for reference in spec.geometry_values:
         place = spec.geometry_place(reference)
         located = composed.located(f"{place}.{reference}")
         where = f"{problem_path}: {place}: {reference!r}{located}"
@@ -188,7 +187,7 @@ def _resolve_geometry(
                 "keep one of them"
             )
         fixed[attribute] = f"{place} {reference!r}"
-        _check_unit(catalog, target, [spec.geometry_set[reference]], None, where)
+        _check_unit(catalog, target, [spec.geometry_values[reference]], None, where)
         set_targets.append(target)
     owner: dict[tuple[str, str, str], str] = {}  # each attribute: the parameter that sets it
     targets: list[GeometryParameter] = []
@@ -419,9 +418,9 @@ def _geometry(value: object) -> dict[str, Any]:
 
 
 def _changes(value: object) -> tuple[GeometryChange, ...]:
-    """``geometry.changes``: at least one, and each attribute written by one of them only."""
+    """``geometry.changes``: at least one, each of which writes something. That no attribute is
+    written twice is :class:`ProblemSpec`'s to check."""
     changes = []
-    owner: dict[str, str] = {}  # the change that writes each attribute, by its full reference
     entries = _sequence(value, "geometry.changes")
     if not entries:
         raise _fail("geometry.changes", "must list at least one change")
@@ -433,24 +432,15 @@ def _changes(value: object) -> tuple[GeometryChange, ...]:
         values = _values(entry["set"], f"{path}.set")
         if not values:
             raise _fail(f"{path}.set", "must write at least one attribute")
-        for reference in values:
-            full = canonical_reference(reference)
-            if full in owner:
-                raise _fail(
-                    f"{path}.set.{reference}",
-                    f"{full} is written by {owner[full]} already; keep one of them",
-                )
-            owner[full] = f"{path} ({title!r})"
         changes.append(GeometryChange(title, values, _optional_text(entry, "description", path)))
     return tuple(changes)
 
 
 def _values(written: object, where: str) -> dict[str, str]:
-    """What is written at ``where`` (a ``set``): the text of each attribute by its reference,
-    ordered by reference. A value is written as it is (a DD4hep expression is evaluated by DD4hep,
-    never by k4opt); ``true``/``false`` and integers are written as YAML gives them, a fractional
-    number is refused since it has no unit and DD4hep would read it in its own (``2.5*mm`` says
-    what it means)."""
+    """What is written at ``where`` (a ``set``): the text of each attribute by its reference.
+    A value is written as it is (a DD4hep expression is evaluated by DD4hep, never by k4opt);
+    ``true``/``false`` and integers are written as YAML gives them, a fractional number is refused
+    since it has no unit and DD4hep would read it in its own (``2.5*mm`` says what it means)."""
     if not isinstance(written, Mapping):
         raise _fail(
             where,
@@ -479,7 +469,7 @@ def _values(written: object, where: str) -> dict[str, str]:
         except GeometryError as exc:
             raise _fail(path, str(exc)) from None
         values[reference] = text
-    return by_reference(values)
+    return values
 
 
 def _check_paths(samples: Mapping[str, Sample]) -> None:

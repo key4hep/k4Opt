@@ -719,7 +719,7 @@ class EvaluationSession:
     def set_targets(self) -> tuple[GeometryParameter, ...]:
         """The attribute each value of the problem's ``geometry.set`` is written to, with its
         value in the unmodified geometry, in the order of
-        :attr:`~k4opt.problem.ProblemSpec.geometry_set`."""
+        :attr:`~k4opt.problem.ProblemSpec.geometry_values`."""
         return self._baseline.problem.set_targets
 
     @property
@@ -1356,7 +1356,7 @@ class EvaluationSession:
             )
         spec = self._baseline.spec
         # what geometry.set writes comes first in the overrides, by no parameter
-        parameters = (None,) * len(spec.geometry_set) + tuple(
+        parameters = (None,) * len(spec.geometry_values) + tuple(
             p.name for p, _ in spec.geometry_destinations
         )
         run_dir = Path(os.path.abspath(request.output))

@@ -914,7 +914,7 @@ def _check_set(spec: ProblemSpec, geometry: Mapping[str, object]) -> None:
     it names (in the canonical form a geometry looks it up by), to the text it gives, each of an
     attribute of its own. Where the attribute is and its unmodified value need the geometry: they
     are checked against the session that made it, and across the records of a study."""
-    if not spec.geometry_set:
+    if not spec.geometry_values:
         if "set" in geometry:
             raise RecordError("geometry: set is recorded, but the problem writes nothing itself")
         return
@@ -922,14 +922,14 @@ def _check_set(spec: ProblemSpec, geometry: Mapping[str, object]) -> None:
         _mapping(entry, f"geometry: set[{index}]")
         for index, entry in enumerate(_list(geometry.get("set"), "geometry: set"))
     ]
-    if len(written) != len(spec.geometry_set):
+    if len(written) != len(spec.geometry_values):
         raise RecordError(
             f"geometry: set holds {len(written)} value(s), but the problem writes "
-            f"{len(spec.geometry_set)}"
+            f"{len(spec.geometry_values)}"
         )
     seen: dict[tuple[object, ...], int] = {}
     for index, (entry, (reference, text)) in enumerate(
-        zip(written, spec.geometry_set.items(), strict=True)
+        zip(written, spec.geometry_values.items(), strict=True)
     ):
         where = f"geometry: set[{index}]"
         target = parse_reference(canonical_reference(reference)).text

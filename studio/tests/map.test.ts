@@ -1331,10 +1331,12 @@ describe("what a problem writes into its geometry", () => {
     expect(page).not.toContain("These settings are applied");
     expect(heightOf(model)).toBe(heightOf(withSettings({})) + 22);
 
-    for (const broken of [{ set: {} }, { title: "No set", set: ["a"] }, "words"]) {
+    for (const broken of [{ set: {} }, { title: "No set" }, { title: "A list", set: ["a"] }, "a"]) {
       definition.geometry = { file, changes: [broken] };
       expect(() => modelOf(data)).toThrow();
     }
+    definition.geometry = { file, changes, set: SET };
+    expect(() => modelOf(data)).toThrow("both set and changes");
   });
 
   it("is listed in the order of its numbers", () => {

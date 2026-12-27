@@ -496,7 +496,7 @@ def geometry_overrides(problem: ResolvedProblem, configuration: Configuration) -
     fixed = [
         Override(target=target.target, value=text, file=target.file)
         for target, text in zip(
-            problem.set_targets, problem.spec.geometry_set.values(), strict=True
+            problem.set_targets, problem.spec.geometry_values.values(), strict=True
         )
     ]
     return fixed + [

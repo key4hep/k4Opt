@@ -85,11 +85,11 @@ def render_preview(preview: Preview, out: TextIO) -> None:
                         lines.append(
                             f"    {where}: {_written(entry.settings[destination.setting])}"
                         )
-    if spec.geometry_set:
+    if spec.geometry_values:
         lines += ["", "Written into the geometry of every candidate", ""]
-        targets = dict(zip(spec.geometry_set, preview.set_targets, strict=True))
+        targets = dict(zip(spec.geometry_values, preview.set_targets, strict=True))
         groups = [(change.title, change.values) for change in spec.geometry_changes]
-        for title, values in groups or [("geometry.set", spec.geometry_set)]:
+        for title, values in groups or [("geometry.set", spec.geometry_values)]:
             lines.append(printable(title))
             for reference, text in values.items():
                 target = targets[reference]
