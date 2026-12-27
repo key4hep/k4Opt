@@ -7,6 +7,8 @@ export interface Place {
   y: number;
   /** The folds that are open, by their order on the page. */
   folds?: number[];
+  /** The link to another entry that was followed last, by its order on the page. */
+  link?: number;
   /** On a study's page: the run whose map is shown. */
   run?: string | null;
   /** In the list: the entry opened from it last, and the tab a search began at. */
@@ -20,6 +22,9 @@ const foldsOf = () => [
     "details:is(.hub-fold, .geometry-settings):not(.map *)",
   ),
 ];
+
+/** The links of the page to other entries. */
+export const linksOf = () => [...document.querySelectorAll<HTMLElement>("a[data-key]:not(.map *)")];
 
 /** Goes to where the reader was, and keeps where they go; `more` is kept with it. Gives what was
  * kept. */
@@ -46,12 +51,13 @@ export function usePlace(onPlace: (place: Place) => void, more: () => Partial<Pl
     // what has no height yet, such as a map, has it with the next frame
     const frame = requestAnimationFrame(goBack);
     let timer = 0;
+    let { link } = left;
     const keep = () => {
       clearTimeout(timer);
       const y = Math.round(window.scrollY);
       if (y !== placed) placed = null;
       const open = foldsOf().flatMap((fold, i) => (fold.open ? [i] : []));
-      latest.current({ ...more(), folds: open, y: placed === null ? y : left.y });
+      latest.current({ ...more(), link, folds: open, y: placed === null ? y : left.y });
     };
     const keepSoon = () => {
       clearTimeout(timer);
@@ -59,7 +65,9 @@ export function usePlace(onPlace: (place: Place) => void, more: () => Partial<Pl
       timer = window.setTimeout(() => href === window.location.href && keep(), 100);
     };
     // a click may lead away before the timer is up, or change what is open
-    const clicked = () => {
+    const clicked = (event: MouseEvent) => {
+      const at = linksOf().findIndex((each) => each.contains(event.target as Node));
+      link = at < 0 ? undefined : at;
       keep();
       keepSoon();
     };

@@ -53,6 +53,10 @@ directory of a study.
 - **It is apart from Results.** Either works while the other is out of reach, and neither list asks for the files of
   the other. Only a published study asks for `hub.json`, once it is shown, for its link "Recipe in k4OptHub"
   (`src/hub/recipe.ts`). The links in the header lead back to what was shown last in each: a list, a study or an entry.
+- **How entries are connected** is worked out in `src/hub/connections.ts`, both ways, from what the entries name
+  themselves: `problem` of a configuration, `sampleFiles` and `bindings` of a problem, `includes` of a sample file.
+  The pages, the search and "Recipe in k4OptHub" all ask it. `files` only lists what a recipe is made of and is no
+  connection. An entry that is named but not in the Hub is shown as such.
 - The map of an entry is the map of a study without results, drawn by the same code (`mapOfPlan` in
   `src/map/model.ts`).
 - The links between the two compare names alone: of the evaluator, or of the problem. The code may have changed

@@ -2,6 +2,7 @@
 // its evaluators, found by their code alone.
 
 import { fetchHub } from "../publication";
+import { studiesOf } from "./connections";
 import { codeOf } from "./link";
 import { type Hub, readHub } from "./read";
 
@@ -20,11 +21,14 @@ function heldHub(): Promise<Hub> {
 
 /** The key of the entry that says how to run a study of the problem named `problem`: the only study of
  * it, or else the problem. `null` if k4OptHub has none of that name, or several. */
-export function recipeOf(hub: Pick<Hub, "problems">, problem: string): string | null {
+export function recipeOf(
+  hub: Pick<Hub, "studies" | "problems" | "samples" | "evaluators">,
+  problem: string,
+): string | null {
   const [found, ...namesakes] = hub.problems.filter(({ name }) => name === problem);
   if (found === undefined || namesakes.length > 0) return null;
-  const [study, ...others] = found.usedBy;
-  return study !== undefined && others.length === 0 ? study : found.key;
+  const [use, ...others] = studiesOf(hub, found.key);
+  return use !== undefined && others.length === 0 ? use.study.key : found.key;
 }
 
 /** The keys of the evaluators of k4OptHub by their code (`codeOf`). Never by their name: a study may

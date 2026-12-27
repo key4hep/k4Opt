@@ -675,6 +675,50 @@ a.hub-label:hover {
   font-size: 12px;
   line-height: 17px;
 }
+/* those an entry leads on to */
+.hub-links .hub-links {
+  margin-left: 14px;
+  padding-left: 14px;
+  border-left: 1px solid var(--border);
+}
+.hub-links li {
+  min-width: 0;
+}
+.hub-links :is(strong, strong + span),
+.hub-unlinked {
+  overflow-wrap: anywhere;
+}
+.hub-unlinked {
+  display: grid;
+  padding: 7px 0;
+}
+.hub-unlinked span {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 17px;
+}
+.hub-jump {
+  margin-top: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 3px;
+}
+.hub-jump:hover {
+  color: var(--accent);
+  text-decoration-color: currentcolor;
+}
+.hub-section > h2[tabindex] {
+  scroll-margin-top: 80px;
+}
+.hub-section > h2:focus {
+  outline: none;
+}
 .hub-more {
   padding: 0;
   border: 0;

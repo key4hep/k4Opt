@@ -23,14 +23,22 @@ import { GeometrySettings, isExplained } from "../map/GeometrySettings";
 import { mapOfPlan, type Plan } from "../map/model";
 import { StudyMap } from "../map/StudyMap";
 import { count } from "../results/format";
+import {
+  connectedText,
+  Included,
+  MadeOfProblem,
+  MadeOfProblems,
+  StudiedIn,
+  UsedIn,
+} from "./Connected";
+import { usesOf } from "./connections";
 import { type ListLink, linkToHub } from "./link";
 import { DetectorLabel, Prose, Sign } from "./parts";
-import { type Place, usePlace } from "./place";
+import { linksOf, type Place, usePlace } from "./place";
 import {
   type Configuration,
   type Entry,
   type Evaluator,
-  entriesOf,
   type Hub,
   type Problem,
   type SampleFile,
@@ -70,14 +78,17 @@ interface Props {
 export function Item({ hub, entry, theme, list, onList, onPlace, onGo }: Props) {
   const onMove = (to: ListLink) => onGo(linkToHub(to));
   const title = useRef<HTMLHeadingElement>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: another entry is another page
-  useEffect(() => title.current?.focus({ preventScroll: true }), [entry.key]);
   const run = useRef<string | null>(null);
   const left = usePlace(
     onPlace,
     useCallback(() => ({ run: run.current }), []),
   );
   run.current ??= left.run ?? null;
+  // back at the link that led away, or else at the start
+  useEffect(() => {
+    const link = left.link === undefined ? undefined : linksOf()[left.link];
+    (link ?? title.current)?.focus({ preventScroll: true });
+  }, [left]);
   const open = (event: MouseEvent) => {
     const link = (event.target as Element).closest<HTMLElement>("a[data-key]");
     if (link?.dataset.key === undefined || !isPlain(event)) return;
@@ -121,6 +132,7 @@ export function Item({ hub, entry, theme, list, onList, onPlace, onGo }: Props) 
               {entry.title}
             </h1>
           </div>
+          <ToConnections hub={hub} entry={entry} />
           <Lead hub={hub} entry={entry} onGo={onGo} />
           {entry.kind === "problem" && <Varies problem={entry} />}
         </header>
@@ -303,33 +315,32 @@ function Source({ hub, file }: { hub: Hub; file: string }) {
   );
 }
 
-function Section(props: { title: string; about?: ReactNode; children: ReactNode }) {
+function Section(props: { title: string; about?: ReactNode; id?: string; children: ReactNode }) {
   return (
     <section className="hub-section">
-      <h2>{props.title}</h2>
+      <h2 id={props.id} tabIndex={props.id === undefined ? undefined : -1}>
+        {props.title}
+      </h2>
       {props.about && <p className="hub-hint">{props.about}</p>}
       {props.children}
     </section>
   );
 }
 
-/** Links to other entries, one below the other. */
-function Links({ hub, keys }: { hub: Hub; keys: string[] }) {
-  const entries = keys.flatMap((key) => entriesOf(hub).find((entry) => entry.key === key) ?? []);
+const CONNECTIONS = "connections";
+
+/** Says how the entry is connected, and leads to the section on it. */
+function ToConnections({ hub, entry }: { hub: Hub; entry: Entry }) {
+  // no link to #connections: a step of the history is another page of the Hub
+  const go = () => {
+    const section = document.getElementById(CONNECTIONS);
+    section?.focus({ preventScroll: true });
+    section?.scrollIntoView();
+  };
   return (
-    <ul className="hub-links">
-      {entries.map((entry) => (
-        <li key={entry.key}>
-          <a href={linkToHub({ key: entry.key })} data-key={entry.key}>
-            <Sign entry={entry} size={16} />
-            <span>
-              <strong>{entry.title}</strong>
-              <span>{KINDS[entry.kind].one}</span>
-            </span>
-          </a>
-        </li>
-      ))}
-    </ul>
+    <button type="button" className="hub-jump" onClick={go}>
+      {connectedText(hub, entry)}
+    </button>
   );
 }
 
@@ -342,14 +353,8 @@ function EvaluatorPage(props: {
   onGo: (search: string) => void;
 }) {
   const { hub, evaluator, theme, onGo } = props;
-  const uses = hub.problems.filter(({ key }) =>
-    evaluator.usedBy.some((use) => use.problem === key),
-  );
   const names = new Set(
     hub.evaluators.map(({ key }) => key).filter((key) => key !== evaluator.key),
-  );
-  const studies = hub.studies.filter((study) =>
-    study.configurations.some(({ problem }) => uses.some(({ key }) => key === problem)),
   );
   return (
     <>
@@ -390,19 +395,22 @@ function EvaluatorPage(props: {
               file={evaluator.file}
               parts={evaluator.helpers}
               partsAre="Helper code it imports"
+              importedBy={(part) =>
+                hub.evaluators.filter((each) => each !== evaluator && each.helpers.includes(part))
+              }
             />
           </div>
         </div>
         <aside>
-          {uses.length > 0 && (
-            <Section title="Used in">
-              <Links
-                hub={hub}
-                keys={[...studies.map(({ key }) => key), ...uses.map(({ key }) => key)]}
-              />
-            </Section>
-          )}
-          <Results facet="evaluator" name={evaluator.key} onGo={onGo} />
+          <Section title="Used in" id={CONNECTIONS}>
+            <UsedIn hub={hub} entry={evaluator} />
+          </Section>
+          <Results
+            facet="evaluator"
+            name={evaluator.key}
+            isUnused={usesOf(hub, evaluator.key).problems.length === 0}
+            onGo={onGo}
+          />
         </aside>
       </div>
     </>
@@ -413,9 +421,11 @@ function EvaluatorPage(props: {
 function Results(props: {
   facet: "evaluator" | "problem";
   name: string;
+  /** Whether no problem of the Hub uses it now. */
+  isUnused?: boolean;
   onGo: (search: string) => void;
 }) {
-  const { facet, name, onGo } = props;
+  const { facet, name, isUnused = false, onGo } = props;
   const to = resultsWith(facet, [name]);
   return (
     <Section title="Results">
@@ -429,7 +439,11 @@ function Results(props: {
         Published studies with this name
         <Icon name="next" />
       </a>
-      <p className="hub-hint">Their code may differ.</p>
+      <p className="hub-hint">
+        {isUnused
+          ? "They come from an earlier or another problem: none in the Hub uses it now."
+          : "Their code may differ."}
+      </p>
     </Section>
   );
 }
@@ -648,7 +662,6 @@ function ProblemPage(props: {
   onGo: (search: string) => void;
 }) {
   const { hub, problem, theme, onGo } = props;
-  const parts = partsOf([problem]);
   return (
     <>
       {problem.map && <GeometryChanges plan={problem.map} />}
@@ -674,16 +687,12 @@ function ProblemPage(props: {
           </div>
         </div>
         <aside>
-          {problem.usedBy.length > 0 && (
-            <Section title="Studied in">
-              <Links hub={hub} keys={problem.usedBy} />
-            </Section>
-          )}
-          {parts.length > 0 && (
-            <Section title="Made of">
-              <Links hub={hub} keys={parts} />
-            </Section>
-          )}
+          <Section title="Studied in" id={CONNECTIONS}>
+            <StudiedIn hub={hub} problem={problem} />
+          </Section>
+          <Section title="Made of">
+            <MadeOfProblem hub={hub} problem={problem} />
+          </Section>
           {problem.name !== null && <Results facet="problem" name={problem.name} onGo={onGo} />}
         </aside>
       </div>
@@ -730,14 +739,6 @@ function GeometryChanges({ plan }: { plan: Plan }) {
   );
 }
 
-/** The samples and evaluators of k4OptHub that `problems` use. */
-const partsOf = (problems: Problem[]) => [
-  ...new Set([
-    ...problems.flatMap(({ samples }) => samples.flatMap(({ file }) => file ?? [])),
-    ...problems.flatMap(({ bindings }) => bindings.flatMap(({ evaluator }) => evaluator ?? [])),
-  ]),
-];
-
 /** The map of a study, as beside its results, of what has not run. */
 function PlanMap({ plan, theme }: { plan: Plan; theme: Theme }) {
   const model = useMemo(() => mapOfPlan(plan), [plan]);
@@ -745,19 +746,45 @@ function PlanMap({ plan, theme }: { plan: Plan; theme: Theme }) {
 }
 
 /** The file of an entry, to read and copy, and the `parts` it is made of, which are no entries. */
-function SourceCode(props: { hub: Hub; file: string; parts?: string[]; partsAre?: string }) {
-  const { hub, file, parts = [], partsAre } = props;
+function SourceCode(props: {
+  hub: Hub;
+  file: string;
+  parts?: string[];
+  partsAre?: string;
+  /** The other evaluators that import a part. */
+  importedBy?: (part: string) => Evaluator[];
+}) {
+  const { hub, file, parts = [], partsAre, importedBy = () => [] } = props;
   return (
     <Fold title="Source code" n={nameOf(file)}>
       <SourceFile hub={hub} file={file} />
       {parts.length > 0 && (
         <div className="hub-parts">
           <h3>{partsAre}</h3>
-          {parts.map((part) => (
-            <Fold key={part} title={nameOf(part)}>
-              <SourceFile hub={hub} file={part} />
-            </Fold>
-          ))}
+          {parts.map((part) => {
+            const others = importedBy(part);
+            return (
+              <Fragment key={part}>
+                <Fold title={nameOf(part)}>
+                  <SourceFile hub={hub} file={part} />
+                </Fold>
+                {others.length > 0 && (
+                  <p className="hub-hint">
+                    {nameOf(part)} is also imported by{" "}
+                    {others.map(({ key, title }, i) => (
+                      <Fragment key={key}>
+                        {i > 0 && ", "}
+                        <a href={linkToHub({ key })} data-key={key}>
+                          {title}
+                        </a>
+                      </Fragment>
+                    ))}
+                    .
+                  </p>
+                )}
+              </Fragment>
+            );
+          })}
         </div>
       )}
     </Fold>
@@ -798,7 +825,6 @@ function StudyPage(props: {
     mapped.find((each) => each.name === name) ??
     mapped.find(({ optimizes }) => optimizes) ??
     mapped[0];
-  const problems = problemsOf(hub, study);
   return (
     <>
       {shown?.map && (
@@ -844,11 +870,9 @@ function StudyPage(props: {
           ))}
         </div>
       </Section>
-      {problems.length > 0 && (
-        <Section title="Made of">
-          <Links hub={hub} keys={[...problems.map(({ key }) => key), ...partsOf(problems)]} />
-        </Section>
-      )}
+      <Section title="Made of" id={CONNECTIONS}>
+        <MadeOfProblems hub={hub} study={study} />
+      </Section>
     </>
   );
 }
@@ -1005,9 +1029,12 @@ function SamplesPage({ hub, file }: { hub: Hub; file: SampleFile }) {
         </div>
       </div>
       <aside>
-        {file.usedBy.length > 0 && (
-          <Section title="Used in">
-            <Links hub={hub} keys={file.usedBy} />
+        <Section title="Used in" id={CONNECTIONS}>
+          <UsedIn hub={hub} entry={file} />
+        </Section>
+        {file.includes.length > 0 && (
+          <Section title="Includes">
+            <Included hub={hub} file={file} />
           </Section>
         )}
       </aside>
