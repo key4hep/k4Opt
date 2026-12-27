@@ -45,6 +45,7 @@ import {
   type Study,
   sourceOf,
 } from "./read";
+import { useScheme } from "./scheme";
 import { nameInYaml, usageOf } from "./usage";
 import {
   defaultText,
@@ -77,6 +78,7 @@ interface Props {
 /** The page of one entry of the Hub. */
 export function Item({ hub, entry, theme, list, onList, onPlace, onGo }: Props) {
   const onMove = (to: ListLink) => onGo(linkToHub(to));
+  const [scheme] = useScheme();
   const title = useRef<HTMLHeadingElement>(null);
   const run = useRef<string | null>(null);
   const left = usePlace(
@@ -104,7 +106,7 @@ export function Item({ hub, entry, theme, list, onList, onPlace, onGo }: Props) 
         : null;
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: and Enter on a link is a click
-    <main className="hub hub-item" data-kind={entry.kind} onClick={open}>
+    <main className="hub hub-item" data-scheme={scheme} data-kind={entry.kind} onClick={open}>
       <nav className="hub-path" aria-label="Where this is">
         <a
           href={list}
@@ -132,7 +134,7 @@ export function Item({ hub, entry, theme, list, onList, onPlace, onGo }: Props) 
               {entry.title}
             </h1>
           </div>
-          <ToConnections hub={hub} entry={entry} />
+          <ToConnections hub={hub} entry={entry} onGo={onGo} />
           <Lead hub={hub} entry={entry} onGo={onGo} />
           {entry.kind === "problem" && <Varies problem={entry} />}
         </header>
@@ -330,7 +332,9 @@ function Section(props: { title: string; about?: ReactNode; id?: string; childre
 const CONNECTIONS = "connections";
 
 /** Says how the entry is connected, and leads to the section on it. */
-function ToConnections({ hub, entry }: { hub: Hub; entry: Entry }) {
+function ToConnections(props: { hub: Hub; entry: Entry; onGo: (search: string) => void }) {
+  const { hub, entry, onGo } = props;
+  const map = linkToHub({ view: "map", focus: entry.key, kind: null });
   // no link to #connections: a step of the history is another page of the Hub
   const go = () => {
     const section = document.getElementById(CONNECTIONS);
@@ -338,9 +342,20 @@ function ToConnections({ hub, entry }: { hub: Hub; entry: Entry }) {
     section?.scrollIntoView();
   };
   return (
-    <button type="button" className="hub-jump" onClick={go}>
-      {connectedText(hub, entry)}
-    </button>
+    <p className="hub-jumps">
+      <button type="button" className="hub-jump" onClick={go}>
+        {connectedText(hub, entry)}
+      </button>
+      <a
+        className="hub-jump"
+        href={map}
+        onClick={(event) => {
+          if (isPlain(event)) follow(event, () => onGo(map));
+        }}
+      >
+        Show on the map
+      </a>
+    </p>
   );
 }
 

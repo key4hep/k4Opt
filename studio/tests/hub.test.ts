@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { type Language, tokensOf, wordsOf } from "../src/code";
+import { connectedText } from "../src/hub/Connected";
 import { partsOf, problemsNamed, studiesOf, usesOf } from "../src/hub/connections";
 import { scaleOf } from "../src/hub/Hub";
 import { codeOf, type HubLink, linkToHub, readHubLink } from "../src/hub/link";
 import {
+  type Entry,
   type Evaluator,
   entriesOf,
   type Hub,
@@ -12,7 +14,7 @@ import {
   sourceOf,
 } from "../src/hub/read";
 import { evaluatorsByCode, recipeOf } from "../src/hub/recipe";
-import { indexHub, search } from "../src/hub/search";
+import { indexHub, marked, search } from "../src/hub/search";
 import { usageOf } from "../src/hub/usage";
 import {
   chainOf,
@@ -262,18 +264,55 @@ describe("the connections of the Hub", () => {
   });
 });
 
+describe("what the section on the connections is called", () => {
+  const said = (change: (hub: Any) => void, kind: "samples" | "evaluators" | "studies") => {
+    const catalog = structuredClone(written) as Any;
+    change(catalog);
+    const hub = readHub(catalog);
+    return connectedText(hub, hub[kind][0] as Entry);
+  };
+  it("counts what uses an entry", () => {
+    expect(said(() => {}, "samples")).toMatch(/^Used in \d+ problems?(, \d+ (study|studies))?$/);
+    expect(
+      said((hub) => {
+        for (const problem of hub.problems) problem.sampleFiles = [];
+      }, "samples"),
+    ).toBe("Not used in a problem yet");
+    expect(
+      said((hub) => {
+        for (const { configurations } of hub.studies)
+          for (const each of configurations) each.problem = null;
+      }, "studies"),
+    ).toBe("Made of 0 problems");
+  });
+});
+
+it("reads each file that an entry names once, and never the entry itself", () => {
+  const catalog = structuredClone(written) as Any;
+  const [file] = catalog.samples;
+  file.includes = ["samples/b.yaml", file.key, "samples/b.yaml"];
+  catalog.problems[0].sampleFiles = [file.key, file.key];
+  const hub = readHub(catalog);
+  expect(hub.samples[0]?.includes).toEqual(["samples/b.yaml"]);
+  expect(hub.problems[0]?.sampleFiles).toEqual([file.key]);
+});
+
 describe("an address of the Hub", () => {
   it.each([
     ["", null],
     ["?q=photon", null],
-    ["?hub", { query: "", kind: "study" }],
-    ["?hub=", { query: "", kind: "study" }],
+    ["?hub", { view: "map", focus: null, kind: null }],
+    ["?hub=", { view: "map", focus: null, kind: null }],
+    ["?hub&kind=study", { query: "", kind: "study" }],
     ["?hub&kind=samples", { query: "", kind: "samples" }],
     ["?hub&kind=other", { query: "", kind: "study" }],
     ["?hub&q=photon+energy", { query: "photon energy", kind: null }],
     ["?hub&q=photon&kind=study", { query: "photon", kind: "study" }],
     ["?hub=calo.photon", { key: "calo.photon" }],
     ["?hub=studies%2Fcld%2Fpi0", { key: "studies/cld/pi0" }],
+    ["?hub&view=groups", { view: "groups", focus: null, kind: null }],
+    ["?hub&view=map&focus=a.b", { view: "map", focus: "a.b", kind: null }],
+    ["?hub&view=other", { view: "map", focus: null, kind: null }],
     ["?study=x&hub=calo.photon", null], // links to results stay what they are
   ])("%s", (address, link) => {
     expect(readHubLink(address)).toEqual(link);
@@ -286,6 +325,10 @@ describe("an address of the Hub", () => {
       { query: "γ & π⁰ 50%", kind: null },
       { query: "photon", kind: "study" },
       { key: "problems/a+b.yaml" },
+      { view: "map", focus: null, kind: null },
+      { view: "map", focus: null, kind: "samples" },
+      { view: "map", focus: "problems/a+b.yaml", kind: null },
+      { view: "columns", focus: null, kind: "samples" },
     ];
     for (const link of links) expect(readHubLink(linkToHub(link))).toEqual(link);
   });
@@ -821,4 +864,14 @@ describe("an evaluator that a study ran", () => {
     expect(keys("converted in the tracker")).toContain("pfo.pi0"); // how it measures
     expect(keys("divided by the cell area")).toContain("ecal.channels"); // a metric
   });
+});
+
+it("marks what a search found in a title, at the start of its words", () => {
+  const found = (text: string, query: string) =>
+    marked(text, query).flatMap(({ text, isFound }) => (isFound ? text : []));
+  expect(found("Photons of set 1, 1–10 GeV", "set 1")).toEqual(["set", "1", "1"]);
+  expect(found("Energy resolution (barrel)", "ener reso (")).toEqual(["Ener", "reso"]);
+  expect(found("Resolution", "solution")).toEqual([]);
+  expect(found("10g of iron", "1 10g")).toEqual(["10g"]); // the longest word there is
+  expect(marked("a+b", "").map(({ text }) => text)).toEqual(["a+b"]);
 });

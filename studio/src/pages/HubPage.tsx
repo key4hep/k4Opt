@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PublishedPage } from "../components/PublishedPage";
 import type { Sections } from "../components/Sections";
 import type { Theme } from "../figure/figure";
-import { Hub } from "../hub/Hub";
+import { Atlas } from "../hub/atlas/Atlas";
+import { Hub, mapLink } from "../hub/Hub";
 import { Item } from "../hub/Item";
 import { linkToHub, readHubLink } from "../hub/link";
 import type { Place } from "../hub/place";
@@ -10,6 +11,7 @@ import { entriesOf, type Hub as HubCatalog, readHub } from "../hub/read";
 import { indexHub } from "../hub/search";
 import { fetchHub } from "../publication";
 import "../styles/hub.css";
+import "../styles/schemes.css";
 
 /** The catalog of k4OptHub once it was read, kept while the reader looks at results. */
 let read: HubCatalog | null = null;
@@ -58,6 +60,11 @@ export function HubPage(props: Props) {
   const link = useMemo(() => readHubLink(search), [search]);
   const key = link && "key" in link ? link.key : null;
   const entry = hub && key !== null ? entriesOf(hub).find((each) => each.key === key) : undefined;
+  const isMap = link !== null && "view" in link;
+  const wasMap = useRef(false);
+  useEffect(() => {
+    wasMap.current = isMap;
+  }, [isMap]);
   const title = entry?.title ?? "Hub";
   useEffect(() => {
     const before = document.title;
@@ -83,6 +90,21 @@ export function HubPage(props: Props) {
           onMove={(to, place) => onAsk(linkToHub(to), place)}
           onPlace={onPlace}
           onOpen={(key) => onGo(linkToHub({ key }))}
+          onView={(view) => onGo(mapLink(view))}
+          isFromMap={wasMap.current}
+        />
+      )}
+      {hub && link && "view" in link && (
+        <Atlas
+          key={visit}
+          hub={hub}
+          entries={entries}
+          theme={theme}
+          at={link}
+          isStep={visit > 0}
+          onMove={(to, place) => onAsk(linkToHub(to), place)}
+          onPlace={onPlace}
+          onGo={onGo}
         />
       )}
       {hub && entry && (

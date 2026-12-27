@@ -40,6 +40,8 @@ interface Item {
   /** What it is found by: the name an evaluator declares, the path of anything else. */
   key: string;
   title: string;
+  /** The day it was added, `YYYY-MM-DD`; `null` if the history does not say. */
+  added: string | null;
 }
 
 export interface Study extends Item {
@@ -204,8 +206,22 @@ function item(held: Fields, where: string) {
   return {
     key: text(held.key, `${where}'s key`),
     title: text(held.title, `${where}'s title`),
+    added: optional(held.added, `${where}'s added`, date),
   };
 }
+
+function date(value: unknown, where: string): string {
+  const found = text(value, where);
+  const time = /^\d{4}-\d\d-\d\d$/.test(found) ? Date.parse(found) : Number.NaN;
+  // the 31st of February would be read as a day of March
+  if (Number.isNaN(time) || new Date(time).toISOString().slice(0, 10) !== found)
+    throw new ReadError(`${where} is no date`);
+  return found;
+}
+
+/** The files an entry names, each once and never itself. */
+const others = (held: Fields, name: string, where: string) =>
+  [...new Set(each(held, name, where, text))].filter((file) => file !== held.key);
 
 function plan(value: unknown, where: string): Plan {
   const held = fields(value, where);
@@ -341,8 +357,8 @@ function problem(value: unknown, where: string): Problem {
     geometry: optional(held.geometry, `${where}'s geometry`, text),
     parameters: each(held, "parameters", where, parameter),
     samples: each(held, "samples", where, sample),
-    sampleFiles: each(held, "sampleFiles", where, text),
-    includes: each(held, "includes", where, text),
+    sampleFiles: others(held, "sampleFiles", where),
+    includes: others(held, "includes", where),
     bindings: each(held, "bindings", where, binding),
     files: each(held, "files", where, text),
     map: optional(held.map, `${where}'s map`, plan),
@@ -356,7 +372,7 @@ function sampleFile(value: unknown, where: string): SampleFile {
     ...item(held, where),
     note: optional(held.note, `${where}'s note`, text),
     members: each(held, "members", where, sample),
-    includes: each(held, "includes", where, text),
+    includes: others(held, "includes", where),
   };
 }
 
