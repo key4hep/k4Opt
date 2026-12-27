@@ -83,7 +83,10 @@ export function networkOf(hub: Hub): Network {
       const { samples, evaluators } = partsOf(hub, key);
       return {
         ...mark,
-        line: `Varies ${listed(entry.parameters.map(parameterName), 2)}`,
+        line:
+          entry.parameters.length === 0
+            ? ""
+            : `Varies ${listed(entry.parameters.map(parameterName), 2)}`,
         uses: there([...samples.filter(({ through }) => through.length === 0), ...evaluators]),
         detector: detectors.get(key) ?? null,
       };

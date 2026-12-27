@@ -33,7 +33,7 @@ export function Timeline({ hub, period, day, entries, onDay }: Props) {
     const step = (now: number) => {
       at = Math.min(days, at + (Math.min(100, Math.max(0, now - last)) / LENGTH) * days);
       last = now;
-      latest.current.onDay(Math.floor(at));
+      if (Math.floor(at) !== latest.current.day) latest.current.onDay(Math.floor(at));
       if (at < days) frame = requestAnimationFrame(step);
       else setPlaying(false);
     };

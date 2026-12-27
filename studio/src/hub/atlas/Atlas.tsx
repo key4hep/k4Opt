@@ -188,10 +188,11 @@ export function Atlas(props: Props) {
     [hub, today, entries, isAsked],
   );
   const found = useMemo(() => (isAsked ? search(indexed, query) : []), [indexed, query, isAsked]);
-  const open = (key: string) => {
+  const leave = (to: string) => {
     keep();
-    onGo(linkToHub({ key }));
+    onGo(to);
   };
+  const line = chosen && present.byKey.get(chosen.key)?.line;
   const linkOf = (key: string) => linkToHub({ ...at, focus: key, kind: null });
   /** A click on an entry beside the map chooses it on the map. */
   const pick = (event: MouseEvent) => {
@@ -206,11 +207,7 @@ export function Atlas(props: Props) {
       <Views
         at={view}
         linkOf={(view) => linkToHub({ ...at, view })}
-        onView={(to) => {
-          if (to !== null) return move({ view: to });
-          keep();
-          onGo(LIST);
-        }}
+        onView={(to) => (to === null ? leave(LIST) : move({ view: to }))}
       />
       {/* biome-ignore lint/a11y/noStaticElementInteractions: it is the links within that are followed */}
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: and Enter on a link is a click */}
@@ -311,12 +308,12 @@ export function Atlas(props: Props) {
           <h2 ref={title} tabIndex={-1}>
             {chosen.title}
           </h2>
-          <p>{present.byKey.get(chosen.key)?.line}</p>
+          {line && <p>{line}</p>}
           <a
             className="button primary"
             href={linkToHub({ key: chosen.key })}
             onClick={(event) => {
-              if (isPlain(event)) follow(event, () => open(chosen.key));
+              if (isPlain(event)) follow(event, () => leave(linkToHub({ key: chosen.key })));
             }}
           >
             Open page
@@ -344,7 +341,7 @@ export function Atlas(props: Props) {
           ))}
         </div>
         {isGone && (
-          <p>
+          <p role="status">
             <code>{at.focus}</code> is not in the Hub.
           </p>
         )}
