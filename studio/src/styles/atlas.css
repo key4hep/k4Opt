@@ -633,6 +633,12 @@
   cursor: ew-resize;
 }
 
+/* no room for both beside each other */
+@media (max-width: 1000px) {
+  .atlas[data-chosen="true"] .atlas-legend {
+    display: none;
+  }
+}
 @media (max-width: 760px) {
   .atlas-find {
     top: 60px;
