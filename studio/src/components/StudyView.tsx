@@ -24,11 +24,8 @@ interface Props {
   theme: Theme;
   selected: TrialRef | null;
   onSelect: (ref: TrialRef | null) => void;
-  /** The trial selected last in each study of the file, and the studies where one was asked for. */
+  /** The trial selected last in each study of the file. */
   trials: Reader["trials"];
-  chosen: Reader["chosen"];
-  /** Select a trial of any study of the file, from the map. */
-  onPick: (ref: TrialRef) => void;
   /** Go to another study of the file, at one of its trials: without one, where the reader was. */
   onGo: (study: string, trial: number | null) => void;
   /** The heading: the name of the study, and the choice of another. */
@@ -76,8 +73,7 @@ export function StudyView(props: Props) {
     title?.scrollIntoView({ block: "start" });
     title?.focus({ preventScroll: true });
   }, [aim]);
-  const { levels, trials, chosen, onPick } = props;
-  const reader: Reader = { levels, level, trials, chosen, onPick, onResults };
+  const reader: Reader = { levels: props.levels, level, trials: props.trials, onResults };
   // a study whose map is refused still shows its results
   const shown = "model" in map ? props.view : "results";
   const isSelected = shown === "results" && selected !== null;

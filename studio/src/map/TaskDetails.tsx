@@ -1,27 +1,13 @@
-// The details of a stage or an evaluator: how it is set up, what it did for the trial selected, and
-// how often it ran in the whole study.
+// The details of a stage or an evaluator: how it is set up, and how often it ran in the whole study.
 
 import { Fragment, type ReactNode, useState } from "react";
 import { Copy } from "../components/Copy";
-import { count, parameterText } from "../results/format";
-import type { Results, Trial } from "../results/read";
+import { count } from "../results/format";
 import { evaluatorSays } from "./Cards";
 import { GLYPHS, type Model, some, type Thing } from "./model";
 import { type Row, RowSection, Rows, shown } from "./Rows";
 import { type MapNode, resolve } from "./read";
-import {
-  hasTrials,
-  outcomeOf,
-  type Place,
-  pathOf,
-  placeAt,
-  type Reader,
-  size,
-  tallyOf,
-  tallyText,
-  taskOf,
-  whyFirst,
-} from "./trials";
+import { hasTrials, type Reader, tallyOf, tallyText, taskOf } from "./trials";
 
 type Settings = Record<string, unknown>;
 
@@ -169,100 +155,6 @@ function evaluatorRows({ model, thing, things, node, onSelect }: Props): Row[] {
   ];
 }
 
-/** The value of the parameter `name`, as the results write it, or with every digit. */
-function valueText(study: Results, trial: Trial, name: string, isExact = false): string {
-  const parameter = study.parameters.find((p) => p.name === name);
-  if (parameter === undefined) return "";
-  const value = trial.candidate.get(name) ?? parameter.held;
-  return value === undefined || value === null
-    ? "not chosen" // the tuning found no valid setting, or has not ended
-    : parameterText(isExact ? { ...parameter, isCategorical: true } : parameter, value);
-}
-
-/** What tells the trial from the others of its study: `ECAL cell size 5.1 mm · Hit threshold 0.5`. */
-function candidateText({ study, trial }: Place): string {
-  if (trial === null) return "";
-  const own = study.parameters.filter((p) => p.role !== "fixed");
-  return inLine(own.map((p) => `${p.called} ${valueText(study, trial, p.name)}`));
-}
-
-/** What the settings below `place` are tried for: what was searched there and at each level above it,
- * without what is still being tuned. */
-function givenText(place: Place): string {
-  const given: string[] = [];
-  for (let at: Place | null = place; at !== null; at = at.above) {
-    const { study, trial } = at;
-    if (trial === null) continue;
-    const own = study.parameters.filter((p) => p.role === "searched");
-    given.unshift(...own.map((p) => `${p.called} ${valueText(study, trial, p.name)}`));
-  }
-  return inLine(given);
-}
-
-/** Five of them at most: of more, four and how many are left. */
-const inLine = (said: string[]) =>
-  (said.length > 5 ? [...said.slice(0, 4), `${said.length - 4} more`] : said).join(" · ");
-
-function TrialPicker({ place, reader }: { place: Place; reader: Reader }) {
-  const { study, trial, above } = place;
-  const first = whyFirst(place);
-  return (
-    <>
-      {above?.trial && (
-        <p>
-          For trial {pathOf(above)}: {givenText(above)}
-        </p>
-      )}
-      <label className="pick">
-        {above ? "Setting" : "Trial"}
-        <select
-          value={trial?.number ?? ""}
-          onChange={(event) => reader.onPick([study.id, Number(event.target.value)])}
-        >
-          {trial === null && (
-            <option value="" disabled>
-              {above ? "Select a setting" : "Select a trial"}
-            </option>
-          )}
-          {study.trials.map(({ number, outcome }) => (
-            <option key={number} value={number}>
-              {number}
-              {outcome === "feasible" ? "" : `, ${outcome}`}
-            </option>
-          ))}
-        </select>
-        {first && <small>{first}</small>}
-      </label>
-      {trial && <p className="candidate">{candidateText(place)}</p>}
-    </>
-  );
-}
-
-/** What the trial set of this task, with every digit, and what became of it. */
-function trialRows(model: Model, id: string, name: string, place: Place): Row[] {
-  const { study, trial } = place;
-  if (trial === null) return [];
-  const label = taskOf(id);
-  const task = trial.tasks.find((each) => each.label === label);
-  const set = model.map.edges.filter((e) => e.kind === "sets" && e.target === id);
-  return [
-    ...set.map(
-      ({ what, parameter }): Row => [
-        // `Tool.Parameters[Option]` is called by the option, with the whole name below its value
-        what?.match(/\[([^[\]]+)\]$/)?.[1] ?? what ?? "",
-        <>
-          {valueText(study, trial, parameter ?? "", true)}
-          {what?.endsWith("]") && <small>{what.replace(/(\.Parameters)?\[[^[\]]+\]$/, "")}</small>}
-        </>,
-        what ?? "", // two tools may have an option of one name
-      ],
-    ),
-    ["Execution", outcomeOf(trial, task, name)],
-    ["Memory", task && !task.reused && task.memory !== null ? `up to ${size(task.memory)}` : ""],
-    ["Message", task === undefined ? (trial.message ?? "") : (task.message ?? "")],
-  ];
-}
-
 /** How often it is planned to run, where it does. */
 function plannedRows(model: Model, node: MapNode): Row[] {
   const { levels } = model.map;
@@ -308,15 +200,8 @@ export function TaskDetails(props: Props) {
   const own = model.map.nodes.get(id) ?? node;
   const host = model.map.nodes.get(node.inside ?? "");
   const runs = node.given === null && !host;
-  const place = reader && runs && node.level !== null ? placeAt(reader, node.level) : null;
-  const isRecorded = place !== null && place.study.trials.length > 0;
   const labels = thing.ids.map(taskOf);
   const bad = thing.kind === "evaluator" ? "without a valid result" : "failed";
-  // the settings of a tuning step are those tried for a trial: it may have none, or not be selected
-  const above =
-    reader && thing.kind === "stage" && runs && !isRecorded
-      ? lastAbove(reader, node.level ?? 0)
-      : null;
   const tally =
     reader && runs && node.level !== null && hasTrials(reader.levels, node.level)
       ? tallyOf(reader.levels, node.level, [taskOf(id)])
@@ -345,18 +230,6 @@ export function TaskDetails(props: Props) {
           </select>
         </label>
       )}
-      {reader && place && isRecorded && thing.kind === "stage" && (
-        <section>
-          <TrialPicker place={place} reader={reader} />
-          <Rows rows={trialRows(model, id, thing.title, place)} />
-        </section>
-      )}
-      {above?.trial && <p>No settings are recorded for trial {pathOf(above)}.</p>}
-      {reader && above?.trial === null && (
-        <section>
-          <TrialPicker place={above} reader={reader} />
-        </section>
-      )}
       <RowSection title="Settings" rows={[...rows, ["Runs", where]]} />
       {tally && reader && node.level !== null && (
         <details className="statistics">
@@ -380,15 +253,6 @@ export function TaskDetails(props: Props) {
       )}
     </>
   );
-}
-
-/** The trial shown at the last level above `depth` that has one to show or to select. */
-function lastAbove(reader: Reader, depth: number): Place | null {
-  for (let at = depth - 1; at >= 0; at--) {
-    const place = placeAt(reader, at);
-    if (place !== null && place.study.trials.length > 0) return place;
-  }
-  return null;
 }
 
 /** How many trials were counted, and in how many studies. */

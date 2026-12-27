@@ -2,9 +2,10 @@
 // alike samples. What the trials reached is in the results, which these lead to.
 
 import { number } from "../results/format";
+import type { Results } from "../results/read";
 import { bestOf, type End, type EndGroup, type Model, type Thing } from "./model";
 import { type Row, RowSection, Rows } from "./Rows";
-import { type Place, placeAt, type Reader } from "./trials";
+import { placeAt, type Reader } from "./trials";
 
 interface Props {
   model: Model;
@@ -22,7 +23,7 @@ function goalOf({ kind, isUp, bound, title }: End): string {
 
 /** The objective of `study` that a part of the map leads to; `null` for a constraint, also one on the
  * metric of an objective: it leads to the constraints. */
-const objectiveIn = ({ study }: Place, end: End) =>
+const objectiveIn = (study: Results, end: End) =>
   end.kind !== "constraint" && study.objectives.some((o) => o.label === end.label)
     ? end.label
     : null;
@@ -48,8 +49,8 @@ export function EndDetails({ model, thing, onSelect, reader }: Props) {
           onClick={() =>
             reader.onResults({
               study: place.study.id,
-              trial: place.isFirst ? null : (place.trial?.number ?? null), // the first by itself
-              objective: objectiveIn(place, end),
+              trial: place.trial?.number ?? null,
+              objective: objectiveIn(place.study, end),
             })
           }
         >

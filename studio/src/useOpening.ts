@@ -28,8 +28,6 @@ interface Shown<About> extends Opened<About> {
   view: View;
   /** The trial selected last in each study seen so far, by its id; `null` for none. */
   trials: ReadonlyMap<string, number | null>;
-  /** The studies whose trial was asked for, by the reader or a link; the others show the first. */
-  chosen: ReadonlySet<string>;
 }
 
 /** How asking for a study went; `overtaken` when another was asked for since. */
@@ -41,7 +39,7 @@ export type Wanted = number | "none" | null;
 /** `shown` at the study `id`, with `trial` selected; if nothing is said of it, what was selected there last, be it
  * none, or at first the first to show. No other takes the place of one that is not there. */
 function arrive<About>(
-  shown: Opened<About> & Pick<Shown<About>, "trials" | "chosen" | "view">,
+  shown: Opened<About> & Pick<Shown<About>, "trials" | "view">,
   id: string,
   trial: Wanted,
 ): { shown: Shown<About>; problem: string | null } {
@@ -55,12 +53,7 @@ function arrive<About>(
   const wanted = trial === "none" ? null : (trial ?? unsaid);
   const isThere = level.results.trials.some((each) => each.number === wanted);
   return {
-    shown: {
-      ...shown,
-      level,
-      trials: new Map(shown.trials).set(id, isThere ? wanted : null),
-      chosen: trial === null ? shown.chosen : new Set(shown.chosen).add(id),
-    },
+    shown: { ...shown, level, trials: new Map(shown.trials).set(id, isThere ? wanted : null) },
     problem:
       typeof trial === "number" && !isThere ? `${nameOf(level)} has no trial ${trial}` : null,
   };
@@ -119,7 +112,6 @@ export function useOpening<About>() {
           levels: levelsOf(top),
           about,
           trials: new Map(),
-          chosen: new Set<string>(),
           view: possible(top, view),
         };
         const { shown, problem } = arrive(opened, inner ?? top.id, trial);
@@ -168,28 +160,7 @@ export function useOpening<About>() {
       if (at === null) return;
       const { id } = at.level.results;
       if (ref === null || ref[0] === id)
-        put({
-          ...at,
-          trials: new Map(at.trials).set(id, ref?.[1] ?? null),
-          chosen: new Set(at.chosen).add(id),
-        });
-    },
-    [put],
-  );
-  /** Select a trial of any study of the file, as the map does: the results then show that study, so
-   * that they and the address name the same trial. */
-  const pick = useCallback(
-    ([id, trial]: TrialRef) => {
-      const at = latest.current;
-      const level = at?.levels.get(id);
-      if (at === null || !level?.results.trials.some((each) => each.number === trial)) return;
-      const trials = new Map(at.trials).set(id, trial);
-      const chosen = new Set(at.chosen).add(id);
-      for (let { above } = level; above !== null; above = above.level.above) {
-        trials.set(above.level.results.id, above.trial.number);
-        chosen.add(above.level.results.id);
-      }
-      put({ ...at, level, trials, chosen });
+        put({ ...at, trials: new Map(at.trials).set(id, ref?.[1] ?? null) });
     },
     [put],
   );
@@ -207,7 +178,7 @@ export function useOpening<About>() {
     giveUp();
     put(null);
   }, [giveUp, put]);
-  return { shown, now, problem, setProblem, isBusy, open, go, see, select, pick, close };
+  return { shown, now, problem, setProblem, isBusy, open, go, see, select, close };
 }
 
 /** The trial selected of the study shown. */

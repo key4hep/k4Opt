@@ -109,7 +109,7 @@ interface Props {
  * is published later; one that names none shows the latest. */
 export function Study(props: Props) {
   const { studies, theme, onTheme, list, onList, sections, onAddress, onGo } = props;
-  const { shown, now, problem, setProblem, isBusy, open, go, see, select, pick, close } =
+  const { shown, now, problem, setProblem, isBusy, open, go, see, select, close } =
     useOpening<About>();
   const hasFailed = useRef(false); // also once its message is put away
   if (problem !== null) hasFailed.current = true;
@@ -247,15 +247,6 @@ export function Study(props: Props) {
     },
     [isBusy, select, nameShown],
   );
-  /** The same from the map, for a trial of any level of the study. */
-  const pickOnMap = useCallback(
-    (ref: TrialRef) => {
-      if (isBusy) return;
-      pick(ref);
-      nameShown();
-    },
-    [isBusy, pick, nameShown],
-  );
   /** Go to another level of the study: a step of its own for Back and Forward, after the one that names
    * what is left as it was. */
   const move = useCallback(
@@ -340,9 +331,7 @@ export function Study(props: Props) {
           theme={theme}
           selected={selectedOf(shown)}
           trials={shown.trials}
-          chosen={shown.chosen}
           onSelect={choose}
-          onPick={pickOnMap}
           onGo={move}
           title={
             <StudyHeading

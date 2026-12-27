@@ -78,12 +78,10 @@ one, in order from the top: its best settings are found first, then what the stu
 
 - Click a card to see its settings and what it depends on and influences. Everything else fades. **Trace only
   this** follows one direction alone.
-- A **simulation** or **reconstruction** also shows one trial: its parameter values, what they set there, and whether
-  the stage ran, failed or reused an earlier output. Choose the trial in the list. It is the one selected in
-  **Results**, too; with none selected there, select one here. **Execution statistics** counts the runs of the whole study.
-- In a nested study, a tuning step shows one of the settings tried for that trial, at first the one that was chosen.
+- **Execution statistics** on a simulation, reconstruction or evaluator counts its runs in the whole study. What a
+  single trial did is in **Results**.
 - An **objective** or **constraint** says what it asks for and which metric of which evaluator measures it. **View in
-  Results** shows it for the same trial.
+  Results** shows it for the trial selected there.
 - *every candidate* on a stage means that it runs anew for each one. *once, shared by 5* means that 5 candidates
   use one output, because nothing that changes between them reaches that stage. These are planned runs: a
   stage that fails is tried again by the next candidate.

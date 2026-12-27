@@ -1413,7 +1413,7 @@
   color: var(--map-text);
   font-size: 13px;
 }
-/* The trial and the sample shown */
+/* The sample shown */
 .details .pick {
   display: flex;
   flex-wrap: wrap;
@@ -1433,14 +1433,6 @@
   color: var(--map-text);
   font: inherit;
   font-weight: 560;
-}
-.details .pick small {
-  color: var(--map-muted);
-  font-weight: 400;
-}
-.map .details .candidate {
-  margin: 6px 0 8px;
-  color: var(--map-text);
 }
 .details .statistics {
   margin-top: 18px;
