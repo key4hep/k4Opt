@@ -781,7 +781,8 @@ def test_each_problem_run_and_evaluator_has_its_map(make: Make) -> None:
 def test_an_evaluator_is_shown_with_one_that_has_what_it_reads(
     make: Make, role: str, writer: str | None
 ) -> None:
-    other = EVALUATOR.replace("calo.thing", "calo.zz").replace('"energy": "GeV"', '"depth": "mm"')
+    energy = '"energy": Metric("GeV", about="Mean energy per event")'
+    other = EVALUATOR.replace("calo.thing", "calo.zz").replace(energy, '"depth": "mm"')
     combined = COMBINED.replace('artifacts=("table",)', role)
     problem = PROBLEM.split("  sum:\n")[0]
     study = SCAN.replace(

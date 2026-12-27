@@ -523,6 +523,7 @@ describe("what evaluators and metrics are said to be", () => {
   it("is read where the author says it, and may be missing", () => {
     const data = changed((catalog) => {
       catalog.evaluators[0].metrics[0].about = "Mean share of the energy in one cell";
+      delete catalog.evaluators[1].metrics[0].about;
     });
     const [first, second] = readHub(data).evaluators;
     expect(first?.metrics[0]?.about).toBe("Mean share of the energy in one cell");

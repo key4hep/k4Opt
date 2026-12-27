@@ -150,6 +150,7 @@ def evaluator_entry(hub: Hub, reference: str, cls: Any) -> Entry:
         "file": path,
         "class": name,
         "helpers": [each for each in code_files(hub, cls, path) if each != path],
+        "about": declaration.about,
         "summary": declaration.about or summary or None,
         "applies": applicability(docstring),
         "labels": labels,
