@@ -48,12 +48,15 @@ export interface Spot {
   zoom: number;
   /** Whether the map is fitted to the window, which the reader has not changed. */
   isFitted: boolean;
+  /** The size it had then. */
+  width: number;
+  height: number;
 }
 
 interface Events {
   onChoose: (key: string | null) => void;
-  /** The arrow keys lead to this entry. */
-  onReach: (mark: Mark) => void;
+  /** The arrow keys lead to this entry, or away from all. */
+  onReach: (mark: Mark | null) => void;
   onMoved: () => void;
 }
 
@@ -113,6 +116,8 @@ export class Engine {
   private footer = 0;
   /** The reader has not moved the map: it is fitted to the window anew. */
   private isFitted = true;
+  /** It is fitted to the chosen entry with its connections, not to all. */
+  private isNear = false;
 
   private pointed: string | null = null;
   private hinted: string | null = null;
@@ -167,8 +172,9 @@ export class Engine {
     this.measure();
     this.connect();
     this.arrange(true);
-    if (spot) {
-      const { width, height } = this.frame;
+    const { width, height } = this.frame;
+    // a map that was fitted to a window of another size is fitted to this one already
+    if (spot && !(spot.isFitted && (spot.width !== width || spot.height !== height))) {
       this.isFitted = spot.isFitted;
       this.see({
         z: spot.zoom,
@@ -205,6 +211,11 @@ export class Engine {
       this.pointed = this.hinted = null;
       this.connect();
     }
+    if (look.chosen === null && this.isNear) {
+      // it stays where it is, also in a window of another size
+      this.isNear = false;
+      this.isFitted = false;
+    }
     if (look.view !== before.view) this.arrange(false);
     else if (look.chosen !== before.chosen && look.chosen !== null) this.approach();
     this.wake();
@@ -224,6 +235,7 @@ export class Engine {
 
   all() {
     this.isFitted = true;
+    this.isNear = false;
     this.fly(this.fitted(this.dots));
   }
 
@@ -238,7 +250,14 @@ export class Engine {
   spot(): Spot {
     const { width, height } = this.frame;
     const { x, y, z } = this.flight?.to ?? this.frame.camera;
-    return { x: (width / 2 - x) / z, y: (height / 2 - y) / z, zoom: z, isFitted: this.isFitted };
+    return {
+      x: (width / 2 - x) / z,
+      y: (height / 2 - y) / z,
+      zoom: z,
+      isFitted: this.isFitted,
+      width,
+      height,
+    };
   }
 
   // ------------------------------------------------------------------------------------ arrangement
@@ -271,7 +290,8 @@ export class Engine {
     this.frame.whole = this.fitted(this.dots, false).z;
     const { chosen } = this.look;
     this.isFitted = true;
-    const to = this.fitted(chosen === null ? this.dots : this.around());
+    this.isNear = chosen !== null;
+    const to = this.fitted(this.isNear ? this.around() : this.dots);
     if (isFirst) this.see(to);
     else this.fly(to, ms);
   }
@@ -299,6 +319,11 @@ export class Engine {
     this.wake();
   }
 
+  private leave() {
+    this.point(null);
+    this.events.onReach(null);
+  }
+
   private point(key: string | null) {
     this.pointed = key;
     this.connect();
@@ -310,7 +335,7 @@ export class Engine {
   private room(hasPanel = this.look.chosen !== null): Room {
     const { width, height } = this.frame;
     const isWide = width > NARROW;
-    const below = isWide ? 74 + this.footer : hasPanel ? height * 0.48 : 104;
+    const below = isWide ? 58 + this.footer : hasPanel ? height * 0.48 : 104;
     return {
       left: 20,
       top: isWide ? 62 : 108,
@@ -340,7 +365,7 @@ export class Engine {
   }
 
   /** Shows the chosen entry with its connections, unless they are in sight already. */
-  private approach() {
+  approach() {
     const to = this.fitted(this.around());
     const room = this.room();
     const { camera } = this.frame;
@@ -350,6 +375,7 @@ export class Engine {
     });
     if (!isSeen || to.z > camera.z * 1.3) {
       this.isFitted = true;
+      this.isNear = true;
       this.fly(to);
     }
   }
@@ -402,7 +428,7 @@ export class Engine {
     frame.whole = this.fitted(this.dots, false).z;
     this.see(
       this.isFitted
-        ? this.fitted(this.look.chosen === null ? this.dots : this.around())
+        ? this.fitted(this.isNear ? this.around() : this.dots)
         : { z: zoom, x: frame.width / 2 - x * zoom, y: frame.height / 2 - y * zoom },
     );
     // at once: a new size has emptied the canvas, which would be seen until the next frame
@@ -822,7 +848,7 @@ export class Engine {
       false,
     );
     on("keydown", (event) => this.key(event), false);
-    on("blur", () => this.point(null));
+    on("blur", () => this.leave());
   }
 
   private drag(id: number, before: Point, at: Point) {
@@ -884,7 +910,7 @@ export class Engine {
     if (way) this.go(way);
     else if (key === "Enter" && this.pointed !== null) {
       if (this.pointed !== this.look.chosen) this.events.onChoose(this.pointed);
-    } else if (key === "Escape" && this.pointed !== null) this.point(null);
+    } else if (key === "Escape" && this.pointed !== null) this.leave();
     else if (key === "+" || key === "=") this.zoom(1.6);
     else if (key === "-") this.zoom(1 / 1.6);
     else if (key === "0") this.all();

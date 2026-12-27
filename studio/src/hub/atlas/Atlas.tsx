@@ -32,14 +32,8 @@ import { Engine } from "./engine";
 import { degreeOf, networkOf } from "./network";
 import "../../styles/atlas.css";
 
-const CONTRIBUTE = "https://key4hep.github.io/k4Opt/hub/contribute/";
 /** How many entries the search field offers. */
 const OFFERED = 8;
-const HINTS = {
-  map: "A line means “uses”. An area is a detector. Distance has no meaning.",
-  columns: "A line means “uses”.",
-  groups: "A line means “uses”. A box is a problem with its own studies and parts.",
-};
 
 interface Props {
   hub: Hub;
@@ -88,7 +82,10 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
     else if (key !== chosen.key) setPast([...past, chosen.key]);
     setQuery("");
     // beside the map, the title takes the focus and is read out
-    if (!isBeside) setReached(key === null ? "Nothing chosen." : `Chosen: ${titleOf(key)}.`);
+    if (isBeside) setReached("");
+    else setReached(key === null ? "Nothing chosen." : `Chosen: ${titleOf(key)}.`);
+    // it may be out of sight
+    if (isBeside && key === chosen?.key) engine.current?.approach();
     move({ focus: key, kind: null });
     if (key === null) canvas.current?.focus({ preventScroll: true });
     else if (isBeside) requestAnimationFrame(() => title.current?.focus({ preventScroll: true }));
@@ -110,7 +107,9 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
         onChoose: (key) => latest.current.choose(key),
         onReach: (mark) =>
           setReached(
-            `${KINDS[mark.kind].one}: ${mark.title}. ${count(degreeOf(mark), "connection")}.`,
+            mark === null
+              ? ""
+              : `${KINDS[mark.kind].one}: ${mark.title}. ${count(degreeOf(mark), "connection")}.`,
           ),
         onMoved: () => {
           clearTimeout(timer);
@@ -297,24 +296,11 @@ export function Atlas({ hub, entries, theme, at, isStep, onMove, onPlace, onGo }
             </button>
           ))}
         </div>
-        <p data-gone={isGone}>
-          {isGone ? (
-            <>
-              <code>{at.focus}</code> is not in the Hub.
-            </>
-          ) : (
-            HINTS[view]
-          )}
-          {network.size === "many" && " Zoom in for names."}
-          {network.size === "few" && (
-            <>
-              {" "}
-              <a href={CONTRIBUTE} target="_blank" rel="noreferrer">
-                Add your own entry
-              </a>
-            </>
-          )}
-        </p>
+        {isGone && (
+          <p>
+            <code>{at.focus}</code> is not in the Hub.
+          </p>
+        )}
       </div>
       {/* biome-ignore lint/a11y/useSemanticElements: no fields */}
       <div className="atlas-zoom" role="group" aria-label="Zoom" data-over>
