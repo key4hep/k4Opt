@@ -1,15 +1,25 @@
-import { type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef } from "react";
+import {
+  type MouseEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { few, listed } from "../catalog/words";
 import { Icon } from "../components/Icon";
 import { follow, isPlain } from "../links";
 import { count } from "../results/format";
 import { useSlash } from "../useSlash";
+import { Sky } from "./atlas/Sky";
 import { connectedText } from "./Connected";
-import { type ListLink, linkToHub, ORDER } from "./link";
+import { type Arrangement, type ListLink, linkToHub, ORDER } from "./link";
 import { DetectorLabel, Particles, Prose, Sign, Symbols } from "./parts";
 import { type Place, usePlace } from "./place";
 import type { Hub as Catalog, Kind, Sample } from "./read";
 import { type Found, type Indexed, SHOWN_METRICS, search } from "./search";
+import { Views } from "./Views";
 import {
   closingQuestion,
   directionOf,
@@ -31,17 +41,21 @@ interface Props {
   /** Keep where the reader is. */
   onPlace: (place: Place) => void;
   onOpen: (key: string) => void;
+  onView: (view: Arrangement) => void;
+  /** Whether the reader was on the map before. */
+  isFromMap: boolean;
 }
 
 /** What k4OptHub offers: a tab for each kind, and one search for all. */
-export function Hub({ hub, entries, at, onMove: moveTo, onPlace, onOpen }: Props) {
+export function Hub(props: Props) {
+  const { hub, entries, at, onMove: moveTo, onPlace, onOpen, onView, isFromMap } = props;
   const { query, kind } = at;
   const isSearch = query.trim() !== "";
   const found = useMemo(() => search(entries, query), [entries, query]);
   const of = (kind: Kind) => found.filter(({ entry }) => entry.kind === kind);
   const scale = useMemo(() => scaleOf(hub), [hub]);
   const field = useRef<HTMLInputElement>(null);
-  const list = useRef<HTMLDivElement>(null);
+  const page = useRef<HTMLElement>(null);
   const tabs = useRef<HTMLElement>(null);
   const now = useCallback(() => ({ tab: tab.current, opened: opened.current }), []);
   const left = usePlace(onPlace, now);
@@ -49,12 +63,12 @@ export function Hub({ hub, entries, at, onMove: moveTo, onPlace, onOpen }: Props
   // the tab to come back to once the search is cleared
   const tab = useRef<Kind>(kind ?? ORDER.find((each) => each === left.tab) ?? "study");
   if (kind !== null) tab.current = kind;
+  const [wasOnMap] = useState(isFromMap);
   useEffect(() => {
-    if (left.opened)
-      list.current
-        ?.querySelector<HTMLElement>(`[data-key="${CSS.escape(left.opened)}"]`)
-        ?.focus({ preventScroll: true });
-  }, [left]);
+    const row = left.opened && `.hub-row[data-key="${CSS.escape(left.opened)}"]`;
+    const from = row || (wasOnMap ? ".hub-views [aria-current]" : null);
+    if (from) page.current?.querySelector<HTMLElement>(from)?.focus({ preventScroll: true });
+  }, [left, wasOnMap]);
   useSlash(field);
   const onMove = (to: ListLink) => {
     if (to.kind !== null) tab.current = to.kind;
@@ -116,8 +130,10 @@ export function Hub({ hub, entries, at, onMove: moveTo, onPlace, onOpen }: Props
     </a>
   );
   return (
-    <main className="hub">
+    <main ref={page} className="hub hub-list">
       <h1 className="hidden">Hub</h1>
+      <Sky />
+      <Views at={null} linkOf={mapLink} onView={(view) => view && onView(view)} />
       <div className="hub-top">
         <div className="search">
           <label>
@@ -172,7 +188,7 @@ export function Hub({ hub, entries, at, onMove: moveTo, onPlace, onOpen }: Props
       </div>
       {/* biome-ignore lint/a11y/noStaticElementInteractions: it is the links within that are followed */}
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: and Enter on a link is a click */}
-      <div ref={list} onClick={open}>
+      <div onClick={open}>
         {shown.map((each) => {
           const all = of(each);
           const rows = kind === null && all.length > FIRST + 1 ? all.slice(0, FIRST) : all;
@@ -232,6 +248,8 @@ export function Hub({ hub, entries, at, onMove: moveTo, onPlace, onOpen }: Props
     </main>
   );
 }
+
+export const mapLink = (view: Arrangement) => linkToHub({ view, focus: null, kind: null });
 
 const position = (found: Found[], kind: Kind) => {
   const at = found.findIndex(({ entry }) => entry.kind === kind);

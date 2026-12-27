@@ -68,14 +68,25 @@ const StudyRows = ({ uses }: { uses: StudyUse[] }) =>
   ));
 
 /** The problems that use samples or an evaluator, with their studies. */
-export function UsedIn({ hub, entry }: { hub: Hub; entry: SampleFile | Evaluator }) {
+export function UsedIn(props: {
+  hub: Hub;
+  entry: SampleFile | Evaluator;
+  /** Whether it stands on the page of the entry, which also says how to use it. */
+  isOnPage?: boolean;
+}) {
+  const { hub, entry, isOnPage = true } = props;
   const { problems, samples } = usesOf(hub, entry.key);
   return (
     <>
       {problems.length === 0 && (
         <p className="hub-hint">
-          No problem in the Hub uses {entry.kind === "samples" ? "them" : "it"} yet. <em>Use it</em>{" "}
-          shows what to write.
+          No problem in the Hub uses {entry.kind === "samples" ? "them" : "it"} yet.
+          {isOnPage && (
+            <>
+              {" "}
+              <em>Use it</em> shows what to write.
+            </>
+          )}
         </p>
       )}
       {problems.length + samples.length > 0 && (
@@ -152,9 +163,12 @@ export function MadeOfProblem({ hub, problem }: { hub: Hub; problem: Problem }) 
 
 /** The problems of a study, each with its samples and evaluators. */
 export function MadeOfProblems({ hub, study }: { hub: Hub; study: Study }) {
+  const problems = problemsNamed(hub, study);
+  if (problems.length === 0)
+    return <p className="hub-hint">The Hub does not say which problem it studies.</p>;
   return (
     <List>
-      {problemsNamed(hub, study).map((of) => {
+      {problems.map((of) => {
         const runs = study.configurations.filter(({ problem }) => problem === of.key);
         const parts = partsOf(hub, of.key);
         return (

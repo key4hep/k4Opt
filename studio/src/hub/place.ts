@@ -1,6 +1,8 @@
 // Where the reader is on a page of the Hub, kept with its entry of the browser's history.
 
 import { useLayoutEffect, useRef, useState } from "react";
+import { isPlain } from "../links";
+import type { Spot } from "./atlas/engine";
 import type { Kind } from "./read";
 
 export interface Place {
@@ -14,6 +16,8 @@ export interface Place {
   /** In the list: the entry opened from it last, and the tab a search began at. */
   opened?: string | null;
   tab?: Kind;
+  /** On the map: what part of it is seen. */
+  spot?: Spot;
 }
 
 /** The folds of the page itself: those in the details of its map come and go. */
@@ -67,7 +71,8 @@ export function usePlace(onPlace: (place: Place) => void, more: () => Partial<Pl
     // a click may lead away before the timer is up, or change what is open
     const clicked = (event: MouseEvent) => {
       const at = linksOf().findIndex((each) => each.contains(event.target as Node));
-      link = at < 0 ? undefined : at;
+      // with a key held, a link opens elsewhere: the reader stays here
+      if (at < 0 || isPlain(event)) link = at < 0 ? undefined : at;
       keep();
       keepSoon();
     };
