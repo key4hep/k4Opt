@@ -262,9 +262,46 @@ test("the map fits a window that changed meanwhile, and keeps what is left of a 
   await find(page).fill(many.problems[3].title);
   await page.keyboard.press("Enter");
   expect((await spot()).zoom).toBeCloseTo(near.zoom, 3);
+  // it is that one the map stays with, also while another one is pointed at
+  await map(page).focus();
+  await page.keyboard.press("ArrowRight");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(200);
+  await page.setViewportSize({ width: 800, height: 800 });
+  const again = await spot();
   await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(panel(page)).toHaveCount(0);
   await page.setViewportSize({ width: 800, height: 780 });
-  expect((await spot()).zoom).toBeCloseTo(near.zoom, 3);
+  expect((await spot()).zoom).toBeCloseTo(again.zoom, 3);
+});
+
+test("a map that shows all does so again, also of a Hub that has grown", async ({ page }) => {
+  const zoom = async () => {
+    await expect(map(page)).toBeVisible();
+    await page.waitForTimeout(400);
+    return page.evaluate(() => history.state?.spot.zoom);
+  };
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("./?hub");
+  await zoom();
+  await publish(page, many);
+  await page.reload();
+  const grown = await zoom();
+  await page.goto("./");
+  await page.goto("./?hub");
+  expect(await zoom()).toBeCloseTo(grown, 3);
+
+  // with an entry chosen, too, before and after another size
+  await page.goto(`./?hub&view=map&focus=${encodeURIComponent(many.problems[3].key)}`);
+  const near = await zoom();
+  await page.getByRole("button", { name: "Show all" }).click();
+  const all = await zoom();
+  expect(all).toBeLessThan(near * 0.8);
+  await page.reload();
+  expect(await zoom()).toBeCloseTo(all, 3);
+  await page.setViewportSize({ width: 1440, height: 890 });
+  expect(await zoom()).toBeLessThan(near * 0.8);
 });
 
 test("on a phone, nothing is wider than the window and the panel is below", async ({ page }) => {
