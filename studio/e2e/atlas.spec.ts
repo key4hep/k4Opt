@@ -141,6 +141,24 @@ test("the keyboard reaches and chooses entries, and the map is one stop", async 
   await expect(find(page)).toHaveValue("");
 });
 
+test("Page Down reaches every entry, and Page Up goes back", async ({ page }) => {
+  await publish(page, many);
+  await page.goto("./?hub&view=groups");
+  await map(page).focus();
+  const said = page.locator("main > [role=status]");
+  const seen = new Set<string | null>();
+  for (let i = 0; i < 299; i++) {
+    await page.keyboard.press("PageDown");
+    seen.add(await said.textContent());
+  }
+  expect(seen.size).toBeGreaterThan(290); // some may have the same title
+  const last = await said.textContent();
+  await page.keyboard.press("PageDown");
+  await expect(said).toHaveText([...seen][0] ?? "");
+  await page.keyboard.press("PageUp");
+  await expect(said).toHaveText(last ?? "");
+});
+
 test("a click on a mark chooses it, one beside it clears", async ({ page }) => {
   await page.goto("./?hub&view=columns"); // no names of areas here, which could be clicked, too
   await page.waitForTimeout(1300); // the entries have spread
