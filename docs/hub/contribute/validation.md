@@ -28,6 +28,6 @@ Run the nightly checks on your branch with `gh workflow run ci.yml --ref <branch
 ## Before asking for review
 
 - The study runs end to end at low statistics on the current Key4hep build.
-- Every geometry it builds is checked: overlaps, IDs within the readout, what the rules of
-  `geometry.set` produce at the extremes of the scanned range.
+- Every geometry it builds is checked: overlaps, IDs within the readout, what the
+  expressions of `geometry.changes` produce at the extremes of the scanned range.
 - The README states the validation done, with the numbers.

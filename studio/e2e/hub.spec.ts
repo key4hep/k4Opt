@@ -623,3 +623,57 @@ test("a problem says what it changes in its detector, and opens to what DD4hep r
   await page.goBack();
   await expect(written).toBeVisible();
 });
+
+test("each geometry change is told in words, and opens to what is written", async ({ page }) => {
+  const recipes = structuredClone(hub);
+  const problem = recipes.problems.find(({ key }: { key: string }) => key === PROBLEM);
+  const { definition } = problem.map.study.problem;
+  const { geometry } = definition;
+  definition.geometry = {
+    file: typeof geometry === "string" ? geometry : geometry.file,
+    description: "The outer radius stays.",
+    changes: [
+      { title: "Number of plates", description: "As many as fit.", set: { Planes: "2*Angle" } },
+      { title: "Readout layers", set: { "layer[2].thickness": "Length*0.2" } },
+    ],
+  };
+  await publish(page, { "catalog.json": catalog, "hub.json": recipes });
+  await page.goto(`./?hub=${encodeURIComponent(PROBLEM)}`);
+  const said = page.locator(".hub-section .geometry-said").first();
+  await expect(said).toContainText("The outer radius stays.");
+  await expect(said).toContainText("As many as fit.");
+  const [plates, layers] = [said.getByText("Planes"), said.getByText("layer[2].thickness")];
+  await expect(plates).toBeHidden();
+  await said.getByText("Readout layers").click();
+  await expect(layers).toBeVisible();
+
+  // on a phone too, each title stands beside its triangle, and nothing is wider than the window
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 800 });
+  for (const title of ["Number of plates", "Readout layers"]) {
+    const summary = await said.locator("summary", { hasText: title }).boundingBox();
+    const words = await said.getByText(title).boundingBox();
+    expect((words?.y ?? 99) - (summary?.y ?? 0)).toBeLessThan(16);
+  }
+  const beyond = await page.evaluate(() => {
+    const { scrollWidth, clientWidth } = document.documentElement;
+    return scrollWidth - clientWidth;
+  });
+  expect(beyond).toBeLessThanOrEqual(0);
+  if (size) await page.setViewportSize(size);
+
+  // the same in the details of the map, whose folds are not those of the page
+  await expect(page.locator(".card.geometry")).toContainText("2 geometry modifications");
+  await page.locator(".card.geometry").click();
+  const details = page.locator("aside.details");
+  await expect(details).toContainText("As many as fit.");
+  await details.getByText("Number of plates").click();
+  await expect(details.getByText("Planes")).toBeVisible();
+  const source = page.locator("details.hub-fold", { hasText: "Source code" }).first();
+  await source.locator("summary").first().click();
+  await section(page, "Results").click();
+  await page.goBack();
+  await expect(layers).toBeVisible();
+  await expect(plates).toBeHidden();
+  await expect(source).toHaveAttribute("open", "");
+});

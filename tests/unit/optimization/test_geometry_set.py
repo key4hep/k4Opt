@@ -18,9 +18,12 @@ from tests.unit.optimization.conftest import problem_document
 SET = {"world_side": "2*InnerTracker_Barrel_radius_1 + 1*m"}
 
 
-def problem(tmp_path: Path, values: dict[str, str]) -> Path:
+def problem(tmp_path: Path, values: dict[str, str], **said: object) -> Path:
+    """A problem that writes ``values``: with ``geometry.set``, or as one of ``geometry.changes``
+    that has what is ``said``."""
     document = problem_document()
-    document["geometry"] = {"file": MINI_COMPACT, "set": values}
+    written = {"changes": [{**said, "set": values}]} if said else {"set": values}
+    document["geometry"] = {"file": MINI_COMPACT, **written}
     path = tmp_path / "problem.yaml"
     path.write_text(yaml.safe_dump(document), encoding="utf-8")
     return path
@@ -49,12 +52,36 @@ def test_a_resume_after_set_was_reordered_goes_on(tmp_path: Path) -> None:
     load_results(output)  # every record holds up against the study
 
 
+def test_a_study_goes_on_when_only_what_its_author_says_changed(tmp_path: Path) -> None:
+    output = tmp_path / "study"
+    optimize_problem(problem(tmp_path, SET), [trade_off()], output, trials=2, seed=1)
+    for said in ({"title": "World"}, {"title": "World size", "description": "Room for all."}):
+        optimize_problem(problem(tmp_path, SET, **said), [trade_off()], output, more=1, resume=True)
+    results = load_results(output)  # every record holds up against the study
+    assert [trial.status for trial in results.trials] == ["valid"] * 4
+    assert results.problem.geometry_changes == ()  # it keeps the words it was made with
+    other = problem(tmp_path, {"world_side": "7*m"}, title="World")
+    with pytest.raises(OptimizationError, match=r"the problem's geometry changed"):
+        optimize_problem(other, [trade_off()], output, more=1, resume=True)
+
+
+def test_what_the_author_says_is_published_as_written(tmp_path: Path) -> None:
+    output = tmp_path / "study"
+    path = problem(tmp_path, SET, title="World size", description="Room for all.\nAlways.")
+    optimize_problem(path, [trade_off()], output, trials=2, seed=1)
+    publish(load_results(output), tmp_path / "pub")
+    publication = open_publication(tmp_path / "pub")
+    (entry,) = publication.catalog().studies
+    (change,) = publication.study(entry).problem.geometry_changes
+    assert (change.title, change.description) == ("World size", "Room for all.\nAlways.")
+
+
 def test_each_trial_and_the_publication_say_what_set_wrote(tmp_path: Path) -> None:
     output = tmp_path / "study"
     optimize_problem(problem(tmp_path, SET), [trade_off()], output, trials=2, seed=1)
     results = load_results(output)
-    assert dict(results.problem.geometry_set) == SET
+    assert dict(results.problem.geometry_values) == SET
     publish(results, tmp_path / "pub")
     publication = open_publication(tmp_path / "pub")
     (entry,) = publication.catalog().studies
-    assert dict(publication.study(entry).problem.geometry_set) == SET
+    assert dict(publication.study(entry).problem.geometry_values) == SET

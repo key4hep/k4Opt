@@ -5,6 +5,7 @@
 import { exact, type Scalar } from "../results/format";
 import { type Measured, measured, titled } from "../results/names";
 import { fields, list, ReadError, type Results, text } from "../results/read";
+import { type GeometryDefinition, geometryOf } from "./geometry";
 import { type MapData, type MapEdge, type MapNode, readMap, resolve } from "./read";
 
 type Fields = Record<string, unknown>;
@@ -162,14 +163,10 @@ export interface Loop {
   next: string;
 }
 
-export interface Geometry {
+export interface Geometry extends GeometryDefinition {
   key: string;
   ids: string[];
   title: string;
-  file: string;
-  /** What the definition writes into it for every candidate, by attribute: values, and expressions
-   * that DD4hep evaluates. Layer 2 comes before layer 10. */
-  settings: [string, string][];
   /** The searched parameters that set something of it: they vary from candidate to candidate. */
   varies: Param[];
   /** The parameters fixed for the whole study that set something of it. */
@@ -764,12 +761,7 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
     // on a wire, which has no room for long names
     next: perDesign(level).length > 48 ? "next" : `next ${perDesign(level)}`,
   }));
-  const geometry = definition.geometry;
-  const geometryFields = typeof geometry === "string" ? null : fields(geometry, "the geometry");
-  const file =
-    geometryFields === null
-      ? text(geometry, "the geometry")
-      : text(geometryFields.file, "the geometry's file");
+  const geometry = geometryOf(definition.geometry);
   return {
     map,
     definition,
@@ -782,13 +774,10 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
     metrics,
     classes,
     geometry: {
+      ...geometry,
       key: "geometry",
       ids: map.levels.map((l) => `${l.level}/geometry`).filter((id) => nodes.has(id)),
-      title: file.replace(/^.*\//, "").replace(/\.xml$/, ""),
-      file,
-      settings: Object.entries(fields(geometryFields?.set ?? {}, "the geometry's settings"))
-        .map(([target, value]): [string, string] => [target, String(value)])
-        .sort(([a], [b]) => a.localeCompare(b, "en", { numeric: true })),
+      title: geometry.file.replace(/^.*\//, "").replace(/\.xml$/, ""),
       varies: shaping.filter((p) => p.level !== null),
       fixed: shaping.filter((p) => p.level === null),
     },

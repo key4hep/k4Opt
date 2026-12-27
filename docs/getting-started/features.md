@@ -10,8 +10,8 @@ An overview of what k4Opt does today, with where to read more.
 - **Parameter bindings**: one parameter can set geometry constants or any attribute of the
   compact XML, ddsim and reconstruction options, values in reconstruction XML files, and evaluator
   settings. [Parameters and bindings](../concepts/parameters.md)
-- **Geometry rules** (`geometry.set`): values that follow from a parameter elsewhere in the
-  geometry. [Optimize a detector geometry](../guides/optimize-geometry.md)
+- **Geometry changes** (`geometry.changes`): what else changes in the geometry with a parameter,
+  and why. [Optimize a detector geometry](../guides/optimize-geometry.md)
 - **Reusable fragments** with `!include` and `!join`. [Workspaces and includes](../reference/workspaces.md)
 
 ## Simulate and reconstruct

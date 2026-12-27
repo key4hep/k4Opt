@@ -49,6 +49,7 @@ from pathlib import PurePosixPath
 from typing import Any, TextIO
 
 from rich.console import Console, Group, RenderableType
+from rich.padding import Padding
 from rich.rule import Rule
 from rich.table import Table
 from rich.text import Text
@@ -807,6 +808,21 @@ def _problem(spec: ProblemSpec) -> str:
     return f"problem {spec.name}" if spec.name else "problem"
 
 
+def _geometry(spec: ProblemSpec) -> tuple[RenderableType, ...]:
+    """What the problem changes in its geometry besides the parameters, in its author's words, or
+    how many values it writes where they give none; nothing for a problem that changes nothing."""
+    if not (spec.geometry_values or spec.geometry_description):
+        return ()
+    said = [_text("• ", change.title) for change in spec.geometry_changes]
+    if spec.geometry_values and not said:
+        n = len(spec.geometry_values)
+        said = [_text(f"geometry.set writes {n} value{'' if n == 1 else 's'}")]
+    if spec.geometry_description:
+        said.insert(0, _text((" ".join(spec.geometry_description.split()), QUIET)))
+    lines = [Padding(each, (0, 0, 0, 2), expand=False) for each in said]
+    return (Group(_heading("Geometry", "for every candidate"), *lines),)
+
+
 def _print(console: Console, *blocks: RenderableType) -> None:
     """The ``blocks``, one after another, a blank line between two."""
     for index, block in enumerate(blocks):
@@ -847,6 +863,7 @@ def render_outline(
         console,
         _title(study.name or title, _problem(spec)),
         Group(_heading("Parameters"), _parameters(spec, picture, called, values, console.width)),
+        *_geometry(spec),
         Group(_heading("Search"), _search(study, trials, called)),
         Group(each, _candidate(study, picture, called, costs, console.width, keeps=keeps)),
         _total(study, trials),
@@ -871,6 +888,7 @@ def render_evaluation(
         console,
         _title(study.name or title, _problem(spec)),
         Group(_heading("Parameters"), _parameters(spec, picture, called, values, console.width)),
+        *_geometry(spec),
         Group(
             _heading("The one candidate", *(() if seed is None else (f"evaluation seed {seed}",))),
             _candidate(study, picture, called, None, console.width, changes=False),
@@ -891,6 +909,7 @@ def render_problem(spec: ProblemSpec, out: TextIO, *, color: bool = False) -> No
         console,
         _title(_problem(spec)),
         Group(_heading("Parameters"), _parameters(spec, picture, called, values, console.width)),
+        *_geometry(spec),
         Group(
             _heading("Each candidate", "how many events, from which seed: a study's"),
             _candidate(study, picture, called, None, console.width, alone=True),

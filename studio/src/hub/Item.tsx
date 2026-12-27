@@ -17,7 +17,7 @@ import type { Theme } from "../figure/figure";
 import { follow, isPlain } from "../links";
 import { Detector } from "../map/Detector";
 import { modelOf } from "../map/detectors";
-import { GeometrySettings } from "../map/GeometrySettings";
+import { GeometrySettings, isExplained } from "../map/GeometrySettings";
 import { mapOfPlan, type Plan } from "../map/model";
 import { StudyMap } from "../map/StudyMap";
 import { count } from "../results/format";
@@ -723,11 +723,12 @@ function Varies({ problem }: { problem: Problem }) {
 
 /** What a problem changes in its detector besides its parameters. */
 function GeometryChanges({ plan }: { plan: Plan }) {
-  const settings = useMemo(() => mapOfPlan(plan)?.geometry.settings ?? [], [plan]);
+  const geometry = useMemo(() => mapOfPlan(plan)?.geometry, [plan]);
   return (
-    settings.length > 0 && (
+    geometry &&
+    isExplained(geometry) && (
       <Section title="Detector geometry">
-        <GeometrySettings settings={settings} />
+        <GeometrySettings geometry={geometry} />
       </Section>
     )
   );

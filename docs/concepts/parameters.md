@@ -39,10 +39,11 @@ threshold can be optimized together with the cell size.
 ## What is not a parameter
 
 Values that hold for every candidate are part of the problem, not parameters: a ddsim option
-written in the sample, or a value written into the geometry with `geometry.set`. `geometry.set`
-is for rules that follow from the parameters, such as the number of absorber plates that fits a
-given inclination. Each rule defines which family of designs the study explores, so it belongs
-in the study's documentation.
+written in the sample, or a value written into the geometry with `geometry.set` or
+`geometry.changes`. The value may be an expression that takes the parameters into account, such as
+the number of absorber plates that fits a given inclination. These choices define which family of
+designs the study explores, so explain them: `geometry.changes` takes a title and a description for
+each.
 
 Search ranges are not part of the parameter either: they are the study's, so that different
 studies can search different regions of the same problem.

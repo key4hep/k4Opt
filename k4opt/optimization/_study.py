@@ -564,7 +564,7 @@ def check_record(
             )
         if _get(summary, "geometry", "set") != study["geometry"].get("set"):
             raise OptimizationError(
-                f"{where} wrote other values into the geometry than the study's geometry.set"
+                f"{where} wrote other values into the geometry than the study's problem"
             )
         externals = _get(summary, "geometry", "externals")
         if externals is None or _contents(externals) != _contents(study["geometry"]["externals"]):

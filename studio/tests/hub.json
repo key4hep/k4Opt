@@ -956,7 +956,6 @@
    "title": "How fine should the CLD ECAL barrel cells be?",
    "note": "How fine should the CLD ECAL barrel cells be? Finer cells measure the direction of a photon better, but every photon fires more cells, and each cell is a readout channel. Both are measured on simulated 10 GeV photons by evaluators/calo_photon.py.\n\nThe studies cld-ecal-*.yaml search the cell size, on as many events and from the seed each gives:\n\nNeeds the Key4hep environment; about 7 minutes per candidate of 1000 photons on one core.",
    "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
-   "rules": [],
    "parameters": [
     {
      "name": "ecal_cell_size",
@@ -1133,7 +1132,6 @@
    "title": "The CLD ECAL cell size, measured by the evaluator of the guide \"Write a performance metric\" (evaluators/hottest_cell.py) beside calo.photon",
    "note": "The CLD ECAL cell size, measured by the evaluator of the guide \"Write a performance metric\" (evaluators/hottest_cell.py) beside calo.photon.",
    "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
-   "rules": [],
    "parameters": [
     {
      "name": "ecal_cell_size",
@@ -1359,7 +1357,6 @@
    "title": "How fine must the CLD ECAL barrel cells be to tell a photon from a pi0?",
    "note": "How fine must the CLD ECAL barrel cells be to tell a photon from a pi0? A 50 GeV pi0 decays into two photons that reach the ECAL at least about 12 mm apart: cells finer than that see two showers where coarser cells see one wide photon. Finer cells reject more pi0s, but every cell is a readout channel. The example evaluators measure both: the rejection from simulated showers, without reconstruction, and an approximate channel count.\n\nThe optimizer searches the cell size, as studies/cld-ecal-pi0-rejection.yaml says, on as many events of each sample and from the seed that study gives:\n\nNeeds the Key4hep environment (ddsim, podio, $K4GEO); about 11 minutes per sample on one core.",
    "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
-   "rules": [],
    "parameters": [
     {
      "name": "ecal_cell_size",
@@ -1711,7 +1708,6 @@
    "title": "How well does CLD resolve the two photons of a 50 GeV neutral pion, and at what readout cost?",
    "note": "How well does CLD resolve the two photons of a 50 GeV neutral pion, and at what readout cost? This problem says what is evaluated and how it is measured: two parameters with CLD's values as their defaults, one sample, two evaluators. What to optimize of it, and how, is a study's: studies/cld-pi0-*.yaml search it broadly or narrowly, for the photons or for the cost, on a grid, by a strategy of one's own, or nested, the threshold tuned for each cell size.\n\nThe problem holds no event count and no seed: how many events a candidate is evaluated on is a study's, so the same problem is searched on few events (studies/cld-pi0-explore.yaml, 200) and a candidate of it checked on many (studies/cld-pi0-check.yaml, 2000).\n\nIt is made of fragments of this workspace (paths relative to its root, the directory of .k4opt-root). See what k4opt reads, and what a candidate runs, with\n\nand evaluate one candidate, on many events, with a study that fixes it:\n\nNeeds the Key4hep environment (ddsim, k4run, podio, $K4GEO, $CLDCONFIG).",
    "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
-   "rules": [],
    "parameters": [
     {
      "name": "ecal_cell_size",

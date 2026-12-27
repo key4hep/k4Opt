@@ -367,7 +367,9 @@ const heightOf = {
   param: (p: Param) => (p.title.length > 19 ? 114 : 98) + wrapped(p),
   control: (p: Param) => (p.title.length > 19 ? 94 : 84) + (p.range ? 12 : 0) + wrapped(p),
   geometry: (model: Model) =>
-    pictureHeight(model) + (model.isSearched ? 84 : 64) + (model.geometry.settings.length ? 22 : 0),
+    pictureHeight(model) +
+    (model.isSearched ? 84 : 64) +
+    (model.geometry.settings.length || model.geometry.changes.length ? 22 : 0),
   end: (model: Model, end: End, isFolded: boolean) => {
     if (end.kind === "choice")
       return 98 + end.within.length * 18 + (hasHistogram(end) && !isFolded ? 70 : 0);

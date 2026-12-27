@@ -43,17 +43,46 @@ Either the compact file as a string, relative to `$K4GEO`:
 geometry: FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml
 ```
 
-or a mapping with the file and values written into the geometry of every candidate:
+or a mapping with the file and what is written into the geometry of every candidate:
 
 | Key | Meaning |
 | --- | --- |
 | `file` | The compact file, relative to `$K4GEO`. |
+| `description` | What a reader should know of the detector as this problem studies it, for example which dimensions stay the same. |
 | `set` | Attribute reference → value. A reference is a constant's name or the reference `k4opt geometry inspect` prints. A value is written as text, so it may be a DD4hep expression of the constants (`2*EMBarrel_rmin*cos(InclinationAngle)`); a number needs a unit (`2.5*mm`) if it is fractional or the geometry has one there. `true`, `false` and integers are written as given. |
+| `changes` | The same, explained: a list of [changes](#geometry-changes), instead of `set`. |
 
-Use `set` for what follows from a parameter elsewhere in the geometry, and for what every
+Use them for what has to change with a parameter elsewhere in the geometry, and for what every
 candidate needs but the geometry lacks, such as making passive material sensitive. An attribute
-is either in `set` or set by a parameter, not both. The
-[ALLEGRO absorber inclination](https://github.com/key4hep/k4OptHub/blob/main/problems/allegro/o1_v03/ecal_plate_inclination.yaml)
+is either written here or set by a parameter, not both.
+
+### Geometry changes
+
+`set` is enough for a value that needs no explanation. Otherwise list the `changes`, each with what
+it is for. k4Opt Studio shows the titles and descriptions, and the expressions on demand:
+
+```yaml
+geometry:
+  file: FCCee/ALLEGRO/compact/ALLEGRO_o1_v03/ALLEGRO_o1_v03.xml
+  description: For each inclination, the readout layers are adapted to the plate length.
+  changes:
+    - title: Readout layers
+      description: Each layer keeps its nominal share of the plate length.
+      set:
+        EM_barrel.layers.layer[1].thickness: planeLength*2.33596/57.39372
+        EM_barrel.layers.layer[2].thickness: planeLength*4.75685/57.39372
+```
+
+| Key | Required | Meaning |
+| --- | --- | --- |
+| `title` | yes | What changes, in one line. |
+| `description` | no | Why, and how exactly: what stays the same, and whether exactly or approximately. |
+| `set` | yes | Attribute reference → value, as above. An attribute can be in one change only. |
+
+Titles and descriptions are the author's words: k4opt does not check them against the expressions.
+They do not affect the simulation, and a study can be resumed after they were edited.
+
+The [ALLEGRO absorber inclination](https://github.com/key4hep/k4OptHub/blob/main/problems/allegro/o1_v03/ecal_plate_inclination.yaml)
 problem in k4OptHub is a complete example.
 
 ## `parameters`

@@ -603,7 +603,8 @@ def test_an_objective_names_a_binding_not_an_implementation(doc: dict[str, Any])
         (
             "geometry",
             {"entry": "a.xml"},
-            "geometry: unknown key(s) ['entry']; allowed: ['file', 'set']",
+            "geometry: unknown key(s) ['entry']; allowed: ['changes', 'description', 'file', "
+            "'set']",
         ),
         ("parameters", [], "parameters: must be a mapping, got list"),
         ("parameters", {}, "parameters: must name at least one parameter"),

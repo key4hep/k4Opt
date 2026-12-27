@@ -13,6 +13,7 @@ import yaml
 
 from k4opt.execution import EvaluationSession
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
+from k4opt.terminal import printable
 from tests.support import simulation
 from tests.support.evaluators import cell_count
 from tests.support.problems import statistics
@@ -21,11 +22,12 @@ from tests.unit.execution.session.conftest import RADIUS
 SET = {"world_side": "2*InnerTracker_Barrel_radius_1 + 1*m"}
 
 
-def with_set(problem_file: Path, values: dict[str, str]) -> Path:
-    """``problem_file`` with its geometry and ``values`` as its ``geometry.set``, in a file of
-    its own beside it."""
+def with_set(problem_file: Path, values: dict[str, str], title: str | None = None) -> Path:
+    """``problem_file`` with its geometry and ``values`` as its ``geometry.set``, or explained by a
+    ``title`` in ``geometry.changes``, in a file of its own beside it."""
     doc: dict[str, Any] = yaml.safe_load(problem_file.read_text())
-    doc["geometry"] = {"file": doc["geometry"], "set": values}
+    written = {"set": values} if title is None else {"changes": [{"title": title, "set": values}]}
+    doc["geometry"] = {"file": doc["geometry"], **written}
     path = problem_file.with_name(f"problem-{len(list(problem_file.parent.iterdir()))}.yaml")
     path.write_text(yaml.safe_dump(doc), encoding="utf-8")
     return path
@@ -71,10 +73,11 @@ def test_a_problem_without_set_records_none(
 
 
 @pytest.mark.parametrize(
-    ("other", "simulations"),
+    ("other", "title", "simulations"),
     [
-        (SET, 1),  # the same problem: its simulation is reused
-        ({"world_side": "2*InnerTracker_Barrel_radius_1 + 2*m"}, 2),  # another geometry
+        (SET, None, 1),  # the same problem: its simulation is reused
+        (SET, "World size", 1),  # also when its author explains it
+        ({"world_side": "2*InnerTracker_Barrel_radius_1 + 2*m"}, None, 2),  # another geometry
     ],
 )
 def test_a_simulation_is_reused_only_for_the_same_set(
@@ -82,12 +85,13 @@ def test_a_simulation_is_reused_only_for_the_same_set(
     problem_file: Path,
     fake: simulation.FakeDdsim,
     other: dict[str, str],
+    title: str | None,
     simulations: int,
 ) -> None:
     first = with_set(problem_file, SET)
     with EvaluationSession.open(first, [cell_count()]) as session:
         session.evaluate({RADIUS: 450.0}, tmp_path / "runs" / "a", statistics(session.spec))
-    second = with_set(problem_file, other)
+    second = with_set(problem_file, other, title)
     with EvaluationSession.open(second, [cell_count()]) as session:
         session.reuse([tmp_path / "runs"])
         session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
@@ -103,7 +107,10 @@ def test_a_simulation_is_reused_only_for_the_same_set(
     [
         (lambda g: g["set"][0].update(new_value="7*m"), r"geometry: set\[0\] is"),
         (lambda g: g.pop("set"), r"geometry: set must be a list, got NoneType"),
-        (lambda g: g["set"].append(dict(g["set"][0])), r"wrote 2 value\(s\) for geometry\.set"),
+        (
+            lambda g: g["set"].append(dict(g["set"][0])),
+            r"set holds 2 value\(s\), but the problem writes 1",
+        ),
     ],
     ids=["another value", "none recorded", "one too many"],
 )
@@ -126,11 +133,14 @@ def test_a_record_of_a_problem_without_set_may_not_claim_one(
         outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         record = json.loads(json.dumps(outcome.summary))
         record["geometry"]["set"] = []
-        with pytest.raises(RecordError, match=r"the problem has no geometry\.set"):
+        with pytest.raises(RecordError, match=r"the problem writes nothing itself"):
             CheckedRecord.from_summary(session.spec, record)
 
 
-def test_a_dry_run_shows_what_set_writes(problem_file: Path, fake: simulation.FakeDdsim) -> None:
+@pytest.mark.parametrize("title", [None, "World size", "World\x1b[31m"])
+def test_a_dry_run_shows_what_is_written(
+    problem_file: Path, fake: simulation.FakeDdsim, title: str | None
+) -> None:
     import io
 
     from k4opt.optimization import load_study
@@ -139,18 +149,58 @@ def test_a_dry_run_shows_what_set_writes(problem_file: Path, fake: simulation.Fa
     from tests.support.evaluators import implementations
     from tests.support.studies import evaluation_study
 
-    study = load_study(evaluation_study(with_set(problem_file, SET)))
+    study = load_study(evaluation_study(with_set(problem_file, SET, title)))
     out = io.StringIO()
     render_preview(
         preview(study, {RADIUS: 450.0}, implementations=implementations(cell_count())), out
     )
     text = out.getvalue()
-    assert "Written into the geometry of every candidate (geometry.set)\n" in text
+    assert "\x1b" not in text
     assert (
-        "constants.world_side (compact/det_v1/det_v1.xml)\n"
-        "  6100*mm -> 2*InnerTracker_Barrel_radius_1 + 1*m"
+        "Written into the geometry of every candidate\n\n"
+        f"{printable(title or 'geometry.set')}\n"
+        "  constants.world_side (compact/det_v1/det_v1.xml)\n"
+        "    6100*mm -> 2*InnerTracker_Barrel_radius_1 + 1*m"
     ) in text
     assert not fake.calls  # a dry run simulates nothing
+
+
+def test_a_dry_run_shows_each_value_below_its_change(
+    problem_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    import io
+
+    from k4opt.optimization import load_study
+    from k4opt.optimization._evaluate import preview
+    from k4opt.optimization._report import render_preview
+    from tests.support.evaluators import implementations
+    from tests.support.studies import evaluation_study
+
+    doc: dict[str, Any] = yaml.safe_load(problem_file.read_text())
+    changes = [  # not in the order of their references
+        {"title": "World size", "set": SET},
+        {"title": "Idle", "set": {"ExtraConstant": "3*mm"}},
+    ]
+    doc["geometry"] = {"file": doc["geometry"], "changes": changes}
+    path = problem_file.with_name("two.yaml")
+    path.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    out = io.StringIO()
+    shown = preview(
+        load_study(evaluation_study(path)),
+        {RADIUS: 450.0},
+        implementations=implementations(cell_count()),
+    )
+    render_preview(shown, out)
+    lines = out.getvalue().splitlines()
+    world, idle = lines.index("World size"), lines.index("Idle")
+    assert world < idle
+    assert lines[world + 1].startswith("  constants.world_side (")
+    assert lines[world + 2] == f"    6100*mm -> {SET['world_side']}"
+    assert lines[idle + 1].startswith("  constants.ExtraConstant (")
+    assert lines[idle + 2].endswith(" -> 3*mm")
+    with EvaluationSession.open(path, [cell_count()]) as session:
+        warnings = "\n".join(session.warnings)
+    assert "geometry.changes[1].set sets constants.ExtraConstant, which no XML file" in warnings
 
 
 def test_a_constant_that_nothing_uses_is_warned_about(

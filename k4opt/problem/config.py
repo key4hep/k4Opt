@@ -57,6 +57,7 @@ from k4opt.problem.models import (
     Criteria,
     Direction,
     EvaluatorSpec,
+    GeometryChange,
     MetricRef,
     Number,
     Objective,
@@ -67,7 +68,7 @@ from k4opt.problem.models import (
     canonical_reference,
 )
 from k4opt.workspace import check_reference, find_root
-from k4opt.yamlio import Composed, Source, compose
+from k4opt.yamlio import Composed, compose
 
 _TOP_KEYS = (
     "schema_version",
@@ -110,8 +111,8 @@ def resolve_problem(
     was composed of, the discovered geometry and the attribute each parameter sets."""
     problem_path = Path(path).expanduser()
     base = find_root(problem_path) if root is None else Path(root)
-    spec, sources = _read(problem_path, base)
-    return _resolve_geometry(spec, problem_path, base, sources)
+    spec, composed = _read(problem_path, base)
+    return _resolve_geometry(spec, problem_path, base, composed)
 
 
 def read_problem(
@@ -125,16 +126,16 @@ def read_problem(
     return _read(problem_path, find_root(problem_path) if root is None else Path(root))[0]
 
 
-def _read(path: Path, root: Path) -> tuple[ProblemSpec, tuple[Source, ...]]:
-    """The problem of the file ``path``, composed in the workspace of ``root``, and the files it
-    was composed of; an error names the file a value comes from."""
+def _read(path: Path, root: Path) -> tuple[ProblemSpec, Composed]:
+    """The problem of the file ``path``, composed in the workspace of ``root``, and the document it
+    was composed to; an error names the file a value comes from."""
     if not path.is_file():
         raise ProblemConfigError(f"{path}: problem file not found")
     try:
         composed = compose(path, root)
     except ConfigError as exc:
         raise ProblemConfigError(str(exc)) from None
-    return _parsed(composed, path), composed.sources
+    return _parsed(composed, path), composed
 
 
 def _parsed(composed: Composed, path: Path) -> ProblemSpec:
@@ -164,44 +165,46 @@ def parse_problem(data: object, *, source: str | os.PathLike[str] | None = None)
 
 
 def _resolve_geometry(
-    spec: ProblemSpec, problem_path: Path, root: Path, sources: tuple[Source, ...]
+    spec: ProblemSpec, problem_path: Path, root: Path, composed: Composed
 ) -> ResolvedProblem:
-    """``spec`` with its geometry discovered once, every value of ``geometry.set`` and every
+    """``spec`` with its geometry discovered once, every value it writes there and every
     geometry destination resolved, each to an attribute of its own: an attribute is either fixed
     for every candidate or set by one parameter."""
     source = GeometrySource(spec.geometry)
     catalog = source.discover()
-    first: dict[tuple[str, str, str], str] = {}  # each attribute: who set it first
+    fixed: dict[tuple[str, str, str], str] = {}  # each attribute: where the problem writes it
     set_targets: list[GeometryParameter] = []
-    for reference in spec.geometry_set:
-        where = f"{problem_path}: geometry.set: {reference!r}"
+    for reference in spec.geometry_values:
+        place = spec.geometry_place(reference)
+        located = composed.located(f"{place}.{reference}")
+        where = f"{problem_path}: {place}: {reference!r}{located}"
         target = _lookup(catalog, source, canonical_reference(reference), where)
         attribute = (target.file, target.locator, target.attribute)
-        if attribute in first:
+        if attribute in fixed:
             raise ProblemConfigError(
                 f"{where} selects attribute {target.attribute!r} of {target.locator} in "
-                f"{target.file}, which geometry.set {first[attribute]!r} sets already; "
+                f"{target.file}, which {fixed[attribute]} sets already; "
                 "keep one of them"
             )
-        first[attribute] = reference
-        _check_unit(catalog, target, [spec.geometry_set[reference]], None, where)
+        fixed[attribute] = f"{place} {reference!r}"
+        _check_unit(catalog, target, [spec.geometry_values[reference]], None, where)
         set_targets.append(target)
-    owner = {attribute: f"geometry.set {by!r}" for attribute, by in first.items()}
+    owner: dict[tuple[str, str, str], str] = {}  # each attribute: the parameter that sets it
     targets: list[GeometryParameter] = []
     for parameter, destination in spec.geometry_destinations:
         reference = destination.canonical_target
         where = f"{problem_path}: parameters.{parameter.name}.targets.geometry: {reference!r}"
         target = _lookup(catalog, source, reference, where)
         attribute = (target.file, target.locator, target.attribute)
+        if attribute in fixed:
+            raise ProblemConfigError(
+                f"{where} selects attribute {target.attribute!r} of {target.locator} in "
+                f"{target.file}, which {fixed[attribute]} writes for every candidate: an "
+                "attribute is either written for every candidate or varied by a parameter; "
+                "remove it from one of them"
+            )
         if attribute in owner:
             by = owner[attribute]
-            if by.startswith("geometry.set"):
-                raise ProblemConfigError(
-                    f"{where} selects attribute {target.attribute!r} of {target.locator} in "
-                    f"{target.file}, which {by} fixes for every candidate: an attribute is "
-                    "either fixed in geometry.set or varied by a parameter; remove it from one "
-                    "of them"
-                )
             whom = "this parameter" if by == parameter.name else f"parameters.{by}"
             raise ProblemConfigError(
                 f"{where} selects attribute {target.attribute!r} of {target.locator} in "
@@ -220,7 +223,7 @@ def _resolve_geometry(
         source,
         catalog,
         tuple(targets),
-        sources,
+        composed.sources,
         defaults,
         unsettled,
         tuple(set_targets),
@@ -237,7 +240,7 @@ def _check_unit(
     """Raise :class:`ProblemConfigError` if one of the expressions ``written`` at ``target`` is no
     quantity of the kind the geometry holds there: a number without a unit for ``5.1*mm``, which
     DD4hep would read as cm, or an energy for a length. ``parameter`` is the one that writes them,
-    ``None`` for ``geometry.set``."""
+    ``None`` for what the problem writes for every candidate."""
     held = catalog.dimension(target.value)
     if not held:  # not known, or a number, which may stand for anything
         return
@@ -358,7 +361,7 @@ def _parse(data: object, source: Path | None) -> ProblemSpec:
     name = _optional_text(top, "name", "")
     if name is None and source is not None:
         name = source.stem
-    geometry, geometry_set = _geometry(top["geometry"])
+    geometry = _geometry(top["geometry"])
     # each section on its own first, then the parameters' destinations against the samples and
     # evaluators, and the stages' options with what the parameters set
     declared = _parameters(top["parameters"])
@@ -376,8 +379,7 @@ def _parse(data: object, source: Path | None) -> ProblemSpec:
     _check_paths(samples)
     return ProblemSpec(
         name=name,
-        geometry=geometry,
-        geometry_set=geometry_set,
+        **geometry,
         parameters=parameters,
         samples=samples,
         evaluators=evaluators,
@@ -385,34 +387,71 @@ def _parse(data: object, source: Path | None) -> ProblemSpec:
     )
 
 
-def _geometry(value: object) -> tuple[str, dict[str, str]]:
-    """The ``geometry`` of a problem: the compact file it starts from, and what ``set`` writes into
-    it for every candidate, the text of each attribute by its reference, in document order.
+_GEOMETRY_KEYS = ("file", "description", "set", "changes")
+_CHANGE_KEYS = ("title", "description", "set")
 
-    ``geometry`` is the compact file alone, or ``{file, set}``. A value of ``set`` is written as
-    it is (a DD4hep expression is evaluated by DD4hep, never by k4opt); ``true``/``false`` and
-    integers are written as YAML gives them, a fractional number is refused since it has no unit
-    and DD4hep would read it in its own (``2.5*mm`` says what it means)."""
+
+def _geometry(value: object) -> dict[str, Any]:
+    """The ``geometry`` of a problem, as fields of :class:`ProblemSpec`: the compact file it starts
+    from, what its author says of it, and what is written into it for every candidate.
+
+    ``geometry`` is the compact file alone, or a mapping with the ``file`` and what is written into
+    it: ``set``, the text of each attribute by its reference, or ``changes``, the same in groups,
+    each with a ``title`` and a ``description``."""
     if not isinstance(value, Mapping):
-        return _text(value, "geometry"), {}
-    entry = _mapping(value, "geometry", ("file", "set"), ("file",))
-    compact = _text(entry["file"], "geometry.file")
-    if "set" not in entry:
-        return compact, {}
-    written = entry["set"]
+        return {"geometry": _text(value, "geometry")}
+    entry = _mapping(value, "geometry", _GEOMETRY_KEYS, ("file",))
+    if "set" in entry and "changes" in entry:
+        raise _fail(
+            "geometry",
+            "has both set and changes; move what set writes into changes, with a title",
+        )
+    found: dict[str, Any] = {
+        "geometry": _text(entry["file"], "geometry.file"),
+        "geometry_description": _optional_text(entry, "description", "geometry"),
+    }
+    if "set" in entry:
+        found["geometry_set"] = _values(entry["set"], "geometry.set")
+    if "changes" in entry:
+        found["geometry_changes"] = _changes(entry["changes"])
+    return found
+
+
+def _changes(value: object) -> tuple[GeometryChange, ...]:
+    """``geometry.changes``: at least one, each of which writes something. That no attribute is
+    written twice is :class:`ProblemSpec`'s to check."""
+    changes = []
+    entries = _sequence(value, "geometry.changes")
+    if not entries:
+        raise _fail("geometry.changes", "must list at least one change")
+    for index, item in enumerate(entries):
+        path = f"geometry.changes[{index}]"
+        entry = _mapping(item, path, _CHANGE_KEYS, ("title", "set"))
+        title = _title(entry, path)
+        assert title is not None  # a required key
+        values = _values(entry["set"], f"{path}.set")
+        if not values:
+            raise _fail(f"{path}.set", "must write at least one attribute")
+        changes.append(GeometryChange(title, values, _optional_text(entry, "description", path)))
+    return tuple(changes)
+
+
+def _values(written: object, where: str) -> dict[str, str]:
+    """What is written at ``where`` (a ``set``): the text of each attribute by its reference.
+    A value is written as it is (a DD4hep expression is evaluated by DD4hep, never by k4opt);
+    ``true``/``false`` and integers are written as YAML gives them, a fractional number is refused
+    since it has no unit and DD4hep would read it in its own (``2.5*mm`` says what it means)."""
     if not isinstance(written, Mapping):
         raise _fail(
-            "geometry.set",
+            where,
             "must map the reference of each attribute (as k4opt geometry inspect prints it) to "
             f"the text written there, got {type(written).__name__} {_show(written)}",
         )
     values: dict[str, str] = {}
     for reference, text in written.items():
-        path = f"geometry.set.{reference}"
+        path = f"{where}.{reference}"
         if not isinstance(reference, str):
-            raise _fail(
-                "geometry.set", f"keys must be references (strings), got {_show(reference)}"
-            )
+            raise _fail(where, f"keys must be references (strings), got {_show(reference)}")
         if isinstance(text, bool):
             text = "true" if text else "false"
         elif isinstance(text, int):
@@ -430,9 +469,7 @@ def _geometry(value: object) -> tuple[str, dict[str, str]]:
         except GeometryError as exc:
             raise _fail(path, str(exc)) from None
         values[reference] = text
-    # the order they are written in means nothing: kept in one order, by reference, so that
-    # equal problems are equal, and identity, overrides and records agree
-    return compact, dict(sorted(values.items(), key=lambda item: canonical_reference(item[0])))
+    return values
 
 
 def _check_paths(samples: Mapping[str, Sample]) -> None:

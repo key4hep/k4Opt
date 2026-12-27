@@ -1307,6 +1307,38 @@ describe("what a problem writes into its geometry", () => {
     return renderToStaticMarkup(createElement(Details, said as Any));
   };
 
+  const heightOf = (model: Any) =>
+    layDeck(model, NO_FOLDS).boxes.find((b) => b.key === "geometry")?.h ?? 0;
+
+  it("is told in the words and the order of its author", () => {
+    const data: Any = structuredClone(grid);
+    const { definition } = data.study.problem;
+    const { file } = withSettings({}).geometry;
+    const changes = [
+      { title: "Readout layers", description: "Each keeps its share.", set: SET },
+      { title: "Plates", set: { NumPlanes: 1536 } },
+    ];
+    definition.geometry = { file, description: "The depth stays.", changes };
+    const model = modelOf(data);
+    expect(model.geometry.changes.map(({ title }) => title)).toEqual(["Readout layers", "Plates"]);
+    expect(model.geometry.changes[0]?.settings[0]?.[0]).toBe("layers.layer[2].thickness");
+    const page = detailsOf(model);
+    const order = ["The depth stays.", "Readout layers", "Each keeps", "planeLength*0.2", "Plates"];
+    expect(order.map((words) => page.indexOf(words))).toEqual(
+      order.map((words) => page.indexOf(words)).toSorted((a, b) => a - b),
+    );
+    for (const words of order) expect(page).toContain(words);
+    expect(page).not.toContain("These settings are applied");
+    expect(heightOf(model)).toBe(heightOf(withSettings({})) + 22);
+
+    for (const broken of [{ set: {} }, { title: "No set" }, { title: "A list", set: ["a"] }, "a"]) {
+      definition.geometry = { file, changes: [broken] };
+      expect(() => modelOf(data)).toThrow();
+    }
+    definition.geometry = { file, changes, set: SET };
+    expect(() => modelOf(data)).toThrow("both set and changes");
+  });
+
   it("is listed in the order of its numbers", () => {
     expect(withSettings(SET).geometry.settings).toEqual([
       ["layers.layer[2].thickness", "planeLength*0.2"],
@@ -1324,12 +1356,10 @@ describe("what a problem writes into its geometry", () => {
   });
 
   it("is not mentioned where nothing is written", () => {
-    expect(detailsOf(withSettings({}))).not.toContain("Geometry modifications");
+    expect(detailsOf(withSettings({}))).not.toContain("Detector geometry");
   });
 
   it("has a line on the card, as high as that line", () => {
-    const heightOf = (model: Any) =>
-      layDeck(model, NO_FOLDS).boxes.find((b) => b.key === "geometry")?.h ?? 0;
     expect(heightOf(withSettings(SET))).toBe(heightOf(withSettings({})) + 22);
   });
 });

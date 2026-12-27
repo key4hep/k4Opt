@@ -150,6 +150,8 @@ REFERENCE = DOCS / "reference"
     ("page", "heading", "accepted"),
     [
         ("problem.md", "## Top level", problem_config._TOP_KEYS),
+        ("problem.md", "## `geometry`", problem_config._GEOMETRY_KEYS),
+        ("problem.md", "### Geometry changes", problem_config._CHANGE_KEYS),
         ("problem.md", "## `parameters`", _parameters._KEYS),
         ("problem.md", "### Targets", _parameters._TARGETS),
         ("problem.md", "## `evaluators`", _evaluators._KEYS),

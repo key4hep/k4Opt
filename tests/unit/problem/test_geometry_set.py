@@ -1,17 +1,21 @@
-"""A problem's ``geometry.set``: values written into the geometry for every candidate, read and
-resolved with the problem, and refused where they would be ambiguous or fight a parameter."""
+"""A problem's ``geometry.set`` and ``geometry.changes``: values written into the geometry for every
+candidate, read and resolved with the problem, and refused where they would be ambiguous or fight a
+parameter."""
 
 from __future__ import annotations
 
+import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 
-from k4opt.problem import ProblemConfigError, parse_problem
+from k4opt.problem import GeometryChange, ProblemConfigError, parse_problem
 from k4opt.problem.candidate import configure, geometry_overrides
 from k4opt.problem.config import resolve_problem
+from k4opt.problem.models import essential, same_problem
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.problems import statistics
 
@@ -155,9 +159,9 @@ def test_an_attribute_is_either_fixed_or_varied(
         ProblemConfigError,
         match=r"parameters\.radius\.targets\.geometry: 'constants\.InnerTracker_Barrel_radius_1' "
         r"selects "
-        r".*which geometry\.set 'InnerTracker_Barrel_radius_1' fixes for every candidate: an "
-        r"attribute is either fixed in geometry\.set or varied by a parameter; remove it from "
-        r"one of them",
+        r".*which geometry\.set 'InnerTracker_Barrel_radius_1' writes for every candidate: an "
+        r"attribute is either written for every candidate or varied by a parameter; remove it "
+        r"from one of them",
     ):
         resolve_problem(write(tmp_path, problem_doc))
 
@@ -195,3 +199,182 @@ def test_an_angle_in_degrees_is_written_deg(problem_doc: dict[str, Any]) -> None
         ProblemConfigError, match=r"unit 'degree' cannot be written .*\(write 'deg'\)"
     ):
         parse_problem(problem_doc)
+
+
+# --- explained in groups (geometry.changes) -------------------------------------------------
+
+INNER = "constants.InnerTracker_Barrel_radius_0"
+WORLD: dict[str, Any] = {"title": "World", "set": {"world_side": "7*m"}}
+
+
+def explained(doc: dict[str, Any]) -> dict[str, Any]:
+    """``doc`` with what its ``set`` writes explained in two groups, the last reference first."""
+    values = doc["geometry"]["set"]
+    return doc | {
+        "geometry": {
+            "file": MINI_COMPACT,
+            "description": "The world follows the tracker.\nThe inner radius stays.",
+            "changes": [
+                {
+                    "title": "World size",
+                    "description": "Room for the tracker.",
+                    "set": {"world_side": values["world_side"]},
+                },
+                {"title": "Inner radius", "set": {INNER: values[INNER]}},
+            ],
+        }
+    }
+
+
+def test_changes_are_read_in_the_order_of_the_author_and_written_back(
+    problem_doc: dict[str, Any],
+) -> None:
+    doc = explained(problem_doc)
+    spec = parse_problem(doc)
+    assert spec.geometry_description == doc["geometry"]["description"]
+    assert [(c.title, c.description) for c in spec.geometry_changes] == [
+        ("World size", "Room for the tracker."),
+        ("Inner radius", None),
+    ]
+    assert spec.to_dict()["geometry"] == doc["geometry"]
+    assert parse_problem(spec.to_dict()) == spec
+
+
+def test_changes_write_what_set_writes(tmp_path: Path, problem_doc: dict[str, Any]) -> None:
+    plain = parse_problem(problem_doc)
+    spec = parse_problem(explained(problem_doc))
+    assert list(spec.geometry_values.items()) == list(plain.geometry_values.items())
+    overrides = []
+    for name, doc in (("plain", problem_doc), ("explained", explained(problem_doc))):
+        (tmp_path / name).mkdir()
+        problem = resolve_problem(write(tmp_path / name, doc))
+        configuration = configure(problem.spec, {"radius": 450.0}, statistics(problem.spec))
+        overrides.append(geometry_overrides(problem, configuration))
+    assert overrides[0] == overrides[1]
+
+
+def test_what_the_author_says_is_no_part_of_what_two_problems_are_compared_by(
+    problem_doc: dict[str, Any],
+) -> None:
+    plain, grouped = parse_problem(problem_doc), parse_problem(explained(problem_doc))
+    assert essential(plain.to_dict()) == essential(grouped.to_dict())
+    assert json.dumps(essential(plain.to_dict())) == json.dumps(essential(grouped.to_dict()))
+    assert not same_problem(plain, grouped)  # a file that changed while it is read
+    other = explained(problem_doc)
+    other["geometry"]["changes"][0]["set"]["world_side"] = "9*m"
+    assert essential(parse_problem(other).to_dict()) != essential(grouped.to_dict())
+
+
+@pytest.mark.parametrize(
+    "damaged",
+    [
+        {"set": {"world_side": "7*m"}},
+        {"file": {"file": MINI_COMPACT, "set": WORLD["set"]}},
+        {"file": MINI_COMPACT, "changes": []},
+        {"file": MINI_COMPACT, "changes": ["x"]},
+        {"file": MINI_COMPACT, "changes": [{"title": "World", "set": ["world_side"]}]},
+        {"file": MINI_COMPACT, "changes": [WORLD], "set": {}},
+        {"file": MINI_COMPACT, "changes": [WORLD, WORLD]},
+        {"file": MINI_COMPACT, "changes": [WORLD | {"later": 1}]},
+        {"file": MINI_COMPACT, "changes": [WORLD], "later": 1},
+    ],
+)
+def test_a_damaged_or_later_geometry_is_another_one(
+    problem_doc: dict[str, Any], damaged: dict[str, Any]
+) -> None:
+    geometry = {"file": MINI_COMPACT, "changes": [WORLD]}
+    definition = parse_problem(problem_doc | {"geometry": geometry}).to_dict()
+    assert essential(definition | {"geometry": damaged}) != essential(definition)
+
+
+def test_a_description_alone_changes_nothing(problem_doc: dict[str, Any]) -> None:
+    alone = parse_problem(problem_doc | {"geometry": MINI_COMPACT})
+    said = {"file": MINI_COMPACT, "description": "As it is."}
+    spec = parse_problem(problem_doc | {"geometry": said})
+    assert spec.to_dict()["geometry"] == said
+    assert parse_problem(spec.to_dict()) == spec
+    assert essential(spec.to_dict()) == essential(alone.to_dict())
+
+
+def test_two_changes_may_have_one_title(problem_doc: dict[str, Any]) -> None:
+    doc = explained(problem_doc)
+    doc["geometry"]["changes"][1]["title"] = "World size"
+    assert len(parse_problem(doc).geometry_changes) == 2
+
+
+@pytest.mark.parametrize(
+    ("geometry", "message"),
+    [
+        ({"set": {}, "changes": [WORLD]}, r"geometry: has both set and changes; move what set"),
+        ({"changes": []}, r"geometry\.changes: must list at least one change"),
+        ({"changes": WORLD}, r"geometry\.changes: must be a list"),
+        (
+            {"changes": [{"set": WORLD["set"]}]},
+            r"geometry\.changes\[0\]: missing required key\(s\) \['title'\]",
+        ),
+        ({"changes": [WORLD | {"title": " "}]}, r"changes\[0\]\.title: must be a non-empty"),
+        ({"changes": [WORLD | {"title": "a\nb"}]}, r"changes\[0\]\.title: must be one line"),
+        ({"changes": [WORLD | {"set": {}}]}, r"changes\[0\]\.set: must write at least one"),
+        (
+            {"changes": [WORLD | {"set": {"world_side": 2.5}}]},
+            r"geometry\.changes\[0\]\.set\.world_side: 2\.5 has no unit",
+        ),
+        (
+            {"changes": [WORLD, WORLD | {"set": {"constants.world_side": "8*m"}}]},
+            r"geometry\.changes\[1\]\.set\.constants\.world_side: constants\.world_side is written "
+            r"by geometry\.changes\[0\] \('World'\) already; keep one of them",
+        ),
+    ],
+)
+def test_malformed_changes_say_what_to_write(
+    problem_doc: dict[str, Any], geometry: dict[str, Any], message: str
+) -> None:
+    problem_doc["geometry"] = {"file": MINI_COMPACT, **geometry}
+    with pytest.raises(ProblemConfigError, match=message):
+        parse_problem(problem_doc)
+
+
+def test_a_problem_changed_in_python_writes_what_it_says_or_is_refused(
+    problem_doc: dict[str, Any],
+) -> None:
+    spec = parse_problem(explained(problem_doc))
+    with pytest.raises(ProblemConfigError, match="geometry: has both set and changes"):
+        replace(spec, geometry_set={"world_side": "9*m"})
+    world = GeometryChange("World", {"world_side": "9*m"})
+    assert dict(replace(spec, geometry_changes=(world,)).geometry_values) == {"world_side": "9*m"}
+    plain = replace(spec, geometry_changes=(), geometry_set={"world_side": "9*m"})
+    assert dict(plain.geometry_values) == {"world_side": "9*m"}
+    again = GeometryChange("Again", {"constants.world_side": "8*m"})
+    with pytest.raises(ProblemConfigError, match=r"changes\[1\].*is written by .*\[0\]"):
+        replace(spec, geometry_changes=(world, again))
+
+
+def test_errors_name_the_change_and_the_file_it_is_included_from(
+    tmp_path: Path, problem_doc: dict[str, Any]
+) -> None:
+    path = write(tmp_path, problem_doc | {"geometry": "GEOMETRY"})
+    path.write_text(
+        path.read_text().replace(
+            "geometry: GEOMETRY",
+            f"geometry: {{file: {MINI_COMPACT}, changes: !join [!include changes.yaml]}}",
+        )
+    )
+
+    def refused(*values: str) -> str:
+        entries = [f"- title: World\n  set: {{{value}}}\n" for value in values]
+        (tmp_path / "changes.yaml").write_text("".join(entries))
+        with pytest.raises(ProblemConfigError) as caught:
+            resolve_problem(path, tmp_path)
+        return str(caught.value)
+
+    said = refused("world_side: 7*m", "Study_layers: 2.5")
+    assert "geometry.changes[1].set.Study_layers: 2.5 has no unit" in said
+    assert "(in changes.yaml, line 4)" in said
+    said = refused("world_side: 7*m", "constants.world_side: 8*m")
+    assert "geometry.changes[1].set.constants.world_side: constants.world_side is written" in said
+    assert "(in changes.yaml, line 4)" in said
+    said = refused("world_side: 7*m", "world_sides: 7*m")
+    assert "geometry.changes[1].set: 'world_sides' (in changes.yaml, line 4) cannot be" in said
+    assert "which geometry.changes[0].set 'InnerTracker_Barrel_radius_1' writes" in refused(
+        "InnerTracker_Barrel_radius_1: 400*mm"
+    )

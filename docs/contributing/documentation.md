@@ -67,7 +67,7 @@ and only files that git tracks are read. The file (`k4opt.hub/1`) holds:
 | `labels` | the groups of labels, in the order they are shown |
 | `files` | the SHA-256 of every file the entries are made of, and the text of the `.yaml`, `.py` and `.md` ones |
 | `studies` | question, status and topics, and each configuration with its commands |
-| `problems` | geometry, rules, parameters, samples, and each evaluator with its settings and its metrics |
+| `problems` | geometry file, parameters, samples, and each evaluator with its settings and its metrics |
 | `samples` | what each sample file gives: what is fired, and which stages it writes (a problem's [`stages`](../reference/problem.md#stages) may add the rest) |
 | `evaluators` | what each evaluator says it measures, where it applies, and what it declares |
 

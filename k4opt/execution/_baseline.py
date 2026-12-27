@@ -227,7 +227,7 @@ class Baseline:
                 "externals": thaw(self.externals),
                 "targets": self.targets(),
                 # what geometry.set writes for every candidate, resolved; none without one
-                **({"set": self.set_targets()} if self.spec.geometry_set else {}),
+                **({"set": self.set_targets()} if self.spec.geometry_values else {}),
             },
             # where the values parameters set in files of the stages are, if any
             **({"edits": [found.to_dict() for found in self.edits]} if self.edits else {}),
@@ -268,7 +268,7 @@ class Baseline:
                 "new_value": text,
             }
             for target, text in zip(
-                self.problem.set_targets, self.spec.geometry_set.values(), strict=True
+                self.problem.set_targets, self.spec.geometry_values.values(), strict=True
             )
         ]
 
@@ -291,7 +291,7 @@ class Baseline:
         written = thaw(geometry.provenance.get("set", ()))
         if written != self.set_targets():
             raise ProvenanceError(
-                f"geometry: it wrote {written!r} for the problem's geometry.set, but the session "
+                f"geometry: it wrote {written!r} for every candidate, but the session "
                 f"resolved it as {self.set_targets()!r}"
             )
 

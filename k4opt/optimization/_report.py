@@ -13,7 +13,7 @@ from k4opt.optimization._evaluate import Preview
 from k4opt.problem.models import FileDestination, GeometryDestination, StageDestination
 from k4opt.problem.plan import Kind
 from k4opt.record.write import peak_memory
-from k4opt.terminal import size
+from k4opt.terminal import printable, size
 
 
 def _value(value: object, unit: object) -> str:
@@ -85,11 +85,16 @@ def render_preview(preview: Preview, out: TextIO) -> None:
                         lines.append(
                             f"    {where}: {_written(entry.settings[destination.setting])}"
                         )
-    if spec.geometry_set:
-        lines += ["", "Written into the geometry of every candidate (geometry.set)", ""]
-        for target, text in zip(preview.set_targets, spec.geometry_set.values(), strict=True):
-            lines.append(f"{target.target} ({target.file})")
-            lines.append(f"  {target.value} -> {text}")
+    if spec.geometry_values:
+        lines += ["", "Written into the geometry of every candidate", ""]
+        targets = dict(zip(spec.geometry_values, preview.set_targets, strict=True))
+        groups = [(change.title, change.values) for change in spec.geometry_changes]
+        for title, values in groups or [("geometry.set", spec.geometry_values)]:
+            lines.append(printable(title))
+            for reference, text in values.items():
+                target = targets[reference]
+                lines.append(f"  {target.target} ({target.file})")
+                lines.append(f"    {target.value} -> {text}")
     lines += ["", "Statistics", ""]
     seed = "none" if preview.statistics.seed is None else str(preview.statistics.seed)
     lines.append(f"evaluation seed {seed}, replicate {preview.replicate}")

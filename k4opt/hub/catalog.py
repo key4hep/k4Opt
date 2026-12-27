@@ -200,7 +200,7 @@ def _problem(hub: Hub, path: str, keys: Names) -> tuple[Entry, set[str]]:
     said = note(hub.text(path))
     entry: Entry = {
         "key": path, "name": None, "title": hub.titles.get(path) or first_sentence(said) or path,
-        "note": said, "geometry": None, "rules": [], "parameters": [], "samples": [],
+        "note": said, "geometry": None, "parameters": [], "samples": [],
         "includes": [], "bindings": [], "map": None, "usedBy": [],
     }  # fmt: skip
     with _naming(hub, path):
@@ -214,8 +214,6 @@ def _problem(hub: Hub, path: str, keys: Names) -> tuple[Entry, set[str]]:
     for what, named in named_files(spec, hub.root).items():
         files |= set(hub.part(named, f"{path}: {what}"))
     geometry = data["geometry"]
-    rules = (geometry.get("set") or {}) if isinstance(geometry, dict) else {}
-    parsed = plain["geometry"]["set"] if rules else {}
     members = []
     for name, sample in spec.samples.items():
         file, _ = composed.origin(f"samples.{name}") or (path, 1)
@@ -228,7 +226,6 @@ def _problem(hub: Hub, path: str, keys: Names) -> tuple[Entry, set[str]]:
     entry |= {
         "name": plain["name"],
         "geometry": _compact_file(geometry),
-        "rules": [{"target": key, "value": str(parsed.get(key, rules[key]))} for key in rules],
         "parameters": [_parameter(name, given) for name, given in plain["parameters"].items()],
         "samples": members,
         "includes": sorted(f for f in written - {path} if not f.startswith("samples/")),
