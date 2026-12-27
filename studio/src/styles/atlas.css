@@ -25,7 +25,7 @@
 .atlas {
   --soft: #36404f;
   --quiet: #5c6a80;
-  --shadow: #223863;
+  --cast: #223863;
   --paper: #ffffff;
   --tone-0: #4263d6;
   --tone-1: #8347cf;
@@ -46,7 +46,7 @@
   --evaluator: #069a83;
 }
 :root[data-theme="dark"] .atlas {
-  --shadow: #000000;
+  --cast: #000000;
   --paper: #ffffff;
   --soft: #b7c0cc;
   --quiet: #8c97a8;

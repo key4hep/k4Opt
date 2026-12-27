@@ -3,7 +3,7 @@
 import type { Kind } from "../read";
 
 export const FONT = '"Inter Variable", ui-sans-serif, system-ui, sans-serif';
-const NAMES = ["bg", "text", "soft", "muted", "quiet", "shadow", "paper"] as const;
+const NAMES = ["bg", "text", "soft", "muted", "quiet", "cast", "paper"] as const;
 const KIND_NAMES: Kind[] = ["study", "problem", "samples", "evaluator"];
 
 export type Ink = Record<(typeof NAMES)[number] | Kind, string> & {
@@ -37,7 +37,7 @@ export function inkOf(element: HTMLElement): Ink {
     >),
     ...kinds,
     isDark: css.colorScheme === "dark",
-    shade: shade(read("shadow")),
+    shade: shade(read("cast")),
     tones: [0, 1, 2, 3, 4].map((i) => read(`tone-${i}`)),
     glows: Object.fromEntries(KIND_NAMES.map((kind) => [kind, glow(kinds[kind])])) as Ink["glows"],
   };

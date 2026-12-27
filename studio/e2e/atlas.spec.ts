@@ -233,6 +233,28 @@ test("Back returns to the part of the map that was seen", async ({ page }) => {
   for (const of of ["x", "y", "zoom"]) expect(after[of]).toBeCloseTo(before[of], 3);
 });
 
+test("Back finds the map where it was, also after a choice that did not move it", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const name of ["Map", "Columns", "Groups"]) {
+    await page.goto("./?hub");
+    await view(page, name).click();
+    await find(page).fill(PROBLEM_TITLE);
+    await page.keyboard.press("Enter");
+    await expect(panel(page)).not.toHaveCSS("box-shadow", "none");
+    await page.waitForTimeout(400);
+    const spot = () => page.evaluate(() => history.state?.spot);
+    const before = await spot();
+    await panel(page).getByRole("link", { name: "Open page" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(PROBLEM_TITLE);
+    await page.goBack();
+    await expect(panel(page)).toBeVisible();
+    await page.waitForTimeout(400);
+    expect(await spot(), name).toEqual(before);
+  }
+});
+
 test("the map fits a window that changed meanwhile, and keeps what is left of a choice", async ({
   page,
 }) => {
