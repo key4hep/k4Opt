@@ -46,6 +46,10 @@ export interface ChangedFile {
   values: { name: string; old: string; new: string }[];
 }
 
+/** One that is there, which is named by its checksum. */
+type Added = ChangedFile & { content: string; sha256: string };
+const isAdded = (file: ChangedFile): file is Added => file.content !== null && file.sha256 !== null;
+
 export interface Step {
   stage: string;
   /** The text for the shell, or why there is none. */
@@ -59,11 +63,15 @@ export interface Step {
 export interface Run {
   sample: string;
   fault: string | null;
+  /** All of it in one text for the shell; `null` where something is left to do by hand. */
+  whole: string | null;
   prepare: string;
   /** Whether the Key4hep of `prepare` is a nightly, which later ones replace. */
   isNightly: boolean;
   files: ChangedFile[];
-  /** Checks the files that are to be added; `null` if there are none. */
+  /** Whether `prepare` downloads those of the files that are there. */
+  isFetching: boolean;
+  /** Checks the files that are to be added by hand; `null` if there are none. */
   check: string | null;
   steps: Step[];
 }
@@ -90,23 +98,37 @@ export function readPublishedCommands(data: unknown, snapshot: string): Commands
 }
 
 /** How the trial `path` (its number, after those of the trials above it) of `study` is run again: each
- * of its samples for which a program ran. */
-export function runsOf(commands: Commands, study: string, path: number[]): Run[] {
+ * of its samples for which a program ran. `address` is where a shell can download the commands' file,
+ * which holds the files k4opt changed. */
+export function runsOf(
+  commands: Commands,
+  study: string,
+  path: number[],
+  address: string | null = null,
+): Run[] {
   const trials = own(commands.runs, study);
   const samples = trials && own(fields(trials, "a study's runs"), String(path.at(-1)));
   if (!samples) return [];
   return Object.entries(fields(samples, "a trial's runs")).map(([sample, entry]) =>
-    runOf(commands, sample, entry, path),
+    runOf(commands, sample, entry, path, address),
   );
 }
 
-function runOf(all: Commands, sample: string, entry: unknown, path: number[]): Run {
+function runOf(
+  all: Commands,
+  sample: string,
+  entry: unknown,
+  path: number[],
+  address: string | null,
+): Run {
   const run: Run = {
     sample,
     fault: null,
+    whole: null,
     prepare: "",
     isNightly: false,
     files: [],
+    isFetching: false,
     check: null,
     steps: [],
   };
@@ -118,16 +140,28 @@ function runOf(all: Commands, sample: string, entry: unknown, path: number[]): R
     const files = Object.entries(fields(held.files, "a run's files")).map(([to, file]) =>
       fileOf(all, to, file),
     );
-    const added = files.filter((file) => file.content !== null);
+    const added = files.filter(isAdded);
+    const isFetching = address !== null && added.length > 0;
+    const steps = list(held.steps, "a run's steps").map((step) => stepOf(all, step));
+    const prepare = [
+      preparation(folder, name),
+      ...(isFetching ? [download(address, added)] : []),
+    ].join(" &&\n");
+    const commands = steps.map((step) => step.command);
+    const isWhole = commands.length > 0 && !commands.includes(null);
+    const isByHand = files.some((file) => !isFetching || file.content === null);
     return {
       ...run,
-      prepare: preparation(folder, name),
+      whole: isWhole && !isByHand ? [prepare, ...commands].join(" &&\n\n") : null,
+      prepare,
       isNightly: /^\/cvmfs\/\w+-nightlies\./.test(String(folder.setup)),
       files,
-      check: added.length
-        ? `sha256sum --check <<'END'\n${added.map((f) => `${f.sha256}  ${f.path}\n`).join("")}END`
-        : null,
-      steps: list(held.steps, "a run's steps").map((step) => stepOf(all, step)),
+      isFetching,
+      check:
+        added.length && !isFetching
+          ? `sha256sum --check <<'END'\n${added.map((f) => `${f.sha256}  ${f.path}\n`).join("")}END`
+          : null,
+      steps,
     };
   } catch (error) {
     if (error instanceof Unsafe) return { ...run, fault: error.message };
@@ -150,7 +184,7 @@ function stepOf(all: Commands, value: unknown): Step {
   try {
     if (argv[0] === undefined || argv[0] !== own(PROGRAMS, stage))
       throw new Unsafe("it is not a command of this stage");
-    return { ...step, command: shell(argv) };
+    return { ...step, command: shell(argv, " \\\n  ") };
   } catch (error) {
     if (error instanceof Unsafe) return { ...step, fault: error.message };
     throw error;
@@ -203,6 +237,26 @@ function preparation(folder: Record<string, unknown>, name: string): string {
   ].join("\n");
 }
 
+// each is named by its checksum; all are checked before the first takes the place of the one copied
+const FETCH = `import hashlib, json, pathlib, sys
+files = json.load(sys.stdin.buffer)["files"]
+found = {}
+for path, sha256 in zip(sys.argv[1::2], sys.argv[2::2]):
+    found[path] = files.get(sha256, "").encode()
+    if hashlib.sha256(found[path]).hexdigest() != sha256:
+        sys.exit(f"{path}: not the file of this trial, its checksum differs")
+for path, data in found.items():
+    pathlib.Path(path).unlink(missing_ok=True)
+    pathlib.Path(path).write_bytes(data)`;
+
+/** What puts `files`, which the commands' file at `address` holds, into the folder. It fails also where
+ * only `curl` does. */
+const download = (address: string, files: Added[]) =>
+  `${[
+    `(set -o pipefail; curl -fsS ${quote(address)} |\n  python3 -c '${FETCH}'`,
+    ...files.map(({ path, sha256 }) => `${path} ${sha256}`),
+  ].join(" \\\n  ")})`;
+
 /** The value of a variable, `$NAME`, that has to have one: without it `$NAME/.` is the root of the disk. */
 const variable = (name: string) => `"\${${name.slice(1)}:?is not set}"`;
 
@@ -233,9 +287,17 @@ class Unsafe extends Error {}
 // another order than it has, or not at all
 const HIDDEN = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
 
-/** The arguments `argv` as bash and zsh read them back. */
-export function shell(argv: string[]): string {
-  return argv.map(quote).join(" ");
+/** The arguments `argv` as bash and zsh read them back, with `before` each option, which may be on a
+ * line of its own. */
+export function shell(argv: string[], before = " "): string {
+  return argv
+    .map((argument, i) => {
+      // only the value in quotes, which is the same to a shell and easier to read
+      const [, option, value] = /^(--?[A-Za-z][\w.-]*)(?:=(.*))?$/su.exec(argument) ?? [];
+      if (option === undefined) return `${i > 0 ? " " : ""}${quote(argument)}`;
+      return `${i > 0 ? before : ""}${option}${value === undefined ? "" : `=${quote(value)}`}`;
+    })
+    .join("");
 }
 
 function quote(argument: string): string {

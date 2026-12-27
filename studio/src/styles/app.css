@@ -1367,14 +1367,17 @@ tr:focus-visible {
   font-size: 13px;
   font-weight: 600;
 }
-.run-again li h4 {
+.run-again :is(li, .command-title) h4 {
   margin: 0;
+}
+.run-again details > .command-title {
+  margin-top: 8px;
 }
 .run-again li h4::before {
   content: counter(step) ". ";
 }
 .run-again pre {
-  max-height: 150px;
+  max-height: 360px;
   margin-top: 4px;
   padding: 8px 10px;
   overflow: auto;
@@ -1384,8 +1387,37 @@ tr:focus-visible {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+.run-again [data-part="key"] {
+  white-space: nowrap; /* never only its dashes at the end of a line */
+}
 .run-again .note {
   margin-top: 6px;
+}
+/* The parts of code (code.ts) */
+[data-part="comment"] {
+  color: var(--muted);
+}
+[data-part="text"] {
+  color: var(--code-text);
+}
+[data-part="key"] {
+  color: var(--code-key);
+  font-weight: 500;
+}
+[data-part="word"] {
+  color: var(--code-word);
+}
+[data-part="name"] {
+  color: var(--code-name);
+  font-weight: 500;
+}
+[data-part="number"] {
+  color: var(--code-number);
+}
+[data-part="blank"] {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, #e6a91f 20%, var(--surface));
 }
 .command-title {
   display: flex;

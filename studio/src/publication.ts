@@ -149,6 +149,14 @@ export async function fetchEffects(
   return readPublished(data, snapshot, levels);
 }
 
+/** Where the commands of the study `id` with the checksum `sha256` are published. */
+const commandsOf = (id: string, sha256: string) =>
+  `studies/${id}/commands/${sha256.slice(0, 16)}.json`;
+
+/** Their whole address, which a shell can download them from. */
+export const addressOfCommands = (id: string, sha256: string) =>
+  new URL(`data/${commandsOf(id, sha256)}`, document.baseURI).href;
+
 /** The commands to run the trials of the study `id` again, made of the snapshot with the checksum
  * `snapshot`, once their bytes have their own, `sha256`. */
 export async function fetchCommands(
@@ -156,8 +164,7 @@ export async function fetchCommands(
   snapshot: string,
   sha256: string,
 ): Promise<Commands> {
-  const path = `studies/${id}/commands/${sha256.slice(0, 16)}.json`;
-  const bytes = await read(path, undefined, "commands");
+  const bytes = await read(commandsOf(id, sha256), undefined, "commands");
   if ((await digestOf(bytes)) !== sha256)
     throw new ReadError("they are not those that were published: their checksum differs");
   let data: unknown;

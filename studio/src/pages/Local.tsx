@@ -29,7 +29,7 @@ export function Local() {
   const rerun = useMemo(
     () =>
       top && top.commands !== null
-        ? { load: async () => readCommands(top.commands), isChecked: false }
+        ? { load: async () => readCommands(top.commands), address: null }
         : null,
     [top],
   );

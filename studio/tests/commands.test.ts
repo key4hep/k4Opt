@@ -68,10 +68,29 @@ describe("the text for the shell", () => {
       "π⁰ ü",
       "-n",
       "a=b,c:d/e%f@g+h",
+      "--a=it's $HOME",
+      "--b=",
+      "--c==ls",
+      "--d=~/x",
+      "--e f=g",
     ];
-    const text = `printf '%s\\0' ${shell(argv)}`;
-    const read = execFileSync("bash", ["-c", text], { encoding: "utf8" });
-    expect(read.split("\0").slice(0, -1)).toEqual(argv);
+    for (const before of [" ", " \\\n  "]) {
+      const text = `printf '%s\\0' ${shell(argv, before)}`;
+      const read = execFileSync("bash", ["-c", text], { encoding: "utf8" });
+      expect(read.split("\0").slice(0, -1)).toEqual(argv);
+    }
+  });
+
+  it("has each option on a line of its own, and only its value in quotes", () => {
+    const argv = ["k4run", "a.py", "-n", "5", "--in", "x y", "--e=5*GeV", "--none=", "--all"];
+    expect(shell(argv, " \\\n  ").split(" \\\n")).toEqual([
+      "k4run a.py",
+      "  -n 5",
+      "  --in 'x y'",
+      "  --e='5*GeV'",
+      "  --none=''",
+      "  --all",
+    ]);
   });
 
   it.each([
@@ -98,7 +117,7 @@ describe("a trial run again", () => {
   it("has the commands k4opt made, and says whose output it read", () => {
     const { steps, files, fault } = run(1);
     expect(fault).toBeNull();
-    expect(steps.map((step) => step.command?.split(" ")[0])).toEqual(["ddsim", "k4run"]);
+    expect(steps.map((step) => step.command?.split(/\s/)[0])).toEqual(["ddsim", "k4run"]);
     expect(steps[0]?.reused).toEqual({ study: STUDY, trial: 0 });
     expect(steps[1]?.reused).toBeNull();
     expect(files.map((file) => file.path)).toEqual([BARREL, "k4opt.opts.py"]);
@@ -160,6 +179,85 @@ describe("a trial run again", () => {
     ] as const) {
       const read = readFileSync(join(there, `${name}.args`), "utf8");
       expect(read.split("\0").slice(0, -1)).toEqual(argv);
+    }
+  });
+
+  it("runs whole in bash, with the changed files downloaded and checked", () => {
+    const root = folder();
+    const [geo, config, bin] = ["geo", "config", "bin"].map((name) => join(root, name)) as [
+      string,
+      string,
+      string,
+    ];
+    const compact = join(geo, "FCCee/CLD/compact/CLD_o2_v09");
+    for (const path of [compact, join(config, "share/CLDConfig"), bin])
+      mkdirSync(path, { recursive: true });
+    writeFileSync(join(compact, "ECalBarrel_o2_v01_03.xml"), "as released", { mode: 0o444 });
+    for (const name of ["ddsim", "k4run"])
+      writeFileSync(join(bin, name), `#!/bin/bash\necho "$1" > ${name}.ran\n`, { mode: 0o755 });
+    const published = join(root, "commands.json");
+    const [found] = runsOf(readCommands(grid), STUDY, [0], `file://${published}`);
+    expect(found).toMatchObject({ isFetching: true, check: null });
+    const text = prepared(found?.whole ?? "", root);
+    // Python leaves out its assertions where it is told to optimize
+    const env = {
+      PATH: `${bin}:${process.env.PATH}`,
+      K4GEO: geo,
+      CLDCONFIG: config,
+      PYTHONOPTIMIZE: "1",
+    };
+    const there = join(root, "trial-0-pi0_50gev");
+    const bash = () => {
+      rmSync(there, { recursive: true, force: true });
+      const options = { cwd: root, env, encoding: "utf8", stdio: "pipe" } as const;
+      execFileSync("bash", ["--norc", "-c", text], options);
+    };
+    // one that cannot be downloaded, or is another, stops it before anything is simulated
+    expect(bash).toThrow("curl");
+    const other: Any = structuredClone(grid);
+    // the second of them: the first, which is right, is not written either
+    const last = found?.files.at(-1)?.sha256 ?? "";
+    other.files[last] += " ";
+    writeFileSync(published, JSON.stringify(other));
+    expect(bash).toThrow("its checksum differs");
+    expect(existsSync(join(there, "ddsim.ran"))).toBe(false);
+    expect(readFileSync(join(there, BARREL), "utf8")).toBe("as released");
+    writeFileSync(published, JSON.stringify(grid));
+    // a download that is broken off after all that is needed of it
+    const curl = join(bin, "curl");
+    writeFileSync(curl, `#!/bin/bash\ncat ${published}\nexit 18\n`, { mode: 0o755 });
+    expect(bash).toThrow();
+    expect(existsSync(join(there, "ddsim.ran"))).toBe(false);
+    rmSync(curl);
+    bash();
+    for (const { path, content } of found?.files ?? [])
+      expect(readFileSync(join(there, path), "utf8")).toBe(content);
+    expect(existsSync(join(there, "k4run.ran"))).toBe(true);
+  });
+
+  it("is whole only where nothing is left to do by hand", () => {
+    const address = "https://example.org/data/x.json";
+    const whole = (change: (entry: Any) => void, at: string | null = address) => {
+      const data: Any = structuredClone(grid);
+      change(data.runs[STUDY]["0"][SAMPLE]);
+      return runsOf(readCommands(data), STUDY, [0], at)[0];
+    };
+    expect(whole(() => {})?.whole).toContain(`curl -fsS ${address} |`);
+    expect(whole(() => {}, null)).toMatchObject({ whole: null, isFetching: false });
+    const left = whole((entry) =>
+      Object.assign(entry.files[BARREL], { text: null, check: "left_out" }),
+    );
+    expect(left).toMatchObject({ whole: null, isFetching: true, check: null });
+    expect(left?.prepare).toContain("k4opt.opts.py");
+    expect(left?.prepare).not.toContain(BARREL);
+    const failed = whole((entry) => {
+      entry.steps[1] = { stage: "reconstruction", none: "options" };
+    });
+    expect(failed?.whole).toBeNull();
+    for (const at of [address, null]) {
+      const unchanged = whole((entry) => (entry.files = {}), at)?.whole;
+      expect(unchanged).toContain("ddsim");
+      expect(unchanged).not.toContain("curl");
     }
   });
 

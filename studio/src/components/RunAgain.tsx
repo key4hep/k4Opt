@@ -2,14 +2,15 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { type ChangedFile, type Commands, type Run, runsOf, type Step } from "../results/commands";
 import type { Level } from "../results/levels";
 import { ReadError, type Trial } from "../results/read";
+import { Colored } from "./Colored";
 import { CopyText } from "./CopyText";
 import { Icon } from "./Icon";
 
 /** Where the commands of a file are read from, when they are asked for. */
 export interface Rerun {
   load: () => Promise<Commands>;
-  /** Whether k4opt published them, rather than the reader's own file holding them. */
-  isChecked: boolean;
+  /** Where k4opt published them; `null` for those the reader's own file holds. */
+  address: string | null;
 }
 
 const TITLES: Record<string, string> = { simulation: "Simulate", reconstruction: "Reconstruct" };
@@ -49,7 +50,7 @@ export function RunAgain(props: { level: Level; trial: Trial; rerun: Rerun }) {
             commands={held}
             study={level.results.id}
             path={[...level.results.scope.path, trial.number]}
-            isChecked={rerun.isChecked}
+            address={rerun.address}
           />
         )}
       </details>
@@ -60,13 +61,18 @@ export function RunAgain(props: { level: Level; trial: Trial; rerun: Rerun }) {
 const refusal = (error: unknown) =>
   `Commands not shown: ${error instanceof ReadError ? error.message : "they could not be read"}.`;
 
-function Runs(props: { commands: Commands; study: string; path: number[]; isChecked: boolean }) {
-  const { commands, study, path, isChecked } = props;
+function Runs(props: {
+  commands: Commands;
+  study: string;
+  path: number[];
+  address: string | null;
+}) {
+  const { commands, study, path, address } = props;
   const [chosen, setChosen] = useState<string | null>(null);
   const id = useId();
   let runs: Run[];
   try {
-    runs = runsOf(commands, study, path);
+    runs = runsOf(commands, study, path, address);
   } catch (error) {
     return <p className="note">{refusal(error)}</p>;
   }
@@ -86,21 +92,61 @@ function Runs(props: { commands: Commands; study: string; path: number[]; isChec
       )}
       {run.fault ? (
         <p className="note">No commands: {run.fault}.</p>
+      ) : run.whole !== null ? (
+        <Whole key={run.sample} run={run} text={run.whole} study={study} />
       ) : (
         <Steps key={run.sample} run={run} study={study} />
       )}
       {run.steps.some(({ command }) => command !== null) && (
         <p className="note">
           Same settings. Results also depend on the software, detector and input files.
-          {!isChecked && " These commands are from your file, not checked by k4Opt."}
+          {address === null && " These commands are from your file, not checked by k4Opt."}
         </p>
       )}
     </>
   );
 }
 
+const NIGHTLY = "This nightly build may have been replaced since the run.";
+
+/** The run in one command, which also downloads the files k4Opt changed. */
+function Whole({ run, text, study }: { run: Run; text: string; study: string }) {
+  const { steps } = run;
+  const title = steps.map(({ stage }) => TITLES[stage] ?? stage).join(" and ");
+  return (
+    <>
+      <Command title={title.charAt(0) + title.slice(1).toLowerCase()} text={text} />
+      <Downloads run={run} />
+      {run.isNightly && <p className="note">{NIGHTLY}</p>}
+      {steps.map((step) => (
+        <Reused key={step.stage} step={step} study={study} />
+      ))}
+    </>
+  );
+}
+
+/** The files that `run` downloads, and what is not known of them. */
+function Downloads({ run: { isFetching, files } }: { run: Run }) {
+  if (!isFetching) return null;
+  const fetched = files.filter(({ content }) => content !== null);
+  return (
+    <>
+      <p className="note">Downloads what k4Opt changed: {fetched.map(nameOf).join(", ")}.</p>
+      {fetched.map(
+        (file) =>
+          file.said && (
+            <p key={file.path} className="note">
+              {nameOf(file)}: {file.said}
+            </p>
+          ),
+      )}
+    </>
+  );
+}
+
 function Steps({ run, study }: { run: Run; study: string }) {
-  const { files, check, steps } = run;
+  const { check, steps } = run;
+  const files = run.files.filter((file) => !run.isFetching || file.content === null);
   // nothing to prepare a folder for
   if (steps.every(({ command }) => command === null))
     return steps.map((step) => <Stage key={step.stage} step={step} study={study} />);
@@ -108,9 +154,8 @@ function Steps({ run, study }: { run: Run; study: string }) {
     <ol>
       <li>
         <Command title="Prepare a folder" text={run.prepare} />
-        {run.isNightly && (
-          <p className="note">This nightly build may have been replaced since the run.</p>
-        )}
+        <Downloads run={run} />
+        {run.isNightly && <p className="note">{NIGHTLY}</p>}
       </li>
       {files.length > 0 && (
         <li>
@@ -133,7 +178,6 @@ function Steps({ run, study }: { run: Run; study: string }) {
 
 function Stage({ step, study }: { step: Step; study: string }) {
   const title = TITLES[step.stage] ?? step.stage;
-  const { reused } = step;
   if (step.command === null)
     return (
       <>
@@ -143,20 +187,25 @@ function Stage({ step, study }: { step: Step; study: string }) {
     );
   return (
     <Command title={title} text={step.command}>
-      {reused && (
-        <p className="note">
-          This trial reused the output of trial {reused.trial}
-          {reused.study !== study && " of another level of the study"}.
-        </p>
-      )}
+      <Reused step={step} study={study} />
     </Command>
   );
 }
 
+const Reused = ({ step: { stage, reused }, study }: { step: Step; study: string }) =>
+  reused && (
+    <p className="note">
+      The {stage} was reused from trial {reused.trial}
+      {reused.study !== study && " of another level of the study"}.
+    </p>
+  );
+
+const nameOf = ({ path }: ChangedFile) => path.slice(path.lastIndexOf("/") + 1);
+
 /** One file k4opt changed: to download, or what to change in it by hand. */
 function Changed({ file }: { file: ChangedFile }) {
   const { path, content, said, values } = file;
-  const name = path.slice(path.lastIndexOf("/") + 1);
+  const name = nameOf(file);
   return (
     <div className="changed-file" data-missing={content === null}>
       <code>{path}</code>
@@ -208,7 +257,7 @@ function Command(props: { title: string; text: string; isMinor?: boolean; childr
       </div>
       {/* biome-ignore lint/a11y/noNoninteractiveTabindex: it scrolls, which the keyboard does too */}
       <pre ref={shown} tabIndex={0}>
-        {text}
+        <Colored text={text} language="shell" />
       </pre>
       {children}
     </>

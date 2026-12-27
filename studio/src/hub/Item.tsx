@@ -11,6 +11,8 @@ import {
 } from "react";
 import { writeAsked } from "../catalog/search";
 import { listed } from "../catalog/words";
+import { tokensOf, wordsOf } from "../code";
+import { Tokens } from "../components/Colored";
 import { CopyText } from "../components/CopyText";
 import { Icon } from "../components/Icon";
 import type { Theme } from "../figure/figure";
@@ -21,7 +23,6 @@ import { GeometrySettings, isExplained } from "../map/GeometrySettings";
 import { mapOfPlan, type Plan } from "../map/model";
 import { StudyMap } from "../map/StudyMap";
 import { count } from "../results/format";
-import { tokensOf } from "./code";
 import { type ListLink, linkToHub } from "./link";
 import { DetectorLabel, Prose, Sign } from "./parts";
 import { type Place, usePlace } from "./place";
@@ -632,16 +633,7 @@ function Code(props: {
         </span>
       )}
       <code ref={ref}>
-        {tokens.map(({ part, text }, i) =>
-          part === null ? (
-            text
-          ) : (
-            // biome-ignore lint/suspicious/noArrayIndexKey: the parts of a file never move
-            <span key={i} data-part={part}>
-              {text}
-            </span>
-          ),
-        )}
+        <Tokens tokens={tokens} />
       </code>
     </pre>
   );
@@ -954,11 +946,13 @@ function Command({ text }: { text: string }) {
     <div className="hub-command">
       <div>
         <code ref={code}>
-          {text.split(" ").map((word, i) => (
+          {wordsOf(text).map((word, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: the words of a command never move
             <Fragment key={i}>
               {i > 0 && " "}
-              <span>{word}</span>
+              <span>
+                <Tokens tokens={word} />
+              </span>
             </Fragment>
           ))}
         </code>
