@@ -13,6 +13,7 @@ import yaml
 
 from k4opt.execution import EvaluationSession
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
+from k4opt.terminal import printable
 from tests.support import simulation
 from tests.support.evaluators import cell_count
 from tests.support.problems import statistics
@@ -106,7 +107,10 @@ def test_a_simulation_is_reused_only_for_the_same_set(
     [
         (lambda g: g["set"][0].update(new_value="7*m"), r"geometry: set\[0\] is"),
         (lambda g: g.pop("set"), r"geometry: set must be a list, got NoneType"),
-        (lambda g: g["set"].append(dict(g["set"][0])), r"wrote 2 value\(s\) for geometry\.set"),
+        (
+            lambda g: g["set"].append(dict(g["set"][0])),
+            r"set holds 2 value\(s\), but the problem writes 1",
+        ),
     ],
     ids=["another value", "none recorded", "one too many"],
 )
@@ -129,11 +133,11 @@ def test_a_record_of_a_problem_without_set_may_not_claim_one(
         outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         record = json.loads(json.dumps(outcome.summary))
         record["geometry"]["set"] = []
-        with pytest.raises(RecordError, match=r"the problem has no geometry\.set"):
+        with pytest.raises(RecordError, match=r"the problem writes nothing itself"):
             CheckedRecord.from_summary(session.spec, record)
 
 
-@pytest.mark.parametrize("title", [None, "World size"])
+@pytest.mark.parametrize("title", [None, "World size", "World\x1b[31m"])
 def test_a_dry_run_shows_what_is_written(
     problem_file: Path, fake: simulation.FakeDdsim, title: str | None
 ) -> None:
@@ -151,9 +155,10 @@ def test_a_dry_run_shows_what_is_written(
         preview(study, {RADIUS: 450.0}, implementations=implementations(cell_count())), out
     )
     text = out.getvalue()
+    assert "\x1b" not in text
     assert (
         "Written into the geometry of every candidate\n\n"
-        f"{title or 'geometry.set'}\n"
+        f"{printable(title or 'geometry.set')}\n"
         "  constants.world_side (compact/det_v1/det_v1.xml)\n"
         "    6100*mm -> 2*InnerTracker_Barrel_radius_1 + 1*m"
     ) in text

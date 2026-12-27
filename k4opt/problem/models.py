@@ -837,16 +837,37 @@ def _untitled(item: object) -> object:
 
 
 def _written(geometry: object) -> object:
-    """The ``geometry`` of a definition without what its author says of it: its file and what is
-    written into it, as ``geometry.set`` would write it, or the file alone."""
+    """The ``geometry`` of a definition without what its author says of it: the compact file alone,
+    or with what ``geometry.set`` would write. Only the words are left out: anything else that is
+    not as :meth:`ProblemSpec.to_dict` writes it, as in a damaged record, stays, and differs."""
     if not isinstance(geometry, Mapping):
         return geometry
-    written = geometry.get("set") or {}
-    if "changes" in geometry:
-        written = by_reference(
-            {key: text for change in geometry["changes"] for key, text in change["set"].items()}
-        )
-    return {"file": geometry["file"], "set": written} if written else geometry["file"]
+    found = {key: value for key, value in geometry.items() if key != "description"}
+    if "changes" in found and "set" not in found:
+        values = _merged(found["changes"])
+        if values is None:
+            return found
+        del found["changes"]
+        found["set"] = values
+    return found["file"] if found.keys() == {"file"} else found
+
+
+def _merged(changes: object) -> dict[str, str] | None:
+    """What all of ``changes`` (``geometry.changes`` of a definition) write, ordered by reference;
+    ``None`` if they are not as a problem writes them."""
+    if not isinstance(changes, (list, tuple)) or not changes:
+        return None
+    values: dict[str, str] = {}
+    for change in changes:
+        if not isinstance(change, Mapping) or not change.keys() <= {"title", "description", "set"}:
+            return None
+        written = change.get("set")
+        if not isinstance(written, Mapping) or not written or values.keys() & written.keys():
+            return None
+        values.update(written)
+    if not all(isinstance(key, str) for key in values):
+        return None
+    return by_reference(values)
 
 
 def essential(definition: Mapping[str, object]) -> dict[str, object]:

@@ -203,6 +203,7 @@ def test_an_angle_in_degrees_is_written_deg(problem_doc: dict[str, Any]) -> None
 # --- explained in groups (geometry.changes) -------------------------------------------------
 
 INNER = "constants.InnerTracker_Barrel_radius_0"
+WORLD: dict[str, Any] = {"title": "World", "set": {"world_side": "7*m"}}
 
 
 def explained(doc: dict[str, Any]) -> dict[str, Any]:
@@ -263,6 +264,27 @@ def test_what_the_author_says_is_no_part_of_what_two_problems_are_compared_by(
     assert essential(parse_problem(other).to_dict()) != essential(grouped.to_dict())
 
 
+@pytest.mark.parametrize(
+    "damaged",
+    [
+        {"set": {"world_side": "7*m"}},
+        {"file": MINI_COMPACT, "changes": []},
+        {"file": MINI_COMPACT, "changes": ["x"]},
+        {"file": MINI_COMPACT, "changes": [{"title": "World", "set": ["world_side"]}]},
+        {"file": MINI_COMPACT, "changes": [WORLD], "set": {}},
+        {"file": MINI_COMPACT, "changes": [WORLD, WORLD]},
+        {"file": MINI_COMPACT, "changes": [WORLD | {"later": 1}]},
+        {"file": MINI_COMPACT, "changes": [WORLD], "later": 1},
+    ],
+)
+def test_a_damaged_or_later_geometry_is_another_one(
+    problem_doc: dict[str, Any], damaged: dict[str, Any]
+) -> None:
+    geometry = {"file": MINI_COMPACT, "changes": [WORLD]}
+    definition = parse_problem(problem_doc | {"geometry": geometry}).to_dict()
+    assert essential(definition | {"geometry": damaged}) != essential(definition)
+
+
 def test_a_description_alone_changes_nothing(problem_doc: dict[str, Any]) -> None:
     alone = parse_problem(problem_doc | {"geometry": MINI_COMPACT})
     said = {"file": MINI_COMPACT, "description": "As it is."}
@@ -276,9 +298,6 @@ def test_two_changes_may_have_one_title(problem_doc: dict[str, Any]) -> None:
     doc = explained(problem_doc)
     doc["geometry"]["changes"][1]["title"] = "World size"
     assert len(parse_problem(doc).geometry_changes) == 2
-
-
-WORLD = {"title": "World", "set": {"world_side": "7*m"}}
 
 
 @pytest.mark.parametrize(

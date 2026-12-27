@@ -291,7 +291,7 @@ class Baseline:
         written = thaw(geometry.provenance.get("set", ()))
         if written != self.set_targets():
             raise ProvenanceError(
-                f"geometry: it wrote {written!r} for the problem's geometry.set, but the session "
+                f"geometry: it wrote {written!r} for every candidate, but the session "
                 f"resolved it as {self.set_targets()!r}"
             )
 

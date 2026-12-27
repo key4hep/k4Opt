@@ -13,7 +13,7 @@ from k4opt.optimization._evaluate import Preview
 from k4opt.problem.models import FileDestination, GeometryDestination, StageDestination
 from k4opt.problem.plan import Kind
 from k4opt.record.write import peak_memory
-from k4opt.terminal import size
+from k4opt.terminal import printable, size
 
 
 def _value(value: object, unit: object) -> str:
@@ -90,7 +90,7 @@ def render_preview(preview: Preview, out: TextIO) -> None:
         targets = dict(zip(spec.geometry_set, preview.set_targets, strict=True))
         groups = [(change.title, change.values) for change in spec.geometry_changes]
         for title, values in groups or [("geometry.set", spec.geometry_set)]:
-            lines.append(title)
+            lines.append(printable(title))
             for reference, text in values.items():
                 target = targets[reference]
                 lines.append(f"  {target.target} ({target.file})")
