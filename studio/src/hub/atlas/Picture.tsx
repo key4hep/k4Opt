@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { CORES, POINT } from "./ink";
 import { connectedTo, type Mark, type Network } from "./network";
 
 const WIDTH = 304;
@@ -40,15 +41,13 @@ export function Picture({ network, chosen }: { network: Network; chosen: string 
         >
           {mark.key === chosen && <circle className="halo" r={r + 5} />}
           <circle r={r} />
-          {mark.kind !== "study" && <circle className="hole" r={r * HOLES[mark.kind]} />}
-          {mark.kind === "samples" && <circle r={r * 0.5} />}
+          {mark.kind !== "study" && <circle className="core" r={r * CORES[mark.kind]} />}
+          {mark.kind === "samples" && <circle r={r * POINT} />}
         </g>
       ))}
     </svg>
   );
 }
-
-const HOLES = { problem: 0.66, samples: 0.8, evaluator: 0.36 };
 
 function pictureOf(network: Network, chosen: string) {
   const { steps, lines } = connectedTo(network, chosen);

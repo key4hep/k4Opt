@@ -32,6 +32,10 @@
   --tone-2: #cf3f74;
   --tone-3: #14809a;
   --tone-4: #7a7a12;
+  --far: #fff;
+  --light: 70%;
+  --gap: 75%;
+  --hole: 85%;
 
   position: relative;
   flex: 1;
@@ -41,7 +45,7 @@
 /* brighter than beside text: here they are marks */
 :root[data-theme="light"] .atlas {
   --study: #2b67f6;
-  --problem: #2b3444;
+  --problem: #7c4ff0;
   --samples: #e8680c;
   --evaluator: #069a83;
 }
@@ -55,6 +59,10 @@
   --tone-2: #d3819f;
   --tone-3: #76abb6;
   --tone-4: #a3a56e;
+  --far: #000;
+  --light: 75%;
+  --gap: 60%;
+  --hole: 70%;
 }
 /* the footer would make the blue of the paper stronger */
 :root[data-theme="light"] .app:has(> :is(.atlas, .hub-list)) .footer {
@@ -151,7 +159,7 @@
   transition: width 0.22s cubic-bezier(0.2, 0.8, 0.3, 1);
 }
 .atlas-find:is(:focus-within, [data-asked="true"]) {
-  width: 440px;
+  width: 340px; /* as the panel */
   border-radius: 14px;
   box-shadow: var(--shadow);
 }
@@ -168,8 +176,7 @@
   transition: height 0.22s cubic-bezier(0.2, 0.8, 0.3, 1);
 }
 .atlas-find:is(:focus-within, [data-asked="true"]) label {
-  height: 44px;
-  padding-inline: 16px;
+  height: 36px;
 }
 .atlas-find .icon {
   flex: none;
@@ -184,9 +191,6 @@
   background: none;
   color: var(--text);
   font: inherit;
-}
-.atlas-find:is(:focus-within, [data-asked="true"]) input {
-  font-size: 15px;
 }
 .atlas-find ::placeholder {
   color: var(--muted);
@@ -242,7 +246,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.atlas-found strong {
+.atlas-found a strong {
+  display: -webkit-box;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   font-weight: 450;
   line-height: 19px;
 }
@@ -280,39 +288,44 @@
   font-size: 12.5px;
 }
 
-/* The marks of the kinds: disc, ring, target and donut, as ink.ts draws them */
+/* The marks of the kinds, as ink.ts draws them: a disc with a middle in a tone of its color */
+.atlas [data-kind] {
+  --point: -5%;
+  --size: 0%;
+}
+.atlas [data-kind="study"] {
+  --k: var(--study);
+  --core: var(--k);
+}
+.atlas [data-kind="problem"] {
+  --k: var(--problem);
+  --core: color-mix(in srgb, #fff var(--light), var(--k));
+  --size: 50%;
+}
+.atlas [data-kind="samples"] {
+  --k: var(--samples);
+  --core: color-mix(in srgb, var(--far) var(--gap), var(--k));
+  --size: 72%;
+  --point: 46%;
+}
+.atlas [data-kind="evaluator"] {
+  --k: var(--evaluator);
+  --core: color-mix(in srgb, var(--far) var(--hole), var(--k));
+  --size: 40%;
+}
 .atlas .sign {
   flex: none;
-  box-sizing: border-box;
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   margin: 0;
   border-radius: 50%;
-  background: none;
-  color: var(--k);
+  background: radial-gradient(
+    circle closest-side,
+    var(--k) var(--point),
+    var(--core) calc(var(--point) + 5%) var(--size),
+    var(--k) calc(var(--size) + 5%)
+  );
 }
-.atlas .sign[data-kind="study"] {
-  --k: var(--study);
-
-  background: var(--k);
-}
-.atlas .sign[data-kind="problem"] {
-  --k: var(--problem);
-
-  border: 2.5px solid;
-}
-.atlas .sign[data-kind="samples"] {
-  --k: var(--samples);
-
-  border: 1.5px solid;
-  background: radial-gradient(circle, var(--k) 45%, transparent 52%);
-}
-.atlas .sign[data-kind="evaluator"] {
-  --k: var(--evaluator);
-
-  border: 4.5px solid;
-}
-
 .atlas > .atlas-panel {
   z-index: 1;
   top: 62px;
@@ -423,18 +436,6 @@
   border-radius: 10px;
   background: color-mix(in srgb, var(--bg) 55%, transparent);
 }
-.atlas-picture [data-kind="study"] {
-  --k: var(--study);
-}
-.atlas-picture [data-kind="problem"] {
-  --k: var(--problem);
-}
-.atlas-picture [data-kind="samples"] {
-  --k: var(--samples);
-}
-.atlas-picture [data-kind="evaluator"] {
-  --k: var(--evaluator);
-}
 .atlas-picture path {
   fill: none;
   stroke: var(--k);
@@ -448,8 +449,8 @@
 .atlas-picture circle {
   fill: var(--k);
 }
-.atlas-picture .hole {
-  fill: var(--lift);
+.atlas-picture .core {
+  fill: var(--core);
 }
 .atlas-picture .halo {
   opacity: 0.22;
@@ -708,6 +709,7 @@
   }
   .atlas .sign[data-kind] {
     --k: CanvasText;
+    --core: Canvas;
 
     forced-color-adjust: none;
   }

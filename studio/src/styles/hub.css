@@ -12,13 +12,13 @@
 /* The colors of the kinds, the same in the list, on the pages and on the map */
 :is(.hub, .atlas) {
   --study: #2f6be6;
-  --problem: #3c4653;
+  --problem: #7650d8;
   --samples: #c2600c;
   --evaluator: #0a8a7b;
 }
 :root[data-theme="dark"] :is(.hub, .atlas) {
   --study: #7fb0ff;
-  --problem: #eef2f7;
+  --problem: #b3a4ff;
   --samples: #ffb267;
   --evaluator: #4fe0c4;
 }
@@ -460,7 +460,7 @@ aside .hub-section > h2 + * {
   gap: 6px;
 }
 .hub-label {
-  --k: var(--problem);
+  --k: var(--muted);
 
   padding: 3px 10px;
   border: 1px solid color-mix(in srgb, var(--k) 30%, var(--border));

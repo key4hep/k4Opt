@@ -798,7 +798,7 @@ export class Engine {
         if (mark.isUnused) continue;
         const { x, y } = dotAt(dot, frame);
         const r = dotSize(dot, frame) * (isCommon(mark) ? 5 : 4.2) + 3;
-        g.globalAlpha = shown * (mark.kind === "problem" ? 0.35 : 0.75);
+        g.globalAlpha = shown * (mark.kind === "problem" ? 0.5 : 0.75);
         g.drawImage(ink.glows[mark.kind], x - r, y - r, 2 * r, 2 * r);
       }
       g.globalCompositeOperation = "source-over";

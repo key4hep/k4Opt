@@ -457,7 +457,7 @@ test("the search is small, and grows while it is used", async ({ page }) => {
   const width = async () => (await page.locator(".atlas-find").boundingBox())?.width ?? 0;
   expect(await width()).toBeLessThan(250);
   await find(page).click();
-  await expect.poll(width).toBeGreaterThan(400);
+  await expect.poll(width).toBeGreaterThan(330);
   await map(page).focus();
   await expect.poll(width).toBeLessThan(250);
 });
