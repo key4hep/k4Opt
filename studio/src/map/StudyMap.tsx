@@ -841,6 +841,7 @@ function Canvas({ model, lit, selected, onSelect, theme, isShown, isInPage }: Ca
             zoomOnScroll={!isInPage}
             disableKeyboardA11y
             forceColorMode={theme}
+            proOptions={{ hideAttribution: true }}
             onPaneClick={() => onSelect(null)}
             onInit={() => setReady(true)}
             onMoveStart={(event) => {
