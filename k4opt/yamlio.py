@@ -134,11 +134,13 @@ class Composed:
     """A composed document: its plain ``data``, the files it was read from (``sources``, each
     once by each name it was read as, in the order they were read, the entry first) and where
     each of its mappings and lists was written (``origins``, by the place a reader names it:
-    ``samples.pi0``, ``evaluators[2]``)."""
+    ``samples.pi0``, ``evaluators[2]``). ``includes`` holds which file includes which, each pair
+    once, by the names of the sources."""
 
     data: object
     sources: tuple[Source, ...]
     origins: Mapping[str, tuple[str, int]] = field(default_factory=dict)
+    includes: tuple[tuple[str, str], ...] = ()
 
     def origin(self, where: str | None) -> tuple[str, int] | None:
         """The file and line the value at ``where`` was written in: of the innermost mapping or
@@ -235,6 +237,7 @@ class _Composer:
         # each file by every name it was read as: one file included under two names is both
         self.sources: dict[tuple[str, str], Source] = {}
         self.origins: dict[str, tuple[str, int]] = {}
+        self.includes: dict[tuple[str, str], None] = {}  # which file includes which, in order
         self.nodes = 0
 
     def load(
@@ -342,6 +345,7 @@ class _Composer:
         real = os.path.realpath(path)
         try:  # what fails in the file included, its reading too, says where it was included
             data, loader = self.load(path, reference, chain)
+            self.includes.setdefault((name, reference))
             return self.walk(data, where, reference, loader, (*chain, real), active)
         except CompositionError as exc:
             raise CompositionError(f"{exc}\n  included at {at}") from None
@@ -432,4 +436,9 @@ def compose(entry: str | os.PathLike[str], root: str | os.PathLike[str]) -> Comp
         raise CompositionError(
             f"{name}: nested too deeply (its includes, or the values they hold)"
         ) from None
-    return Composed(value, tuple(composer.sources.values()), dict(composer.origins))
+    return Composed(
+        value,
+        tuple(composer.sources.values()),
+        dict(composer.origins),
+        tuple(composer.includes),
+    )

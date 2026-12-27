@@ -52,6 +52,7 @@ class Hub:
     tracked: frozenset[str]
     titles: Mapping[str, str] = field(default_factory=dict)
     labels: Mapping[str, list[str]] = field(default_factory=dict)
+    added: Mapping[str, str] = field(default_factory=dict)  # the day each file was first committed
     warnings: list[str] = field(default_factory=list)
 
     def files(self, directory: str, name: str) -> list[str]:
@@ -95,6 +96,29 @@ def _git(root: Path, *arguments: str) -> str:
     return done.stdout
 
 
+def _added(root: Path) -> dict[str, str]:
+    """The day each file was first committed (``2026-12-05``), also under an earlier name. Empty for
+    a checkout without its whole history, which cannot say it."""
+    if _git(root, "rev-parse", "--is-shallow-repository").strip() != "false":
+        return {}
+    # oldest first; one walk for all files: 'git log --follow' takes a copy for a renamed file
+    listed = _git(
+        root, "-c", "log.showSignature=false", "log", "--reverse", "--topo-order", "--date=short",
+        "--format=%x01%cd", "--name-status", "--find-renames", "--diff-filter=AR", "-z",
+    )  # fmt: skip
+    added: dict[str, str] = {}
+    for commit in listed.split("\x01")[1:]:
+        day, *changes = (part.strip("\n") for part in commit.split("\0"))
+        parts = iter(part for part in changes if part)
+        for status in parts:
+            path = next(parts)
+            first = day
+            if status.startswith("R"):
+                first, path = added.pop(path, day), next(parts)
+            added.setdefault(path, first)
+    return added
+
+
 def open_hub(root: Path) -> Hub:
     """The checkout ``root``. Its revision comes from git, so a copy without git is refused."""
     root = root.expanduser().resolve()
@@ -112,6 +136,7 @@ def open_hub(root: Path) -> Hub:
         revision=_git(root, "rev-parse", "HEAD").strip(),
         modified=bool(_git(root, "status", "--porcelain", "--untracked-files=no")),
         tracked=tracked,
+        added=_added(root),
     )
     if "titles.yaml" in tracked:
         titles = read_yaml(hub.text("titles.yaml"), "titles.yaml")

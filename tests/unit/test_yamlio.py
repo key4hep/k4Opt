@@ -84,7 +84,9 @@ def test_includes_are_followed_to_any_depth_each_relative_to_the_root(root: Path
     write(root, "c/leaf.yaml", "[1, 2]\n")
     write(root, "b/middle.yaml", "leaf: !include c/leaf.yaml\n")
     entry = write(root, "a/top.yaml", "middle: !include b/middle.yaml\n")
-    assert compose(entry, root).data == {"middle": {"leaf": [1, 2]}}
+    composed = compose(entry, root)
+    assert composed.data == {"middle": {"leaf": [1, 2]}}
+    assert composed.includes == (("a/top.yaml", "b/middle.yaml"), ("b/middle.yaml", "c/leaf.yaml"))
 
 
 def test_a_file_included_twice_is_read_once_and_a_source_once(root: Path) -> None:
@@ -94,6 +96,7 @@ def test_a_file_included_twice_is_read_once_and_a_source_once(root: Path) -> Non
     assert composed.data == {"a": {"value": 1, "unit": "GeV"}, "b": {"value": 1, "unit": "GeV"}}
     assert composed.data["a"] is not composed.data["b"]  # plain data, nothing shared
     assert [s.name for s in composed.sources] == ["p.yaml", "unit.yaml"]
+    assert composed.includes == (("p.yaml", "unit.yaml"),)
 
 
 def test_a_file_included_under_two_names_is_a_source_under_each(root: Path) -> None:
