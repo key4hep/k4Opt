@@ -76,6 +76,15 @@ export interface Evaluator {
   node: MapNode;
 }
 
+/** The file an evaluator is from, as far as it is recorded. */
+export interface SourceFile {
+  sha256: string | null;
+  /** The SHA-256 of the files beside it that it imports. */
+  helpers: string[];
+  commit: string | null;
+  isChanged: boolean;
+}
+
 /** A metric an evaluator declares. */
 export interface Declared {
   stage: string;
@@ -216,7 +225,7 @@ export interface Model {
   /** The class that implements each evaluator. */
   classes: Map<string, string>;
   /** The file each evaluator is from: its SHA-256, and the commit of it, where they are recorded. */
-  sources: Map<string, { sha256: string | null; commit: string | null; isChanged: boolean }>;
+  sources: Map<string, SourceFile>;
   /** The trials the top study recorded, and how many it had. */
   tried: Tried[];
 }
@@ -375,6 +384,7 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
     const said = (value: unknown) => (typeof value === "string" ? value : null);
     sources.set(name, {
       sha256: said(source.sha256),
+      helpers: Object.values(fields(source.helpers ?? {}, `the helpers of ${name}`)).map(String),
       commit: said(revision.commit),
       isChanged: revision.dirty === true,
     });

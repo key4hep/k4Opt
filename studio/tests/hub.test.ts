@@ -540,4 +540,24 @@ describe("an evaluator that a study ran", () => {
     expect(found.get(codeOf(sha256, "Another"))).toBeUndefined();
     expect(found.get(codeOf("0".repeat(64), name))).toBeUndefined();
   });
+
+  it("is another where a file it imports is", () => {
+    const [{ key, file, class: name }] = written.evaluators as [Any];
+    const data = changed((catalog) => {
+      catalog.evaluators[0].helpers = ["evaluators/far.py"];
+      catalog.files["evaluators/far.py"] = { sha256: "a".repeat(64), text: "" };
+    });
+    const sha256 = data.files[file].sha256;
+    const found = evaluatorsByCode(readHub(data));
+    expect(found.get(codeOf(sha256, name, ["a".repeat(64)]))).toBe(key);
+    expect(found.get(codeOf(sha256, name, ["b".repeat(64)]))).toBeUndefined();
+    expect(found.get(codeOf(sha256, name))).toBeUndefined();
+  });
+
+  it("is searched for by what it says of itself and its metrics", () => {
+    const keys = (query: string) => search(indexHub(hub), query).map(({ entry }) => entry.key);
+    expect(keys("particle flow")).toContain("pfo.pi0"); // its first sentence
+    expect(keys("converted in the tracker")).toContain("pfo.pi0"); // how it measures
+    expect(keys("divided by the cell area")).toContain("ecal.channels"); // a metric
+  });
 });

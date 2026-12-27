@@ -103,7 +103,8 @@ function evaluatorRows({ model, thing, things, node, onSelect, reader }: Props):
   const source = model.sources.get(evaluator.title);
   const named = model.classes.get(evaluator.title);
   const shelf = reader?.shelf;
-  const inHub = source?.sha256 && named && shelf?.evaluators.get(codeOf(source.sha256, named));
+  const inHub =
+    source?.sha256 && named && shelf?.evaluators.get(codeOf(source.sha256, named, source.helpers));
   const hub = inHub ? linkToHub({ key: inHub }) : null;
   const decides = model.map.edges
     .filter((e) => e.kind === "measures" && e.source === node.id)
@@ -155,7 +156,7 @@ function evaluatorRows({ model, thing, things, node, onSelect, reader }: Props):
         <a
           href={hub}
           onClick={(event) => isPlain(event) && follow(event, () => shelf?.onGo(hub))}
-          title="k4OptHub has the same file, by its SHA-256."
+          title="k4OptHub has the same code, by its SHA-256."
         >
           View in k4OptHub
         </a>

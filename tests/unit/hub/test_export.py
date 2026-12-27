@@ -57,6 +57,7 @@ class Thing(Evaluator):
     collections = {"hits": Collection("SimCalorimeterHit", default="Hits")}
     settings = {"layers": int, "cut": Quantity("GeV", default=0.5), "window": 2.0}
     metrics = {"energy": Metric("GeV", about="Mean energy per event")}
+    about = "Adds up the energy of all cells."
     artifacts = {"table": "all of it"}
 
     def evaluate(self, request):
@@ -279,6 +280,8 @@ def test_an_evaluator_is_listed_with_what_it_declares(make: Make) -> None:
     assert thing["version"] == "1" and thing["stage"] == "simulation"
     assert thing["helpers"] == ["evaluators/far.py", "evaluators/near.py"]
     assert thing["title"] == "A measurement"  # it declares none: its first sentence
+    assert thing["about"] == "Adds up the energy of all cells."
+    assert thing["summary"] != thing["about"]  # what it measures, by its docstring
     assert thing["applies"] == "**For which calorimeters.** Any."
     assert thing["collections"] == [
         {"name": "hits", "type": "SimCalorimeterHit", "default": "Hits", "about": None}

@@ -133,6 +133,8 @@ export interface Evaluator extends Item {
   class: string;
   helpers: string[];
   summary: string | null;
+  /** How it measures, in the words of the evaluator. */
+  about: string | null;
   /** Which detectors its author says it applies to. */
   applies: string | null;
   /** In the smallest problem that can use it. */
@@ -362,6 +364,7 @@ function evaluator(value: unknown, where: string): Evaluator {
     class: text(held.class, `${where}'s class`),
     helpers: each(held, "helpers", where, text),
     summary: maybe("summary"),
+    about: maybe("about"),
     applies: maybe("applies"),
     map: optional(held.map, `${where}'s map`, plan),
     labels: each(held, "labels", where, (given, at) => {

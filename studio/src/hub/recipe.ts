@@ -33,9 +33,11 @@ export const evaluatorsByCode = (
   hub: Pick<Hub, "evaluators" | "checksums">,
 ): ReadonlyMap<string, string> =>
   new Map(
-    hub.evaluators.flatMap(({ key, file, class: name }) => {
-      const sha256 = hub.checksums.get(file);
-      return sha256 === undefined ? [] : [[codeOf(sha256, name), key] as const];
+    hub.evaluators.flatMap(({ key, file, class: name, helpers }) => {
+      const [sha256, ...others] = [file, ...helpers].map((path) => hub.checksums.get(path));
+      const known = others.filter((other) => other !== undefined);
+      if (sha256 === undefined || known.length < others.length) return [];
+      return [[codeOf(sha256, name, known), key] as const];
     }),
   );
 
