@@ -353,7 +353,7 @@ main.study[data-view="results"] > .map {
   border-radius: 8px;
   background: var(--sunken);
 }
-.views :is(button, a) {
+.views button {
   height: 24px;
   padding: 0 12px;
   border: 0;
@@ -361,13 +361,12 @@ main.study[data-view="results"] > .map {
   background: none;
   color: var(--muted);
   font: 500 12.5px / 1 var(--font);
-  text-decoration: none;
   cursor: pointer;
 }
-.views :is(button, a):hover:not(:disabled) {
+.views button:hover:not(:disabled) {
   color: var(--text);
 }
-.views :is([aria-pressed="true"], [aria-current]) {
+.views [aria-pressed="true"] {
   background: var(--surface);
   box-shadow:
     0 0 0 1px var(--border),

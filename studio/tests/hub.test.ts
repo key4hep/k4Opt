@@ -266,18 +266,14 @@ describe("an address of the Hub", () => {
   it.each([
     ["", null],
     ["?q=photon", null],
-    ["?hub", { view: "map", focus: null, kind: null }],
-    ["?hub=", { view: "map", focus: null, kind: null }],
-    ["?hub&kind=study", { query: "", kind: "study" }],
+    ["?hub", { query: "", kind: "study" }],
+    ["?hub=", { query: "", kind: "study" }],
     ["?hub&kind=samples", { query: "", kind: "samples" }],
     ["?hub&kind=other", { query: "", kind: "study" }],
     ["?hub&q=photon+energy", { query: "photon energy", kind: null }],
     ["?hub&q=photon&kind=study", { query: "photon", kind: "study" }],
     ["?hub=calo.photon", { key: "calo.photon" }],
     ["?hub=studies%2Fcld%2Fpi0", { key: "studies/cld/pi0" }],
-    ["?hub&view=groups", { view: "groups", focus: null, kind: null }],
-    ["?hub&view=map&focus=a.b", { view: "map", focus: "a.b", kind: null }],
-    ["?hub&view=other", { view: "map", focus: null, kind: null }],
     ["?study=x&hub=calo.photon", null], // links to results stay what they are
   ])("%s", (address, link) => {
     expect(readHubLink(address)).toEqual(link);
@@ -290,10 +286,6 @@ describe("an address of the Hub", () => {
       { query: "γ & π⁰ 50%", kind: null },
       { query: "photon", kind: "study" },
       { key: "problems/a+b.yaml" },
-      { view: "map", focus: null, kind: null },
-      { view: "map", focus: null, kind: "samples" },
-      { view: "map", focus: "problems/a+b.yaml", kind: null },
-      { view: "columns", focus: null, kind: "samples" },
     ];
     for (const link of links) expect(readHubLink(linkToHub(link))).toEqual(link);
   });

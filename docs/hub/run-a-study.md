@@ -19,7 +19,7 @@ describes.
 
 ## Choose a study
 
-Find one in [the Hub of k4Opt Studio](https://k4opt-dashboard.app.cern.ch/?hub&kind=study). Its README gives the
+Find one in [the Hub of k4Opt Studio](https://k4opt-dashboard.app.cern.ch/?hub). Its README gives the
 question, what it varies and what it measures, its validation, and how long it takes. Read it first:
 it says what the study's numbers do and do not mean.
 

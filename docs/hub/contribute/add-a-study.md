@@ -35,7 +35,7 @@ When a design change needs a change in the detector construction code, propose i
 
 ## The README
 
-[The Hub in k4Opt Studio](https://k4opt-dashboard.app.cern.ch/?hub&kind=study) shows the study's title, question and status
+[The Hub in k4Opt Studio](https://k4opt-dashboard.app.cern.ch/?hub) shows the study's title, question and status
 from the README, and links to the rest. Start it with its topics,
 its title and its status:
 
