@@ -326,6 +326,7 @@ export class Engine {
   }
 
   private point(key: string | null) {
+    clearTimeout(this.wait); // the keys went on from where the pointer is
     this.pointed = key;
     this.connect();
     this.wake();
@@ -499,7 +500,7 @@ export class Engine {
       dot.shown = near(dot.shown, isOn ? 1 : 0.13, 90, 0.01);
       dot.named = near(dot.named, dot.side ? 1 : 0, 90, 0.01);
     }
-    const isFresh = connected !== null && now - this.connectedAt < 400;
+    const isFresh = connected !== null && !isStill && now - this.connectedAt < 400;
     if (isBusy || this.isChanged || isFresh) this.draw(now, isBusy);
     this.isChanged = isBusy;
     if (this.run(now) || isFresh) isBusy = true;
