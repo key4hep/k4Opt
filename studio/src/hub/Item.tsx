@@ -132,7 +132,7 @@ export function Item({ hub, entry, theme, list, onList, onPlace, onGo }: Props) 
               {entry.title}
             </h1>
           </div>
-          <ToConnections hub={hub} entry={entry} />
+          <ToConnections hub={hub} entry={entry} onGo={onGo} />
           <Lead hub={hub} entry={entry} onGo={onGo} />
           {entry.kind === "problem" && <Varies problem={entry} />}
         </header>
@@ -330,7 +330,9 @@ function Section(props: { title: string; about?: ReactNode; id?: string; childre
 const CONNECTIONS = "connections";
 
 /** Says how the entry is connected, and leads to the section on it. */
-function ToConnections({ hub, entry }: { hub: Hub; entry: Entry }) {
+function ToConnections(props: { hub: Hub; entry: Entry; onGo: (search: string) => void }) {
+  const { hub, entry, onGo } = props;
+  const map = linkToHub({ view: "map", focus: entry.key, kind: null });
   // no link to #connections: a step of the history is another page of the Hub
   const go = () => {
     const section = document.getElementById(CONNECTIONS);
@@ -338,9 +340,20 @@ function ToConnections({ hub, entry }: { hub: Hub; entry: Entry }) {
     section?.scrollIntoView();
   };
   return (
-    <button type="button" className="hub-jump" onClick={go}>
-      {connectedText(hub, entry)}
-    </button>
+    <p className="hub-jumps">
+      <button type="button" className="hub-jump" onClick={go}>
+        {connectedText(hub, entry)}
+      </button>
+      <a
+        className="hub-jump"
+        href={map}
+        onClick={(event) => {
+          if (isPlain(event)) follow(event, () => onGo(map));
+        }}
+      >
+        Show on the map
+      </a>
+    </p>
   );
 }
 

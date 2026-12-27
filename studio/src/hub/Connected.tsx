@@ -68,14 +68,25 @@ const StudyRows = ({ uses }: { uses: StudyUse[] }) =>
   ));
 
 /** The problems that use samples or an evaluator, with their studies. */
-export function UsedIn({ hub, entry }: { hub: Hub; entry: SampleFile | Evaluator }) {
+export function UsedIn(props: {
+  hub: Hub;
+  entry: SampleFile | Evaluator;
+  /** Whether it stands on the page of the entry, which also says how to use it. */
+  isOnPage?: boolean;
+}) {
+  const { hub, entry, isOnPage = true } = props;
   const { problems, samples } = usesOf(hub, entry.key);
   return (
     <>
       {problems.length === 0 && (
         <p className="hub-hint">
-          No problem in the Hub uses {entry.kind === "samples" ? "them" : "it"} yet. <em>Use it</em>{" "}
-          shows what to write.
+          No problem in the Hub uses {entry.kind === "samples" ? "them" : "it"} yet.
+          {isOnPage && (
+            <>
+              {" "}
+              <em>Use it</em> shows what to write.
+            </>
+          )}
         </p>
       )}
       {problems.length + samples.length > 0 && (

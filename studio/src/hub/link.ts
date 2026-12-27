@@ -9,7 +9,18 @@ export interface ListLink {
   query: string;
   kind: Kind | null;
 }
-export type HubLink = { key: string } | ListLink;
+
+/** The ways to arrange the map of the Hub. */
+export const ARRANGEMENTS = ["map", "columns", "groups"] as const;
+export type Arrangement = (typeof ARRANGEMENTS)[number];
+
+/** The map: the entry that is chosen in it, and the kind that is highlighted. */
+export interface MapLink {
+  view: Arrangement;
+  focus: string | null;
+  kind: Kind | null;
+}
+export type HubLink = { key: string } | ListLink | MapLink;
 
 /** What `search`, the query of an address, shows of the Hub; `null` if it is not of the Hub. A link to
  * a study's results is one, whatever else it says. */
@@ -20,11 +31,19 @@ export function readHubLink(search: string): HubLink | null {
   if (key !== "") return { key };
   const query = asked.get("q") ?? "";
   const kind = ORDER.find((each) => each === asked.get("kind")) ?? null;
+  const view = ARRANGEMENTS.find((each) => each === asked.get("view"));
+  if (view) return { view, focus: asked.get("focus") || null, kind };
   return { query, kind: kind ?? (query.trim() === "" ? "study" : null) };
 }
 
 export function linkToHub(link: HubLink): string {
   if ("key" in link) return `?${new URLSearchParams({ hub: link.key })}`;
+  if ("view" in link) {
+    const said = new URLSearchParams({ view: link.view });
+    if (link.focus !== null) said.set("focus", link.focus);
+    if (link.kind !== null) said.set("kind", link.kind);
+    return `?hub&${said}`;
+  }
   const { query, kind } = link;
   const said = new URLSearchParams();
   if (query !== "") said.set("q", query);
