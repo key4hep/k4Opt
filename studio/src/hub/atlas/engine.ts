@@ -147,6 +147,7 @@ export class Engine {
     private canvas: HTMLCanvasElement,
     private light: HTMLCanvasElement,
     private network: Network,
+    day: Network,
     look: Look,
     private events: Events,
     spot: Spot | null,
@@ -170,6 +171,7 @@ export class Engine {
       ...{ size: network.size, isColumns: look.view === "columns" },
     };
     this.plan = planOf(network, look.view);
+    this.showDay(day);
     this.measure();
     this.connect();
     this.arrange(true);
@@ -345,8 +347,8 @@ export class Engine {
   /** The chosen entry with all that is connected to it. */
   private around() {
     const { chosen } = this.look;
-    if (chosen === null || !this.byKey.has(chosen)) return this.dots;
-    const { steps } = connectedTo(this.network, chosen);
+    if (chosen === null || !this.today.byKey.has(chosen)) return this.dots;
+    const { steps } = connectedTo(this.today, chosen);
     return this.dots.filter(({ mark: { key } }) => key === chosen || steps.has(key));
   }
 

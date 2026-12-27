@@ -129,6 +129,7 @@ export function Atlas(props: Props) {
       canvas.current,
       light.current,
       network,
+      present,
       look,
       {
         onChoose: (key) => latest.current.choose(key),
