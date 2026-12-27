@@ -177,13 +177,13 @@ function evaluatorRows({ model, thing, things, node, onSelect }: Props): Row[] {
   ];
 }
 
-/** `value` of the parameter `name`, as the results write it. */
-function valueText(study: Results, trial: Trial, name: string): string {
+/** The value of the parameter `name`, as the results write it, or with every digit. */
+function valueText(study: Results, trial: Trial, name: string, isExact = false): string {
   const parameter = study.parameters.find((p) => p.name === name);
   const value = trial.candidate.get(name) ?? parameter?.held;
   return parameter === undefined || value === undefined || value === null
     ? ""
-    : parameterText(parameter, value);
+    : parameterText(isExact ? { ...parameter, isCategorical: true } : parameter, value);
 }
 
 /** What tells the trial from the others of its study: `ECAL cell size 5.1 mm · Hit threshold 0.5`;
@@ -234,7 +234,7 @@ function TrialPicker({ place, reader }: { place: Place; reader: Reader }) {
   );
 }
 
-/** What the trial set of this task, and what became of it. */
+/** What the trial set of this task, with every digit, and what became of it. */
 function trialRows(model: Model, id: string, name: string, place: Place): Row[] {
   const { study, trial } = place;
   if (trial === null) return [];
@@ -247,7 +247,7 @@ function trialRows(model: Model, id: string, name: string, place: Place): Row[] 
         // `Tool.Parameters[Option]` is called by the option, with the whole name below its value
         what?.match(/\[([^[\]]+)\]$/)?.[1] ?? what ?? "",
         <>
-          {valueText(study, trial, parameter ?? "")}
+          {valueText(study, trial, parameter ?? "", true)}
           {what?.endsWith("]") && <small>{what.replace(/(\.Parameters)?\[[^[\]]+\]$/, "")}</small>}
         </>,
       ],

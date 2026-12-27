@@ -141,6 +141,20 @@ describe("the details of a stage", () => {
     expect(text).toContain("Options file CLDReconstruction.py");
   });
 
+  it("give that value with every digit, and the summary of the trial rounded", () => {
+    const close = structuredClone(grid);
+    const [name] = Object.entries<Any>(close.trials[4].candidate).find(([, v]) => v === 0.5) ?? [];
+    for (const [n, value] of [
+      [4, 0.50001],
+      [5, 0.50002],
+    ] as const) {
+      close.trials[n].candidate[name ?? ""] = value;
+      const { text } = pageOf(close, "0/pi0_50gev/reconstruction", [[close.study.id, n]]);
+      expect(text).toContain(`ECalMipThreshold ${value} MyDDMarlinPandora_10ns`);
+      expect(text).toMatch(/Pandora ECAL hit threshold 0\.5 /);
+    }
+  });
+
   it("count every study of a level", () => {
     const { reader } = readerOf(read("nested"));
     const tally = tallyOf(reader.levels, 2, ["gamma/simulation"]);
