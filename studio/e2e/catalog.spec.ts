@@ -477,7 +477,7 @@ test("the choice of another study fits a phone", async ({ page }) => {
   await publish(page, { ...catalog, studies: [{ ...quickstart, title: "Cells" }, synthetic] });
   await page.goto(`./?study=${quickstart.id}`);
   await page.locator(".chooser").click();
-  const box = await page.locator(".menu").boundingBox();
+  const box = await page.getByRole("dialog", { name: "Find another study" }).boundingBox();
   expect(box?.x).toBeGreaterThanOrEqual(0);
   expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
 });

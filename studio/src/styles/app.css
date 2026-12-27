@@ -1588,6 +1588,47 @@ code {
 .recipe:hover {
   color: var(--accent);
 }
+button.recipe {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  cursor: pointer;
+}
+button.recipe .icon {
+  width: 11px;
+  height: 11px;
+}
+.sheet.changes {
+  width: min(440px, calc(100vw - 24px));
+  padding: 14px 18px 16px;
+}
+.changes h2 {
+  margin: 14px 0 3px;
+  font-size: 13px;
+}
+.changes h2 span {
+  color: var(--muted);
+  font-weight: 400;
+}
+.changes ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.changes li {
+  padding: 2px 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.changes a {
+  color: inherit;
+  text-underline-offset: 2px;
+}
 /* The choice of a study */
 .chooser {
   display: inline-flex;

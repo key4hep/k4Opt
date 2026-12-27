@@ -55,6 +55,14 @@ export interface Study extends Item {
 
 export type Reach = { parameter: string } & ({ values: Scalar[] } | { range: [number, number] });
 
+export interface Level {
+  searches: Reach[];
+  strategy: string | null;
+  /** The file each setting of a strategy of its own names; `null` for one not in k4OptHub. */
+  strategyFiles: Map<string, string | null>;
+  trials: number | null;
+}
+
 export interface Configuration {
   name: string;
   title: string | null;
@@ -67,10 +75,12 @@ export interface Configuration {
   events: Map<string, number>;
   fixed: Map<string, Scalar>;
   /** The study itself, and each level tuned within its trials. */
-  levels: { searches: Reach[]; strategy: string | null; trials: number | null }[];
+  levels: Level[];
   objectives: { binding: string; metric: string; title: string | null; direction: string }[];
   commands: string[];
   map: Plan | null;
+  /** The files it is made of besides those of its problem. */
+  files: string[];
 }
 
 export interface Problem extends Item {
@@ -85,6 +95,8 @@ export interface Problem extends Item {
   includes: string[];
   bindings: Binding[];
   map: Plan | null;
+  /** Every file it is made of, those of its evaluators, too. */
+  files: string[];
 }
 
 export interface Parameter {
@@ -253,6 +265,7 @@ function configuration(value: unknown, where: string): Configuration {
       return {
         searches: each(found, "searches", at, reach),
         strategy: optional(found.strategy, at, text),
+        strategyFiles: map(found.strategyFiles ?? {}, at, (file, of) => optional(file, of, text)),
         trials: optional(found.trials, at, finite),
       };
     }),
@@ -266,6 +279,7 @@ function configuration(value: unknown, where: string): Configuration {
       };
     }),
     commands: each(held, "commands", where, text),
+    files: each(held, "files", where, text),
   };
 }
 
@@ -346,6 +360,7 @@ function problem(value: unknown, where: string): Problem {
     sampleFiles: others(held, "sampleFiles", where),
     includes: others(held, "includes", where),
     bindings: each(held, "bindings", where, binding),
+    files: each(held, "files", where, text),
     map: optional(held.map, `${where}'s map`, plan),
   };
 }
@@ -476,5 +491,5 @@ export const entriesOf = (hub: Hub): Entry[] => [
 ];
 
 /** The page of `file` on GitHub, as the catalog describes it. */
-export const sourceOf = (hub: Hub, file: string) =>
+export const sourceOf = (hub: Pick<Hub, "repository" | "revision">, file: string) =>
   `${hub.repository}/blob/${hub.revision}/${file.split("/").map(encodeURIComponent).join("/")}`;

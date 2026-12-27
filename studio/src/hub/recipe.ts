@@ -2,6 +2,8 @@
 // its evaluators, found by their code alone.
 
 import { fetchHub } from "../publication";
+import type { Fields } from "../results/read";
+import { type Comparison, compare } from "./compare";
 import { studiesOf } from "./connections";
 import { codeOf } from "./link";
 import { type Hub, readHub } from "./read";
@@ -48,6 +50,14 @@ export const evaluatorsByCode = (
 /** `evaluatorsByCode` of what k4OptHub publishes; none while that is out of reach. */
 export const findEvaluators = (): Promise<ReadonlyMap<string, string>> =>
   heldHub().then(evaluatorsByCode, () => new Map());
+
+/** How the files of the run that recorded `study` compare with k4OptHub; `null` while that is out of
+ * reach. */
+export const findComparison = (study: Fields): Promise<Comparison | null> =>
+  heldHub().then(
+    (hub) => compare(hub, study),
+    () => null,
+  );
 
 /** `recipeOf` in what k4OptHub publishes; `null` also while that is out of reach. */
 export const findRecipe = (problem: string): Promise<string | null> =>
