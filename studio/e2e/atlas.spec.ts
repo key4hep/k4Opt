@@ -508,6 +508,11 @@ test("what is picked in the search stays picked while days are played", async ({
     "data-key",
     before[1] ?? "",
   );
+  // the list it leads to is of today
+  const all = page.getByRole("link", { name: /^All \d+ matches/ });
+  const said = await all.textContent();
+  await day(1);
+  await expect(all).toHaveText(said ?? "");
 });
 
 test("a long group shows its first entries, and all when asked", async ({ page }) => {
@@ -545,4 +550,62 @@ test("a press stops the map where it is, and keeps the choice", async ({ page })
   await expect(panel(page)).toBeVisible();
   await page.clock.runFor(1500);
   expect((await spot()).zoom).toBeCloseTo(caught.zoom, 3);
+});
+
+test("the wheel loses nothing of a fast swipe, is soft in lines, and catches a thrown map", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await publish(page, many);
+  await page.goto("./?hub");
+  await expect(map(page)).toBeVisible();
+  await page.clock.pauseAt(Date.now() + 60_000);
+  const spot = async () => {
+    await page.clock.runFor(2000);
+    return page.evaluate(() => history.state?.spot);
+  };
+  const showAll = async () => {
+    await page.getByRole("button", { name: "Show all" }).click();
+    return spot();
+  };
+  const wheel = (deltaY: number, deltaMode = 0) =>
+    map(page).dispatchEvent("wheel", { deltaY, deltaMode, clientX: 640, clientY: 360 });
+  const all = await spot();
+
+  const swipe = [20, 40, 70, 90, 80, 45, 30, 15];
+  for (const by of swipe) {
+    await wheel(-by);
+    await page.clock.runFor(16);
+  }
+  const asked = Math.exp(0.0016 * swipe.reduce((sum, by) => sum + by, 0));
+  expect((await spot()).zoom / all.zoom).toBeCloseTo(asked, 2);
+
+  // Firefox: three lines are one notch, which takes more than a frame
+  await showAll();
+  await wheel(-3, 1);
+  await page.clock.runFor(20);
+  await page.mouse.move(30, 200);
+  await page.mouse.down();
+  await page.mouse.up();
+  expect((await spot()).zoom / all.zoom).toBeLessThan(Math.exp(0.0016 * 48) - 0.01);
+
+  const start = await showAll();
+  const toss = async () => {
+    await page.mouse.move(700, 300);
+    await page.mouse.down();
+    for (let x = 680; x >= 560; x -= 20) {
+      await page.mouse.move(x, 300);
+      await page.clock.runFor(16);
+    }
+    await page.mouse.up();
+  };
+  await toss();
+  const far = (await spot()).x - start.x;
+  await showAll();
+  await toss();
+  await page.clock.runFor(50);
+  await wheel(-1);
+  const near = (await spot()).x - start.x;
+  expect(near).toBeGreaterThan(0);
+  expect(near).toBeLessThan(far * 0.8);
 });

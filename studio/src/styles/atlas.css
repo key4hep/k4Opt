@@ -290,9 +290,6 @@
   background: none;
   color: var(--k);
 }
-.atlas .sign > * {
-  display: none;
-}
 .atlas .sign[data-kind="study"] {
   --k: var(--study);
 

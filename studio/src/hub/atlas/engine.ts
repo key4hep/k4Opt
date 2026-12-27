@@ -678,8 +678,8 @@ export class Engine {
   /** The light at the ends of the lines that grow in this frame. */
   private sparks: (Point & { kind: Kind; shown: number })[] = [];
 
-  /** A line that has just come begins at the entry that is new. */
-  private grow(wire: Wire, now: number, follow: (curve: Curve) => void) {
+  /** A line that has just come begins at the entry that is new, with a light at its end. */
+  private grow(wire: Wire, now: number, follow: (curve: Curve) => void, isLit: boolean) {
     const { a, b } = wire;
     const share = this.still.matches ? 1 : (now - Math.max(a.since, b.since)) / GROWTH;
     const curve = this.curve(wire);
@@ -688,7 +688,7 @@ export class Engine {
       const part = partOf(b.since > a.since ? backOf(curve) : curve, share);
       follow(part);
       const shown = Math.sin(Math.PI * share);
-      this.sparks.push({ kind: wire.kind, x: part[6], y: part[7], shown });
+      if (isLit) this.sparks.push({ kind: wire.kind, x: part[6], y: part[7], shown });
     }
   }
 
@@ -773,7 +773,7 @@ export class Engine {
       g.beginPath();
       for (const wire of this.wires)
         if (wire.kind === kind && !wire.isQuiet && wire.a.isThere && wire.b.isThere)
-          this.grow(wire, now, follow);
+          this.grow(wire, now, follow, !connected?.lines.has(wire.id));
       g.stroke();
     }
     if (connected) {
@@ -786,7 +786,7 @@ export class Engine {
         g.lineWidth = (step === 1 ? 2 : 1.3) * (isCrowd ? 0.6 : 1);
         g.globalAlpha = appears * (step === 1 ? 0.85 : 0.55) * (isCrowd ? 0.7 : 1);
         g.beginPath();
-        follow(this.curve(wire));
+        this.grow(wire, now, follow, true);
         g.stroke();
       }
     }
@@ -1031,9 +1031,12 @@ export class Engine {
         const by = event.deltaY * lines * (event.ctrlKey ? 0.01 : 0.0016);
         const at = spot(event);
         // a touchpad leads the map itself, the wheel of a mouse jumps
-        const isNotch = Math.abs(event.deltaY * lines) >= 50 && !this.press;
-        if (!isNotch || (this.flight && !("slows" in this.flight))) this.flight = null;
-        this.nearer(Math.exp(-by), at, isNotch);
+        const isNotch = event.deltaMode === 1 || Math.abs(event.deltaY) >= 50;
+        // what still zooms goes on: a fast swipe has long and short steps
+        const { flight, press } = this;
+        const isZooming = !press && flight !== null && "slows" in flight && flight.slows === NOTCH;
+        if (!isZooming) this.flight = null;
+        this.nearer(Math.exp(-by), at, isZooming || (isNotch && !press));
         // a drag goes on from here
         if (this.press)
           this.press = { ...this.press, at, camera: this.frame.camera, isMoved: true };

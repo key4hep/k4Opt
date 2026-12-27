@@ -36,10 +36,11 @@ export function Find(props: Props) {
   /** The entry the keys or the pointer went to: it stays the one while entries come and go. */
   const [picked, setPicked] = useState<string | null>(null);
   const isAsked = query.trim() !== "";
+  /** Of today, as in the list. */
+  const all = useMemo(() => (isAsked ? search(entries, query) : []), [entries, query, isAsked]);
   const found = useMemo(
-    () =>
-      isAsked ? search(entries, query).filter(({ entry }) => present.byKey.has(entry.key)) : [],
-    [entries, query, isAsked, present],
+    () => all.filter(({ entry }) => present.byKey.has(entry.key)),
+    [all, present],
   );
   const groups = useMemo(() => groupsOf(found), [found]);
   const rows = groups.flatMap(({ rows }) => rows);
@@ -62,7 +63,7 @@ export function Find(props: Props) {
     setPicked(order[to] ?? null);
     list.current?.querySelectorAll("a[data-key]")[to]?.scrollIntoView({ block: "nearest" });
   };
-  const all = linkToHub({ query, kind: null });
+  const address = linkToHub({ query, kind: null });
   return (
     <div ref={root} className="atlas-find" data-over data-asked={isAsked}>
       <label>
@@ -139,15 +140,15 @@ export function Find(props: Props) {
               </ul>
             </section>
           ))}
-          {found.length > rows.length && (
+          {all.length > rows.length && (
             <a
               className="atlas-all"
-              href={all}
+              href={address}
               onClick={(event) => {
-                if (isPlain(event)) follow(event, () => onList(all));
+                if (isPlain(event)) follow(event, () => onList(address));
               }}
             >
-              All {found.length} matches
+              All {all.length} matches
               <Icon name="next" />
             </a>
           )}
