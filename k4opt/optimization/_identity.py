@@ -59,14 +59,27 @@ IMPLEMENTATION_PARTS = {
 study in it is said to (``... the study's``)."""
 
 
+def _contract(metrics: object) -> object:
+    """The ``metrics`` an implementation declares, without what it says of each for a reader."""
+    if not isinstance(metrics, (list, tuple)):
+        return metrics
+    return [
+        {key: value for key, value in each.items() if key != "about"}
+        if isinstance(each, Mapping)
+        else each
+        for each in metrics
+    ]
+
+
 def implementation(entry: object) -> dict[str, Any]:
     """What identifies the implementation of a binding, from what a record, a session's identity
     or ``study.json`` holds of it (:func:`k4opt.execution` ``implementations``, by binding): the
     evaluator it declares (its ``name`` and ``version``), its ``stage``, the ``class`` the
     reference selects (one file may define several alike), the identity of its source
     (``sha256``, ``helpers``) and the units, artifacts and roles it declares (an instance can
-    declare them otherwise). The one form every comparison of implementations uses: a resume, a
-    trial's record against its study, a published study. Absent parts are ``None``."""
+    declare them otherwise), but not what it says of itself and its metrics in words. The one form
+    every comparison of implementations uses: a resume, a trial's record against its study, a
+    published study. Absent parts are ``None``."""
     held: Mapping[str, Any] = entry if isinstance(entry, Mapping) else {}
     source = held.get("source")
     source = source if isinstance(source, Mapping) else {}
@@ -77,7 +90,7 @@ def implementation(entry: object) -> dict[str, Any]:
         "class": held.get("class"),
         "sha256": source.get("sha256"),
         "helpers": source.get("helpers"),
-        "metrics": held.get("metrics"),
+        "metrics": _contract(held.get("metrics")),
         "artifacts": held.get("artifacts"),
         "roles": held.get("roles"),
     }

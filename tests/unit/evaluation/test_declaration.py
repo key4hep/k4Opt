@@ -144,7 +144,20 @@ def test_what_an_evaluator_says_is_recorded_and_changes_nothing_else() -> None:
         },
         {"stage": "analysis", "metric": "cells", "unit": "1"},
     ]
-    assert Declaration.from_dict(told.name, held, K4OptError) == plain
+    restored = Declaration.from_dict(told.name, held, K4OptError)
+    assert restored == plain
+    assert thaw(restored.to_dict()) == held  # the words too, which == leaves out
+
+
+@pytest.mark.parametrize("part", ["title", "about", "metric"])
+def test_a_recorded_description_that_is_no_text_is_refused(part: str) -> None:
+    held: Any = thaw(Declaration.of(Told).to_dict())
+    if part == "metric":
+        held["metrics"][0]["about"] = 3
+    else:
+        held[part] = 3
+    with pytest.raises(K4OptError, match="must be a nonblank string, got 3"):
+        Declaration.from_dict("test.reader", held, K4OptError)
 
 
 @pytest.mark.parametrize("about", ["", "  ", 3])

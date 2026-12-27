@@ -600,6 +600,9 @@ class Declaration:
             _metrics(entry.get("metrics"), where, error),
             _names(entry.get("artifacts"), f"{where}: artifacts", error),
             _roles(entry.get("roles"), where, error),
+            _said(entry, "title", where, error),
+            _said(entry, "about", where, error),
+            _metrics_said(entry.get("metrics"), where, error),
         )
 
 
@@ -620,6 +623,22 @@ def _text(value: object, where: str, error: type[K4OptError]) -> str:
     if not isinstance(value, str) or not value.strip():
         raise error(f"{where} must be a nonblank string, got {value!r}")
     return value
+
+
+def _said(entry: Mapping[str, object], key: str, where: str, error: type[K4OptError]) -> str | None:
+    value = entry.get(key)
+    return None if value is None else _text(value, f"{where}: {key}", error)
+
+
+def _metrics_said(value: object, where: str, error: type[K4OptError]) -> dict[tuple[str, str], str]:
+    """What each of the metrics, which :func:`_metrics` has read, is said to be."""
+    said = {}
+    for each in [] if value is None else _list(value, f"{where}: metrics", error):
+        metric = _mapping(each, f"{where}: a metric", error)
+        about = _said(metric, "about", f"{where}: metric {metric['metric']}", error)
+        if about is not None:
+            said[str(metric["stage"]), str(metric["metric"])] = about
+    return said
 
 
 def _metrics(
