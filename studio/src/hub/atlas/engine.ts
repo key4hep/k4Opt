@@ -51,9 +51,8 @@ export interface Spot {
   zoom: number;
   /** Whether the map is fitted to the window, which the reader has not changed. */
   isFitted: boolean;
-  /** The size it had then. */
-  width: number;
-  height: number;
+  /** And whether to the chosen entry with its connections, not to all. */
+  isNear: boolean;
 }
 
 interface Events {
@@ -174,10 +173,14 @@ export class Engine {
     this.measure();
     this.connect();
     this.arrange(true);
-    const { width, height } = this.frame;
-    // a map that was fitted to a window of another size is fitted to this one already
-    if (spot && !(spot.isFitted && (spot.width !== width || spot.height !== height))) {
-      this.isFitted = spot.isFitted;
+    if (spot?.isFitted) {
+      // anew: the window or the Hub may be another one now
+      this.isNear = spot.isNear && look.chosen !== null;
+      this.see(this.fitted(this.isNear ? this.around() : this.dots));
+    } else if (spot) {
+      const { width, height } = this.frame;
+      this.isFitted = false;
+      this.isNear = false;
       this.see({
         z: spot.zoom,
         x: width / 2 - spot.x * spot.zoom,
@@ -283,8 +286,7 @@ export class Engine {
       y: (height / 2 - y) / z,
       zoom: z,
       isFitted: this.isFitted,
-      width,
-      height,
+      isNear: this.isNear,
     };
   }
 
@@ -340,12 +342,12 @@ export class Engine {
     this.glide = null;
   }
 
-  /** The entry in focus with all that is connected to it. */
+  /** The chosen entry with all that is connected to it. */
   private around() {
-    const { connected } = this;
-    return connected
-      ? this.dots.filter(({ mark: { key } }) => key === connected.key || connected.steps.has(key))
-      : this.dots;
+    const { chosen } = this.look;
+    if (chosen === null || !this.byKey.has(chosen)) return this.dots;
+    const { steps } = connectedTo(this.network, chosen);
+    return this.dots.filter(({ mark: { key } }) => key === chosen || steps.has(key));
   }
 
   private connect() {
