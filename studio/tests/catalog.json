@@ -121,7 +121,8 @@
     "bytes": 16896
    },
    "software": null,
-   "effects": null
+   "effects": null,
+   "commands": null
   },
   {
    "id": "d174480d-c1af-467f-ae1c-70917b5b9262",
@@ -246,7 +247,8 @@
     "bytes": 27674
    },
    "software": null,
-   "effects": null
+   "effects": null,
+   "commands": null
   }
  ]
 }
