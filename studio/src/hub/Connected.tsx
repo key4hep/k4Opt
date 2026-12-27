@@ -41,7 +41,7 @@ function Row({
           </span>
         </a>
       ) : (
-        <Unlinked name={key} says="Not in the Hub" />
+        <Unlinked name={key} says={["Not in the Hub", ...says].join(" · ")} />
       )}
       {children}
     </li>

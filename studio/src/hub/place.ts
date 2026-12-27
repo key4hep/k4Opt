@@ -24,9 +24,7 @@ const foldsOf = () => [
 ];
 
 /** The links of the page to other entries. */
-export const linksOf = (page: ParentNode) => [
-  ...page.querySelectorAll<HTMLElement>("a[data-key]:not(.map *)"),
-];
+export const linksOf = () => [...document.querySelectorAll<HTMLElement>("a[data-key]:not(.map *)")];
 
 /** Goes to where the reader was, and keeps where they go; `more` is kept with it. Gives what was
  * kept. */
@@ -68,7 +66,7 @@ export function usePlace(onPlace: (place: Place) => void, more: () => Partial<Pl
     };
     // a click may lead away before the timer is up, or change what is open
     const clicked = (event: MouseEvent) => {
-      const at = linksOf(document).findIndex((each) => each.contains(event.target as Node));
+      const at = linksOf().findIndex((each) => each.contains(event.target as Node));
       link = at < 0 ? undefined : at;
       keep();
       keepSoon();

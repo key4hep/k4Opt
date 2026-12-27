@@ -481,6 +481,10 @@ test("an entry says what is not used, and what is not in the Hub", async ({ page
     { ...file, key: "samples/shared.yaml", title: "Shared", includes: [] },
   ];
   pi0.sampleFiles = [file.key, "samples/gone.yaml"];
+  const run = other.studies[0].configurations.find(
+    ({ name }: { name: string }) => name === "quickstart",
+  );
+  run.problem = "problems/gone.yaml";
   pi0.bindings = pi0.bindings.filter(({ binding }: { binding: string }) => binding !== "pi0");
   await publish(page, { "catalog.json": catalog, "hub.json": other });
 
@@ -489,12 +493,34 @@ test("an entry says what is not used, and what is not in the Hub", async ({ page
   await expect(page.getByText("No problem in the Hub uses it yet.")).toBeVisible();
   await expect(page.getByText("none in the Hub uses it now")).toBeVisible();
 
+  await page.goto(`./?hub=${other.studies[0].key}`);
+  await expect(page.locator(".hub-unlinked", { hasText: "problems/gone.yaml" })).toContainText(
+    "Not in the Hub · quickstart",
+  );
+
   await page.goto(`./?hub=${pi0.key}`);
   await expect(page.locator(".hub-unlinked")).toHaveText("samples/gone.yamlNot in the Hub");
   await page.getByRole("link", { name: "Shared" }).click();
   await expect(page.locator(`.hub-links a[data-key="${pi0.key}"]`)).toContainText(
     `through ${file.title}`,
   );
+});
+
+test("the code of an evaluator says which others import a part of it", async ({ page }) => {
+  const shared = structuredClone(hub);
+  const helper = "evaluators/shared.py";
+  shared.files[helper] = { sha256: "0".repeat(64), text: "import math\n" };
+  const [one, other] = shared.evaluators;
+  for (const each of [one, other]) each.helpers = [helper];
+  await publish(page, { "catalog.json": catalog, "hub.json": shared });
+  await page.goto(`./?hub=${one.key}`);
+  await page.getByText("Source code").click();
+  const said = page.getByText("shared.py is also imported by");
+  await expect(said).toHaveText(`shared.py is also imported by ${other.title}.`);
+  await said.getByRole("link").click();
+  await expect(heading(page)).toHaveText(other.title);
+  await page.goBack(); // the fold is open again, and the link in it has the focus
+  await expect(said.getByRole("link")).toBeFocused();
 });
 
 test("how an evaluator measures is told in full on its page", async ({ page }) => {

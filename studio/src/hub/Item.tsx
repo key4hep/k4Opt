@@ -78,7 +78,6 @@ interface Props {
 export function Item({ hub, entry, theme, list, onList, onPlace, onGo }: Props) {
   const onMove = (to: ListLink) => onGo(linkToHub(to));
   const title = useRef<HTMLHeadingElement>(null);
-  const page = useRef<HTMLElement>(null);
   const run = useRef<string | null>(null);
   const left = usePlace(
     onPlace,
@@ -87,8 +86,8 @@ export function Item({ hub, entry, theme, list, onList, onPlace, onGo }: Props) 
   run.current ??= left.run ?? null;
   // back at the link that led away, or else at the start
   useEffect(() => {
-    const link = page.current && left.link !== undefined && linksOf(page.current)[left.link];
-    (link || title.current)?.focus({ preventScroll: true });
+    const link = left.link === undefined ? undefined : linksOf()[left.link];
+    (link ?? title.current)?.focus({ preventScroll: true });
   }, [left]);
   const open = (event: MouseEvent) => {
     const link = (event.target as Element).closest<HTMLElement>("a[data-key]");
@@ -105,7 +104,7 @@ export function Item({ hub, entry, theme, list, onList, onPlace, onGo }: Props) 
         : null;
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: and Enter on a link is a click
-    <main ref={page} className="hub hub-item" data-kind={entry.kind} onClick={open}>
+    <main className="hub hub-item" data-kind={entry.kind} onClick={open}>
       <nav className="hub-path" aria-label="Where this is">
         <a
           href={list}
