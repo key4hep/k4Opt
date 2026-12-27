@@ -56,7 +56,8 @@ directory of a study.
 - **How entries are connected** is worked out in `src/hub/connections.ts`, both ways, from what the entries name
   themselves: `problem` of a configuration, `sampleFiles` and `bindings` of a problem, `includes` of a sample file.
   The pages, the search and "Recipe in k4OptHub" all ask it. `files` only lists what a recipe is made of and is no
-  connection. An entry that is named but not in the Hub is shown as such.
+  connection. An entry that is named but not in the Hub is shown as such. A row of the list and the page of its entry
+  say how much uses it in the same words (`connectedText` in `src/hub/Connected.tsx`).
 - The map of an entry is the map of a study without results, drawn by the same code (`mapOfPlan` in
   `src/map/model.ts`).
 - The links between the two compare names alone: of the evaluator, or of the problem. The code may have changed
