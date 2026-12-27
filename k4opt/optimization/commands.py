@@ -361,6 +361,15 @@ def _refuse_private(text: str) -> None:
         raise _Withheld("path")
 
 
+def _refuse_private_location(name: str) -> None:
+    """:func:`_refuse_private` for where a value is in its file, an XPath: its steps look like an
+    absolute path, so only what it compares with, in quotes, is held to be one."""
+    if _HOME.search(name) or secrets_in(name.encode()):
+        raise _Withheld("path")
+    for quoted in re.findall(r"'[^']*'|\"[^\"]*\"", name):
+        _refuse_private(quoted[1:-1])
+
+
 def _manifest(record: _Record) -> dict[str, Any]:
     geometry = record.data.get("geometry", {})
     if "manifest" not in geometry:
@@ -435,7 +444,15 @@ def _value(name: str, change: Mapping[str, Any]) -> dict[str, Any]:
 
 def _held(path: Path, sha256: str | None, values: list[Any], made: _Made) -> dict[str, Any]:
     """A file as ``found["files"]`` names it: its text only if it is the one that ran (or, as
-    ``unverified``, no checksum says otherwise) and may be shown."""
+    ``unverified``, no checksum says otherwise) and may be shown, and its changed ``values`` only if
+    each may be. Else neither: what they are is in both."""
+    try:
+        for value in values:
+            _refuse_private_location(value["name"])
+            _refuse_private(value["old"])
+            _refuse_private(value["new"])
+    except _Withheld:
+        return {"text": None, "check": "withheld"}
     check, text = "verified" if sha256 else "unverified", None
     try:
         data = path.read_bytes()
