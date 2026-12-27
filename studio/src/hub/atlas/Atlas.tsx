@@ -162,11 +162,18 @@ export function Atlas(props: Props) {
     return () => clearTimeout(timer);
   }, [day]);
   useEffect(() => engine.current?.show(look), [look]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the theme has set the colors it reads
-  useEffect(() => engine.current?.recolor(), [theme]);
+  const colored = useRef(theme); // it is made in the colors of its theme
+  useEffect(() => {
+    if (colored.current !== theme) engine.current?.recolor();
+    colored.current = theme;
+  }, [theme]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: another entry is read from its start
   useLayoutEffect(() => {
     panel.current?.scrollTo(0, 0);
+    if (!panel.current) return;
+    const sizes = new ResizeObserver(() => engine.current?.makeRoom());
+    sizes.observe(panel.current);
+    return () => sizes.disconnect();
   }, [chosen?.key]);
   useEscape("window", main, at.focus !== null || kind ? () => choose(null) : null);
 

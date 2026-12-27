@@ -481,6 +481,29 @@ test("a long group shows its first entries, and all when asked", async ({ page }
   await expect.poll(() => focusOf(page)).not.toBe(many.evaluators[0].key);
 });
 
+test("a press stops the map where it is, and keeps the choice", async ({ page }) => {
+  await publish(page, many);
+  await page.goto(`./?hub&focus=${encodeURIComponent(many.problems[3].key)}`);
+  await expect(panel(page)).toBeVisible();
+  await page.waitForTimeout(1200);
+  const spot = () => page.evaluate(() => history.state?.spot);
+  const before = await spot();
+  await page.getByRole("button", { name: "Show all" }).click();
+  await page.mouse.move(30, 200);
+  await page.waitForTimeout(80);
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.waitForTimeout(400);
+  const caught = await spot();
+  expect(caught.isFitted).toBe(false);
+  expect(caught.zoom).toBeLessThan(before.zoom);
+  expect(focusOf(page)).toBe(many.problems[3].key);
+  await page.reload();
+  await expect(panel(page)).toBeVisible();
+  await page.waitForTimeout(400);
+  expect((await spot()).zoom).toBeCloseTo(caught.zoom, 3);
+});
+
 test("on a phone, the panel is dragged larger, smaller and away", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto(`./?hub&view=map&focus=${encodeURIComponent(PROBLEM)}`);
@@ -497,9 +520,11 @@ test("on a phone, the panel is dragged larger, smaller and away", async ({ page 
   await drag(160);
   await expect(panel(page)).toHaveAttribute("data-size", "full");
   await page.waitForTimeout(400);
+  await panel(page).evaluate((element) => element.scrollTo(0, 40));
   await drag(580);
   await expect(panel(page)).toHaveAttribute("data-size", "peek");
-  await panel(page).getByRole("button", { name: "Make larger" }).click();
+  expect(await panel(page).evaluate((element) => element.scrollTop)).toBe(0);
+  await panel(page).getByRole("button", { name: "Make larger" }).press("Enter");
   await expect(panel(page)).toHaveAttribute("data-size", "half");
   await page.waitForTimeout(400);
   await drag(690);

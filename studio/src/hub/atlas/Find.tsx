@@ -105,7 +105,10 @@ export function Find(props: Props) {
                         href={linkOf(entry.key)}
                         data-key={entry.key}
                         data-active={entry.key === active}
-                        onPointerMove={() => setAt(order.indexOf(entry.key))}
+                        onPointerMove={() => {
+                          setAt(order.indexOf(entry.key));
+                          onHint(entry.key); // also if it was the active one before
+                        }}
                         onClick={(event) => {
                           if (isPlain(event)) follow(event, () => onChoose(entry.key));
                         }}

@@ -176,6 +176,8 @@ export class Engine {
   private fade = 1;
   /** How much what is not in focus steps back: a little for a pointer, much for a choice. */
   private hush = 0;
+  /** When the last entry of the opening has appeared: those that come later are new. */
+  private opened = Number.NEGATIVE_INFINITY;
   /** The areas that stay clearer then. */
   private inFocus = new Set<Area>();
   private lean: Point = { x: 0, y: 0 };
@@ -319,6 +321,11 @@ export class Engine {
     this.wake();
   }
 
+  /** Something beside the map has another size: there may be room for more names, or less. */
+  makeRoom() {
+    this.wake();
+  }
+
   /** Points out an entry that is named beside the map. */
   hint(key: string | null) {
     if (key === this.hinted) return;
@@ -437,6 +444,7 @@ export class Engine {
       dot.y = mix(middle.y, dot.to.y, 0.86);
     }
     this.spread = { at: now + OPENING / 2, isSeen: false };
+    this.opened = now + OPENING;
   }
 
   private land() {
@@ -664,9 +672,11 @@ export class Engine {
     const other = connected ? mix(1, 0.13, hushed) : 0.13;
     for (const dot of this.dots) {
       const { key, kind } = dot.mark;
-      const isOn = connected
-        ? key === connected.key || connected.steps.has(key)
-        : look.kind === null || kind === look.kind;
+      const isOn =
+        key === this.hinted ||
+        (connected
+          ? key === connected.key || connected.steps.has(key)
+          : look.kind === null || kind === look.kind);
       const step = connected?.steps.get(key) ?? 0;
       const isReached = step === 0 || this.spread.isSeen || this.reach(step, now) > 0.6;
       dot.shown = near(
@@ -978,7 +988,7 @@ export class Engine {
       g.globalAlpha = shown * (mark.isUnused ? 0.6 : 1);
       drawMark(g, ink, mark.kind, x, y, r);
       const age = (now - dot.since) / ARRIVAL;
-      if (age > 0 && age < 1 && !this.glide?.isFirst && !this.still.matches) {
+      if (age > 0 && age < 1 && dot.since > this.opened && !this.still.matches) {
         g.globalAlpha = (1 - age) ** 2 * 0.7;
         g.strokeStyle = ink[mark.kind];
         g.lineWidth = 1.5;
@@ -1187,8 +1197,13 @@ export class Engine {
       canvas.setPointerCapture(event.pointerId);
       const at = spot(event);
       this.touches.set(event.pointerId, at);
-      const isCatch = this.flight !== null && "slows" in this.flight;
-      this.flight = null; // whatever moves is caught
+      const isCatch = this.flight !== null;
+      if (isCatch) {
+        // whatever moves is caught, and stays where it is
+        this.flight = null;
+        this.isFitted = false;
+        this.events.onMoved();
+      }
       this.trail = [];
       const isPinch = this.touches.size > 1;
       this.press = { at, camera: this.frame.camera, isMoved: isPinch, isPinch, isCatch };
@@ -1267,7 +1282,7 @@ export class Engine {
   /** The map goes on as it was dragged, but not away from what is on it. */
   private letGo(now: number) {
     const speed = thrown(this.trail, now);
-    if (!speed) return;
+    if (!speed || this.still.matches) return;
     const { camera, width, height } = this.frame;
     const to = pushed(camera, speed, PUSH, this.frame);
     const places = this.dots.map((dot) => dot.to);

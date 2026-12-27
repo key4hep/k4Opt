@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { addLine, cloudId, contoursOf, densityOf, EDGE } from "../src/hub/atlas/areas";
-import { type Dot, dotsOf, type Frame, fitTo } from "../src/hub/atlas/camera";
+import { type Dot, dotAt, dotsOf, type Frame, fitTo } from "../src/hub/atlas/camera";
 import { boxAt, placeNames } from "../src/hub/atlas/names";
 import { connectedTo, networkOf } from "../src/hub/atlas/network";
 import { planOf } from "../src/hub/atlas/places";
@@ -164,6 +164,24 @@ describe.each(Object.entries(HUBS))("the map of a Hub %s", (_, data) => {
           for (const b of boxes.slice(i + 1))
             expect(a[0] >= b[2] || a[2] <= b[0] || a[1] >= b[3] || a[3] <= b[1]).toBe(true);
         });
+        // what the search points out is named, whatever is highlighted
+        const other = dots.find(({ mark }) => mark.kind !== "study" && mark.key !== key);
+        const asked = {
+          ...{ dots, frame, taken: [], sizeOf },
+          first: new Set([other?.mark.key ?? ""]),
+        };
+        const [study] = network.marks.filter(
+          ({ kind, key }) =>
+            kind === "study" && !connectedTo(network, key).steps.has(other?.mark.key ?? ""),
+        );
+        const isSeen = other && dotAt(other, frame).x > 0 && dotAt(other, frame).x < width;
+        if (other && isSeen && dotAt(other, frame).y > 0 && dotAt(other, frame).y < height) {
+          expect(placeNames({ ...asked, connected: null, kind: "study" }).has(other)).toBe(true);
+          if (study) {
+            const connected = connectedTo(network, study.key);
+            expect(placeNames({ ...asked, connected, kind: null }).has(other)).toBe(true);
+          }
+        }
         // a large Hub is quiet from afar; nearer, and in a small one, there are names
         if (key === null) expect(boxes.length > 0).toBe(network.size !== "many" || zoom > 1);
       }

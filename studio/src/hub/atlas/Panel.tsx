@@ -59,7 +59,7 @@ export function Panel(props: Props) {
       onPointerMove={(event) => onHint(keyAt(event))}
       onPointerLeave={() => onHint(null)}
     >
-      <header onPointerDown={sheet.onDrag}>
+      <header onPointerDown={sheet.onDrag} onClickCapture={sheet.onClick}>
         <button
           type="button"
           className="atlas-grab"
@@ -192,7 +192,12 @@ function groupsOf(hub: Hub, entry: Entry): Group[] {
   const { kind, key } = entry;
   const made = (keys: string[]): Group[] => {
     const all = keys.map((problem) => partsOf(hub, problem));
-    const once = (rows: Row[]) => [...new Map(rows.map((row) => [row.key, row])).values()];
+    // several problems of a study may use the same, each in its own way
+    const once = (rows: Row[]) =>
+      [...new Map(rows.map((row) => [row.key, row])).values()].map((row) => {
+        const alike = rows.filter(({ key }) => key === row.key);
+        return { ...row, says: [...new Set(alike.flatMap(({ says }) => says))] };
+      });
     const samples = all.flatMap(({ samples }) =>
       samples.map((each) =>
         rowOf(each, each.through.length > 0 && `through ${titlesOf(each.through)}`),
@@ -275,12 +280,17 @@ function useSheet(panel: RefObject<HTMLElement | null>, onClear: () => void) {
     element.style.height = "";
     if (share < SHARES.peek / 2) return onClear();
     const far = (each: keyof typeof SHARES) => Math.abs(SHARES[each] - share);
-    setSize(SIZES.reduce((best, each) => (far(each) < far(best) ? each : best)));
+    const next = SIZES.reduce((best, each) => (far(each) < far(best) ? each : best));
+    if (next === "peek") element.scrollTo(0, 0); // it shows the title, and does not scroll
+    setSize(next);
   };
   return {
     size,
-    onNext: () => {
-      if (!wasDragged.current) setSize(size === "half" ? "full" : "half");
+    onNext: () => setSize(size === "half" ? "full" : "half"),
+    /** The click that ends a drag means no button; one of the keyboard does. */
+    onClick: (event: MouseEvent) => {
+      if (wasDragged.current && event.detail > 0) event.stopPropagation();
+      wasDragged.current = false;
     },
     onDrag: ({ clientY, timeStamp }: PointerEvent) => {
       wasDragged.current = false;
