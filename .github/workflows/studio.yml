@@ -110,10 +110,11 @@ jobs:
           python -m pip install --no-deps -e .
           python -m pytest tests/unit/test_studio_container.py
 
-      - name: Validate the OpenShift manifests (the Route's kind has no public schema)
+      # the Route has no public schema: not asked for, as a download that fails would fail the job
+      - name: Validate the OpenShift manifests, but for the Route
         run: |
           docker run --rm --mount "type=bind,source=${PWD}/openshift,target=/openshift,readonly" ghcr.io/yannh/kubeconform:v0.8.0 \
-            -strict -summary -ignore-missing-schemas /openshift
+            -strict -summary -skip Route /openshift
 
   # the one check to require: it passes when the jobs above did, or had nothing to do
   studio:
