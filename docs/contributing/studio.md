@@ -64,6 +64,8 @@ samples, or the directory of a study.
   names come with zooming in. What the canvas shows, the panel beside it says in links. Once the entries were added on
   different days (`added`), a strip below the map shows the Hub as it was on any of them (`time.ts`): places stay those
   of today, and two entries are connected once both are there.
+- **The colors of the Hub** are the reader's choice (`src/hub/scheme.ts`), kept in the browser as the theme is. To add a
+  scheme, name it there and give it its colors for the light and the dark theme in `src/styles/schemes.css`.
 - The map of an entry is the map of a study without results, drawn by the same code (`mapOfPlan` in
   `src/map/model.ts`).
 - The links between the two compare names alone: of the evaluator, or of the problem. The code may have changed

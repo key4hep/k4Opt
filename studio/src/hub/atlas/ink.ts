@@ -1,9 +1,9 @@
-// The colors of the map, from styles/atlas.css, and the marks drawn in them.
+// The colors of the map, from styles/schemes.css and atlas.css, and the marks drawn in them.
 
 import type { Kind } from "../read";
 
 export const FONT = '"Inter Variable", ui-sans-serif, system-ui, sans-serif';
-const NAMES = ["bg", "text", "soft", "muted", "quiet", "cast", "paper"] as const;
+const NAMES = ["bg", "text", "soft", "muted", "quiet", "paper"] as const;
 const KIND_NAMES: Kind[] = ["study", "problem", "samples", "evaluator"];
 
 export type Ink = Record<(typeof NAMES)[number] | Kind, string> & {
@@ -12,8 +12,8 @@ export type Ink = Record<(typeof NAMES)[number] | Kind, string> & {
   cores: Record<Kind, string>;
   /** The colors of the detectors. */
   tones: string[];
-  /** What a mark casts on paper. */
-  shade: HTMLCanvasElement;
+  /** The light that shines from them. */
+  auras: string[];
   /** A soft light in the color of each kind. */
   glows: Record<Kind, HTMLCanvasElement>;
 };
@@ -28,7 +28,8 @@ export function rgb(color: string) {
 /** `color`, with a `share` of another one. */
 function toward(other: string, color: string, share: number) {
   const [a, b] = [rgb(color), rgb(other)];
-  return `rgb(${a.map((each, i) => Math.round(each + ((b[i] ?? 0) - each) * share)).join(",")})`;
+  const mixed = a.map((each, i) => Math.round(each + ((b[i] ?? 0) - each) * share));
+  return `#${mixed.map((each) => each.toString(16).padStart(2, "0")).join("")}`;
 }
 
 export function inkOf(element: HTMLElement): Ink {
@@ -40,6 +41,9 @@ export function inkOf(element: HTMLElement): Ink {
   >;
   // not `color-scheme`, which high contrast changes
   const isDark = document.documentElement.dataset.theme === "dark";
+  const tones = [0, 1, 2, 3, 4].map((i) => read(`tone-${i}`));
+  // on white, light is paler than what it comes from
+  const lit = (color: string, share: number) => (isDark ? color : toward("#ffffff", color, share));
   const gap = (kind: Kind) =>
     toward(isDark ? "#000000" : "#ffffff", kinds[kind], isDark ? 0.6 : 0.75);
   return {
@@ -55,9 +59,11 @@ export function inkOf(element: HTMLElement): Ink {
       samples: gap("samples"),
       evaluator: gap("evaluator"),
     },
-    shade: shade(read("cast")),
-    tones: [0, 1, 2, 3, 4].map((i) => read(`tone-${i}`)),
-    glows: Object.fromEntries(KIND_NAMES.map((kind) => [kind, glow(kinds[kind])])) as Ink["glows"],
+    tones,
+    auras: tones.map((tone) => lit(tone, 0.3)),
+    glows: Object.fromEntries(
+      KIND_NAMES.map((kind) => [kind, glow(lit(kinds[kind], 0.22))]),
+    ) as Ink["glows"],
   };
 }
 
@@ -83,17 +89,6 @@ function glow(color: string): HTMLCanvasElement {
   return canvas;
 }
 
-function shade(color: string): HTMLCanvasElement {
-  const [canvas, g] = sheet(64, 64);
-  const dark = g.createRadialGradient(32, 32, 12, 32, 32, 32);
-  dark.addColorStop(0, alpha(color, 0.42));
-  dark.addColorStop(0.5, alpha(color, 0.14));
-  dark.addColorStop(1, alpha(color, 0));
-  g.fillStyle = dark;
-  g.fillRect(0, 0, 64, 64);
-  return canvas;
-}
-
 /** How much of a mark its middle takes: the kinds differ without their colors, too. */
 export const CORES = { study: 0, problem: 0.5, samples: 0.72, evaluator: 0.82 };
 /** Samples have a point in it, evaluators nearly fill it. */
@@ -115,11 +110,8 @@ export function drawMark(
     g.fillStyle = color;
     g.fill();
   };
-  if (!ink.isDark) {
-    // it lies on the paper, with a white rim
-    g.drawImage(ink.shade, x - r * 1.75, y - r * 1.75 + r * 0.28 + 0.5, r * 3.5, r * 3.5);
-    disc(r + Math.min(2, 0.5 + r * 0.12), ink.paper);
-  }
+  // a white rim keeps it clear of its own light
+  if (!ink.isDark) disc(r + Math.min(1.6, 0.4 + r * 0.1), ink.paper);
   const size = r * 0.92;
   disc(size, ink[kind]);
   if (kind === "study" || (r < 3.2 && kind !== "problem")) return;

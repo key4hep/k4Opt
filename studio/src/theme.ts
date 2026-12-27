@@ -1,7 +1,7 @@
 import { useCallback, useState, useSyncExternalStore } from "react";
 import type { Theme } from "./figure/figure";
 
-const KEY = "k4opt-studio-theme"; // all Studio keeps in the browser
+const KEY = "k4opt-studio-theme"; // this and hub/scheme.ts are all Studio keeps in the browser
 const preference = window.matchMedia("(prefers-color-scheme: dark)");
 export const narrow = window.matchMedia("(max-width: 1000px)"); // one column: styles/app.css
 

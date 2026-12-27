@@ -6,9 +6,11 @@ import { LIST, linkToHub, type MapLink, ORDER } from "../link";
 import { KindMark } from "../parts";
 import type { Place } from "../place";
 import { entriesOf, type Hub } from "../read";
+import { useScheme } from "../scheme";
 import type { Indexed } from "../search";
 import { Views } from "../Views";
 import { KINDS } from "../words";
+import { Colors } from "./Colors";
 import { Engine } from "./engine";
 import { Find } from "./Find";
 import { degreeOf, networkOf } from "./network";
@@ -34,6 +36,7 @@ interface Props {
 /** The entries of the Hub and how they are connected, on a map. */
 export function Atlas(props: Props) {
   const { hub: today, entries, theme, at, isStep, onMove, onPlace, onGo } = props;
+  const [scheme, setScheme] = useScheme();
   const network = useMemo(() => networkOf(today), [today]);
   const period = useMemo(() => periodOf(today), [today]);
   const [day, setDay] = useState(() => {
@@ -152,11 +155,12 @@ export function Atlas(props: Props) {
     return () => clearTimeout(timer);
   }, [day]);
   useEffect(() => engine.current?.show(look), [look]);
-  const colored = useRef(theme); // it is made in the colors of its theme
+  const colors = `${scheme} ${theme}`;
+  const colored = useRef(colors); // it is made in the colors of then
   useEffect(() => {
-    if (colored.current !== theme) engine.current?.recolor();
-    colored.current = theme;
-  }, [theme]);
+    if (colored.current !== colors) engine.current?.recolor();
+    colored.current = colors;
+  }, [colors]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: another entry is read from its start
   useLayoutEffect(() => {
     panel.current?.scrollTo(0, 0);
@@ -174,7 +178,13 @@ export function Atlas(props: Props) {
   const linkOf = (key: string) => linkToHub({ ...at, focus: key, kind: null });
 
   return (
-    <main ref={main} className="atlas" data-chosen={chosen !== null} data-timed={period !== null}>
+    <main
+      ref={main}
+      className="atlas"
+      data-scheme={scheme}
+      data-chosen={chosen !== null}
+      data-timed={period !== null}
+    >
       <h1 className="hidden">Map of the Hub</h1>
       <Views
         at={view}
@@ -246,7 +256,8 @@ export function Atlas(props: Props) {
         )}
       </div>
       {/* biome-ignore lint/a11y/useSemanticElements: no fields */}
-      <div className="atlas-zoom" role="group" aria-label="Zoom" data-over>
+      <div className="atlas-zoom" role="group" aria-label="View of the map" data-over>
+        <Colors scheme={scheme} onScheme={setScheme} />
         <button type="button" onClick={() => engine.current?.all()}>
           Show all
         </button>

@@ -1,7 +1,7 @@
 // The soft area around the entries of a detector: where they are dense enough.
 
 import { clamp, smooth } from "./camera";
-import { type Ink, rgb, sheet, toneOf } from "./ink";
+import { type Ink, rgb, sheet } from "./ink";
 import type { Network } from "./network";
 import type { Area, Plan, Point } from "./places";
 
@@ -59,71 +59,8 @@ export function densityOf(
   return { x, y, cell, columns, rows, values };
 }
 
-/** Where `values`, a grid as wide as `columns`, cross `level`: closed lines, in steps of the grid. */
-export function contoursOf(values: Float32Array, columns: number, level: number): Point[][] {
-  const rows = values.length / columns;
-  // nothing lies on the rim, so that each line is closed
-  const at = (i: number, j: number) =>
-    i < 1 || j < 1 || i > columns - 2 || j > rows - 2 ? 0 : (values[j * columns + i] ?? 0);
-  const next = new Map<number, number>();
-  const points = new Map<number, Point>();
-  for (let j = 0; j < rows - 1; j++)
-    for (let i = 0; i < columns - 1; i++) {
-      const a = at(i, j);
-      const b = at(i + 1, j);
-      const c = at(i + 1, j + 1);
-      const d = at(i, j + 1);
-      // most cells lie on one side of it: found without a list, as this runs for each day played
-      if (a > level === b > level && b > level === c > level && c > level === d > level) continue;
-      const held = [a, b, c, d];
-      const isIn = held.map((value) => value > level);
-      const cross = (from: number, to: number) =>
-        (level - (held[from] ?? 0)) / ((held[to] ?? 0) - (held[from] ?? 0));
-      const place = j * columns + i;
-      // the four sides, clockwise from the top: the same number from the cells on both sides
-      const sides: [number, () => Point][] = [
-        [2 * place, () => ({ x: i + cross(0, 1), y: j })],
-        [2 * (place + 1) + 1, () => ({ x: i + 1, y: j + cross(1, 2) })],
-        [2 * (place + columns), () => ({ x: i + cross(3, 2), y: j + 1 })],
-        [2 * place + 1, () => ({ x: i, y: j + cross(0, 3) })],
-      ];
-      for (let corner = 0; corner < 4; corner++) {
-        if (!isIn[corner] || isIn[(corner + 3) % 4]) continue;
-        let last = corner;
-        while (isIn[(last + 1) % 4]) last += 1;
-        const [from, to] = [sides[(corner + 3) % 4], sides[last % 4]];
-        if (!from || !to) continue;
-        next.set(from[0], to[0]);
-        points.set(from[0], from[1]());
-      }
-    }
-  const lines: Point[][] = [];
-  for (const start of next.keys()) {
-    const line: Point[] = [];
-    let side: number | undefined = start;
-    while (side !== undefined) {
-      const point = points.get(side);
-      const then = next.get(side);
-      next.delete(side);
-      if (point && then !== undefined) line.push(point);
-      side = then;
-    }
-    if (line.length > 2) lines.push(line);
-  }
-  return lines;
-}
-
-/** Adds a closed line that has nothing to do with those already in `path`. */
-export function addLine(path: Pick<Path2D, "moveTo" | "lineTo" | "closePath">, line: Point[]) {
-  line.forEach(({ x, y }, i) => {
-    if (i === 0) path.moveTo(x, y);
-    else path.lineTo(x, y);
-  });
-  path.closePath();
-}
-
-/** The heights at which an area on paper gets a deeper color, from its border inwards. */
-const HEIGHTS = [EDGE, 0.85, 1.7];
+/** How strong an area shines on paper: all of it, its rim, its middle, and around it. */
+const LIGHT = [0.07, 0.15, 0.05, 0.11] as const;
 
 /** An area as a picture at its place, and the place of its name: close above its entries. */
 export interface Cloud {
@@ -137,8 +74,6 @@ export interface Cloud {
   /** Those of its entries that are there, and of all others: another picture is for others. */
   id: string;
   isEmpty: boolean;
-  /** On paper, in the light theme: its border and the lines of equal height within. */
-  heights: Path2D[];
 }
 
 /** Tells the pictures of an area on different days apart: by the entries that shape it. */
@@ -160,23 +95,16 @@ export function cloudOf(
   const { x, y, cell, columns, rows, values } = densityOf(area, plan, network, isThere);
   const [image, g] = sheet(columns, rows);
   const data = g.createImageData(columns, rows);
-  const color = rgb(toneOf(ink, area.tone));
   const { isDark } = ink;
-  const shadow = rgb(ink.cast);
+  const color = rgb((area.tone === null ? undefined : ink.auras[area.tone]) ?? ink.quiet);
+  // light on paper needs more color than light in the dark
+  const [all, rim, core, around] = isDark ? [0.1, 0.13, 0.09, 0.05] : LIGHT;
   values.forEach((value, i) => {
-    if (!isDark) {
-      const share =
-        area.tone === null
-          ? 0
-          : 0.17 * smooth({ few: 0.18, some: 0.14, many: 0.04 }[network.size], EDGE, value);
-      data.data.set([...shadow, 255 * share], i * 4);
-      return;
-    }
     const within = smooth(EDGE, 0.56, value);
     const edge = within * (1 - smooth(0.56, 0.95, value));
     const deep = smooth(0.8, 3.2, value);
-    const share = within * 0.1 + edge * 0.13 + deep * 0.09 + 0.05 * smooth(0.02, 0.4, value);
-    data.data.set([...color, 255 * share * (area.tone === null ? 0.45 : 1)], i * 4);
+    const share = within * all + edge * rim + deep * core + around * smooth(0.02, 0.4, value);
+    data.data.set([...color, 255 * share * (area.tone !== null ? 1 : isDark ? 0.45 : 0.3)], i * 4);
   });
   g.putImageData(data, 0, 0);
   const seen = area.keys.filter(isThere);
@@ -200,18 +128,6 @@ export function cloudOf(
     title: titleOf(seen.length > 0 ? { ...area, keys: seen } : area, plan, network, topOf),
     id: cloudId(area, plan, network, there),
     isEmpty: seen.length === 0,
-    heights: isDark
-      ? []
-      : HEIGHTS.map((level) => {
-          const path = new Path2D();
-          for (const line of contoursOf(values, columns, level)) {
-            addLine(
-              path,
-              line.map((point) => ({ x: x + point.x * cell, y: y + point.y * cell })),
-            );
-          }
-          return path;
-        }),
   };
 }
 

@@ -1,0 +1,205 @@
+/* The colors of the Hub, each for the light and the dark theme (hub/scheme.ts names them): the kinds, the
+ * detectors on the map, and what is behind it. */
+[data-scheme="graphite"] {
+  --study: #a3b3c8;
+  --problem: #6f84a6;
+  --samples: #d3a067;
+  --evaluator: #4c8bd9;
+  --tone-0: #5f6f86;
+  --tone-1: #6d6f8c;
+  --tone-2: #85707c;
+  --tone-3: #5d7f88;
+  --tone-4: #7d7a62;
+  --lift: #ffffff;
+  --bg: #f0f1f4;
+  --sky-0: #d5dbe5;
+  --sky-1: #dcdde6;
+  --sky-2: #e8e2da;
+}
+:root[data-theme="dark"] [data-scheme="graphite"] {
+  --study: #7689a8;
+  --problem: #a8bbdc;
+  --samples: #e3b985;
+  --evaluator: #6fabf5;
+  --tone-0: #8b9ab0;
+  --tone-1: #9c9db8;
+  --tone-2: #b09aa6;
+  --tone-3: #8aa9b0;
+  --tone-4: #a8a58c;
+  --lift: #16181c;
+  --bg: #0b0c0e;
+}
+[data-scheme="silver"] {
+  --study: #b3c1d4;
+  --problem: #7b91b3;
+  --samples: #dcb488;
+  --evaluator: #6ba3e6;
+  --tone-0: #6c7c94;
+  --tone-1: #7a7c9a;
+  --tone-2: #92808a;
+  --tone-3: #6a8a93;
+  --tone-4: #8a876f;
+  --lift: #ffffff;
+  --bg: #f4f5f8;
+  --sky-0: #dfe5ee;
+  --sky-1: #e4e5ee;
+  --sky-2: #eeebe6;
+}
+:root[data-theme="dark"] [data-scheme="silver"] {
+  --study: #8d9db6;
+  --problem: #bccbe4;
+  --samples: #ecc99d;
+  --evaluator: #8bbcf8;
+  --tone-0: #97a5ba;
+  --tone-1: #a6a7c0;
+  --tone-2: #b8a5b0;
+  --tone-3: #96b2b9;
+  --tone-4: #b1ae97;
+  --lift: #1c1e23;
+  --bg: #101115;
+}
+[data-scheme="steel"] {
+  --study: #a0b9d6;
+  --problem: #5a7cab;
+  --samples: #d0a273;
+  --evaluator: #45a0b5;
+  --tone-0: #56708f;
+  --tone-1: #62709a;
+  --tone-2: #84708a;
+  --tone-3: #4f7f8c;
+  --tone-4: #78805f;
+  --lift: #ffffff;
+  --bg: #eef2f7;
+  --sky-0: #cfdcec;
+  --sky-1: #d6dcee;
+  --sky-2: #dde8ec;
+}
+:root[data-theme="dark"] [data-scheme="steel"] {
+  --study: #7490b4;
+  --problem: #a6c2ea;
+  --samples: #e5bb8c;
+  --evaluator: #6cc6da;
+  --tone-0: #839bba;
+  --tone-1: #919fca;
+  --tone-2: #ab97b8;
+  --tone-3: #82aab6;
+  --tone-4: #a2aa8a;
+  --lift: #141a22;
+  --bg: #0a0d12;
+}
+[data-scheme="titanium"] {
+  --study: #c4bcb1;
+  --problem: #978b7e;
+  --samples: #d59c63;
+  --evaluator: #5f93d3;
+  --tone-0: #7c7367;
+  --tone-1: #7b7280;
+  --tone-2: #91706a;
+  --tone-3: #66807f;
+  --tone-4: #80794f;
+  --lift: #fffefc;
+  --bg: #f3f1ed;
+  --sky-0: #e6e1d9;
+  --sky-1: #e4e0e3;
+  --sky-2: #efe4d8;
+}
+:root[data-theme="dark"] [data-scheme="titanium"] {
+  --study: #968d82;
+  --problem: #d0c7bb;
+  --samples: #ecb880;
+  --evaluator: #82b3f2;
+  --tone-0: #a99f93;
+  --tone-1: #a89fae;
+  --tone-2: #bb9b94;
+  --tone-3: #91aaa8;
+  --tone-4: #aea680;
+  --lift: #1b1a18;
+  --bg: #0e0d0c;
+}
+[data-scheme="indigo"] {
+  --study: #adb5ca;
+  --problem: #6d799a;
+  --samples: #cfaa7b;
+  --evaluator: #7874d8;
+  --tone-0: #63708c;
+  --tone-1: #6f6c9c;
+  --tone-2: #887089;
+  --tone-3: #5e7d8d;
+  --tone-4: #7f7b64;
+  --lift: #ffffff;
+  --bg: #f1f1f6;
+  --sky-0: #d9deea;
+  --sky-1: #dcdbee;
+  --sky-2: #e8e3e4;
+}
+:root[data-theme="dark"] [data-scheme="indigo"] {
+  --study: #8089a4;
+  --problem: #bcc6e0;
+  --samples: #e6c190;
+  --evaluator: #a09cfa;
+  --tone-0: #8e9ab4;
+  --tone-1: #9f9cca;
+  --tone-2: #b299b2;
+  --tone-3: #89a7b5;
+  --tone-4: #aaa68e;
+  --lift: #17171d;
+  --bg: #0b0b0f;
+}
+[data-scheme="mineral"] {
+  --study: #a9b8bf;
+  --problem: #667f8b;
+  --samples: #d1a16f;
+  --evaluator: #58a18b;
+  --tone-0: #5f7680;
+  --tone-1: #6b7189;
+  --tone-2: #86716f;
+  --tone-3: #56827b;
+  --tone-4: #77805f;
+  --lift: #ffffff;
+  --bg: #f0f3f3;
+  --sky-0: #d8e2e4;
+  --sky-1: #dde0e6;
+  --sky-2: #e6e6dd;
+}
+:root[data-theme="dark"] [data-scheme="mineral"] {
+  --study: #7e929b;
+  --problem: #b5cbd4;
+  --samples: #e6bb8a;
+  --evaluator: #7fd0b6;
+  --tone-0: #8ba1ab;
+  --tone-1: #989fb8;
+  --tone-2: #b39b98;
+  --tone-3: #85ada5;
+  --tone-4: #a2aa8a;
+  --lift: #15191a;
+  --bg: #0a0d0d;
+}
+[data-scheme="clear"] {
+  --study: #4a92ea;
+  --problem: #8a76d8;
+  --samples: #eb9a4b;
+  --evaluator: #3fae9f;
+  --tone-0: #4a78b8;
+  --tone-1: #6a68b4;
+  --tone-2: #b0647e;
+  --tone-3: #3b8a94;
+  --tone-4: #85803f;
+  --lift: #ffffff;
+  --bg: #f2f2f7;
+  --sky-0: #a9c8f0;
+  --sky-1: #c9c6ee;
+  --sky-2: #f3d9c4;
+}
+:root[data-theme="dark"] [data-scheme="clear"] {
+  --study: #6fb4ff;
+  --problem: #b09cf7;
+  --samples: #ffb870;
+  --evaluator: #6fd6c6;
+  --tone-0: #7fa3d6;
+  --tone-1: #9896d2;
+  --tone-2: #cf8fa5;
+  --tone-3: #76b3bb;
+  --tone-4: #aaa674;
+  --lift: #17171b;
+  --bg: #0a0a0c;
+}

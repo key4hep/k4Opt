@@ -619,3 +619,31 @@ test("the wheel loses nothing of a fast swipe, is soft in lines, and catches a t
   expect(near).toBeGreaterThan(0);
   expect(near).toBeLessThan(far * 0.8);
 });
+
+test("the colors of the Hub are the reader's choice, on every page and next time", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("./?hub");
+  const picture = () => map(page).evaluate((each: HTMLCanvasElement) => each.toDataURL());
+  const main = page.locator("main");
+  await expect(main).toHaveAttribute("data-scheme", "graphite");
+  await page.waitForTimeout(400);
+  const before = await picture();
+  const button = page.getByRole("button", { name: "Colors" });
+  await button.click();
+  await expect(page.getByRole("radio", { name: "Graphite" })).toBeChecked();
+  await page.getByText("Steel", { exact: true }).click();
+  await expect(main).toHaveAttribute("data-scheme", "steel");
+  await expect.poll(picture).not.toBe(before);
+  await page.keyboard.press("ArrowDown");
+  await expect(main).toHaveAttribute("data-scheme", "titanium");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Colors" })).toBeHidden();
+  await expect(button).toBeFocused();
+
+  await view(page, "List").click();
+  await expect(page.locator("main.hub")).toHaveAttribute("data-scheme", "titanium");
+  await page.goto(`./?hub=${encodeURIComponent(PROBLEM)}`);
+  await expect(main).toHaveAttribute("data-scheme", "titanium");
+});

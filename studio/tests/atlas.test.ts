@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { addLine, cloudId, contoursOf, densityOf, EDGE } from "../src/hub/atlas/areas";
+import { cloudId, densityOf, EDGE } from "../src/hub/atlas/areas";
 import { type Dot, dotAt, dotsOf, type Frame, fitTo } from "../src/hub/atlas/camera";
 import { boxAt, placeNames } from "../src/hub/atlas/names";
 import { connectedTo, networkOf } from "../src/hub/atlas/network";
@@ -77,45 +77,16 @@ describe.each(Object.entries(HUBS))("the map of a Hub %s", (_, data) => {
     }
   });
 
-  it("draws the border of an area as closed lines around its own entries", () => {
+  it("draws an area around each of its own entries, and around no other", () => {
     const plan = planOf(network, "map");
     for (const area of plan.areas) {
       const { x, y, cell, columns, values } = densityOf(area, plan, network);
-      const lines = contoursOf(values, columns, EDGE);
-      for (const line of lines)
-        for (const [i, a] of line.entries()) {
-          const b = line[(i + 1) % line.length] ?? a;
-          expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeLessThan(1.5); // one cell on, also at its end
-        }
-      // within, a ray to the right crosses the lines an odd number of times
-      const isWithin = (px: number, py: number) =>
-        lines
-          .flatMap((line) => line.map((a, i) => [a, line[(i + 1) % line.length] ?? a] as const))
-          .filter(
-            ([a, b]) =>
-              a.y > py !== b.y > py && px < a.x + ((py - a.y) / (b.y - a.y)) * (b.x - a.x),
-          ).length %
-          2 ===
-        1;
-      for (const [key, at] of plan.places)
-        if (values[Math.round((at.y - y) / cell) * columns + Math.round((at.x - x) / cell)] ?? 0)
-          expect(isWithin((at.x - x) / cell, (at.y - y) / cell), key).toBe(area.keys.includes(key));
+      for (const [key, at] of plan.places) {
+        const place = Math.round((at.y - y) / cell) * columns + Math.round((at.x - x) / cell);
+        const isWithin = at.x >= x && at.x < x + columns * cell && (values[place] ?? 0) > EDGE;
+        expect(isWithin, key).toBe(area.keys.includes(key));
+      }
     }
-  });
-
-  it("draws the pieces of an area without a line from one to the next", () => {
-    const steps: string[] = [];
-    const path = {
-      moveTo: (x: number, y: number) => steps.push(`move ${x},${y}`),
-      lineTo: (x: number, y: number) => steps.push(`line ${x},${y}`),
-      closePath: () => steps.push("close"),
-    };
-    for (const x of [0, 10])
-      addLine(path, [
-        { x, y: 0 },
-        { x, y: 1 },
-      ]);
-    expect(steps).toEqual(["move 0,0", "line 0,1", "close", "move 10,0", "line 10,1", "close"]);
   });
 
   it("keeps the groups readable where most entries are not used yet", () => {

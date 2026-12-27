@@ -11,6 +11,7 @@ import { entriesOf, type Hub as HubCatalog, readHub } from "../hub/read";
 import { indexHub } from "../hub/search";
 import { fetchHub } from "../publication";
 import "../styles/hub.css";
+import "../styles/schemes.css";
 
 /** The catalog of k4OptHub once it was read, kept while the reader looks at results. */
 let read: HubCatalog | null = null;

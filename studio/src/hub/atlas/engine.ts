@@ -700,9 +700,9 @@ export class Engine {
     const { sharpness } = this;
     g.setTransform(sharpness, 0, 0, sharpness, 0, 0);
     g.clearRect(0, 0, width, height);
-    if (isDark) {
+    {
       const wrap = (value: number, most: number) => ((value % most) + most) % most;
-      g.fillStyle = "#cfd8e6";
+      g.fillStyle = isDark ? "#cfd8e6" : ink.quiet;
       for (const { x, y, depth, r, shown } of DUST) {
         g.globalAlpha = shown;
         g.beginPath();
@@ -725,18 +725,9 @@ export class Engine {
     ];
     for (const { cloud, share } of shown) {
       const at = seenAt(cloud, frame);
-      g.globalAlpha = fade * share * (isDark ? dim : dim ** 2); // a shadow beside faint areas would be dirt
-      g.drawImage(
-        cloud.image,
-        at.x,
-        at.y + (isDark ? 0 : 5),
-        cloud.w * camera.z,
-        cloud.h * camera.z,
-      );
+      g.globalAlpha = fade * share * dim;
+      g.drawImage(cloud.image, at.x, at.y, cloud.w * camera.z, cloud.h * camera.z);
     }
-    if (!isDark)
-      for (const { cloud, share } of shown)
-        this.drawIsland(cloud, fade * share * (connected ? 0.55 : 1));
     if (arrived === 1) this.before = null;
     g.lineWidth = 1;
     for (const { key, tone, x, y, w, h } of this.plan.boxes) {
@@ -766,7 +757,7 @@ export class Engine {
     g.globalAlpha =
       (isMany ? (frame.isColumns ? 0.16 : 0.2) : 0.42) *
       (connected ? 0.25 : look.kind ? 0.4 : 1) *
-      (isDark ? 1 : 1.7) *
+      (isDark ? 1 : 1.6) *
       (this.glide?.isFirst ? fade : 1);
     for (const kind of ["study", "samples", "evaluator", "problem"] as const) {
       g.strokeStyle = ink[kind];
@@ -784,25 +775,29 @@ export class Engine {
         if (step === undefined) continue;
         g.strokeStyle = ink[wire.kind];
         g.lineWidth = (step === 1 ? 2 : 1.3) * (isCrowd ? 0.6 : 1);
-        g.globalAlpha = appears * (step === 1 ? 0.85 : 0.55) * (isCrowd ? 0.7 : 1);
+        const strong = appears * (step === 1 ? 0.85 : 0.55) * (isCrowd ? 0.7 : 1);
         g.beginPath();
         this.grow(wire, now, follow, true);
+        g.globalAlpha = strong;
         g.stroke();
+        if (isDark || isCrowd) continue;
+        for (const wide of [5, 10]) {
+          g.lineWidth = wide;
+          g.globalAlpha = strong * 0.11;
+          g.stroke();
+        }
       }
     }
-
-    if (isDark) {
-      g.globalCompositeOperation = "lighter";
-      for (const dot of this.dots) {
-        const { mark, shown } = dot;
-        if (mark.isUnused) continue;
-        const { x, y } = dotAt(dot, frame);
-        const r = dotSize(dot, frame) * (isCommon(mark) ? 5 : 4.2) + 3;
-        g.globalAlpha = shown * (mark.kind === "problem" ? 0.5 : 0.75);
-        g.drawImage(ink.glows[mark.kind], x - r, y - r, 2 * r, 2 * r);
-      }
-      g.globalCompositeOperation = "source-over";
+    if (isDark) g.globalCompositeOperation = "lighter";
+    for (const dot of this.dots) {
+      const { mark, shown } = dot;
+      if (mark.isUnused) continue;
+      const { x, y } = dotAt(dot, frame);
+      const r = dotSize(dot, frame) * (isCommon(mark) ? 5 : 4.2) + 3;
+      g.globalAlpha = shown * (mark.kind === "problem" ? 0.5 : 0.75);
+      g.drawImage(ink.glows[mark.kind], x - r, y - r, 2 * r, 2 * r);
     }
+    g.globalCompositeOperation = "source-over";
     for (const { kind, x, y, shown } of this.sparks) {
       g.globalAlpha = shown;
       for (const r of [9, 4]) g.drawImage(ink.glows[kind], x - r, y - r, 2 * r, 2 * r);
@@ -860,33 +855,6 @@ export class Engine {
       g.drawImage(image, snap(x), snap(top - 4), w, h);
     }
     g.globalAlpha = 1;
-  }
-
-  /** An area on paper: a sheet with a clear border, deeper in color where its entries are dense. */
-  private drawIsland({ area, heights }: Cloud, shown: number) {
-    const { g, ink } = this;
-    const { x, y, z } = this.frame.camera;
-    const color = toneOf(ink, area.tone);
-    const isApart = area.tone === null;
-    g.save();
-    g.transform(z, 0, 0, z, x, y);
-    heights.forEach((path, i) => {
-      if (isApart && i > 0) return;
-      if (i === 0) {
-        g.globalAlpha = shown * (isApart ? 0.45 : 0.88);
-        g.fillStyle = ink.paper;
-        g.fill(path);
-      }
-      g.globalAlpha = shown * (isApart ? 0.05 : 0.085);
-      g.fillStyle = color;
-      g.fill(path);
-      g.globalAlpha = shown * (isApart ? 0.5 : i === 0 ? 0.75 : 0.14);
-      g.strokeStyle = color;
-      g.lineWidth = (i === 0 ? 1.4 : 1) / z;
-      g.setLineDash(isApart ? [4 / z, 4 / z] : []);
-      g.stroke(path);
-    });
-    g.restore();
   }
 
   /** Where a name stood, while it fades. */

@@ -9,26 +9,18 @@
   top: 0;
   flex: none;
 }
-/* The colors of the kinds, the same in the list, on the pages and on the map */
-:is(.hub, .atlas) {
-  --study: #2f6be6;
-  --problem: #7650d8;
-  --samples: #c2600c;
-  --evaluator: #0a8a7b;
-}
-:root[data-theme="dark"] :is(.hub, .atlas) {
-  --study: #7fb0ff;
-  --problem: #b3a4ff;
-  --samples: #ffb267;
-  --evaluator: #4fe0c4;
-}
 .hub {
+  --deep: 72%; /* a line needs more than a mark of the map */
+
   flex: 1;
   width: 100%;
   max-width: 1288px;
   margin: 0 auto;
   padding: 0 24px calc(var(--footer) + 40px);
   font-variant-numeric: normal;
+}
+:root[data-theme="dark"] .hub {
+  --deep: 100%;
 }
 .hub a {
   text-underline-offset: 3px;
@@ -58,7 +50,7 @@
   height: 36px;
   border-radius: 9px;
   background: color-mix(in srgb, var(--k) 12%, var(--surface));
-  color: var(--k);
+  color: color-mix(in srgb, var(--k) var(--deep), #000);
   font-size: 15px;
   font-weight: 600;
 }
