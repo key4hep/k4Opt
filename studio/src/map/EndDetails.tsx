@@ -48,7 +48,7 @@ export function EndDetails({ model, thing, onSelect, reader }: Props) {
           onClick={() =>
             reader.onResults({
               study: place.study.id,
-              trial: place.trial?.number ?? null,
+              trial: place.isFirst ? null : (place.trial?.number ?? null), // the first by itself
               objective: objectiveIn(place, end),
             })
           }

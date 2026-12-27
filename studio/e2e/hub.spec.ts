@@ -237,6 +237,15 @@ test("the header stays above a map, and a small window shows the map as a list",
   await expect(details).not.toBeInViewport();
 });
 
+test("the map of an evaluator names no executor for the stage it leaves open", async ({ page }) => {
+  await page.setViewportSize({ width: 820, height: 900 });
+  await page.goto("./?hub=calo.photon");
+  await page.locator(".map .stack [aria-pressed]", { hasText: "generation" }).first().click();
+  const details = page.locator(".map .details");
+  await expect(details).toContainText("Stage");
+  await expect(details).not.toContainText("yours");
+});
+
 for (const [width, height] of [
   [390, 844],
   [820, 800],

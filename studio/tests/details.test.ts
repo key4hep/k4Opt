@@ -99,6 +99,45 @@ describe("the trial the details show", () => {
     expect(placeAt(at, 1)?.trial).toBeNull();
   });
 
+  it("is named with every trial it was tried for, and what each of them set", () => {
+    const { text } = pageOf(nested, "2/gamma/simulation", [[nested.study.id, 0]]);
+    expect(text).toContain("For trial 0 › 1: Barrel radius 200 mm · Hit threshold 1 Setting");
+  });
+
+  it("says what was not chosen, where no setting was valid", () => {
+    const study = structuredClone(nested);
+    study.map.edges.push({
+      kind: "sets",
+      source: "1/choice:threshold",
+      target: "0/gamma/simulation",
+      what: "Tool.Parameters[Threshold]",
+      parameter: "threshold",
+    });
+    const top = pageOf(study, "0/gamma/simulation", [[study.study.id, 2]]);
+    expect(top.text).toContain("Cluster size not chosen · Hit threshold not chosen");
+    expect(top.text).toContain("Threshold not chosen Tool Execution Not run");
+    const step = pageOf(study, "1/gamma/simulation", [[study.study.id, 2]]);
+    expect(step.text).toContain("The first setting.");
+  });
+
+  it("is missed on a stage alone, where a trial has no settings", () => {
+    const none = (trial: Any) => {
+      trial.inner = null;
+    };
+    const empty = (trial: Any) => {
+      trial.inner.trials = [];
+    };
+    for (const change of [none, empty]) {
+      const study = structuredClone(nested);
+      change(study.trials[2]);
+      const at: [string, number][] = [[study.study.id, 2]];
+      const missed = "No settings are recorded for trial 2.";
+      expect(pageOf(study, "1/gamma/simulation", at).text).toContain(missed);
+      expect(pageOf(study, "2/gamma/simulation", at).text).toContain(missed);
+      expect(pageOf(study, "1/gamma/test.cell_count", at).text).not.toContain("No settings");
+    }
+  });
+
   it("stays the one selected when it failed", () => {
     const grid = read("grid");
     const trial = grid.trials[5];

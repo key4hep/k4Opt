@@ -3,8 +3,8 @@
 import type { ReactNode } from "react";
 import { exact, type Scalar } from "../results/format";
 
-/** A name and what is said of it. */
-export type Row = [name: string, value: ReactNode];
+/** A name and what is said of it, with a key of its own where another line may have that name. */
+export type Row = [name: string, value: ReactNode, key?: string];
 
 const isSaid = ([, value]: Row) => Boolean(value);
 
@@ -14,8 +14,8 @@ export function Rows({ rows }: { rows: Row[] }) {
   if (said.length === 0) return null;
   return (
     <dl>
-      {said.map(([name, value]) => (
-        <div key={name}>
+      {said.map(([name, value, key = name]) => (
+        <div key={key}>
           <dt>{name}</dt>
           <dd>{value}</dd>
         </div>

@@ -62,8 +62,13 @@ export function placeAt(reader: Reader, depth: number): Place | null {
 export function whyFirst({ trial, isFirst, above }: Place): string | null {
   if (trial === null || !isFirst) return null;
   if (above?.trial?.selected?.[1] === trial.number) return "The setting that was chosen.";
-  return trial.pareto ? "The first on the Pareto front." : "The first trial.";
+  if (trial.pareto) return "The first on the Pareto front.";
+  return above ? "The first setting." : "The first trial.";
 }
+
+/** The trial of `place` by its number, below those it was tried for: `0 › 1`. */
+export const pathOf = ({ study, trial }: Place) =>
+  [...study.scope.path, ...(trial ? [trial.number] : [])].join(" › ");
 
 /** The label of a task in the records, by its id on the map: `0/pi0/simulation` is `pi0/simulation`. */
 export const taskOf = (id: string) => id.slice(id.indexOf("/") + 1);

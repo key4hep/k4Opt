@@ -665,6 +665,17 @@ test("a constraint leads to those of the trial", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Constraints" })).toBeFocused();
 });
 
+test("the way to the results chooses no trial", async ({ page }) => {
+  await openFile(page, file(GRID).toString());
+  await openAll(page);
+  await card(page, "0/objective:readout/geometry/ecal_barrel.channels").click();
+  await details(page).getByRole("button", { name: "View in Results" }).click();
+  await expect(selectedRow(page)).toHaveAttribute("data-trial", "3");
+  await views(page).getByRole("button", { name: "Study" }).click();
+  await card(page, "0/pi0_50gev/simulation").click();
+  await expect(details(page)).toContainText("The first on the Pareto front.");
+});
+
 test("no trial is shown on the map where none is selected in the results", async ({ page }) => {
   await openFile(page, file(GRID).toString());
   await views(page).getByRole("button", { name: "Results" }).click();

@@ -13,6 +13,7 @@ import {
   hasTrials,
   outcomeOf,
   type Place,
+  pathOf,
   placeAt,
   type Reader,
   size,
@@ -82,19 +83,10 @@ const gunLine = (settings: Settings): ReactNode =>
     </Fragment>
   ));
 
-/** How a stage is set up, for one sample. */
-function stageRows(model: Model, node: MapNode, sample: string | null): Row[] {
-  const [root, list, , ...rest] = node.defined;
-  const path =
-    root === "problem" && list === "samples" && sample !== null
-      ? ["problem", "samples", sample, ...rest]
-      : node.defined;
-  const { executor, ...settings } = settingsAt(model, path);
-  const nodes = [...model.map.nodes.values()];
-  const own = nodes.find(
-    (n) => n.level === node.level && n.sample === sample && n.name === node.name,
-  );
-  const gun = nodes.find((n) => n.sample === sample && n.inside === (own ?? node).id);
+/** How a stage is set up; `node` is the one of the sample chosen. */
+function stageRows(model: Model, node: MapNode): Row[] {
+  const { executor, ...settings } = settingsAt(model, node.defined);
+  const gun = [...model.map.nodes.values()].find((n) => n.inside === node.id);
   const rows: Row[] =
     executor === "gun"
       ? [["Particle", gunLine(settings)]]
@@ -103,9 +95,9 @@ function stageRows(model: Model, node: MapNode, sample: string | null): Row[] {
     const fired = settingsAt(model, gun.defined);
     if (fired.executor === "gun") rows.push(["Particle", gunLine(fired)]);
   }
-  const events = (own ?? node).events;
+  const events = node.events;
   rows.push(["Events", events === null ? "" : events.toLocaleString("en")]);
-  rows.push(["Seed", (own ?? node).seed ?? ""]);
+  rows.push(["Seed", node.seed ?? ""]);
   return rows;
 }
 
@@ -180,24 +172,36 @@ function evaluatorRows({ model, thing, things, node, onSelect }: Props): Row[] {
 /** The value of the parameter `name`, as the results write it, or with every digit. */
 function valueText(study: Results, trial: Trial, name: string, isExact = false): string {
   const parameter = study.parameters.find((p) => p.name === name);
-  const value = trial.candidate.get(name) ?? parameter?.held;
-  return parameter === undefined || value === undefined || value === null
-    ? ""
+  if (parameter === undefined) return "";
+  const value = trial.candidate.get(name) ?? parameter.held;
+  return value === undefined || value === null
+    ? "not chosen" // the tuning found no valid setting, or has not ended
     : parameterText(isExact ? { ...parameter, isCategorical: true } : parameter, value);
 }
 
-/** What tells the trial from the others of its study: `ECAL cell size 5.1 mm · Hit threshold 0.5`;
- * without what was tuned for it, for one the settings are still tried for. */
-function candidateText({ study, trial }: Place, isTried = false): string {
+/** What tells the trial from the others of its study: `ECAL cell size 5.1 mm · Hit threshold 0.5`. */
+function candidateText({ study, trial }: Place): string {
   if (trial === null) return "";
-  const own = study.parameters.filter((p) =>
-    isTried ? p.role === "searched" : p.role !== "fixed",
-  );
-  const said = own
-    .slice(0, own.length > 5 ? 4 : 5)
-    .map((p) => `${p.called} ${valueText(study, trial, p.name)}`);
-  return [...said, ...(own.length > 5 ? [`${own.length - 4} more`] : [])].join(" · ");
+  const own = study.parameters.filter((p) => p.role !== "fixed");
+  return inLine(own.map((p) => `${p.called} ${valueText(study, trial, p.name)}`));
 }
+
+/** What the settings below `place` are tried for: what was searched there and at each level above it,
+ * without what is still being tuned. */
+function givenText(place: Place): string {
+  const given: string[] = [];
+  for (let at: Place | null = place; at !== null; at = at.above) {
+    const { study, trial } = at;
+    if (trial === null) continue;
+    const own = study.parameters.filter((p) => p.role === "searched");
+    given.unshift(...own.map((p) => `${p.called} ${valueText(study, trial, p.name)}`));
+  }
+  return inLine(given);
+}
+
+/** Five of them at most: of more, four and how many are left. */
+const inLine = (said: string[]) =>
+  (said.length > 5 ? [...said.slice(0, 4), `${said.length - 4} more`] : said).join(" · ");
 
 function TrialPicker({ place, reader }: { place: Place; reader: Reader }) {
   const { study, trial, above } = place;
@@ -206,7 +210,7 @@ function TrialPicker({ place, reader }: { place: Place; reader: Reader }) {
     <>
       {above?.trial && (
         <p>
-          For trial {above.trial.number}: {candidateText(above, true)}
+          For trial {pathOf(above)}: {givenText(above)}
         </p>
       )}
       <label className="pick">
@@ -250,6 +254,7 @@ function trialRows(model: Model, id: string, name: string, place: Place): Row[] 
           {valueText(study, trial, parameter ?? "", true)}
           {what?.endsWith("]") && <small>{what.replace(/(\.Parameters)?\[[^[\]]+\]$/, "")}</small>}
         </>,
+        what ?? "", // two tools may have an option of one name
       ],
     ),
     ["Execution", outcomeOf(trial, task, name)],
@@ -308,7 +313,10 @@ export function TaskDetails(props: Props) {
   const labels = thing.ids.map(taskOf);
   const bad = thing.kind === "evaluator" ? "without a valid result" : "failed";
   // the settings of a tuning step are those tried for a trial: it may have none, or not be selected
-  const above = reader && runs && place === null ? lastAbove(reader, node.level ?? 0) : null;
+  const above =
+    reader && thing.kind === "stage" && runs && !isRecorded
+      ? lastAbove(reader, node.level ?? 0)
+      : null;
   const tally =
     reader && runs && node.level !== null && hasTrials(reader.levels, node.level)
       ? tallyOf(reader.levels, node.level, [taskOf(id)])
@@ -319,9 +327,7 @@ export function TaskDetails(props: Props) {
       ? "never: its output is a file"
       : node.given !== null && "never: its output is supplied";
   const rows = (
-    thing.kind === "evaluator"
-      ? evaluatorRows({ ...props, node: own })
-      : stageRows(model, node, sample)
+    thing.kind === "evaluator" ? evaluatorRows({ ...props, node: own }) : stageRows(model, own)
   ).filter(
     ([, value]) => !(model.isSketch && typeof value === "string" && /\byours\b/.test(value)),
   );
@@ -345,8 +351,8 @@ export function TaskDetails(props: Props) {
           <Rows rows={trialRows(model, id, thing.title, place)} />
         </section>
       )}
-      {above?.trial && <p>No settings are recorded for trial {above.trial.number}.</p>}
-      {reader && above?.trial === null && thing.kind === "stage" && (
+      {above?.trial && <p>No settings are recorded for trial {pathOf(above)}.</p>}
+      {reader && above?.trial === null && (
         <section>
           <TrialPicker place={above} reader={reader} />
         </section>
@@ -380,7 +386,7 @@ export function TaskDetails(props: Props) {
 function lastAbove(reader: Reader, depth: number): Place | null {
   for (let at = depth - 1; at >= 0; at--) {
     const place = placeAt(reader, at);
-    if (place !== null) return place.study.trials.length > 0 ? place : null;
+    if (place !== null && place.study.trials.length > 0) return place;
   }
   return null;
 }

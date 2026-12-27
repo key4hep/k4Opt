@@ -1369,8 +1369,8 @@
   padding: 4px 8px 4px 0;
   border-top: 1px solid var(--map-edge);
 }
-.details th:last-child,
-.details td:last-child {
+.details th:not(:first-child):last-child,
+.details td:not(:first-child):last-child {
   padding-right: 0;
   text-align: right;
   white-space: nowrap;

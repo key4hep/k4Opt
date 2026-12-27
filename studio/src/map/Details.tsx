@@ -41,7 +41,7 @@ function kindOf(model: Model, { kind, group, evaluator, key, pass }: Thing): str
   const stage = pass?.strips.flatMap((strip) => strip.stages).find((s) => s.key === key);
   return [
     group ? some(group.ends.length, group.kind) : KIND_NAMES[kind],
-    stage?.by,
+    model.isSketch && stage?.by === "yours" ? null : stage?.by, // nothing is said of it yet
     evaluator && model.classes.get(evaluator.title),
     pass && model.map.levels.length > 1 && `step ${pass.index}`,
   ]
