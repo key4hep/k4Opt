@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path
 from typing import Any, cast
 
@@ -97,7 +97,7 @@ def measure(
                 )
                 continue
             events[name] = {
-                key: _events(each, f"inputs.{name}")
+                key: _events(each, f"inputs.{name}", read.collections)
                 for key, each in items.items()
                 if not isinstance(each, (str, Path))
             }
@@ -171,11 +171,18 @@ def _file(given: object, what: str) -> Path:
     return path
 
 
-def _events(given: object, what: str) -> tuple[Event, ...]:
+def _events(given: object, what: str, declared: Collection[str]) -> tuple[Event, ...]:
     events = tuple(given) if isinstance(given, Iterable) else (None,)
     if not all(isinstance(event, Event) for event in events):
         raise EvaluationContractError(f"{what} must be a file or a list of Event, got {given!r}")
-    return cast("tuple[Event, ...]", events)
+    made = cast("tuple[Event, ...]", events)
+    # an event of a file holds no others, so evaluate() must not find them here either
+    if others := sorted({each for event in made for each in event._collections} - set(declared)):
+        raise EvaluationContractError(
+            f"{what}: an Event has the collections {', '.join(others)}, which the class does not "
+            f"declare; it reads {', '.join(declared) or 'none'}"
+        )
+    return made
 
 
 def _artifact(ref: str, given: object, what: str) -> Artifact:

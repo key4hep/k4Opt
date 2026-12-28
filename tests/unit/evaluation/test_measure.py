@@ -76,6 +76,19 @@ def test_a_file_is_read_with_the_collections_the_caller_names(
         measure(Cells, inputs={"events": "away.root"}, collections=names)
 
 
+def test_a_made_up_event_holds_what_one_of_a_file_would() -> None:
+    class Careless(Cells):
+        def evaluate(self) -> dict[str, float]:
+            return {"cells": sum(len(event.particles) for event in self.events)}
+
+    with pytest.raises(EvaluationContractError, match="collections particles, which the class"):
+        measure(Careless, inputs={"events": [Event(hits=[]), Event(hits=[], particles=[1])]})
+    with pytest.raises(AttributeError, match="no collection 'particles'; it has hits"):
+        measure(Careless, inputs={"events": [Event(hits=[])]})
+    with pytest.raises(AttributeError, match="no collection 'hits'"):
+        measure(Cells, inputs={"events": [Event()]})
+
+
 def test_a_verdict_is_a_result_and_a_rejection_or_a_mistake_is_raised() -> None:
     empty = measure(Cells, inputs={"events": [Event(hits=[])]})
     assert (empty.status, empty.message, empty["cells"].value) == ("invalid", "no cell fired", 0)
@@ -83,8 +96,6 @@ def test_a_verdict_is_a_result_and_a_rejection_or_a_mistake_is_raised() -> None:
     assert (failed.status, failed.message) == ("failed", "too many cells")
     with pytest.raises(CandidateRejected, match="above every cell"):
         measure(Cells, inputs={"events": MADE}, settings={"cut": {"value": 1, "unit": "GeV"}})
-    with pytest.raises(AttributeError, match="no collection 'hits'"):
-        measure(Cells, inputs={"events": [Event(cells=[])]})
 
 
 @pytest.mark.parametrize(
