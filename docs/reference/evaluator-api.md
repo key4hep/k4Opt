@@ -231,7 +231,8 @@ result.status, result["ecal_barrel.hottest_cell_fraction"].value
 
 Settings, `check` and the result are checked as in a study. `self.invalid` and `self.fail` give a
 result with that `status` and a `message`; `self.reject` raises `CandidateRejected`. What only
-a study knows is missing: the `properties` and `seed` of a sample, and the `settings`, `count`,
-`seed` and `properties` of a result. Three mistakes go unnoticed: a wrong collection name where the
+a study knows is missing: the `properties` and `seed` of a sample, its `count` if you give a
+file, and the `settings`, `count`, `seed` and `properties` of a result. An input without `many=True`
+has its own name as `name` or `evaluator`, and no `sample`. Three mistakes go unnoticed: a wrong collection name where the
 evaluator opens the file itself, a diagnostic of a result that is read as a metric, and an evaluator
 that keeps something from one call to the next.
