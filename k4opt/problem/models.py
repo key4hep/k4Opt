@@ -660,10 +660,16 @@ class ProblemSpec:
     # file's order (``geometry.changes``); never both. :attr:`geometry_values` holds either
     geometry_set: Mapping[str, str] = field(default_factory=lambda: FrozenMap({}))
     geometry_changes: tuple[GeometryChange, ...] = ()
+    # the samples made from the ``values`` of each sample that gives some, by its name, for a study
+    # to name them together; :meth:`to_dict` writes each on its own, and none of this
+    scans: Mapping[str, tuple[str, ...]] = field(
+        default_factory=lambda: FrozenMap({}), compare=False
+    )
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "evaluators", tuple(self.evaluators))
         object.__setattr__(self, "samples", FrozenMap(self.samples))
+        object.__setattr__(self, "scans", FrozenMap(self.scans))
         object.__setattr__(self, "geometry_changes", tuple(self.geometry_changes))
         object.__setattr__(self, "geometry_set", FrozenMap(by_reference(self.geometry_set)))
         if self.geometry_set and self.geometry_changes:

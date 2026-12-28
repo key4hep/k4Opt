@@ -23,7 +23,7 @@ exists and holds it once, needs the directory, which the session that runs the s
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, cast
 
@@ -42,6 +42,7 @@ from k4opt.problem._fields import (
     _title,
 )
 from k4opt.problem._samples import _Place
+from k4opt.problem._scans import expanded
 from k4opt.problem.candidate import EXPRESSION_UNITS, validate_value
 from k4opt.problem.errors import CandidateError
 from k4opt.problem.models import (
@@ -268,16 +269,13 @@ def _stage_target(stage: str, raw: object, path: str) -> _Stage | _File:
 
 
 def _listed_samples(m: Mapping[str, object], path: str) -> tuple[str, ...] | None:
-    """The ``samples`` of a stage target, each once; ``None`` if it lists none."""
+    """The ``samples`` a stage target lists; ``None`` if it lists none."""
     samples = None
     if "samples" in m:
         listed = _sequence(m["samples"], f"{path}.samples")
         if not listed:
             raise _fail(f"{path}.samples", "must list at least one sample")
         samples = tuple(_text(s, f"{path}.samples[{i}]") for i, s in enumerate(listed))
-        for index, sample in enumerate(samples):
-            if sample in samples[:index]:
-                raise _fail(f"{path}.samples[{index}]", f"{sample!r} is listed twice")
     return samples
 
 
@@ -289,6 +287,7 @@ def _destinations(
     samples: Mapping[str, Sample],
     places: Mapping[tuple[str, str], _Place],
     evaluators: tuple[EvaluatorSpec, ...],
+    written: Mapping[str, Sequence[str]],
 ) -> tuple[Parameter, ...]:
     """Each parameter with its destinations resolved: a stage destination's samples, the stage
     and evaluator binding each names. Refused: a destination set twice, by one parameter or
@@ -309,13 +308,13 @@ def _destinations(
                 keys = [("setting", draft.evaluator, draft.setting)]
                 _check_setting(item, draft, path, evaluators)
             elif isinstance(draft, _File):
-                destination = _file(item, draft, path, samples)
+                destination = _file(item, draft, path, samples, written)
                 keys = [
                     ("file", sample, destination.stage, destination.file, destination.xpath)
                     for sample in destination.samples
                 ]
             else:
-                destination = _stage(item, draft, path, samples, places)
+                destination = _stage(item, draft, path, samples, places, written)
                 keys = [
                     ("stage", sample, destination.stage, destination.option)
                     for sample in destination.samples
@@ -369,11 +368,12 @@ def _stage(
     path: str,
     samples: Mapping[str, Sample],
     places: Mapping[tuple[str, str], _Place],
+    written: Mapping[str, Sequence[str]],
 ) -> StageDestination:
     """A stage destination with its samples: those it lists, or the problem's only one. Each
     must run the stage by an executor that lets a parameter set the option, and not set the
     option itself."""
-    named = _samples_of(draft, path, samples, f"{{option: {draft.option}, samples: [...]}}")
+    named = _samples_of(draft, path, written, f"{{option: {draft.option}, samples: [...]}}")
     if draft.option in ("events", "seed"):  # what a candidate is evaluated with, not what it is
         raise _fail(
             path,
@@ -412,30 +412,28 @@ def _stage(
 
 
 def _samples_of(
-    draft: _Stage | _File, path: str, samples: Mapping[str, Sample], form: str
+    draft: _Stage | _File, path: str, written: Mapping[str, Sequence[str]], form: str
 ) -> tuple[str, ...]:
     """The samples a stage target sets: those it lists, each one of the problem's, or the
     problem's only one; ``form`` shows how to list them."""
     if draft.samples is not None:
-        for index, sample in enumerate(draft.samples):
-            if sample not in samples:
-                known = f"its samples are {', '.join(samples)}" if samples else "it has none"
-                raise _fail(
-                    f"{path}.samples[{index}]", f"the problem has no sample {sample!r}; {known}"
-                )
-        return draft.samples
-    if len(samples) == 1:
-        return tuple(samples)
-    if not samples:
+        return expanded(draft.samples, written, f"{path}.samples")
+    if len(written) == 1:
+        return expanded(tuple(written), written, path)
+    if not written:
         raise _fail(path, f"the problem has no samples whose {draft.stage} it could set")
     raise _fail(
         path,
-        f"the problem has the samples {', '.join(samples)}; say which this parameter sets: {form}",
+        f"the problem has the samples {', '.join(written)}; say which this parameter sets: {form}",
     )
 
 
 def _file(
-    item: _Declared, draft: _File, path: str, samples: Mapping[str, Sample]
+    item: _Declared,
+    draft: _File,
+    path: str,
+    samples: Mapping[str, Sample],
+    written: Mapping[str, Sequence[str]],
 ) -> FileDestination:
     """A value in a file of a stage, with its samples: those it lists, or the problem's only one.
     Each must run the stage by an executor that lets a parameter set a value in its files
@@ -443,7 +441,7 @@ def _file(
     writable there as text (:func:`_check_text_value`). Whether the file holds the value is the
     session's to find, which has the directory."""
     form = f"{{file: {draft.file}, xpath: ..., samples: [...]}}"
-    named = _samples_of(draft, path, samples, form)
+    named = _samples_of(draft, path, written, form)
     for sample in named:
         stage = samples[sample].stages.get(draft.stage)
         where = f"samples.{sample}.{draft.stage}"

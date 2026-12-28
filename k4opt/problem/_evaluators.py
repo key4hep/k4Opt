@@ -5,7 +5,7 @@ roles of a combined evaluator."""
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from functools import cache
 from graphlib import CycleError
 from pathlib import Path
@@ -22,6 +22,7 @@ from k4opt.problem._fields import (
     _text,
 )
 from k4opt.problem._reads import ClassUnusableError, Read, StageUnknownError, reads_of
+from k4opt.problem._scans import check_sample, expanded
 from k4opt.problem.models import (
     EvaluatorSpec,
     Reference,
@@ -62,12 +63,13 @@ def _name(value: object, path: str) -> str:
 
 
 def _evaluators(
-    raw: object, samples: list[str], root: Path | None = None
+    raw: object, written: Mapping[str, Sequence[str]], root: Path | None = None
 ) -> tuple[EvaluatorSpec, ...]:
     """The ``evaluators``, a mapping from each binding's name (what tasks, records and metrics
     call it) to the implementation it binds and how: the stage it reads and the samples it
     measures, or the candidate if it reads none. What the implementation measures is its class's to
-    say, never repeated here. The stage is taken from the text of the class, if the workspace
+    say, never repeated here. ``written`` gives the samples the problem writes under each name
+    (:mod:`k4opt.problem._scans`). The stage is taken from the text of the class, if the workspace
     ``root`` is given, unless the entry says it."""
     m = _mapping(raw, "evaluators", tuple(raw) if isinstance(raw, Mapping) else ())
     if not m:
@@ -79,11 +81,11 @@ def _evaluators(
         if binding in RESERVED_NAMES:
             reserved = ", ".join(RESERVED_NAMES)
             raise _fail(path, f"{binding!r} names a step k4opt runs itself; reserved: {reserved}")
-        evaluators.append(_binding(binding, item, path, samples, root))
+        evaluators.append(_binding(binding, item, path, written, root))
     for entry in evaluators:  # once all are known: a role may read a later one
-        _check_roles(entry, f"evaluators.{entry.binding}.inputs", evaluators, samples)
+        _check_roles(entry, f"evaluators.{entry.binding}.inputs", evaluators)
     try:
-        evaluations(samples, evaluators)
+        evaluations([each for samples in written.values() for each in samples], evaluators)
     except CycleError as exc:
         circle = " -> ".join(reversed(exc.args[1]))  # each reads the next
         raise _fail("evaluators", f"evaluators read each other in a circle: {circle}") from None
@@ -91,7 +93,7 @@ def _evaluators(
 
 
 def _binding(
-    binding: str, raw: object, path: str, samples: list[str], root: Path | None
+    binding: str, raw: object, path: str, written: Mapping[str, Sequence[str]], root: Path | None
 ) -> EvaluatorSpec:
     m = _mapping(raw, path, _KEYS)
     implementation = (
@@ -128,8 +130,8 @@ def _binding(
         collections=(
             _collections(m["collections"], f"{path}.collections") if "collections" in m else {}
         ),
-        samples=_measured(m, path, stage, samples, root is not None),
-        roles=_roles(m["inputs"], f"{path}.inputs", reads) if "inputs" in m else {},
+        samples=_measured(m, path, stage, written, root is not None),
+        roles=_roles(m["inputs"], f"{path}.inputs", reads, written) if "inputs" in m else {},
         required=_required(m["required"], f"{path}.required") if "required" in m else False,
         timeout=_seconds(m["timeout"], f"{path}.timeout") if "timeout" in m else None,
         implementation=implementation,
@@ -225,7 +227,10 @@ _REFERENCE_KEYS = ("sample", "samples", "evaluator", "stage")
 
 
 def _roles(
-    raw: object, path: str, reads: Callable[[], Mapping[str, Read]]
+    raw: object,
+    path: str,
+    reads: Callable[[], Mapping[str, Read]],
+    written: Mapping[str, Sequence[str]],
 ) -> dict[str, tuple[Reference, ...]]:
     """The items each role of a combined evaluator reads, by role: each role is given one
     reference, ``{sample, evaluator}`` (an evaluation), ``{evaluator}`` (one of the candidate) or
@@ -246,7 +251,7 @@ def _roles(
         items: list[Reference] = []
         for index, reference in enumerate(given):
             at = f"{where}[{index}]" if isinstance(value, (list, tuple)) else where
-            for item in _references(reference, at, role, reads):
+            for item in _references(reference, at, role, reads, written):
                 if item in items:
                     raise _fail(
                         at,
@@ -259,7 +264,11 @@ def _roles(
 
 
 def _references(
-    raw: object, path: str, role: str, reads: Callable[[], Mapping[str, Read]]
+    raw: object,
+    path: str,
+    role: str,
+    reads: Callable[[], Mapping[str, Read]],
+    written: Mapping[str, Sequence[str]],
 ) -> list[Reference]:
     """The items one reference of ``role`` stands for: one per sample it names."""
     m = dict(_mapping(raw, path, _REFERENCE_KEYS))
@@ -282,16 +291,19 @@ def _references(
     named = [key for key in ("sample", "samples") if key in m]
     if len(named) == 2 or ("stage" in m and not named):
         raise _fail(path, "needs exactly one of 'sample' and 'samples'")
-    samples: list[str | None]
+    samples: Sequence[str | None]
     if not named:
         samples = [None]  # the candidate
     elif "sample" in m:
-        samples = [_text(m["sample"], f"{path}.sample")]
+        name = _text(m["sample"], f"{path}.sample")
+        check_sample(name, written, f"{path}.sample")
+        samples = [name]
     else:
         listed = _sequence(m["samples"], f"{path}.samples")
         if not listed:
             raise _fail(f"{path}.samples", "must list at least one sample")
-        samples = [_text(s, f"{path}.samples[{i}]") for i, s in enumerate(listed)]
+        names = [_text(s, f"{path}.samples[{i}]") for i, s in enumerate(listed)]
+        samples = expanded(names, written, f"{path}.samples")
     if "evaluator" in m:
         evaluator = _text(m["evaluator"], f"{path}.evaluator")
         return [Reference(sample, evaluator=evaluator) for sample in samples]
@@ -299,19 +311,14 @@ def _references(
     return [Reference(sample, stage=stage) for sample in samples]
 
 
-def _check_roles(
-    entry: EvaluatorSpec, path: str, evaluators: list[EvaluatorSpec], samples: list[str]
-) -> None:
-    """Each item a role of ``entry`` reads is of a sample of the problem, and an evaluation of it
-    by a binding that measures it, or of the candidate by one that measures no sample; the stage
-    of a stage item is checked with the samples (:func:`_check_pipeline`)."""
+def _check_roles(entry: EvaluatorSpec, path: str, evaluators: list[EvaluatorSpec]) -> None:
+    """Each evaluation a role of ``entry`` reads is by a binding that measures its sample, or of the
+    candidate by one that measures no sample; the stage of a stage item is checked with the
+    samples (:func:`_check_pipeline`)."""
     measures = {other.binding: other.samples for other in evaluators}
     for role, items in entry.roles.items():
         for item in items:
             where = f"{path}.{role}"
-            if item.sample is not None and item.sample not in samples:
-                known = f"its samples are {', '.join(samples)}" if samples else "it has none"
-                raise _fail(where, f"the problem has no sample {item.sample!r}; {known}")
             if item.evaluator is None:
                 continue
             if item.evaluator not in measures:
@@ -342,7 +349,11 @@ def _check_roles(
 
 
 def _measured(
-    m: Mapping[str, Any], path: str, stage: str | None, samples: list[str], looked: bool
+    m: Mapping[str, Any],
+    path: str,
+    stage: str | None,
+    written: Mapping[str, Sequence[str]],
+    looked: bool,
 ) -> tuple[str, ...]:
     """The samples an evaluator entry measures: those it lists, the problem's only sample if it
     lists none, and none if it reads no stage (it measures the candidate). ``looked`` is whether
@@ -370,23 +381,16 @@ def _measured(
         items = _sequence(m["samples"], where)
         if not items:
             raise _fail(where, "must list at least one sample")
-        for index, item in enumerate(items):
-            at = f"{where}[{index}]"
-            sample = _text(item, at)
-            if sample not in samples:
-                known = f"its samples are {', '.join(samples)}" if samples else "it has none"
-                raise _fail(at, f"the problem has no sample {sample!r}; {known}")
-            if sample in items[:index]:
-                raise _fail(at, f"{sample!r} is listed twice")
-        return tuple(items)
+        names = [_text(item, f"{where}[{index}]") for index, item in enumerate(items)]
+        return expanded(names, written, where)
     if stage is None:
         return ()
-    if len(samples) == 1:
-        return (samples[0],)
-    if not samples:
+    if len(written) == 1:
+        return expanded(tuple(written), written, path)
+    if not written:
         raise _fail(path, f"it reads the {stage} stage of a sample, but the problem has no samples")
     raise _fail(
         path,
-        f"the problem has the samples {', '.join(samples)}; add samples: with those this "
+        f"the problem has the samples {', '.join(written)}; add samples: with those this "
         "evaluator measures",
     )

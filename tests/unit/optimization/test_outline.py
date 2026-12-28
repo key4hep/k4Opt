@@ -15,11 +15,11 @@ import yaml
 
 from k4opt.cli import main
 from k4opt.optimization import StudySpec, load_study
-from k4opt.optimization._outline import render_outline, render_problem
-from k4opt.problem import parse_problem, read_problem
+from k4opt.optimization._outline import render_outline, render_problem, statistics_line
+from k4opt.problem import Statistics, names, parse_problem, read_problem
 from tests.support.evaluators import EXAMPLES, TRADE_OFF
 from tests.support.geometry import MINI_GEO
-from tests.support.problems import ABOUT
+from tests.support.problems import ABOUT, document
 from tests.support.studies import study_beside, write_study
 from tests.unit.optimization.conftest import problem_document
 
@@ -599,3 +599,28 @@ def test_explain_says_what_changes_in_the_geometry(tmp_path: Path) -> None:
     assert said({"file": file, "set": change["set"]}) == ["geometry.set writes 1 value"]
     explained = {"file": file, "description": "A thicker\nECAL.", "changes": [change]}
     assert said(explained) == ["A thicker ECAL.", "• Outer radius"]
+
+
+def test_as_many_events_of_several_samples_are_said_together() -> None:
+    doc = document()
+    photons = doc["samples"].pop("gamma")  # type: ignore[attr-defined]
+    photons["generation"]["energy"] = {"values": [1, 2, 5, 10, 20], "unit": "GeV"}
+    doc["samples"] = {
+        "photons": photons,
+        "zh": {"title": "ZH", "simulation": {"file": "zh.edm4hep.root"}},
+    }
+    doc["parameters"]["ecal_cell_size"]["targets"] = {
+        "simulation": {"option": "x", "samples": ["photons"]}
+    }  # type: ignore[index]
+    doc["evaluators"]["calo.single_particle_shower"]["samples"] = ["photons", "zh"]  # type: ignore[index]
+    spec = parse_problem(doc)
+    counts = dict.fromkeys(spec.scans["photons"], 2000)
+    line = statistics_line(spec, Statistics(1, counts), names(spec))
+    assert line == (
+        "each candidate evaluated on 2000 events each of 5 samples (photons_1gev, photons_2gev, "
+        "photons_5gev, … photons_20gev) and the events of the file of ZH, evaluation seed 1"
+    )
+    counts["photons_20gev"] = 500
+    assert "500 events of photons_20gev and the events" in str(
+        statistics_line(spec, Statistics(1, counts), names(spec))
+    )

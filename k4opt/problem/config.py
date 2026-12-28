@@ -369,13 +369,13 @@ def _parse(data: object, source: Path | None, root: Path | None = None) -> Probl
     declared = _parameters(top["parameters"])
     shared = _shared_stages(top["stages"]) if "stages" in top else {}
     if "samples" in top:
-        samples, places = _samples(top["samples"], shared)
+        samples, places, written = _samples(top["samples"], shared)
     elif shared:
         raise _fail("stages", "there are no samples to take these stages; add samples:")
     else:
-        samples, places = {}, {}
-    evaluators = _evaluators(top["evaluators"], list(samples), root)
-    parameters = _destinations(declared, samples, places, evaluators)
+        samples, places, written = {}, {}, {}
+    evaluators = _evaluators(top["evaluators"], written, root)
+    parameters = _destinations(declared, samples, places, evaluators, written)
     _check_options(samples, places, parameters)
     _check_pipeline(samples, places, evaluators, parameters)
     _check_paths(samples)
@@ -384,6 +384,7 @@ def _parse(data: object, source: Path | None, root: Path | None = None) -> Probl
         **geometry,
         parameters=parameters,
         samples=samples,
+        scans={name: made for name, made in written.items() if made != (name,)},
         evaluators=evaluators,
         timeout=_seconds(top["timeout"], "timeout") if "timeout" in top else None,
     )

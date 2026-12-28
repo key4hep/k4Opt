@@ -4,6 +4,7 @@ recorded with the study, and every trial, recovered record and resume held to th
 
 from __future__ import annotations
 
+import copy
 import io
 import json
 import re
@@ -121,6 +122,8 @@ def study_document(**changes: Any) -> dict[str, Any]:
         ({"events": {"gamma": 2.5}}, "events.gamma: must be a positive integer, got 2.5"),
         ({"events": {"gamma": 2, "pion": 2}}, "events.pion: the problem has no sample 'pion'"),
         ({"events": [2]}, "events: must be a mapping"),
+        ({"events": 0}, "events: must be a positive integer, got 0"),
+        ({"events": True}, "events: must be a positive integer, got True"),
         ({"seed": None}, "seed: required, since gamma/simulation draw random numbers"),
         ({"seed": -3}, "seed: must be >= 0, got -3"),
         ({"seed": "42"}, "seed: must be an integer"),
@@ -134,6 +137,33 @@ def test_statistics_a_study_file_gets_wrong_are_refused_where_it_writes_them(
         del study["seed"]
     with pytest.raises(StudyConfigError, match=re.escape(message)):
         parse_study(study, root=problem_file.parent)
+
+
+@pytest.mark.parametrize(
+    ("events", "expected"),
+    [
+        (5, (5, 5, 5)),
+        ({"photons": 5, "pions": 2}, (5, 5, 2)),
+        ({"photons_50gev": 1, "photons": 5, "pions": 2}, (5, 1, 2)),
+        ({"photons_10gev": 3, "photons_50gev": 1, "pions": 2}, (3, 1, 2)),
+    ],
+)
+def test_events_are_one_number_or_one_by_sample_a_scan_by_its_name(
+    problem_file: Path, events: object, expected: tuple[int, int, int]
+) -> None:
+    data = yaml.safe_load(problem_file.read_text())
+    photons = data["samples"].pop("gamma")
+    pions = copy.deepcopy(photons)
+    pions["generation"] |= {"particle": "pi0", "momentum": pions["generation"].pop("energy")}
+    photons["generation"]["energy"] = {"values": [10, 50], "unit": "GeV"}
+    data["samples"] = {"photons": photons, "pions": pions}
+    data["evaluators"][CELLS[0]]["samples"] = ["photons", "pions"]
+    problem_file.write_text(yaml.safe_dump(data, sort_keys=False))
+    study = study_document(events=events)
+    study["optimization"]["objectives"][0]["sample"] = "photons_50gev"
+    names = ("photons_10gev", "photons_50gev", "pions")
+    spec = parse_study(study, root=problem_file.parent)
+    assert list(spec.statistics.events.items()) == list(zip(names, expected, strict=True))
 
 
 def test_statistics_belong_to_the_study_not_its_optimization_nor_its_problem(

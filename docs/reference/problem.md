@@ -153,21 +153,24 @@ Name → sample (same naming rules as parameters). Each sample has stage keys, a
 | `reconstruction` | simulation, candidate geometry | `k4run` | an EDM4hep file |
 
 A stage has an `executor` with its options, or a `file`, not both. Any stage may also set
-`timeout` (seconds) and `inherit: false` (ignore the shared `stages`). `events` and `seed` are
-refused here: they are the study's. Executor options are listed in [Executors](executors.md).
+`timeout` (seconds). `events` and `seed` are refused here: they are the study's. Executor options are listed in [Executors](executors.md).
+
+To measure at several energies, particles or angles, give the particle gun a list of
+[`values`](executors.md#several-values): one sample then stands for all of them.
 
 ## `stages`
 
 Stage → settings every sample starts from. A sample's own stage completes the shared one key by
-key; a nested value (an `energy`, a `direction`) replaces the shared one whole.
+key; a nested value (an `energy`, a `direction`) replaces the shared one whole. A stage given as a
+`file`, or with another `executor`, replaces the shared stage.
 
 ```yaml
 stages:
-  generation: {particle: gamma, direction: {distribution: uniform, theta: [80, 100], phi: [0, 360], unit: deg}}
+  generation: {momentum: {value: 50, unit: GeV}, direction: {distribution: uniform, theta: [80, 100], phi: [0, 360], unit: deg}}
   simulation: {physics.list: FTFP_BERT}
 samples:
-  gamma_10gev: {generation: {energy: {value: 10, unit: GeV}}}
-  gamma_50gev: {generation: {energy: {value: 50, unit: GeV}}}
+  photons: {generation: {particle: gamma}}
+  pions: {generation: {particle: pi0}}
 ```
 
 ## `evaluators`

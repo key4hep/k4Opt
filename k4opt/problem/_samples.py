@@ -11,11 +11,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from k4opt.ddsim import check_partial_gun
-from k4opt.frozen import Json
+from k4opt.frozen import FrozenMap, Json
 from k4opt.problem._fields import (
     _choice,
     _fail,
@@ -25,6 +25,7 @@ from k4opt.problem._fields import (
     _text,
     _title,
 )
+from k4opt.problem._scans import Point, points
 from k4opt.problem.errors import ProblemConfigError
 from k4opt.problem.models import (
     STAGE_KEYS,
@@ -61,8 +62,6 @@ def _shared_stages(raw: object) -> dict[str, Mapping[str, Any]]:
             continue
         path = f"stages.{name}"
         entry = _mapping(m[name], path, tuple(m[name]) if isinstance(m[name], Mapping) else ())
-        if "inherit" in entry:
-            raise _fail(f"{path}.inherit", "is a key of a sample's stage, which inherits this one")
         others = [key for key in entry if key != "file"]
         if "file" in entry and others:
             raise _fail(path, f"a stage given as a file is not run, so it takes no {others}")
@@ -73,12 +72,15 @@ def _shared_stages(raw: object) -> dict[str, Mapping[str, Any]]:
 @dataclass(frozen=True, slots=True)
 class _Place:
     """Where the stage ``stage`` of the sample ``sample`` was written: in the sample (``own``),
-    in the shared ``stages`` (the keys in ``shared``), or completed from both."""
+    in the shared ``stages`` (the keys in ``shared``), or completed from both; of a sample made
+    from ``values``, where each value it takes was written
+    (:attr:`~k4opt.problem._scans.Point.written`)."""
 
     sample: str
     stage: str
     own: bool = True
     shared: frozenset[str] = frozenset()
+    values: Mapping[str, str] = field(default_factory=lambda: FrozenMap({}))
 
     @property
     def path(self) -> str:
@@ -99,7 +101,7 @@ def parse_samples(raw: object) -> dict[str, Sample]:
     """The samples of a file that problems include as their ``samples``, on its own: each with the
     stages, and of a stage the options, that the file gives. The ``stages`` or a parameter of a
     problem may give the rest, so what is missing is no error; what is written is checked."""
-    samples, places = _samples(raw, {}, partial=True)
+    samples, places, _ = _samples(raw, {}, partial=True)
     for name, sample in samples.items():
         for stage_name, stage in sample.stages.items():
             place = places[name, stage_name]
@@ -114,19 +116,22 @@ def parse_samples(raw: object) -> dict[str, Sample]:
 
 def _samples(
     raw: object, shared: Mapping[str, Mapping[str, Any]], partial: bool = False
-) -> tuple[dict[str, Sample], dict[tuple[str, str], _Place]]:
+) -> tuple[dict[str, Sample], dict[tuple[str, str], _Place], dict[str, tuple[str, ...]]]:
     """The ``samples`` mapping in the document's order, each sample's stages in pipeline order
-    whatever the order of the document, and where each stage was written.
+    whatever the order of the document, where each stage was written, and the samples that the
+    document writes under each name: itself, or one for each of the ``values`` its particle gun
+    gives (:mod:`k4opt.problem._scans`).
 
     A sample takes each ``shared`` stage it does not define, and completes one it defines: its keys
-    win, and a nested value replaces the shared one whole. A stage it defines with ``file``, with
-    another executor than the shared one's, or with ``inherit: false`` replaces the shared one.
+    win, and a nested value replaces the shared one whole. A stage it defines with ``file`` or with
+    another executor than the shared one's replaces the shared one.
     ``partial``: the shared stages are not known, so a sample may lack stages."""
     m = _mapping(raw, "samples", tuple(raw) if isinstance(raw, Mapping) else ())
     if not m:
         raise _fail("samples", "must name at least one sample")
     samples: dict[str, Sample] = {}
     places: dict[tuple[str, str], _Place] = {}
+    written: dict[str, tuple[str, ...]] = {}
     taken: set[str] = set()  # the shared stages some sample takes or completes
     for name, value in m.items():
         if not _SAMPLE_NAME.fullmatch(name):
@@ -137,19 +142,15 @@ def _samples(
             )
         where = f"samples.{name}"
         stages = _mapping(value, where, ("title", *STAGE_TYPES, "properties"))
-        made: dict[str, Stage] = {}
+        entries: dict[str, tuple[Mapping[str, Any], _Place]] = {}
         for stage in STAGE_TYPES:
             if stage not in stages and stage not in shared:
                 continue
             own = stages.get(stage, _ABSENT)  # null is written, not absent
-            if partial and isinstance(own, Mapping) and own.get("inherit") is False:
-                own = {key: given for key, given in own.items() if key != "inherit"}
-            entry, place = _completed(name, stage, own, shared.get(stage))
+            entry, place = entries[stage] = _completed(name, stage, own, shared.get(stage))
             if place.shared:
                 taken.add(stage)
-            made[stage] = _stage(where, place, entry)
-            places[name, stage] = place
-        if not made and not partial:
+        if not entries and not partial:
             raise _fail(where, f"must define its stages: {', '.join(STAGE_TYPES)}")
         properties: Mapping[str, Json] = {}
         if "properties" in stages:
@@ -158,15 +159,45 @@ def _samples(
             frozen = freeze(_mapping(raw, at, tuple(raw) if isinstance(raw, Mapping) else ()), at)
             assert isinstance(frozen, Mapping)
             properties = frozen
-        samples[name] = Sample(name, made, properties, _title(stages, where))
+        title = _title(stages, where)
+        made: list[Sample] = []
+        scanned: list[Point | None] = [*points(*_gun(entries))]
+        for point in scanned or [None]:
+            called, label = name, title
+            if point is not None:
+                called = f"{name}_{point.suffix}"
+                label = title and f"{title}, {point.label}"
+                if not _SAMPLE_NAME.fullmatch(called):
+                    raise _fail(where, f"shorten the name: {called} is over 64 characters")
+            if called in samples or called in {*m, *(s.name for s in made)} - {name}:
+                raise _fail(where, f"two samples would be called {called}; rename one")
+            parsed: dict[str, Stage] = {}
+            for stage, (entry, place) in entries.items():
+                if point is not None and stage == "generation":
+                    entry, place = point.generation, replace(place, values=point.written)
+                parsed[stage] = _stage(where, place, entry)
+                places[called, stage] = place
+            made.append(Sample(called, parsed, properties, label))
+        samples.update({sample.name: sample for sample in made})
+        written[name] = tuple(sample.name for sample in made)
     for stage in shared:
         if stage not in taken:
             raise _fail(
                 f"stages.{stage}",
-                "is not used: every sample replaces it (file:, another executor:, or "
-                "inherit: false); remove it, or let the samples that should complete it do so",
+                "is not used: every sample replaces it (file:, or another executor:); remove it, "
+                "or let the samples that should complete it do so",
             )
-    return samples, places
+    return samples, places, written
+
+
+def _gun(
+    entries: Mapping[str, tuple[Mapping[str, Any], _Place]],
+) -> tuple[Mapping[str, Any], Callable[[str], str]]:
+    """The generation of a sample as written, and where each of its keys was."""
+    if "generation" not in entries:
+        return {}, str
+    generation, place = entries["generation"]
+    return generation, place.key
 
 
 def _completed(
@@ -179,16 +210,6 @@ def _completed(
         return shared, _Place(sample, stage, own=False, shared=frozenset(shared))
     path = f"samples.{sample}.{stage}"
     m = dict(_mapping(own, path, tuple(own) if isinstance(own, Mapping) else ()))
-    if "inherit" in m:
-        if shared is None:
-            raise _fail(f"{path}.inherit", f"there is no stages.{stage} to inherit from")
-        if m.pop("inherit") is not False:
-            raise _fail(
-                f"{path}.inherit",
-                f"must be false (to define the stage here alone); without it, it completes "
-                f"stages.{stage}",
-            )
-        return m, _Place(sample, stage)
     if shared is None or "file" in m:
         return m, _Place(sample, stage)
     default = default_executor(stage)
@@ -197,8 +218,8 @@ def _completed(
     if "file" in shared:
         raise _fail(
             path,
-            f"stages.{stage} gives a file, which takes no other keys; define the whole stage "
-            "here, with inherit: false",
+            f"stages.{stage} gives a file, which takes no other keys; give the file in the samples "
+            "that read it instead",
         )
     taken = frozenset(key for key in shared if key not in m)
     return {**shared, **m}, _Place(sample, stage, shared=taken)
@@ -278,6 +299,11 @@ def _located(message: str, place: _Place, options: Mapping[str, Json]) -> str:
     """A ddsim ``message`` about the stage at ``place`` (``simulation.physics.list: ...``),
     pointing at where the option it names was written."""
     head, _, rest = message.partition(": ")
+    for key, written in place.values.items():
+        prefix = f"{place.stage}.{key}"
+        if head == prefix or head.startswith((f"{prefix}.", f"{prefix}[")):
+            head = f"{place.stage}.{written}{head[len(prefix) :]}"
+            break
     if head == place.stage:
         return f"{place.path}: {rest}"
     for key in sorted(options, key=len, reverse=True):  # options may hold dots: physics.list

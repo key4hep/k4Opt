@@ -72,7 +72,13 @@ from k4opt.problem import (
 from k4opt.problem.candidate import check_fixed
 from k4opt.problem.config import constraints_of, objective_of, objectives_of
 from k4opt.problem.domains import check_domains, check_values, domain_of
-from k4opt.problem.statistics import Statistics, check_statistics, fixed_events
+from k4opt.problem.statistics import (
+    Statistics,
+    check_events,
+    check_statistics,
+    counted,
+    fixed_events,
+)
 from k4opt.workspace import check_reference, find_root, same_root
 from k4opt.yamlio import compose
 
@@ -364,16 +370,31 @@ def _problem(raw: object, root: Path) -> tuple[Path, Path, ProblemSpec]:
 
 def _statistics(spec: ProblemSpec, top: Mapping[str, Any]) -> Statistics:
     """What the study evaluates every candidate with: its ``seed`` and the ``events`` of each
-    sample, checked against the problem (:func:`~k4opt.problem.statistics.check_statistics`)."""
+    sample: one number for every sample that simulates its events, or a number by sample, where
+    the name of a sample with ``values`` stands for each of its points that is not named itself.
+    Checked against the problem (:func:`~k4opt.problem.statistics.check_statistics`)."""
     seed = top.get("seed")
     if seed is not None:
         seed = _FIELDS.integer(seed, "seed", minimum=0)
     raw = top.get("events")
     events: Mapping[str, Any] = {}
-    if raw is not None:  # an empty events: is none
-        events = _FIELDS.mapping(raw, "events", tuple(raw) if isinstance(raw, Mapping) else ())
-    statistics = Statistics(seed, events)
     try:
+        if isinstance(raw, int):
+            check_events(raw, "events")
+            events = {name: raw for name, sample in spec.samples.items() if counted(sample)}
+            if not events:
+                raise ProblemConfigError(
+                    "events: no sample of the problem simulates its events; leave it out"
+                )
+        elif raw is not None:  # an empty events: is none
+            given = _FIELDS.mapping(raw, "events", tuple(raw) if isinstance(raw, Mapping) else ())
+            events = {
+                point: check_events(given[name], f"events.{name}")
+                for name, points in spec.scans.items()
+                if name in given
+                for point in points
+            } | {name: count for name, count in given.items() if name not in spec.scans}
+        statistics = Statistics(seed, events)
         check_statistics(spec, statistics)
     except ProblemConfigError as exc:  # said at the key it names: events.gamma, seed
         where, _, message = str(exc).partition(": ")

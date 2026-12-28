@@ -63,7 +63,7 @@ from k4opt.problem.models import Constraint, Objective, Parameter, ProblemSpec, 
 from k4opt.problem.names import Names, names
 from k4opt.problem.plan import Kind, TaskId, judged_plan
 from k4opt.problem.stages import executors
-from k4opt.problem.statistics import Statistics, counted, described_events
+from k4opt.problem.statistics import Statistics, counted
 from k4opt.terminal import printable, width
 
 # the colors of the graph's figure, as a terminal has them
@@ -140,9 +140,27 @@ def statistics_line(spec: ProblemSpec, statistics: Statistics, called: Names) ->
     no events."""
     if not spec.samples:
         return None
-    events = _listed(described_events(spec, statistics, called))
+    events = _listed(_described(spec, statistics, called))
     seed = "" if statistics.seed is None else f", evaluation seed {statistics.seed}"
     return f"each candidate evaluated on {events}{seed}"
+
+
+def _described(spec: ProblemSpec, statistics: Statistics, called: Names) -> list[str]:
+    """The events of every sample, those of as many events together: ``200 events of 50 GeV π⁰``,
+    ``2000 events each of 8 samples (photons_1gev, photons_2gev, … photons_150gev)``, ``the events
+    of the file of Z → bb``."""
+    by_count: dict[int | None, list[str]] = {}
+    for name in spec.samples:
+        by_count.setdefault(statistics.events.get(name), []).append(called.sample(name))
+    said = []
+    for count, members in by_count.items():
+        if count is None:
+            said += [f"the events of the file of {name}" for name in members]
+        elif len(members) <= 3:
+            said.append(f"{count} events{' each' * (len(members) > 1)} of {_listed(members)}")
+        else:
+            said.append(f"{count} events each of {len(members)} samples ({_names(members)})")
+    return said
 
 
 def _resimulated(study: StudySpec, called: Names) -> list[str]:
