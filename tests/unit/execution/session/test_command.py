@@ -192,13 +192,10 @@ def test_a_dry_run_refuses_the_options_of_a_run(problem_file: Path) -> None:
     assert "k4opt evaluate: --workers says how a candidate runs, and --dry-run runs none" in err
 
 
-def test_a_dry_run_shows_a_setting_in_every_entry_of_its_binding(
+def test_a_dry_run_shows_a_setting_with_the_samples_it_is_of(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    # one binding, an entry of its own on each sample: the threshold reaches both
     doc = two_samples(problem_file)
-    other = {"collections": {"hits": "ECalBarrelCollection"}}
-    doc["evaluators"]["test.cell_count"]["samples"] = {"gamma": {}, "pion": other}
     doc["parameters"]["threshold"] = {
         "type": "continuous",
         "unit": "keV",

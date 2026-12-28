@@ -102,7 +102,7 @@ def implementations_of(
     named: dict[str, str] = {}
     for entry in spec.evaluators:
         if entry.implementation is not None:
-            named.setdefault(entry.binding, entry.implementation)
+            named[entry.binding] = entry.implementation
     bindings = spec.bindings
     if isinstance(given, Mapping):
         by_binding = dict(given)
@@ -175,8 +175,8 @@ def _identical(
     and roles, it measures the same twice. And one for each sample whose stages are those of an
     earlier one: it simulates the same conditions again, on events of its own (each sample's
     seeds are its own, :func:`~k4opt.problem.statistics.stage_seed`), or reads the same files."""
-    keys = {  # by entry: one binding name may bind its samples with other settings
-        id(entry): (
+    keys = {
+        entry.binding: (
             evaluator,
             # with the parameters that set its settings: each sets them anew for a candidate
             _canonical(
@@ -189,18 +189,18 @@ def _identical(
         )
         for entry, evaluator in evaluators
     }
-    classes = {id(entry): getattr(cls, "name", cls.__name__) for entry, cls in evaluators}
+    classes = {entry.binding: getattr(cls, "name", cls.__name__) for entry, cls in evaluators}
     seen: dict[tuple[str | None, tuple[object, str, str, str]], str] = {}
     warnings: dict[str, None] = {}
     for task, entry in evaluations(spec.samples, [entry for entry, _ in evaluators]):
-        key = (task.sample, keys[id(entry)])
+        key = (task.sample, keys[entry.binding])
         if key not in seen:
             seen[key] = entry.binding
             continue
         where = "" if task.sample is None else f" on {task.sample}"
         warning = (
-            f"evaluators {seen[key]!r} and {entry.binding!r} bind {classes[id(entry)]} with the "
-            f"same settings and {'roles' if entry.roles else 'collections'}{where}; each is "
+            f"evaluators {seen[key]!r} and {entry.binding!r} bind {classes[entry.binding]} with "
+            f"the same settings and {'roles' if entry.roles else 'collections'}{where}; each is "
             "evaluated separately"
         )
         warnings[warning] = None
@@ -408,31 +408,15 @@ def _named(binding: str) -> Iterator[None]:
         raise EvaluationContractError(f"evaluator {binding!r}: {exc}") from None
 
 
-type _Entries = list[tuple[EvaluatorSpec, _Declared]]
-
-
-def _declarations(
-    spec: ProblemSpec, probed: _Entries
-) -> tuple[dict[int, Declaration], dict[str, Declaration], dict[TaskId, Declaration]]:
-    """What each entry declares (by ``id``): its class's declaration, with the metrics its settings
-    add; each binding's, over its entries, which its record holds; and each evaluation's."""
-    of_entry: dict[int, Declaration] = {}
+def _declarations(probed: Sequence[tuple[EvaluatorSpec, _Declared]]) -> dict[str, Declaration]:
+    """What each binding declares: its class's declaration, with the metrics its settings add."""
+    declarations = {}
     for entry, found in probed:
         with _named(entry.binding):
-            of_entry[id(entry)] = Declaration.of(
-                found.cls, [with_defaults(found.cls, entry.settings)]
+            declarations[entry.binding] = Declaration.of(
+                found.cls, with_defaults(found.cls, entry.settings)
             )
-    of_binding = {
-        binding: Declaration.of(
-            found.cls,
-            [with_defaults(found.cls, e.settings) for e, _ in probed if e.binding == binding],
-        )
-        for binding, found in {entry.binding: found for entry, found in probed}.items()
-    }
-    of_task = {
-        task: of_entry[id(entry)] for task, entry in evaluations(spec.samples, spec.evaluators)
-    }
-    return of_entry, of_binding, of_task
+    return declarations
 
 
 def _check_entry(spec: ProblemSpec, entry: EvaluatorSpec, evaluator: type) -> None:
@@ -467,11 +451,11 @@ def check_evaluators(
     stages, the geometry and the files of the problem. Returns what each binding declares, with the
     metrics its settings add. Raises :class:`~k4opt.evaluation.EvaluationContractError`."""
     probed = _bind(spec, implementations)
-    _, declarations, of_task = _declarations(spec, probed)
+    declarations = _declarations(probed)
     check_entries(spec, declarations, EvaluationContractError)
     for entry, found in probed:
         _check_entry(spec, entry, found.cls)
-    check_bindings(spec, declarations, EvaluationContractError, criteria, of_task)
+    check_bindings(spec, declarations, EvaluationContractError, criteria)
     return declarations
 
 
@@ -505,7 +489,7 @@ def _bind_problem(
     contexts = {name: StageContext.of(spec, name, root) for name in spec.samples}
     targets = {sample: read_stages(sample, spec.evaluators) for sample in spec.samples}
     probed = _bind(spec, implementations)
-    entry_declarations, declarations, task_declarations = _declarations(spec, probed)
+    declarations = _declarations(probed)
     check_entries(spec, declarations, EvaluationContractError)
     bound: list[tuple[EvaluatorSpec, type]] = [(entry, found.cls) for entry, found in probed]
     for sample, context in contexts.items():
@@ -525,21 +509,16 @@ def _bind_problem(
         _check_entry(spec, entry, evaluator)
     judged = list(dict.fromkeys(judgings or [Judging()]))
     criteria = [j.criteria for j in judged if j.criteria is not None]
-    demands = check_bindings(
-        spec, declarations, EvaluationContractError, criteria, task_declarations
-    )
+    demands = check_bindings(spec, declarations, EvaluationContractError, criteria)
     warnings = (
         _unused_constants(spec, catalog)
         + _unexpected_collections(spec, catalog, bound, provided)
         + _identical(spec, bound)
     )
-    evaluators = tuple(
-        _Bound(entry, found, entry_declarations[id(entry)], declarations[entry.binding])
-        for entry, found in probed
-    )
-    of = {id(bound.entry): bound for bound in evaluators}
+    evaluators = tuple(_Bound(entry, found, declarations[entry.binding]) for entry, found in probed)
+    of = {bound.entry.binding: bound for bound in evaluators}
     planned = tuple(
-        (task, of[id(entry)]) for task, entry in evaluations(spec.samples, spec.evaluators)
+        (task, of[entry.binding]) for task, entry in evaluations(spec.samples, spec.evaluators)
     )
     plans = {judging: judged_plan(spec, judging, provided) for judging in judged}
     plan = plans[judged[0]]
@@ -668,9 +647,7 @@ def _context(
             {
                 task: Measuring(
                     bound.entry,
-                    # units by the binding's declaration, as the record holds it: a metric has
-                    # one unit in every evaluation of a binding
-                    bound.binding_declaration,
+                    bound.declaration,
                     binding.demands.get(task, ()),
                 )
                 for task, bound in binding.evaluations
@@ -700,9 +677,7 @@ def _implementations(binding: _Binding) -> dict[str, Mapping[str, Json]]:
     and version are told apart by their class and source."""
     taken: dict[str, Mapping[str, Json]] = {}
     for bound in binding.evaluators:
-        if bound.entry.binding in taken:
-            continue
-        declaration = bound.binding_declaration
+        declaration = bound.declaration
         data = {
             "name": declaration.name,
             **declaration.to_dict(),

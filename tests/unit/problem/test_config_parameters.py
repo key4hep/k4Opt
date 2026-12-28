@@ -498,13 +498,9 @@ def test_configure_writes_each_value_where_it_goes(doc: dict[str, Any]) -> None:
     assert configure(problem, values, statistics(problem)) == configuration
 
 
-def test_configure_sets_every_sample_and_entry_a_target_names(doc: dict[str, Any]) -> None:
+def test_configure_sets_every_sample_a_target_names(doc: dict[str, Any]) -> None:
     doc = two_samples(doc)
-    # the pion has a collection of its own: one binding, an entry of each sample
-    doc["evaluators"][EVALUATOR]["samples"] = {
-        "gamma": None,
-        "pion": {"settings": {"collection": "PionCollection"}},
-    }
+    doc["evaluators"][EVALUATOR]["samples"] = ["gamma", "pion"]
     rangecut = {"option": "physics.rangecut", "samples": ["gamma", "pion"]}
     doc = add(doc, "cut", {"simulation": rangecut}, unit="mm")
     doc = add(doc, "t", {"evaluators": {EVALUATOR: "threshold"}})
@@ -514,11 +510,8 @@ def test_configure_sets_every_sample_and_entry_a_target_names(doc: dict[str, Any
     for sample in ("gamma", "pion"):
         options = configuration.samples[sample].stages["simulation"].options
         assert options["physics.rangecut"] == "1.0*mm"
-    assert [e.settings["threshold"] for e in configuration.evaluators] == [2.0, 2.0]
-    assert [e.settings["collection"] for e in configuration.evaluators] == [
-        "ECalBarrelCollection",
-        "PionCollection",
-    ]
+    (entry,) = configuration.evaluators
+    assert (entry.settings["threshold"], entry.samples) == (2.0, ("gamma", "pion"))
 
 
 def test_configure_refuses_a_value_no_double_holds(doc: dict[str, Any]) -> None:

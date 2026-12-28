@@ -900,8 +900,7 @@ class _Declared:
             demands = check_bindings(spec, declared, RecordError, criteria)
         except (RecordError, KeyError, AttributeError) as exc:
             _refuse("study's implementations", f"do not declare what its problem binds: {exc}")
-        bound = {entry.binding: declared[entry.binding] for entry in spec.evaluators}
-        return cls(judged_plan(spec, scope.judging), FrozenMap(bound), demands)
+        return cls(judged_plan(spec, scope.judging), FrozenMap(declared), demands)
 
 
 def _declared_name(binding: str, entry: object) -> str:

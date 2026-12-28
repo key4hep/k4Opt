@@ -16,7 +16,7 @@ from k4opt.problem import CandidateError
 from k4opt.record import CheckedRecord
 from tests.support import simulation
 from tests.support.evaluators import cell_count
-from tests.support.problems import statistics, two_samples
+from tests.support.problems import statistics
 from tests.unit.execution.session.conftest import RADIUS, judged
 
 
@@ -166,36 +166,6 @@ def test_a_candidate_that_would_change_the_metrics_is_refused(
     assert not (tmp_path / "b").exists()  # refused before anything of it was made
 
 
-class PerSample(AtEnergies):
-    name, version, stage = "test.per_sample", "1", "simulation"
-
-
-def test_a_metric_is_checked_against_the_sample_that_measures_it(
-    problem_file: Path, fake: simulation.FakeDdsim
-) -> None:
-    doc = two_samples(yaml.safe_load(problem_file.read_text()))
-    doc["evaluators"]["test.per_sample"] = {
-        "stage": "simulation",
-        "samples": {
-            "gamma": {"settings": {"energies": [10]}},
-            "pion": {"settings": {"energies": [20]}},
-        },
-    }
-    problem_file.write_text(yaml.safe_dump(doc), encoding="utf-8")
-
-    def at(sample: str, metric: str) -> Any:
-        wanted = {"evaluator": "test.per_sample", "metric": metric}
-        return judged(problem_file, [wanted | {"sample": sample, "direction": "minimize"}])
-
-    with pytest.raises(EvaluationContractError, match=r"does not measure at_20gev"):
-        EvaluationSession.open(
-            problem_file, [cell_count(), PerSample], judgings=[at("gamma", "at_20gev")]
-        )
-    EvaluationSession.open(
-        problem_file, [cell_count(), PerSample], judgings=[at("pion", "at_20gev")]
-    ).close()
-
-
 class Optional:
     """Declares its metric only where its setting asks for it, and measures it everywhere."""
 
@@ -210,38 +180,13 @@ class Optional:
         return {"x": 1.0}
 
 
-def optional_on_two_samples(problem_file: Path, gamma: bool, pion: bool) -> Path:
-    doc = two_samples(yaml.safe_load(problem_file.read_text()))
-    doc["evaluators"]["test.optional"] = {
-        "stage": "simulation",
-        "samples": {
-            "gamma": {"settings": {"declare": gamma}},
-            "pion": {"settings": {"declare": pion}},
-        },
-    }
-    problem_file.write_text(yaml.safe_dump(doc), encoding="utf-8")
-    return problem_file
-
-
-def test_a_record_of_samples_declaring_differently_reads_back(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
-) -> None:
-    # gamma declares x, pion does not but measures it: one metric has one unit in the binding,
-    # live as in the record
-    path = optional_on_two_samples(problem_file, gamma=True, pion=False)
-    with EvaluationSession.open(path, [cell_count(), Optional]) as session:
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
-        assert outcome.summary["status"] == "valid"
-        CheckedRecord.from_summary(session.spec, dict(outcome.summary))  # the record holds up
-    pion = outcome.summary["samples"]["pion"]["evaluations"]["test.optional"]["measurements"]
-    assert [(m["metric"], m["unit"]) for m in pion] == [("x", "GeV")]
-
-
 def test_an_empty_declaration_declares_no_metric(
     problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    path = optional_on_two_samples(problem_file, gamma=False, pion=False)
+    doc = yaml.safe_load(problem_file.read_text())
+    doc["evaluators"]["test.optional"] = {"stage": "simulation", "settings": {"declare": False}}
+    problem_file.write_text(yaml.safe_dump(doc), encoding="utf-8")
     wanted = {"evaluator": "test.optional", "metric": "x", "sample": "gamma"}
-    judging = judged(path, [wanted | {"direction": "minimize"}])
+    judging = judged(problem_file, [wanted | {"direction": "minimize"}])
     with pytest.raises(EvaluationContractError, match=r"does not measure x"):
-        EvaluationSession.open(path, [cell_count(), Optional], judgings=[judging])
+        EvaluationSession.open(problem_file, [cell_count(), Optional], judgings=[judging])

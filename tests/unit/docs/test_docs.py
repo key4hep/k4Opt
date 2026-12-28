@@ -115,11 +115,7 @@ def test_every_example_study_judges_by_declared_metrics(path: Path) -> None:
     declared = {
         entry.binding: Declaration.of(
             cls := load_evaluator(str(WORKSPACE / entry.implementation)),
-            [
-                with_defaults(cls, e.settings)
-                for e in study.problem.evaluators
-                if e.binding == entry.binding
-            ],
+            with_defaults(cls, entry.settings),
         )
         for entry in study.problem.evaluators
     }

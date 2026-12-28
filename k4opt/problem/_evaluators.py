@@ -1,15 +1,14 @@
 """Internal: the ``evaluators`` of a problem document, parsed: each binding of an implementation,
-keyed by its name in the problem, with its settings and collections, the samples it measures (with
-settings of their own) and the roles of a combined evaluator."""
+keyed by its name in the problem, with its settings and collections, the samples it measures and the
+roles of a combined evaluator."""
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Mapping
 from typing import Any
 
-from k4opt.frozen import Json, thaw
+from k4opt.frozen import Json
 from k4opt.problem._fields import (
     _choice,
     _fail,
@@ -41,7 +40,6 @@ _KEYS = (
     "timeout",
     "data",
 )
-_OWN = ("settings", "collections")  # what a sample of a binding may give of its own
 
 
 def is_binding_name(name: str) -> bool:
@@ -63,11 +61,9 @@ def _name(value: object, path: str) -> str:
 
 def _evaluators(raw: object, samples: list[str]) -> tuple[EvaluatorSpec, ...]:
     """The ``evaluators``, a mapping from each binding's name (what tasks, records and metrics
-    call it) to the implementation it binds and how: the stage it reads, the samples it measures
-    (a list, or a mapping from each sample to settings and collections of its own, merged key by
-    key over the binding's), or the candidate if it reads none. A binding measuring samples with
-    settings of their own is one entry per such sample; the implementation's name, version and
-    contract are its class's, never repeated here (an expected ``version`` may be given)."""
+    call it) to the implementation it binds and how: the stage it reads and the samples it
+    measures, or the candidate if it reads none. The implementation's name, version and contract
+    are its class's, never repeated here (an expected ``version`` may be given)."""
     m = _mapping(raw, "evaluators", tuple(raw) if isinstance(raw, Mapping) else ())
     if not m:
         raise _fail("evaluators", "must bind at least one evaluator")
@@ -86,14 +82,13 @@ def _evaluators(raw: object, samples: list[str]) -> tuple[EvaluatorSpec, ...]:
                 "directories may not tell apart",
             )
         folded[binding.casefold()] = binding
-        evaluators += _binding(binding, item, path, samples)
+        evaluators.append(_binding(binding, item, path, samples))
     for entry in evaluators:  # once all are known: a role may read a later one
         _check_roles(entry, f"evaluators.{entry.binding}.roles", evaluators, samples)
     return tuple(evaluators)
 
 
-def _binding(binding: str, raw: object, path: str, samples: list[str]) -> list[EvaluatorSpec]:
-    """The entries of one binding: one, or one per sample that has settings of its own."""
+def _binding(binding: str, raw: object, path: str, samples: list[str]) -> EvaluatorSpec:
     m = _mapping(raw, path, _KEYS)
     if "roles" in m:
         others = [key for key in ("stage", "samples") if key in m]
@@ -103,64 +98,26 @@ def _binding(binding: str, raw: object, path: str, samples: list[str]) -> list[E
                 f"a combined evaluator (roles:) reads no stage of its own, so it takes no "
                 f"{', '.join(others)}; its roles name what it reads",
             )
-    settings = _settings(m.get("settings"), f"{path}.settings") if "settings" in m else {}
     stage = _choice(m["stage"], f"{path}.stage", STAGE_TYPES) if "stage" in m else None
-    collections = (
-        _collections(m["collections"], f"{path}.collections") if "collections" in m else {}
+    return EvaluatorSpec(
+        binding,
+        settings=_settings(m["settings"], f"{path}.settings") if "settings" in m else {},
+        stage=stage,
+        collections=(
+            _collections(m["collections"], f"{path}.collections") if "collections" in m else {}
+        ),
+        samples=_measured(m, path, stage, samples),
+        roles=_roles(m["roles"], f"{path}.roles") if "roles" in m else {},
+        required=_required(m["required"], f"{path}.required") if "required" in m else False,
+        timeout=_seconds(m["timeout"], f"{path}.timeout") if "timeout" in m else None,
+        implementation=(
+            _implementation(m["implementation"], f"{path}.implementation")
+            if "implementation" in m
+            else None
+        ),
+        version=_text(m["version"], f"{path}.version") if "version" in m else None,
+        data=_data(m["data"], f"{path}.data") if "data" in m else {},
     )
-    version = _text(m["version"], f"{path}.version") if "version" in m else None
-    roles = _roles(m["roles"], f"{path}.roles") if "roles" in m else {}
-    required = _required(m["required"], f"{path}.required") if "required" in m else False
-    timeout = _seconds(m["timeout"], f"{path}.timeout") if "timeout" in m else None
-    data = _data(m["data"], f"{path}.data") if "data" in m else {}
-    implementation = (
-        _implementation(m["implementation"], f"{path}.implementation")
-        if "implementation" in m
-        else None
-    )
-
-    def entry(
-        measured: tuple[str, ...], own: Mapping[str, Json], named: Mapping[str, str]
-    ) -> EvaluatorSpec:
-        return EvaluatorSpec(
-            binding,
-            settings=own,
-            stage=stage,
-            collections=named,
-            samples=measured,
-            roles=roles,
-            required=required,
-            timeout=timeout,
-            implementation=implementation,
-            version=version,
-            data=data,
-        )
-
-    if not isinstance(m.get("samples"), Mapping):
-        return [entry(_measured(m, path, stage, samples), settings, collections)]
-    # settings or collections of their own: one entry per distinct pair, its samples in order
-    where = f"{path}.samples"
-    if stage is None:
-        raise _fail(where, "an evaluator measures samples at the stage it reads; add that stage")
-    given = _mapping(m["samples"], where, tuple(m["samples"]))
-    if not given:
-        raise _fail(where, "must name at least one sample")
-    groups: dict[str, tuple[list[str], dict[str, Json], dict[str, str]]] = {}
-    for sample, raw_own in given.items():
-        at = f"{where}.{sample}"
-        if sample not in samples:
-            known = f"its samples are {', '.join(samples)}" if samples else "it has none"
-            raise _fail(at, f"the problem has no sample {sample!r}; {known}")
-        own = _mapping({} if raw_own is None else raw_own, at, _OWN)
-        merged = settings | (
-            _settings(own["settings"], f"{at}.settings") if "settings" in own else {}
-        )
-        names = collections | (
-            _collections(own["collections"], f"{at}.collections") if "collections" in own else {}
-        )
-        key = json.dumps([thaw(merged), names], sort_keys=True)
-        groups.setdefault(key, ([], merged, names))[0].append(sample)
-    return [entry(tuple(found), own, named) for found, own, named in groups.values()]
 
 
 def _settings(raw: object, path: str) -> dict[str, Json]:
@@ -290,9 +247,7 @@ def _check_roles(
     """Each item a role of ``entry`` reads is of a sample of the problem, and an evaluation of it
     by a binding that measures it; the stage of a stage item is checked with the samples
     (:func:`_check_pipeline`)."""
-    measures: dict[str, list[str]] = {}
-    for other in evaluators:
-        measures.setdefault(other.binding, []).extend(other.samples)
+    measures = {other.binding: other.samples for other in evaluators}
     for role, items in entry.roles.items():
         for item in items:
             where = f"{path}.{role}"

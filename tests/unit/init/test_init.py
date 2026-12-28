@@ -81,9 +81,7 @@ def check_usable(root: Path, search: str = "grid of 2 points") -> None:
     study = load_study(path)
     (entry,) = study.problem.evaluators
     evaluator = load_evaluator(str(root / entry.implementation))
-    declared = {
-        entry.binding: Declaration.of(evaluator, [with_defaults(evaluator, entry.settings)])
-    }
+    declared = {entry.binding: Declaration.of(evaluator, with_defaults(evaluator, entry.settings))}
     criteria = study.criteria()
     assert criteria
     check_bindings(study.problem, declared, K4OptError, [criteria])
