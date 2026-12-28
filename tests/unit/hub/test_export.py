@@ -366,6 +366,12 @@ def test_an_evaluator_that_says_nothing_of_itself_is_listed_too(make: Make) -> N
     assert thing["required"] is False
 
 
+@pytest.mark.parametrize("table", ["/not/here/table.txt", "$NOT_SET_HERE/table.txt"])
+def test_a_file_that_is_elsewhere_need_not_be_here(make: Make, table: str) -> None:
+    given = PROBLEM.replace("{layers: 3}", f"{{layers: 3, table: {table}}}")
+    assert make({"problems/p.yaml": given}).status == 0
+
+
 @pytest.mark.parametrize(
     ("changes", "said"),
     [

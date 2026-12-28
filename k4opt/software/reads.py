@@ -1,12 +1,12 @@
 """What Python code of the user's reads of its own accord: the files it opens while it runs here.
 
-A problem names the files an evaluator reads besides its stage (``data:``), and k4opt identifies
-them. One it opens without saying so (a calibration beside its code, a model by its absolute path)
-would change its results unseen. :func:`reading` says which files the code run within it opened, as
-Python itself announces them (its ``open`` audit event: :func:`open`, NumPy, JSON, uproot), and
-:func:`inputs` which of them are inputs, identified as those of a stage are
+A problem names the files an evaluator reads besides its stage (settings of the type ``Path``), and
+k4opt identifies them. One it opens without saying so (a calibration beside its code, a model by its
+absolute path) would change its results unseen. :func:`reading` says which files the code run within
+it opened, as Python itself announces them (its ``open`` audit event: :func:`open`, NumPy, JSON,
+uproot), and :func:`inputs` which of them are inputs, identified as those of a stage are
 (:func:`k4opt.software.observe.identity`). What a library opens by itself in C++ (ROOT, ONNX
-Runtime), or a program the code starts, is not seen: ``data:`` names it.
+Runtime), or a program the code starts, is not seen: a setting names it.
 
 What the code makes is no input: a file that was not there, or that it wrote anew before it read it,
 and what is in a directory it made. That is settled as it first reads a file. One it read that is

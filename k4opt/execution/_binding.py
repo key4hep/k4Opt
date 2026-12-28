@@ -155,22 +155,27 @@ def implementations_of(
 
 
 def _bind(
-    spec: ProblemSpec, implementations: Mapping[str, type[Evaluator]], root: Path | None
+    spec: ProblemSpec,
+    implementations: Mapping[str, type[Evaluator]],
+    root: Path | None = None,
+    is_run: bool = True,
 ) -> tuple[_Bound, ...]:
     """Resolve each binding of the problem, in problem order, against what its class declares: what
     needs no candidate. A class that is no evaluator class or declares anything but plain data, and
     an entry that does not fit it, is an :class:`EvaluationContractError`. Nothing is created. The
-    files its settings name are taken from the workspace ``root``."""
+    files its settings name are taken from the workspace ``root``; to run, they must be there."""
     found = {cls: _declared(cls) for cls in dict.fromkeys(implementations.values())}
     declared = {binding: found[implementations[binding]] for binding in spec.bindings}
     check_entries(
         spec, {name: each.declaration for name, each in declared.items()}, EvaluationContractError
     )
-    return tuple(_bound(spec, entry, declared[entry.binding], root) for entry in spec.evaluators)
+    return tuple(
+        _bound(spec, entry, declared[entry.binding], root, is_run) for entry in spec.evaluators
+    )
 
 
 def _bound(
-    spec: ProblemSpec, entry: EvaluatorSpec, declared: _Declared, root: Path | None
+    spec: ProblemSpec, entry: EvaluatorSpec, declared: _Declared, root: Path | None, is_run: bool
 ) -> _Bound:
     cls = declared.cls
     # a setting a parameter sets, first, so that a refusal names that parameter
@@ -185,7 +190,9 @@ def _bound(
     with _named(entry.binding):
         varied = _set_by(spec, entry.binding)
         settings = given_settings(cls, entry.settings, varied)
-        files = _files_of(cls, entry, root)
+        files = FrozenMap(_paths(cls, entry, root))
+        if is_run:
+            _check_there(entry, files)
         return _Bound(
             entry,
             declared,
@@ -471,10 +478,10 @@ def check_evaluators(
     """Check each evaluator of the problem against what its class declares, that the metrics
     ``criteria`` name are measured and that the settings take the values of a study
     (:func:`check_study_values`), as a session does before its first candidate, but without the
-    stages, the geometry and their files; those the settings name, from ``root``, must be there.
-    Returns what each binding declares, with the metrics its settings add. Raises
+    stages, the geometry and the files of the problem, which may be elsewhere (a setting names one
+    from ``root``). Returns what each binding declares, with the metrics its settings add. Raises
     :class:`~k4opt.evaluation.EvaluationContractError`."""
-    bound = _bind(spec, implementations, root)
+    bound = _bind(spec, implementations, root, is_run=False)
     declarations = {each.entry.binding: each.declaration for each in bound}
     check_bindings(spec, declarations, EvaluationContractError, criteria)
     check_study_values(spec, bound, domains, held)
@@ -625,17 +632,12 @@ def _paths(cls: type[Evaluator], entry: EvaluatorSpec, root: Path | None) -> dic
     return found
 
 
-def _files_of(
-    cls: type[Evaluator], entry: EvaluatorSpec, root: Path | None
-) -> FrozenMap[str, Path]:
-    """As :func:`_paths`; :class:`EvaluationContractError` for one that is not there."""
-    found = _paths(cls, entry, root)
-    for name, path in found.items():
+def _check_there(entry: EvaluatorSpec, files: Mapping[str, Path]) -> None:
+    for name, path in files.items():
         if not path.exists():
             raise EvaluationContractError(
                 f"evaluators.{entry.binding}.settings.{name}: {path} is no file or directory"
             )
-    return FrozenMap(found)
 
 
 def _edits(
