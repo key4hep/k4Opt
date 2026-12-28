@@ -25,16 +25,19 @@ from k4opt.evaluation._measure import measure
 from k4opt.evaluation.base import Evaluator
 from k4opt.evaluation.declaration import (
     Declaration,
-    Metric,
     check_class,
     collection_names,
     declared_artifacts,
     declared_collections,
     declared_inputs,
-    declared_labels,
     declared_roles,
     declared_stage,
     metric_units,
+)
+from k4opt.evaluation.description import (
+    Description,
+    DescriptionError,
+    description_of,
 )
 from k4opt.evaluation.edm4hep import (
     Event,
@@ -102,6 +105,8 @@ __all__ = [
     "CandidateRejected",
     "Collection",
     "Declaration",
+    "Description",
+    "DescriptionError",
     "Efficiency",
     "Evaluation",
     "EvaluationContractError",
@@ -119,7 +124,6 @@ __all__ = [
     "Given",
     "Mean",
     "Measurement",
-    "Metric",
     "ReaderUnavailable",
     "Result",
     "Results",
@@ -143,10 +147,10 @@ __all__ = [
     "declared_artifacts",
     "declared_collections",
     "declared_inputs",
-    "declared_labels",
     "declared_roles",
     "declared_settings",
     "declared_stage",
+    "description_of",
     "ends_empty",
     "give",
     "given_settings",

@@ -32,6 +32,8 @@ from pathlib import Path
 from k4opt.errors import ConfigError
 from k4opt.evaluation import (
     Declaration,
+    Description,
+    DescriptionError,
     EvaluationContractError,
     Evaluator,
     EvaluatorLoadError,
@@ -41,6 +43,7 @@ from k4opt.evaluation import (
     collection_names,
     declared_inputs,
     declared_settings,
+    description_of,
     given_settings,
     load_evaluator,
 )
@@ -546,6 +549,7 @@ def _bind_problem(
         _unused_constants(spec, catalog)
         + _unexpected_collections(spec, catalog, evaluators, provided)
         + _identical(spec, evaluators)
+        + _misdescribed(evaluators)
     )
     planned = tuple(
         (task, of[entry.binding]) for task, entry in evaluations(spec.samples, spec.evaluators)
@@ -700,18 +704,42 @@ def task_cpus(contexts: Mapping[str, StageContext], task: Task) -> int:
     return stage_cpus(task.id.name, contexts[task.id.sample].stages[task.id.name])
 
 
+def _described(cls: type[Evaluator]) -> tuple[Description | None, list[str]]:
+    """The words of ``cls`` (:mod:`k4opt.evaluation.description`) and what is wrong with them:
+    they are for readers, so a mistake there stops nothing."""
+    try:
+        words = description_of(cls)
+        return words, [] if words is None else words.mistakes(cls)
+    except DescriptionError as exc:
+        return None, [str(exc)]
+
+
+def _misdescribed(evaluators: Iterable[_Bound]) -> tuple[str, ...]:
+    classes = dict.fromkeys(bound.implementation for bound in evaluators)
+    return tuple(mistake for cls in classes for mistake in _described(cls)[1])
+
+
 def _implementations(binding: _Binding) -> dict[str, Mapping[str, Json]]:
     """What a record says of the implementation of each binding, by binding in problem order:
     the evaluator its class declares (its ``name``, version and contract:
-    :meth:`~k4opt.evaluation.Declaration.to_dict`), which class (``class``) and the identity of
-    its source. Two bindings of one class say the same; two classes that declare the same name
-    and version are told apart by their class and source."""
+    :meth:`~k4opt.evaluation.Declaration.to_dict`), what it is in words (``description``), which
+    class (``class``) and the identity of its source. Two bindings of one class say the same; two
+    classes that declare the same name and version are told apart by their class and source."""
     taken: dict[str, Mapping[str, Json]] = {}
     for bound in binding.evaluators:
         declaration = bound.declaration
+        words = _described(bound.implementation)[0]
+        metrics = declaration.metrics or {}
         data = {
             "name": declaration.name,
             **declaration.to_dict(),
+            "description": None
+            if words is None
+            else {
+                "title": words.title,
+                "summary": words.summary,
+                "metrics": {n: said for n in metrics if (said := words.of("metrics", n))},
+            },
             "class": class_name(bound.implementation),
             "source": source_of(bound.implementation),
         }

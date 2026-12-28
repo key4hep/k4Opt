@@ -1,46 +1,22 @@
-"""Toy ECAL halo fractions for photon/pi0 gun samples, before reconstruction.
-
-Each event contributes the fraction of its energy deposited farther than ``radius`` from the
-radial shower axis. A photon keeps most of its energy near its axis; the two photons of a pi0
-put energy off the axis of their common center, where only cells finer than their separation
-can place it. The histogram keeps overflow counts so a combined evaluator cannot silently
-discard tails.
-"""
+"""calo.shower_shape: the share of a shower's energy far from its axis (shower_shape.md)."""
 
 import json
 
 import numpy as np
 
-from k4opt.evaluation import (
-    Collection,
-    Evaluator,
-    Events,
-    Mean,
-    Metric,
-    Result,
-    Setting,
-)
+from k4opt.evaluation import Evaluator, Events, Mean, Result, Setting
 
 
 class ShowerShape(Evaluator):
     name, version = "calo.shower_shape", "1"
-    title = "Shower width"
-    events = Events(
-        "simulation", hits=Collection("SimCalorimeterHit", about="Hits of the calorimeter")
-    )
-    threshold: float = Setting(unit="GeV", min=0, about="Energy above which a cell fires")
-    radius: float = Setting(
-        unit="mm", above=0, about="Distance from the shower axis where the halo starts"
-    )
-    low: float = Setting(min=0, about="Lower edge of the histogram")
-    high: float = Setting(about="Upper edge of the histogram")
-    bins: int = Setting(min=1, about="Number of bins of the histogram")
-    metrics = {
-        "ecal_barrel.halo_fraction": Metric(
-            "1", about="Mean share of the energy farther than the radius from the shower axis"
-        )
-    }
-    artifacts = {"histogram": "halo fractions: JSON edges, counts, underflow, overflow"}
+    events = Events("simulation", hits="SimCalorimeterHit")
+    threshold: float = Setting(unit="GeV", min=0)
+    radius: float = Setting(unit="mm", above=0)
+    low: float = Setting(min=0)
+    high: float
+    bins: int = Setting(min=1)
+    metrics = {"ecal_barrel.halo_fraction": "1"}
+    artifacts = ("histogram",)
 
     def check(self):
         if self.low >= self.high:

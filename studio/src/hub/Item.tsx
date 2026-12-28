@@ -190,7 +190,6 @@ function Lead(props: { hub: Hub; entry: Entry; onGo: (search: string) => void })
               <Prose text={entry.summary} isInline />
             </p>
           )}
-          {entry.about !== null && <p className="hub-how">{entry.about}</p>}
           <Facts>
             <Named name="Name">
               <CodeToCopy text={entry.key} name="the name" />
@@ -198,6 +197,11 @@ function Lead(props: { hub: Hub; entry: Entry; onGo: (search: string) => void })
             <Named name="Source">
               <Source hub={hub} file={entry.file} />
             </Named>
+            {entry.page !== null && (
+              <Named name="Description">
+                <Source hub={hub} file={entry.page} />
+              </Named>
+            )}
           </Facts>
         </>
       );
@@ -400,7 +404,8 @@ function EvaluatorPage(props: {
               <Fold title="Output files" n={evaluator.artifacts.length}>
                 {evaluator.artifacts.map(({ name, about }) => (
                   <p key={name}>
-                    <strong>{name}:</strong> {about}
+                    <strong>{name}</strong>
+                    {about && `: ${about}`}
                   </p>
                 ))}
               </Fold>

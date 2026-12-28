@@ -394,6 +394,24 @@ def _copy_evaluator(directory: Path, comment: str = "") -> Any:
     return load_evaluator(f"{copy}:TradeOff")
 
 
+def test_the_words_of_an_evaluator_are_recorded_and_free_to_change(
+    tmp_path: Path, write_problem: Callable[..., Path]
+) -> None:
+    problem, output = write_problem(), tmp_path / "s"
+    evaluator, words = _copy_evaluator(tmp_path / "a"), tmp_path / "a" / "trade_off.md"
+    words.write_text("---\ntitle: A trade-off\nmetrics: {width_of_it: How sharp}\n---\nOne sum.\n")
+    log = Log()
+    run(problem, output, 1, seed=1, evaluators=[evaluator], **log.kwargs())
+    assert "trade_off.md, line 3: TradeOff has no metric 'width_of_it'" in "\n".join(log.warnings)
+    recorded = (output / "study.json").read_bytes()
+    said = json.loads(recorded)["implementations"]["test.trade_off"]["description"]
+    assert said == {"title": "A trade-off", "summary": "One sum.", "metrics": {}}
+    for number, text in enumerate(("Other words.", "---\n[\n---\n", None), start=2):
+        words.unlink() if text is None else words.write_text(text)
+        assert len(run(problem, output, 1, resume=True, evaluators=[evaluator]).trials) == number
+        assert (output / "study.json").read_bytes() == recorded
+
+
 def test_a_study_does_not_resume_with_other_evaluator_code(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
@@ -627,7 +645,7 @@ ARTIFACTS = """
         x: float  # the candidate's value, which it sets
         metrics = {"a": "mm", "b": "1/mm"}
         # the same code, configured where it is imported to name its file otherwise
-        artifacts = {os.environ.get("PYTEST_K4OPT_ARTIFACT", "plot"): "a and b"}
+        artifacts = (os.environ.get("PYTEST_K4OPT_ARTIFACT", "plot"),)
 
         def evaluate(self):
             x = self.x

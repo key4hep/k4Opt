@@ -34,19 +34,11 @@ attribute with a type is a [setting](#settings).
 | --- | --- |
 | `name` | The measurement's name, such as `calo.photon`. Recorded with every result. |
 | `version` | The version of what the metrics mean. Change it when their definition changes. |
-| `title` | The measurement in a few words, for people who look for one. |
-| `about` | How it measures, in one or two sentences: what is compared, which events are left out. Shown in Studio with the results. |
-| `labels` | Group → list of labels, such as `{"Detector": ["ECAL"]}`. What k4OptHub sorts evaluators by; k4opt itself takes any. |
 | `required` | `True` for a check that should decide whether a candidate is valid, such as one for overlaps. k4OptHub then shows it with `required: true`; k4opt itself goes by the problem file. |
-| `metrics` | Metric → unit (`"1"` for dimensionless), or `Metric(unit, about="...")` to also say what the metric is. A name holds letters, digits, `.`, `_` and `-`. Every valid result returns all of them, so that all candidates are compared by the same metrics in the same units. |
-| `artifacts` | Name → description of the files a valid result returns. |
+| `metrics` | Metric → unit (`"1"` for dimensionless). A name holds letters, digits, `.`, `_` and `-`. Every valid result returns all of them, so that all candidates are compared by the same metrics in the same units. |
+| `artifacts` | The names of the files a valid result returns, such as `("histogram",)`. |
 
-Settings, inputs and `Collection` take `about="..."`, what to put there in a few words
-(`"Number of layers"`). k4opt repeats it when one is missing or wrong, and k4OptHub shows it.
-
-The `about` of the evaluator and of its metrics are recorded with a study and shown to everyone who
-opens it. They are texts for readers: changing one changes no result and needs no new `version`.
-Like any other change of the evaluator's file, a new text cannot come between a study and its `--resume`.
+What these are in words goes into a [description](#description) beside the class.
 
 ## Inputs
 
@@ -109,7 +101,6 @@ calibration: Path  # a file or a directory
 | type | `bool`, `int`, `float`, `str`, `Literal[...]`, or, with `T` one of these, `tuple[T, ...]` for a list, `Mapping[str, T]` or `T \| None`. `Path` or `Path \| None` for a file or a directory. |
 | `unit` | The unit the evaluator gets. The problem writes `{value: 70, unit: keV}`, or `{value: [10, 45.6], unit: GeV}` for a list; a number without its unit is refused. |
 | `min`, `max`, `above` | Limits, in `unit`; of each number of a list. `above=0` refuses 0 itself. |
-| `about` | What to put there. |
 
 Units: energy `eV`, `keV`, `MeV`, `GeV`, `TeV`; length `um`, `mm`, `cm`, `m`; angle `mrad`, `rad`,
 `deg`; time `ps`, `ns`, `us`, `ms`, `s`.
@@ -233,5 +224,45 @@ Settings, `check` and the result are checked as in a study. `self.invalid` and `
 result with that `status` and a `message`; `self.reject` raises `CandidateRejected`. What only
 a study knows is missing: the `properties` and `seed` of a sample, its `count` if you give a
 file, and the `settings`, `count`, `seed` and `properties` of a result. An input without `many=True`
-has its own name as `name` or `evaluator`, and no `sample`. Two mistakes go unnoticed: a wrong collection name where the
-evaluator opens the file itself, and an evaluator that keeps something from one call to the next.
+has its own name as `name` or `evaluator`, and no `sample`.
+
+Two mistakes go unnoticed: a wrong collection name where the evaluator opens the file itself, and an
+evaluator that keeps something from one call to the next.
+
+## Description
+
+`energy_resolution.md` describes the evaluator of `energy_resolution.py` in words. The file and every
+part of it are optional:
+
+```markdown
+---
+title: Calorimeter energy resolution
+labels: {Detector: [ECAL]}
+settings:
+  bootstrap: Number of resamplings for the uncertainties
+metrics:
+  constant_term: c in σ/E = √(a²/E + c²)
+  resolution_at_*: σ/E from the fit, at this energy
+---
+Half of the events calibrate the calorimeter, the other half are measured.
+
+## Applicability
+Sampling calorimeters whose readout also records the passive material.
+```
+
+| Part | Meaning |
+| --- | --- |
+| `title` | The measurement in a few words. |
+| `labels` | Group → list of labels. What k4OptHub sorts evaluators by. |
+| `inputs`, `collections`, `settings`, `metrics`, `diagnostics`, `artifacts` | One line for each name. A trailing `*` covers names that settings make, such as those of `extra_metrics`. |
+| first paragraph | How it measures and what it leaves out, in one or two sentences. Studio shows it with the results. |
+| `## Applicability` | Which detectors it is for. k4OptHub shows it. |
+| the rest | Free: the method, equations, references. |
+
+Types, units, limits and defaults stand in the class alone. The title, the first paragraph and the lines
+of the metrics are recorded when a study starts. Changing the file changes no result, needs no new
+`version` and does not keep a study from resuming. A mistake in it, such as a name the class does not
+have, is a warning when a study starts and an error in k4OptHub.
+
+If a file holds several evaluators, its description is not used. Classes whose name starts with `_`, such
+as a shared base, do not count.

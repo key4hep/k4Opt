@@ -4,9 +4,6 @@ An evaluator is a subclass of :class:`Evaluator` with a ``name``, a ``version`` 
 method. What it declares is on its class, read without creating it
 (:mod:`k4opt.evaluation.declaration`):
 
-* ``title`` names the measurement in words, and ``labels = {"Detector": ["ECAL"]}`` says what it is
-  for; a :func:`~k4opt.evaluation.Setting`, a ``Collection`` and an input take ``about``, what
-  each is: for those who look for an evaluator and have to fill these in;
 * ``required = True`` says that a problem should mark it ``required: true``, as for a check whose
   failure makes a candidate useless; the problem decides, and k4OptHub shows it with the mark;
 * ``events = Events("simulation", hits="SimCalorimeterHit")`` is an input
@@ -17,9 +14,8 @@ method. What it declares is on its class, read without creating it
   or ``threshold: float = Setting(unit="GeV", above=0)``, which the problem must give.
   ``self.threshold`` is its value, checked before anything runs, and cannot be changed;
 * ``metrics = {"hit_cells": "1"}`` maps each metric to its unit;
-* ``artifacts = {"histogram": "shower widths, JSON {edges, counts}"}`` names the files a
-  ``valid`` result returns, each with what it holds: every one, written in ``self.workdir``,
-  and no other;
+* ``artifacts = ("histogram",)`` names the files a ``valid`` result returns: every one, written in
+  ``self.workdir``, and no other;
 * ``evaluate`` returns ``{"hit_cells": Mean(cells)}``, a value for each metric, or a
   :class:`~k4opt.evaluation.Result` with diagnostics and files as well
   (:mod:`k4opt.evaluation.results`);
@@ -29,6 +25,9 @@ method. What it declares is on its class, read without creating it
 An instance is created with the settings of a candidate, and its ``check`` called, in the
 session's own process, before anything of the candidate is created. Another one is created where the
 evaluation runs (a worker process, or that same process), and its ``evaluate`` called once.
+
+What all of it is in words stands in a Markdown file beside the Python file
+(:mod:`k4opt.evaluation.description`).
 """
 
 from __future__ import annotations
@@ -42,7 +41,6 @@ from typing import Any, ClassVar, NoReturn
 
 from k4opt.evaluation.declaration import (
     DECLARED,
-    Metric,
     declared_inputs,
 )
 from k4opt.evaluation.errors import (
@@ -179,9 +177,7 @@ def _check_overridden(cls: type, field: dataclasses.Field[Any], own: Mapping[str
     setting ``field`` of a base in a way that would not do what it looks like: a default without
     the type would be ignored, and the unit and limits of the base would be lost silently."""
     name, given = field.name, vars(cls).get(field.name)
-    kept = {
-        key: value for key, value in field.metadata.items() if key != "about" and value is not None
-    }
+    kept = {key: value for key, value in field.metadata.items() if value is not None}
     if name in own:
         if not kept or isinstance(given, dataclasses.Field) or _is_class_var(own[name]):
             return
@@ -206,12 +202,9 @@ class Evaluator:
 
     name: ClassVar[str]
     version: ClassVar[str]
-    title: ClassVar[str | None] = None
-    about: ClassVar[str | None] = None
-    labels: ClassVar[Mapping[str, Sequence[str]] | None] = None
     required: ClassVar[bool] = False
-    metrics: ClassVar[Mapping[str, str | Metric] | None] = None
-    artifacts: ClassVar[Mapping[str, str] | None] = None
+    metrics: ClassVar[Mapping[str, str] | None] = None
+    artifacts: ClassVar[Sequence[str] | None] = None
 
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
@@ -232,7 +225,7 @@ class Evaluator:
         what the inputs are: their number, names, events, seeds and sample properties. Their files
         and values exist only in ``evaluate()``."""
 
-    def extra_metrics(self) -> Mapping[str, str | Metric]:
+    def extra_metrics(self) -> Mapping[str, str]:
         """More ``{metric: unit}``, for metrics whose names depend on the settings, such as a
         resolution at each energy a setting lists. It is called once, when the study starts, and
         may not read a setting that a parameter sets: every candidate has the same metrics."""

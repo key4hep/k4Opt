@@ -10,7 +10,6 @@ import pytest
 
 from k4opt.evaluation import (
     Artifact,
-    Collection,
     EvaluationContractError,
     EvaluationFailed,
     EvaluationRequest,
@@ -221,9 +220,6 @@ def test_inputs_that_would_hide_something_are_refused(
         (lambda: Results(artifacts=("h", "h")), "artifacts ['h', 'h'] name one twice"),
         (lambda: Events(""), "stage must name a pipeline stage"),
         (lambda: Events("simulation", hits="Sim Hit"), "type must be an EDM4hep type"),
-        (lambda: Collection("MCParticle", about=""), "about must be a text"),
-        (lambda: Results(about=""), "about must be a text"),
-        (lambda: Geometry(about=""), "about must be a text"),
     ],
 )
 def test_an_input_that_cannot_be_read_is_refused_where_it_is_written(

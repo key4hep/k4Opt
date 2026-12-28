@@ -1,24 +1,20 @@
 """What an evaluator implementation declares of itself: read from its class, kept as plain data.
 
-An evaluator declares on its class: ``name`` and ``version``, a ``title``, ``about`` (how it
-measures, in a sentence or two) and ``labels`` (by group: ``{"Detector": ["ECAL"]}``) for those who
-look for one or read what it measured, its inputs (:mod:`k4opt.evaluation.inputs`), its settings
-(:mod:`k4opt.evaluation.settings`), its ``metrics`` with their units (:class:`Metric`, to say what
-one is) and the ``artifacts`` a ``valid`` result returns. k4opt reads them from the class, never
-from an instance, and without running any of the class's code (:func:`check_class`): binding an
-evaluator to a problem creates nothing, and an instance, created only where an evaluation runs,
-cannot declare otherwise.
+An evaluator declares on its class ``name`` and ``version``, its inputs
+(:mod:`k4opt.evaluation.inputs`), its settings (:mod:`k4opt.evaluation.settings`), its ``metrics``
+with their units and the ``artifacts`` a ``valid`` result returns. What these are in words stands
+beside it (:mod:`k4opt.evaluation.description`). k4opt reads them from the class, never from an
+instance, and without running any of the class's code (:func:`check_class`): binding an evaluator to
+a problem creates nothing, and an instance, created only where an evaluation runs, cannot declare
+otherwise.
 
 :class:`Declaration` is the scientific part of that contract in a normalized form: the name and
 version, the stage and the roles (what its inputs read: :func:`declared_stage`,
-:func:`declared_roles`), the metrics with their units and the names of the artifacts. It
-also holds what the evaluator says of itself and of its metrics, which a record keeps for its
-readers and nothing is checked against.
+:func:`declared_roles`), the metrics with their units and the names of the artifacts.
 :meth:`Declaration.of` reads it from a class, :meth:`~Declaration.to_dict` writes it as a record
 holds it and :meth:`Declaration.from_dict` reads it back, so a record is checked against what its
 implementation declared without that implementation. Nothing in it is Python-specific: the
-settings, the :class:`Collection` objects and
-what each artifact holds stay with the class that declared them.
+settings and the :class:`Collection` objects stay with the class that declared them.
 """
 
 from __future__ import annotations
@@ -29,7 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 
 from k4opt.errors import K4OptError
-from k4opt.evaluation.errors import EvaluationContractError, Verdict
+from k4opt.evaluation.errors import CandidateRejected, EvaluationContractError, Verdict
 from k4opt.evaluation.inputs import (
     Collection,
     Events,
@@ -37,7 +33,6 @@ from k4opt.evaluation.inputs import (
     Input,
     Results,
     Role,
-    check_about,
     is_name,
 )
 from k4opt.evaluation.models import check_output_name
@@ -46,25 +41,9 @@ from k4opt.frozen import FrozenMap, Json
 from k4opt.usercode import raised
 
 DECLARED = (
-    "name", "version", "title", "about", "labels", "required", "metrics", "artifacts",
+    "name", "version", "required", "metrics", "artifacts",
 )  # fmt: skip
 """What an evaluator class declares, as plain data on the class."""
-
-
-def described(names: list[str], about: Mapping[str, str | None]) -> str:
-    """``names`` for a message, with what each is where its evaluator says so."""
-    said = "; ".join(f"{name}: {about[name]}" for name in names if about.get(name))
-    return f"{names}" + (f" ({said})" if said else "")
-
-
-@dataclass(frozen=True, slots=True)
-class Metric:
-    """A metric an evaluator declares: its ``unit`` (``"mm"``, ``"1"`` for a dimensionless one)
-    and, in ``about``, what it is: ``"Share of the events in which both photons are found"``. A
-    metric that needs no words is declared as its unit alone."""
-
-    unit: str
-    about: str | None = None
 
 
 def declared_inputs(cls: Any) -> dict[str, Input[Any]]:
@@ -119,11 +98,10 @@ def collection_names(evaluator: object, given: Mapping[str, Json]) -> dict[str, 
     unknown = [role for role in given if role not in declared]
     missing = [r for r, c in declared.items() if c.default is None and r not in given]
     if unknown or missing:
-        about = {role: collection.about for role, collection in declared.items()}
         raise EvaluationContractError(
             f"collections: expected {sorted(declared)}"
             + (f", unknown {unknown}" if unknown else "")
-            + (f", missing {described(missing, about)}" if missing else "")
+            + (f", missing {missing}" if missing else "")
         )
     names: dict[str, str] = {}
     for role, collection in declared.items():
@@ -142,7 +120,7 @@ def metric_units(evaluator: object) -> dict[str, str] | None:
     declared = getattr(evaluator, "metrics", None)
     if declared is None:
         return None
-    return {key: metric.unit for key, metric in _units(declared, "metrics").items()}
+    return _units(declared, "metrics")
 
 
 def _planned(
@@ -169,7 +147,7 @@ def _planned(
 
 def declared_metrics(
     cls: Any, settings: Mapping[str, object] | None = None, varied: Mapping[str, str] | None = None
-) -> dict[str, Metric] | None:
+) -> dict[str, str] | None:
     """The metrics the evaluator class ``cls`` declares, by name: its ``metrics`` and, with the
     ``settings`` of a binding, those of its ``extra_metrics()``. ``varied`` are the settings that
     parameters set, each with its parameter: ``extra_metrics()`` may not read one, since what a
@@ -179,7 +157,7 @@ def declared_metrics(
     if settings is None:
         return units
     varied, read = varied or {}, dict[str, None]()
-    extra: dict[str, Metric] = {}
+    extra: dict[str, str] = {}
     failed = None
     try:
         # read here: it may be a lazy mapping
@@ -193,6 +171,8 @@ def declared_metrics(
             "same metrics. Give the setting one value in the problem, or return what depends on "
             "it as diagnostics"
         )
+    if isinstance(failed, CandidateRejected):  # no candidate yet: the settings themselves
+        raise EvaluationContractError(str(failed)) from failed
     if isinstance(failed, K4OptError):
         raise failed
     if failed is not None:
@@ -206,68 +186,41 @@ def declared_metrics(
     return {**(units or {}), **extra} if extra else units
 
 
-def _units(declared: object, what: str) -> dict[str, Metric]:
-    """``declared`` (``metrics``, or what ``extra_metrics()`` returned) as ``{metric: Metric}``;
+def _units(declared: object, what: str) -> dict[str, str]:
+    """``declared`` (``metrics``, or what ``extra_metrics()`` returned) as ``{metric: unit}``;
     raises :class:`EvaluationContractError` for what is not such a mapping."""
     if not isinstance(declared, Mapping):
         raise EvaluationContractError(
             f"{what}: declare a mapping of metric to its unit, such as "
             f"{{'ecal.cells': '1', 'rms': 'mm'}}; got {declared!r}"
         )
-    units: dict[str, Metric] = {}
-    for name, given in declared.items():
+    units: dict[str, str] = {}
+    for name, unit in declared.items():
         check_output_name(name, "metric")
-        metric = given if isinstance(given, Metric) else Metric(given)
-        unit = metric.unit
         if not isinstance(unit, str) or not unit.strip():
             raise EvaluationContractError(
                 f"metric {name}: unit must be a nonblank string such as 'mm' or '1' "
                 f"(dimensionless), got {unit!r}"
             )
-        check_about(f"metric {name}", metric.about)
-        units[name] = metric
+        units[name] = unit
     return units
 
 
-def declared_artifacts(evaluator: object) -> dict[str, str] | None:
-    """The ``artifacts`` ``evaluator`` declares, each name with what the file holds; ``None`` if
-    it declares none. Raises :class:`EvaluationContractError` for a declaration that cannot be
-    read."""
+def declared_artifacts(evaluator: object) -> tuple[str, ...] | None:
+    """The names of the ``artifacts`` ``evaluator`` declares; ``None`` if it declares none. Raises
+    :class:`EvaluationContractError` for a declaration that cannot be read."""
     declared = getattr(evaluator, "artifacts", None)
     if declared is None:
         return None
-    if not isinstance(declared, Mapping):
+    if not isinstance(declared, (list, tuple)):
         raise EvaluationContractError(
-            "artifacts: declare a mapping of name to what the file holds, such as "
-            f"{{'histogram': 'shower widths, JSON {{edges, counts}}'}}; got {declared!r}"
+            f"artifacts: declare a tuple of names, such as ('histogram',); got {declared!r}"
         )
-    for name, described in declared.items():
+    for name in declared:
         check_output_name(name, "artifacts: name")
-        if not isinstance(described, str) or not described.strip():
-            raise EvaluationContractError(
-                f"artifacts.{name}: say what the file holds, got {described!r}"
-            )
-    return dict(declared)
-
-
-def declared_labels(evaluator: object) -> dict[str, tuple[str, ...]]:
-    """The ``labels`` ``evaluator`` declares, by group; raises :class:`EvaluationContractError` for
-    a declaration that cannot be read. k4opt does not say which groups and labels there are."""
-    declared = getattr(evaluator, "labels", None)
-    if declared is None:
-        return {}
-    if not isinstance(declared, Mapping) or not all(
-        isinstance(group, str)
-        and group.strip()
-        and isinstance(labels, (list, tuple))
-        and all(isinstance(label, str) and label.strip() for label in labels)
-        for group, labels in declared.items()
-    ):
-        raise EvaluationContractError(
-            f"labels: declare a list for each group, such as {{'Detector': ['ECAL']}}; "
-            f"got {declared!r}"
-        )
-    return {group: tuple(labels) for group, labels in declared.items()}
+    if len(set(declared)) != len(declared):
+        raise EvaluationContractError(f"artifacts {list(declared)} name one twice")
+    return tuple(declared)
 
 
 def check_class(cls: object) -> type:
@@ -336,10 +289,6 @@ def check_class(cls: object) -> type:
                 f"{label}.{attribute} is a {type(value).__name__}: declare it as plain data on the "
                 "class, which k4opt reads without creating an instance or running its code"
             )
-    title = getattr(cls, "title", None)
-    if title is not None and (not isinstance(title, str) or not title.strip()):
-        raise EvaluationContractError(f"{label}.title must be a text, got {title!r}")
-    check_about(label, getattr(cls, "about", None))
     if "__dataclass_params__" not in vars(cls):
         raise EvaluationContractError(
             f"{label}: the __init_subclass__() of its base must call super().__init_subclass__()"
@@ -351,10 +300,6 @@ def check_class(cls: object) -> type:
     required = getattr(cls, "required", False)
     if not isinstance(required, bool):
         raise EvaluationContractError(f"{label}.required must be True or False, got {required!r}")
-    try:
-        declared_labels(cls)
-    except EvaluationContractError as exc:
-        raise EvaluationContractError(f"{label}.{exc}") from None
     return cls
 
 
@@ -386,14 +331,8 @@ class Declaration:
     artifacts: tuple[str, ...] | None = None
     roles: Mapping[str, Role] | None = field(default=None)
     files: tuple[str, ...] = ()
-    # not of the contract a record holds and is checked against
-    title: str | None = field(default=None, compare=False)
-    about: str | None = field(default=None, compare=False)
-    said: Mapping[str, str] = field(default_factory=dict, compare=False)
-    """What each metric is, of those the evaluator says it of."""
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "said", FrozenMap(dict(self.said)))
         if self.metrics is not None:
             object.__setattr__(self, "metrics", FrozenMap(dict(self.metrics)))
         if self.artifacts is not None:
@@ -415,32 +354,23 @@ class Declaration:
         :class:`EvaluationContractError` for a class that is no evaluator or a declaration that
         cannot be read."""
         evaluator: Any = check_class(implementation)
-        artifacts = declared_artifacts(evaluator)
-        metrics = declared_metrics(evaluator, settings, varied)
         return cls(
             evaluator.name,
             evaluator.version,
             declared_stage(evaluator),
-            None if metrics is None else {key: metric.unit for key, metric in metrics.items()},
-            None if artifacts is None else tuple(artifacts),
+            declared_metrics(evaluator, settings, varied),
+            declared_artifacts(evaluator),
             declared_roles(evaluator),
             tuple(name for name, each in declared_settings(evaluator).items() if each.is_file),
-            getattr(evaluator, "title", None),
-            getattr(evaluator, "about", None),
-            {key: metric.about for key, metric in (metrics or {}).items() if metric.about},
         )
 
     def to_dict(self) -> dict[str, Json]:
         """The declaration as a record holds it, by its implementation's name: all but the
-        name, each metric as ``{metric, unit}``, with its ``about`` if there is one, and
-        each role as ``{many, stage, metrics, artifacts}``."""
+        name, each metric as ``{metric, unit}`` and each role as
+        ``{many, stage, metrics, artifacts}``."""
         metrics: tuple[Json, ...] | None = None
         if self.metrics is not None:
-            metrics = tuple(
-                {"metric": name, "unit": unit}
-                | ({"about": self.said[name]} if name in self.said else {})
-                for name, unit in self.metrics.items()
-            )
+            metrics = tuple({"metric": name, "unit": unit} for name, unit in self.metrics.items())
         roles: dict[str, Json] | None = None
         if self.roles is not None:
             roles = {
@@ -454,8 +384,6 @@ class Declaration:
             }
         return {
             "version": self.version,
-            "title": self.title,
-            "about": self.about,
             "stage": self.stage,
             "metrics": metrics,
             "artifacts": self.artifacts,
@@ -485,9 +413,6 @@ class Declaration:
                 _text(name, f"{where}: files", error)
                 for name in _list(entry.get("files", []), f"{where}: files", error)
             ),
-            _said(entry, "title", where, error),
-            _said(entry, "about", where, error),
-            _metrics_said(entry.get("metrics"), where, error),
         )
 
 
@@ -508,22 +433,6 @@ def _text(value: object, where: str, error: type[K4OptError]) -> str:
     if not isinstance(value, str) or not value.strip():
         raise error(f"{where} must be a nonblank string, got {value!r}")
     return value
-
-
-def _said(entry: Mapping[str, object], key: str, where: str, error: type[K4OptError]) -> str | None:
-    value = entry.get(key)
-    return None if value is None else _text(value, f"{where}: {key}", error)
-
-
-def _metrics_said(value: object, where: str, error: type[K4OptError]) -> dict[str, str]:
-    """What each of the metrics, which :func:`_metrics` has read, is said to be."""
-    said = {}
-    for each in [] if value is None else _list(value, f"{where}: metrics", error):
-        metric = _mapping(each, f"{where}: a metric", error)
-        about = _said(metric, "about", f"{where}: metric {metric['metric']}", error)
-        if about is not None:
-            said[str(metric["metric"])] = about
-    return said
 
 
 def _metrics(value: object, where: str, error: type[K4OptError]) -> dict[str, str] | None:

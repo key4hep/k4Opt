@@ -22,7 +22,6 @@ from k4opt.evaluation import (
     Evaluator,
     Given,
     SettingSpec,
-    declared_artifacts,
     declared_collections,
     declared_settings,
     give,
@@ -37,15 +36,13 @@ class _Declared:
     runs, and its ``declaration`` as what the implementation declares (the stage and metrics
     decide what each evaluator reads and measures, the artifacts and roles what its results are
     checked against and what it reads); the settings and collections (their defaults included)
-    make the request it gets, which must not change from one candidate to the next, and
-    ``artifacts`` say what each file holds. Only the declaration is plain data a record keeps: the
-    rest is this process's alone."""
+    make the request it gets, which must not change from one candidate to the next. Only the
+    declaration is plain data a record keeps: the rest is this process's alone."""
 
     cls: type[Evaluator]
     declaration: Declaration
     settings: Mapping[str, SettingSpec]
     collections: Mapping[str, object]
-    artifacts: Mapping[str, str] | None
 
 
 def _declared(cls: object) -> _Declared:
@@ -58,7 +55,6 @@ def _declared(cls: object) -> _Declared:
         declaration,
         declared_settings(cls),
         declared_collections(cls),
-        declared_artifacts(cls),
     )
 
 
@@ -73,7 +69,7 @@ def _identity(declared: _Declared) -> dict[str, object]:
         "settings": declared.settings,
         "collections": declared.collections,
         "metrics": declaration.metrics,
-        "artifacts": declared.artifacts,
+        "artifacts": declaration.artifacts,
         "roles": declaration.roles,
     }
 

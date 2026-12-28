@@ -289,15 +289,12 @@ def test_a_blocked_evaluator_that_measured_is_refused(
 # --- the files of a candidate: named by reference, relative to the run, hashed where claimed ---
 
 
-HISTOGRAM = "hit cells per event, JSON"
-
-
-def plotting(**declared: str) -> type[Any]:
+def plotting(*declared: str) -> type[Any]:
     """``test.cell_count``, writing the cells per event as the artifact ``histogram`` in its own
     directory, and declaring the artifacts ``declared`` (``histogram``, unless given)."""
 
     class Plotting(cell_count()):  # type: ignore[misc]
-        artifacts = declared or {"histogram": HISTOGRAM}
+        artifacts = declared or ("histogram",)
 
         def evaluate(self) -> Any:
             measured = super().evaluate()

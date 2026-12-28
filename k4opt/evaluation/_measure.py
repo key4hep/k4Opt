@@ -86,9 +86,7 @@ def measure(
         workdir = _file(workdir, "workdir")
         if not workdir.is_dir():
             raise EvaluationContractError(f"workdir: {workdir} is no directory")
-    metrics = {
-        name: each.unit for name, each in (declared_metrics(cls, {**values, **files}) or {}).items()
-    }
+    metrics = declared_metrics(cls, {**values, **files}) or {}
 
     roles: dict[str, tuple[RoleInput, ...]] = {}
     events: dict[str, dict[str, tuple[Event, ...]]] = {}

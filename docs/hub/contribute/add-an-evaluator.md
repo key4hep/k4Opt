@@ -10,48 +10,46 @@ Collection names, cell ID encodings, numbers of layers and similar specifics are
 written in the problem, never constants in the code. The same evaluator then serves another
 detector by its settings.
 
-## Say where it applies
-
-The module docstring opens with what the evaluator measures. A section `Applicability` says which
-detectors it applies to and what it assumes of them:
-
-```python
-"""``calo.energy_resolution``: the energy resolution of a sampling calorimeter.
-
-Applicability
--------------
-Sampling calorimeters whose readout records the energy in the passive material.
-"""
-```
-
-[The Hub in k4Opt Studio](https://k4opt-dashboard.app.cern.ch/?hub&kind=evaluator) shows both. Without this section it says nothing about
-where the evaluator applies. Describe the method in full in the docstring: selection, estimator,
-calibration, uncertainties, units.
-
 ## Say what it is
 
-A physicist who has never seen your code finds the evaluator in the Hub and fills in its
-settings. The class says what they need:
+A physicist who has never seen your code finds the evaluator in the Hub and fills in its settings. What
+they need to know goes into a Markdown file beside the Python file
+([what it can hold](../../reference/evaluator-api.md#description)):
 
-```python
-class EnergyResolution(Evaluator):
-    name, version = "calo.energy_resolution", "1"
-    title = "Calorimeter energy resolution"
-    about = "Half of the events calibrate the calorimeter, the other half are measured."
-    labels = {"Detector": ["ECAL"], "Measures": ["Energy resolution"]}
-    events = Events("simulation", hits=Collection("SimCalorimeterHit", about="The simulated hits"))
-    layers: int = Setting(min=1, about="Number of longitudinal layers")
-    threshold: float = Setting(unit="GeV", min=0, about="Energy above which a cell counts")
-    metrics = {"resolution": Metric("%", about="Width of the response over its mean")}
+```markdown title="evaluators/calorimetry/energy_resolution.md"
+---
+title: Calorimeter energy resolution
+labels: {Detector: [ECAL], Measures: [Energy resolution]}
+inputs:
+  energies: One particle at three or more energies
+collections:
+  hits: The simulated hits of the calorimeter
+settings:
+  layer_field: Field of the cell ID that counts the layers
+metrics:
+  stochastic_term: a in σ/E = √(a²/E + c²)
+---
+Half of the events calibrate the calorimeter, the other half are measured.
+
+## Applicability
+Sampling calorimeters whose readout records the energy in the passive material.
+
+## Method
+...
 ```
 
 - `title`: words that make sense without knowing the code.
 - `labels`: from the lists in `labels.yaml`, in the root of k4OptHub. Leave a group out if the
   evaluator is not restricted in it. If a label is missing, add it there in the same pull request.
-- `about` of the evaluator: how it measures, in one or two sentences, and what it leaves out. Studio shows it with
-  the results, too.
-- `about` of every metric: what the number is, in a few words.
-- `about` of every setting, collection and input: what to put there, in a few words.
+- A line for every input, collection, setting and metric: what to put there, or what the number is.
+- The first paragraph: how it measures, in one or two sentences, and what it leaves out. Studio shows it
+  with the results, too.
+- `## Applicability`: which detectors it applies to and what it assumes of them.
+- The rest: the method in full, with selection, estimator, calibration and uncertainties. Equations,
+  references and figures are welcome.
+
+[The Hub in k4Opt Studio](https://k4opt-dashboard.app.cern.ch/?hub&kind=evaluator) shows these texts and
+links to the file.
 
 ## Let it work on its own
 

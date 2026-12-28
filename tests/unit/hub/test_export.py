@@ -39,16 +39,9 @@ See [the problem](../../../problems/p.yaml) and [elsewhere](../../../../outside.
 ![Resolution](resolution.png)
 """
 
-EVALUATOR = '''"""``calo.thing``: a measurement. It has more to say.
+EVALUATOR = """from pathlib import Path
 
-**For which calorimeters.** Any.
-
-An ordinary paragraph about ALLEGRO.
-"""
-
-from pathlib import Path
-
-from k4opt.evaluation import Collection, Evaluator, Events, Metric, Results, Setting
+from k4opt.evaluation import Collection, Evaluator, Events, Results, Setting
 
 import near
 
@@ -61,30 +54,43 @@ class Thing(Evaluator):
     cut: float = Setting(0.5, unit="GeV")
     window: float = 2.0
     table: Path | None = None
-    metrics = {"energy": Metric("GeV", about="Mean energy per event")}
-    about = "Adds up the energy of all cells."
-    artifacts = {"table": "all of it"}
+    metrics = {"energy": "GeV"}
+    artifacts = ("table",)
 
     def evaluate(self):
         return {}
-'''
+"""
 
-COMBINED = '''"""Combines things.
+WORDS = """---
+title: A thing
+labels: {Events: [Photons], Detector: [ECAL]}
+collections:
+  hits: The hits
+settings:
+  layers: Number of layers
+metrics:
+  energy: Mean energy per event
+artifacts:
+  table: All of it
+---
+# A thing
 
-Applicability
--------------
-Where ``calo.thing`` does. Settings, for ALLEGRO::
+Adds up the energy
+of all cells.
 
-    window: 2
+More to say.
 
-At any energy.
+## Applicability
 
-Method
-------
+Any calorimeter,
+at any energy.
+
+## Method
+
 Adds them up.
 """
 
-from k4opt.evaluation import Evaluator, Results
+COMBINED = """from k4opt.evaluation import Evaluator, Results
 
 PREFIX = "analysis"
 UNITS = {"sum": "GeV", "mean": "GeV", f"{PREFIX}_x": "1"}
@@ -110,7 +116,7 @@ class Sum(Base):
 class Other(Base):
     name = "calo.other"
     metrics = {"cells": "1"}
-'''
+"""
 
 SAMPLES = """# Photons for tests.
 #
@@ -284,10 +290,6 @@ def test_an_evaluator_is_listed_with_what_it_declares(make: Make) -> None:
     thing = make().entry("evaluators", "calo.thing")
     assert thing["version"] == "1" and thing["stage"] == "simulation"
     assert thing["helpers"] == ["evaluators/far.py", "evaluators/near.py"]
-    assert thing["title"] == "A measurement"  # it declares none: its first sentence
-    assert thing["about"] == "Adds up the energy of all cells."
-    assert thing["summary"] != thing["about"]  # what it measures, by its docstring
-    assert thing["applies"] == "**For which calorimeters.** Any."
     assert thing["collections"] == [
         {"name": "hits", "type": "SimCalorimeterHit", "default": "Hits", "about": None}
     ]
@@ -298,7 +300,7 @@ def test_an_evaluator_is_listed_with_what_it_declares(make: Make) -> None:
         {"name": "window", "type": "float", "unit": None, "required": False, "default": 2.0},
         {"name": "table", "type": "Path | None", "unit": None, "required": False, "default": None},
     ]
-    assert thing["metrics"] == [{"name": "energy", "unit": "GeV", "about": "Mean energy per event"}]
+    assert thing["metrics"] == [{"name": "energy", "unit": "GeV", "about": None}]
     assert thing["namesMetrics"] is False
 
 
@@ -313,14 +315,6 @@ def test_two_evaluators_of_one_file_that_inherit_from_a_third(make: Make) -> Non
     assert [m["name"] for m in combined["metrics"]] == ["sum", "mean", "analysis_x", "within_2"]
     drawn = made.entry("problems", "problems/p.yaml")["map"]["study"]["implementations"]["sum"]
     assert drawn["class"] == "Sum" and drawn["metrics"][-1]["metric"] == "within_2"
-    assert found["applies"] == "Where `calo.thing` does.\n\nAt any energy."
-
-
-def test_without_a_marker_nothing_is_taken_for_applicability(make: Make) -> None:
-    unmarked = EVALUATOR.replace("**For which calorimeters.** Any.", "Any calorimeter.")
-    assert (
-        make({"evaluators/thing.py": unmarked}).entry("evaluators", "calo.thing")["applies"] is None
-    )
 
 
 def test_the_title_of_a_problem_comes_from_titles_yaml(make: Make) -> None:
@@ -328,42 +322,47 @@ def test_the_title_of_a_problem_comes_from_titles_yaml(make: Make) -> None:
     assert made.entry("problems", "problems/p.yaml")["title"] == "A problem"
 
 
-SAID = EVALUATOR.replace(
-    '    events = Events("simulation", hits=Collection("SimCalorimeterHit", default="Hits"))\n',
-    """    title = "A thing"
-    required = True
-    labels = {"Events": ["Photons"], "Detector": ["ECAL"]}
-    events = Events(
-        "simulation", hits=Collection("SimCalorimeterHit", default="Hits", about="The hits")
-    )
-""",
-).replace("layers: int", 'layers: int = Setting(about="Number of layers")')
 LABELS = "Detector: [ECAL, Tracker]\nEvents: [Photons]\n"
 
 
-def test_an_evaluator_says_its_title_and_labels_and_what_to_fill_in(make: Make) -> None:
-    made = make({"labels.yaml": LABELS, "evaluators/thing.py": SAID})
+def test_the_words_of_an_evaluator_come_from_the_file_beside_it(make: Make) -> None:
+    made = make({"labels.yaml": LABELS, "evaluators/thing.md": WORDS})
     thing = made.entry("evaluators", "calo.thing")
-    assert thing["title"] == "A thing" and thing["required"] is True
+    assert (thing["title"], thing["page"]) == ("A thing", "evaluators/thing.md")
+    assert thing["summary"] == "Adds up the energy of all cells."
+    assert thing["applies"] == "Any calorimeter,\nat any energy."
     assert made.json["labels"] == ["Detector", "Events"]
     assert thing["labels"] == [  # in the order of labels.yaml
         {"group": "Detector", "labels": ["ECAL"]},
         {"group": "Events", "labels": ["Photons"]},
     ]
     assert thing["collections"][0]["about"] == "The hits"
-    layers, cut, *_ = thing["settings"]
-    assert (layers["about"], layers["type"], layers["required"]) == (
-        "Number of layers",
-        "int",
-        True,
-    )
-    assert cut["about"] is None
+    assert [each["about"] for each in thing["settings"][:2]] == ["Number of layers", None]
+    assert thing["metrics"][0]["about"] == "Mean energy per event"
+    assert thing["artifacts"] == [{"name": "table", "about": "All of it"}]
+    problem = made.entry("problems", "problems/p.yaml")
+    assert problem["bindings"][0]["metrics"][0]["about"] == "Mean energy per event"
+    drawn = problem["map"]["study"]["implementations"]["thing"]["description"]
+    assert drawn == {
+        "title": "A thing",
+        "summary": "Adds up the energy of all cells.",
+        "metrics": {"energy": "Mean energy per event"},
+    }
 
 
-def test_an_evaluator_that_says_nothing_of_itself_is_listed_too(make: Make) -> None:
+def test_an_evaluator_without_words_is_listed_by_its_class(make: Make) -> None:
     thing = make().entry("evaluators", "calo.thing")
-    assert thing["title"] == "A measurement" and thing["labels"] == []
-    assert thing["required"] is False
+    assert (thing["title"], thing["page"], thing["summary"]) == ("Thing", None, None)
+    assert thing["labels"] == [] and thing["required"] is False
+
+
+def test_words_that_name_what_is_not_there_are_refused(
+    make: Make, capsys: pytest.CaptureFixture[str]
+) -> None:
+    wrong = WORDS.replace("  layers:", "  layer:")
+    assert make({"labels.yaml": LABELS, "evaluators/thing.md": wrong}).status == 1
+    said = "evaluators/thing.md, line 7: Thing has no setting 'layer'; did you mean 'layers'?"
+    assert said in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("table", ["/not/here/table.txt", "$NOT_SET_HERE/table.txt"])
@@ -383,7 +382,7 @@ def test_a_file_that_is_elsewhere_need_not_be_here(make: Make, table: str) -> No
 def test_a_label_that_labels_yaml_does_not_have_is_refused(
     make: Make, capsys: pytest.CaptureFixture[str], changes: dict[str, str], said: str
 ) -> None:
-    assert make({"evaluators/thing.py": SAID, **changes}).status == 1
+    assert make({"evaluators/thing.md": WORDS, **changes}).status == 1
     assert said in capsys.readouterr().err
 
 
@@ -708,7 +707,7 @@ def test_the_commands_parse_and_write_to_directories_of_their_own(make: Make) ->
         ({"studies/det/s/scan.yaml": SCAN + "unheard_of: 1\n"}, ["det/s/scan.yaml", "unheard_of"]),
         ({"samples/s.yaml": SAMPLES + "low: {}\n"}, ["samples/s.yaml", "low"]),
         (
-            {"evaluators/thing.py": "import gone_for_good\n" + EVALUATOR.split('"""', 2)[2]},
+            {"evaluators/thing.py": "import gone_for_good\n" + EVALUATOR},
             ["evaluators/thing.py", "gone_for_good"],
         ),
     ],
@@ -893,7 +892,7 @@ def test_a_problem_joined_from_fragments_that_names_its_bindings_itself(cld: Mad
     cell_size, threshold = problem["parameters"]
     assert cell_size["default"] == {"from": "geometry"}  # never a number that was guessed
     assert threshold["default"] == 0.5
-    assert cld.entry("evaluators", "pfo.pi0")["applies"] is None
+    assert cld.entry("evaluators", "pfo.pi0")["applies"] is None  # its page does not say
 
 
 def test_each_problem_run_and_evaluator_has_its_map(make: Make) -> None:
@@ -930,7 +929,7 @@ def test_each_problem_run_and_evaluator_has_its_map(make: Make) -> None:
 def test_an_evaluator_is_shown_with_one_that_has_what_it_reads(
     make: Make, role: str, writer: str | None
 ) -> None:
-    energy = '"energy": Metric("GeV", about="Mean energy per event")'
+    energy = '"energy": "GeV"'
     other = EVALUATOR.replace("calo.thing", "calo.zz").replace(energy, '"depth": "mm"')
     combined = COMBINED.replace('artifacts=("table",)', role)
     problem = PROBLEM.split("  sum:\n")[0]

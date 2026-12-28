@@ -16,14 +16,11 @@ from k4opt.evaluation import (
     EvaluationContractError,
     Evaluator,
     Events,
-    Metric,
     Results,
     Role,
     Setting,
     check_class,
     declared_collections,
-    declared_labels,
-    metric_units,
 )
 from k4opt.evaluation.declaration import declared_stage
 from k4opt.frozen import thaw
@@ -50,7 +47,7 @@ class Reader(Evaluator):
     version = "3"
     events = Events("simulation", hits="SimCalorimeterHit")
     metrics = {"ecal.rms": "mm", "cells": "1"}
-    artifacts = {"histogram": "the widths, JSON", "plot": "a PNG"}
+    artifacts = ("histogram", "plot")
     threshold: float = Setting(0.1, unit="GeV")
 
     def evaluate(self) -> Any:
@@ -78,7 +75,7 @@ class Empty(Evaluator):
     name = "test.empty"
     version = "1"
     metrics: ClassVar[dict[str, str]] = {}
-    artifacts: ClassVar[dict[str, str]] = {}
+    artifacts = ()
 
     def evaluate(self) -> Any:
         return {}
@@ -105,8 +102,6 @@ def test_a_declaration_holds_what_the_record_needs_and_nothing_python() -> None:
     )
     assert thaw(declared.to_dict()) == {
         "version": "3",
-        "title": None,
-        "about": None,
         "stage": "simulation",
         "metrics": [
             {"metric": "ecal.rms", "unit": "mm"},
@@ -129,69 +124,29 @@ def test_a_declaration_names_the_settings_that_are_files() -> None:
     assert Declaration.from_dict("test.reader", thaw(declared.to_dict()), RecordError) == declared
 
 
-class Told(Reader):
-    """Says of itself and of one metric what they are."""
-
-    title = "ECAL shower width"
-    about = "Leaves out photons that convert in the tracker."
-    metrics = {
-        "ecal.rms": Metric("mm", about="Mean distance of the cells from the shower axis"),
-        "cells": "1",
-    }
-
-
-def test_what_an_evaluator_says_is_recorded_and_changes_nothing_else() -> None:
-    told, plain = Declaration.of(Told), Declaration.of(Reader)
-    assert told == plain  # the same contract
-    assert metric_units(Told) == metric_units(Reader)
-    held = thaw(told.to_dict())
-    assert (held["title"], held["about"]) == (Told.title, Told.about)
-    assert held["metrics"] == [
-        {
-            "metric": "ecal.rms",
-            "unit": "mm",
-            "about": "Mean distance of the cells from the shower axis",
-        },
-        {"metric": "cells", "unit": "1"},
-    ]
-    restored = Declaration.from_dict(told.name, held, K4OptError)
-    assert restored == plain
-    assert thaw(restored.to_dict()) == held  # the words too, which == leaves out
-
-
-@pytest.mark.parametrize("part", ["title", "about", "metric"])
-def test_a_recorded_description_that_is_no_text_is_refused(part: str) -> None:
-    held: Any = thaw(Declaration.of(Told).to_dict())
-    if part == "metric":
-        held["metrics"][0]["about"] = 3
-    else:
-        held[part] = 3
-    with pytest.raises(K4OptError, match="must be a nonblank string, got 3"):
-        Declaration.from_dict("test.reader", held, K4OptError)
-
-
 class Above(Reader):
-    """Its metrics, and what they are, depend on the settings."""
+    """Its metrics depend on the settings."""
 
-    metrics = {"cells": Metric("1", about="Cells per event")}
+    metrics = {"cells": "1"}
 
     cut: int
 
-    def extra_metrics(self) -> dict[str, Metric]:
-        return {
-            "efficiency": Metric("1", about=f"Share above {self.cut} GeV"),
-            f"rms_{self.cut}": Metric("mm", about=f"Width above {self.cut} GeV"),
-        }
+    def extra_metrics(self) -> dict[str, str]:
+        return {"efficiency": "1", f"rms_{self.cut}": "mm"}
 
 
 def test_what_depends_on_the_settings_is_declared_with_them() -> None:
     declared = Declaration.of(Above, {"cut": 5})
     assert declared.metrics == {"cells": "1", "efficiency": "1", "rms_5": "mm"}
-    assert declared.said == {
-        "cells": "Cells per event",
-        "efficiency": "Share above 5 GeV",
-        "rms_5": "Width above 5 GeV",
-    }
+
+
+def test_settings_that_name_no_metrics_are_a_mistake_of_the_problem() -> None:
+    class Twice(Above):
+        def extra_metrics(self) -> dict[str, str]:
+            self.reject(f"cut {self.cut} names one metric twice")
+
+    with pytest.raises(EvaluationContractError, match=r"^cut 5 names one metric twice$"):
+        Declaration.of(Twice, {"cut": 5})
 
 
 @pytest.mark.parametrize(
@@ -206,15 +161,6 @@ def test_a_recorded_role_says_what_it_reads(key: str, wanted: str, is_left_out: 
         held["roles"]["signal"][key] = None
     with pytest.raises(K4OptError, match=f"roles.signal: {key} {wanted}"):
         Declaration.from_dict("test.combined", held, K4OptError)
-
-
-@pytest.mark.parametrize("about", ["", "  ", 3])
-def test_a_description_is_a_text(about: Any) -> None:
-    said_of_itself = type("Bad", (Reader,), {"about": about})
-    said_of_a_metric = type("Bad", (Reader,), {"metrics": {"rms": Metric("mm", about=about)}})
-    for cls in (said_of_itself, said_of_a_metric):
-        with pytest.raises(EvaluationContractError, match="about"):
-            Declaration.of(cls)
 
 
 def test_none_and_empty_declarations_stay_apart() -> None:
@@ -235,27 +181,13 @@ def test_the_roles_of_a_declaration_keep_each_kind() -> None:
 @pytest.mark.parametrize(
     ("declared", "message"),
     [
-        ({"title": " "}, "title must be a text"),
-        ({"title": 3}, "title must be a text"),
         ({"required": "yes"}, "required must be True or False"),
         ({"required": None}, "required must be True or False"),
-        ({"labels": ["ECAL"]}, "declare a list for each group"),
-        ({"labels": {"Detector": "ECAL"}}, "declare a list for each group"),
-        ({"labels": {"Detector": [3]}}, "declare a list for each group"),
-        ({"labels": {" ": ["ECAL"]}}, "declare a list for each group"),
     ],
 )
-def test_a_title_and_labels_that_cannot_be_read_are_refused(
-    declared: dict[str, Any], message: str
-) -> None:
+def test_required_is_true_or_false(declared: dict[str, Any], message: str) -> None:
     with pytest.raises(EvaluationContractError, match=message):
-        check_class(type("Titled", (Plain,), declared))
-
-
-def test_a_title_and_labels_are_not_of_the_recorded_contract() -> None:
-    titled = type("Titled", (Plain,), {"title": "Plain", "labels": {"Detector": ["ECAL"]}})
-    assert Declaration.of(titled) == Declaration.of(Plain)
-    assert declared_labels(titled) == {"Detector": ("ECAL",)}
+        check_class(type("Wrong", (Plain,), declared))
 
 
 def test_the_collections_of_an_evaluator_are_those_of_all_its_inputs() -> None:

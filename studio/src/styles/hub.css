@@ -362,12 +362,6 @@
   line-height: 25px;
   text-wrap: pretty;
 }
-.hub-how {
-  max-width: 68ch;
-  margin-top: 8px;
-  color: var(--muted);
-  text-wrap: pretty;
-}
 .hub-named {
   display: flex;
   flex-wrap: wrap;

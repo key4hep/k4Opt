@@ -920,7 +920,7 @@ describe("an evaluator that a study ran", () => {
 
   it("is searched for by what it says of itself and its metrics", () => {
     const keys = (query: string) => search(indexHub(hub), query).map(({ entry }) => entry.key);
-    expect(keys("particle flow")).toContain("pfo.pi0"); // its first sentence
+    expect(keys("resolved from neutral")).toContain("pfo.pi0"); // its title
     expect(keys("converted in the tracker")).toContain("pfo.pi0"); // how it measures
     expect(keys("divided by the cell area")).toContain("ecal.channels"); // a metric
   });
