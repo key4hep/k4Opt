@@ -623,6 +623,7 @@ describe("what is said of an entry", () => {
       ),
     );
     expect(whole.text).toContain("      signal:\n        evaluator: ecal.channels\n");
+    expect(whole.blanks.map(({ name }) => name)).not.toContain("signal: sample");
     // and where it is not known which is read, the blank says so
     expect(whole.text).toContain("        sample: <your background sample>\n");
     expect(whole.blanks.find(({ name }) => name === "background: sample")?.about).toContain(
