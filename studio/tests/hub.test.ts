@@ -401,6 +401,11 @@ describe("the search", () => {
     expect(keys("evaluators/calo_photon.py:CaloPhoton")[0]).toBe(
       "evaluators/calo_photon.py:CaloPhoton",
     );
+    const two = readHub(
+      changed((catalog) => (catalog.evaluators[0].name = "calo_photon.CaloPhoton")),
+    );
+    const [first] = search(indexHub(two), "calo_photon.CaloPhoton");
+    expect(first?.entry.key).toBe("evaluators/calo_photon.py:CaloPhoton");
     expect(keys("calo_photon")[0]).toBe("evaluators/calo_photon.py:CaloPhoton");
     expect(keys("problems/cld-pi0.yaml")[0]).toBe("problems/cld-pi0.yaml");
   });

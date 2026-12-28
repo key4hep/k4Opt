@@ -1,18 +1,17 @@
 """Internal: what makes two runs belong to one study, compared between a study and a session.
 
-Whether a study may be resumed, and whether the record of a trial belongs to its study, are
-decided by one comparison (:func:`compared`) of what must be equal: the problem's definition (but
-not its name, titles or where its evaluators' classes are), the content of every file it names,
-each binding's implementation (:func:`implementation`: the name and version it declares, its
-stage, class, source hash, declared metrics, artifacts and roles), the unmodified geometry's
-fingerprint, the attribute each geometry destination of the parameters resolves to and the
-content of the files its external references read, where each value a parameter sets in a file
-of a stage lies (``edits``, present only where there are any), the software it runs on (the
-build of the stack, the system and every variable not known to be irrelevant, by its id) and the
-hash of k4opt's code. Locations are recorded and never compared, so a study whose files moved
-resumes. :func:`digest` condenses the comparison, :func:`differences` says what differs, and the
-revision warnings say what a hash leaves out (an evaluator checkout with uncommitted changes, or
-at another commit).
+Whether a study may be resumed, and whether the record of a trial belongs to its study, are decided
+by one comparison (:func:`compared`) of what must be equal: the problem's definition (but not its
+name, titles or where its evaluators' classes are), the content of every file it names, each
+binding's implementation (:func:`implementation`: its stage, class, source hash, declared metrics,
+artifacts and roles), the unmodified geometry's fingerprint, the attribute each geometry destination
+of the parameters resolves to and the content of the files its external references read, where each
+value a parameter sets in a file of a stage lies (``edits``, present only where there are any), the
+software it runs on (the build of the stack, the system and every variable not known to be
+irrelevant, by its id) and the hash of k4opt's code. Locations are recorded and never compared, so a
+study whose files moved resumes. :func:`digest` condenses the comparison, :func:`differences` says
+what differs, and the revision warnings say what a hash leaves out (an evaluator checkout with
+uncommitted changes, or at another commit).
 
 The programs of the stack the stages run (ddsim, k4run) are compared apart
 (:func:`program_differences`), by where their executable is (a release of the stack is told

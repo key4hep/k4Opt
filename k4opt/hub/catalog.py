@@ -412,16 +412,16 @@ def _check_json(entry: Entry) -> None:
 
 def _names(keys: Iterable[str]) -> dict[str, str]:
     """What a problem may call each evaluator ``FILE.py:Class``: the shortest of its file's name,
-    its class and both together that no other one could be called."""
+    its class and both together that no other one could be called, in any case of its letters."""
     wanted: dict[str, list[str]] = {}
     for key in keys:
         path, _, name = key.rpartition(":")
         file = Path(path).with_suffix("")
         whole = ".".join((*file.parts, name))
         wanted[key] = [file.name, name, f"{file.name}.{name}", whole]
-    count = Counter(name for names in wanted.values() for name in dict.fromkeys(names))
+    count = Counter(n for names in wanted.values() for n in {name.casefold() for name in names})
     return {
-        key: next((n for n in names if count[n] == 1 and is_binding_name(n)), names[-1])
+        key: next((n for n in names if count[n.casefold()] == 1 and is_binding_name(n)), names[-1])
         for key, names in wanted.items()
     }
 

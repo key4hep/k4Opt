@@ -130,6 +130,7 @@ export function indexHub(hub: Hub): Indexed[] {
       ...new Set(bindings.flatMap(({ metrics }) => metrics.map(({ name }) => name))),
     ];
     if (entry.kind === "evaluator") {
+      add("Name", [entry.name], 6); // may be `file.Class`, which its key does not hold
       add("Measures", [entry.summary], 3);
       entry.metrics.forEach(({ name }, i) => {
         add("Metric", [metricName(name)], 5, i < SHOWN_METRICS);

@@ -947,7 +947,7 @@ def test_an_evaluator_is_shown_with_one_that_has_what_it_reads(
         assert drawn is None
     else:
         shown = drawn["study"]["problem"]["definition"]["evaluators"]
-        assert sorted(shown) == sorted(["Sum", Path(writer).stem])
+        assert sorted(shown) == sorted(["Sum", made.entry("evaluators", writer)["name"]])
 
 
 MERIT = '''"""A merit."""
@@ -1029,6 +1029,8 @@ def test_each_evaluator_has_a_name_that_a_problem_can_use(make: Make) -> None:
         "a/ecal.py": ("Resolution", "Width"),
         "a/hcal.py": ("Resolution", "Width", "Depth"),
         "a/pion.py": ("Pion",),
+        "a/shower.py": ("Core",),
+        "b/more.py": ("Shower", "Further"),  # a problem holds no names that differ in case alone
         "b/pion.py": ("Pion",),
         "simulation.py": ("Cells",),  # what a problem calls one of its steps
         "_shared.py": ("Shared",),
@@ -1052,6 +1054,9 @@ def test_each_evaluator_has_a_name_that_a_problem_can_use(make: Make) -> None:
         "a/hcal.py:Depth": "Depth",
         "a/pion.py:Pion": "evaluators.a.pion.Pion",
         "b/pion.py:Pion": "evaluators.b.pion.Pion",
+        "a/shower.py:Core": "Core",
+        "b/more.py:Shower": "more.Shower",
+        "b/more.py:Further": "Further",
         "simulation.py:Cells": "Cells",
         "_shared.py:Shared": "Shared",
     }
