@@ -48,7 +48,6 @@ OBJECTIVES = [  # those of studies/cld-ecal-granularity.yaml
     {"metric": "ecal_barrel.fired_cells", "direction": "minimize"},
 ]
 RESIDUAL_LIMIT = {
-    "stage": "simulation",
     "metric": "ecal_barrel.angular_residual",
     "max": 1.0,
     "unit": "mrad",
