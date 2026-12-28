@@ -404,7 +404,7 @@ def test_the_words_of_an_evaluator_are_recorded_and_free_to_change(
     assert "trade_off.md, line 3: TradeOff has no metric 'width_of_it'" in "\n".join(log.warnings)
     recorded = (output / "study.json").read_bytes()
     said = json.loads(recorded)["implementations"]["test.trade_off"]["description"]
-    assert said == {"title": "A trade-off", "summary": "One sum.", "metrics": {}}
+    assert said == {"title": "A trade-off", "summary": "One sum.", "metrics": {}, "diagnostics": {}}
     for number, text in enumerate(("Other words.", "---\n[\n---\n", None), start=2):
         words.unlink() if text is None else words.write_text(text)
         assert len(run(problem, output, 1, resume=True, evaluators=[evaluator]).trials) == number

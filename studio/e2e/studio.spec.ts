@@ -706,6 +706,36 @@ test("the study shown while another comes back takes no selection, and one given
   await expect(page.getByRole("status")).toHaveCount(0);
 });
 
+test("a trial lists what was measured beside its objectives, with the evaluator's words", async ({
+  page,
+}) => {
+  const study = read("../tests/fixtures/synthetic.json");
+  const measured = { metric: "response_10gev", value: 0.98, unit: "1", uncertainty: 0.01 };
+  study.trials[0].tasks["test.trade_off"].measurements.push(measured);
+  study.study.implementations["test.trade_off"].description = {
+    diagnostics: { "response_*": "Mean reconstructed over true energy" },
+  };
+  const invalid = study.trials[4];
+  Object.assign(invalid, { status: "invalid", outcome: "invalid", pareto: false });
+  invalid.assessment.objectives = null;
+  Object.assign(invalid.assessment.limits[0], { value: null, satisfied: null, margin: null });
+  invalid.tasks["test.trade_off"].status = "invalid";
+  await open(page, json("measured.json", study));
+  const more = page.locator("details", { hasText: "Also measured" });
+  await row(page, 1).click();
+  await expect(more).toHaveCount(0); // only its objectives
+  await row(page, 0).click();
+  await expect(page.getByText("measured 300 ± 12 mm")).toBeVisible(); // by a constraint
+  const words = more.getByText("Mean reconstructed over true energy");
+  await expect(words).toBeHidden();
+  await more.locator("summary").click();
+  await expect(words).toBeVisible();
+  await expect(more).toContainText("0.98");
+  await row(page, 4).click(); // it keeps its values, but nothing was judged
+  await expect(page.getByText("measured, not judged")).toHaveCount(3); // and the limit
+  await expect(more).toContainText("the evaluation is marked invalid");
+});
+
 test("the controls of a figure that cannot be drawn are off", async ({ page }) => {
   const study = read("../tests/fixtures/synthetic.json");
   study.trials[0].assessment.objectives[0].unit = "cm"; // a in two units: never on one scale

@@ -37,6 +37,7 @@ import { DetectorLabel, Prose, Sign } from "./parts";
 import { linksOf, type Place, usePlace } from "./place";
 import {
   type Configuration,
+  type Described,
   type Entry,
   type Evaluator,
   type Hub,
@@ -399,16 +400,8 @@ function EvaluatorPage(props: {
           </Section>
           <div className="hub-folds">
             {evaluator.settings.length > 0 && <Settings evaluator={evaluator} />}
-            {evaluator.artifacts.length > 0 && (
-              <Fold title="Output files" n={evaluator.artifacts.length}>
-                {evaluator.artifacts.map(({ name, about }) => (
-                  <p key={name}>
-                    <strong>{name}</strong>
-                    {about && `: ${about}`}
-                  </p>
-                ))}
-              </Fold>
-            )}
+            <Texts title="Diagnostics" held={evaluator.diagnostics} />
+            <Texts title="Output files" held={evaluator.artifacts} />
             <SourceCode
               hub={hub}
               file={evaluator.file}
@@ -563,6 +556,21 @@ function Usage({ hub, evaluator }: { hub: Hub; evaluator: Evaluator }) {
   );
 }
 
+/** What the evaluator names, each with its words, folded; nothing if there is none. */
+function Texts({ title, held }: { title: string; held: Described[] }) {
+  if (held.length === 0) return null;
+  return (
+    <Fold title={title} n={held.length}>
+      {held.map(({ name, about }) => (
+        <p key={name}>
+          <strong>{name}</strong>
+          {about && `: ${about}`}
+        </p>
+      ))}
+    </Fold>
+  );
+}
+
 function Metrics({ hub, evaluator }: { hub: Hub; evaluator: Evaluator }) {
   const { metrics } = evaluator;
   const own = new Set(metrics.map(({ name }) => name));
@@ -583,6 +591,14 @@ function Metrics({ hub, evaluator }: { hub: Hub; evaluator: Evaluator }) {
               {about && <p>{about}</p>}
             </div>
             <span>{unitText(unit)}</span>
+          </li>
+        ))}
+        {evaluator.metricPatterns.map(({ name, about }) => (
+          <li key={name}>
+            <div>
+              <code>{name}</code>
+              <p>{about}</p>
+            </div>
           </li>
         ))}
       </ul>
@@ -608,6 +624,12 @@ function Metrics({ hub, evaluator }: { hub: Hub; evaluator: Evaluator }) {
 
 const isEmpty = (value: string | null) => value === null || /^(null|""|\[\]|\{\})?$/.test(value);
 
+/** What a setting is where a problem says nothing: `2 mm`, `none, in GeV` or `required`. */
+function defaultOf({ required, unit, default: value }: Evaluator["settings"][number]): string {
+  if (!required && !isEmpty(value)) return unit === null ? `${value}` : `${value} ${unit}`;
+  return `${required ? "required" : "none"}${unit === null ? "" : `, in ${unit}`}`;
+}
+
 function Settings({ evaluator }: { evaluator: Evaluator }) {
   return (
     <details className="hub-fold">
@@ -630,11 +652,8 @@ function Settings({ evaluator }: { evaluator: Evaluator }) {
               </td>
               <td>{setting.about}</td>
               <td>
-                {setting.required
-                  ? `required${setting.unit === null ? "" : `, in ${setting.unit}`}`
-                  : [isEmpty(setting.default) ? "none" : setting.default, setting.unit]
-                      .filter(Boolean)
-                      .join(" ")}
+                {defaultOf(setting)}
+                {setting.limits !== "" && <small>{setting.limits}</small>}
               </td>
             </tr>
           ))}

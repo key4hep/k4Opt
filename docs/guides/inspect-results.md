@@ -49,8 +49,8 @@ other views
 
 [k4Opt Studio](https://k4opt-dashboard.app.cern.ch/) shows a study without any installation. **Study** shows
 what it does, as a map. **Results** shows its trials on any two of its objectives and parameters, a table of
-them you can sort, and for the selected trial its values with their uncertainties, its constraints, timing and
-provenance.
+them you can sort, and for the selected trial its values with their uncertainties, its constraints, everything
+else its evaluators measured, timing and provenance.
 
 Click a trial in the figure or the table to select it. Click it again, press Escape, or click the × beside its name to select none: the
 figure then has no circle or highlighted line.

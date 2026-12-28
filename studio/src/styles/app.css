@@ -1373,11 +1373,18 @@ tr:focus-visible {
   width: 100%;
   margin-top: 8px;
 }
-.run-again summary {
+.fold summary {
   cursor: pointer;
 }
-.run-again summary h3 {
+.fold summary h3 {
   display: inline;
+}
+.fold summary > span {
+  margin-left: 4px;
+  color: var(--muted);
+}
+.fold .exact {
+  display: block;
 }
 .run-again ol {
   margin: 0;

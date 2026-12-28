@@ -726,6 +726,7 @@ def _implementations(binding: _Binding) -> dict[str, Mapping[str, Json]]:
                 "title": words.title,
                 "summary": words.summary,
                 "metrics": {n: said for n in metrics if (said := words.of("metrics", n))},
+                "diagnostics": dict(words.said.get("diagnostics", {})),  # any trial has its own
             },
             "class": class_name(bound.implementation),
             "source": source_of(bound.implementation),

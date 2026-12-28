@@ -2,6 +2,7 @@ import { type ReactNode, useRef, useState } from "react";
 import { count, duration, exact, number, parameterText, type Scalar } from "../results/format";
 import { type Level, roleOf, tuning } from "../results/levels";
 import {
+  type Measurement,
   type ObjectiveValue,
   type Parameter,
   stagesOf,
@@ -110,6 +111,9 @@ function Details(props: Pick<Props, "level" | "rerun" | "onSelect" | "onGo"> & {
   const { results } = level;
   const [isExact, setExact] = useState(false);
   const tuned = tuning(results, trial);
+  const others = new Set(trial.others.map(({ label }) => label));
+  /** Why the trial has no value to judge at `label`. */
+  const missing = (label: string) => (others.has(label) ? "measured, not judged" : "not measured");
   const troubled = trial.tasks.filter((task) => !["done", "valid"].includes(task.status));
   return (
     <>
@@ -137,7 +141,9 @@ function Details(props: Pick<Props, "level" | "rerun" | "onSelect" | "onGo"> & {
               key={objective.label}
               name={objective.called}
               hint={`${objective.label}, to ${objective.direction}`}
-              value={held ? number(held.value, held.unit, held.uncertainty) : "not measured"}
+              value={
+                held ? number(held.value, held.unit, held.uncertainty) : missing(objective.label)
+              }
               missing={!held}
             >
               {held && noteOf(held, isExact)}
@@ -182,11 +188,31 @@ function Details(props: Pick<Props, "level" | "rerun" | "onSelect" | "onGo"> & {
               bad={limit.satisfied === false}
             >
               {limit.value === null
-                ? "not measured"
-                : `measured ${number(limit.value, limit.unit)}`}
+                ? missing(limit.label)
+                : `measured ${number(limit.value, limit.unit, limit.uncertainty)}`}
             </Row>
           ))}
         </Section>
+      )}
+
+      {trial.others.length > 0 && (
+        <section className="fold">
+          <details>
+            <summary>
+              <h3>Also measured</h3> <span>{trial.others.length}</span>
+            </summary>
+            {trial.others.map((each) => (
+              <Row
+                key={each.label}
+                name={each.called}
+                hint={each.label}
+                value={number(each.value, each.unit, each.uncertainty)}
+              >
+                {saidOf(each, isExact)}
+              </Row>
+            ))}
+          </details>
+        </section>
       )}
 
       {troubled.length > 0 && (
@@ -297,6 +323,21 @@ function noteOf({ value, uncertainty }: ObjectiveValue, isExact: boolean): strin
   if (uncertainty === null)
     return isExact ? `${value}, no uncertainty recorded` : "no uncertainty recorded";
   return isExact ? `${value} ± ${uncertainty}` : null;
+}
+
+/** What is said under what no objective or limit judges, if there is anything to say. */
+function saidOf(each: Measurement, isExact: boolean): ReactNode {
+  const words = [
+    each.about,
+    each.status !== "valid" && `the evaluation is marked ${each.status}`,
+  ].filter(Boolean);
+  if (words.length === 0 && !isExact) return null;
+  return (
+    <>
+      {words.join("; ")}
+      {isExact && <span className="exact">{noteOf(each, true)}</span>}
+    </>
+  );
 }
 
 /** Whether the value of `parameter` is shown with fewer digits than it was recorded with. */

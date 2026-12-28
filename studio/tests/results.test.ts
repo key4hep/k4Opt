@@ -113,6 +113,61 @@ describe.each([
   });
 });
 
+describe("what was measured beside the objectives", () => {
+  const measurement = (metric: string) => ({ metric, value: 2, unit: "mm", uncertainty: 0.5 });
+
+  it("is listed with its words, but not what the study judges by", () => {
+    const data = copy();
+    const { measurements } = data.trials[0].tasks["test.trade_off"];
+    measurements.push(measurement("width"), measurement("width_at_10gev"), measurement("lost"));
+    data.study.implementations["test.trade_off"].description = {
+      title: null,
+      summary: null,
+      metrics: { width: "The width" },
+      diagnostics: { "wid*": "Any width", "width_*": "The width at this energy" }, // the longest
+    };
+    const [trial, next] = readResults(data).trials;
+    expect(trial?.others.map(({ called, about }) => [called, about])).toEqual([
+      ["width", "The width"],
+      ["width_at_10gev", "The width at this energy"],
+      ["lost", null],
+    ]);
+    expect(trial?.others[0]).toMatchObject({ value: 2, unit: "mm", uncertainty: 0.5 });
+    expect(next?.others).toEqual([]); // each trial has its own
+    expect(trial?.limits[0]).toMatchObject({ value: 300, uncertainty: 12.5 });
+  });
+
+  it("keeps what a trial measured that was not judged, and how the evaluation ended", () => {
+    const data = copy();
+    const [trial] = data.trials;
+    Object.assign(trial, { status: "invalid", outcome: "invalid" });
+    trial.assessment.objectives = null;
+    for (const limit of trial.assessment.limits)
+      Object.assign(limit, { value: null, satisfied: null, margin: null, normalized: null });
+    trial.tasks["test.trade_off"].status = "invalid";
+    const [read, next] = readResults(data).trials;
+    expect(read?.objectives.size).toBe(0);
+    expect(read?.others.map(({ label, status }) => [label, status])).toEqual([
+      ["test.trade_off/a", "invalid"],
+      ["test.trade_off/b", "invalid"],
+    ]);
+    expect(read?.limits[0]?.label).toBe("test.trade_off/a");
+    expect(next?.others).toEqual([]); // judged
+  });
+
+  it("says the sample where two samples measure the same", () => {
+    const data: Any = structuredClone(quickstart);
+    const { tasks } = data.trials[0];
+    tasks["gamma_10gev/calo.photon"].measurements.push(measurement("width"));
+    tasks["gamma_50gev/calo.photon"] = structuredClone(tasks["gamma_10gev/calo.photon"]);
+    const names = readResults(data).trials[0]?.others.map(({ called }) => called);
+    expect(names?.filter((name) => name.startsWith("width"))).toEqual([
+      expect.stringMatching(/^width · /),
+      "width · gamma_50gev",
+    ]);
+  });
+});
+
 describe("a file that is no export Studio reads", () => {
   const refused = (change: (data: Any) => void) => {
     const data = copy();

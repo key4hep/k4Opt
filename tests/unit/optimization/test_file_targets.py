@@ -208,7 +208,12 @@ def test_what_an_evaluator_says_in_words_is_not_its_identity() -> None:
     metric = {"metric": "rms", "unit": "mm"}
     entry = {"name": "e", "source": {"sha256": "s"}, "metrics": [metric]}
     told = entry | {
-        "description": {"title": "Width", "summary": "How.", "metrics": {"rms": "What."}}
+        "description": {
+            "title": "Width",
+            "summary": "How.",
+            "metrics": {"rms": "What."},
+            "diagnostics": {},
+        }
     }
     assert implementation(told) == implementation(entry | {"description": None})
     for other in ({"metrics": [metric | {"unit": "cm"}]}, {"files": ["table"]}):

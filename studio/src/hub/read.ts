@@ -18,6 +18,12 @@ import {
 } from "../results/read";
 
 const HUB_FORMAT = "k4opt.hub/1";
+/** What limits a setting, as k4opt says it (`k4opt evaluator show`). */
+const LIMITS = new Map([
+  ["min", "at least"],
+  ["max", "at most"],
+  ["above", "above"],
+]);
 
 export type Kind = "study" | "problem" | "samples" | "evaluator";
 
@@ -176,9 +182,19 @@ export interface Evaluator extends Item {
   }[];
   settings: Setting[];
   metrics: Metric[];
-  artifacts: { name: string; about: string | null }[];
+  artifacts: Described[];
+  /** What it may measure beside its metrics; a name may end with `*`. */
+  diagnostics: Described[];
+  /** The metrics that its settings name, such as `resolution_at_*`. */
+  metricPatterns: Described[];
   /** Whether its settings add further metrics: those of a problem are in its bindings. */
   namesMetrics: boolean;
+}
+
+/** Something an evaluator names, in words. */
+export interface Described {
+  name: string;
+  about: string | null;
 }
 
 export interface Setting {
@@ -187,6 +203,8 @@ export interface Setting {
   unit: string | null;
   required: boolean;
   about: string | null;
+  /** The values it takes, in words: `at least 20`; empty for any of its type. */
+  limits: string;
   /** As YAML would hold it. */
   default: string | null;
 }
@@ -201,6 +219,11 @@ function each<T>(
   read: (v: unknown, w: string) => T,
 ): T[] {
   return list(held[name], `${where}'s ${name}`).map((v, i) => read(v, `${where}'s ${name}[${i}]`));
+}
+
+function described(value: unknown, where: string): Described {
+  const held = fields(value, where);
+  return { name: text(held.name, where), about: optional(held.about, where, text) };
 }
 
 function item(held: Fields, where: string) {
@@ -433,8 +456,12 @@ function evaluator(value: unknown, where: string): Evaluator {
     settings: each(held, "settings", where, (setting, at) => {
       const found = fields(setting, at);
       const given = found.default;
+      const limits = Object.entries(fields(found.limits, `${at}'s limits`));
       return {
         name: text(found.name, at),
+        limits: limits
+          .map(([kind, limit]) => `${LIMITS.get(kind) ?? kind} ${finite(limit, at)}`)
+          .join(", "),
         type: text(found.type, at),
         unit: optional(found.unit, at, text),
         required: flag(found.required),
@@ -444,10 +471,9 @@ function evaluator(value: unknown, where: string): Evaluator {
       };
     }),
     metrics: each(held, "metrics", where, metric),
-    artifacts: each(held, "artifacts", where, (artifact, at) => {
-      const found = fields(artifact, at);
-      return { name: text(found.name, at), about: optional(found.about, at, text) };
-    }),
+    artifacts: each(held, "artifacts", where, described),
+    diagnostics: each(held, "diagnostics", where, described),
+    metricPatterns: each(held, "metricPatterns", where, described),
     namesMetrics: flag(held.namesMetrics),
   };
 }

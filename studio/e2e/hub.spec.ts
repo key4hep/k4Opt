@@ -541,6 +541,23 @@ test("how an evaluator measures is told in full on its page", async ({ page }) =
   expect(hidden).toBeLessThanOrEqual(1);
 });
 
+test("an evaluator says what its settings name, and its diagnostics", async ({ page }) => {
+  const [first, ...others] = hub.evaluators;
+  const more = {
+    ...first,
+    namesMetrics: true,
+    metricPatterns: [{ name: "resolution_at_*", about: "From the fit, at this energy" }],
+    diagnostics: [{ name: "response_*", about: "Mean reconstructed over true energy" }],
+  };
+  await publish(page, { "hub.json": { ...hub, evaluators: [more, ...others] } });
+  await page.goto(`./?hub=${first.key}`);
+  await expect(page.locator(".hub-metrics")).toContainText("From the fit, at this energy");
+  const words = page.getByText("Mean reconstructed over true energy");
+  await expect(words).toBeHidden();
+  await page.locator("summary", { hasText: "Diagnostics" }).click();
+  await expect(words).toBeVisible();
+});
+
 test("an evaluator of a study leads to the same file in the Hub", async ({ page }) => {
   const [{ id, snapshot }] = catalog.studies;
   const study = readFileSync(new URL("../tests/fixtures/quickstart.json", import.meta.url), "utf8");

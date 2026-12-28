@@ -260,7 +260,14 @@ describe("a published run compared with k4OptHub", () => {
       const [evaluator] = hub.evaluators;
       const binding = hub.problems[0]?.bindings[1];
       if (!evaluator || !binding) throw new Error("no evaluator");
-      const setting = { name: "table", type: "Path", unit: null, required: false, about: null };
+      const setting = {
+        name: "table",
+        type: "Path",
+        unit: null,
+        required: false,
+        about: null,
+        limits: "",
+      };
       evaluator.settings = [{ ...setting, default: "samples/table.txt" }];
       binding.evaluator = evaluator.key;
       return changes(hub, study);
