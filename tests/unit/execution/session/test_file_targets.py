@@ -504,6 +504,7 @@ def test_a_value_in_the_files_of_one_sample_runs_that_sample_s_reconstruction_al
     def change(doc: dict[str, Any]) -> None:
         pion = json.loads(json.dumps(doc["samples"]["gamma"]))
         pion["generation"]["particle"] = "pi-"
+        pion["generation"]["momentum"] = pion["generation"].pop("energy")
         doc["samples"]["pion"] = pion
         doc["evaluators"]["test.reco_cells"]["samples"] = ["gamma", "pion"]
         doc["parameters"]["cut"]["targets"]["reconstruction"]["samples"] = ["pion"]

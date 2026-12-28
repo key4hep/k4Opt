@@ -346,7 +346,7 @@ def test_an_option_written_in_the_shared_stages_points_there(doc: dict[str, Any]
             {"generation": "direction"},
             {},
             "parameters.x.targets.generation: gun option 'direction': a parameter can set only the "
-            "particle and energy of the particle gun",
+            "particle, energy and momentum of the particle gun",
         ),
         (
             {"simulation": "numberOfThreads"},
@@ -429,7 +429,7 @@ def test_a_pending_option_is_not_missing_but_the_others_are_checked(doc: dict[st
     reject(doc, "samples.gamma.generation.direction.theta: must lie within [0, 180] deg")
     direction["theta"] = [80, 100]
     del doc["parameters"]["energy"]
-    reject(doc, "samples.gamma.generation: missing required key(s) ['energy']")
+    reject(doc, "samples.gamma.generation: missing required key(s) ['energy (or momentum)']")
 
 
 @pytest.mark.parametrize(

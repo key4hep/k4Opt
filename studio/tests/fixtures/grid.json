@@ -4,7 +4,7 @@
   "schema": "k4opt.study/1",
   "id": "bde3068e-2e44-47b9-ae5c-5a947b31ff46",
   "created": "2026-12-09T00:09:53+00:00",
-  "identity": "9b9368190b3be61c2c560571478828eedc8482a402c9ffbd10f5b7d536af1028",
+  "identity": "ab356e28ddd0a266907fc6efd11d4583cd2acf9329020effb62ba732a98e26f8",
   "name": "cld-pi0-grid-bde3068e",
   "problem": {
    "definition": {
@@ -44,7 +44,7 @@
       "generation": {
        "executor": "gun",
        "particle": "pi0",
-       "energy": {
+       "momentum": {
         "value": 50,
         "unit": "GeV"
        },

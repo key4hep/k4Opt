@@ -122,6 +122,7 @@ def write_problem(
     gamma = doc["samples"]["gamma"]
     pion = copy.deepcopy(gamma)
     pion["generation"]["particle"] = "pi-"
+    pion["generation"]["momentum"] = pion["generation"].pop("energy")
     doc["samples"]["pion"] = pion
     doc["evaluators"] = {
         "test.cell_count": {

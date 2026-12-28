@@ -12,7 +12,7 @@ neutral pions, Z → qq̄ events from a generator file. It is made by up to thre
 ```yaml
 samples:
   pi0_50gev:
-    generation: {particle: pi0, energy: {value: 50, unit: GeV}, direction: {distribution: uniform, theta: [80, 100], phi: [0, 360], unit: deg}}
+    generation: {particle: pi0, momentum: {value: 50, unit: GeV}, direction: {distribution: uniform, theta: [80, 100], phi: [0, 360], unit: deg}}
     simulation: {physics.list: FTFP_BERT}
     reconstruction: {directory: $CLDCONFIG/share/CLDConfig, options: CLDReconstruction.py, geometry: compactFile, cms: 240, truthTracking: true}
 ```

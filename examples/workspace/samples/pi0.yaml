@@ -7,7 +7,7 @@ pi0_50gev:
   title: 50 GeV π⁰
   generation:
     particle: pi0
-    energy:
+    momentum:
       value: 50
       unit: GeV
     direction:

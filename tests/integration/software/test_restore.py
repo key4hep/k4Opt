@@ -112,7 +112,7 @@ def problem(path: Path, job: Path) -> Path:
                 "generation": {
                     "executor": "gun",
                     "particle": "pi0",
-                    "energy": {"value": 50, "unit": "GeV"},
+                    "momentum": {"value": 50, "unit": "GeV"},
                     "direction": {
                         "distribution": "uniform",
                         "theta": [80, 100],

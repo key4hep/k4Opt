@@ -394,7 +394,6 @@ def test_the_stages_of_each_sample_are_checked_on_their_own(doc: dict[str, Any])
     doc = two_samples(doc)
     del doc["samples"]["pion"]["generation"]
     reject(doc, "samples.pion.simulation: simulation reads generation: add samples.pion.generation")
-    doc = two_samples(doc)
     doc["samples"]["pion"]["generation"] = {"executor": "gun", "particle": "pi-", "seed": 1}
     reject(doc, "samples.pion.generation.seed: the seed of the random numbers is a study's")
 
@@ -514,7 +513,7 @@ def test_samples_complete_the_shared_stages(doc: dict[str, Any]) -> None:
     assert "stages" not in problem.to_dict()
     pion = problem.samples["pion"].stages
     assert pion["generation"].options["particle"] == "pi-"
-    assert pion["generation"].options["energy"] == {"value": 10, "unit": "GeV"}
+    assert pion["generation"].options["momentum"] == {"value": 10, "unit": "GeV"}
     # the events and the seed are a study's: no stage of a problem holds them
     assert (pion["simulation"].events, pion["simulation"].seed) == (None, None)
     assert pion["simulation"].options == {"physics.list": "FTFP_BERT"}
@@ -596,8 +595,8 @@ def test_a_nested_value_replaces_the_shared_one_whole(doc: dict[str, Any]) -> No
         "phi": (0, 90),
         "unit": "deg",
     }
-    doc["samples"]["pion"]["generation"]["energy"] = {"value": 50}  # no unit: not merged
-    reject(doc, "samples.pion.generation.energy: missing required key(s) ['unit']")
+    doc["samples"]["pion"]["generation"]["momentum"] = {"value": 50}  # no unit: not merged
+    reject(doc, "samples.pion.generation.momentum: missing required key(s) ['unit']")
 
 
 def takes_shared_simulation(doc: dict[str, Any]) -> None:
@@ -640,7 +639,8 @@ def test_the_checked_in_examples_share_their_stages(
     generation = [s.stages["generation"] for s in problem.samples.values()]
     simulation = [s.stages["simulation"] for s in problem.samples.values()]
     assert [g.options["particle"] for g in generation] == particles
-    assert [g.options["energy"]["value"] for g in generation] == energies  # type: ignore[index]
+    fired = [g.options.get("energy", g.options.get("momentum")) for g in generation]
+    assert fired == [{"value": energy, "unit": "GeV"} for energy in energies]
     # how many events, from which seed, is a study's
     assert {(s.events, s.seed, s.options["physics.list"]) for s in simulation} == {
         (None, None, "FTFP_BERT")
@@ -707,21 +707,21 @@ def test_the_checked_in_examples_share_their_stages(
             "stages.simulation.physics.list: non-finite number nan is not allowed",
         ),
         (
-            lambda d: d["stages"]["generation"]["energy"].update(value=float("inf")),
-            "stages.generation.energy.value: non-finite number inf is not allowed",
+            lambda d: d["stages"]["generation"]["momentum"].update(value=float("inf")),
+            "stages.generation.momentum.value: non-finite number inf is not allowed",
         ),
         (
             lambda d: d["samples"]["pion"].update(simulation={"physics.list": float("nan")}),
             "samples.pion.simulation.physics.list: non-finite number nan is not allowed",
         ),
         (
-            lambda d: d["stages"]["generation"]["energy"].update(value=-1),
-            "stages.generation.energy.value: must be positive, got -1",
+            lambda d: d["stages"]["generation"]["momentum"].update(value=-1),
+            "stages.generation.momentum.value: must be positive, got -1",
         ),
         (
-            lambda d: d["stages"]["generation"].pop("energy"),
+            lambda d: d["stages"]["generation"].pop("momentum"),
             "samples.gamma.generation (completing stages.generation): missing required key(s) "
-            "['energy']",
+            "['energy (or momentum)']",
         ),
         (
             lambda d: d["stages"]["generation"].update(seed=1),

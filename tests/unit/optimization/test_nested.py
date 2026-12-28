@@ -525,7 +525,7 @@ def test_a_check_is_of_the_problem_the_study_optimized(
     file = tmp_path / "check.yaml"
     ask = ("study", "check", str(tmp_path / "s"), "0", "--output", str(file))
     text = problem.read_text()
-    problem.write_text(text.replace("particle: gamma", "particle: pi0"))
+    problem.write_text(text.replace("value: 10", "value: 11"))
     assert problem.read_text() != text
     code, out, err = command(*ask)
     assert (code, out) == (1, "") and "it would check another problem" in err
@@ -587,7 +587,7 @@ def test_a_check_holds_to_what_the_study_measured_until_it_runs(
     code, _, err = command(*argv, "--replicate", "1")
     assert code == 1 and "checks a trial as replicate 2" in err
     text = problem.read_text()
-    problem.write_text(text.replace("particle: gamma", "particle: pi0"))
+    problem.write_text(text.replace("value: 10", "value: 11"))
     for asked in (argv, dry):
         code, _, err = command(*asked)
         assert code == 1 and "changed since k4opt study check wrote the file" in err
@@ -1318,6 +1318,7 @@ def test_a_middle_level_shares_what_only_its_own_plan_reads(
     document = yaml.safe_load(nested.read_text())
     pion = copy.deepcopy(document["samples"]["gamma"])
     pion["generation"]["particle"] = "pi-"
+    pion["generation"]["momentum"] = pion["generation"].pop("energy")
     document["samples"]["pion"] = pion
     del document["samples"]["gamma"]["generation"]["energy"]
     document["parameters"]["z"] = {
