@@ -12,9 +12,9 @@ reused by others:
 | **Strategies** | the same search method for any study |
 | **Studies** | a reference result, reproduced or extended by others |
 
-An evaluator written for one detector serves another when its detector specifics (collection
-names, cell ID encodings, numbers of layers) are settings in the problem rather than constants in
-the code, and when its documentation says what it assumes of the detector.
+An evaluator written for one detector serves another when the problem gives it what is specific to
+a detector (the names of the collections; cell ID fields and numbers of layers as settings) rather
+than its code, and when its documentation says what it assumes of the detector.
 
 [k4OptHub](../hub/index.md) collects such components for the FCC detector
 concepts, reviewed for their physics and their code, so that groups can build on each other's

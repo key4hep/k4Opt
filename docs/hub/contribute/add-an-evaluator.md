@@ -65,7 +65,8 @@ links to the file.
 
 An evaluator in k4OptHub needs no other evaluator in the problem. If it combines several samples, it
 [reads them itself](../../guides/combine-samples.md#reading-the-samples-itself). Code that two
-evaluators share goes into a file beside them that both import.
+evaluators share goes into a file beside them that both import. A class there that only serves as a
+base has a name that starts with `_`.
 
 ## Report what it could not measure
 

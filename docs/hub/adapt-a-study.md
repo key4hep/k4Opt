@@ -24,9 +24,9 @@ every change with `k4opt explain` before running it. The keys are described in t
 
 ## Change what is measured
 
-Settings of an evaluator are in the problem file: the reference energies of a resolution, the
-collection read, the number of layers. Changing them changes what the study measures, so make a
-new problem file rather than editing the shared one.
+The problem file says what an evaluator reads (`collections`, `samples`) and how it measures
+(`settings`, such as the reference energies of a resolution). Changing them changes what the study
+measures, so make a new problem file rather than editing the shared one.
 
 ## Another detector version
 
