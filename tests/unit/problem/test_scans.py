@@ -9,8 +9,15 @@ from typing import Any
 
 import pytest
 
-from k4opt.problem import ProblemConfigError, ProblemSpec, Statistics, parse_problem
+from k4opt.problem import (
+    ProblemConfigError,
+    ProblemSpec,
+    Statistics,
+    parse_problem,
+)
 from k4opt.problem.candidate import configure
+from k4opt.problem.config import objectives_of
+from k4opt.problem.statistics import check_statistics
 from tests.support.problems import document
 
 SHOWER = "calo.single_particle_shower"
@@ -185,7 +192,26 @@ def _shower(**changes: Any) -> Callable[[dict[str, Any]], None]:
         ),
         (
             lambda d: d["samples"].update({"p" * 60: d["samples"].pop("photons")}),
-            "over 64 characters",
+            "over 64 characters: shorten pppp",
+        ),
+        (
+            lambda d: gun(d).update(energy=[1, 10]),
+            "samples.photons.generation.energy: for several, write {values: [...], unit: ...}",
+        ),
+        (
+            lambda d: (
+                gun(d)["energy"].update(value=[1, 10], values=None)
+                or gun(d)["energy"].pop("values")
+            ),
+            "samples.photons.generation.energy: for several, write {values: [...], unit: ...}",
+        ),
+        (
+            lambda d: gun(d).update(particle=["gamma", "e-"]),
+            "samples.photons.generation.particle: for several, write {values: [...]}",
+        ),
+        (
+            _shower(stage="reconstruction"),
+            "sample photons defines no reconstruction stage; add samples.photons.reconstruction",
         ),
         (
             _shower(samples=["photons", "photons_10gev"]),
@@ -211,3 +237,21 @@ def test_what_a_scan_gets_wrong_is_said_where_it_is_written(
     change(doc)
     with pytest.raises(ProblemConfigError, match=re.escape(message)):
         parse_problem(doc)
+
+
+def test_an_objective_is_on_one_of_the_samples(doc: dict[str, Any]) -> None:
+    wanted = {"sample": "photons", "metric": "a", "direction": "minimize"}
+    with pytest.raises(
+        ProblemConfigError,
+        match=r"'photons' is no single sample .*; name one of photons_10gev, photons_45p6gev$",
+    ):
+        objectives_of(parse_problem(doc), [wanted])
+
+
+def test_events_that_are_missing_are_asked_for_once_by_the_name_written(
+    doc: dict[str, Any],
+) -> None:
+    spec = parse_problem(doc)
+    for given, asked in (({}, "{photons: N, pions: N}"), ({"photons_10gev": 1}, "photons_45p6gev")):
+        with pytest.raises(ProblemConfigError, match=re.escape(asked)):
+            check_statistics(spec, Statistics(1, given))

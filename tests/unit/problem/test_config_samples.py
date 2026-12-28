@@ -472,7 +472,11 @@ def test_an_objective_may_leave_out_what_the_problem_leaves_one_choice_for(
             "objectives[0]: the problem has the evaluations gamma/calo.single_particle_shower, "
             "pion/calo.single_particle_shower, gamma/tight; add evaluator: (and sample:)",
         ),
-        ({"sample": "neutron"}, "objectives[0].sample: no evaluator of the problem measures"),
+        (
+            {"sample": "neutron"},
+            "objectives[0].sample: 'neutron' is no single sample that an evaluator "
+            "measures; name one of gamma, pion",
+        ),
     ],
 )
 def test_an_ambiguous_objective_is_refused_with_the_choices(

@@ -452,10 +452,7 @@ def _picture(study: StudySpec, called: Names, *, every_level: bool = False) -> _
             lines = tuple(f"{k}: {_shown(v)}" for k, v in spec.samples[name].properties.items())
             boxes[key] = _Box(called.sample(name), lines, members)
         else:
-            names = _names([called.sample(m) for m in members])
-            for scan, points in spec.scans.items():
-                if points == members:
-                    names = f"{scan} ({len(members)} samples)"
+            names = _names(_written(spec, called, members))
             boxes[key] = _Box(
                 f"{len(members)} samples", (names, *_differences(spec, top, members)), members
             )
@@ -562,8 +559,9 @@ def _differing(spec: ProblemSpec, stage: Stage) -> list[tuple[str, Json]]:
         if all(other == value for other in held):
             continue
         if isinstance(value, Mapping) and "value" not in value:  # by what differs in it
+            unit = value.get("unit")
             found += [
-                (part, item)
+                (part, {"value": item, "unit": unit} if isinstance(item, tuple) and unit else item)
                 for part, item in value.items()
                 if any(not isinstance(h, Mapping) or h.get(part) != item for h in held)
             ]
@@ -572,9 +570,21 @@ def _differing(spec: ProblemSpec, stage: Stage) -> list[tuple[str, Json]]:
     return found
 
 
+def _written(spec: ProblemSpec, called: Names, members: Sequence[str]) -> list[str]:
+    """What ``members`` are called, those of a scan together: ``photons (8 samples)``."""
+    scan_of = {point: scan for scan, points in spec.scans.items() for point in points}
+    count = Counter(scan_of.get(member) for member in members)
+    said = [
+        f"{scan} ({count[scan]} samples)" if scan and count[scan] > 1 else called.sample(member)
+        for member in members
+        for scan in [scan_of.get(member)]
+    ]
+    return list(dict.fromkeys(said))
+
+
 def _differences(spec: ProblemSpec, top: Sequence[MapNode], members: Sequence[str]) -> list[str]:
     """What tells the samples of a stack apart: each option of their stages and each property
-    whose value differs between them, with its values, each once."""
+    whose value differs between them or that some do not have, with its values, each once."""
     lines: dict[str, list[str]] = {}
     for member in members:
         stages = [n for n in top if n.sample == member and n.kind == "stage"]
@@ -588,10 +598,10 @@ def _differences(spec: ProblemSpec, top: Sequence[MapNode], members: Sequence[st
             lines.setdefault(key, []).append(value)
     found = []
     for key, values in lines.items():
-        if len(values) != len(members) or len(set(values)) == 1:
+        if len(values) == len(members) and len(set(values)) == 1:
             continue
         values = list(dict.fromkeys(values))
-        pairs = [value.split(" ") for value in values]
+        pairs = [value.rsplit(" ", 1) for value in values]
         if all(len(pair) == 2 and pair[1] == pairs[0][1] for pair in pairs):  # one unit, said once
             values = [*(pair[0] for pair in pairs[:-1]), values[-1]]
         found.append(f"{key}: {_clipped(', '.join(values), 72)}")
@@ -795,7 +805,11 @@ def _sample(
         (count,) = counts
         said = f"{count:,} events" + (" each" if len(members) > 1 else "")
     else:
-        said = ", ".join(_events(events.get(m)) for m in members)
+        number = Counter(events.get(member) for member in members)
+        said = ", ".join(
+            _events(count) if len(number) == len(members) else f"{n} with {_events(count)}"
+            for count, n in number.items()
+        )
     shown = lines[0] if len(members) > 1 and lines else title
     text = _text((shown, f"bold {SAMPLE}"))
     if said:

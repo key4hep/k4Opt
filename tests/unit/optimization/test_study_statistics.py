@@ -121,7 +121,7 @@ def study_document(**changes: Any) -> dict[str, Any]:
         ({"events": {"gamma": "2"}}, "events.gamma: must be a positive integer, got '2'"),
         ({"events": {"gamma": 2.5}}, "events.gamma: must be a positive integer, got 2.5"),
         ({"events": {"gamma": 2, "pion": 2}}, "events.pion: the problem has no sample 'pion'"),
-        ({"events": [2]}, "events: must be a mapping"),
+        ({"events": [2]}, "events: must be a whole number, or one for each sample"),
         ({"events": 0}, "events: must be a positive integer, got 0"),
         ({"events": True}, "events: must be a positive integer, got True"),
         ({"seed": None}, "seed: required, since gamma/simulation draw random numbers"),

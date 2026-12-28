@@ -4,6 +4,7 @@ runs and at most how often."""
 
 from __future__ import annotations
 
+import copy
 import io
 import sys
 from collections.abc import Callable
@@ -614,6 +615,17 @@ def test_a_scan_is_one_box_that_says_what_it_scans() -> None:
     assert "photons (6 samples)" in said
     assert "energy: 1, 45.6, 150 GeV" in said
     assert "theta: [10, 25], [90, 90]" in said
+    # beside a scan of another particle
+    pions = copy.deepcopy(photons)
+    pions["generation"]["momentum"] = pions["generation"].pop("energy")
+    pions["generation"]["particle"] = "pi0"
+    doc["samples"]["pions"] = pions
+    doc["evaluators"]["calo.single_particle_shower"]["samples"] = ["photons", "pions"]
+    out = io.StringIO()
+    render_problem(parse_problem(doc), out)
+    said = " ".join(out.getvalue().split())
+    assert "photons (6 samples)" in said
+    assert "pions (6 samples)" in said
 
 
 def test_as_many_events_of_several_samples_are_said_together() -> None:

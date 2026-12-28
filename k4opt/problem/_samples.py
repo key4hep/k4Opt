@@ -168,7 +168,11 @@ def _samples(
                 called = f"{name}_{point.suffix}"
                 label = title and f"{title} ({point.label})"
                 if not _SAMPLE_NAME.fullmatch(called):
-                    raise _fail(where, f"shorten the name: {called} is over 64 characters")
+                    raise _fail(
+                        where,
+                        f"with its values, a sample is called {called}, which is over 64 "
+                        f"characters: shorten {name}, or give fewer settings values",
+                    )
             if called in samples or called in {*m, *(s.name for s in made)} - {name}:
                 raise _fail(where, f"two samples would be called {called}; rename one")
             parsed: dict[str, Stage] = {}
@@ -381,8 +385,8 @@ def _check_pipeline(
             if evaluator.stage not in samples[sample].stages:
                 raise _fail(
                     f"evaluators.{evaluator.binding}.stage",
-                    f"sample {sample} defines no {evaluator.stage} stage; add "
-                    f"samples.{sample}.{evaluator.stage}",
+                    f"sample {_written(places, sample)} defines no {evaluator.stage} stage; add "
+                    f"samples.{_written(places, sample)}.{evaluator.stage}",
                 )
     read: dict[str, list[str]] = {name: [] for name in samples}  # the stages roles read, by sample
     for evaluator in evaluators:
@@ -395,8 +399,8 @@ def _check_pipeline(
                 if item.stage not in stages:
                     raise _fail(
                         where,
-                        f"sample {item.sample} defines no {item.stage} stage; add "
-                        f"samples.{item.sample}.{item.stage}",
+                        f"sample {_written(places, item.sample)} defines no {item.stage} stage; "
+                        f"add samples.{_written(places, item.sample)}.{item.stage}",
                     )
                 executor = stages[item.stage].executor
                 inside = None if executor is None else executors(item.stage)[executor].inside
@@ -414,6 +418,11 @@ def _check_pipeline(
         _check_sample(spec, places_of, measuring, read[spec.name], reach)
 
 
+def _written(places: Mapping[tuple[str, str], _Place], sample: str) -> str:
+    """The name under which the problem writes ``sample``: of a point of a scan, the scan's."""
+    return next(place.sample for (name, _), place in places.items() if name == sample)
+
+
 def _check_sample(
     sample: Sample,
     places: Mapping[str, _Place],
@@ -424,7 +433,7 @@ def _check_sample(
     """The stages of one sample fit together and fit the ``evaluators`` that measure it and the
     stages of it that roles ``read``; ``places`` says where each stage was written, ``reach``
     which parameters reach each task."""
-    where, stages = f"samples.{sample.name}", sample.stages
+    where, stages = f"samples.{next(iter(places.values())).sample}", sample.stages
     for name, stage in stages.items():
         if stage.executor is None:
             continue

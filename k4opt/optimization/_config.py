@@ -387,7 +387,11 @@ def _statistics(spec: ProblemSpec, top: Mapping[str, Any]) -> Statistics:
                     "events: no sample of the problem simulates its events; leave it out"
                 )
         elif raw is not None:  # an empty events: is none
-            given = _FIELDS.mapping(raw, "events", tuple(raw) if isinstance(raw, Mapping) else ())
+            if not isinstance(raw, Mapping):
+                raise ProblemConfigError(
+                    f"events: must be a whole number, or one for each sample, got {raw!r}"
+                )
+            given = _FIELDS.mapping(raw, "events", tuple(raw))
             events = {
                 point: check_events(given[name], f"events.{name}")
                 for name, points in spec.scans.items()

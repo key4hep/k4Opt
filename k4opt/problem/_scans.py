@@ -82,6 +82,11 @@ def _choices(
     held: Any = generation
     for key in setting:
         held = held.get(key) if isinstance(held, Mapping) else None
+    if len(setting) == 1:  # a pair of angles is a range
+        one = held.get("value") if isinstance(held, Mapping) and setting != ("vertex",) else held
+        if isinstance(one, (list, tuple)):
+            unit = ", unit: ..." if setting[0] in _QUANTITIES else ""
+            raise _fail(at(setting[0]), f"for several, write {{values: [...]{unit}}}")
     if not isinstance(held, Mapping) or _VALUES not in held:
         return None
     where = ".".join((at(setting[0]), *setting[1:]))

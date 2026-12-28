@@ -568,7 +568,13 @@ def _owner(
     if sample is not None:
         held = [b for s, b in evaluations if s == sample]
         if not held:
-            raise _fail(f"{path}.sample", f"no evaluator of the problem measures {sample!r}")
+            known = dict.fromkeys(s for s, _ in evaluations if s is not None)
+            alike = [s for s in known if s.startswith(f"{sample}_")] or known  # of a scan
+            raise _fail(
+                f"{path}.sample",
+                f"{sample!r} is no single sample that an evaluator measures; name one of "
+                f"{', '.join(alike)}",
+            )
         if len(held) > 1:
             raise _fail(
                 path,

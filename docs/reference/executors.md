@@ -53,6 +53,8 @@ events and results.
 | `theta`, `phi` | `[85, 95]` | `{values: [[10, 25], [25, 40]]}` |
 | `vertex` | `{value: [0, 0, 0], unit: mm}` | `{values: [[0, 0, 0], [0, 0, 100]], unit: mm}` |
 
+- The names hold the value of every setting with `values`, in the order of the table: `photons_10gev_10to25deg`,
+  `beam_piminus`, `muons_90deg`.
 - Lists in several settings multiply: 5 particles at 10 energies are 50 samples. `k4opt explain` shows how
   many events that is.
 - `photons` stands for all three wherever a problem lists samples: `samples: [photons]`. Where one sample

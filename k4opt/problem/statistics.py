@@ -166,9 +166,14 @@ def check_statistics(spec: ProblemSpec, statistics: Statistics) -> None:
         if counted(sample) is not None and name not in statistics.events
     ]
     if missing:
+        maker = counted(spec.samples[missing[0]])
+        for scan, points in spec.scans.items():  # said once, by the name that is written
+            if set(points) <= set(missing):
+                missing[missing.index(points[0])] = scan
+                missing = [name for name in missing if name not in points]
         raise ProblemConfigError(
             f"events: how many events of {', '.join(missing)} each candidate is evaluated on "
-            f"(the sample's {counted(spec.samples[missing[0]])} makes them): "
+            f"(the sample's {maker} makes them): N for every sample, or "
             f"{{{', '.join(f'{name}: N' for name in missing)}}}"
         )
     drawing = [f"{name}/{stage}" for name, s in spec.samples.items() for stage in seeded(s)]
