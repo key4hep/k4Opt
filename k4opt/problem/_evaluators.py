@@ -21,7 +21,7 @@ from k4opt.problem._fields import (
     _show,
     _text,
 )
-from k4opt.problem._reads import ClassMissingError, Read, StageUnknownError, reads_of
+from k4opt.problem._reads import ClassUnusableError, Read, StageUnknownError, reads_of
 from k4opt.problem.models import (
     EvaluatorSpec,
     Reference,
@@ -104,7 +104,9 @@ def _binding(
 
     @cache
     def reads() -> Mapping[str, Read]:  # only for an entry that does not say it
-        return {} if implementation is None or root is None else _reads(implementation, root, path)
+        if implementation is None or root is None:
+            return {}
+        return _reads(implementation, root, path, "inputs" in m)
 
     if "inputs" in m:
         others = [key for key in ("stage", "samples") if key in m]
@@ -138,17 +140,22 @@ def _binding(
     )
 
 
-def _reads(implementation: str, root: Path, path: str) -> Mapping[str, Read]:
-    """The inputs of the class of ``implementation`` that read events or results, by name."""
+def _reads(implementation: str, root: Path, path: str, combined: bool) -> Mapping[str, Read]:
+    """The inputs of the class of ``implementation`` that read events or results, by name.
+    ``combined``: whether the entry has ``inputs:``, where the stages are said then."""
     try:
         found = reads_of(implementation, root)
-    except ClassMissingError as exc:
+    except ClassUnusableError as exc:
         raise _fail(f"{path}.implementation", str(exc)) from None
     except StageUnknownError as exc:
+        fix = (
+            "Add it to each input that reads events, such as {sample: NAME, stage: simulation}"
+            if combined
+            else "Add it here, such as stage: simulation, or stage: null if it reads none"
+        )
         raise _fail(
             f"{path}.implementation",
-            f"k4opt cannot tell which stage {implementation} reads: {exc}. Add it here, such as "
-            "stage: simulation, or stage: null if it reads none",
+            f"k4opt cannot tell which stage {implementation} reads: {exc}. {fix}",
         ) from None
     for name, read in found.items():
         if read.stage is not None and read.stage not in STAGE_TYPES:

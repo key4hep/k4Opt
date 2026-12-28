@@ -21,8 +21,8 @@ class StageUnknownError(Exception):
     """The source text does not say what the class reads; the message says why."""
 
 
-class ClassMissingError(StageUnknownError):
-    """There is no such file, or no such class in it."""
+class ClassUnusableError(StageUnknownError):
+    """There is no such file or no such class in it, or it is not valid Python."""
 
 
 class Read(NamedTuple):
@@ -42,15 +42,17 @@ def reads_of(reference: str, root: Path) -> dict[str, Read]:
     elif (located := locate(where).get(where)) is not None:
         file = located
     else:
-        raise StageUnknownError(f"there is no source file of the module {where}")
+        raise StageUnknownError(
+            f"there is no source file of the module {where} (is the name right?)"
+        )
     try:
         tree = ast.parse(file.read_bytes(), str(file))
     except FileNotFoundError:
-        raise ClassMissingError(f"{file} does not exist") from None
+        raise ClassUnusableError(f"{file} does not exist") from None
     except OSError as exc:
         raise StageUnknownError(f"cannot read {file}: {exc.strerror}") from None
     except (SyntaxError, ValueError) as exc:
-        raise StageUnknownError(f"{file} is not valid Python: {exc}") from None
+        raise ClassUnusableError(f"{file} is not valid Python: {exc}") from None
     classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
     if name not in classes:
         text = f"{file} does not define the class {name}"
@@ -61,12 +63,13 @@ def reads_of(reference: str, root: Path) -> dict[str, Read]:
                 raise StageUnknownError(text)
             if isinstance(node, ast.ClassDef) and node.name == name:
                 raise StageUnknownError(f"{file} defines {name} only inside another block")
-        raise ClassMissingError(text)
+        raise ClassUnusableError(text)
     imported = {
-        alias.asname or alias.name: alias.name
+        alias.asname or name: name
         for node in ast.walk(tree)
         if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("k4opt.evaluation")
         for alias in node.names
+        for name in (("Evaluator", "Events", "Results") if alias.name == "*" else (alias.name,))
     }
     found, elsewhere = _inputs(name, classes, imported)
     if elsewhere and not found:

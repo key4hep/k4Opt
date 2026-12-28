@@ -11,7 +11,7 @@ problem, 1 for a problem that does not load.
 from __future__ import annotations
 
 import argparse
-from typing import TextIO
+from typing import Any, TextIO
 
 from k4opt.problem.config import read_problem
 from k4opt.yamlio import dump
@@ -42,5 +42,9 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
 
 def cmd_resolve(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     spec = read_problem(args.problem)
-    out.write(dump(spec.to_dict()))
+    resolved: dict[str, Any] = spec.to_dict()
+    for entry in resolved["evaluators"].values():
+        if "inputs" not in entry:
+            entry.setdefault("stage", None)  # said, so that it need not be looked for again
+    out.write(dump(resolved))
     return 0

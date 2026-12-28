@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import io
 import textwrap
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
+from k4opt.cli import main
 from k4opt.problem import EvaluatorSpec, ProblemConfigError, Reference, read_problem
 
 PROBLEM = """
@@ -64,6 +66,7 @@ def of(tmp_path: Path) -> Of:
         'class Base(Evaluator):\n    events = Events("generation")\n'
         'class It(Base):\n    events = Events("simulation")',
         'class It(Elsewhere):\n    events = Events("simulation")',
+        'from k4opt.evaluation import *\nclass It(Evaluator):\n    events = Events("simulation")',
     ],
 )
 def test_the_stage_is_that_of_the_events_the_class_reads(of: Of, code: str) -> None:
@@ -91,6 +94,11 @@ def test_the_samples_of_an_input_need_no_stage(of: Of) -> None:
         of(code, "inputs: {energies: {samples: [a, b]}, size: {sample: a}}")
     with pytest.raises(ProblemConfigError, match=r"no input 'energy' .* only energies, size; corr"):
         of(code, "inputs: {energy: {samples: [a, b]}, size: {evaluator: size}}")
+    unsaid = code.replace('"simulation"', "STAGE")
+    with pytest.raises(ProblemConfigError, match=r"energies is STAGE.*Add it to each input"):
+        of(unsaid, "inputs: {energies: {samples: [a, b]}, size: {evaluator: size}}")
+    said = "inputs: {energies: {samples: [a, b], stage: simulation}, size: {evaluator: size}}"
+    assert of(unsaid, said).roles == it.roles
     with pytest.raises(ProblemConfigError, match="has the inputs energies, size; say what each"):
         of(code, "required: true")
 
@@ -106,7 +114,6 @@ def test_the_samples_of_an_input_need_no_stage(of: Of) -> None:
         ("from elsewhere import *", "does not define the class It"),
         ("It = made()", "does not define the class It"),
         ("if True:\n    class It(Evaluator): ...", "defines It only inside another block"),
-        ("class It(", "is not valid Python"),
     ],
 )
 def test_what_the_text_does_not_say_the_problem_must(of: Of, code: str, why: str) -> None:
@@ -121,6 +128,8 @@ def test_a_stage_that_does_not_exist_and_a_file_that_is_not_there(of: Of, tmp_pa
         of('class It(Evaluator):\n    events = Events("simulaton")')
     with pytest.raises(ProblemConfigError, match=r"it\.implementation: .*define the class It$"):
         of("class Other(Evaluator):\n    pass")
+    with pytest.raises(ProblemConfigError, match=r"is not valid Python: .*line \d+\)$"):
+        of("class It(")
     (tmp_path / "evaluators" / "it.py").unlink()
     with pytest.raises(ProblemConfigError, match=r"it\.implementation: .*it\.py does not exist"):
         read_problem(tmp_path / "p.yaml")
@@ -137,3 +146,13 @@ def test_the_class_of_a_module_is_found_without_importing_it(
     (tmp_path / "p.yaml").write_text(text.replace("evaluators/it.py:It", "gone.away:It"))
     with pytest.raises(ProblemConfigError, match=r"no source file of the module gone\.away"):
         read_problem(tmp_path / "p.yaml")
+
+
+def test_what_problem_resolve_prints_says_that_a_class_reads_nothing(
+    of: Of, tmp_path: Path
+) -> None:
+    assert of("class It(Elsewhere):\n    pass", "stage: null").stage is None
+    out = io.StringIO()
+    assert main(["problem", "resolve", str(tmp_path / "p.yaml")], stdout=out) == 0
+    (tmp_path / "p.yaml").write_text(out.getvalue())
+    assert read_problem(tmp_path / "p.yaml").evaluators[1].stage is None
