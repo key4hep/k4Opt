@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 
 from k4opt.errors import K4OptError
-from k4opt.evaluation.errors import EvaluationContractError
+from k4opt.evaluation.errors import EvaluationContractError, Verdict
 from k4opt.evaluation.models import check_output_name
 from k4opt.frozen import FrozenMap, Json
 from k4opt.usercode import raised
@@ -333,7 +333,7 @@ def declared_metrics(
     failed = None
     try:
         extra = _units(more(watched), "metrics_for")  # which reads it: it may be a lazy mapping
-    except Exception as exc:
+    except (Exception, Verdict) as exc:
         failed = exc
     if watched.read:
         read = ", ".join(f"{key!r}, which {(varied or {})[key]} sets" for key in watched.read)

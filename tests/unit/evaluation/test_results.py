@@ -25,8 +25,9 @@ METRICS = {"cells": "1", "rms": "mm"}
 
 
 def measured(given: Any) -> Measurement:
-    """The measurement of the one metric ``m``, in mm, returned as ``given``."""
-    (measurement,) = conclude({"m": given}, {"m": "mm"}).measurements
+    """The measurement of the one metric ``m``, in mm unless it is an efficiency."""
+    unit = "1" if isinstance(given, Efficiency) else "mm"
+    (measurement,) = conclude({"m": given}, {"m": unit}).measurements
     return measurement
 
 
@@ -117,6 +118,9 @@ def test_a_diagnostic_carries_its_own_unit_and_need_not_be_there() -> None:
         ({"cells": Mean([True, False])}, r"Mean of true and false.*Efficiency\(passed\)"),
         ({"cells": Mean([True, 0.5])}, "Mean of true and false"),
         ({"cells": Efficiency([True, 1])}, r"got 1; .* Mean\(values\)"),  # type: ignore[list-item]
+        ({"cells": Efficiency([True, None])}, "got None; "),  # type: ignore[list-item]
+        ({"cells": Efficiency([True, None, 2])}, "got None; "),  # type: ignore[list-item]
+        ({"rms": Efficiency([True])}, "a fraction from 0 to 1, but metrics declares its unit as"),
         ({"cells": Mean([1.0, math.inf])}, "'cells': a value of its Mean must be finite"),
         ({"cells": Mean([10**400, 1])}, "'cells': values too large to average"),
         ({"cells": math.nan}, "measurement cells: value must be finite"),
@@ -147,3 +151,13 @@ def test_a_numpy_scalar_array_is_no_list() -> None:
     np = pytest.importorskip("numpy")
     with pytest.raises(EvaluationContractError, match="Mean needs a list"):
         Mean(np.array(3.0))
+
+
+def test_an_array_with_a_row_per_event_is_no_list_of_entries() -> None:
+    np = pytest.importorskip("numpy")
+    passed = np.array([[True, False], [True, True]])
+    with pytest.raises(EvaluationContractError, match="counts True and False, got array"):
+        measured(Efficiency(passed))
+    for rows in (passed, passed * 1.0):
+        with pytest.raises(EvaluationContractError, match="must be a number, got array"):
+            measured(Mean(rows))

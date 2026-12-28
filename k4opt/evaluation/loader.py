@@ -4,7 +4,7 @@ identifies any class of the user's code."""
 from __future__ import annotations
 
 from k4opt.errors import CodeLoadError
-from k4opt.evaluation.errors import EvaluatorLoadError
+from k4opt.evaluation.errors import EvaluatorLoadError, Verdict
 from k4opt.evaluation.protocol import EvaluatorProtocol
 from k4opt.usercode import load_class
 
@@ -27,4 +27,8 @@ def load_evaluator(reference: str) -> type[EvaluatorProtocol]:
         cls = load_class(reference, "evaluator", ("evaluate",))
     except CodeLoadError as exc:
         raise EvaluatorLoadError(str(exc)) from exc
+    except Verdict as exc:  # a file it reads as it is imported, say
+        raise EvaluatorLoadError(
+            f"importing {reference} failed: {type(exc).__name__}: {exc}"
+        ) from exc
     return cls  # a class with evaluate(), as checked

@@ -437,8 +437,10 @@ def _import(where: str, before: Collection[str]) -> ModuleType:
     try:
         with _reading(before):
             return importlib.import_module(where)
-    except Exception as exc:
+    except BaseException as exc:
         unserve(added)
+        if not isinstance(exc, Exception):
+            raise
         raise CodeLoadError(f"importing {where!r} failed: {type(exc).__name__}: {exc}") from exc
 
 
