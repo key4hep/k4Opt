@@ -529,11 +529,11 @@ test("the code of an evaluator says which others import a part of it", async ({ 
 
 test("how an evaluator measures is told in full on its page", async ({ page }) => {
   const long = structuredClone(hub);
-  const about = "Leaves out what converts in the tracker. ".repeat(12).trim();
-  long.evaluators.find(({ key }: { key: string }) => key === "pfo.pi0").about = about;
+  const summary = "Leaves out what converts in the tracker. ".repeat(12).trim();
+  long.evaluators.find(({ key }: { key: string }) => key === "pfo.pi0").summary = summary;
   await publish(page, { "catalog.json": catalog, "hub.json": long });
   await page.goto("./?hub=pfo.pi0");
-  const told = page.getByText(about, { exact: true });
+  const told = page.getByText(summary, { exact: true });
   await expect(told).toBeVisible();
   const hidden = await told.evaluate((p) => p.scrollHeight - p.clientHeight);
   expect(hidden).toBeLessThanOrEqual(1);
