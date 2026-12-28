@@ -110,6 +110,9 @@ function Details(props: Pick<Props, "level" | "rerun" | "onSelect" | "onGo"> & {
   const { results } = level;
   const [isExact, setExact] = useState(false);
   const tuned = tuning(results, trial);
+  const others = new Set(trial.others.map(({ label }) => label));
+  /** Why the trial has no value to judge at `label`. */
+  const missing = (label: string) => (others.has(label) ? "measured, not judged" : "not measured");
   const troubled = trial.tasks.filter((task) => !["done", "valid"].includes(task.status));
   return (
     <>
@@ -137,7 +140,9 @@ function Details(props: Pick<Props, "level" | "rerun" | "onSelect" | "onGo"> & {
               key={objective.label}
               name={objective.called}
               hint={`${objective.label}, to ${objective.direction}`}
-              value={held ? number(held.value, held.unit, held.uncertainty) : "not measured"}
+              value={
+                held ? number(held.value, held.unit, held.uncertainty) : missing(objective.label)
+              }
               missing={!held}
             >
               {held && noteOf(held, isExact)}
@@ -182,7 +187,7 @@ function Details(props: Pick<Props, "level" | "rerun" | "onSelect" | "onGo"> & {
               bad={limit.satisfied === false}
             >
               {limit.value === null
-                ? "not measured"
+                ? missing(limit.label)
                 : `measured ${number(limit.value, limit.unit)}`}
             </Row>
           ))}
@@ -202,7 +207,12 @@ function Details(props: Pick<Props, "level" | "rerun" | "onSelect" | "onGo"> & {
                 hint={each.label}
                 value={number(each.value, each.unit, each.uncertainty)}
               >
-                {each.about}
+                {[
+                  each.about,
+                  each.status !== "valid" && `from an evaluation that is ${each.status}`,
+                ]
+                  .filter(Boolean)
+                  .join("; ")}
                 {isExact && <span className="exact">{noteOf(each, true)}</span>}
               </Row>
             ))}

@@ -52,9 +52,12 @@ export interface Measurement extends ObjectiveValue {
   called: string;
   /** What it is in words, from the evaluator's Markdown file. */
   about: string | null;
+  /** How the evaluation ended that measured it: one that is `invalid` may keep values too. */
+  status: string;
 }
 
 export interface Limit {
+  label: string;
   called: string;
   bound: string;
   limit: number;
@@ -83,7 +86,7 @@ export interface Trial {
   candidate: Map<string, Scalar>;
   objectives: Map<string, ObjectiveValue>;
   limits: Limit[];
-  /** What was measured beside the objectives and what the limits are on. */
+  /** What was measured but judged by no objective or limit; all of it, for a trial that was not judged. */
   others: Measurement[];
   seconds: number | null;
   message: string | null;
@@ -444,19 +447,21 @@ function othersOf(tasks: Fields, judged: Set<string>, study: StudyNames, at: str
   const found = Object.entries(tasks).flatMap(([task, entry]) => {
     const split = task.lastIndexOf("/");
     const sample = split < 0 ? null : task.slice(0, split);
-    const measurements = fields(entry, `${at}'s task ${task}`).measurements ?? [];
-    return list(measurements, `${at}'s ${task}'s measurements`).map((each) => {
-      const held = fields(each, `${at}'s ${task}'s measurement`);
-      const metric = text(held.metric, `${at}'s ${task}'s metric`);
+    const held = fields(entry, `${at}'s task ${task}`);
+    const status = text(held.status, `${at}'s task ${task}'s status`);
+    return list(held.measurements ?? [], `${at}'s ${task}'s measurements`).map((each) => {
+      const found = fields(each, `${at}'s ${task}'s measurement`);
+      const metric = text(found.metric, `${at}'s ${task}'s metric`);
       const label = `${task}/${metric}`;
       return {
         label,
         metric,
         sample,
         title: null,
-        value: finite(held.value, `${at}'s ${label}`),
-        unit: optional(held.unit, `${at}'s ${label}'s unit`, text),
-        uncertainty: optional(held.uncertainty, `${at}'s ${label}'s uncertainty`, finite),
+        value: finite(found.value, `${at}'s ${label}`),
+        unit: optional(found.unit, `${at}'s ${label}'s unit`, text),
+        uncertainty: optional(found.uncertainty, `${at}'s ${label}'s uncertainty`, finite),
+        status,
         about: aboutOf(study.words, task.slice(split + 1), metric) ?? null,
       };
     });
@@ -464,13 +469,14 @@ function othersOf(tasks: Fields, judged: Set<string>, study: StudyNames, at: str
   const called = measured(found, study.calledSamples);
   return found
     .filter(({ label }) => !judged.has(label))
-    .map(({ label, value, unit, uncertainty, about }) => ({
+    .map(({ label, value, unit, uncertainty, about, status }) => ({
       label,
       called: called.get(label) ?? label,
       value,
       unit,
       uncertainty,
       about,
+      status,
     }));
 }
 
@@ -493,7 +499,10 @@ function trial(value: unknown, index: number, study: StudyNames): Trial {
   const limits = optional(assessment?.limits, `${at}'s limits`, list) ?? [];
   const record = optional(held.record, `${at}'s record`, fields);
   const tasks = fields(held.tasks, `${at}'s tasks`);
-  const judged = [...objectives, ...limits].map((each) => labelOf(fields(each, at), at));
+  const judged = [...objectives, ...limits]
+    .map((each) => fields(each, at))
+    .filter(({ value }) => typeof value === "number")
+    .map((each) => labelOf(each, at));
   return {
     number: n,
     outcome: text(held.outcome, `${at}'s outcome`),
@@ -519,6 +528,7 @@ function trial(value: unknown, index: number, study: StudyNames): Trial {
       const l = fields(entry, `${at}'s limit`);
       const name = labelOf(l, `${at}'s limit`);
       return {
+        label: name,
         called: calledConstraints.get(name) ?? name,
         bound: text(l.bound, `${at}'s ${name}'s bound`),
         limit: finite(l.limit, `${at}'s ${name}'s limit`),

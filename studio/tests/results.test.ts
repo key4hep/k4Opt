@@ -136,6 +136,24 @@ describe("what was measured beside the objectives", () => {
     expect(next?.others).toEqual([]); // each trial has its own
   });
 
+  it("keeps what a trial measured that was not judged, and how the evaluation ended", () => {
+    const data = copy();
+    const [trial] = data.trials;
+    Object.assign(trial, { status: "invalid", outcome: "invalid" });
+    trial.assessment.objectives = null;
+    for (const limit of trial.assessment.limits)
+      Object.assign(limit, { value: null, satisfied: null, margin: null, normalized: null });
+    trial.tasks["test.trade_off"].status = "invalid";
+    const [read, next] = readResults(data).trials;
+    expect(read?.objectives.size).toBe(0);
+    expect(read?.others.map(({ label, status }) => [label, status])).toEqual([
+      ["test.trade_off/a", "invalid"],
+      ["test.trade_off/b", "invalid"],
+    ]);
+    expect(read?.limits[0]?.label).toBe("test.trade_off/a");
+    expect(next?.others).toEqual([]); // judged
+  });
+
   it("says the sample where two samples measure the same", () => {
     const data: Any = structuredClone(quickstart);
     const { tasks } = data.trials[0];
