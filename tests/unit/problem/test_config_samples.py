@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt.problem import ProblemConfigError, parse_problem, parse_samples
+from k4opt.problem import ProblemConfigError, parse_problem, parse_samples, read_problem
 from k4opt.problem.config import objectives_of
 from tests.support.problems import two_samples
 
@@ -636,7 +636,7 @@ def test_the_checked_in_examples_share_their_stages(
 ) -> None:
     example = EXAMPLE.with_name(file)
     assert "stages" in yaml.safe_load(example.read_text())
-    problem = parse_problem(yaml.safe_load(example.read_text()), source=example)
+    problem = read_problem(example)
     generation = [s.stages["generation"] for s in problem.samples.values()]
     simulation = [s.stages["simulation"] for s in problem.samples.values()]
     assert [g.options["particle"] for g in generation] == particles

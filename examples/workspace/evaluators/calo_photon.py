@@ -72,9 +72,8 @@ class CaloPhoton(Evaluator):
     # must match the version of that entry
     version = "1"
     # the events it reads, from the file of a stage: k4opt runs the gun and ddsim first and checks
-    # the event count; the problem's entry says the same, stage: simulation. Of each event it reads
-    # these collections, with the type of their elements: the problem names the calorimeter hits;
-    # the generated particles have a default name
+    # the event count. Of each event it reads these collections, with the type of their elements:
+    # the problem names the calorimeter hits; the generated particles have a default name
     events = Events(
         "simulation",
         hits=Collection("SimCalorimeterHit", about="Hits of the calorimeter"),

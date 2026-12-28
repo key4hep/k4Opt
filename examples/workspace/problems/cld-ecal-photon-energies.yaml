@@ -55,7 +55,6 @@ samples:
 evaluators:
   calo.photon:
     implementation: evaluators/calo_photon.py:CaloPhoton
-    stage: simulation
     samples: [gamma_10gev, gamma_50gev]
     collections:
       hits: ECalBarrelCollection

@@ -346,10 +346,11 @@ def _check_pipeline(
     for evaluator in evaluators:
         reads_file = any(item.stage is not None for item in evaluator.reads)
         if evaluator.collections and evaluator.stage is None and not reads_file:
+            fix = "remove them" if evaluator.implementation else "add the stage it reads"
             raise _fail(
                 f"evaluators.{evaluator.binding}.collections",
-                "collections are read from the file of the stage the evaluator, or an input of it, "
-                "reads; add its stage",
+                f"collections are those of the events an evaluator reads, and this one reads none; "
+                f"{fix}",
             )
         for sample in evaluator.samples:
             if evaluator.stage not in samples[sample].stages:

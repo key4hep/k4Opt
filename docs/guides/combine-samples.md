@@ -21,7 +21,6 @@ simulates both samples, and:
 evaluators:
   calo.shower_shape:
     implementation: evaluators/shower_shape.py:ShowerShape
-    stage: simulation
     samples: [gamma_50gev, pi0_50gev]
     collections: {hits: ECalBarrelCollection}
     settings:
@@ -100,7 +99,7 @@ calo.resolution:
   implementation: evaluators/resolution.py:Resolution
   collections: {hits: ECalBarrelCollection}
   inputs:
-    energies: {samples: [gamma_1gev, gamma_10gev, gamma_100gev], stage: simulation}
+    energies: {samples: [gamma_1gev, gamma_10gev, gamma_100gev]}
 ```
 
 Prefer this when nobody needs the results per sample on their own. With an evaluator in between,

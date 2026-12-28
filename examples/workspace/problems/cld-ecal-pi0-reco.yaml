@@ -56,7 +56,6 @@ samples:
 evaluators:
   pfo.pi0:
     implementation: evaluators/pfo_pi0.py:PfoPi0
-    stage: reconstruction
     collections:
       pfos: PandoraPFOs
     settings:

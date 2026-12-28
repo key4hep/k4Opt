@@ -140,8 +140,7 @@ def test_a_sample_only_a_role_reads_is_used(doc: dict[str, Any]) -> None:
         (
             {"signal": {"sample": "gamma"}},
             {},
-            "evaluators.sep.inputs.signal: needs exactly one of 'evaluator' (its evaluation) and "
-            "'stage' (its file)",
+            "evaluators.sep.inputs.signal: add evaluator:, the name of the evaluator whose results",
         ),
         (
             {"signal": {"evaluator": SHOWER}},
@@ -229,8 +228,7 @@ def test_a_sample_only_a_role_reads_is_used(doc: dict[str, Any]) -> None:
         (
             {"signal": {"sample": "gamma", "evaluator": SHOWER}},
             {"collections": {"hits": "X"}},
-            "evaluators.sep.collections: collections are read from the file of the stage the "
-            "evaluator, or an input of it, reads",
+            "evaluators.sep.collections: collections are those of the events an evaluator reads",
         ),
     ],
 )

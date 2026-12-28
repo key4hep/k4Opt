@@ -16,7 +16,7 @@ and every simulated event. Every other key is passed to the job as an argument (
 arguments, so a mistake stops the study at once. [Executors](../reference/executors.md#k4run-reconstruction)
 lists the keys.
 
-An evaluator with `stage: reconstruction` reads the output, here
+An evaluator with `Events("reconstruction")` reads the output, here
 [`pfo.pi0`](https://github.com/key4hep/k4Opt/blob/main/examples/workspace/evaluators/pfo_pi0.py):
 the fraction of π⁰s whose two photons are each reconstructed as a photon of their own
 (`pi0.resolved`).

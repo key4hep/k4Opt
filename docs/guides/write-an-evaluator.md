@@ -37,7 +37,6 @@ the readout.
 evaluators:
   calo.hottest_cell:
     implementation: evaluators/hottest_cell.py:HottestCell
-    stage: simulation
     collections: {hits: ECalBarrelCollection}
 ```
 
@@ -120,7 +119,6 @@ problem. The path is relative to the workspace root:
 evaluators:
   calo.energy:
     implementation: evaluators/energy.py:Energy
-    stage: simulation
     collections: {hits: ECalBarrelCollection}
     data: {calibration: calibration/ecal.json}
 ```

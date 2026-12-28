@@ -16,7 +16,7 @@ from k4opt.optimization import StudyResults, StudySpec, TrialResult
 from k4opt.optimization._config import _effective, _top
 from k4opt.optimization._results import pareto_front
 from k4opt.optimization._scope import StudyScope
-from k4opt.problem import ProblemSpec, Statistics, parse_problem
+from k4opt.problem import ProblemSpec, Statistics, parse_problem, read_problem
 from k4opt.yamlio import compose
 from tests.support.problems import statistics
 from tests.support.studies import mini_environment, offline, split
@@ -33,9 +33,13 @@ def mini_k4geo(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def example_problem(name: str) -> dict[str, Any]:
     """The problem document ``examples/workspace/problems/<name>.yaml``, composed: plain data a
-    test may change."""
-    data = compose(WORKSPACE / "problems" / f"{name}.yaml", WORKSPACE).data
+    test may change, with the stage of each evaluator, which its class says."""
+    path = WORKSPACE / "problems" / f"{name}.yaml"
+    data = compose(path, WORKSPACE).data
     assert isinstance(data, dict)
+    for entry in read_problem(path).evaluators:
+        if entry.stage is not None:
+            data["evaluators"][entry.binding]["stage"] = entry.stage
     return data
 
 

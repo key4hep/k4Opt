@@ -8,9 +8,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 
-from k4opt.problem import ProblemConfigError, parse_problem
+from k4opt.problem import ProblemConfigError, parse_problem, read_problem
 from k4opt.problem.candidate import configure, validate_candidate
 from k4opt.problem.domains import check_domains, domain_of
 from k4opt.problem.models import Stage, StageDestination
@@ -208,7 +207,7 @@ def test_a_parameter_sets_a_key_of_a_map_of_the_job(reco: dict[str, Any]) -> Non
 
 def test_the_reconstruction_example_parses() -> None:
     path = EXAMPLES / "cld-ecal-pi0-reco.yaml"
-    problem = parse_problem(yaml.safe_load(path.read_text()), source=path)
+    problem = read_problem(path)
     stage = problem.samples["pi0_50gev"].stages["reconstruction"]
     assert stage.options["geometry"] == "compactFile"
     assert [e.stage for e in problem.evaluators] == ["reconstruction", None]

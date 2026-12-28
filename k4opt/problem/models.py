@@ -269,27 +269,26 @@ def _one(items: list[object]) -> object:
 class EvaluatorSpec:
     """One binding of an evaluator implementation in a problem, with its settings.
 
-    ``binding`` is its name in the problem (the key of its entry): tasks, records, run
-    directories, parameter targets and metrics name it. ``implementation`` names the class that
-    measures, ``FILE.py:Class`` (relative to the workspace root) or ``package.module:Class``,
-    ``None`` if the caller gives it; it is never imported here, and the class's own ``name``,
-    ``version`` and contract are what it declares, recorded when it runs. ``version``, if given,
-    is the version the class must declare. ``stage`` is the pipeline stage it reads (``None``: it
-    reads none), needed to plan its tasks without its class. An evaluator that reads a stage
-    measures each of its ``samples`` on its own, from the stage of that sample; one that reads
-    none measures the candidate once, and has no samples. ``collections`` names
-    the collection of that stage's file for each role the evaluator declares; ``settings`` is
-    owned by that evaluator's contract. A combined evaluator reads no stage either, but
-    ``roles``: the items each of its roles reads, by role, in the order the problem gives them.
-    ``required`` makes the candidate's status depend on each of its evaluations, as on one an
-    objective or a constraint names; an evaluation that none of them needs is a diagnostic,
-    recorded but not deciding the status. ``timeout`` is how many seconds each of its evaluations
-    may take, its instance's creation included (``None``: the problem's ``timeout``, if any): one
-    that takes longer is stopped, and fails. ``data`` names the files the evaluator reads beyond
-    the stages it is given (a calibration, a reference histogram, a trained model), by the name it
-    reads each under (``self.data``): a file or a directory, as the problem writes it. The
-    session identifies them by content when it opens and refuses to go on once one changed, as it
-    does the files of the stages.
+    ``binding`` is its name in the problem (the key of its entry): tasks, records, run directories,
+    parameter targets and metrics name it. ``implementation`` names the class that measures,
+    ``FILE.py:Class`` (relative to the workspace root) or ``package.module:Class``, ``None`` if the
+    caller gives it; it is never imported here, and the class's own ``name``, ``version`` and
+    contract are what it declares, recorded when it runs. ``version``, if given, is the version the
+    class must declare. ``stage`` is the pipeline stage it reads (``None``: it reads none), found in
+    the text of its class, to plan its tasks without running it. An evaluator that reads a stage
+    measures each of its ``samples`` on its own, from the stage of that sample; one that reads none
+    measures the candidate once, and has no samples. ``collections`` names the collection of that
+    stage's file for each role the evaluator declares; ``settings`` is owned by that evaluator's
+    contract. A combined evaluator reads no stage either, but ``roles``: the items each of its roles
+    reads, by role, in the order the problem gives them. ``required`` makes the candidate's status
+    depend on each of its evaluations, as on one an objective or a constraint names; an evaluation
+    that none of them needs is a diagnostic, recorded but not deciding the status. ``timeout`` is
+    how many seconds each of its evaluations may take, its instance's creation included (``None``:
+    the problem's ``timeout``, if any): one that takes longer is stopped, and fails. ``data`` names
+    the files the evaluator reads beyond the stages it is given (a calibration, a reference
+    histogram, a trained model), by the name it reads each under (``self.data``): a file or a
+    directory, as the problem writes it. The session identifies them by content when it opens and
+    refuses to go on once one changed, as it does the files of the stages.
     """
 
     binding: str

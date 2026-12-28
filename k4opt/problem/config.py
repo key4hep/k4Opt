@@ -136,12 +136,12 @@ def _read(path: Path, root: Path) -> tuple[ProblemSpec, Composed]:
         composed = compose(path, root)
     except ConfigError as exc:
         raise ProblemConfigError(str(exc)) from None
-    return _parsed(composed, path), composed
+    return _parsed(composed, path, root), composed
 
 
-def _parsed(composed: Composed, path: Path) -> ProblemSpec:
+def _parsed(composed: Composed, path: Path, root: Path) -> ProblemSpec:
     try:
-        return _parse(composed.data, path)
+        return _parse(composed.data, path, root)
     except ProblemConfigError as exc:
         raise ProblemConfigError(f"{path}: {exc}{composed.located(exc.path)}") from exc
     except RecursionError as exc:
@@ -152,7 +152,8 @@ def parse_problem(data: object, *, source: str | os.PathLike[str] | None = None)
     """Validate an already-decoded document; no file system or Key4hep is needed.
 
     ``source`` only adds context to error messages and supplies the default ``name``
-    (the file stem) when the document has none.
+    (the file stem) when the document has none. No class is looked at, so the document must
+    say which stage each evaluator reads (``stage:``), as one of ``ProblemSpec.to_dict()`` does.
     """
     try:
         return _parse(data, None if source is None else Path(source))
@@ -354,7 +355,7 @@ def _defaults(
 # --- sections --------------------------------------------------------------------------
 
 
-def _parse(data: object, source: Path | None) -> ProblemSpec:
+def _parse(data: object, source: Path | None, root: Path | None = None) -> ProblemSpec:
     if isinstance(data, Mapping) and "schema_version" in data:
         _check_version(data["schema_version"])  # before anything else: other keys may differ
     top = _mapping(data, "", _TOP_KEYS, _REQUIRED_TOP)
@@ -373,7 +374,7 @@ def _parse(data: object, source: Path | None) -> ProblemSpec:
         raise _fail("stages", "there are no samples to take these stages; add samples:")
     else:
         samples, places = {}, {}
-    evaluators = _evaluators(top["evaluators"], list(samples))
+    evaluators = _evaluators(top["evaluators"], list(samples), root)
     parameters = _destinations(declared, samples, places, evaluators)
     _check_options(samples, places, parameters)
     _check_pipeline(samples, places, evaluators, parameters)

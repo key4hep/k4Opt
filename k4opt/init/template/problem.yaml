@@ -43,5 +43,4 @@ samples:
 evaluators:
   photon_shower:
     implementation: evaluators/example.py:PhotonShower
-    stage: simulation
     collections: {hits: ECalBarrelCollection}
