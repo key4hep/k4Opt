@@ -73,9 +73,12 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
         : [`${role}: samples`, `your ${role} samples`];
     return `samples: [${blank("samples", name, words, about ?? "The samples to measure", "names of samples")}]`;
   };
+  type Role = Evaluator["roles"][number];
+  const writerOf = (role: Role) => hub.evaluators.find(({ key }) => key === role.evaluator);
   /** The evaluator whose results a role reads. */
-  const from = ({ name, artifacts, metrics, evaluator }: Evaluator["roles"][number]) => {
-    const writer = hub.evaluators.find((each) => each.key === evaluator);
+  const from = (role: Role) => {
+    const { name, artifacts, metrics } = role;
+    const writer = writerOf(role);
     if (writer && !reads.includes(writer)) reads.push(writer);
     const quoted = (names: string[]) => names.map((name) => `“${name}”`).join(" and ");
     const needs = [
@@ -101,12 +104,20 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
     ...mapping(
       "roles",
       roles.flatMap((role) => {
-        const { name, many, about } = role;
+        const { name, many } = role;
+        const writer = writerOf(role);
+        const isWhole = writer?.stage === null; // it measures no sample
+        const said =
+          role.about ?? (many ? "The samples to measure" : `The sample to take as ${name}`);
+        const about =
+          role.stage === null && !writer
+            ? `${said.replace(/\.$/, "")}. Leave it out for an evaluator that measures no sample`
+            : said;
         const which = many
           ? samples(about, name)
-          : `sample: ${blank("roles", `${name}: sample`, `your ${name} sample`, about ?? `The sample to take as ${name}`, "name of a sample")}`;
+          : `sample: ${blank("roles", `${name}: sample`, `your ${name} sample`, about, "name of a sample")}`;
         return mapping(nameInYaml(name), [
-          which,
+          ...(isWhole ? [] : [which]),
           role.stage === null ? from(role) : `stage: ${role.stage}`,
         ]);
       }),

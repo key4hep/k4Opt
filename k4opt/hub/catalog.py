@@ -421,7 +421,8 @@ def inventory(hub: Hub) -> Entry:
     evaluators = sorted(entries.values(), key=lambda entry: entry["key"])
     for each in evaluators:
         for role in each["roles"]:
-            role["evaluator"] = source_of(role, evaluators)
+            role["evaluator"] = source_of(role, [e for e in evaluators if e is not each])
+    for each in evaluators:  # once every role is known: a map shows what an evaluator reads in turn
         each["map"] = map_alone(each, evaluators)
         each["added"] = hub.added.get(each["file"])
     code = {each["key"]: (each["file"], *each["helpers"]) for each in evaluators}

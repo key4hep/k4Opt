@@ -928,6 +928,44 @@ def test_an_evaluator_is_shown_with_one_that_has_what_it_reads(
         assert sorted(shown) == sorted(["calo.sum", writer])
 
 
+MERIT = '''"""A merit."""
+
+from k4opt.evaluation import Evaluator, Role
+
+
+class Merit(Evaluator):
+    name, version = "calo.merit", "1"
+    roles = {"points": Role(stage="simulation"), "of": Role(metrics=("sum",))}
+    metrics = {"sum": "1"}
+
+    def evaluate(self, request):
+        return {}
+'''
+
+
+def test_an_evaluator_is_shown_with_all_that_one_of_the_candidate_reads(make: Make) -> None:
+    made = make({"evaluators/merit.py": MERIT})
+    found = made.entry("evaluators", "calo.merit")
+    # it measures a sum too, and is not what it reads
+    assert [each["evaluator"] for each in found["roles"]] == [None, "calo.sum"]
+    drawn = found["map"]["study"]["problem"]["definition"]
+    assert sorted(drawn["evaluators"]) == ["calo.merit", "calo.sum", "calo.thing"]
+    assert drawn["evaluators"]["calo.merit"]["roles"]["of"] == [{"evaluator": "calo.sum"}]
+    # each role called points has samples of its own
+    assert len(drawn["samples"]) == 2
+
+
+def test_evaluators_that_would_read_each_other_have_no_map(make: Make) -> None:
+    other = MERIT.replace("calo.merit", "calo.back").replace('metrics=("sum",)', 'metrics=("x",)')
+    merit = MERIT.replace('metrics = {"sum": "1"}', 'metrics = {"x": "1"}').replace(
+        'metrics=("sum",)', 'metrics=("y",)'
+    )
+    other = other.replace('metrics = {"sum": "1"}', 'metrics = {"y": "1"}')
+    made = make({"evaluators/merit.py": merit, "evaluators/back.py": other})
+    assert made.entry("evaluators", "calo.merit")["roles"][1]["evaluator"] == "calo.back"
+    assert made.entry("evaluators", "calo.merit")["map"] is None
+
+
 def test_which_of_two_evaluators_is_meant_is_not_guessed(make: Make) -> None:
     made = make({"evaluators/zz.py": EVALUATOR.replace("calo.thing", "calo.zz")})
     (role,) = made.entry("evaluators", "calo.sum")["roles"]
