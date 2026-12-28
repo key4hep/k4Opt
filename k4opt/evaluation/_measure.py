@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
@@ -33,6 +34,14 @@ from k4opt.frozen import FrozenMap, Json
 type Source = str | Path | Iterable[Event] | Values | Result | EvaluationResult
 """What stands in for an input: the file of its events or geometry, a list of events, or what the
 evaluator it reads would return or :func:`measure` gave for it."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Measured(EvaluationResult):
+    """What :func:`measure` gives: a result that knows which of its measurements are ``metrics``,
+    the only ones another evaluator can read."""
+
+    metrics: frozenset[str] = frozenset()
 
 
 def measure(
@@ -170,7 +179,9 @@ def measure(
             )
         if not path.is_file():
             raise EvaluationContractError(f"the artifact {name}: {path} is no file")
-    return result
+    return _Measured(
+        result.status, result.measurements, result.artifacts, result.message, frozenset(metrics)
+    )
 
 
 def _file(given: object, what: str) -> Path:
@@ -231,6 +242,11 @@ def _evaluation(name: str, given: Values | Result | EvaluationResult, read: Role
             f"inputs: {name} is {result.status} ({result.message}); only a valid one is read"
         )
     measured = {each.metric: each for each in result.measurements if each.metric in read.metrics}
+    if isinstance(result, _Measured) and (others := measured.keys() - result.metrics):
+        raise EvaluationContractError(
+            f"inputs: {name} gives {', '.join(sorted(others))} as a diagnostic, which no evaluator "
+            "can read; declare it in metrics"
+        )
     for what, wanted, there in (
         ("metric", read.metrics, measured),
         ("artifact", read.artifacts, result.artifacts),

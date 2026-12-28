@@ -205,6 +205,16 @@ def test_a_result_of_measure_is_an_input_with_what_else_it_holds() -> None:
     with pytest.raises(EvaluationContractError, match="gives cells in 'mm', but it is read in '1'"):
         ratio(cells, other)
 
+    class Aside(Evaluator):
+        name, version = "demo.aside", "1"
+        metrics = {"n": "1"}
+
+        def evaluate(self) -> Any:
+            return Result({"n": 1}, diagnostics={"cells": Value(2, unit="1")})
+
+    with pytest.raises(EvaluationContractError, match=r"high/demo\.cells gives cells as a diagn"):
+        ratio(cells, measure(Aside))
+
 
 @pytest.mark.parametrize("given", [MADE[0], ["a.root"], {"gamma": "a.root"}, {}, b"", 3])
 def test_events_are_a_file_or_a_list_of_events(given: Any) -> None:
