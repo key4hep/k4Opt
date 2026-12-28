@@ -347,7 +347,7 @@ BROKEN = {
             x: float  # the candidate's value, which it sets
             metrics = {"a": "mm", "b": "1/mm"}
 
-            def evaluate(self, request):
+            def evaluate(self):
                 return {"a": 1.0}
     """,
     "unit": """
@@ -358,7 +358,7 @@ BROKEN = {
             x: float  # the candidate's value, which it sets
             metrics = {"a": "mm", "b": "1/mm"}
 
-            def evaluate(self, request):
+            def evaluate(self):
                 return {"a": Value(1.0, unit="cm"), "b": 1.0}
     """,
     "bug": """
@@ -369,7 +369,7 @@ BROKEN = {
             x: float  # the candidate's value, which it sets
             metrics = {"a": "mm", "b": "1/mm"}
 
-            def evaluate(self, request):
+            def evaluate(self):
                 return 1 / 0
     """,
 }
@@ -545,7 +545,7 @@ def test_an_evaluator_without_a_source_hash_cannot_make_a_study(
         x: float
         metrics = {"a": "mm", "b": "1/mm"}
 
-        def evaluate(self, request: Any) -> Any:
+        def evaluate(self) -> Any:
             return {"a": 1.0, "b": 1.0}
 
     with pytest.raises(OptimizationError, match=r"'test\.trade_off' has no source hash"):

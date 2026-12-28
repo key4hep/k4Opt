@@ -329,7 +329,7 @@ ODD = """
         x: float  # the candidate's value, which it sets
         metrics = {"a": "mm", "b": "1/mm"}
 
-        def evaluate(self, request):
+        def evaluate(self):
             x = self.x
             if x < 300:
                 self.invalid("\\x1b[31mred\\x1b[0m from a log")

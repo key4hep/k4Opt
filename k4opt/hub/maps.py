@@ -62,7 +62,8 @@ def source_of(role: Entry, others: Iterable[Entry]) -> str | None:
         str(each["key"])
         for each in others
         if set(role["artifacts"]) <= {a["name"] for a in each["artifacts"]}
-        and set(role["metrics"]) <= {m["name"] for m in each["metrics"]}
+        and {(m["name"], m["unit"]) for m in role["metrics"]}
+        <= {(m["name"], m["unit"]) for m in each["metrics"]}
     ]
     return found[0] if len(found) == 1 else None
 
@@ -120,7 +121,7 @@ def map_alone(entry: Entry, evaluators: Iterable[Entry]) -> Entry | None:
                 read = bound.get(writer["key"], {}).get("samples", [])
                 bind(writer, stage=stage, samples=[*read, made])
             roles[name] = {**({"samples": [made]} if role["many"] else {"sample": made}), **source}
-        bind(each, **({"roles": roles} if roles else {}))
+        bind(each, **({"inputs": roles} if roles else {}))
         return True
 
     if entry["stage"] is not None:

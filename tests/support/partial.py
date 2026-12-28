@@ -13,7 +13,7 @@ class Partial(Evaluator):
     invalid_below: float = 0.0
     metrics = {"a": "mm", "b": "1/mm", "hits": "1"}
 
-    def evaluate(self, request):
+    def evaluate(self):
         x = self.x
         measured = {"a": Value(x, 0.5), "b": 1 / x, "hits": round(2 * x)}
         if x < self.invalid_below:

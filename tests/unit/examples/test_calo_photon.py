@@ -26,8 +26,10 @@ from k4opt.evaluation import (
     given_settings,
     metric_units,
 )
+from k4opt.evaluation.declaration import declared_stage
 from tests.support import simulation
 from tests.support.evaluators import calo_photon
+from tests.support.given import given
 from tests.support.simulation import COLLECTION, Event, Hit, Hits, Particle, Particles
 
 # what the evaluator receives for the problem's threshold of 70 keV, and the collections
@@ -65,13 +67,13 @@ def request(tmp_path: Path, **changes: Any) -> EvaluationRequest:
 def evaluate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *events: Event) -> dict[str, Any]:
     simulation.install_events(monkeypatch, events)
     evaluator = calo_photon()(**SETTINGS)
-    result = conclude(evaluator.evaluate(request(tmp_path)), metric_units(evaluator) or {})
+    result = conclude(given(evaluator, request(tmp_path)).evaluate(), metric_units(evaluator) or {})
     assert result.status is Status.VALID
     return {m.metric: m for m in result.measurements}
 
 
 def test_the_evaluator_asks_for_the_simulation_stage() -> None:
-    assert calo_photon().stage == "simulation"
+    assert declared_stage(calo_photon()) == "simulation"
 
 
 def test_valid_run_reports_means_and_standard_errors(
@@ -173,7 +175,7 @@ def test_cells_without_energy_give_no_direction_at_threshold_zero(
     measured = {
         m.metric: m
         for m in conclude(
-            evaluator.evaluate(request(tmp_path)), metric_units(evaluator) or {}
+            given(evaluator, request(tmp_path)).evaluate(), metric_units(evaluator) or {}
         ).measurements
     }
     assert measured[CELLS].value == pytest.approx(1.5)  # at the threshold, so the cell fires
@@ -185,7 +187,7 @@ def test_a_shower_spread_over_too_many_cells_fails_and_is_not_left_out(
 ) -> None:
     simulation.install_events(monkeypatch, [event([cell(0)]), event([cell(0)] * 200)])
     with pytest.raises(EvaluationFailed, match="LOG_WEIGHT is too small"):
-        calo_photon()(**SETTINGS).evaluate(request(tmp_path))
+        given(calo_photon()(**SETTINGS), request(tmp_path)).evaluate()
 
 
 @pytest.mark.parametrize(
@@ -200,7 +202,7 @@ def test_nothing_to_measure_is_invalid_not_a_zero(
 ) -> None:
     simulation.install_events(monkeypatch, events)
     with pytest.raises(EvaluationInvalid, match="no photon reached the calorimeter"):
-        calo_photon()(**SETTINGS).evaluate(request(tmp_path))
+        given(calo_photon()(**SETTINGS), request(tmp_path)).evaluate()
 
 
 @pytest.mark.parametrize(
@@ -225,7 +227,7 @@ def test_an_unusable_simulation_output_fails_never_gives_a_value(
 ) -> None:
     simulation.install_events(monkeypatch, events)
     with pytest.raises(EvaluationFailed, match=message):
-        calo_photon()(**SETTINGS).evaluate(request(tmp_path))
+        given(calo_photon()(**SETTINGS), request(tmp_path)).evaluate()
 
 
 @pytest.mark.parametrize(

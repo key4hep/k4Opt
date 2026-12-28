@@ -8,16 +8,15 @@ stages and that each objective and constraint names a metric its evaluator measu
 :mod:`k4opt.execution._preflight`. :func:`_context` is what every task of the session needs
 wherever it runs, and :func:`_implementations` what a record says of each implementation.
 
-An entry of ``evaluators`` is a binding of an implementation, an evaluator class, identified by
-its binding name (``as:``, the implementation's ``name`` when not given): tasks, records, run
-directories and metric references use it, with the sample for an evaluation of one
-(``gamma/calo.photon``). One implementation may be bound several times, with other settings. A
-combined evaluator is bound to the candidate and reads, by role, what the problem names: the
-evaluations of other samples, given to it as :class:`~k4opt.evaluation.RoleInput`, or their stage
-files; it runs only once all of them succeeded (``valid``), and every ``valid`` result it reads
-carries the metrics its roles name. An implementation is bound to its entries once, by what its
-class declares; each evaluation of each candidate gets a new instance of it, created where the
-evaluation runs, so no state of an instance reaches another sample, binding or candidate.
+An entry of ``evaluators`` is a binding of an implementation, an evaluator class, identified by its
+binding name: tasks, records, run directories and metric references use it, with the sample for an
+evaluation of one (``gamma/calo.photon``). One implementation may be bound several times, with other
+settings. A combined evaluator is bound to the candidate and reads what the problem names for its
+inputs: other evaluations, or the stage files of samples; it runs only once all of them succeeded
+(``valid``), and every ``valid`` result it reads carries the metrics its inputs declare. An
+implementation is bound to its entries once, by what its class declares; each evaluation of each
+candidate gets a new instance of it, created where the evaluation runs, so no state of an instance
+reaches another sample, binding or candidate.
 """
 
 from __future__ import annotations
@@ -36,10 +35,11 @@ from k4opt.evaluation import (
     EvaluationContractError,
     Evaluator,
     EvaluatorLoadError,
+    Events,
     Scalar,
     check_bound,
     collection_names,
-    collections_stage,
+    declared_inputs,
     declared_settings,
     given_settings,
     load_evaluator,
@@ -223,7 +223,7 @@ def _identical(spec: ProblemSpec, evaluators: Sequence[_Bound]) -> tuple[str, ..
         where = "" if task.sample is None else f" on {task.sample}"
         warning = (
             f"evaluators {seen[key]!r} and {entry.binding!r} bind {names[entry.binding]} with "
-            f"the same settings and {'roles' if entry.roles else 'collections'}{where}; each is "
+            f"the same settings and {'inputs' if entry.roles else 'collections'}{where}; each is "
             "evaluated separately"
         )
         warnings[warning] = None
@@ -341,14 +341,15 @@ def _unused_constants(spec: ProblemSpec, catalog: Catalog | None) -> tuple[str, 
     )
 
 
-def _files_read(bound: _Bound) -> tuple[str, list[str]] | None:
-    """The stage whose files ``bound`` reads its collections from and the samples it reads them
-    of, itself or by its roles; ``None`` if it declares no collections."""
-    stage = collections_stage(bound.implementation)
-    if stage is None or not bound.collections:
-        return None
-    of_roles = [item.sample for item in bound.entry.reads if item.sample and item.stage == stage]
-    return stage, list(dict.fromkeys([*bound.entry.samples, *of_roles]))
+def _files_read(bound: _Bound) -> Iterator[tuple[str, list[str], dict[str, str]]]:
+    """For each input of ``bound`` that reads collections of events: the stage whose files it reads,
+    the samples it reads them of, and the collections, by the name the evaluator gives each."""
+    for name, each in declared_inputs(bound.implementation).items():
+        if isinstance(each, Events) and each.collections:
+            items = bound.entry.roles.get(name, ())
+            samples = bound.entry.samples or [item.sample for item in items if item.sample]
+            read = {collection: bound.collections[collection] for collection in each.collections}
+            yield each.stage, list(dict.fromkeys(samples)), read
 
 
 def _unexpected_collections(
@@ -369,29 +370,26 @@ def _unexpected_collections(
         return ()
     warnings: dict[str, None] = {}
     for bound in evaluators:
-        files = _files_read(bound)
-        if files is None:
-            continue
-        read, samples = files
-        for sample in samples:
-            stage = spec.samples[sample].stages.get(read)
-            # a supplied file is checked itself, before it is read
-            if stage is None or stage_task(read, sample) in provided:
-                continue
-            expected = expected_collections(read, stage, catalog)
-            if expected is None:
-                continue
-            for role, name in bound.collections.items():
-                if name in expected:
+        for read, samples, collections in _files_read(bound):
+            for sample in samples:
+                stage = spec.samples[sample].stages.get(read)
+                # a supplied file is checked itself, before it is read
+                if stage is None or stage_task(read, sample) in provided:
                     continue
-                close = difflib.get_close_matches(name, expected, n=1)
-                hint = f"; did you mean {close[0]!r}?" if close else "."
-                warning = (
-                    f"evaluator {bound.entry.binding!r}: {stage.executor} is not expected to write "
-                    f"the collection {name!r} ({role}) for {spec.geometry}{hint} The {read}'s "
-                    "output decides."
-                )
-                warnings[warning] = None
+                expected = expected_collections(read, stage, catalog)
+                if expected is None:
+                    continue
+                for role, name in collections.items():
+                    if name in expected:
+                        continue
+                    close = difflib.get_close_matches(name, expected, n=1)
+                    hint = f"; did you mean {close[0]!r}?" if close else "."
+                    warning = (
+                        f"evaluator {bound.entry.binding!r}: {stage.executor} is not expected to "
+                        f"write the collection {name!r} ({role}) for {spec.geometry}{hint} The "
+                        f"{read}'s output decides."
+                    )
+                    warnings[warning] = None
     return tuple(warnings)
 
 
@@ -509,15 +507,17 @@ def _bind_problem(
         given = {task.name: path for task, path in provided.items() if task.sample == sample}
         check_stages(context, *targets[sample], provided=given)
     for bound in evaluators:
-        stage, samples = _files_read(bound) or ("", [])
-        for sample in samples:
-            given = {task.name: path for task, path in provided.items() if task.sample == sample}
-            reason = no_edm4hep_file(contexts[sample], stage, given)
-            if reason is not None:
-                raise EvaluationContractError(
-                    f"evaluator {bound.entry.binding!r} reads collections from the {stage!r} stage "
-                    f"of {sample}, but {reason}"
-                )
+        for stage, samples, _ in _files_read(bound):
+            for sample in samples:
+                given = {
+                    task.name: path for task, path in provided.items() if task.sample == sample
+                }
+                reason = no_edm4hep_file(contexts[sample], stage, given)
+                if reason is not None:
+                    raise EvaluationContractError(
+                        f"evaluator {bound.entry.binding!r} reads collections from the {stage!r} "
+                        f"stage of {sample}, but {reason}"
+                    )
     judged = list(dict.fromkeys(judgings or [Judging()]))
     criteria = [j.criteria for j in judged if j.criteria is not None]
     check_bindings(

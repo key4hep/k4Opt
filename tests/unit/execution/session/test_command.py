@@ -17,6 +17,7 @@ from k4opt.errors import K4OptError
 from k4opt.evaluation import (
     EvaluationContractError,
     Evaluator,
+    Events,
     Setting,
 )
 from k4opt.execution import RunError
@@ -75,12 +76,12 @@ def test_the_command_tells_diagnostics_from_metrics(
 ) -> None:
     source = tmp_path / "layers.py"
     source.write_text(
-        "from k4opt.evaluation import Collection, Evaluator, Result, Value\n\n\n"
+        "from k4opt.evaluation import Evaluator, Events, Result, Value\n\n\n"
         "class Layers(Evaluator):\n"
-        '    name, version, stage = "test.cell_count", "1", "simulation"\n'
-        '    collections = {"hits": Collection("SimCalorimeterHit")}\n'
+        '    name, version = "test.cell_count", "1"\n'
+        '    events = Events("simulation", hits="SimCalorimeterHit")\n'
         '    metrics = {"ecal_barrel.mean_hit_cells": "1"}\n\n'
-        "    def evaluate(self, request):\n"
+        "    def evaluate(self):\n"
         '        layers = {"layer_1": Value(2, 0.5, unit="GeV")}\n'
         '        return Result({"ecal_barrel.mean_hit_cells": 3}, diagnostics=layers)\n'
     )
@@ -504,12 +505,11 @@ def test_a_plain_evaluator_is_validated_before_materialization(
     class Plain(Evaluator):
         name = "test.cell_count"
         version = "1"
-        stage = "simulation"
-        collections = {"hits": cell_count().collections["hits"]}
+        events = Events("simulation", hits="SimCalorimeterHit")
         metrics = cell_count().metrics
         threshold: float = Setting(1, unit="GeV")
 
-        def evaluate(self, request: Any) -> Any:
+        def evaluate(self) -> Any:
             pytest.fail("invalid requests must be rejected before execution")
 
     doc = yaml.safe_load(problem_file.read_text())
@@ -539,9 +539,9 @@ def test_summary_preserves_the_definition_loaded_before_execution(
     definition = load_problem(problem_file).to_dict()
 
     class Editing(Spy):
-        def evaluate(self, request: Any) -> Any:
+        def evaluate(self) -> Any:
             problem_file.write_text("replaced while evaluating")
-            return super().evaluate(request)
+            return super().evaluate()
 
     outcome = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a", evaluators=[Editing])
     assert outcome.summary["problem"]["definition"] == definition
@@ -593,7 +593,7 @@ def test_the_candidate_time_counts_the_checks_and_every_task_the_geometry_too(
         return materialize(self, *args, **kwargs)
 
     class Checking(Spy):
-        def check(self, request: Any) -> None:
+        def check(self) -> None:
             clock.now += 0.5
 
     monkeypatch.setattr(GeometrySource, "materialize", slow_materialize)

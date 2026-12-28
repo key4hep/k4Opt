@@ -25,6 +25,6 @@ class EcalChannels(Evaluator):
         )
     }
 
-    def evaluate(self, request):
+    def evaluate(self):
         area = 2 * math.pi * self.radius * self.length
         return {"ecal_barrel.channels": area * self.layers / self.cell_size**2}

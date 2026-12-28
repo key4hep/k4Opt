@@ -14,7 +14,7 @@ class TradeOff(Evaluator):
     failed_below: float = 0.0
     metrics = {"a": "mm", "b": "1/mm"}
 
-    def evaluate(self, request):
+    def evaluate(self):
         x = self.x
         if x < self.failed_below:
             self.fail(f"x = {x} is below failed_below")

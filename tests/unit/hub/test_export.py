@@ -46,15 +46,15 @@ EVALUATOR = '''"""``calo.thing``: a measurement. It has more to say.
 An ordinary paragraph about ALLEGRO.
 """
 
-from k4opt.evaluation import Collection, Evaluator, Metric, Setting
+from k4opt.evaluation import Collection, Evaluator, Events, Metric, Results, Setting
 
 import near
 
 
 
 class Thing(Evaluator):
-    name, version, stage = "calo.thing", "1", "simulation"
-    collections = {"hits": Collection("SimCalorimeterHit", default="Hits")}
+    name, version = "calo.thing", "1"
+    events = Events("simulation", hits=Collection("SimCalorimeterHit", default="Hits"))
     layers: int
     cut: float = Setting(0.5, unit="GeV")
     window: float = 2.0
@@ -62,7 +62,7 @@ class Thing(Evaluator):
     about = "Adds up the energy of all cells."
     artifacts = {"table": "all of it"}
 
-    def evaluate(self, request):
+    def evaluate(self):
         return {}
 '''
 
@@ -81,7 +81,7 @@ Method
 Adds them up.
 """
 
-from k4opt.evaluation import Evaluator, Role
+from k4opt.evaluation import Evaluator, Results
 
 PREFIX = "analysis"
 UNITS = {"sum": "GeV", "mean": "GeV", f"{PREFIX}_x": "1"}
@@ -91,13 +91,13 @@ class Base(Evaluator):
     version = "2"
     window: float = 2.0
 
-    def evaluate(self, request):
+    def evaluate(self):
         return {}
 
 
 class Sum(Base):
     name = "calo.sum"
-    roles = {"points": Role(many=True, artifacts=("table",))}
+    points = Results(many=True, artifacts=("table",))
     metrics = UNITS
 
     def extra_metrics(self):
@@ -144,7 +144,7 @@ evaluators:
     settings: {layers: 3}
   sum:
     implementation: evaluators/combined.py:Sum
-    roles: {points: {samples: *both, evaluator: thing}}
+    inputs: {points: {samples: *both, evaluator: thing}}
 """
 
 SCAN = """# The scan.
@@ -326,11 +326,13 @@ def test_the_title_of_a_problem_comes_from_titles_yaml(make: Make) -> None:
 
 
 SAID = EVALUATOR.replace(
-    '    collections = {"hits": Collection("SimCalorimeterHit", default="Hits")}\n',
+    '    events = Events("simulation", hits=Collection("SimCalorimeterHit", default="Hits"))\n',
     """    title = "A thing"
     required = True
     labels = {"Events": ["Photons"], "Detector": ["ECAL"]}
-    collections = {"hits": Collection("SimCalorimeterHit", default="Hits", about="The hits")}
+    events = Events(
+        "simulation", hits=Collection("SimCalorimeterHit", default="Hits", about="The hits")
+    )
 """,
 ).replace("layers: int", 'layers: int = Setting(about="Number of layers")')
 LABELS = "Detector: [ECAL, Tracker]\nEvents: [Photons]\n"
@@ -910,10 +912,11 @@ def test_each_problem_run_and_evaluator_has_its_map(make: Make) -> None:
 @pytest.mark.parametrize(
     ("role", "writer"),
     [
-        ('metrics=("energy",)', "calo.thing"),
-        ('metrics=("depth",)', "calo.zz"),
-        ('metrics=("depth",), artifacts=("table",)', "calo.zz"),
-        ('metrics=("nothing",), artifacts=("table",)', None),
+        ('metrics={"energy": "GeV"}', "calo.thing"),
+        ('metrics={"energy": "MeV"}', None),
+        ('metrics={"depth": "mm"}', "calo.zz"),
+        ('metrics={"depth": "mm"}, artifacts=("table",)', "calo.zz"),
+        ('metrics={"nothing": "1"}, artifacts=("table",)', None),
     ],
 )
 def test_an_evaluator_is_shown_with_one_that_has_what_it_reads(
@@ -947,15 +950,16 @@ def test_an_evaluator_is_shown_with_one_that_has_what_it_reads(
 
 MERIT = '''"""A merit."""
 
-from k4opt.evaluation import Evaluator, Role
+from k4opt.evaluation import Evaluator, Events, Results
 
 
 class Merit(Evaluator):
     name, version = "calo.merit", "1"
-    roles = {"points": Role(stage="simulation"), "of": Role(metrics=("sum",))}
+    points = Events("simulation")
+    of = Results(metrics={"sum": "GeV"})
     metrics = {"sum": "1"}
 
-    def evaluate(self, request):
+    def evaluate(self):
         return {}
 '''
 
@@ -967,13 +971,14 @@ def test_an_evaluator_is_shown_with_all_that_one_of_the_candidate_reads(make: Ma
     assert [each["evaluator"] for each in found["roles"]] == [None, "calo.sum"]
     drawn = found["map"]["study"]["problem"]["definition"]
     assert sorted(drawn["evaluators"]) == ["calo.merit", "calo.sum", "calo.thing"]
-    assert drawn["evaluators"]["calo.merit"]["roles"]["of"] == [{"evaluator": "calo.sum"}]
+    assert drawn["evaluators"]["calo.merit"]["inputs"]["of"] == [{"evaluator": "calo.sum"}]
     # each role called points has samples of its own
     assert len(drawn["samples"]) == 2
 
 
 def test_a_map_of_what_reads_no_sample_shows_none(make: Make) -> None:
-    merit = MERIT.replace('"points": Role(stage="simulation"), ', "").replace("sum", "cells")
+    merit = MERIT.replace('    points = Events("simulation")\n', "").replace("sum", "cells")
+    merit = merit.replace("GeV", "1")
     made = make({"evaluators/merit.py": merit})  # calo.other counts cells, and reads nothing
     drawn = made.entry("evaluators", "calo.merit")["map"]
     definition = drawn["study"]["problem"]["definition"]
@@ -983,7 +988,7 @@ def test_a_map_of_what_reads_no_sample_shows_none(make: Make) -> None:
 
 
 def test_a_role_may_be_called_as_the_sample_that_is_taken_out(make: Make) -> None:
-    made = make({"evaluators/merit.py": MERIT.replace('"points"', '"spare"')})
+    made = make({"evaluators/merit.py": MERIT.replace("points =", "spare =")})
     drawn = made.entry("evaluators", "calo.merit")["map"]["study"]["problem"]["definition"]
     assert sorted(s["title"] for s in drawn["samples"].values()) == [
         "Your samples",
@@ -992,9 +997,11 @@ def test_a_role_may_be_called_as_the_sample_that_is_taken_out(make: Make) -> Non
 
 
 def test_evaluators_that_would_read_each_other_have_no_map(make: Make) -> None:
-    other = MERIT.replace("calo.merit", "calo.back").replace('metrics=("sum",)', 'metrics=("x",)')
+    other = MERIT.replace("calo.merit", "calo.back").replace(
+        'metrics={"sum": "GeV"}', 'metrics={"x": "1"}'
+    )
     merit = MERIT.replace('metrics = {"sum": "1"}', 'metrics = {"x": "1"}').replace(
-        'metrics=("sum",)', 'metrics=("y",)'
+        'metrics={"sum": "GeV"}', 'metrics={"y": "1"}'
     )
     other = other.replace('metrics = {"sum": "1"}', 'metrics = {"y": "1"}')
     made = make({"evaluators/merit.py": merit, "evaluators/back.py": other})
@@ -1020,7 +1027,9 @@ def test_an_evaluator_whose_name_no_problem_can_use_is_refused(
 def test_an_evaluator_of_a_stage_no_problem_has_is_refused(
     make: Make, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    changed = EVALUATOR.replace('"calo.thing", "1", "simulation"', '"calo.zz", "1", "geometry"')
+    changed = EVALUATOR.replace('"calo.thing", "1"', '"calo.zz", "1"').replace(
+        '"simulation"', '"geometry"'
+    )
     assert make({"evaluators/zz.py": changed}).status == 1
     assert "reads the stage 'geometry', which no problem has" in capsys.readouterr().err
 
@@ -1029,11 +1038,11 @@ def test_a_role_of_a_stage_no_problem_has_is_refused(
     make: Make, capsys: pytest.CaptureFixture[str]
 ) -> None:
     combined = (
-        "from k4opt.evaluation import Evaluator, Role\n\n\n"
+        "from k4opt.evaluation import Evaluator, Events, Results\n\n\n"
         "class Both(Evaluator):\n"
         '    name, version = "calo.both", "1"\n'
-        '    roles = {"signal": Role(stage="geometry")}\n\n'
-        "    def evaluate(self, request):\n"
+        '    signal = Events("geometry")\n    of = Results()\n\n'
+        "    def evaluate(self):\n"
         "        return {}\n"
     )
     assert make({"evaluators/zz.py": combined}).status == 1

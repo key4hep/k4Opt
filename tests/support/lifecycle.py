@@ -19,9 +19,9 @@ class Lifecycle(Evaluator):
     x: float = Setting(unit="mm")
     metrics = {"x": "mm"}
 
-    def check(self, request):
+    def check(self):
         _log(f"check {os.getpid()} {self.x}")
 
-    def evaluate(self, request):
+    def evaluate(self):
         _log(f"evaluate {os.getpid()} {self.x}")
         return {"x": self.x}

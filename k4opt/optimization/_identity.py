@@ -53,7 +53,7 @@ IMPLEMENTATION_PARTS = {
     "helpers": "ran other code than",
     "metrics": "declared other metrics or units than",
     "artifacts": "declared other artifacts than",
-    "roles": "declared other roles than",
+    "roles": "declared other inputs than",
 }
 """What :func:`implementation` holds of an implementation, each as a record that differs from its
 study in it is said to (``... the study's``)."""
@@ -270,7 +270,7 @@ def differences(study: Mapping[str, Any], current: Mapping[str, Any]) -> list[st
                 )
             elif _differ(old["roles"], new["roles"]):
                 found.append(
-                    f"evaluator {name!r} declares other roles: {new['roles']}, not {old['roles']}"
+                    f"evaluator {name!r} declares other inputs: {new['roles']}, not {old['roles']}"
                 )
     if _differ(then["geometry"]["fingerprint"], now_["geometry"]["fingerprint"]):
         found.append("the geometry the candidates start from changed (another fingerprint)")

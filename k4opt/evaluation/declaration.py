@@ -1,18 +1,17 @@
 """What an evaluator implementation declares of itself: read from its class, kept as plain data.
 
-An evaluator declares, as plain data on its class: ``name`` and ``version``, a ``title``,
-``about`` (how it measures, in a sentence or two) and ``labels`` (by group:
-``{"Detector": ["ECAL"]}``) for those who look for one or read what it measured, the ``stage`` it
-reads, the ``collections`` it reads from that stage's file (:class:`Collection`, by role), its
-settings (:mod:`k4opt.evaluation.settings`), its ``metrics`` with their units (:class:`Metric`, to
-say what one is), the ``artifacts`` a ``valid`` result returns and, for a
-combined evaluator, its ``roles`` (:class:`Role`). k4opt reads them from the class, never from an
-instance, and without running any of the class's code (:func:`check_class`): binding an evaluator to
-a problem creates nothing, and an instance, created only where an evaluation runs, cannot declare
-otherwise.
+An evaluator declares on its class: ``name`` and ``version``, a ``title``, ``about`` (how it
+measures, in a sentence or two) and ``labels`` (by group: ``{"Detector": ["ECAL"]}``) for those who
+look for one or read what it measured, its inputs (:mod:`k4opt.evaluation.inputs`), its settings
+(:mod:`k4opt.evaluation.settings`), its ``metrics`` with their units (:class:`Metric`, to say what
+one is) and the ``artifacts`` a ``valid`` result returns. k4opt reads them from the class, never
+from an instance, and without running any of the class's code (:func:`check_class`): binding an
+evaluator to a problem creates nothing, and an instance, created only where an evaluation runs,
+cannot declare otherwise.
 
 :class:`Declaration` is the scientific part of that contract in a normalized form: the name and
-version, the stage, the metrics with their units, the names of the artifacts and the roles. It
+version, the stage and the roles (what its inputs read: :func:`declared_stage`,
+:func:`declared_roles`), the metrics with their units and the names of the artifacts. It
 also holds what the evaluator says of itself and of its metrics, which a record keeps for its
 readers and nothing is checked against.
 :meth:`Declaration.of` reads it from a class, :meth:`~Declaration.to_dict` writes it as a record
@@ -25,87 +24,36 @@ what each artifact holds stay with the class that declared them.
 from __future__ import annotations
 
 import inspect
-import keyword
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
 
 from k4opt.errors import K4OptError
 from k4opt.evaluation.errors import EvaluationContractError, Verdict
+from k4opt.evaluation.inputs import (
+    Collection,
+    Events,
+    Geometry,
+    Input,
+    Results,
+    Role,
+    check_about,
+    is_name,
+)
 from k4opt.evaluation.models import check_output_name
 from k4opt.frozen import FrozenMap, Json
 from k4opt.usercode import raised
 
 DECLARED = (
-    "name", "version", "title", "about", "labels", "required", "stage", "collections",
-    "metrics", "artifacts", "roles",
+    "name", "version", "title", "about", "labels", "required", "metrics", "artifacts",
 )  # fmt: skip
 """What an evaluator class declares, as plain data on the class."""
-
-
-def check_about(what: str, about: object) -> None:
-    """Raise :class:`EvaluationContractError` unless ``about``, what ``what`` is in words, is text
-    or not given (``None``)."""
-    if about is not None and (not isinstance(about, str) or not about.strip()):
-        raise EvaluationContractError(f"{what}: about must be a text, got {about!r}")
 
 
 def described(names: list[str], about: Mapping[str, str | None]) -> str:
     """``names`` for a message, with what each is where its evaluator says so."""
     said = "; ".join(f"{name}: {about[name]}" for name in names if about.get(name))
     return f"{names}" + (f" ({said})" if said else "")
-
-
-_ELEMENT = r"[A-Za-z_]\w*(?:::[A-Za-z_]\w*)?"
-_TYPE = re.compile(_ELEMENT)
-# EDM4hep's associations: podio::Link<From, To> (ReconstructedParticle to MCParticle, say)
-_LINK = re.compile(rf"(?:podio::)?Link<\s*(?P<a>{_ELEMENT})\s*,\s*(?P<b>{_ELEMENT})\s*>")
-
-
-def _podio(element: str) -> str:
-    return element if "::" in element else f"edm4hep::{element}"
-
-
-@dataclass(frozen=True, slots=True)
-class Collection:
-    """An EDM4hep collection an evaluator reads from the file of its stage.
-
-    ``type`` is the type of its elements, ``"SimCalorimeterHit"`` (the ``edm4hep::`` prefix is
-    implied), or a link between two of them, ``"Link<ReconstructedParticle,MCParticle>"``
-    (podio's ``podio::Link<edm4hep::ReconstructedParticle,edm4hep::MCParticle>``), whose
-    elements relate one of each (``getFrom()``, ``getTo()``, ``getWeight()``). The problem names
-    the collection in the evaluator's ``collections``, unless ``default`` names it
-    (``"MCParticles"``); the problem may still name another. ``about`` says what it is, for the
-    one who has to name it: ``"Hits of the calorimeter"``.
-    """
-
-    type: str
-    default: str | None = None
-    about: str | None = None
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.type, str) or not (
-            _TYPE.fullmatch(self.type) or _LINK.fullmatch(self.type)
-        ):
-            raise EvaluationContractError(
-                f"Collection: type must be an EDM4hep type such as 'SimCalorimeterHit', or a "
-                f"link such as 'Link<ReconstructedParticle,MCParticle>', got {self.type!r}"
-            )
-        if self.default is not None and (not isinstance(self.default, str) or not self.default):
-            raise EvaluationContractError(
-                f"Collection: default must be a collection name, got {self.default!r}"
-            )
-        check_about("Collection", self.about)
-
-    @property
-    def podio_type(self) -> str:
-        """``type`` as podio names it, ``edm4hep::SimCalorimeterHit``,
-        ``podio::Link<edm4hep::ReconstructedParticle,edm4hep::MCParticle>``."""
-        link = _LINK.fullmatch(self.type)
-        if link is not None:
-            return f"podio::Link<{_podio(link['a'])},{_podio(link['b'])}>"
-        return _podio(self.type)
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,133 +66,48 @@ class Metric:
     about: str | None = None
 
 
-@dataclass(frozen=True, slots=True)
-class Role:
-    """An input of a combined evaluator: what each item the problem gives it must provide.
-
-    An item is the evaluation of a sample by another evaluator (``{sample: zz, evaluator:
-    zh.selection}``), whose ``metrics`` and ``artifacts``, by name, this role reads: that
-    evaluator must declare them, and a ``valid`` result of it carries them. A role with a
-    ``stage`` reads instead the file of that stage of a sample (``{sample: zz, stage:
-    simulation}``). A role takes one item, or with ``many`` one or more; ``request.roles`` holds a
-    tuple of :class:`~k4opt.evaluation.RoleInput` either way. ``about`` says what to give it.
-    """
-
-    many: bool = False
-    metrics: tuple[str, ...] = ()
-    artifacts: tuple[str, ...] = ()
-    stage: str | None = None
-    # not of the contract a record holds and is checked against
-    about: str | None = field(default=None, compare=False)
-
-    def __post_init__(self) -> None:
-        check_about("Role", self.about)
-        if not isinstance(self.many, bool):
-            raise EvaluationContractError(f"Role: many must be True or False, got {self.many!r}")
-        for what, names in (("metrics", self.metrics), ("artifacts", self.artifacts)):
-            if not isinstance(names, (list, tuple)):
-                raise EvaluationContractError(
-                    f"Role: {what} must be a list of names, got {names!r}"
-                )
-            for name in names:
-                check_output_name(name, f"Role: {what}:")
-            if len(set(names)) != len(names):
-                raise EvaluationContractError(f"Role: {what} {list(names)} name one twice")
-        if self.stage is not None:
-            if not isinstance(self.stage, str) or not self.stage.strip():
-                raise EvaluationContractError(
-                    f"Role: stage must name a pipeline stage, got {self.stage!r}"
-                )
-            if self.metrics or self.artifacts:
-                raise EvaluationContractError(
-                    "Role: a role that reads a stage's file reads no metrics or artifacts"
-                )
-        object.__setattr__(self, "metrics", tuple(self.metrics))
-        object.__setattr__(self, "artifacts", tuple(self.artifacts))
+def declared_inputs(cls: Any) -> dict[str, Input[Any]]:
+    """The inputs the evaluator class ``cls`` declares, by name, a base's first."""
+    found: dict[str, Input[Any]] = {}
+    for owner in reversed(cls.__mro__):
+        for name, value in vars(owner).items():
+            if isinstance(value, Input):
+                found[name] = value
+            else:
+                found.pop(name, None)  # what a subclass gives another meaning
+    return found
 
 
-def _role_name(role: object) -> bool:
-    return (
-        isinstance(role, str)
-        and role.isidentifier()
-        and not keyword.iskeyword(role)
-        and not role.startswith("_")
-    )
+def declared_stage(cls: Any) -> str | None:
+    """The stage of an evaluator that measures each sample on its own: its only input is the
+    ``Events`` of one sample. ``None`` for any other, which measures the candidate."""
+    read = [each for each in declared_inputs(cls).values() if not isinstance(each, Geometry)]
+    if len(read) == 1 and isinstance(read[0], Events) and not read[0].many:
+        return read[0].stage
+    return None
 
 
-def declared_roles(evaluator: object) -> dict[str, Role] | None:
-    """The ``roles`` ``evaluator`` declares, by name; ``None`` if it declares none (it is no
-    combined evaluator). Raises :class:`EvaluationContractError` for a declaration that cannot be
-    read, or roles of an evaluator that reads a stage."""
-    declared = getattr(evaluator, "roles", None)
-    if declared is None:
+def declared_roles(cls: Any) -> dict[str, Role] | None:
+    """What each input of an evaluator that measures the candidate from samples or other
+    evaluations must be given, by name; ``None`` for one that measures each sample on its own, or
+    reads neither."""
+    if declared_stage(cls) is not None:
         return None
-    if not isinstance(declared, Mapping):
-        raise EvaluationContractError(
-            "roles: declare a mapping of name to Role(...), such as "
-            f"{{'signal': Role(metrics=['yield'])}}; got {declared!r}"
-        )
-    if getattr(evaluator, "stage", None) is not None:
-        raise EvaluationContractError(
-            "roles: an evaluator that reads a stage measures each sample on its own; a combined "
-            "evaluator reads other evaluations instead, so set no stage"
-        )
-    for role, declaration in declared.items():
-        if not _role_name(role):
-            raise EvaluationContractError(
-                f"roles: {role!r} must be a Python identifier such as signal, not a keyword"
-            )
-        if not isinstance(declaration, Role):
-            raise EvaluationContractError(
-                f"roles.{role}: declare it as Role(...), got {declaration!r}"
-            )
-    return dict(declared)
+    return {
+        name: each.role
+        for name, each in declared_inputs(cls).items()
+        if isinstance(each, (Events, Results))
+    } or None
 
 
-def collections_stage(evaluator: object) -> str | None:
-    """The stage whose files the ``collections`` of ``evaluator`` are read from: its own, or for a
-    combined evaluator the one its roles read; ``None`` if there is none. Raises
-    :class:`EvaluationContractError` for collections of roles that read several stages, whose
-    files do not hold the same collections."""
-    stage: str | None = getattr(evaluator, "stage", None)
-    if stage is not None:
-        return stage
-    read = {role.stage for role in (declared_roles(evaluator) or {}).values() if role.stage}
-    if len(read) > 1 and getattr(evaluator, "collections", None):
-        raise EvaluationContractError(
-            f"collections: the roles read files of several stages ({', '.join(sorted(read))}), and "
-            "each collection is read from all of them; have the roles read one stage"
-        )
-    return next(iter(read), None)
-
-
-def declared_collections(evaluator: object) -> dict[str, Collection]:
-    """The ``collections`` ``evaluator`` declares, by role; raises
-    :class:`EvaluationContractError` for a declaration that cannot be read."""
-    declared = getattr(evaluator, "collections", None)
-    if declared is None:
-        return {}
-    if not isinstance(declared, Mapping):
-        raise EvaluationContractError(
-            "collections: declare a mapping of role to Collection(type), such as "
-            f"{{'hits': Collection('SimCalorimeterHit')}}; got {declared!r}"
-        )
-    if declared and collections_stage(evaluator) is None:
-        raise EvaluationContractError(
-            "collections are read from the file of a stage; set stage = <stage>, or for a combined "
-            "evaluator Role(stage=<stage>)"
-        )
-    for role, collection in declared.items():
-        if not _role_name(role):
-            raise EvaluationContractError(
-                f"collections: role {role!r} must be a Python identifier such as hits, "
-                "not a keyword"
-            )
-        if not isinstance(collection, Collection):
-            raise EvaluationContractError(
-                f"collections.{role}: declare it as Collection(type), got {collection!r}"
-            )
-    return dict(declared)
+def declared_collections(cls: Any) -> dict[str, Collection]:
+    """The collections the inputs of ``cls`` read, by name."""
+    return {
+        name: collection
+        for each in declared_inputs(cls).values()
+        if isinstance(each, Events)
+        for name, collection in each.collections.items()
+    }
 
 
 def collection_names(evaluator: object, given: Mapping[str, Json]) -> dict[str, str]:
@@ -257,7 +120,7 @@ def collection_names(evaluator: object, given: Mapping[str, Json]) -> dict[str, 
     if unknown or missing:
         about = {role: collection.about for role, collection in declared.items()}
         raise EvaluationContractError(
-            f"collections: expected the roles {sorted(declared)}"
+            f"collections: expected {sorted(declared)}"
             + (f", unknown {unknown}" if unknown else "")
             + (f", missing {described(missing, about)}" if missing else "")
         )
@@ -463,6 +326,8 @@ def check_class(cls: object) -> type:
         raise EvaluationContractError(
             f"{label} does not implement evaluate(): it inherits the abstract one of its base"
         )
+    for method in ("evaluate", "check", "extra_metrics"):
+        _check_takes_nothing(label, method, inspect.getattr_static(cls, method))
     for attribute in DECLARED:
         value = inspect.getattr_static(cls, attribute, None)
         if hasattr(type(value), "__get__"):
@@ -490,6 +355,19 @@ def check_class(cls: object) -> type:
     except EvaluationContractError as exc:
         raise EvaluationContractError(f"{label}.{exc}") from None
     return cls
+
+
+def _check_takes_nothing(label: str, name: str, method: object) -> None:
+    """Raise unless k4opt can call ``method`` with nothing but the instance: found when the class
+    is loaded, not once everything before it ran."""
+    if inspect.isfunction(method):
+        try:
+            inspect.signature(method).bind(None)
+        except TypeError:
+            raise EvaluationContractError(
+                f"{label}.{name} must be written as def {name}(self): what an evaluator reads are "
+                "attributes, such as self.events and self.workdir"
+            ) from None
 
 
 @dataclass(frozen=True, slots=True)
@@ -539,7 +417,7 @@ class Declaration:
         return cls(
             evaluator.name,
             evaluator.version,
-            getattr(evaluator, "stage", None),
+            declared_stage(evaluator),
             None if metrics is None else {key: metric.unit for key, metric in metrics.items()},
             None if artifacts is None else tuple(artifacts),
             declared_roles(evaluator),
@@ -565,7 +443,7 @@ class Declaration:
                 name: {
                     "many": role.many,
                     "stage": role.stage,
-                    "metrics": tuple(role.metrics),
+                    "metrics": role.metrics,
                     "artifacts": role.artifacts,
                 }
                 for name, role in self.roles.items()
@@ -674,7 +552,7 @@ def _roles(value: object, where: str, error: type[K4OptError]) -> dict[str, Role
         return None
     roles: dict[str, Role] = {}
     for name, item in _mapping(value, f"{where}: roles", error).items():
-        if not _role_name(name):  # as declared_roles() refuses it of a live evaluator
+        if not is_name(name):  # as declared_roles() refuses it of a live evaluator
             raise error(
                 f"{where}: roles: {name!r} must be a Python identifier such as signal, not a "
                 "keyword"
@@ -684,7 +562,7 @@ def _roles(value: object, where: str, error: type[K4OptError]) -> dict[str, Role
         try:
             roles[name] = Role(  # which checks each field as a declared role's
                 many=cast(bool, entry.get("many")),
-                metrics=cast(tuple[str, ...], entry.get("metrics")),
+                metrics=cast(Mapping[str, str], entry.get("metrics")),
                 artifacts=cast(tuple[str, ...], entry.get("artifacts")),
                 stage=cast(str | None, entry.get("stage")),
             )

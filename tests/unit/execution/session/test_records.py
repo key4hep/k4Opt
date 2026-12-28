@@ -16,7 +16,6 @@ import yaml
 from k4opt import program
 from k4opt.evaluation import (
     Artifact,
-    EvaluationRequest,
     Result,
 )
 from k4opt.execution import EvaluationSession, RunError
@@ -33,6 +32,7 @@ from tests.support.evaluators import (
     cell_count,
     parameter_echo,
 )
+from tests.support.given import request_of
 from tests.support.problems import statistics
 from tests.support.simulation import events_with
 from tests.unit.execution.session.conftest import (
@@ -89,10 +89,10 @@ def test_the_record_does_not_depend_on_the_order_the_tasks_ran_in(
     seen: list[bool] = []
 
     class Echo(parameter_echo()):  # type: ignore[misc]
-        def evaluate(self, request: EvaluationRequest) -> Any:
+        def evaluate(self) -> Any:
             # every evaluator reads the geometry task, so the geometry is there in any order
-            seen.append(request.inputs["geometry"].is_file())
-            return super().evaluate(request)
+            seen.append(request_of(self).inputs["geometry"].is_file())
+            return super().evaluate()
 
     session = EvaluationSession.open(problem_file, [cell_count(), Echo], judgings=[judging])
     first = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
@@ -299,10 +299,10 @@ def plotting(**declared: str) -> type[Any]:
     class Plotting(cell_count()):  # type: ignore[misc]
         artifacts = declared or {"histogram": HISTOGRAM}
 
-        def evaluate(self, request: EvaluationRequest) -> Any:
-            measured = super().evaluate(request)
-            assert request.workdir is not None
-            histogram = request.workdir / "histogram.json"
+        def evaluate(self) -> Any:
+            measured = super().evaluate()
+            assert self.workdir is not None
+            histogram = self.workdir / "histogram.json"
             histogram.write_text(json.dumps([3, 2, 4]))
             return Result(measured, artifacts={"histogram": histogram})
 
@@ -436,7 +436,7 @@ def test_a_file_that_changes_after_it_was_made_leaves_no_summary(
     class Meddling(parameter_echo()):  # type: ignore[misc]
         """Measures the candidate after the sample was measured, and changes one of its files."""
 
-        def evaluate(self, request: EvaluationRequest) -> Any:
+        def evaluate(self) -> Any:
             sample = "samples/gamma"
             files = {
                 "histogram": accepted(run_dir, f"{sample}/evaluators/test.cell_count")
@@ -445,7 +445,7 @@ def test_a_file_that_changes_after_it_was_made_leaves_no_summary(
             }
             with files[changed].open("ab") as handle:
                 handle.write(b"more")
-            return super().evaluate(request)
+            return super().evaluate()
 
     session = EvaluationSession.open(problem_file, [plotting(), Meddling])
     with pytest.raises(RunError, match=re.escape(message)):
@@ -460,11 +460,11 @@ def test_a_hashed_file_whose_stat_changed_but_not_its_bytes_is_unchanged(
     declare(problem_file, ["test.cell_count", "test.parameter_echo"], [CELLS, ECHO])
 
     class Touching(parameter_echo()):  # type: ignore[misc]
-        def evaluate(self, request: EvaluationRequest) -> Any:
+        def evaluate(self) -> Any:
             own = accepted(run_dir, "samples/gamma/evaluators/test.cell_count")
             histogram = own / "histogram.json"
             histogram.write_bytes(histogram.read_bytes())  # rewritten as it was: hashed again
-            return super().evaluate(request)
+            return super().evaluate()
 
     outcome = EvaluationSession.open(problem_file, [plotting(), Touching]).evaluate(
         {RADIUS: 450.0}, run_dir, statistics(problem_file)
@@ -578,11 +578,11 @@ def test_a_geometry_changed_between_two_samples_simulates_no_further_and_leaves_
     class Editing(cell_count()):  # type: ignore[misc]
         """Edits the candidate's geometry while it measures the first sample."""
 
-        def evaluate(self, request: EvaluationRequest) -> Any:
+        def evaluate(self) -> Any:
             if not fake.calls[1:]:  # only gamma is simulated yet
                 copied = accepted(run_dir, "geometry") / "compact" / "det_v1" / "tracker.xml"
                 copied.write_text(copied.read_text().replace("450.0*mm", "500.0*mm"))
-            return super().evaluate(request)
+            return super().evaluate()
 
     session = EvaluationSession.open(problem_file, [Editing])
     message = "geometry/compact/det_v1/tracker.xml changed after it was made"

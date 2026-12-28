@@ -31,6 +31,7 @@ from k4opt.jsonio import publish
 from k4opt.optimization import load_study
 from k4opt.problem.contract import check_bindings
 from k4opt.workspace import ROOT_MARKER, find_root
+from tests.support.given import given
 from tests.support.simulation import (
     COLLECTION,
     Event,
@@ -489,7 +490,7 @@ def measure(root: Path, monkeypatch: pytest.MonkeyPatch, *events: Event) -> Any:
         collections={"hits": COLLECTION, "particles": "MCParticles"},
         inputs={"simulation": file},
     )
-    return conclude(evaluator.evaluate(request), metric_units(evaluator) or {})
+    return conclude(given(evaluator, request).evaluate(), metric_units(evaluator) or {})
 
 
 def event(*hits: tuple[float, float], converted: bool = False) -> Event:

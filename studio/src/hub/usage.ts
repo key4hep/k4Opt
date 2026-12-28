@@ -88,10 +88,15 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
     const { name, artifacts, metrics } = role;
     const writer = writerOf(role);
     if (writer && !reads.includes(writer)) reads.push(writer);
-    const quoted = (names: string[]) => names.map((name) => `“${name}”`).join(" and ");
     const needs = [
-      ...(artifacts.length > 0 ? [`writes ${quoted(artifacts)}`] : []),
-      ...(metrics.length > 0 ? [`measures ${quoted(metrics)}`] : []),
+      ...(artifacts.length > 0
+        ? [`writes ${artifacts.map((each) => `“${each}”`).join(" and ")}`]
+        : []),
+      ...(metrics.length > 0
+        ? [
+            `measures ${metrics.map(({ name, unit }) => `“${name}”${unit === "1" ? "" : ` in ${unit}`}`).join(" and ")}`,
+          ]
+        : []),
     ].join(" and ");
     const about = needs === "" ? "The evaluator to combine" : `An evaluator that ${needs}`;
     return `evaluator: ${writer ? nameInYaml(writer.key) : blank("roles", `${name}: evaluator`, "an evaluator", about, "name of an evaluator")}`;
@@ -110,7 +115,7 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
         }),
     ),
     ...mapping(
-      "roles",
+      "inputs",
       roles.flatMap((role) => {
         const { name, many } = role;
         const said =

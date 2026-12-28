@@ -910,7 +910,7 @@ EDITING = """
         x: float
         metrics = {"a": "mm", "b": "1/mm"}
 
-        def evaluate(self, request):
+        def evaluate(self):
             Path(os.environ["PYTEST_EDITED"]).write_text("go on, then stop")
             x = self.x
             return {"a": x, "b": 1 / x}

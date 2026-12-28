@@ -19,13 +19,7 @@ from itertools import pairwise
 
 import numpy as np
 
-from k4opt.evaluation import (
-    Evaluator,
-    Metric,
-    Role,
-    Setting,
-    Value,
-)
+from k4opt.evaluation import Evaluator, Metric, Results, Setting, Value
 
 REPLICAS = 400  # how often the signal is drawn again: the uncertainty is good to 4 %
 
@@ -52,10 +46,8 @@ class Separation(Evaluator):
         "Accepts values of one variable up to a cut: the first bin edge at which enough of the "
         "signal events are kept."
     )
-    roles = {
-        "signal": Role(artifacts=("histogram",), about="The sample to keep"),
-        "background": Role(artifacts=("histogram",), about="The sample to reject"),
-    }
+    signal = Results(artifacts=("histogram",), about="The sample to keep")
+    background = Results(artifacts=("histogram",), about="The sample to reject")
     signal_efficiency: float = Setting(above=0, max=1, about="Share of the signal to keep, 0 to 1")
     metrics = {
         "background_rejection": Metric("1", about="Share of the background events above the cut"),
@@ -65,7 +57,7 @@ class Separation(Evaluator):
 
     def _histogram(self, item):
         try:
-            data = json.loads(item.artifacts["histogram"].path.read_text())
+            data = json.loads(item.artifacts["histogram"].read_text())
             edges, counts = data["edges"], data["counts"]
             under, over = data["underflow"], data["overflow"]
             if (
@@ -92,10 +84,9 @@ class Separation(Evaluator):
             self.invalid(f"{item.label}: empty histogram")
         return edges, counts, over
 
-    def evaluate(self, request):
-        (signal,), (background,) = request.roles["signal"], request.roles["background"]
-        edges, s, signal_overflow = self._histogram(signal)
-        bedges, b, background_overflow = self._histogram(background)
+    def evaluate(self):
+        edges, s, signal_overflow = self._histogram(self.signal)
+        bedges, b, background_overflow = self._histogram(self.background)
         if edges != bedges:
             self.fail("signal and background histograms need identical bin edges")
         # the events beyond the last edge are one more bin, which the cut may not reach

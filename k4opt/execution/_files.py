@@ -314,7 +314,7 @@ def artifacts(task: TaskId, result: EvaluationResult, workdir: Path | None) -> d
             if resolved == own or not resolved.is_relative_to(own):
                 raise EvaluationContractError(
                     f"{where}: artifact {name!r} ({path}) is not in its own directory "
-                    f"{workdir}; write it in request.workdir"
+                    f"{workdir}; write it in self.workdir"
                 )
             made[name] = Made.file(task, name, resolved, hashed=True)
         except OSError as exc:

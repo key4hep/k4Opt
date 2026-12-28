@@ -14,15 +14,17 @@ from k4opt.evaluation import (
     Declaration,
     EvaluationContractError,
     Evaluator,
+    Events,
     Metric,
+    Results,
     Role,
     Setting,
     check_class,
-    collections_stage,
     declared_collections,
     declared_labels,
     metric_units,
 )
+from k4opt.evaluation.declaration import declared_stage
 from k4opt.frozen import thaw
 
 SELECTED = "selected.sum_weights"
@@ -35,7 +37,7 @@ class Plain(Evaluator):
     name = "test.plain"
     version = "1"
 
-    def evaluate(self, request: Any) -> Any:
+    def evaluate(self) -> Any:
         return {}
 
 
@@ -44,13 +46,12 @@ class Reader(Evaluator):
 
     name = "test.reader"
     version = "3"
-    stage = "simulation"
+    events = Events("simulation", hits="SimCalorimeterHit")
     metrics = {"ecal.rms": "mm", "cells": "1"}
     artifacts = {"histogram": "the widths, JSON", "plot": "a PNG"}
     threshold: float = Setting(0.1, unit="GeV")
-    collections = {"hits": Collection("SimCalorimeterHit")}
 
-    def evaluate(self, request: Any) -> Any:
+    def evaluate(self) -> Any:
         return {}
 
 
@@ -60,27 +61,24 @@ class Combined(Evaluator):
     name = "test.combined"
     version = "2"
     metrics = {"significance": "1"}
-    roles = {
-        "signal": Role(metrics=[SELECTED, GENERATED]),
-        "backgrounds": Role(many=True, metrics=[SELECTED]),
-        "plots": Role(artifacts=["histogram"]),
-        "events": Role(stage="simulation"),
-    }
+    signal = Results(metrics={SELECTED: "1", GENERATED: "1"})
+    backgrounds = Results(many=True, metrics={SELECTED: "1"})
+    plots = Results(artifacts=["histogram"])
+    events = Events("simulation")
 
-    def evaluate(self, request: Any) -> Any:
+    def evaluate(self) -> Any:
         return {}
 
 
 class Empty(Evaluator):
-    """Declares empty metrics, artifacts and roles, which are not the same as none."""
+    """Declares empty metrics and artifacts, which are not the same as none."""
 
     name = "test.empty"
     version = "1"
     metrics: ClassVar[dict[str, str]] = {}
     artifacts: ClassVar[dict[str, str]] = {}
-    roles: ClassVar[dict[str, Role]] = {}
 
-    def evaluate(self, request: Any) -> Any:
+    def evaluate(self) -> Any:
         return {}
 
 
@@ -182,15 +180,17 @@ def test_what_depends_on_the_settings_is_declared_with_them() -> None:
     }
 
 
-@pytest.mark.parametrize("key", ["metrics", "artifacts"])
+@pytest.mark.parametrize(
+    ("key", "wanted"), [("metrics", "must say the unit"), ("artifacts", "must be a list of names")]
+)
 @pytest.mark.parametrize("is_left_out", [True, False])
-def test_a_recorded_role_says_what_it_reads(key: str, is_left_out: bool) -> None:
+def test_a_recorded_role_says_what_it_reads(key: str, wanted: str, is_left_out: bool) -> None:
     held: Any = thaw(Declaration.of(Combined).to_dict())
     if is_left_out:
         del held["roles"]["signal"][key]
     else:
         held["roles"]["signal"][key] = None
-    with pytest.raises(K4OptError, match=f"roles.signal: Role: {key} must be a list of names"):
+    with pytest.raises(K4OptError, match=f"roles.signal: {key} {wanted}"):
         Declaration.from_dict("test.combined", held, K4OptError)
 
 
@@ -206,14 +206,14 @@ def test_a_description_is_a_text(about: Any) -> None:
 def test_none_and_empty_declarations_stay_apart() -> None:
     plain, empty = Declaration.of(Plain), Declaration.of(Empty)
     assert (plain.metrics, plain.artifacts, plain.roles) == (None, None, None)
-    assert (empty.metrics, empty.artifacts, empty.roles) == ({}, (), {})
+    assert (empty.metrics, empty.artifacts, empty.roles) == ({}, (), None)
     assert plain.to_dict()["metrics"] is None and empty.to_dict()["metrics"] == ()
 
 
 def test_the_roles_of_a_declaration_keep_each_kind() -> None:
     roles = Declaration.of(Combined).roles
     assert roles is not None
-    assert roles["signal"] == Role(metrics=[SELECTED, GENERATED])
+    assert roles["signal"] == Role(metrics={SELECTED: "1", GENERATED: "1"})
     assert roles["backgrounds"].many and roles["plots"].artifacts == ("histogram",)
     assert roles["events"].stage == "simulation"
 
@@ -244,17 +244,14 @@ def test_a_title_and_labels_are_not_of_the_recorded_contract() -> None:
     assert declared_labels(titled) == {"Detector": ("ECAL",)}
 
 
-def test_the_collections_of_a_combined_evaluator_are_of_the_one_stage_its_roles_read() -> None:
-    hits = {"hits": Collection("SimCalorimeterHit")}
-    one = type("One", (Plain,), {"roles": {"a": Role(stage="simulation")}, "collections": hits})
-    assert collections_stage(one) == "simulation" and list(declared_collections(one)) == ["hits"]
-    results = type("Results", (Plain,), {"roles": {"a": Role()}, "collections": hits})
-    with pytest.raises(EvaluationContractError, match="read from the file of a stage"):
-        declared_collections(results)
-    roles = {"a": Role(stage="simulation"), "b": Role(stage="reconstruction")}
-    both = type("Both", (Plain,), {"roles": roles, "collections": hits})
-    with pytest.raises(EvaluationContractError, match="have the roles read one stage"):
-        declared_collections(both)
+def test_the_collections_of_an_evaluator_are_those_of_all_its_inputs() -> None:
+    inputs = {
+        "one": Events("simulation", hits="SimCalorimeterHit"),
+        "other": Events("reconstruction", pfos="ReconstructedParticle"),
+    }
+    both = type("Both", (Plain,), inputs)
+    assert list(declared_collections(both)) == ["hits", "pfos"]
+    assert declared_stage(both) is None  # it measures the candidate, not each sample
 
 
 class RefusedError(K4OptError):
@@ -277,8 +274,11 @@ def _written() -> dict[str, Any]:
         (lambda d: d["metrics"][0].update(unit=" "), "metrics[0].unit must be a nonblank"),
         (lambda d: d.update(artifacts=["a#b"]), "artifacts: 'a#b' must start with"),
         (lambda d: d["roles"]["signal"].update(many="no"), "many must be True or False"),
-        (lambda d: d["roles"]["signal"].update(metrics=["a/b"]), "metrics: 'a/b' must start with"),
-        (lambda d: d["roles"]["events"].update(metrics=[SELECTED]), "reads no metrics"),
+        (
+            lambda d: d["roles"]["signal"].update(metrics={"a/b": "1"}),
+            "metrics: 'a/b' must start with",
+        ),
+        (lambda d: d["roles"]["events"].update(metrics={SELECTED: "1"}), "reads no metrics"),
         (lambda d: d.update(roles=[]), "roles must be a mapping"),
         # the names a live evaluator may give its roles, no other
         (lambda d: d["roles"].update({"bad-role": d["roles"]["signal"]}), "'bad-role' must be"),

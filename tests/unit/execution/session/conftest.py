@@ -31,6 +31,7 @@ from tests.support.evaluators import (
     yields,
 )
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
+from tests.support.given import request_of
 from tests.support.problems import add_targets, judging
 from tests.support.simulation import COLLECTION, events_with
 from tests.support.studies import evaluation_study
@@ -156,12 +157,12 @@ class Spy(cell_count()):  # type: ignore[misc]
     checked = Log()
     evaluated = Log()
 
-    def check(self, request: Any) -> None:
-        self.checked.append(request)
+    def check(self) -> None:
+        self.checked.append(request_of(self))
 
-    def evaluate(self, request: Any) -> Any:
-        self.evaluated.append(request)
-        return super().evaluate(request)
+    def evaluate(self) -> Any:
+        self.evaluated.append(request_of(self))
+        return super().evaluate()
 
 
 def spied(problem_file: Path) -> Path:
@@ -279,7 +280,7 @@ def combined(problem_file: Path, **changes: Any) -> dict[str, Any]:
         },
         "significance": {
             # in another order than the evaluator declares them, which does not matter
-            "roles": {
+            "inputs": {
                 "backgrounds": {"samples": ["zz", "ww"], "evaluator": "test.yields"},
                 "signal": {"sample": "sig", "evaluator": "test.yields"},
             },

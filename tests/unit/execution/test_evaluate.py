@@ -20,7 +20,6 @@ from k4opt.evaluation import (
     EvaluationFailed,
     EvaluationInvalid,
     EvaluationRecord,
-    EvaluationRequest,
     EvaluationResult,
     Evaluator,
     Mean,
@@ -33,6 +32,7 @@ from k4opt.evaluation import (
 from k4opt.problem import CandidateError, ProblemSpec, parse_problem
 from tests.support.evaluate import evaluate_candidate
 from tests.support.evaluators import Log, fresh
+from tests.support.given import request_of
 from tests.support.problems import judging, optimization
 
 CELL = "ecal_cell_size"
@@ -51,8 +51,8 @@ class Toy(Evaluator):
         {"a.rms": Value(1.5, 0.1), "a.cells": 50}, diagnostics={"extra": Value(3, unit="1")}
     )
 
-    def evaluate(self, request: EvaluationRequest) -> Returned:
-        self.calls.append(request)
+    def evaluate(self) -> Returned:
+        self.calls.append(request_of(self))
         if isinstance(self.returned, Verdict):
             raise self.returned
         return self.returned
@@ -114,6 +114,7 @@ def test_success_builds_request_and_record(spec: ProblemSpec, tmp_path: Path) ->
     assert request.inputs["geometry"] == geometry
     # each evaluator writes in a directory of its own, created for the call
     # its own directory: that of the attempt it ran as, in its binding's
+    assert request.workdir is not None
     assert request.workdir.parent == tmp_path / "evaluators" / Toy.name / "attempts"
     assert request.workdir.is_dir()
     assert record.result == EvaluationResult.valid(
@@ -310,9 +311,9 @@ def test_invalid_ends_the_evaluation_through_an_except_and_keeps_what_it_is_give
         artifacts = {"fit": "the last step of the fit"}
         given: ClassVar[dict[str, Any]] = {"a.cells": 50}
 
-        def evaluate(self, request: EvaluationRequest) -> Returned:
-            assert request.workdir is not None
-            path = request.workdir / "fit.txt"
+        def evaluate(self) -> Returned:
+            assert self.workdir is not None
+            path = self.workdir / "fit.txt"
             path.write_text("step 7")
             try:
                 diagnostics = {"chi2": Value(9.5, unit="1")}
@@ -347,7 +348,7 @@ def test_the_mean_of_no_events_makes_the_result_invalid_and_does_not_stop_a_stud
 
 def test_an_exception_of_the_evaluator_is_the_cause_of_what_is_raised(spec: ProblemSpec) -> None:
     class Broken(Toy):
-        def evaluate(self, request: EvaluationRequest) -> Returned:
+        def evaluate(self) -> Returned:
             raise RuntimeError("bug")
 
     with pytest.raises(EvaluationContractError, match="failed: RuntimeError: bug") as info:
@@ -357,7 +358,7 @@ def test_an_exception_of_the_evaluator_is_the_cause_of_what_is_raised(spec: Prob
 
 def test_non_result_return_is_rejected(spec: ProblemSpec) -> None:
     class Wrong(Toy):
-        def evaluate(self, request: EvaluationRequest) -> Returned:
+        def evaluate(self) -> Returned:
             return None  # type: ignore[return-value]
 
     with pytest.raises(EvaluationContractError, match="or a Result, got NoneType"):

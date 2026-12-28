@@ -44,7 +44,7 @@ class Probe(Evaluator):
     failed_below: float = 0.0
     metrics = {"a": "mm", "b": "1/mm"}
 
-    def evaluate(self, request):
+    def evaluate(self):
         x = self.x
         told = json.loads(os.environ["PYTEST_K4OPT_LOSSES"])
         count = Path(told["dir"]) / f"{x}.count"

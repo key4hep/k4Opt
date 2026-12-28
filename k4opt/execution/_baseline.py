@@ -445,7 +445,7 @@ class Baseline:
                 f"{', '.join(other or changed)}, read by a stage or an evaluator, is not the file "
                 f"{'earlier candidates read' if other else 'it read'}; the candidates of a session "
                 "read the same files (an evaluator that has a program make it should let it write "
-                "to request.workdir)"
+                "to self.workdir)"
             )
 
     def remember_observed(self, inputs: Mapping[str, Json]) -> None:

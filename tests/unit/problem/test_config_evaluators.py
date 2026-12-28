@@ -85,7 +85,7 @@ def combined(doc: dict[str, Any], roles: object, **entry: Any) -> dict[str, Any]
     ``roles`` (and the keys ``entry``)."""
     doc = two_samples(doc)
     doc["evaluators"]["sep"] = {"implementation": "evaluators/separation.py:Separation"} | entry
-    doc["evaluators"]["sep"]["roles"] = roles
+    doc["evaluators"]["sep"]["inputs"] = roles
     return doc
 
 
@@ -116,7 +116,7 @@ def test_a_role_reads_evaluations_and_stages_of_samples(doc: dict[str, Any]) -> 
     assert sep.roles["backgrounds"][1] == Reference("pion", stage="simulation")
     assert [i.label for i in sep.reads] == [f"gamma/{SHOWER}", f"pion/{SHOWER}", "pion/simulation"]
     # normalized: every item on its own
-    assert problem.to_dict()["evaluators"]["sep"]["roles"]["signal"] == [  # type: ignore[index]
+    assert problem.to_dict()["evaluators"]["sep"]["inputs"]["signal"] == [  # type: ignore[index]
         {"sample": "gamma", "evaluator": SHOWER}
     ]
     assert parse_problem(problem.to_dict()) == problem
@@ -134,67 +134,67 @@ def test_a_sample_only_a_role_reads_is_used(doc: dict[str, Any]) -> None:
 @pytest.mark.parametrize(
     ("roles", "entry", "message"),
     [
-        ({}, {}, "evaluators.sep.roles: must name at least one role"),
-        ([], {}, "evaluators.sep.roles: must be a mapping, got list"),
-        ({"signal": []}, {}, "evaluators.sep.roles.signal: must reference at least one"),
+        ({}, {}, "evaluators.sep.inputs: must name at least one input"),
+        ([], {}, "evaluators.sep.inputs: must be a mapping, got list"),
+        ({"signal": []}, {}, "evaluators.sep.inputs.signal: must reference at least one"),
         (
             {"signal": {"sample": "gamma"}},
             {},
-            "evaluators.sep.roles.signal: needs exactly one of 'evaluator' (its evaluation) and "
+            "evaluators.sep.inputs.signal: needs exactly one of 'evaluator' (its evaluation) and "
             "'stage' (its file)",
         ),
         (
             {"signal": {"evaluator": SHOWER}},
             {},
-            f"evaluators.sep.roles.signal: evaluator {SHOWER!r} measures gamma, pion; name one "
+            f"evaluators.sep.inputs.signal: evaluator {SHOWER!r} measures gamma, pion; name one "
             "with sample:, or several with samples:",
         ),
         (
             {"signal": {"stage": "simulation"}},
             {},
-            "evaluators.sep.roles.signal: needs exactly one of 'sample' and 'samples'",
+            "evaluators.sep.inputs.signal: needs exactly one of 'sample' and 'samples'",
         ),
         (
             {"signal": {"sample": "gamma", "samples": ["pion"], "evaluator": SHOWER}},
             {},
-            "evaluators.sep.roles.signal: needs exactly one of 'sample' and 'samples'",
+            "evaluators.sep.inputs.signal: needs exactly one of 'sample' and 'samples'",
         ),
         (
             {"signal": {"sample": "gamma", "evaluator": SHOWER, "unit": "1"}},
             {},
-            "evaluators.sep.roles.signal: unknown key(s) ['unit']",
+            "evaluators.sep.inputs.signal: unknown key(s) ['unit']",
         ),
         (
             {"signal": {"samples": [], "evaluator": SHOWER}},
             {},
-            "evaluators.sep.roles.signal.samples: must list at least one sample",
+            "evaluators.sep.inputs.signal.samples: must list at least one sample",
         ),
         (
             {"signal": [{"sample": "gamma", "evaluator": SHOWER}, "gamma"]},
             {},
-            "evaluators.sep.roles.signal[1]: must be a mapping, got str",
+            "evaluators.sep.inputs.signal[1]: must be a mapping, got str",
         ),
         (
             {"signal": {"samples": ["gamma", "gamma"], "evaluator": SHOWER}},
             {},
-            f"evaluators.sep.roles.signal: gamma/{SHOWER} is given twice in this role, so the "
+            f"evaluators.sep.inputs.signal: gamma/{SHOWER} is given twice to this input, so the "
             "evaluator would read it twice; give it once",
         ),
         (
             {"signal": {"sample": "neutron", "evaluator": SHOWER}},
             {},
-            "evaluators.sep.roles.signal: the problem has no sample 'neutron'; its samples are "
+            "evaluators.sep.inputs.signal: the problem has no sample 'neutron'; its samples are "
             "gamma, pion",
         ),
         (
             {"signal": {"sample": "gamma", "evaluator": "calo.other"}},
             {},
-            "evaluators.sep.roles.signal: the problem has no evaluator 'calo.other'",
+            "evaluators.sep.inputs.signal: the problem has no evaluator 'calo.other'",
         ),
         (
             {"signal": {"sample": "gamma", "evaluator": "sep"}},
             {},
-            "evaluators.sep.roles.signal: evaluator 'sep' measures the candidate, not a sample; "
+            "evaluators.sep.inputs.signal: evaluator 'sep' measures the candidate, not a sample; "
             "remove sample: or samples:",
         ),
         (
@@ -205,21 +205,21 @@ def test_a_sample_only_a_role_reads_is_used(doc: dict[str, Any]) -> None:
         (
             {"signal": {"sample": "gamma", "stage": "analysis"}},
             {},
-            "evaluators.sep.roles.signal.stage: must be one of ['generation', 'simulation', "
+            "evaluators.sep.inputs.signal.stage: must be one of ['generation', 'simulation', "
             "'reconstruction']",
         ),
         (
             {"signal": {"sample": "gamma", "stage": "generation"}},
             {},
-            "evaluators.sep.roles.signal: gamma/generation is fired inside "
+            "evaluators.sep.inputs.signal: gamma/generation is fired inside "
             "samples.gamma.simulation and makes no file of its own; read "
             "samples.gamma.simulation instead",
         ),
         (
             {"signal": {"sample": "gamma", "evaluator": SHOWER}},
             {"stage": "simulation"},
-            "evaluators.sep: a combined evaluator (roles:) reads no stage of its own, so it takes "
-            "no stage; its roles name what it reads",
+            "evaluators.sep: an evaluator with inputs: measures the candidate, so it takes no "
+            "stage; its inputs name what it reads",
         ),
         (
             {"signal": {"sample": "gamma", "evaluator": SHOWER}},
@@ -230,7 +230,7 @@ def test_a_sample_only_a_role_reads_is_used(doc: dict[str, Any]) -> None:
             {"signal": {"sample": "gamma", "evaluator": SHOWER}},
             {"collections": {"hits": "X"}},
             "evaluators.sep.collections: collections are read from the file of the stage the "
-            "evaluator, or a role of it, reads",
+            "evaluator, or an input of it, reads",
         ),
     ],
 )
@@ -243,7 +243,7 @@ def chained(doc: dict[str, Any]) -> dict[str, Any]:
     doc = combined(doc, {"signal": {"sample": "gamma", "evaluator": SHOWER}})
     sep = doc["evaluators"].pop("sep")
     for name, reads in (("score", "merit"), ("merit", "sep")):
-        doc["evaluators"][name] = {"roles": {"of": {"evaluator": reads}}}
+        doc["evaluators"][name] = {"inputs": {"of": {"evaluator": reads}}}
     doc["evaluators"]["sep"] = sep
     return doc
 
@@ -273,7 +273,7 @@ def test_a_reference_to_a_stage_names_its_sample() -> None:
 
 def test_evaluators_that_read_each_other_are_refused_with_the_circle(doc: dict[str, Any]) -> None:
     doc = chained(doc)
-    doc["evaluators"]["sep"]["roles"]["back"] = {"evaluator": "score"}
+    doc["evaluators"]["sep"]["inputs"]["back"] = {"evaluator": "score"}
     with pytest.raises(ProblemConfigError, match="read each other in a circle") as refused:
         parse_problem(doc)
     circle = str(refused.value).rpartition(": ")[2].split(" -> ")
@@ -289,7 +289,7 @@ def test_a_role_reads_an_evaluation_of_a_sample_its_evaluator_measures(
     doc["evaluators"]["calo.other"] = {"stage": "simulation", "samples": ["pion"]}
     reject(
         doc,
-        f"evaluators.sep.roles.signal: evaluator {SHOWER!r} does not measure 'pion'; it measures "
+        f"evaluators.sep.inputs.signal: evaluator {SHOWER!r} does not measure 'pion'; it measures "
         "gamma",
     )
 
@@ -300,9 +300,9 @@ def test_a_role_reads_a_stage_its_sample_defines(doc: dict[str, Any]) -> None:
     assert parse_problem(doc)  # a file: it is read
     doc["evaluators"][SHOWER]["samples"] = ["gamma"]
     del doc["samples"]["pion"]["simulation"]
-    doc["evaluators"]["sep"]["roles"] = {"events": {"sample": "pion", "stage": "simulation"}}
+    doc["evaluators"]["sep"]["inputs"] = {"events": {"sample": "pion", "stage": "simulation"}}
     reject(
         doc,
-        "evaluators.sep.roles.events: sample pion defines no simulation stage; add "
+        "evaluators.sep.inputs.events: sample pion defines no simulation stage; add "
         "samples.pion.simulation",
     )

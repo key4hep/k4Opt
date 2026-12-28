@@ -50,9 +50,9 @@ GATED = """
         x: float  # the candidate's value, which it sets
         metrics = {"a": "mm", "b": "1/mm"}
 
-        def evaluate(self, request):
+        def evaluate(self):
             told = json.loads(os.environ["PYTEST_K4OPT_GATE"])
-            run = request.workdir.parents[3].name  # <trial>/evaluators/test.trade_off/attempts/<a>
+            run = self.workdir.parents[3].name  # <trial>/evaluators/test.trade_off/attempts/<a>
             marks = Path(told["marks"])
             unfinished = marks / f".{run}"  # a test may read it as soon as it is there
             unfinished.write_text(str(os.getpid()))

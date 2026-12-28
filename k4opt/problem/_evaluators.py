@@ -36,7 +36,7 @@ _KEYS = (
     "samples",
     "collections",
     "settings",
-    "roles",
+    "inputs",
     "required",
     "timeout",
     "data",
@@ -77,7 +77,7 @@ def _evaluators(raw: object, samples: list[str]) -> tuple[EvaluatorSpec, ...]:
             raise _fail(path, f"{binding!r} names a step k4opt runs itself; reserved: {reserved}")
         evaluators.append(_binding(binding, item, path, samples))
     for entry in evaluators:  # once all are known: a role may read a later one
-        _check_roles(entry, f"evaluators.{entry.binding}.roles", evaluators, samples)
+        _check_roles(entry, f"evaluators.{entry.binding}.inputs", evaluators, samples)
     try:
         evaluations(samples, evaluators)
     except CycleError as exc:
@@ -88,13 +88,13 @@ def _evaluators(raw: object, samples: list[str]) -> tuple[EvaluatorSpec, ...]:
 
 def _binding(binding: str, raw: object, path: str, samples: list[str]) -> EvaluatorSpec:
     m = _mapping(raw, path, _KEYS)
-    if "roles" in m:
+    if "inputs" in m:
         others = [key for key in ("stage", "samples") if key in m]
         if others:
             raise _fail(
                 path,
-                f"a combined evaluator (roles:) reads no stage of its own, so it takes no "
-                f"{', '.join(others)}; its roles name what it reads",
+                f"an evaluator with inputs: measures the candidate, so it takes no "
+                f"{', '.join(others)}; its inputs name what it reads",
             )
     stage = _choice(m["stage"], f"{path}.stage", STAGE_TYPES) if "stage" in m else None
     return EvaluatorSpec(
@@ -105,7 +105,7 @@ def _binding(binding: str, raw: object, path: str, samples: list[str]) -> Evalua
             _collections(m["collections"], f"{path}.collections") if "collections" in m else {}
         ),
         samples=_measured(m, path, stage, samples),
-        roles=_roles(m["roles"], f"{path}.roles") if "roles" in m else {},
+        roles=_roles(m["inputs"], f"{path}.inputs") if "inputs" in m else {},
         required=_required(m["required"], f"{path}.required") if "required" in m else False,
         timeout=_seconds(m["timeout"], f"{path}.timeout") if "timeout" in m else None,
         implementation=(
@@ -136,7 +136,7 @@ _DATA_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 def _data(raw: object, path: str) -> dict[str, str]:
     """The files an evaluator reads beyond the stages it is given, by the name it reads each under
-    (``request.data[name]``): a file or a directory, written as a reconstruction's ``data`` is
+    (``self.data[name]``): a file or a directory, written as a reconstruction's ``data`` is
     (relative to the workspace root, absolute, ``~`` or ``$VARIABLE``)."""
     named = _mapping(raw, path, tuple(raw) if isinstance(raw, Mapping) else ())
     found = {}
@@ -193,7 +193,7 @@ def _roles(raw: object, path: str) -> dict[str, tuple[Reference, ...]]:
     m = _mapping(raw, path, tuple(raw) if isinstance(raw, Mapping) else ())
     if not m:
         raise _fail(
-            path, "must name at least one role; an evaluator without roles measures the candidate"
+            path, "must name at least one input; leave it out if the evaluator reads nothing"
         )
     roles: dict[str, tuple[Reference, ...]] = {}
     for role, value in m.items():
@@ -209,7 +209,7 @@ def _roles(raw: object, path: str) -> dict[str, tuple[Reference, ...]]:
                 if item in items:
                     raise _fail(
                         at,
-                        f"{item.label} is given twice in this role, so the evaluator would read "
+                        f"{item.label} is given twice to this input, so the evaluator would read "
                         "it twice; give it once",
                     )
                 items.append(item)

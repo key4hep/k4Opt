@@ -682,14 +682,14 @@ describe("what is said of an entry", () => {
         for (const each of catalog.evaluators)
           for (const role of each.roles) {
             role.evaluator = null;
-            role.metrics = ["shower_width"];
+            role.metrics = [{ name: "shower_width", unit: "mm" }];
           }
       }),
     );
     const alone = of("calo.separation", without);
     expect(alone.text).toContain("evaluator: <an evaluator>");
     expect(alone.blanks.map(({ about }) => about)).toContain(
-      "An evaluator that writes “histogram” and measures “shower_width”",
+      "An evaluator that writes “histogram” and measures “shower_width” in mm",
     );
 
     // a setting says what to write for its type

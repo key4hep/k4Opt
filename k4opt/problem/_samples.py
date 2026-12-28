@@ -348,7 +348,7 @@ def _check_pipeline(
         if evaluator.collections and evaluator.stage is None and not reads_file:
             raise _fail(
                 f"evaluators.{evaluator.binding}.collections",
-                "collections are read from the file of the stage the evaluator, or a role of it, "
+                "collections are read from the file of the stage the evaluator, or an input of it, "
                 "reads; add its stage",
             )
         for sample in evaluator.samples:
@@ -365,7 +365,7 @@ def _check_pipeline(
                 if item.stage is None or item.sample is None:
                     continue
                 stages = samples[item.sample].stages
-                where = f"evaluators.{evaluator.binding}.roles.{role}"
+                where = f"evaluators.{evaluator.binding}.inputs.{role}"
                 if item.stage not in stages:
                     raise _fail(
                         where,
@@ -423,7 +423,7 @@ def _check_sample(
     if not evaluators and not read:
         raise _fail(
             where,
-            "is measured by no evaluator; list it in the samples of one, have a role read one of "
+            "is measured by no evaluator; list it in the samples of one, have an input read one of "
             "its stages, or remove it",
         )
     used: set[str] = set()
@@ -450,6 +450,6 @@ def _check_sample(
                 )
             raise _fail(
                 places[name].path,
-                "is not used: no evaluator of the sample reads it, no role, and no stage that "
+                "is not used: no evaluator of the sample reads it, no input, and no stage that "
                 f"runs{hint}",
             )

@@ -259,7 +259,7 @@ def test_types_written_as_text_are_read_too(tmp_path: Path) -> None:
         "class Postponed(Evaluator):\n"
         '    name, version = "demo.postponed", "1"\n'
         '    x: float = Setting(unit="mm")\n\n'
-        "    def evaluate(self, request):\n"
+        "    def evaluate(self):\n"
         "        return {}\n"
     )
     cls = load_evaluator(f"{file}:Postponed")
@@ -440,7 +440,7 @@ def test_the_class_has_no_value_of_a_setting() -> None:
 
 
 def test_check_must_be_a_method() -> None:
-    its = {"name": "demo.x", "version": "1", "evaluate": lambda self, request: {}, "check": True}
+    its = {"name": "demo.x", "version": "1", "evaluate": lambda self: {}, "check": True}
     with pytest.raises(EvaluationContractError, match=r"Odd\.check must be a method"):
         check_class(type("Odd", (Evaluator,), its))
 
@@ -448,7 +448,7 @@ def test_check_must_be_a_method() -> None:
 @pytest.mark.parametrize("method", ["evaluate", "check", "extra_metrics"])
 @pytest.mark.parametrize("kind", [classmethod, staticmethod])
 def test_a_method_that_would_not_see_the_settings_is_refused(method: str, kind: Any) -> None:
-    its = {"name": "demo.blind", "version": "1", "evaluate": lambda self, request: {}}
+    its = {"name": "demo.blind", "version": "1", "evaluate": lambda self: {}}
     blind = type("Blind", (Evaluator,), its | {method: kind(lambda *_: {})})
     said = rf"Blind\.{method} would not see the settings.*remove the @{kind.__name__}"
     with pytest.raises(EvaluationContractError, match=said):
@@ -476,7 +476,7 @@ def test_a_base_that_keeps_k4opt_from_its_subclasses_is_refused() -> None:
         def __init_subclass__(cls) -> None:
             pass
 
-    its = {"name": "demo.x", "version": "1", "evaluate": lambda self, request: {}}
+    its = {"name": "demo.x", "version": "1", "evaluate": lambda self: {}}
     with pytest.raises(EvaluationContractError, match=r"must call super\(\)\.__init_subclass__"):
         check_class(type("Listed", (Registry,), its))
 
@@ -487,7 +487,7 @@ def test_an_evaluator_is_no_dataclass_of_its_own() -> None:
         name, version = "demo.again", "1"
         cut: float = Setting(unit="GeV", above=0)
 
-        def evaluate(self, request: Any) -> Any:
+        def evaluate(self) -> Any:
             return {}
 
     with pytest.raises(EvaluationContractError, match="remove @dataclass"):

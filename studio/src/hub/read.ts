@@ -166,7 +166,7 @@ export interface Evaluator extends Item {
     many: boolean;
     stage: string | null;
     /** The metrics and files it needs of an evaluator. */
-    metrics: string[];
+    metrics: { name: string; unit: string }[];
     artifacts: string[];
     /** The evaluator of k4OptHub that has them, as k4opt found it. */
     evaluator: string | null;
@@ -418,7 +418,10 @@ function evaluator(value: unknown, where: string): Evaluator {
         name: text(found.name, at),
         many: flag(found.many),
         stage: optional(found.stage, at, text),
-        metrics: each(found, "metrics", at, text),
+        metrics: each(found, "metrics", at, (needed, where) => {
+          const { name, unit } = fields(needed, where);
+          return { name: text(name, where), unit: text(unit, where) };
+        }),
         artifacts: each(found, "artifacts", at, text),
         evaluator: optional(found.evaluator, at, text),
         about: optional(found.about, at, text),

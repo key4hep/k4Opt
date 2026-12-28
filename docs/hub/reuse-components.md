@@ -16,7 +16,7 @@ evaluators:
   calo.energy_resolution:
     implementation: evaluators/calorimetry/energy_resolution.py:EnergyResolution
     collections: {hits: ECalBarrelModuleThetaMerged}
-    roles:
+    inputs:
       energies:
         samples: [gamma_1gev, gamma_2gev, gamma_5gev, gamma_10gev, gamma_20gev, gamma_50gev, gamma_100gev, gamma_150gev]
         stage: simulation

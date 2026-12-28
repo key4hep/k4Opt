@@ -8,19 +8,20 @@ change in this file only, the simulation does not have to run again:
 
 import numpy as np
 
-from k4opt.evaluation import Collection, Evaluator, Mean
+from k4opt.evaluation import Collection, Evaluator, Events, Mean
 
 
 class PhotonShower(Evaluator):
     name = "photon_shower"  # as in problems/example.yaml
     version = "1"  # count up when you change what a metric means
-    stage = "simulation"  # read the events after the simulation
 
-    # What to read from each event. The problem says which hits; the particles have a default.
-    collections = {
-        "hits": Collection("SimCalorimeterHit"),
-        "particles": Collection("MCParticle", default="MCParticles"),
-    }
+    # What to read: the events after the simulation, and of each event these collections. The
+    # problem says which hits; the particles have a default.
+    events = Events(
+        "simulation",
+        hits="SimCalorimeterHit",
+        particles=Collection("MCParticle", default="MCParticles"),
+    )
 
     # What is measured, with its unit ("1" for a plain number). A study uses these names.
     metrics = {
@@ -30,10 +31,10 @@ class PhotonShower(Evaluator):
         # "energy_in_cells": "GeV",
     }
 
-    def evaluate(self, request):
+    def evaluate(self):
         values = {metric: [] for metric in self.metrics}
 
-        for event in self.events(request):
+        for event in self.events:
             # The photon that was shot, as the simulation knows it: the truth.
             photon = next(p for p in event.particles if p.getGeneratorStatus() == 1)
             if photon.isDecayedInTracker():

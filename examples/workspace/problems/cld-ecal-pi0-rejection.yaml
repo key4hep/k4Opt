@@ -76,7 +76,7 @@ evaluators:
 
   pi0_rejection:
     implementation: evaluators/separation.py:Separation
-    roles:
+    inputs:
       signal:
         sample: gamma_50gev
         evaluator: calo.shower_shape

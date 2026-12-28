@@ -5,22 +5,21 @@ An evaluator is a Python class that measures a candidate. For a walk-through, se
 `k4opt.evaluation`.
 
 ```python
-from k4opt.evaluation import Collection, Evaluator, Mean, Setting
+from k4opt.evaluation import Evaluator, Events, Mean, Setting
 
 
 class CellCount(Evaluator):
     name = "demo.cell_count"
     version = "1"
-    stage = "simulation"
-    collections = {"hits": Collection("SimCalorimeterHit")}
+    events = Events("simulation", hits="SimCalorimeterHit")
     metrics = {"ecal.cells": "1"}
 
     threshold: float = Setting(unit="GeV", min=0)
 
-    def evaluate(self, request):
+    def evaluate(self):
         cells = [
             len({hit.getCellID() for hit in event.hits if hit.getEnergy() >= self.threshold})
-            for event in self.events(request)
+            for event in self.events
         ]
         return {"ecal.cells": Mean(cells)}  # the mean over the events ± its standard error
 ```
@@ -28,8 +27,8 @@ class CellCount(Evaluator):
 ## Class attributes
 
 An evaluator is a subclass of `Evaluator`. Only `name`, `version` and `evaluate` are required. These
-attributes are plain data on the class; every other attribute with a type is a
-[setting](#settings).
+attributes are plain data on the class. What it reads are its [inputs](#inputs), and every other
+attribute with a type is a [setting](#settings).
 
 | Attribute | Meaning |
 | --- | --- |
@@ -39,18 +38,56 @@ attributes are plain data on the class; every other attribute with a type is a
 | `about` | How it measures, in one or two sentences: what is compared, which events are left out. Shown in Studio with the results. |
 | `labels` | Group → list of labels, such as `{"Detector": ["ECAL"]}`. What k4OptHub sorts evaluators by; k4opt itself takes any. |
 | `required` | `True` for a check that should decide whether a candidate is valid, such as one for overlaps. k4OptHub then shows it with `required: true`; k4opt itself goes by the problem file. |
-| `stage` | The stage it reads (`simulation`, `reconstruction`). Omit for an evaluator that reads no stage. |
-| `collections` | Role → `Collection(type, default=None)`. The type is an EDM4hep type without `edm4hep::` (`"SimCalorimeterHit"`), or a link (`"Link<ReconstructedParticle,MCParticle>"`). The problem names the collection of each role; a `default` makes that optional. For a combined evaluator, the collections of the stage its roles read. |
 | `metrics` | Metric → unit (`"1"` for dimensionless), or `Metric(unit, about="...")` to also say what the metric is. A name holds letters, digits, `.`, `_` and `-`. Every valid result returns all of them, so that all candidates are compared by the same metrics in the same units. |
 | `artifacts` | Name → description of the files a valid result returns. |
-| `roles` | For combined evaluators: role → `Role(metrics=..., artifacts=..., many=False, stage=None)`. |
 
-`Setting`, `Collection` and `Role` take `about="..."`, what to put there in a few words
+Settings, inputs and `Collection` take `about="..."`, what to put there in a few words
 (`"Number of layers"`). k4opt repeats it when one is missing or wrong, and k4OptHub shows it.
 
 The `about` of the evaluator and of its metrics are recorded with a study and shown to everyone who
 opens it. They are texts for readers: changing one changes no result and needs no new `version`.
 Like any other change of the evaluator's file, a new text cannot come between a study and its `--resume`.
+
+## Inputs
+
+An input is an attribute that says what the evaluator reads. In `evaluate`, it is what was read:
+
+```python
+events = Events("simulation", hits="SimCalorimeterHit")  # self.events: the events of a sample
+energies = Events("simulation", many=True, hits="SimCalorimeterHit")  # several samples
+signal = Results(metrics={"efficiency": "1"}, artifacts=("histogram",))  # another evaluator
+geometry = Geometry()  # self.geometry: the path of the candidate's compact file
+```
+
+| Input | Meaning |
+| --- | --- |
+| `Events(stage, many=False, **collections)` | The events of a stage (`"generation"`, `"simulation"`, `"reconstruction"`). Each collection gets a name and its EDM4hep type without `edm4hep::` (`"SimCalorimeterHit"`), or a link (`"Link<ReconstructedParticle,MCParticle>"`). The problem says what the collection is called in its detector. `Collection(type, default="MCParticles")` makes that optional. |
+| `Results(metrics={}, artifacts=(), many=False)` | What another evaluator measured. `metrics` gives the unit you expect of each; another unit is refused before anything runs. |
+| `Geometry()` | The candidate's compact file. |
+
+With `many=True`, the input is a tuple.
+
+**What an evaluator measures follows from its inputs.** If `Events` of one sample is all it reads
+(besides `Geometry`), it measures each sample on its own. Otherwise it measures the candidate, and the
+problem says under [`inputs:`](problem.md#evaluators) what each input reads
+([Combine samples](../guides/combine-samples.md)).
+
+| `Events` give | Meaning |
+| --- | --- |
+| `for event in self.events` | One event at a time, with its collections as attributes (`event.hits`), all from that event. |
+| `.path` | The file. |
+| `.name` | The sample's name. |
+| `.count`, `.seed` | The number of events and the seed of the stage. `None` where k4opt does not know it, such as the seed of a file the problem gives. |
+| `.properties` | The sample's `properties`, such as a cross section. |
+| `.collections` | Name → the collection's name in this detector. |
+
+| `Results` give | Meaning |
+| --- | --- |
+| `self.signal["efficiency"]` | A declared metric, with `.value`, `.uncertainty` and `.unit`. |
+| `.artifacts["histogram"]` | The path of a declared file. |
+| `.evaluator`, `.sample`, `.label` | Who measured it, and which sample (`None`: the candidate). |
+| `.settings` | The settings it was measured with. |
+| `.count`, `.seed`, `.properties` | Of the sample it measured. |
 
 ## Settings
 
@@ -87,8 +124,8 @@ refused if it was given in another unit: π/6 rad is 29.999999999999996 deg.
 
 | Method | Meaning |
 | --- | --- |
-| `evaluate(self, request)` | Required. Returns a result (below). |
-| `check(self, request)` | Optional, for what types and limits cannot say, such as one setting that must be below another. Called before anything of a candidate runs. Call `self.reject("why")` to reject a candidate it cannot measure; raise `EvaluationContractError` for a mistake in the problem. Must be cheap: no files, no physics. |
+| `evaluate(self)` | Required. Returns a result (below). |
+| `check(self)` | Optional, for what types and limits cannot say, such as one setting that must be below another. Called before anything of a candidate runs. Call `self.reject("why")` to reject a candidate it cannot measure; raise `EvaluationContractError` for a mistake in the problem. Must be cheap: it has the settings, and the names, numbers of events, seeds and properties of the inputs, but no files or values yet. |
 | `extra_metrics(self)` | Optional: more `{metric: unit}`, for metric names that depend on settings (a resolution at each listed energy). It may not read a setting that a parameter sets: all candidates must have the same metrics. |
 
 An evaluator has no `__init__`: k4opt creates it with its settings. Prepare what you need in
@@ -100,31 +137,18 @@ would count for the next. k4opt stops a study whose evaluator changes a list, di
 It does not check numbers or other objects on the class, such as histograms, nor
 long NumPy arrays inside a list or dict, nor the module's own variables.
 
-If the evaluator draws random numbers, seed them from `request.seed`, so that the study gives the same
-values again. For a combined evaluator, one that reads no stage, or a stage given as a file, it is
-`None`, with which most generators give other values each time: use a fixed number there.
+If the evaluator draws random numbers, seed them from `self.seed`, so that the study gives the same
+values again.
 
-Helpers of `Evaluator`:
+What `self` offers besides inputs and settings:
 
 | Helper | Meaning |
 | --- | --- |
-| `self.events(request)` | Iterates over the events of the stage's file; each event has the declared collections as attributes (`event.hits`), all from that event. In a combined evaluator, `self.events(request, item)` for an item of a role that reads a stage. |
+| `self.workdir` | The directory to write files in; only in `evaluate`. |
+| `self.seed` | The seed of the sample it measures; 0 if it measures the candidate, or the problem gives the file. |
+| `self.data["calibration"]` | The path of a file the problem gives under `data:`. |
 | `self.invalid("why", result)` | Ends the evaluation as `invalid`: it ran, but the candidate gives no usable measurement. `result` is optional: whatever `evaluate` could have returned, kept for you to look at. |
 | `self.fail("why")` | Ends the evaluation as `failed`: something went wrong (a bad file, an unexpected event). |
-
-## The request
-
-`EvaluationRequest` fields:
-
-| Field | Meaning |
-| --- | --- |
-| `collections` | Role → collection name. |
-| `inputs` | Stage → path of its output (`inputs["simulation"]`), and `inputs["geometry"]`, the candidate's compact file. |
-| `workdir` | A directory to write artifacts in. |
-| `events`, `seed` | The events and seed of the stage it reads; `seed` is `None` if it reads none, or a stage given as a file. |
-| `properties` | The sample's `properties`. |
-| `roles` | For combined evaluators: role → tuple of `RoleInput` (`sample`, `measurements`, `artifacts`, `events`, `seed`, `settings`). `sample`, `events` and `seed` are `None` for an evaluator that measures the candidate. |
-| `data` | Name → path of the `data` files the problem gives it. |
 
 To read files directly: `read_events`, `read_collection`, `available_collections` and
 `count_events` (all in `k4opt.evaluation`).
@@ -165,7 +189,7 @@ Return a `Result` to record more than the metrics, or to return files:
 return Result(
     {"ecal.cells": Mean(cells)},
     diagnostics={"energy_layer_1": Mean(energies, unit="GeV"), "fit_chi2": Value(9.5, unit="1")},
-    artifacts={"histogram": request.workdir / "histogram.json"},
+    artifacts={"histogram": self.workdir / "histogram.json"},
 )
 ```
 

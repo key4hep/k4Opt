@@ -590,7 +590,7 @@ def test_a_study_stops_when_its_evaluator_module_is_reloaded(
 
 UNITS = """
     import os
-    from k4opt.evaluation import Evaluator
+    from k4opt.evaluation import Evaluator, Events, Results
 
     class Probe(Evaluator):
         name, version = "test.trade_off", "1"
@@ -601,7 +601,7 @@ UNITS = """
             "b": "1/mm",
         }
 
-        def evaluate(self, request):
+        def evaluate(self):
             x = self.x
             return {"a": x, "b": 1 / x}
 """
@@ -620,7 +620,7 @@ def test_a_study_does_not_resume_with_metrics_in_other_units(
 
 ARTIFACTS = """
     import os
-    from k4opt.evaluation import Evaluator, Result
+    from k4opt.evaluation import Evaluator, Events, Result, Results
 
     class Probe(Evaluator):
         name, version = "test.trade_off", "1"
@@ -629,10 +629,10 @@ ARTIFACTS = """
         # the same code, configured where it is imported to name its file otherwise
         artifacts = {os.environ.get("PYTEST_K4OPT_ARTIFACT", "plot"): "a and b"}
 
-        def evaluate(self, request):
+        def evaluate(self):
             x = self.x
             (name,) = self.artifacts
-            path = request.workdir / "plot.txt"
+            path = self.workdir / "plot.txt"
             path.write_text(f"{x} {1 / x}")
             return Result({"a": x, "b": 1 / x}, artifacts={name: path})
 """
@@ -1084,17 +1084,17 @@ def test_a_trial_directory_of_no_trial_refuses_the_resume(
 # --- files the problem names -----------------------------------------------------------------
 
 FILE_SIZE = """
-    from k4opt.evaluation import Evaluator
+    from k4opt.evaluation import Evaluator, Events, Results
 
     class Probe(Evaluator):
         name, version = "test.file_size", "1"
-        stage = "generation"
+        events = Events("generation")
         x: float  # the candidate's value, which it sets
         metrics = {"generation.bytes": "B"}
 
-        def evaluate(self, request):
+        def evaluate(self):
             x = self.x
-            return {"generation.bytes": request.inputs["generation"].stat().st_size + x / 1000}
+            return {"generation.bytes": self.events.path.stat().st_size + x / 1000}
 """
 
 
@@ -1240,7 +1240,7 @@ COMBINED_CHANGES: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
         "samples changed",
     ),
     "role": (
-        lambda d: d["evaluators"][1]["roles"].update(
+        lambda d: d["evaluators"][1]["inputs"].update(
             backgrounds={"samples": ["sig", "bkg"], "evaluator": "test.yields"}
         ),
         "evaluators changed",
@@ -1249,7 +1249,7 @@ COMBINED_CHANGES: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
 
 ROLES = """
     import os
-    from k4opt.evaluation import Evaluator, Role
+    from k4opt.evaluation import Evaluator, Events, Results
 
     class Probe(Evaluator):
         name, version = "test.toy_significance", "1"
@@ -1257,9 +1257,10 @@ ROLES = """
         metrics = {"expected_significance": "1"}
         # the same code, configured where it is imported to read another metric
         metric = os.environ.get("PYTEST_K4OPT_METRIC", "selected.sum_weights")
-        roles = {"signal": Role(metrics=[metric]), "backgrounds": Role(many=True)}
+        signal = Results(metrics={metric: "1"})
+        backgrounds = Results(many=True)
 
-        def evaluate(self, request):
+        def evaluate(self):
             return {"expected_significance": 1.0}
 """
 
@@ -1291,10 +1292,10 @@ def test_a_study_does_not_resume_with_other_roles_declared(
     probe = evaluator_from(tmp_path / "e", "roles", ROLES)
     run(combined_problem, output, 1, seed=1, evaluators=[probe, yields()])
     declared = summary(output, 0)["implementations"]["significance"]["roles"]
-    assert declared["signal"]["metrics"] == ["selected.sum_weights"]
+    assert declared["signal"]["metrics"] == {"selected.sum_weights": "1"}
     monkeypatch.setenv("PYTEST_K4OPT_METRIC", "generated.sum_weights")
     other = evaluator_from(tmp_path / "f", "roles", ROLES)  # the same bytes, other roles
-    with pytest.raises(OptimizationError, match="evaluator 'significance' declares other roles"):
+    with pytest.raises(OptimizationError, match="evaluator 'significance' declares other inputs"):
         run(combined_problem, output, 1, resume=True, evaluators=[other, yields()])
 
 

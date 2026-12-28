@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from k4opt.evaluation import EvaluationRequest, Evaluator, Measurement, Returned, Value
+from k4opt.evaluation import Evaluator, Measurement, Returned, Value
 from k4opt.execution import EvaluationSession
 from k4opt.problem import MetricRef
 from k4opt.problem.plan import Kind, evaluator_task, stage_task
@@ -44,7 +44,7 @@ class Exact(Evaluator):
     version = "1"
     metrics = {EXACT: "1", SUM: "1"}
 
-    def evaluate(self, request: EvaluationRequest) -> Returned:
+    def evaluate(self) -> Returned:
         return {EXACT: Value(BIG, 3), SUM: 0.1 + 0.2}
 
 

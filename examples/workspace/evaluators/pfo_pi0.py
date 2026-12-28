@@ -7,7 +7,7 @@ a problem names it (``implementation: evaluators/pfo_pi0.py:PfoPi0``)::
     k4opt optimize examples/workspace/studies/cld-pi0-grid.yaml --workers 12 \\
         --output runs/cld-pi0-grid
 
-``stage = "reconstruction"``: k4opt runs the gun, ``ddsim`` and the reconstruction (``k4run``)
+``Events("reconstruction")``: k4opt runs the gun, ``ddsim`` and the reconstruction (``k4run``)
 first. The evaluator reads the particle-flow objects (Pandora's), the generated particles and the
 links between them, and keeps the events whose pion decayed into two photons, neither converted
 in the tracker and each of at least ``min_energy``:
@@ -23,7 +23,7 @@ It measures the reconstruction as configured, not the cells alone: Pandora's set
 for CLD's cells. It is a demonstration, not a validated pi0 identification.
 """
 
-from k4opt.evaluation import Collection, Efficiency, Evaluator, Mean, Metric, Setting
+from k4opt.evaluation import Collection, Efficiency, Evaluator, Events, Mean, Metric, Setting
 
 PHOTON, PI0 = 22, 111  # PDG codes
 
@@ -77,14 +77,14 @@ class PfoPi0(Evaluator):
         "Uses the pions that decayed into two photons, neither converted in the tracker and each "
         "of at least the minimum energy."
     )
-    stage = "reconstruction"
     # the particle-flow objects the problem names; the generated particles and the links between
     # the two, which CLD's reconstruction writes under these names
-    collections = {
-        "pfos": Collection("ReconstructedParticle", about="Particle-flow objects"),
-        "particles": Collection("MCParticle", default="MCParticles"),
-        "links": Collection("Link<ReconstructedParticle,MCParticle>", default="RecoMCTruthLink"),
-    }
+    events = Events(
+        "reconstruction",
+        pfos=Collection("ReconstructedParticle", about="Particle-flow objects"),
+        particles=Collection("MCParticle", default="MCParticles"),
+        links=Collection("Link<ReconstructedParticle,MCParticle>", default="RecoMCTruthLink"),
+    )
     # a photon below this energy, generated or reconstructed, is not one of the pair asked about
     min_energy: float = Setting(unit="GeV", min=0, about="Photons below this energy are left out")
     metrics = {
@@ -97,9 +97,9 @@ class PfoPi0(Evaluator):
         ),
     }
 
-    def evaluate(self, request):
+    def evaluate(self):
         resolved, photons_found = [], []
-        for event in self.events(request):
+        for event in self.events:
             primaries = [p for p in event.particles if p.getGeneratorStatus() == 1]
             if len(primaries) != 1 or primaries[0].getPDG() != PI0:
                 self.fail("expected one generated neutral pion per event")

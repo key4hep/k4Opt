@@ -151,7 +151,7 @@ def render_outcome(outcome: RunOutcome, out: TextIO) -> None:
         print(f"evaluator:   {name}: {result.status}", file=out)
         if task.id.sample is None and (roles := evaluations[task.id.name]["roles"]):
             reads = "; ".join(f"{role} {', '.join(items)}" for role, items in roles.items())
-            print(f"roles:       {reads}", file=out)
+            print(f"inputs:      {reads}", file=out)
         declared = implementations[task.id.name]["metrics"] or ()
         metrics = {entry["metric"] for entry in declared}
         for m in result.measurements:
