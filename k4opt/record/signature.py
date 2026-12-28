@@ -9,7 +9,8 @@ output itself, which an earlier run of that stage may have made otherwise, as a 
 not deterministic does), the same files the problem names for it (by content), the same program
 of the stack (its executable, by content, and the interpreter it runs in), the same software (the
 build of the stack, the system and the variables: :class:`k4opt.software.Software`, by its
-``id``), and the same k4opt code. The
+``id``), and the same code of k4opt that runs stages
+(:func:`k4opt.revision.stage_fingerprint`). The
 sample a stage belongs to, its time limit, how many workers ran it and where its files and its
 program are play no part (the record says where): a stage of another sample or another candidate
 with the same signature made the same events (as far as the program is deterministic for a seed).
@@ -114,8 +115,8 @@ def stage_document(
     configures it): what it ``reads`` by name (``geometry``: :func:`geometry_identity`; a stage:
     the :func:`made_identity` of its output, or the :func:`given_identity` of its file), the
     ``files`` the problem names for it by key (size and SHA-256), the size and SHA-256 of the
-    ``program`` it runs, the id of the ``software`` it runs on and the SHA-256 of k4opt's
-    code."""
+    ``program`` it runs, the id of the ``software`` it runs on and the SHA-256 of
+    k4opt's code that runs stages."""
     definition = _plain(stage.to_dict())
     assert isinstance(definition, dict)
     definition.pop("timeout", None)  # how long it may take, not what it makes

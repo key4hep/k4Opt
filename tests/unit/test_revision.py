@@ -12,6 +12,7 @@ import pytest
 import k4opt
 from k4opt import geometry, revision
 from k4opt.revision import (
+    NO_STAGE_CODE,
     GitInfo,
     Origin,
     checkout_of,
@@ -20,6 +21,7 @@ from k4opt.revision import (
     code_unchanged,
     origin_of,
     source_digest,
+    stage_fingerprint,
     tracked_revision,
     web_address,
 )
@@ -48,6 +50,17 @@ def test_an_edit_a_new_file_or_a_rename_changes_the_digest(tmp_path: Path) -> No
     (package / "sub" / "mod.py").rename(package / "sub" / "other.py")
     renamed = source_digest(package)
     assert len({before, edited, added, renamed}) == 4
+
+
+def test_the_code_of_the_stages_leaves_out_only_what_no_stage_runs(tmp_path: Path) -> None:
+    files = {f"{at}/a.py": "x = 1\n" for at in ("pkg", "pkg/hub", "pkg/ddsim", "pkg/ddsim/hub")}
+    package = write_tree(tmp_path, files) / "pkg"
+    before = source_digest(package, without=("hub",))
+    (package / "hub" / "a.py").write_text("x = 2\n")
+    assert source_digest(package, without=("hub",)) == before != source_digest(package)
+    (package / "ddsim" / "hub" / "a.py").write_text("x = 2\n")  # only one directly in it
+    assert source_digest(package, without=("hub",)) != before
+    assert stage_fingerprint() == source_digest(Path(k4opt.__file__).parent, NO_STAGE_CODE)
 
 
 def test_the_running_code_is_identified_by_its_files() -> None:

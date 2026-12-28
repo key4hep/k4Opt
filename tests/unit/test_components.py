@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from k4opt.revision import NO_STAGE_CODE
+
 PACKAGE = Path(__file__).resolve().parents[2] / "k4opt"
 # each component may use only those before it
 ORDER = (
@@ -56,6 +58,26 @@ def test_a_component_uses_only_those_before_it_and_their_non_private_modules(
             elif len(parts) > 2 and parts[2].startswith("_"):
                 wrong.append(f"{path.relative_to(PACKAGE)}: {name} (a private module)")
     assert wrong == []
+
+
+def test_nothing_that_runs_a_stage_imports_what_its_signature_leaves_out() -> None:
+    assert all((PACKAGE / name / "__init__.py").is_file() for name in NO_STAGE_CODE)
+    seen, wrong = set(), []
+    # its commands are those of the whole program, and run a stage only through the rest
+    pending = [p for p in sorted((PACKAGE / "execution").rglob("*.py")) if p.name != "cli.py"]
+    while pending:
+        path = pending.pop()
+        if path in seen or not path.is_file():
+            continue
+        seen.add(path)
+        for name in imports(path):
+            parts = name.split(".")[1:]
+            if parts and parts[0] in NO_STAGE_CODE:
+                wrong.append(f"{path.relative_to(PACKAGE)}: {name}")
+            for depth in range(len(parts) + 1):  # importing a.b.c runs a and a.b first
+                module = PACKAGE.joinpath(*parts[:depth])
+                pending += [module / "__init__.py", module.with_suffix(".py")]
+    assert wrong == [] and PACKAGE / "ddsim" / "run.py" in seen
 
 
 def test_only_the_visualization_imports_plotly_and_nothing_optuna_plots() -> None:

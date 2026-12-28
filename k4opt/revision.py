@@ -20,7 +20,7 @@ import shutil
 import subprocess
 import tempfile
 import urllib.parse
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -381,8 +381,9 @@ def _way(path: str, top: Path) -> list[str]:
     return [*(link for link in links if Path(link).is_relative_to(top)), at]
 
 
-def source_digest(directory: Path) -> str:
-    """SHA-256 over the relative path and the content of every ``.py`` file below ``directory``.
+def source_digest(directory: Path, without: Collection[str] = ()) -> str:
+    """SHA-256 over the relative path and the content of every ``.py`` file below ``directory``,
+    but for those in the directories ``without`` directly in it.
 
     Equal for two copies of the same files wherever they are; any edit, added or renamed file
     changes it. Raises the :class:`OSError` of a filesystem that fails to list a directory of it,
@@ -398,6 +399,8 @@ def source_digest(directory: Path) -> str:
     files: dict[str, str] = {}
     for top, directories, names in os.walk(directory, onerror=refuse):
         directories.sort()
+        if top == str(directory):
+            directories[:] = [name for name in directories if name not in without]
         for name in names:
             path = Path(top, name)
             if not name.endswith(".py") or not is_file(path):
@@ -425,6 +428,19 @@ def code_fingerprint() -> str:
     when the files have moved on.
     """
     return source_digest(Path(__file__).parent)
+
+
+NO_STAGE_CODE = ("hub", "init", "optimization", "publication", "visualization")
+"""The components that nothing which runs a stage imports: they say which candidates are evaluated
+and what is made of the results. A new component counts as code of the stages until it is here."""
+
+
+@functools.cache
+def stage_fingerprint() -> str:
+    """The :func:`source_digest` of the part of k4opt that can change what a stage makes, taken
+    when :func:`code_fingerprint` is: a change of the rest (a plot, an export, a strategy) leaves a
+    simulation what it was, to be reused."""
+    return source_digest(Path(__file__).parent, without=NO_STAGE_CODE)
 
 
 def code_unchanged() -> bool:

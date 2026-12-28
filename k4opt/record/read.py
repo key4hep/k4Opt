@@ -1070,14 +1070,14 @@ def _check_signatures(
     signature is what the record says the stage was made from: its definition, the geometry and
     the stages it read (each by its signature and the output it read), the files the problem
     names for it, the program it ran, the software
-    and k4opt's code; its SHA-256 is that of its document. A blocked stage, and one given as a
-    file, has none."""
+    and k4opt's code that runs stages; its SHA-256 is that of its document. A blocked stage, and one
+    given as a file, has none."""
     samples = cast(Mapping[str, Mapping[str, Any]], record["samples"])  # checked by _samples
     geometry = _mapping(record.get("geometry"), "geometry")
     observed = _within(record, "environment", "observed")
     programs = _within(observed, "programs")
     software = _software(observed)
-    k4opt = _within(observed, "k4opt_source").get("sha256")
+    k4opt = _within(observed, "k4opt_source").get("stages")
     for task in plan.of(Kind.STAGE):
         assert task.id.sample is not None
         sample, name = task.id.sample, task.id.name

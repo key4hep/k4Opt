@@ -72,7 +72,7 @@ def test_a_stage_made_from_the_same_things_has_the_same_signature(
             "interpreter": ddsim["interpreter"],
         }
     )
-    assert document["k4opt"] == first["environment"]["observed"]["k4opt_source"]["sha256"]
+    assert document["k4opt"] == first["environment"]["observed"]["k4opt_source"]["stages"]
     assert document["software"] == first["environment"]["observed"]["software"]["id"]
 
 
