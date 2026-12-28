@@ -3,6 +3,7 @@ each stage's events and seed, and the seeds derived the same everywhere."""
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -12,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from k4opt.frozen import thaw
 from k4opt.problem import ProblemConfigError, Statistics, parse_problem
 from k4opt.problem.candidate import configure, unseeded, validate_candidate
 from k4opt.problem.statistics import (
@@ -22,7 +24,7 @@ from k4opt.problem.statistics import (
     probing,
     stage_seed,
 )
-from tests.support.problems import document, two_samples
+from tests.support.problems import GAMMA, PION, document, two_samples
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 
@@ -94,8 +96,8 @@ def test_each_stage_is_given_the_events_and_its_own_seed_of_the_study_s() -> Non
     samples = configure(given, values, statistics).samples
     gamma, pion = samples["gamma"].stages, samples["pion"].stages
     assert (gamma["simulation"].events, pion["simulation"].events) == (10, 20)
-    assert gamma["simulation"].seed == stage_seed(42, "gamma", "simulation")
-    assert gamma["reconstruction"].seed == stage_seed(42, "gamma", "reconstruction")
+    assert gamma["simulation"].seed == stage_seed(42, given.samples["gamma"], "simulation")
+    assert gamma["reconstruction"].seed == stage_seed(42, given.samples["gamma"], "reconstruction")
     assert gamma["reconstruction"].events is None  # every event of the simulation it reads
     assert (gamma["generation"].events, gamma["generation"].seed) == (None, None)  # ddsim's
     seeds = {gamma["simulation"].seed, pion["simulation"].seed, gamma["reconstruction"].seed}
@@ -120,31 +122,72 @@ def test_statistics_that_do_not_fit_are_refused_by_every_configuration() -> None
 
 
 def test_a_seed_is_the_same_in_every_process_and_lies_where_every_program_takes_it() -> None:
-    here = [
+    seeds = [
         stage_seed(seed, sample, "simulation", r)
         for seed in (0, 42)
-        for sample in ("a", "b")
+        for sample in (GAMMA, PION)
         for r in (0, 1, 2)
     ]
+    assert len(set(seeds)) == len(seeds)
+    assert all(1 <= seed <= REPLICATES for seed in seeds)  # never 0, within 31 bits
     code = (
+        "import json, sys; from k4opt.problem.models import Sample, Stage; "
         "from k4opt.problem.statistics import stage_seed; "
-        "print([stage_seed(s, n, 'simulation', r) for s in (0, 42) for n in ('a', 'b') "
-        "for r in (0, 1, 2)])"
+        "gun = Stage('generation', 'gun', options=json.loads(sys.argv[1])); "
+        "print(stage_seed(42, Sample('any', {'generation': gun}), 'simulation'))"
     )
+    gun = json.dumps(thaw(GAMMA.stages["generation"].options))
     for hashing in ("0", "12345"):  # Python's own hashing plays no part
         path = os.pathsep.join([str(REPOSITORY), os.environ.get("PYTHONPATH", "")])
         environment = os.environ | {"PYTHONHASHSEED": hashing, "PYTHONPATH": path}
         done = subprocess.run(
-            [sys.executable, "-c", code],
+            [sys.executable, "-c", code, gun],
             env=environment,
             capture_output=True,
             text=True,
             check=True,
         )
-        assert done.stdout.strip() == str(here)
-    assert all(1 <= seed <= REPLICATES for seed in here)  # never 0, within 31 bits
-    # pinned: a record made today reads back with the seeds it holds
-    assert stage_seed(42, "gamma", "simulation") == 198592143
+        # pinned: a record made today reads back with the seeds it holds
+        assert int(done.stdout) == stage_seed(42, GAMMA, "simulation") == 1555778078
+
+
+def test_a_seed_follows_the_events_of_a_sample_and_nothing_else_of_it() -> None:
+    def seeds(name: str = "gamma", stage: str = "simulation", **changes: Any) -> int:
+        doc = measured(document())
+        doc["samples"] = {name: doc["samples"]["gamma"] | changes}
+        doc["evaluators"]["calo.single_particle_shower"].pop("samples", None)
+        return stage_seed(42, spec(doc).samples[name], stage)
+
+    gun: dict[str, Any] = document()["samples"]["gamma"]["generation"]  # type: ignore[index]
+    first = seeds()
+    # its name, title and properties, and how the events are simulated, play no part
+    assert seeds("photons", title="photons", properties={"origin": "gun"}) == first
+    assert seeds(simulation={"executor": "ddsim", "physics.list": "QGSP_BERT"}) == first
+    # the gun does, whatever the order of its keys
+    assert seeds(generation=dict(reversed(gun.items()))) == first
+    assert seeds(generation=gun | {"energy": {"value": 20, "unit": "GeV"}}) != first
+    # and so does the file that holds the events, however its path is spelled
+    file = seeds(generation={"file": "zh.hepmc"})
+    assert seeds(generation={"file": "./zh.hepmc"}) == file != first
+    assert seeds(generation={"file": "zz.hepmc"}) != file
+
+
+def test_the_candidates_that_vary_the_energy_of_the_gun_have_one_seed() -> None:
+    doc = measured(document())
+    del doc["samples"]["gamma"]["generation"]["energy"]
+    doc["parameters"]["energy"] = {
+        "type": "continuous",
+        "unit": "GeV",
+        "targets": {"generation": "energy"},
+    }
+    given = spec(doc)
+    statistics = Statistics(42, {"gamma": 3})
+    made = [
+        configure(given, {"ecal_cell_size": 6.0, "energy": energy}, statistics).samples["gamma"]
+        for energy in (5.0, 50.0)
+    ]
+    assert made[0].stages["generation"] != made[1].stages["generation"]
+    assert made[0].stages["simulation"] == made[1].stages["simulation"]
 
 
 def test_replicates_are_refused_where_another_seed_makes_no_new_events() -> None:

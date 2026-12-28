@@ -586,7 +586,7 @@ def test_stopping_while_a_stage_waits_for_its_twin_leaves_nothing_running_nor_wa
     assert stack.workers() == []
 
 
-def test_two_samples_alike_in_one_candidate_each_simulate_their_own_events_once(
+def test_two_samples_alike_in_one_candidate_are_simulated_once(
     tmp_path: Path, problem_file: Path, marks: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     document = yaml.safe_load(problem_file.read_text())
@@ -597,12 +597,12 @@ def test_two_samples_alike_in_one_candidate_each_simulate_their_own_events_once(
     outcomes = evaluated(
         problem_file, [RunRequest({RADIUS: 450.0}, tmp_path / "a", statistics(problem_file))]
     )
-    # each sample's seeds are its own: alike, they are two simulations, of other events
-    assert sorted(stack.started(marks)) == ["a.gamma", "a.twin"]
+    # the name plays no part in the seeds: alike, they are one simulation, of the same events
+    assert len(stack.started(marks)) == 1
     record = verified(outcomes["a"])
     stages = [record["samples"][name]["stages"]["simulation"] for name in ("gamma", "twin")]
-    assert not [stage for stage in stages if "reused" in stage]
-    assert stages[0]["signature"]["sha256"] != stages[1]["signature"]["sha256"]
+    assert ["reused" in stage for stage in stages].count(True) == 1
+    assert stages[0]["signature"]["sha256"] == stages[1]["signature"]["sha256"]
 
 
 def test_a_failure_while_waiting_stages_are_settled_stops_only_its_own_candidate(

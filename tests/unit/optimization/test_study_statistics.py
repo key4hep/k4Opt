@@ -31,7 +31,7 @@ from k4opt.problem.statistics import stage_seed
 from tests.support import simulation
 from tests.support.common import tree_digest
 from tests.support.evaluators import cell_count
-from tests.support.problems import ABOUT
+from tests.support.problems import ABOUT, GAMMA
 from tests.support.studies import (
     budget,
     evaluation_study,
@@ -195,7 +195,7 @@ def test_a_study_records_its_statistics_and_each_trial_the_stages_it_made_with_t
     assert document(output)["statistics"] == {"seed": 7, "events": {"gamma": 2}}
     assert summary(output, 0)["statistics"] == {"seed": 7, "events": {"gamma": 2}}
     made = definition(output)["definition"]
-    assert (made["events"], made["seed"]) == (2, stage_seed(7, "gamma", "simulation"))
+    assert (made["events"], made["seed"]) == (2, stage_seed(7, GAMMA, "simulation"))
     assert load_results(output).statistics == Statistics(7, {"gamma": 2})
 
 

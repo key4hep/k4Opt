@@ -15,7 +15,7 @@ from k4opt.problem.domains import check_domains, domain_of
 from k4opt.problem.models import Stage, StageDestination
 from k4opt.problem.plan import Kind, judged_plan, rejecting
 from k4opt.problem.statistics import stage_seed
-from tests.support.problems import statistics, two_samples
+from tests.support.problems import GAMMA, statistics, two_samples
 
 EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "workspace" / "problems"
 CLD = {
@@ -65,13 +65,13 @@ def test_a_reconstruction_is_seeded_from_the_study_and_a_replicate_derives_anoth
     given = statistics(problem, seed=42)
     stages = configure(problem, values, given).samples["gamma"].stages
     # each stage its own seed of the study's, in its definition and so its signature
-    assert stages["reconstruction"].seed == stage_seed(42, "gamma", "reconstruction")
-    assert stages["simulation"].seed == stage_seed(42, "gamma", "simulation")
+    assert stages["reconstruction"].seed == stage_seed(42, GAMMA, "reconstruction")
+    assert stages["simulation"].seed == stage_seed(42, GAMMA, "simulation")
     assert stages["reconstruction"].to_dict()["seed"] == stages["reconstruction"].seed
     assert stages["reconstruction"].seed != stages["simulation"].seed
     again = configure(problem, values, given, 1).samples["gamma"].stages  # new random numbers too
-    assert again["reconstruction"].seed == stage_seed(42, "gamma", "reconstruction", 1)
-    assert again["simulation"].seed == stage_seed(42, "gamma", "simulation", 1)
+    assert again["reconstruction"].seed == stage_seed(42, GAMMA, "reconstruction", 1)
+    assert again["simulation"].seed == stage_seed(42, GAMMA, "simulation", 1)
     assert again["reconstruction"].seed != stages["reconstruction"].seed
 
 

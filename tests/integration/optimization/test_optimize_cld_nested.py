@@ -128,11 +128,10 @@ def test_each_cell_size_is_judged_at_its_best_threshold_on_new_events(
         # judged by the study's own objectives, on new events
         judged = [o["metric"] for o in summary["criteria"]["objectives"]]
         assert (judged, summary["replicate"]) == (["pi0.resolved", "ecal_barrel.channels"], 1)
-        assert simulated["definition"]["seed"] == stage_seed(SEED, "pi0_50gev", "simulation", 1)
+        pi0 = results.study.problem.samples["pi0_50gev"]
+        assert simulated["definition"]["seed"] == stage_seed(SEED, pi0, "simulation", 1)
         # new random numbers of the reconstruction too
-        assert reconstructed["definition"]["seed"] == stage_seed(
-            SEED, "pi0_50gev", "reconstruction", 1
-        )
+        assert reconstructed["definition"]["seed"] == stage_seed(SEED, pi0, "reconstruction", 1)
         assert simulated["events_read"] == reconstructed["events_read"] == EVENTS
         assert reconstructed["definition"][THRESHOLD] == trial.candidate["ecal_mip_threshold"]
         run = output / f"trial-{trial.number:06d}"
@@ -149,7 +148,7 @@ def test_each_cell_size_is_judged_at_its_best_threshold_on_new_events(
                 stages[stage]["definition"]["seed"] for stage in ("simulation", "reconstruction")
             ]
             assert seeds == [
-                stage_seed(SEED, "pi0_50gev", stage) for stage in ("simulation", "reconstruction")
+                stage_seed(SEED, pi0, stage) for stage in ("simulation", "reconstruction")
             ]
             made.append("reused" not in stages["simulation"])
             assert "reused" not in stages["reconstruction"]

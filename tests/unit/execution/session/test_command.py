@@ -35,7 +35,7 @@ from tests.support.evaluators import (
     cell_count,
     fresh,
 )
-from tests.support.problems import EVENTS, SEED, add_targets
+from tests.support.problems import EVENTS, GAMMA, SEED, add_targets
 from tests.support.simulation import events_with
 from tests.support.studies import evaluation_study
 from tests.unit.execution.session.conftest import (
@@ -114,7 +114,7 @@ def test_a_dry_run_shows_what_the_candidate_sets_and_runs_nothing(
         "Statistics",
         "",
         "evaluation seed 42, replicate 0",
-        f"  gamma/simulation: 3 events, seed {stage_seed(SEED, 'gamma', 'simulation')}",
+        f"  gamma/simulation: 3 events, seed {stage_seed(SEED, GAMMA, 'simulation')}",
         "",
         "Configuration validated: the candidate's values, the arguments of every stage it runs, "
         "and every evaluator's settings and check(). ddsim checks the names and values of its own "
@@ -503,7 +503,7 @@ def test_the_preflight_request_has_the_conditions_the_evaluation_gets(
     assert len(spy.checked) == 1
     for checked in spy.checked:
         # those of the simulation it reads: the study's events, its seed of the study's
-        assert (checked.events, checked.seed) == (EVENTS, stage_seed(SEED, "gamma", "simulation"))
+        assert (checked.events, checked.seed) == (EVENTS, stage_seed(SEED, GAMMA, "simulation"))
         for field in ("settings", "events", "seed"):
             assert getattr(checked, field) == getattr(evaluated, field)
 

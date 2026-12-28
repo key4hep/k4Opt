@@ -20,7 +20,7 @@ from k4opt.record import SUMMARY_NAME, CheckedRecord
 from tests.support import simulation, stack
 from tests.support.common import accepted
 from tests.support.evaluators import reco_cells
-from tests.support.problems import SEED, statistics
+from tests.support.problems import GAMMA, SEED, statistics
 from tests.support.simulation import COLLECTION, events_with
 from tests.support.stack import install_k4run
 from tests.unit.execution.session.conftest import RADIUS, run_candidate
@@ -126,7 +126,7 @@ def test_a_reconstruction_draws_new_random_numbers_for_a_replicate(
             assert outcome.candidate.status == "valid"
             CheckedRecord.from_summary(session.spec, outcome.summary)  # its seed checked
     for name, replicate in (("a", 0), ("b", 1)):
-        seed = stage_seed(SEED, "gamma", "reconstruction", replicate)
+        seed = stage_seed(SEED, GAMMA, "reconstruction", replicate)
         stage = accepted(tmp_path / name, "samples/gamma/reconstruction")
         assert f"UniqueIDGenSvc().Seed = {seed}" in (stage / "k4opt.opts.py").read_text()
         assert properties((stage / "joboptions.txt").read_text())["UniqueIDGenSvc.Seed"] == seed
