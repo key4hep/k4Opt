@@ -1,4 +1,4 @@
-"""The files an evaluator reads beyond the stages (its ``data``): named by the problem, identified
+"""The files the settings of an evaluator name: identified
 by content when the session opens, handed to the evaluator, and watched, so that a calibration
 changed between two candidates stops the session rather than measure them on two calibrations."""
 
@@ -14,7 +14,6 @@ import yaml
 
 from k4opt.evaluation import EvaluationContractError
 from k4opt.execution import EvaluationSession, ProvenanceError
-from k4opt.problem import ProblemConfigError, parse_problem
 from k4opt.record import CheckedRecord, RecordError
 from tests.support import simulation
 from tests.support.evaluators import calibrated
@@ -22,7 +21,7 @@ from tests.support.problems import statistics
 from tests.support.simulation import COLLECTION
 from tests.unit.execution.session.conftest import RADIUS
 
-LABEL = "evaluators.test.calibrated.data"
+LABEL = "evaluators.test.calibrated.settings"
 
 
 def with_data(problem_file: Path, data: dict[str, Any]) -> Path:
@@ -31,7 +30,7 @@ def with_data(problem_file: Path, data: dict[str, Any]) -> Path:
         "test.calibrated": {
             "stage": "simulation",
             "collections": {"hits": COLLECTION},
-            "data": data,
+            "settings": data,
         }
     }
     problem_file.write_text(yaml.safe_dump(doc))
@@ -163,30 +162,54 @@ def test_data_that_is_not_there_is_refused_when_the_session_opens(
     problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     problem = with_data(problem_file, {"calibration": "data/missing.txt"})
-    with pytest.raises(EvaluationContractError, match=r"data\.calibration: .* is no file"):
+    with pytest.raises(EvaluationContractError, match=r"settings\.calibration: .* is no file"):
         EvaluationSession.open(problem, [calibrated()])
 
 
 @pytest.mark.parametrize(
-    ("data", "message"),
+    ("given", "message"),
     [
-        ({"calibration": "../outside.txt"}, "must not go up"),
-        ({"calibration": ""}, "must be a non-empty string"),
-        ({"cali-bration": "x"}, "must be a name"),
-        (["x"], "mapping"),
+        ("../outside.txt", r"settings\.calibration must not go up"),
+        ("", "calibration must not be blank"),
+        (3, "calibration must be a path, got 3"),
+        (None, "calibration must be a path, got None"),
+        (["x"], "calibration must be a path"),
     ],
 )
-def test_data_is_a_mapping_of_names_to_paths_of_the_workspace_or_absolute(
-    problem_file: Path, data: Any, message: str
+def test_a_file_is_a_path_of_the_workspace_or_absolute(
+    problem_file: Path, given: Any, message: str
 ) -> None:
+    with pytest.raises(EvaluationContractError, match=message):
+        EvaluationSession.open(with_data(problem_file, {"calibration": given}), [calibrated()])
+
+
+def test_no_parameter_sets_a_file(problem_file: Path, calibration: Path) -> None:
     doc = yaml.safe_load(with_data(problem_file, {}).read_text())
-    doc["evaluators"]["test.calibrated"]["data"] = data
-    with pytest.raises(ProblemConfigError, match=message):
-        parse_problem(doc)
+    doc["parameters"]["file"] = {
+        "type": "categorical",
+        "choices": [str(calibration), "other"],
+        "default": "other",
+        "targets": {"evaluators": {"test.calibrated": "calibration"}},
+    }
+    problem_file.write_text(yaml.safe_dump(doc))
+    with pytest.raises(EvaluationContractError, match="is a file, which no parameter can set"):
+        EvaluationSession.open(problem_file, [calibrated()])
 
 
-def test_data_is_written_back_as_the_problem_gives_it(problem_file: Path) -> None:
-    doc = yaml.safe_load(with_data(problem_file, {"calibration": "data/c.txt"}).read_text())
-    spec = parse_problem(doc)
-    written = spec.to_dict()["evaluators"]["test.calibrated"]  # type: ignore[index]
-    assert written["data"] == {"calibration": "data/c.txt"}
+def test_a_default_is_relative_to_the_workspace_too(
+    tmp_path: Path, problem_file: Path, calibration: Path, fake: simulation.FakeDdsim
+) -> None:
+    class Default(calibrated()):  # type: ignore[misc]
+        calibration: Path = Path("data/calibration.txt")
+
+        def extra_metrics(self) -> Any:
+            assert isinstance(self.calibration, Path) and self.tables is None
+            return {}
+
+    with EvaluationSession.open(with_data(problem_file, {}), [Default]) as session:
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        record = CheckedRecord.from_summary(session.spec, dict(outcome.summary))
+        assert f"{LABEL}.calibration" in session.identity()["inputs"]
+    assert [m.value for m in record.measurements.values()] == [6.0]
+    recorded = outcome.summary["samples"]["gamma"]["evaluations"]["test.calibrated"]
+    assert recorded["settings"]["used"] == {"calibration": "data/calibration.txt", "tables": None}

@@ -53,7 +53,6 @@ from k4opt.execution._binding import (
     _Binding,
     _context,
     _edits,
-    _evaluator_data,
     check_study_values,
     implementations_of,
 )
@@ -162,14 +161,13 @@ def check_ready(
     inputs: Mapping[str, str | os.PathLike[str]] | None = None,
 ) -> None:
     """Raise a :class:`~k4opt.errors.K4OptError` for what keeps the problem from being evaluated
-    here and shows without executing its code: a geometry, a file a stage or an evaluator reads,
+    here and shows without executing its code: a geometry, a file a stage reads,
     or the file of an evaluator that is not there, a value a parameter sets that is not found, or
     a program a stage runs (ddsim) that is not on ``PATH``. ``root`` and ``inputs`` are those of
     :meth:`EvaluationSession.open`, which checks all but the programs again, and the code."""
     problem = resolve_problem(problem_path, root)
     spec, supplied = problem.spec, _supplied(problem.spec, inputs or {})
     for entry in spec.evaluators:
-        _evaluator_data(entry, problem.root)
         where = (entry.implementation or "").rpartition(":")[0]
         if where.endswith(".py") and not (problem.root / where).is_file():
             raise EvaluationContractError(
@@ -193,7 +191,7 @@ def check_ready(
 def _named(binding: _Binding, supplied: Mapping[TaskId, Path]) -> dict[str, Path]:
     """Every file the stages of the session read, by where it is named
     (:func:`~k4opt.execution._stages.input_files`, ``supplied.<sample>.<stage>``), and that the
-    evaluators read beyond them (``evaluators.<binding>.data.<name>``, each file of a directory
+    evaluators read beyond them (``evaluators.<binding>.settings.<name>``, each file of a directory
     as ``.../<name>/<file>``), as the directories the problem names hold them now."""
     named: dict[str, Path] = {}
     for sample, context in binding.contexts.items():
@@ -202,7 +200,7 @@ def _named(binding: _Binding, supplied: Mapping[TaskId, Path]) -> dict[str, Path
     named |= {f"supplied.{task.sample}.{task.name}": file for task, file in supplied.items()}
     for evaluator, data in binding.data.items():  # what evaluators read beyond the stages
         for name, path in data.items():
-            label = f"evaluators.{evaluator}.data.{name}"
+            label = f"evaluators.{evaluator}.settings.{name}"
             if is_dir(path):  # a filesystem that cannot say raises: nothing came or went
                 named |= {f"{label}/{inner}": file for inner, file in job_files(path).items()}
             else:

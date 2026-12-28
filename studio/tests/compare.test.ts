@@ -160,7 +160,7 @@ describe("a published run compared with k4OptHub", () => {
   });
 
   it("compares each file at the path the problem gives it", () => {
-    const template = (name: string) => `evaluators.calo.energy_resolution.data.${name}`;
+    const template = (name: string) => `evaluators.calo.energy_resolution.settings.${name}`;
     const labels: [string, string][] = [
       ["samples.photons.simulation.physics.pdgfile", "samples/a.txt"],
       ["samples.photons.generation.file", "samples/b.txt"],
@@ -185,7 +185,7 @@ describe("a published run compared with k4OptHub", () => {
         },
       },
       evaluators: {
-        "calo.energy_resolution": { data: { low: "./samples/e.txt", high: "samples/f.txt" } },
+        "calo.energy_resolution": { settings: { low: "./samples/e.txt", high: "samples/f.txt" } },
       },
     };
     study.inputs = Object.fromEntries(labels.map(([label], i) => [label, { sha256: `${i}` }]));

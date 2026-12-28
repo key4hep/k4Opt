@@ -90,8 +90,8 @@ function codeOf(source: Fields, reference: string | null | undefined, name: stri
   ];
 }
 
-/** Where the files are that the options of a stage or the data of an evaluator name, by their label in
- * the inputs of the run: `label.option`, `label.options[1]`, `label.data.name`. */
+/** Where the files are that the options of a stage or the settings of an evaluator name, by their label
+ * in the inputs of the run: `label.option`, `label.options[1]`, `label.settings.name`. */
 function declaredBy(label: string, held: unknown): [string, string][] {
   if (typeof held === "string") return [[label, held]];
   if (Array.isArray(held)) return held.flatMap((each, i) => declaredBy(`${label}[${i}]`, each));
@@ -104,7 +104,7 @@ function inputsOf(study: Fields): Recorded[] {
   const declared = new Map([
     ...declaredBy("samples", samples),
     ...Object.entries(part(evaluators)).flatMap(([binding, held]) =>
-      declaredBy(`evaluators.${binding}.data`, part(held).data),
+      declaredBy(`evaluators.${binding}.settings`, part(held).settings),
     ),
   ]);
   // k4OptHub lists no compiled Python file

@@ -122,6 +122,7 @@ PORTABLE: Mapping[str, _Kept] = {
             "metrics": True,
             "artifacts": True,
             "roles": True,
+            "files": True,
             "source": _SOURCE,
         }
     },
@@ -385,20 +386,20 @@ def _contents_of(item: object) -> object:
 
 def _data_label(label: str) -> tuple[str | None, str, str, str]:
     """The binding, data name, ``/`` and path in the directory of an input ``label`` of evaluator
-    data (``evaluators.<binding>.data.<name>[/<file>]``); the binding is ``None`` for any other
-    label. A data name holds no dot and a binding no ``/``: the last ``.data.`` before the first
-    ``/`` ends the binding, which may itself hold ``.data.``."""
+    data (``evaluators.<binding>.settings.<name>[/<file>]``); the binding is ``None`` for any other
+    label. A setting's name holds no dot and a binding no ``/``: the last ``.settings.`` before the
+    first ``/`` ends the binding, which may itself hold ``.settings.``."""
     head, slash, inner = label.partition("/")
-    owner, found, name = head.rpartition(".data.")
+    owner, found, name = head.rpartition(".settings.")
     if not found or not owner.startswith("evaluators."):
         return None, "", "", ""
     return owner.removeprefix("evaluators."), name, slash, inner
 
 
 def _check_data(study: Mapping[str, Any], summary: object, where: str) -> None:
-    """Each evaluation of the record that was called read the files its binding names beyond the
-    stages (its ``data``) as the study identified them (``inputs``: ``evaluators.<binding>.data.
-    <name>``, each file of a directory as ``.../<name>/<file>``): the same files, each with the
+    """Each evaluation of the record that was called read the files its settings name (its
+    ``data``) as the study identified them (``inputs``: ``evaluators.<binding>.settings.<name>``,
+    each file of a directory as ``.../<name>/<file>``): the same files, each with the
     same content."""
     held: list[tuple[str, object]] = []
     samples = _get(summary, "samples")

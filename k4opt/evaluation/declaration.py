@@ -26,6 +26,7 @@ from __future__ import annotations
 import inspect
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, cast
 
 from k4opt.errors import K4OptError
@@ -41,6 +42,7 @@ from k4opt.evaluation.inputs import (
     is_name,
 )
 from k4opt.evaluation.models import check_output_name
+from k4opt.evaluation.settings import declared_settings
 from k4opt.frozen import FrozenMap, Json
 from k4opt.usercode import raised
 
@@ -163,6 +165,9 @@ def _planned(
         setattr(probe, name, unknown(name))
     instance = object.__new__(probe)
     vars(instance).update(settings)
+    for name, each in declared_settings(cls).items():
+        if each.is_file and settings.get(name) is not None:
+            vars(instance)[name] = Path(str(settings[name]))
     return instance
 
 
@@ -375,7 +380,8 @@ class Declaration:
     """What an implementation declares: ``name`` and ``version``, the ``stage`` it reads
     (``None``: none), its ``metrics`` by name with the unit every measurement of
     one carries, the names of the ``artifacts`` a ``valid`` result of it returns and its
-    ``roles``; ``None`` for metrics, artifacts or roles it does not declare at all."""
+    ``roles``; ``None`` for metrics, artifacts or roles it does not declare at all. ``files`` are
+    its settings that name a file."""
 
     name: str
     version: str
@@ -383,6 +389,7 @@ class Declaration:
     metrics: Mapping[str, str] | None = None
     artifacts: tuple[str, ...] | None = None
     roles: Mapping[str, Role] | None = field(default=None)
+    files: tuple[str, ...] = ()
     # not of the contract a record holds and is checked against
     title: str | None = field(default=None, compare=False)
     about: str | None = field(default=None, compare=False)
@@ -421,6 +428,7 @@ class Declaration:
             None if metrics is None else {key: metric.unit for key, metric in metrics.items()},
             None if artifacts is None else tuple(artifacts),
             declared_roles(evaluator),
+            tuple(name for name, each in declared_settings(evaluator).items() if each.is_file),
             getattr(evaluator, "title", None),
             getattr(evaluator, "about", None),
             {key: metric.about for key, metric in (metrics or {}).items() if metric.about},
@@ -456,6 +464,7 @@ class Declaration:
             "metrics": metrics,
             "artifacts": self.artifacts,
             "roles": roles,
+            **({"files": self.files} if self.files else {}),
         }
 
     @classmethod
@@ -476,6 +485,10 @@ class Declaration:
             _metrics(entry.get("metrics"), where, error),
             _names(entry.get("artifacts"), f"{where}: artifacts", error),
             _roles(entry.get("roles"), where, error),
+            tuple(
+                _text(name, f"{where}: files", error)
+                for name in _list(entry.get("files", []), f"{where}: files", error)
+            ),
             _said(entry, "title", where, error),
             _said(entry, "about", where, error),
             _metrics_said(entry.get("metrics"), where, error),

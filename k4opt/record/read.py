@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple, cast
@@ -49,7 +49,6 @@ from k4opt.problem.contract import check_bindings, check_entries, check_result
 from k4opt.problem.errors import CandidateError, ProblemConfigError
 from k4opt.problem.models import (
     Criteria,
-    EvaluatorSpec,
     MetricRef,
     ProblemSpec,
     Stage,
@@ -476,14 +475,14 @@ def _data_identity(value: object, where: str) -> dict[str, object]:
     return _identity_of(item, where)
 
 
-def _check_data(value: object, entry: EvaluatorSpec, called: bool, where: str) -> None:
+def _check_data(value: object, names: Sequence[str], called: bool, where: str) -> None:
     """What an evaluation's record says it read beyond the stages (``data``): nothing unless it
-    was called; if it was, each file or directory its binding names (``entry.data``) by its name
+    was called; if it was, each file or directory that its settings ``names`` name, by setting
     and path, a file with its size and SHA-256, a directory with those of each file in it, by a
     plain path relative to it."""
     at = f"{where}: data"
     data = _mapping(value, at)
-    expected = sorted(entry.data) if called else []
+    expected = sorted(names) if called else []
     if sorted(data) != expected:
         raise RecordError(f"{at} names {sorted(data)}, but the evaluation read {expected}")
     for name, item in data.items():
@@ -677,7 +676,9 @@ def _evaluations(
         files = _files(entry.get("artifacts"), task, workdir, f"{where}: artifacts", hashed=True)
         if fragment.status == Status.BLOCKED and workdir is not None:
             raise RecordError(f"{where}: it is blocked, so it was never called, yet has a workdir")
-        _check_data(entry.get("data"), spec_entry, workdir is not None, where)
+        used = _mapping(_mapping(entry["settings"], where).get("used"), f"{where}: settings.used")
+        files_of = [n for n in declared[spec_entry.binding].files if used.get(n) is not None]
+        _check_data(entry.get("data"), files_of, workdir is not None, where)
         own: dict[str, Measurement] = {}
         for index, item in enumerate(_list(entry.get("measurements"), f"{where}: measurements")):
             at = f"{where}: measurements[{index}]"

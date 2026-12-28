@@ -7,8 +7,10 @@
         layers: int = 11
 
 declares a setting that the problem or a parameter must give, and one it may give. An instance has
-their values: ``self.threshold`` is a number in GeV. A class is a standard frozen dataclass of its
-settings (:class:`~k4opt.evaluation.Evaluator` makes it one), so a subclass inherits them.
+their values: ``self.threshold`` is a number in GeV. One of the type ``Path`` is a file or a
+directory, such as a calibration: k4opt identifies it by content and stops if it changes. A class is
+a standard frozen dataclass of its settings (:class:`~k4opt.evaluation.Evaluator` makes it one), so
+a subclass inherits them.
 
 :func:`declared_settings` reads what a class declares, :func:`given_settings` makes of what a
 problem writes the values an instance gets, and :func:`check_bound` says whether a parameter can
@@ -25,6 +27,7 @@ import types
 import typing
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal, overload
 
 from k4opt.evaluation import units
@@ -37,7 +40,13 @@ _LIMITS: Mapping[str, tuple[str, Any]] = {
     "max": ("at most", lambda value, limit: value <= limit),
     "above": ("above", lambda value, limit: value > limit),
 }
-_NAMES = {float: "a number", int: "an integer", str: "a text", bool: "true or false"}
+_NAMES = {
+    float: "a number",
+    int: "an integer",
+    str: "a text",
+    bool: "true or false",
+    Path: "a path",
+}
 _GIVEN = {float: "numbers", int: "integers", str: "texts", bool: "true or false"}
 
 
@@ -111,14 +120,19 @@ class SettingSpec:
                 return typing.get_args(kind)
         return ()
 
+    @property
+    def is_file(self) -> bool:
+        """Whether it names a file or a directory (``Path``, or an optional one)."""
+        return self.type is Path or Path in _alternatives(self.type)
+
     def read(self, given: Json, where: str) -> Any:
-        """``given``, as the problem writes it, as the evaluator gets it. Raises
-        :class:`EvaluationContractError`, with ``where`` it is."""
+        """``given``, as the problem writes it, as the evaluator gets it, but for a path, which
+        stays the text it is. Raises :class:`EvaluationContractError`, with ``where`` it is."""
         at = f"{where}.{self.name}" + (f" ({self.about})" if self.about else "")
         if self.unit is not None and given is not None:
             given = self._converted(given, at)
         value = _typed(self.type, given, at)
-        if self.required and self.type is str and not value.strip():
+        if (self.required or self.is_file) and isinstance(value, str) and not value.strip():
             raise EvaluationContractError(f"{at} must not be blank")
         self._check_limits(value, at)
         return value
@@ -193,6 +207,7 @@ def _written(kind: Any) -> str:
 
 
 def _is_scalar(kind: Any) -> bool:
+    """Whether ``kind`` is one value that several of may be given."""
     if typing.get_origin(kind) is Literal:  # as typing has it, which knows no Literal[0.5]
         return all(type(each) in (bool, int, str) for each in typing.get_args(kind))
     return kind in (bool, int, float, str)
@@ -206,11 +221,11 @@ def _is_supported(kind: Any) -> bool:
         return len(args) == 2 and args[1] is Ellipsis and _is_scalar(args[0])
     if origin is Mapping:
         return len(args) == 2 and args[0] is str and _is_scalar(args[1])
-    return _is_scalar(kind)
+    return _is_scalar(kind) or kind is Path
 
 
 def _one_of(alternatives: tuple[Any, ...]) -> bool:
-    return any(_is_scalar(each) for each in alternatives)
+    return any(_is_scalar(each) or each is Path for each in alternatives)
 
 
 def _number_type(kind: Any) -> bool:
@@ -244,7 +259,7 @@ def _typed(kind: Any, value: Any, at: str) -> Any:
         except OverflowError:
             raise EvaluationContractError(f"{at} is too large a number") from None
     if (
-        not isinstance(value, kind)
+        not isinstance(value, str if kind is Path else kind)
         or (isinstance(value, bool) and kind is not bool)
         or (isinstance(value, float) and not math.isfinite(value))
     ):
@@ -260,7 +275,7 @@ def _spec(label: str, field: dataclasses.Field[Any], kind: Any) -> SettingSpec:
     if not _is_supported(kind):
         raise EvaluationContractError(
             f"{at}: a setting cannot be {kind!r}; use bool, int, float, str or a Literal of them, "
-            "each also as T | None, tuple[T, ...] or Mapping[str, T]"
+            "each also as T | None, tuple[T, ...] or Mapping[str, T], or Path or Path | None"
         )
     check_about(at, about)
     if unit is not None and (not isinstance(unit, str) or units.dimension(unit) is None):
@@ -280,7 +295,12 @@ def _spec(label: str, field: dataclasses.Field[Any], kind: Any) -> SettingSpec:
     spec = SettingSpec(field.name, kind, required, None, unit, FrozenMap(said), about)
     if required:
         return spec
-    default = _typed(kind, field.default, at)  # in its unit already
+    given = field.default
+    if spec.is_file and given is not None:
+        if not isinstance(given, Path):
+            raise EvaluationContractError(f"{at}: write Path({given!r})")
+        given = str(given)
+    default = _typed(kind, given, at)  # in its unit already
     spec._check_limits(default, at)
     return dataclasses.replace(spec, default=default)
 
@@ -360,6 +380,8 @@ def check_bound(cls: Any, name: str, kind: type, unit: str | None) -> None:
         known = ", ".join(units.units(dimension))
         raise EvaluationContractError(f"{name!r} needs a unit of {dimension} ({known}), {but}")
     inner = next((x for x in _alternatives(spec.type) if x is not types.NoneType), spec.type)
+    if inner is Path:
+        raise EvaluationContractError(f"{name!r} is a file, which no parameter can set")
     if typing.get_origin(inner) in (tuple, Mapping):
         what = "list" if typing.get_origin(inner) is tuple else "mapping"
         raise EvaluationContractError(f"{name!r} is a {what}, which no parameter can set")

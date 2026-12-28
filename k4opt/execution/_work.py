@@ -364,8 +364,8 @@ def reads(spec: TaskSpec, root: Path | None, seen: Observations) -> tuple[list[s
 def _given(spec: TaskSpec, root: Path | None) -> list[tuple[str, Path]]:
     """What a task is given to read, each named as a message names it: its inputs (made by a
     task, or supplied); for a combined evaluator, what every item of each of its roles reads
-    (several samples may fill one role); and the data its problem gives an evaluator (files,
-    or directories of them). Each of them once, however many times it is given."""
+    (several samples may fill one role); and the files the settings of an evaluator name
+    (or directories of them). Each of them once, however many times it is given."""
     given = [(f"its input {name}", path) for name, path in _inputs(spec, root).items()]
     for role, items in spec.roles.items():
         for item in items:
@@ -373,7 +373,7 @@ def _given(spec: TaskSpec, root: Path | None) -> list[tuple[str, Path]]:
                 who = "/".join(part for part in (role, item.sample, item.binding, name) if part)
                 given.append((f"its input {who}", local_artifact(artifact, root).path))
     if spec.request is not None:
-        given += [(f"its data {name}", path) for name, path in spec.request.data.items()]
+        given += [(f"its setting {name}", path) for name, path in spec.request.data.items()]
     once: dict[Path, str] = {}
     for name, path in given:
         once.setdefault(path, name)

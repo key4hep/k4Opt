@@ -4,6 +4,7 @@ holds it and read back the same, with or without metrics, artifacts and roles.""
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
@@ -26,6 +27,7 @@ from k4opt.evaluation import (
 )
 from k4opt.evaluation.declaration import declared_stage
 from k4opt.frozen import thaw
+from k4opt.record import RecordError
 
 SELECTED = "selected.sum_weights"
 GENERATED = "generated.sum_weights"
@@ -112,7 +114,19 @@ def test_a_declaration_holds_what_the_record_needs_and_nothing_python() -> None:
         ],
         "artifacts": ["histogram", "plot"],
         "roles": None,
-    }  # no settings, collections or what each artifact holds: those stay with the instance
+    }  # no other settings, collections or what each artifact holds: those stay with the instance
+
+
+class Calibrated(Reader):
+    calibration: Path
+    tables: Path | None = None
+    scale: float = 1.0
+
+
+def test_a_declaration_names_the_settings_that_are_files() -> None:
+    declared = Declaration.of(Calibrated)
+    assert declared.files == ("calibration", "tables")
+    assert Declaration.from_dict("test.reader", thaw(declared.to_dict()), RecordError) == declared
 
 
 class Told(Reader):

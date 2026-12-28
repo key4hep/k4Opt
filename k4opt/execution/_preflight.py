@@ -259,7 +259,7 @@ def _request(
     declares, each quantity in its declared unit; ``collections`` the collection of each role it
     declares; ``events`` and ``seed`` are those of the stage it reads in the sample of
     ``context``, ``None`` for an evaluation of the candidate (``context`` is ``None``), and
-    ``properties`` those of that sample; ``data`` the files its entry names for it to read,
+    ``properties`` those of that sample; ``data`` the files its settings name,
     resolved and identified when the session opened.
     """
     events, seed = (None, None) if context is None else context.conditions(entry.stage)

@@ -102,7 +102,7 @@ def instance_of(
     :class:`EvaluationContractError` if its class declares otherwise than when the session bound
     it."""
     _check_unchanged(bound)
-    evaluator = bound.implementation(**request.settings)
+    evaluator = bound.implementation(**{**request.settings, **request.data})
     give(evaluator, Given(request, sample, running))
     return evaluator
 

@@ -256,11 +256,6 @@ class Evaluator:
         """The seed for random numbers: that of the sample it measures, else 0."""
         return given(self, "seed").request.seed or 0
 
-    @property
-    def data(self) -> Mapping[str, Path]:
-        """The files the problem gives the evaluator under ``data:``, by name."""
-        return given(self, "data").request.data
-
     def invalid(self, message: str, result: Returned | None = None) -> NoReturn:
         """End the evaluation: it ran, but its result is not usable. ``result``, anything
         ``evaluate`` may return, keeps what was found out all the same."""

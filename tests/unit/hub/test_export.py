@@ -46,6 +46,8 @@ EVALUATOR = '''"""``calo.thing``: a measurement. It has more to say.
 An ordinary paragraph about ALLEGRO.
 """
 
+from pathlib import Path
+
 from k4opt.evaluation import Collection, Evaluator, Events, Metric, Results, Setting
 
 import near
@@ -58,6 +60,7 @@ class Thing(Evaluator):
     layers: int
     cut: float = Setting(0.5, unit="GeV")
     window: float = 2.0
+    table: Path | None = None
     metrics = {"energy": Metric("GeV", about="Mean energy per event")}
     about = "Adds up the energy of all cells."
     artifacts = {"table": "all of it"}
@@ -293,6 +296,7 @@ def test_an_evaluator_is_listed_with_what_it_declares(make: Make) -> None:
         {"name": "layers", "type": "int", "unit": None, "required": True},
         {"name": "cut", "type": "float", "unit": "GeV", "required": False, "default": 0.5},
         {"name": "window", "type": "float", "unit": None, "required": False, "default": 2.0},
+        {"name": "table", "type": "Path | None", "unit": None, "required": False, "default": None},
     ]
     assert thing["metrics"] == [{"name": "energy", "unit": "GeV", "about": "Mean energy per event"}]
     assert thing["namesMetrics"] is False
@@ -347,7 +351,7 @@ def test_an_evaluator_says_its_title_and_labels_and_what_to_fill_in(make: Make) 
         {"group": "Events", "labels": ["Photons"]},
     ]
     assert thing["collections"][0]["about"] == "The hits"
-    layers, cut, _ = thing["settings"]
+    layers, cut, *_ = thing["settings"]
     assert (layers["about"], layers["type"], layers["required"]) == (
         "Number of layers",
         "int",
@@ -687,13 +691,8 @@ def test_the_commands_parse_and_write_to_directories_of_their_own(make: Make) ->
             ["problems/p.yaml", "thing: say which class measures it"],
         ),
         (
-            {
-                "problems/p.yaml": PROBLEM.replace(
-                    "    settings: {layers: 3}",
-                    "    settings: {layers: 3}\n    data: {reference: data/none.txt}",
-                )
-            },
-            ["problems/p.yaml", "evaluators.thing.data.reference is no file of k4OptHub"],
+            {"problems/p.yaml": PROBLEM.replace("{layers: 3}", "{layers: 3, table: none.txt}")},
+            ["problems/p.yaml", "evaluators.thing.settings.table is no file of k4OptHub"],
         ),
         ({"problems/p.yaml": PROBLEM + "unheard_of: 1\n"}, ["problems/p.yaml", "unheard_of"]),
         ({"studies/det/s/scan.yaml": SCAN + "unheard_of: 1\n"}, ["det/s/scan.yaml", "unheard_of"]),
@@ -730,7 +729,7 @@ def test_only_what_git_tracks_is_read(make: Make, capsys: pytest.CaptureFixture[
         ("evaluators/later.py", "", ("evaluators/thing.py", "import near", "import later")),
         ("samples/late.yaml", SAMPLES, ("problems/p.yaml", "samples/s.yaml", "samples/late.yaml")),
         ("data/late.txt", "1",
-         ("problems/p.yaml", "    settings", "    data: {a: data/late.txt}\n    settings")),
+         ("problems/p.yaml", "{layers: 3}", "{layers: 3, table: data/late.txt}")),
         ("evaluators/late.py", EVALUATOR.replace("calo.thing", "calo.late"),
          ("problems/p.yaml", "evaluators/thing.py", "evaluators/late.py")),
         ("strategies/late.py", STRATEGY,

@@ -182,7 +182,10 @@ def declaring(**attributes: Any) -> type[Evaluator]:
 @pytest.mark.parametrize(
     ("setting", "message"),
     [
-        (Path, "Odd.x: a setting cannot be .*; use bool, int, float, str"),
+        (tuple[Path, ...], "Odd.x: a setting cannot be .*; use bool, int, float, str"),
+        (Mapping[str, Path], "Odd.x: a setting cannot be"),
+        ((Path, "table.csv"), r"Odd.x: write Path\('table.csv'\)"),
+        ((Path, Setting(unit="mm")), "Odd.x: only a float"),
         (dict, "a setting cannot be"),
         (tuple[float, float], "a setting cannot be"),
         (int | str, "a setting cannot be"),

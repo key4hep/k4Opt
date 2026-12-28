@@ -8,6 +8,7 @@ const TYPES: Record<string, string> = {
   float: "number",
   str: "text",
   bool: "true or false",
+  Path: "path of a file",
 };
 
 /** What to write for a setting of the type `type`, as Python writes it. */
