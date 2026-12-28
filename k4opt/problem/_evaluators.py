@@ -283,8 +283,17 @@ def _references(
     if "evaluator" in m and "stage" in m:
         raise _fail(path, "takes either evaluator: (its results) or stage: (its events), not both")
     if "evaluator" not in m and "stage" not in m:
-        read = reads().get(role)
-        if read is None or read.stage is None:
+        inputs = reads()
+        if not inputs:
+            raise _fail(path, "say what it reads: evaluator: (its results) or stage: (its events)")
+        if role not in inputs:
+            raise _fail(
+                path,
+                f"k4opt finds no input {role!r} in the text of its class, only "
+                f"{', '.join(inputs)}; correct the name, or add evaluator: or stage:",
+            )
+        read = inputs[role]
+        if read.stage is None:
             raise _fail(path, "add evaluator:, the name of the evaluator whose results it reads")
         m["stage"] = read.stage
     named = [key for key in ("sample", "samples") if key in m]
@@ -365,8 +374,11 @@ def _measured(
                     "--evaluator gives the class, which stage it reads, such as stage: simulation",
                 )
             if looked and "stage" not in m:
-                why = "its class reads no events, so it measures the candidate; remove samples:"
-                raise _fail(where, why)
+                raise _fail(
+                    where,
+                    "k4opt finds no Events in the text of its class; add stage:, such as stage: "
+                    "simulation, if it reads events, or remove samples:",
+                )
             raise _fail(
                 where,
                 "an evaluator measures samples at the stage it reads; add that stage, or remove "

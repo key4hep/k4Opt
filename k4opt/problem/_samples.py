@@ -346,11 +346,10 @@ def _check_pipeline(
     for evaluator in evaluators:
         reads_file = any(item.stage is not None for item in evaluator.reads)
         if evaluator.collections and evaluator.stage is None and not reads_file:
-            fix = "remove them" if evaluator.implementation else "add the stage it reads"
             raise _fail(
                 f"evaluators.{evaluator.binding}.collections",
-                f"collections are those of the events an evaluator reads, and this one reads none; "
-                f"{fix}",
+                "collections are those of the events an evaluator reads, and k4opt knows of none; "
+                "add stage:, such as stage: simulation, if it reads events, or remove them",
             )
         for sample in evaluator.samples:
             if evaluator.stage not in samples[sample].stages:

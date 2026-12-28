@@ -59,6 +59,8 @@ def reads_of(reference: str, root: Path) -> dict[str, Read]:
                 raise StageUnknownError(text)
             if isinstance(node, ast.alias) and (node.asname or node.name) in (name, "*"):
                 raise StageUnknownError(text)
+            if isinstance(node, ast.ClassDef) and node.name == name:
+                raise StageUnknownError(f"{file} defines {name} only inside another block")
         raise ClassMissingError(text)
     imported = {
         alias.asname or alias.name: alias.name

@@ -140,7 +140,7 @@ def test_a_sample_only_a_role_reads_is_used(doc: dict[str, Any]) -> None:
         (
             {"signal": {"sample": "gamma"}},
             {},
-            "evaluators.sep.inputs.signal: add evaluator:, the name of the evaluator whose results",
+            "evaluators.sep.inputs.signal: say what it reads: evaluator: (its results) or stage:",
         ),
         (
             {"signal": {"evaluator": SHOWER}},

@@ -74,7 +74,7 @@ def test_the_stage_is_that_of_the_events_the_class_reads(of: Of, code: str) -> N
 def test_a_class_that_reads_nothing_measures_the_candidate(of: Of) -> None:
     it = of("class It(Evaluator):\n    n: int = 1", "required: true")
     assert (it.stage, it.samples) == (None, ())
-    with pytest.raises(ProblemConfigError, match=r"its class reads no events.*remove samples"):
+    with pytest.raises(ProblemConfigError, match=r"finds no Events in the text.*remove samples"):
         of("class It(Evaluator):\n    n: int = 1")
 
 
@@ -89,6 +89,8 @@ def test_the_samples_of_an_input_need_no_stage(of: Of) -> None:
     assert it.roles["energies"] == tuple(Reference(s, stage="simulation") for s in "ab")
     with pytest.raises(ProblemConfigError, match=r"inputs\.size: add evaluator:"):
         of(code, "inputs: {energies: {samples: [a, b]}, size: {sample: a}}")
+    with pytest.raises(ProblemConfigError, match=r"no input 'energy' .* only energies, size; corr"):
+        of(code, "inputs: {energy: {samples: [a, b]}, size: {evaluator: size}}")
     with pytest.raises(ProblemConfigError, match="has the inputs energies, size; say what each"):
         of(code, "required: true")
 
@@ -103,6 +105,7 @@ def test_the_samples_of_an_input_need_no_stage(of: Of) -> None:
         ("from elsewhere import It", "does not define the class It"),
         ("from elsewhere import *", "does not define the class It"),
         ("It = made()", "does not define the class It"),
+        ("if True:\n    class It(Evaluator): ...", "defines It only inside another block"),
         ("class It(", "is not valid Python"),
     ],
 )
