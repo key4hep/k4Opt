@@ -62,7 +62,8 @@ def source_of(role: Entry, others: Iterable[Entry]) -> str | None:
         str(each["key"])
         for each in others
         if set(role["artifacts"]) <= {a["name"] for a in each["artifacts"]}
-        and set(role["metrics"]) <= {m["name"] for m in each["metrics"]}
+        and {(m["name"], m["unit"]) for m in role["metrics"]}
+        <= {(m["name"], m["unit"]) for m in each["metrics"]}
     ]
     return found[0] if len(found) == 1 else None
 

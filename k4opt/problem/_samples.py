@@ -450,6 +450,6 @@ def _check_sample(
                 )
             raise _fail(
                 places[name].path,
-                "is not used: no evaluator of the sample reads it, no role, and no stage that "
+                "is not used: no evaluator of the sample reads it, no input, and no stage that "
                 f"runs{hint}",
             )

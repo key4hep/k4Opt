@@ -913,6 +913,7 @@ def test_each_problem_run_and_evaluator_has_its_map(make: Make) -> None:
     ("role", "writer"),
     [
         ('metrics={"energy": "GeV"}', "calo.thing"),
+        ('metrics={"energy": "MeV"}', None),
         ('metrics={"depth": "mm"}', "calo.zz"),
         ('metrics={"depth": "mm"}, artifacts=("table",)', "calo.zz"),
         ('metrics={"nothing": "1"}, artifacts=("table",)', None),
@@ -955,7 +956,7 @@ from k4opt.evaluation import Evaluator, Events, Results
 class Merit(Evaluator):
     name, version = "calo.merit", "1"
     points = Events("simulation")
-    of = Results(metrics={"sum": "1"})
+    of = Results(metrics={"sum": "GeV"})
     metrics = {"sum": "1"}
 
     def evaluate(self):
@@ -977,6 +978,7 @@ def test_an_evaluator_is_shown_with_all_that_one_of_the_candidate_reads(make: Ma
 
 def test_a_map_of_what_reads_no_sample_shows_none(make: Make) -> None:
     merit = MERIT.replace('    points = Events("simulation")\n', "").replace("sum", "cells")
+    merit = merit.replace("GeV", "1")
     made = make({"evaluators/merit.py": merit})  # calo.other counts cells, and reads nothing
     drawn = made.entry("evaluators", "calo.merit")["map"]
     definition = drawn["study"]["problem"]["definition"]
@@ -996,10 +998,10 @@ def test_a_role_may_be_called_as_the_sample_that_is_taken_out(make: Make) -> Non
 
 def test_evaluators_that_would_read_each_other_have_no_map(make: Make) -> None:
     other = MERIT.replace("calo.merit", "calo.back").replace(
-        'metrics={"sum": "1"}', 'metrics={"x": "1"}'
+        'metrics={"sum": "GeV"}', 'metrics={"x": "1"}'
     )
     merit = MERIT.replace('metrics = {"sum": "1"}', 'metrics = {"x": "1"}').replace(
-        'metrics={"sum": "1"}', 'metrics={"y": "1"}'
+        'metrics={"sum": "GeV"}', 'metrics={"y": "1"}'
     )
     other = other.replace('metrics = {"sum": "1"}', 'metrics = {"y": "1"}')
     made = make({"evaluators/merit.py": merit, "evaluators/back.py": other})

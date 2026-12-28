@@ -267,7 +267,7 @@ def test_stage_errors(
         (
             lambda d: d["evaluators"][SHOWER].update(stage="generation"),
             "samples.gamma.simulation: is not used: no evaluator of the sample reads it, no "
-            "role, and no stage that runs",
+            "input, and no stage that runs",
         ),
         (
             lambda d: d["evaluators"][SHOWER].pop("stage"),
@@ -769,7 +769,7 @@ def test_a_shared_stage_a_sample_does_not_use_says_where_it_comes_from(
     reject(
         doc,
         "samples.zh.simulation (from stages.simulation): is not used: no evaluator of the sample "
-        "reads it, no role, and no stage that runs; every sample takes stages.simulation, so "
+        "reads it, no input, and no stage that runs; every sample takes stages.simulation, so "
         "define simulation in the samples that use it instead",
     )
 

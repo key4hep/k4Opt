@@ -211,7 +211,7 @@ def _role(name: str, role: Role) -> Entry:
         "name": name,
         "many": role.many,
         "stage": role.stage,
-        "metrics": list(role.metrics),
+        "metrics": [{"name": key, "unit": unit} for key, unit in role.metrics.items()],
         "artifacts": list(role.artifacts),
         "about": role.about,
     }

@@ -200,6 +200,7 @@ def test_a_subclass_takes_over_the_inputs_and_may_replace_one() -> None:
             {"a": Events("simulation", hits="A"), "b": Events("reconstruction", hits="B")},
             "the inputs a and b both read a collection 'hits'; rename one",
         ),
+        ({"geometry": Geometry}, "geometry is the class Geometry; write geometry = Geometry(...)"),
     ],
 )
 def test_inputs_that_would_hide_something_are_refused(

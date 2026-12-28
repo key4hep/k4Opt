@@ -51,7 +51,7 @@ from k4opt.evaluation.errors import (
     EvaluationFailed,
     EvaluationInvalid,
 )
-from k4opt.evaluation.inputs import Events, given, is_name
+from k4opt.evaluation.inputs import Events, Input, given, is_name
 from k4opt.evaluation.results import Returned
 
 
@@ -137,10 +137,15 @@ def _check_inputs(cls: type, own: Mapping[str, object]) -> None:
     """Raise :class:`EvaluationContractError` for an input, or another attribute, of ``cls`` that
     would hide what k4opt puts on an instance, or collections that two inputs call the same."""
     label = cls.__qualname__
-    for name in vars(cls):
+    for name, value in vars(cls).items():
         if isinstance(getattr(Evaluator, name, None), property):
             raise EvaluationContractError(
                 f"{label}.{name}: self.{name} is k4opt's own; rename the attribute"
+            )
+        if isinstance(value, type) and issubclass(value, Input):
+            kind = value.__name__
+            raise EvaluationContractError(
+                f"{label}.{name} is the class {kind}; write {name} = {kind}(...)"
             )
     read: dict[str, str] = {}
     for name, each in declared_inputs(cls).items():
