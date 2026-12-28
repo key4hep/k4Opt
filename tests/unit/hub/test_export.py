@@ -700,6 +700,10 @@ def test_the_commands_parse_and_write_to_directories_of_their_own(make: Make) ->
             {"problems/p.yaml": PROBLEM.replace("{layers: 3}", "{layers: 3, table: none.txt}")},
             ["problems/p.yaml", "evaluators.thing.settings.table is no file of k4OptHub"],
         ),
+        (
+            {"problems/p.yaml": PROBLEM.replace("{layers: 3}", "{layers: 3, table: 5}")},
+            ["problems/p.yaml", "table must be a path, got 5"],
+        ),
         ({"problems/p.yaml": PROBLEM + "unheard_of: 1\n"}, ["problems/p.yaml", "unheard_of"]),
         ({"studies/det/s/scan.yaml": SCAN + "unheard_of: 1\n"}, ["det/s/scan.yaml", "unheard_of"]),
         ({"samples/s.yaml": SAMPLES + "low: {}\n"}, ["samples/s.yaml", "low"]),
