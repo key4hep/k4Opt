@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import pickle
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any, cast
 
 import pytest
@@ -318,3 +319,10 @@ def test_a_label_of_plain_names_is_the_names_joined() -> None:
 def test_a_name_with_a_slash_makes_no_reference(parts: tuple[str, ...]) -> None:
     with pytest.raises(ProblemConfigError, match="must not contain '/'"):  # labels would clash
         MetricRef(*parts)
+
+
+@pytest.mark.parametrize("other", ["photon", "Photon"])
+def test_a_problem_binds_a_name_once(doc: dict[str, Any], other: str) -> None:
+    low, high = (EvaluatorSpec(name, {"cut": cut}) for name, cut in (("photon", 1), (other, 5)))
+    with pytest.raises(ProblemConfigError, match=f"evaluators.{other}: must differ from 'photon'"):
+        replace(parse_problem(doc), evaluators=(low, high))

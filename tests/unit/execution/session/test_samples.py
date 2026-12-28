@@ -692,11 +692,16 @@ def test_an_invalid_input_blocks_a_combined_evaluator_and_an_empty_background_is
 ) -> None:
     doc = combined(problem_file)
     plain = copy.deepcopy(doc)
-    # one binding, other settings on the backgrounds: nothing of them is selected
-    tight = {"settings": {"min_energy": {"value": 1e3, "unit": "GeV"}}}
-    doc["evaluators"]["test.yields"]["samples"] = {"sig": {}, "zz": tight, "ww": tight}
+    # the same class with other settings on the backgrounds: nothing of them is selected
+    signal = doc["evaluators"]["test.yields"]
+    tight = {"samples": ["zz", "ww"], "settings": {"min_energy": {"value": 1e3, "unit": "GeV"}}}
+    doc["evaluators"]["tight"] = signal | tight
+    signal["samples"] = ["sig"]
+    doc["evaluators"]["significance"]["roles"]["backgrounds"]["evaluator"] = "tight"
     problem_file.write_text(yaml.safe_dump(doc, sort_keys=False))
-    session = EvaluationSession.open(problem_file, combined_classes(), judgings=[SIGNIFICANT])
+    session = EvaluationSession.open(
+        problem_file, combined_classes() | {"tight": yields()}, judgings=[SIGNIFICANT]
+    )
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     significance = outcome.candidate.record("significance").result
     assert significance.status == "invalid"
@@ -983,13 +988,14 @@ def test_a_record_whose_roles_disagree_with_its_problem_is_refused(
         (
             f"{roles}/signal/metrics",
             ["selected.sum_weights", "selected.sum_weights"],
-            "implementation 'test.toy_significance': roles.signal.metrics: "
-            "['selected.sum_weights', 'selected.sum_weights'] names one twice",
+            "implementation 'test.toy_significance': roles.signal: Role: metrics "
+            "['selected.sum_weights', 'selected.sum_weights'] name one twice",
         ),
         (
             f"{roles}/signal/metrics",
             [" "],
-            "implementation 'test.toy_significance': roles.signal.metrics: ' ' must start with",
+            "implementation 'test.toy_significance': roles.signal: Role: metrics: ' ' must start "
+            "with",
         ),
         (
             "samples/sig/evaluations/test.yields/measurements",

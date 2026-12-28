@@ -471,8 +471,8 @@ def test_an_implementation_is_a_file_or_module_and_a_class(
         ({"simulation": {}}, "reserved: geometry, generation, simulation"),
         # a run directory per binding: a file system that folds case would hold one for both
         (
-            {"x": {}, "X": {}},
-            "evaluators.X: 'X' differs only in case from 'x', which run directories may not "
+            {"x": {"stage": "simulation"}, "X": {}},
+            "evaluators.X: must differ from 'x' in more than case, which run directories may not "
             "tell apart",
         ),
     ],

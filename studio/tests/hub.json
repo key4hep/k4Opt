@@ -1033,7 +1033,6 @@
      "samples": ["gamma_10gev"],
      "collections": {"hits": "ECalBarrelCollection"},
      "settings": {"threshold": {"value": 70, "unit": "keV"}},
-     "bySample": [],
      "metrics": [
       {
        "name": "ecal_barrel.angular_residual",
@@ -1229,7 +1228,6 @@
      "samples": ["gamma_10gev"],
      "collections": {"hits": "ECalBarrelCollection"},
      "settings": {"threshold": {"value": 70, "unit": "keV"}},
-     "bySample": [],
      "metrics": [
       {
        "name": "ecal_barrel.angular_residual",
@@ -1252,7 +1250,6 @@
      "samples": ["gamma_10gev"],
      "collections": {"hits": "ECalBarrelCollection"},
      "settings": {},
-     "bySample": [],
      "metrics": [
       {
        "name": "ecal_barrel.hottest_cell_fraction",
@@ -1506,7 +1503,6 @@
       "radius": {"value": 10, "unit": "mm"},
       "bins": {"low": 0, "high": 1, "count": 1000}
      },
-     "bySample": [],
      "metrics": [
       {
        "name": "ecal_barrel.halo_fraction",
@@ -1524,7 +1520,6 @@
      "samples": ["gamma_50gev", "pi0_50gev"],
      "collections": {},
      "settings": {"signal_efficiency": 0.9},
-     "bySample": [],
      "metrics": [
       {
        "name": "background_rejection",
@@ -1552,7 +1547,6 @@
       "radius": {"value": 2150, "unit": "mm"},
       "length": {"value": 4420, "unit": "mm"}
      },
-     "bySample": [],
      "metrics": [
       {
        "name": "ecal_barrel.channels",
@@ -1906,7 +1900,6 @@
      "samples": ["pi0_50gev"],
      "collections": {"pfos": "PandoraPFOs"},
      "settings": {"min_energy": {"value": 1, "unit": "GeV"}},
-     "bySample": [],
      "metrics": [
       {
        "name": "pi0.resolved",
@@ -1933,7 +1926,6 @@
       "radius": {"value": 2150, "unit": "mm"},
       "length": {"value": 4420, "unit": "mm"}
      },
-     "bySample": [],
      "metrics": [
       {
        "name": "ecal_barrel.channels",

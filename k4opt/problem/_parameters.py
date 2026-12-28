@@ -498,10 +498,10 @@ def _check_setting(
     path: str,
     evaluators: tuple[EvaluatorSpec, ...],
 ) -> None:
-    """A setting destination names a binding of the problem none of whose entries writes the
-    setting itself; whether the implementation declares it, and of what kind, is checked when
+    """A setting destination names a binding of the problem that does not write the setting
+    itself; whether the implementation declares it, and of what kind, is checked when
     the implementation is bound to the problem."""
-    bindings = list(dict.fromkeys(entry.binding for entry in evaluators))
+    bindings = [entry.binding for entry in evaluators]
     if destination.evaluator not in bindings:
         raise _fail(
             path,

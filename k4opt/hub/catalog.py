@@ -9,14 +9,14 @@ import hashlib
 import json
 import re
 import shlex
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from k4opt.errors import K4OptError
 from k4opt.execution import named_files
-from k4opt.frozen import same_json, thaw
+from k4opt.frozen import thaw
 from k4opt.hub.checkout import (
     FORMAT,
     REPOSITORY,
@@ -152,46 +152,26 @@ def _no_evaluator(hub: Hub, implementation: str | None) -> str:
 
 
 def _binding(hub: Hub, composed: Composed, spec: ProblemSpec, name: str, keys: Names) -> Entry:
-    entries = [entry for entry in spec.evaluators if entry.binding == name]
+    entry = next(entry for entry in spec.evaluators if entry.binding == name)
     where = composed.origin(f"evaluators.{name}") or (composed.sources[0].name, 1)
-    implementation = entries[0].implementation
+    implementation = entry.implementation
     evaluator = keys.get(implementation or "")
     if evaluator is None and (implementation is None or ".py:" in implementation):
         wrong = _no_evaluator(hub, implementation)
         raise HubError(f"{where[0]}, line {where[1]}: {name}: {wrong}")
-    items = [item for entry in entries for role in entry.roles.values() for item in role]
-    samples = [sample for entry in entries for sample in entry.samples]
-    samples += [item.sample for item in items]
-    collections, own_collections = _shared([entry.collections for entry in entries])
-    settings, own_settings = _shared([thaw(entry.settings) for entry in entries])
+    items = [item for role in entry.roles.values() for item in role]
+    samples = [*entry.samples, *(item.sample for item in items)]
     return {
         "binding": name,
         "evaluator": evaluator,
         "implementation": implementation,
-        "required": entries[0].required,
+        "required": entry.required,
         "samples": list(dict.fromkeys(samples)),
-        "collections": collections,
-        "settings": settings,
-        # what only some samples have, where the problem gives them collections or settings
-        "bySample": [
-            {"samples": list(entry.samples), "collections": theirs, "settings": given}
-            for entry, theirs, given in zip(entries, own_collections, own_settings, strict=True)
-            if theirs or given
-        ],
+        "collections": dict(entry.collections),
+        "settings": thaw(entry.settings),
         "metrics": [],
         "upstream": sorted({item.evaluator for item in items if item.evaluator}),
     }
-
-
-def _shared(given: Sequence[Any]) -> tuple[Entry, list[Entry]]:
-    """What all of the mappings ``given`` hold alike, and what each holds besides."""
-    first, *others = given
-    alike = {
-        key: value
-        for key, value in first.items()
-        if all(key in each and same_json(each[key], value) for each in others)
-    }
-    return alike, [{k: v for k, v in each.items() if k not in alike} for each in given]
 
 
 def _parameter(name: str, given: Mapping[str, Any]) -> Entry:

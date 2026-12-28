@@ -399,84 +399,10 @@ def test_the_stages_of_each_sample_are_checked_on_their_own(doc: dict[str, Any])
     reject(doc, "samples.pion.generation.seed: the seed of the random numbers is a study's")
 
 
-def test_one_binding_may_measure_samples_with_settings_of_their_own(doc: dict[str, Any]) -> None:
+def test_the_samples_of_a_binding_are_a_list(doc: dict[str, Any]) -> None:
     doc = two_samples(doc)
-    entry = doc["evaluators"][SHOWER]
-    entry["collections"] = {"hits": "ECalBarrelCollection"}
-    # each sample's own merged key by key over the binding's: pion has another collection, and
-    # gamma, like a third with nothing of its own, the binding's
-    entry["samples"] = {
-        "gamma": None,
-        "pion": {"settings": {"threshold": 2}, "collections": {"hits": "Other"}},
-    }
-    problem = parse_problem(doc)
-    assert [
-        (e.binding, e.samples, dict(e.settings), dict(e.collections)) for e in problem.evaluators
-    ] == [
-        (
-            SHOWER,
-            ("gamma",),
-            {"collection": "ECalBarrelCollection"},
-            {"hits": "ECalBarrelCollection"},
-        ),
-        (
-            SHOWER,
-            ("pion",),
-            {"collection": "ECalBarrelCollection", "threshold": 2},
-            {"hits": "Other"},
-        ),
-    ]
-    assert problem.bindings == (SHOWER,)  # one binding: one name in tasks, records and metrics
-    found = objectives_of(problem, [objective(sample="gamma"), objective(sample="pion")])
-    assert [o.evaluator for o in found] == [SHOWER, SHOWER]
-    data: Any = problem.to_dict()
-    assert data["evaluators"][SHOWER]["samples"] == {
-        "gamma": {
-            "settings": {"collection": "ECalBarrelCollection"},
-            "collections": {"hits": "ECalBarrelCollection"},
-        },
-        "pion": {
-            "settings": {"collection": "ECalBarrelCollection", "threshold": 2},
-            "collections": {"hits": "Other"},
-        },
-    }
-    assert parse_problem(data) == problem
-    # samples alike in what they are given are one entry, listed as samples are
-    entry["samples"] = {"gamma": {}, "pion": {}}
-    (alike,) = parse_problem(doc).evaluators
-    assert alike.samples == ("gamma", "pion")
-    assert parse_problem(doc) == parse_problem(
-        doc | {"evaluators": {SHOWER: entry | {"samples": ["gamma", "pion"]}}}
-    )
-
-
-@pytest.mark.parametrize(
-    ("samples", "message"),
-    [
-        ({}, f"evaluators.{SHOWER}.samples: must name at least one sample"),
-        ({"neutron": {}}, f"evaluators.{SHOWER}.samples.neutron: the problem has no sample"),
-        (
-            {"gamma": {"stage": "simulation"}},
-            f"evaluators.{SHOWER}.samples.gamma: unknown key(s) ['stage']",
-        ),
-        (
-            {"gamma": {"settings": [1]}},
-            f"evaluators.{SHOWER}.samples.gamma.settings: must be a mapping",
-        ),
-        ({"gamma": "x"}, f"evaluators.{SHOWER}.samples.gamma: must be a mapping"),
-    ],
-)
-def test_what_a_sample_of_a_binding_gives_of_its_own(
-    doc: dict[str, Any], samples: object, message: str
-) -> None:
-    doc = two_samples(doc)
-    doc["evaluators"][SHOWER]["samples"] = samples
-    reject(doc, message)
-
-
-def test_only_an_evaluator_of_a_stage_has_samples_of_their_own(doc: dict[str, Any]) -> None:
-    doc["evaluators"]["cost"] = {"samples": {"gamma": {}}}
-    reject(doc, "evaluators.cost.samples: an evaluator measures samples at the stage it reads")
+    doc["evaluators"][SHOWER]["samples"] = {"gamma": {}, "pion": {"settings": {"threshold": 2}}}
+    reject(doc, f"evaluators.{SHOWER}.samples: must be a list")
 
 
 @pytest.mark.parametrize(

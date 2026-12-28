@@ -27,7 +27,7 @@ from __future__ import annotations
 import inspect
 import keyword
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -475,30 +475,16 @@ class Declaration:
 
     @classmethod
     def of(
-        cls, implementation: object, settings: Iterable[Mapping[str, object]] = ()
+        cls, implementation: object, settings: Mapping[str, object] | None = None
     ) -> Declaration:
         """What the evaluator class ``implementation`` declares, read without running its code
         (:func:`check_class`), but for ``metrics_for``, which declares the metrics that depend on
-        the settings of each of ``settings`` (those of a binding's entries, defaults included);
-        raises :class:`EvaluationContractError` for a class that is no evaluator or a
-        declaration that cannot be read."""
+        ``settings`` (those of a binding, defaults included), if given; raises
+        :class:`EvaluationContractError` for a class that is no evaluator or a declaration that
+        cannot be read."""
         evaluator: Any = check_class(implementation)
         artifacts = declared_artifacts(evaluator)
-        metrics = declared_metrics(evaluator)
-        for each in settings:
-            found = declared_metrics(evaluator, each)
-            if found is not None and metrics is None:
-                metrics = {}  # declared, if empty: no metric is measured
-            for key, metric in (found or {}).items():
-                if metrics is not None and metrics.get(key, metric).unit != metric.unit:
-                    raise EvaluationContractError(
-                        f"metric {key}: metrics_for declares unit {metric.unit!r} for one entry "
-                        f"and {metrics[key].unit!r} for another"
-                    )
-                before = (metrics or {}).get(key, metric)
-                if before.about != metric.about:  # what it is of one entry is wrong of another
-                    metric = Metric(metric.unit)
-                metrics = {**(metrics or {}), key: metric}
+        metrics = declared_metrics(evaluator, settings)
         return cls(
             evaluator.name,
             evaluator.version,

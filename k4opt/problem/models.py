@@ -120,8 +120,8 @@ class FileDestination:
 
 @dataclass(frozen=True, slots=True)
 class SettingDestination:
-    """The setting ``setting`` that a parameter sets in every entry of ``evaluators`` bound as
-    ``evaluator`` (:attr:`EvaluatorSpec.binding`); the implementation must declare it."""
+    """The setting ``setting`` that a parameter sets of the binding ``evaluator``
+    (:attr:`EvaluatorSpec.binding`); the implementation must declare it."""
 
     evaluator: str
     setting: str
@@ -277,8 +277,7 @@ class EvaluatorSpec:
     is the version the class must declare. ``stage`` is the pipeline stage it reads (``None``: it
     reads none), needed to plan its tasks without its class. An evaluator that reads a stage
     measures each of its ``samples`` on its own, from the stage of that sample; one that reads
-    none measures the candidate once, and has no samples. A binding whose samples have settings
-    of their own is several entries of one binding, each with its samples. ``collections`` names
+    none measures the candidate once, and has no samples. ``collections`` names
     the collection of that stage's file for each role the evaluator declares; ``settings`` is
     owned by that evaluator's contract. A combined evaluator reads no stage either, but
     ``roles``: the items each of its roles reads, by role, in the order the problem gives them.
@@ -322,8 +321,7 @@ class EvaluatorSpec:
         return tuple(dict.fromkeys(item for items in self.roles.values() for item in items))
 
     def to_dict(self) -> dict[str, object]:
-        """The entry as a problem writes it, but for its binding, which keys it; its samples as
-        a list (:meth:`ProblemSpec.to_dict` writes several entries of one binding as one)."""
+        """The entry as a problem writes it, but for its binding, which keys it."""
         data: dict[str, object] = {}
         if self.implementation is not None:
             data["implementation"] = self.implementation
@@ -683,6 +681,15 @@ class ProblemSpec:
                 "has both set and changes; move what set writes into changes, with a title",
             )
         _check_changes(self.geometry_changes)
+        folded: dict[str, str] = {}  # run directories may be on a file system that folds case
+        for name in self.bindings:
+            if (other := folded.get(name.casefold())) is not None:
+                raise _fail(
+                    f"evaluators.{name}",
+                    f"must differ from {other!r} in more than case, which run directories may not "
+                    "tell apart",
+                )
+            folded[name.casefold()] = name
         for sample in self.samples.values():
             for stage in sample.stages.values():
                 if stage.events is not None or stage.seed is not None or stage.edits:
@@ -693,8 +700,8 @@ class ProblemSpec:
 
     @property
     def bindings(self) -> tuple[str, ...]:
-        """The names of the evaluator bindings, each once, in problem order."""
-        return tuple(dict.fromkeys(entry.binding for entry in self.evaluators))
+        """The names of the evaluator bindings, in problem order."""
+        return tuple(entry.binding for entry in self.evaluators)
 
     @property
     def destinations(self) -> tuple[tuple[Parameter, Destination], ...]:
@@ -744,8 +751,7 @@ class ProblemSpec:
 
         Every sample holds each of its stages in full, with its executor, also where the problem
         file shares them in ``stages`` or leaves the executor to the stage's default; every
-        evaluator that reads a stage lists its samples (with their settings and collections in
-        full, where samples of one binding have their own). ``parse_problem(spec.to_dict())``
+        evaluator that reads a stage lists its samples. ``parse_problem(spec.to_dict())``
         gives back an equal :class:`ProblemSpec`.
         """
         data: dict[str, object] = {"schema_version": SCHEMA_VERSION}
@@ -764,10 +770,7 @@ class ProblemSpec:
         data["parameters"] = {parameter.name: parameter.to_dict() for parameter in self.parameters}
         if self.samples:
             data["samples"] = {name: sample.to_dict() for name, sample in self.samples.items()}
-        data["evaluators"] = {
-            binding: _binding_dict([e for e in self.evaluators if e.binding == binding])
-            for binding in self.bindings
-        }
+        data["evaluators"] = {entry.binding: entry.to_dict() for entry in self.evaluators}
         return data
 
 
@@ -784,27 +787,6 @@ def _check_changes(changes: tuple[GeometryChange, ...]) -> None:
                     f"{full} is written by {owner[full]} already; keep one of them",
                 )
             owner[full] = f"{path} ({change.title!r})"
-
-
-def _binding_dict(entries: list[EvaluatorSpec]) -> dict[str, object]:
-    """One binding as a problem writes it: its entry, or for several entries (samples with
-    settings or collections of their own), what they share and each sample's own in full."""
-    if len(entries) == 1:
-        return entries[0].to_dict()
-    data = {
-        key: value
-        for key, value in entries[0].to_dict().items()
-        if key not in ("samples", "settings", "collections")
-    }
-    data["samples"] = {
-        sample: {
-            **({"settings": thaw(entry.settings)} if entry.settings else {}),
-            **({"collections": dict(entry.collections)} if entry.collections else {}),
-        }
-        for entry in entries
-        for sample in entry.samples
-    }
-    return data
 
 
 # the sections of a problem that map names in an order it defines: candidates, samplers,

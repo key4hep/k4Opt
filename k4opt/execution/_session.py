@@ -1543,7 +1543,7 @@ def _same_metrics(binding: _Binding, configuration: Configuration) -> None:
         cls = bound.implementation
         if getattr(cls, "metrics_for", None) is None:
             continue
-        found = Declaration.of(cls, [evaluator_settings(cls, entry.settings)]).metrics or {}
+        found = Declaration.of(cls, evaluator_settings(cls, entry.settings)).metrics or {}
         expected = bound.declaration.metrics or {}
         if found != expected:
             changed = sorted(

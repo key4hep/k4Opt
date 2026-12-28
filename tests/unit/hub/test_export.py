@@ -17,7 +17,6 @@ from typing import Any
 import pytest
 
 from k4opt.cli import build_parser, main
-from k4opt.hub.catalog import _shared
 from k4opt.hub.checkout import Hub, HubError, open_hub
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -789,28 +788,6 @@ def test_what_is_left_out_is_said_also_when_the_export_fails(
     (made.hub / "problems" / "p.yaml").write_text("not: a problem\n")
     assert Made(made.hub).status == 1
     assert "studies/det/s/other.yml" in capsys.readouterr().err
-
-
-def test_what_differs_between_samples_is_kept(make: Make) -> None:
-    each = """    samples:
-      low: {collections: {hits: Barrel}, settings: {window: 1}}
-      high: {collections: {hits: Endcap}, settings: {window: 3}}
-"""
-    problem = PROBLEM.replace("    samples: &both [low, high]\n", each).replace(
-        "*both", "[low, high]"
-    )
-    thing = make({"problems/p.yaml": problem}).entry("problems", "problems/p.yaml")["bindings"][0]
-    assert thing["samples"] == ["low", "high"]
-    assert (thing["collections"], thing["settings"]) == ({}, {"layers": 3})
-    assert thing["bySample"] == [
-        {"samples": ["low"], "collections": {"hits": "Barrel"}, "settings": {"window": 1}},
-        {"samples": ["high"], "collections": {"hits": "Endcap"}, "settings": {"window": 3}},
-    ]
-
-
-def test_values_that_only_python_takes_for_equal_differ() -> None:
-    alike, own = _shared([{"a": {"b": True}, "c": 1}, {"a": {"b": 1}, "c": 1}])
-    assert alike == {"c": 1} and repr(own) == "[{'a': {'b': True}}, {'a': {'b': 1}}]"
 
 
 def test_the_properties_of_a_sample_are_no_stage(make: Make) -> None:

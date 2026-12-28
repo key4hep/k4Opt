@@ -173,18 +173,14 @@ class Above(Reader):
         }
 
 
-@pytest.mark.parametrize("cuts", [(1, 5), (5, 1), (1, 5, 5), (5, 1, 1)])
-def test_a_metric_that_is_another_for_each_entry_is_not_said_to_be_one(
-    cuts: tuple[int, ...],
-) -> None:
-    declared = Declaration.of(Above, [{"cut": cut} for cut in cuts])
+def test_what_depends_on_the_settings_is_declared_with_them() -> None:
+    declared = Declaration.of(Above, {"cut": 5})
+    assert declared.metrics == {"cells": "1", "efficiency": "1", "rms_5": "mm"}
     assert declared.said == {
         "cells": "Cells per event",
-        "rms_1": "Width above 1 GeV",
+        "efficiency": "Share above 5 GeV",
         "rms_5": "Width above 5 GeV",
     }
-    alike = Declaration.of(Above, [{"cut": 5}, {"cut": 5}])
-    assert alike.said["efficiency"] == "Share above 5 GeV"
 
 
 @pytest.mark.parametrize("key", ["metrics", "artifacts"])
