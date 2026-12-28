@@ -507,7 +507,7 @@ def test_what_only_a_level_below_needs_is_required_and_its_objective_said(exampl
         document["inner"]["objective"] = top[0]
 
     lines = pictured(example(levels=channels_outside), 8)
-    assert not [line for line in lines if "diagnostic" in line]
+    assert not [line for line in lines if "decides nothing" in line]
     assert "└── ▲ π⁰ photons resolved (keeps the best Pandora ECAL hit threshold)" in lines
     assert "└── compare by ▼ Readout channels" in lines
 
