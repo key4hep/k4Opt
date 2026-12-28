@@ -388,8 +388,44 @@ def test_bases_that_disagree_on_a_default_are_refused() -> None:
 
     assert declared_settings(type("Fine", (Other, Same), {}))["cut"].default == 5.0
     for bases in ((Tight, Base), (Same, Other)):
-        with pytest.raises(EvaluationContractError, match=r"cut: its bases give it different"):
+        with pytest.raises(EvaluationContractError, match=r"cut: its bases declare it differently"):
             type("Mixed", bases, {})
+
+
+def test_bases_that_disagree_on_a_unit_or_a_limit_are_refused() -> None:
+    class Base(Evaluator):
+        cut: float = Setting(3.0, unit="GeV")
+
+    class Near(Base):
+        pass
+
+    class Far(Base):
+        cut: float = Setting(3.0, unit="MeV", above=0)
+
+    with pytest.raises(EvaluationContractError, match=r"cut: its bases declare it differently"):
+        type("Diamond", (Near, Far), {})
+    own = {"cut": 1.0, "__annotations__": {"cut": float}}
+    with pytest.raises(EvaluationContractError, match="has a unit or limits in its base"):
+        type("Diamond", (Near, Far), own)
+
+
+def test_the_class_has_no_value_of_a_setting() -> None:
+    class Counts(Evaluator):
+        cut: float = 0.5
+        width: float = Setting(1.0, unit="mm")
+
+    class Sub(Counts):
+        cut: float = 0.7
+
+    for cls in (Counts, Sub):
+        assert not hasattr(cls, "cut") and not hasattr(cls, "width")
+    assert (Sub().cut, Sub().width, Counts().cut) == (0.7, 1.0, 0.5)
+
+
+def test_check_must_be_a_method() -> None:
+    its = {"name": "demo.x", "version": "1", "evaluate": lambda self, request: {}, "check": True}
+    with pytest.raises(EvaluationContractError, match=r"Odd\.check must be a method"):
+        check_class(type("Odd", (Evaluator,), its))
 
 
 @pytest.mark.parametrize("method", ["evaluate", "check", "extra_metrics"])

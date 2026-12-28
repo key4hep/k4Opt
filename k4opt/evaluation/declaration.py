@@ -436,6 +436,10 @@ def check_class(cls: object) -> type:
                 f"{label}.{method} would not see the settings of the problem: remove the "
                 f"@{type(its).__name__} above it"
             )
+        if method != "evaluate" and not callable(its):
+            raise EvaluationContractError(
+                f"{label}.{method} must be a method; give what it is now another name"
+            )
     missing = [
         member
         for member in ("name", "version", "evaluate")

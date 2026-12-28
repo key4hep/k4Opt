@@ -55,7 +55,8 @@ Like any other change of the evaluator's file, a new text cannot come between a 
 ## Settings
 
 A setting is an attribute with a type. Without a default, the problem or a parameter must give it.
-In the evaluator, `self.threshold` is its value. It cannot be changed there.
+In the evaluator, `self.threshold` is its value. It cannot be changed there. Use it only in methods:
+outside them, as in `window = 2 * cut`, `cut` is always the default.
 
 ```python
 threshold: float = Setting(unit="GeV", min=0)  # required, with a unit

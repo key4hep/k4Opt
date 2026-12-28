@@ -95,9 +95,8 @@ def _make_dataclass(cls: type) -> None:
     own = inspect.get_annotations(cls)
     for name in own:
         if (name in DECLARED or name in vars(Evaluator)) and not _is_class_var(own[name]):
-            raise EvaluationContractError(
-                f"{label}.{name} is k4opt's own and no setting: leave out its type, or rename it"
-            )
+            fix = "leave out its type" if name in DECLARED else "give the setting another name"
+            raise EvaluationContractError(f"{label}.{name} is k4opt's own and no setting: {fix}")
     inherited: dict[str, dataclasses.Field[Any]] = {}  # as dataclass() takes them from the bases
     for base in reversed(cls.__mro__[1:]):
         _check_base(cls, base)
@@ -113,17 +112,20 @@ def _make_dataclass(cls: type) -> None:
     try:
         dataclasses.dataclass(frozen=True, kw_only=True, eq=False)(cls)
     except ValueError as exc:  # a list, a dict or a set as a default
+        name = next((name for name in own if f" {name} " in str(exc)), "a setting")
         raise EvaluationContractError(
-            f"{label}: a default cannot be a list or a dict: write a tuple, (1, 2), or "
-            f"Setting({{...}}) ({exc})"
+            f"{label}.{name}: a default cannot be a list or a dict: write a tuple, (1, 2), or "
+            "Setting({...})"
         ) from None
     for field in dataclasses.fields(cls):
-        if field.default is dataclasses.MISSING:
-            continue
-        if inspect.getattr_static(cls, field.name) is not field.default:
+        name = field.name
+        if name in own and name in vars(cls):  # cls.name would be the default, whatever is given
+            delattr(cls, name)
+        nearest = next(base for base in cls.__mro__ if name in inspect.get_annotations(base))
+        if vars(nearest)["__dataclass_fields__"][name] is not field or hasattr(cls, name):
             raise EvaluationContractError(
-                f"{label}.{field.name}: its bases give it different defaults; write "
-                f"{field.name}: ... = ... in {label} itself"
+                f"{label}.{name}: its bases declare it differently; write {name}: ... = ... in "
+                f"{label} itself"
             )
     cls.__setattr__ = _refuse_to_set  # type: ignore[assignment,method-assign]
 
