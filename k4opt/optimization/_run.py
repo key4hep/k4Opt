@@ -214,13 +214,13 @@ def check(
     trials: int | None = None,
     implementations: Implementations = (),
     reuse: Sequence[str | os.PathLike[str]] = (),
+    observe: Observation = "files",
     warn: Warn,
 ) -> None:
     """Check ``study`` as :func:`optimize` does before a new study creates anything, and stop
     there: ``k4opt optimize --dry-run``."""
-    # nothing runs: nothing to observe
     with _opened(
-        study, trials, implementations, workers="inline", observe="none", reuse=reuse
+        study, trials, implementations, workers="inline", observe=observe, reuse=reuse
     ) as opened:
         _new(opened, _identified(opened, warn), warn)
 

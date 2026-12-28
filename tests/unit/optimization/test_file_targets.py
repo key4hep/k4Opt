@@ -4,6 +4,7 @@ and its snapshot read and published without the job's directory."""
 
 from __future__ import annotations
 
+import io
 import json
 import shutil
 from pathlib import Path
@@ -12,6 +13,8 @@ from typing import Any
 import pytest
 import yaml
 
+from k4opt import program
+from k4opt.cli import main
 from k4opt.execution import _session
 from k4opt.frozen import thaw
 from k4opt.optimization import OptimizationError, load_results
@@ -19,9 +22,9 @@ from k4opt.optimization._identity import compared, differences, implementation
 from k4opt.publication import local_paths, publish
 from tests.support import simulation
 from tests.support.common import accepted, tree_digest
-from tests.support.evaluators import reco_cells
+from tests.support.evaluators import RECO_CELLS, reco_cells
 from tests.support.stack import install_k4run
-from tests.support.studies import optimize_problem
+from tests.support.studies import optimize_problem, write_study
 from tests.support.tracing import OBSERVE, needs_tracing
 from tests.unit.optimization.conftest import GUN, RADIUS, document, problem_document, summary
 
@@ -130,6 +133,44 @@ def test_a_study_of_values_in_files_simulates_once_and_identifies_them(
     assert thaw(loaded.document["edits"]) == document(output)["edits"]
     assert not [path for _, path in local_paths(loaded) if path.startswith("/pandora")]
     publish(loaded, tmp_path / "pub")
+
+
+def command(study: Path, *argv: str) -> tuple[int, str]:
+    """``k4opt optimize`` of ``study``: its exit code and what it wrote on stderr."""
+    err = io.StringIO()
+    given = f"test.reco_cells={RECO_CELLS}"
+    argv = ("optimize", str(study), "--evaluator", given, *argv)
+    return main(list(argv), stdout=io.StringIO(), stderr=err), err.getvalue()
+
+
+@pytest.mark.copies  # a start makes this check before it copies anything
+def test_a_dry_run_needs_the_programs_a_start_needs(
+    tmp_path: Path, fake: simulation.FakeDdsim, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grid = {RADIUS: [450.0], "cut": [1.0, 2.0]}
+    study, which = write_study(problem(tmp_path), strategy="grid", grid=grid), program.shutil.which
+    monkeypatch.setattr(
+        program.shutil, "which", lambda name, *a, **k: None if name == "ddsim" else which(name)
+    )
+    for argv in (["--dry-run"], ["--output", str(tmp_path / "s")]):
+        code, err = command(study, *argv)
+        assert code == 1 and "ddsim is not found on PATH" in err
+    assert not (tmp_path / "s").exists()
+
+
+def test_a_dry_run_is_refused_where_files_cannot_be_observed_unless_told(
+    tmp_path: Path, fake: simulation.FakeDdsim, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grid = {RADIUS: [450.0], "cut": [1.0, 2.0]}
+    study = write_study(problem(tmp_path), strategy="grid", grid=grid)
+    monkeypatch.setattr(
+        _session, "unobservable", lambda level: "no ptrace here" if level == "files" else None
+    )
+    code, err = command(study, "--dry-run")
+    assert code == 1 and "no ptrace here" in err and "--observe libraries" in err
+    code, err = command(study, "--dry-run", "--observe", "libraries")
+    assert code == 0 and "stages are observed at the libraries level" in err
+    assert not fake.calls
 
 
 def test_a_resume_is_refused_after_the_job_s_settings_changed(

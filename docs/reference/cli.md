@@ -124,7 +124,7 @@ k4opt optimize [-h] [--trials N] [--output DIR] [--evaluator BINDING=FILE.py:Cla
 | `--runtime TIME` | on a batch profile, how long one job may run: a duration (20m, 8h, 2d), or on HTCondor at CERN one of its job flavours (workday). A task that needs longer is stopped, and the study with it. Asked for at the terminal if neither this nor the profile says |
 | `--memory SIZE` | on a batch profile, how much memory every job may use (8GB). A job that uses more is stopped, and the study with it, saying what it used. Asked for at the terminal if neither this nor the profile says |
 | `--observe OBSERVE` | how closely the program of each stage is watched as it runs: 'files' (default) records every file it read, under strace, which another study needs to reuse its output; 'libraries' only the libraries it loaded; 'none' nothing. Where strace cannot run, the next level that works is taken, with a warning. It changes no output and is not part of the study (one of `files`, `libraries`, `none`) |
-| `--dry-run` | check that a new study can start here, as a start does (its geometry, evaluators, settings, metrics, strategy and software), and run nothing. No --output is needed. An evaluator's own check() sees each candidate only once it is proposed |
+| `--dry-run` | check that a new study can start here, as a start does (its geometry, evaluators, settings, metrics, strategy and software, with --observe), and run nothing. No --output is needed. An evaluator's own check() sees each candidate only once it is proposed |
 
 ## `k4opt explain`
 

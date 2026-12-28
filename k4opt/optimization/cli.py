@@ -243,6 +243,7 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
     parser.add_argument(
         "--observe",
         choices=OBSERVATIONS,
+        default="files",
         help=(
             "how closely the program of each stage is watched as it runs: 'files' (default) "
             "records every file it read, under strace, which another study needs to reuse its "
@@ -256,8 +257,9 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         action="store_true",
         help=(
             "check that a new study can start here, as a start does (its geometry, evaluators, "
-            "settings, metrics, strategy and software), and run nothing. No --output is needed. "
-            "An evaluator's own check() sees each candidate only once it is proposed"
+            "settings, metrics, strategy and software, with --observe), and run nothing. No "
+            "--output is needed. An evaluator's own check() sees each candidate only once it is "
+            "proposed"
         ),
     )
     parser.set_defaults(func=cmd_optimize)
@@ -394,21 +396,20 @@ def _searched(path: str) -> StudySpec:
     return study
 
 
-def _misused(args: argparse.Namespace, runs: str, err: TextIO) -> bool:
+def _misused(args: argparse.Namespace, err: TextIO) -> bool:
     """Whether ``--dry-run`` and what the command would do without it are not told apart, which
-    ``err`` then says; ``runs`` is what the options about running are about."""
+    ``err`` then says. Of a study, how its programs are observed decides whether it can start, so
+    its dry run takes ``--observe``."""
     if (args.output is None) != args.dry_run:
         print(f"k4opt {args.command}: give exactly one of --output DIR and --dry-run", file=err)
         return True
-    told = [
-        name
-        for name in ("on", "workers", "jobs", "runtime", "memory", "observe")
-        if getattr(args, name) is not None
-    ]
+    study = args.command == "optimize"
+    running = ("on", "workers", "jobs", "runtime", "memory", *(() if study else ("observe",)))
+    told = [name for name in running if getattr(args, name) is not None]
     if args.dry_run and told:
         print(
-            f"k4opt {args.command}: --{told[0]} says how {runs} runs, and --dry-run runs none; "
-            "leave it out",
+            f"k4opt {args.command}: --{told[0]} says how a {'study' if study else 'candidate'} "
+            "runs, and --dry-run runs none; leave it out",
             file=err,
         )
         return True
@@ -416,7 +417,7 @@ def _misused(args: argparse.Namespace, runs: str, err: TextIO) -> bool:
 
 
 def cmd_optimize(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    if _misused(args, "a study", err):
+    if _misused(args, err):
         return 2
     if args.dry_run and args.resume:
         print("k4opt optimize: --dry-run checks a new study; leave --resume out", file=err)
@@ -427,8 +428,11 @@ def cmd_optimize(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         _planned(study, args.trials)
         _ready(study)
 
-    # first: on a batch profile, the rest runs where its software is
-    where = None if args.dry_run else placed(args, 1, err, check=check)
+    if args.dry_run:
+        check()
+        where = None
+    else:  # first: on a batch profile, the rest runs where its software is
+        where = placed(args, 1, err, check=check)
     implementations = given_classes(args.evaluator)
     study = _searched(args.study)  # before anything is planned
     if args.resume:
@@ -444,6 +448,7 @@ def cmd_optimize(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             trials=args.trials,
             implementations=implementations,
             reuse=args.reuse,
+            observe=args.observe,
             warn=lambda message: print(f"k4opt: warning: {message}", file=err, flush=True),
         )
         print("\nThe study can start here. Nothing was run.", file=out)
@@ -458,7 +463,7 @@ def cmd_optimize(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
                 resume=args.resume,
                 workers=where,
                 reuse=args.reuse,
-                observe=args.observe or "files",
+                observe=args.observe,
                 warn=progress.warning,
                 progress=progress.trial,
                 activity=progress.activity,
@@ -594,7 +599,7 @@ def cmd_export(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 
 def cmd_evaluate(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    if _misused(args, "a candidate", err):
+    if _misused(args, err):
         return 2
 
     def check() -> None:

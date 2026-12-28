@@ -161,9 +161,14 @@ def test_a_dry_run_checks_what_a_start_checks_and_creates_nothing(
     ],
 )
 def test_a_dry_run_refuses_what_a_start_refuses(
-    tmp_path: Path, write_problem: Callable[..., Path], change: dict[str, object], said: str
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    monkeypatch: pytest.MonkeyPatch,
+    change: dict[str, object],
+    said: str,
 ) -> None:
     pytest.importorskip("optuna")
+    simulation.install(monkeypatch)
     study = seeded(write_problem(**change))
     code, _, dry = optimize(study, "--trials", "1", "--dry-run")
     assert code == 1 and said in dry
