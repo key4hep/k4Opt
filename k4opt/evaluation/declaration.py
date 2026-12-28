@@ -474,6 +474,10 @@ def check_class(cls: object) -> type:
     if title is not None and (not isinstance(title, str) or not title.strip()):
         raise EvaluationContractError(f"{label}.title must be a text, got {title!r}")
     check_about(label, getattr(cls, "about", None))
+    if "__dataclass_params__" not in vars(cls):
+        raise EvaluationContractError(
+            f"{label}: the __init_subclass__() of its base must call super().__init_subclass__()"
+        )
     if not vars(cls)["__dataclass_params__"].frozen:
         raise EvaluationContractError(
             f"{label}: remove @dataclass, which would drop the units and limits of its settings"

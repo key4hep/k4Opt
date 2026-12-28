@@ -460,6 +460,27 @@ def test_a_setting_without_a_type_is_refused() -> None:
         type("Untyped", (Evaluator,), {"cut": Setting(unit="GeV")})
 
 
+def test_a_setting_that_a_base_made_a_constant_is_none() -> None:
+    class Free(Evaluator):
+        cut: float = 0.5
+
+    class Held(Free):
+        cut: ClassVar[float] = 0.6  # type: ignore[misc]
+
+    other = type("Other", (Held,), {"cut": 0.7})
+    assert declared_settings(other) == {} and other().cut == 0.7
+
+
+def test_a_base_that_keeps_k4opt_from_its_subclasses_is_refused() -> None:
+    class Registry(Evaluator):
+        def __init_subclass__(cls) -> None:
+            pass
+
+    its = {"name": "demo.x", "version": "1", "evaluate": lambda self, request: {}}
+    with pytest.raises(EvaluationContractError, match=r"must call super\(\)\.__init_subclass__"):
+        check_class(type("Listed", (Registry,), its))
+
+
 def test_an_evaluator_is_no_dataclass_of_its_own() -> None:
     @dataclasses.dataclass
     class Again(Evaluator):

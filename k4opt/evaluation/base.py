@@ -101,6 +101,8 @@ def _make_dataclass(cls: type) -> None:
     for base in reversed(cls.__mro__[1:]):
         _check_base(cls, base)
         if dataclasses.is_dataclass(base):
+            for name in vars(base).get("__dataclass_fields__", {}):
+                inherited.pop(name, None)  # it may be a constant there (ClassVar)
             inherited |= {field.name: field for field in dataclasses.fields(base)}
     for field in inherited.values():
         _check_overridden(cls, field, own)
