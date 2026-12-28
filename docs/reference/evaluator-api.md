@@ -119,6 +119,10 @@ return {
 | `Value(value, uncertainty)` | Your own estimate. |
 | a number | No uncertainty is stated, which does not mean that it is zero. |
 
+ROOT's `TEfficiency` gives a Clopper-Pearson interval by default, with different uncertainties up and
+down. k4opt records one symmetric uncertainty, so the two differ when nearly all events pass, or nearly
+none: for 199 of 200, k4opt gives 0.995 ± 0.007 and ROOT 0.995 −0.011 +0.004.
+
 A plain list is refused, because k4opt cannot know how to combine it. If a `Mean` or `Efficiency` has
 no events, the result is `invalid`. A `valid` result needs every declared metric, and a name that is
 not declared is refused. The unit always comes from `metrics`.
