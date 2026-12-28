@@ -32,8 +32,7 @@
 }
 .hub-kind > ul,
 .hub-code,
-.hub-way,
-.hub-axis {
+.hub-way {
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface);
@@ -274,38 +273,6 @@
   gap: 8px;
 }
 
-/* The energies of a file of samples: one scale for all, so that files compare */
-.energies {
-  display: grid;
-  gap: 5px;
-  width: 210px;
-  font-size: 11.5px;
-  line-height: 14px;
-}
-.energies-line {
-  position: relative;
-  height: 18px;
-  border-bottom: 1px solid var(--border-strong);
-}
-.energies-line i {
-  position: absolute;
-  bottom: 0;
-  width: 2.5px;
-  height: 15px;
-  margin-left: -1.25px;
-  border-radius: 2px 2px 0 0;
-  background: var(--samples);
-}
-.energies-line [data-ten] {
-  width: 1px;
-  height: 5px;
-  margin-left: -0.5px;
-  background: var(--border-strong);
-}
-.energies-ends {
-  display: flex;
-  justify-content: space-between;
-}
 /* The page of an entry */
 .hub-path {
   display: flex;
@@ -817,56 +784,6 @@ a.hub-label:hover {
   max-width: 100%;
 }
 
-/* The energies of samples, large */
-.hub-axis {
-  margin: 0;
-  padding: 26px 34px 14px;
-}
-.hub-axis > div {
-  position: relative;
-  height: 74px;
-  margin-bottom: 34px;
-  border-bottom: 1.5px solid var(--border-strong);
-}
-.hub-axis span {
-  position: absolute;
-  bottom: 0;
-  width: 3px;
-  height: 46px;
-  margin-left: -1.5px;
-  border-radius: 2px 2px 0 0;
-  background: var(--samples);
-}
-.hub-axis b {
-  position: absolute;
-  bottom: calc(100% + 4px);
-  left: 50%;
-  font-size: 12.5px;
-  font-weight: 600;
-  transform: translateX(-50%);
-}
-.hub-axis [data-raised] {
-  height: 62px;
-}
-.hub-axis [data-ten] {
-  bottom: -6px;
-  width: 0;
-  height: 6px;
-  margin: 0;
-  border-left: 1px solid var(--border-strong);
-  background: none;
-  color: var(--muted);
-  font-size: 11.5px;
-  line-height: 38px;
-  display: flex;
-  justify-content: center;
-}
-.hub-axis figcaption {
-  color: var(--muted);
-  font-size: 12px;
-  text-align: center;
-}
-
 /* The detector, on the page itself */
 .hub-detector {
   margin: -44px 0 0; /* beside the way back, too */
@@ -978,9 +895,6 @@ a.hub-label:hover {
   .hub-way dl > div {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
-  }
-  .hub-axis {
-    padding: 22px 18px 12px;
   }
 }
 @media (min-width: 641px) {

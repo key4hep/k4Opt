@@ -2,16 +2,9 @@
 // highlights and its names go by. The connections are those of ../connections, and no others.
 
 import { few, listed } from "../../catalog/words";
-import { includedIn, partsOf, problemsNamed, usesOf } from "../connections";
+import { partsOf, problemsNamed, usesOf } from "../connections";
 import { entriesOf, type Hub, type Kind } from "../read";
-import {
-  closingQuestion,
-  detectorOf,
-  directionOf,
-  metricName,
-  parameterName,
-  samplesText,
-} from "../words";
+import { closingQuestion, detectorOf, metricName, parameterName } from "../words";
 
 export interface Mark {
   key: string;
@@ -87,7 +80,7 @@ export function networkOf(hub: Hub): Network {
           entry.parameters.length === 0
             ? ""
             : `Varies ${listed(entry.parameters.map(parameterName), 2)}`,
-        uses: there([...samples.filter(({ through }) => through.length === 0), ...evaluators]),
+        uses: there([...samples, ...evaluators]),
         detector: detectors.get(key) ?? null,
       };
     }
@@ -100,11 +93,7 @@ export function networkOf(hub: Hub): Network {
       detector: shared(problems.map(({ problem }) => problem.key)),
     };
     return entry.kind === "samples"
-      ? {
-          ...used,
-          line: directionOf(entry.members) ?? samplesText(entry.members),
-          uses: there(includedIn(hub, entry)),
-        }
+      ? { ...used, line: entry.about, uses: [] }
       : {
           ...used,
           line: few(

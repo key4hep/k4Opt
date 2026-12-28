@@ -45,8 +45,8 @@ Without `study`, the address is that of the list, and says what is searched, fil
 ## The Hub
 
 `?hub` opens the map of what k4OptHub offers. Its list has a tab for each kind (`?hub&kind=evaluator`) and one search
-for all (`?hub&q=photon`). `?hub=KEY` opens an entry, by the file and class of an evaluator, the file of a problem or of
-samples, or the directory of a study.
+for all (`?hub&q=photon`). `?hub=KEY` opens an entry, by the file and class of an evaluator, the file of a problem,
+the key of samples, or the directory of a study.
 
 - **Everything comes from `hub.json`**, which [k4OptHub publishes](documentation.md#k4opthub-as-one-file) with each
   merge into its `main`. A new entry is in Studio soon after, without a change here.
@@ -54,7 +54,7 @@ samples, or the directory of a study.
   the other. Only a published study asks for `hub.json`, once it is shown, for its link "Recipe in k4OptHub"
   (`src/hub/recipe.ts`). The links in the header lead back to what was shown last in each: a list, a study or an entry.
 - **How entries are connected** is worked out in `src/hub/connections.ts`, both ways, from what the entries name
-  themselves: `problem` of a configuration, `sampleFiles` and `bindings` of a problem, `includes` of a sample file.
+  themselves: `problem` of a configuration, `samples` and `bindings` of a problem.
   The pages, the search and "Recipe in k4OptHub" all ask it. `files` only lists what a recipe is made of and is no
   connection. An entry that is named but not in the Hub is shown as such. A row of the list and the page of its entry
   say how much uses it in the same words (`connectedText` in `src/hub/Connected.tsx`).

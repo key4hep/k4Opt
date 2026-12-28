@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from itertools import product
 from typing import Any
 
+from k4opt.frozen import thaw
 from k4opt.problem._fields import _fail
 
 _VALUES = "values"
@@ -73,6 +74,22 @@ def points(generation: Mapping[str, Any], at: Callable[[str], str]) -> list[Poin
             labels.append(_shown(value, unit))
         made.append(Point("_".join(suffixes), ", ".join(labels), gun, written))
     return made
+
+
+def settings_of(generation: Mapping[str, Any]) -> dict[str, tuple[Any, str | None]]:
+    """The settings of the particle gun ``generation`` that may take ``values``, each with its value
+    and unit: ``{"particle": ("gamma", None), "theta": ([85, 95], "deg")}``."""
+    found = {}
+    for setting in _SETTINGS:
+        held: Any = generation
+        for key in setting[:-1]:
+            held = held.get(key, {})
+        value, unit = held.get(setting[-1]), held.get("unit")
+        if setting[0] in _QUANTITIES and value is not None:
+            value, unit = value.get("value"), value.get("unit")
+        if value is not None:
+            found[setting[-1]] = (thaw(value), None if setting == ("particle",) else unit)
+    return found
 
 
 def _choices(

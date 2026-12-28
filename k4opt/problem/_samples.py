@@ -14,7 +14,6 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from k4opt.ddsim import check_partial_gun
 from k4opt.frozen import FrozenMap, Json
 from k4opt.problem._fields import (
     _choice,
@@ -97,25 +96,8 @@ class _Place:
         return f"samples.{self.sample}.{self.stage}.{key}"
 
 
-def parse_samples(raw: object) -> dict[str, Sample]:
-    """The samples of a file that problems include as their ``samples``, on its own: each with the
-    stages, and of a stage the options, that the file gives. The ``stages`` or a parameter of a
-    problem may give the rest, so what is missing is no error; what is written is checked."""
-    samples, places, _ = _samples(raw, {}, partial=True)
-    for name, sample in samples.items():
-        for stage_name, stage in sample.stages.items():
-            place = places[name, stage_name]
-            if stage.executor == "gun":
-                _check_stage(stage, place, check_partial_gun)
-            elif stage.executor == "k4run" and "options" not in stage.options:
-                continue  # which job runs is not said here
-            else:
-                _check_stage(stage, place)
-    return samples
-
-
 def _samples(
-    raw: object, shared: Mapping[str, Mapping[str, Any]], partial: bool = False
+    raw: object, shared: Mapping[str, Mapping[str, Any]]
 ) -> tuple[dict[str, Sample], dict[tuple[str, str], _Place], dict[str, tuple[str, ...]]]:
     """The ``samples`` mapping in the document's order, each sample's stages in pipeline order
     whatever the order of the document, where each stage was written, and the samples that the
@@ -124,8 +106,7 @@ def _samples(
 
     A sample takes each ``shared`` stage it does not define, and completes one it defines: its keys
     win, and a nested value replaces the shared one whole. A stage it defines with ``file`` or with
-    another executor than the shared one's replaces the shared one.
-    ``partial``: the shared stages are not known, so a sample may lack stages."""
+    another executor than the shared one's replaces the shared one."""
     m = _mapping(raw, "samples", tuple(raw) if isinstance(raw, Mapping) else ())
     if not m:
         raise _fail("samples", "must name at least one sample")
@@ -150,7 +131,7 @@ def _samples(
             entry, place = entries[stage] = _completed(name, stage, own, shared.get(stage))
             if place.shared:
                 taken.add(stage)
-        if not entries and not partial:
+        if not entries:
             raise _fail(where, f"must define its stages: {', '.join(STAGE_TYPES)}")
         properties: Mapping[str, Json] = {}
         if "properties" in stages:
@@ -343,18 +324,14 @@ def _check_options(
 def _check_stage(
     stage: Stage,
     place: _Place,
-    check: Callable[[Mapping[str, Json]], None] | None = None,
     pending: Collection[str] = (),
 ) -> None:
-    """The options of ``stage``, written at ``place``, by ``check``, or as its executor checks them
-    without the ``pending`` ones. A stage given as a file has none."""
+    """The options of ``stage``, written at ``place``, as its executor checks them without the
+    ``pending`` ones. A stage given as a file has none."""
     if stage.executor is None:
         return
     try:
-        if check is not None:
-            check(stage.options)
-        else:
-            executors(place.stage)[stage.executor].options(stage.options, pending)
+        executors(place.stage)[stage.executor].options(stage.options, pending)
     except ProgramError as exc:  # its message starts with the stage: generation.particle
         raise ProblemConfigError(_located(str(exc), place, stage.options)) from exc
 

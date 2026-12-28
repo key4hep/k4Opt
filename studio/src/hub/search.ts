@@ -3,7 +3,7 @@
 import { isCharged, namesOf, particlesOf as particlesNamed, symbolOf } from "../catalog/particles";
 import { mapOfPlan } from "../map/model";
 import { usesOf } from "./connections";
-import { type Binding, type Entry, entriesOf, type Hub, type Problem, type Sample } from "./read";
+import { type Binding, type Entry, entriesOf, type Hub, type Problem, type Samples } from "./read";
 import { detectorOf, metricName, problemsOf, samplesOf } from "./words";
 
 /** What an entry is found by: some words that stand for `what`, which the list shows or not. */
@@ -18,7 +18,7 @@ export interface Indexed {
   entry: Entry;
   detectors: { concept: string | null; model: string }[];
   /** The particles it fires, or of the samples it is used with. */
-  samples: Sample[];
+  samples: Samples[];
   terms: Term[];
 }
 
@@ -87,17 +87,17 @@ export function indexHub(hub: Hub): Indexed[] {
     );
     const samples =
       entry.kind === "samples"
-        ? entry.members
+        ? [entry]
         : entry.kind === "evaluator"
           ? distinctBy(
               problems.flatMap((problem) =>
                 problem.bindings
                   .filter(({ evaluator }) => evaluator === entry.key)
-                  .flatMap((binding) => samplesOf(problem, binding)),
+                  .flatMap((binding) => samplesOf(hub, problem, binding)),
               ),
-              (sample) => `${sample.particle} ${sample.energy?.value} ${sample.name}`,
+              ({ key }) => key,
             )
-          : problems.flatMap((problem) => problem.samples);
+          : problems.flatMap((problem) => samplesOf(hub, problem));
     const terms: Term[] = [
       { what: "Name", text: entry.title, isShown: true, weight: 8 },
       { what: "Name", text: entry.key, isShown: false, weight: 6 },
@@ -114,17 +114,24 @@ export function indexHub(hub: Hub): Indexed[] {
     const hasParticles = entry.kind === "samples" || entry.kind === "problem";
     add(
       hasParticles ? "Particle" : "Used with samples of",
-      distinctBy(samples, ({ particle }) => particle ?? "").map(({ particle }) => particle),
+      [...new Set(samples.flatMap(({ particles }) => particles))],
       3,
       hasParticles,
     );
-    for (const { name, energy } of samples)
-      add(
-        hasParticles ? "Sample" : "Used with sample",
-        [energy ? `${name}: ${energy.value} ${energy.unit}` : name],
-        3,
-        entry.kind === "samples",
-      );
+    for (const { key, about, settings } of samples) {
+      const what = hasParticles ? "Sample" : "Used with sample";
+      for (const { name, unit, values } of settings)
+        if (name === "energy" || name === "momentum")
+          add(
+            what,
+            values.map((value) => `${value} ${unit}`),
+            3,
+            entry.kind === "samples",
+          );
+      add(what, [about], 3, entry.kind === "samples");
+      const uses = problems.flatMap((problem) => problem.samples.filter((use) => use.key === key));
+      add(what, [...new Set(uses.flatMap(({ name, samples }) => [name, ...samples]))]);
+    }
     // those that the settings of a problem add, too; by the name to write and as it is shown
     const measured = (bindings: Binding[]) => [
       ...new Set(bindings.flatMap(({ metrics }) => metrics.map(({ name }) => name))),
@@ -184,7 +191,7 @@ export function indexHub(hub: Hub): Indexed[] {
         configurations.map(({ description }) => description),
         1,
       );
-    } else add("Note", [entry.note], 1);
+    }
     return { entry, detectors, samples, terms };
   });
 }

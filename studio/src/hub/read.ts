@@ -38,7 +38,7 @@ export interface Hub {
   checksums: Map<string, string>;
   studies: Study[];
   problems: Problem[];
-  samples: SampleFile[];
+  samples: Samples[];
   evaluators: Evaluator[];
 }
 
@@ -95,9 +95,7 @@ export interface Problem extends Item {
   note: string | null;
   geometry: string | null;
   parameters: Parameter[];
-  samples: Sample[];
-  /** The files of k4OptHub's `samples` it includes itself. */
-  sampleFiles: string[];
+  samples: SamplesUse[];
   includes: string[];
   bindings: Binding[];
   map: Plan | null;
@@ -130,22 +128,33 @@ export interface Binding {
   upstream: string[];
 }
 
-export interface Sample {
+/** Samples as a problem uses them. */
+export interface SamplesUse {
+  /** The key of the entry that says what they are. */
+  key: string;
+  /** What the problem calls them, and each of them if they are several. */
   name: string;
-  title: string | null;
-  /** The file of k4OptHub's `samples` it is in, if it is in one. */
-  file: string | null;
-  particle: string | null;
-  energy: { value: number; unit: string } | null;
-  theta: { low: number; high: number; unit: string } | null;
+  samples: string[];
+  /** The Geant4 physics list they are simulated with. */
+  physics: string | null;
 }
 
-export interface SampleFile extends Item {
+export interface Samples extends Item {
   kind: "samples";
-  note: string | null;
-  members: Sample[];
-  /** The sample files it includes itself. */
-  includes: string[];
+  /** What varies in them, and what does not, in a few words. */
+  about: string;
+  /** The names ddsim has for the particles they fire. */
+  particles: string[];
+  settings: GunSetting[];
+  /** How to write them in a problem. */
+  yaml: string;
+}
+
+/** A setting of the particle gun, with more than one value if the samples differ in it. */
+export interface GunSetting {
+  name: string;
+  unit: string | null;
+  values: (Scalar | number[])[];
 }
 
 export interface Evaluator extends Item {
@@ -209,7 +218,7 @@ export interface Setting {
   default: string | null;
 }
 
-export type Entry = Study | Problem | SampleFile | Evaluator;
+export type Entry = Study | Problem | Samples | Evaluator;
 
 /** The list `name` of `held`, each item read by `read`. */
 function each<T>(
@@ -320,28 +329,13 @@ function study(value: unknown, where: string): Study {
   };
 }
 
-function sample(value: unknown, where: string): Sample {
+function samplesUse(value: unknown, where: string): SamplesUse {
   const held = fields(value, where);
-  const energy = held.energy as Fields | null | undefined;
-  const direction = held.direction as Fields | null | undefined;
-  const [low, high] = Array.isArray(direction?.theta) ? direction.theta : [];
   return {
+    key: text(held.key, `${where}'s key`),
     name: text(held.name, `${where}'s name`),
-    title: optional(held.title, `${where}'s title`, text),
-    file: optional(held.file, `${where}'s file`, text),
-    particle: typeof held.particle === "string" ? held.particle : null,
-    energy:
-      typeof energy?.value === "number" && typeof energy.unit === "string"
-        ? { value: energy.value, unit: energy.unit }
-        : null, // a spectrum, say: its file tells
-    theta:
-      typeof low === "number" && typeof high === "number"
-        ? {
-            low,
-            high,
-            unit: direction?.unit === "deg" ? "°" : direction?.unit ? ` ${direction.unit}` : "",
-          }
-        : null,
+    samples: each(held, "samples", where, text),
+    physics: optional(held.physics, `${where}'s physics list`, text),
   };
 }
 
@@ -380,8 +374,7 @@ function problem(value: unknown, where: string): Problem {
     note: optional(held.note, `${where}'s note`, text),
     geometry: optional(held.geometry, `${where}'s geometry`, text),
     parameters: each(held, "parameters", where, parameter),
-    samples: each(held, "samples", where, sample),
-    sampleFiles: others(held, "sampleFiles", where),
+    samples: each(held, "samples", where, samplesUse),
     includes: others(held, "includes", where),
     bindings: each(held, "bindings", where, binding),
     files: each(held, "files", where, text),
@@ -389,14 +382,26 @@ function problem(value: unknown, where: string): Problem {
   };
 }
 
-function sampleFile(value: unknown, where: string): SampleFile {
+function samples(value: unknown, where: string): Samples {
   const held = fields(value, where);
   return {
     kind: "samples",
     ...item(held, where),
-    note: optional(held.note, `${where}'s note`, text),
-    members: each(held, "members", where, sample),
-    includes: others(held, "includes", where),
+    about: text(held.about, `${where}'s summary`),
+    particles: each(held, "particles", where, text),
+    settings: each(held, "settings", where, gunSetting),
+    yaml: text(held.yaml, `${where}'s YAML`),
+  };
+}
+
+function gunSetting(value: unknown, where: string): GunSetting {
+  const held = fields(value, where);
+  return {
+    name: text(held.name, `${where}'s name`),
+    unit: optional(held.unit, `${where}'s unit`, text),
+    values: each(held, "values", where, (value, where) =>
+      Array.isArray(value) ? value.map(Number) : scalar(value, where),
+    ),
   };
 }
 
@@ -500,7 +505,7 @@ export function readHub(data: unknown): Hub {
     checksums: new Map(checksums),
     studies: each(held, "studies", "k4OptHub", study),
     problems: each(held, "problems", "k4OptHub", problem),
-    samples: each(held, "samples", "k4OptHub", sampleFile),
+    samples: each(held, "samples", "k4OptHub", samples),
     evaluators: each(held, "evaluators", "k4OptHub", evaluator),
   };
   if (!/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(found.repository))

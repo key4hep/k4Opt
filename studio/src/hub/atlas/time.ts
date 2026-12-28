@@ -34,33 +34,18 @@ export function periodOf(hub: Hub): Period | null {
 export function hubAt(hub: Hub, { added }: Period, day: number): Hub {
   const isLater = (key: string) => (added.get(key) ?? 0) > day;
   const isThere = ({ key }: { key: string }) => !isLater(key);
-  const samples = hub.samples.filter(isThere).map((file) => ({
-    ...file,
-    includes: file.includes.filter((key) => !isLater(key)),
-  }));
-  const included = new Map(samples.map(({ key, includes }) => [key, includes]));
-  /** The sample files a problem had: those it includes, and those that these include. */
-  const reached = (sampleFiles: string[]) => {
-    const found = new Set(sampleFiles.filter((key) => !isLater(key)));
-    for (const key of found) for (const each of included.get(key) ?? []) found.add(each);
-    return found;
-  };
   return {
     ...hub,
     studies: hub.studies.filter(isThere).map((study) => ({
       ...study,
       configurations: study.configurations.filter(({ problem }) => !isLater(problem ?? "")),
     })),
-    problems: hub.problems.filter(isThere).map((problem) => {
-      const files = reached(problem.sampleFiles);
-      return {
-        ...problem,
-        samples: problem.samples.filter(({ file }) => file === null || files.has(file)),
-        sampleFiles: problem.sampleFiles.filter((key) => !isLater(key)),
-        bindings: problem.bindings.filter(({ evaluator }) => !isLater(evaluator ?? "")),
-      };
-    }),
-    samples,
+    problems: hub.problems.filter(isThere).map((problem) => ({
+      ...problem,
+      samples: problem.samples.filter(isThere),
+      bindings: problem.bindings.filter(({ evaluator }) => !isLater(evaluator ?? "")),
+    })),
+    samples: hub.samples.filter(isThere),
     evaluators: hub.evaluators.filter(isThere),
   };
 }

@@ -79,7 +79,7 @@ test("an address opens the map as it was, with all that is connected as links", 
     ),
   }));
   const problem = hub.problems.find(({ key }: { key: string }) => key === PROBLEM);
-  for (const key of problem.sampleFiles) expect(uses).toContain(key);
+  for (const { key } of problem.samples) expect(uses).toContain(key);
   for (const { configurations, key } of hub.studies)
     if (configurations.some((run: { problem: string }) => run.problem === PROBLEM))
       expect(uses).toContain(key);
@@ -482,15 +482,16 @@ test("the day stays while an entry is read, and leads to none that was not there
 }) => {
   const day = (of: { added: string }) => of.added;
   const problem = many.problems.find(
-    ({ sampleFiles, added }: { sampleFiles: string[]; added: string }) =>
+    ({ samples, added }: { samples: { key: string }[]; added: string }) =>
       many.samples.some(
-        (file: { key: string; added: string }) =>
-          sampleFiles.includes(file.key) && file.added < added,
+        (each: { key: string; added: string }) =>
+          samples.some(({ key }) => key === each.key) && each.added < added,
       ),
   );
   const sample = many.samples.find(
-    (file: { key: string; added: string }) =>
-      problem.sampleFiles.includes(file.key) && file.added < problem.added,
+    (each: { key: string; added: string }) =>
+      problem.samples.some(({ key }: { key: string }) => key === each.key) &&
+      each.added < problem.added,
   );
   const all = [many.studies, many.problems, many.samples, many.evaluators].flat().map(day).sort();
   const since = (Date.parse(sample.added) - Date.parse(all[0] ?? "")) / 86_400_000;

@@ -2,7 +2,7 @@ import { type MouseEvent, type ReactNode, type RefObject, useMemo, useState } fr
 import { listed } from "../../catalog/words";
 import { Icon } from "../../components/Icon";
 import { follow, isPlain } from "../../links";
-import { includedIn, type Named, partsOf, problemsNamed, studiesOf, usesOf } from "../connections";
+import { type Named, partsOf, problemsNamed, studiesOf, usesOf } from "../connections";
 import { linkToHub } from "../link";
 import { KindMark } from "../parts";
 import type { Entry, Hub, Kind } from "../read";
@@ -164,8 +164,6 @@ const rowOf = ({ key, entry }: Named<Entry>, ...says: (string | false)[]): Row =
   title: entry?.title ?? null,
   says: [...(entry ? [] : ["Not in the Hub"]), ...says.filter((each) => each !== false)],
 });
-const titlesOf = (named: Named<Entry>[]) =>
-  listed(named.map((each) => each.entry?.title ?? each.key));
 
 /** All that is connected to an entry, by kind, the nearest first. */
 function groupsOf(hub: Hub, entry: Entry): Group[] {
@@ -179,9 +177,7 @@ function groupsOf(hub: Hub, entry: Entry): Group[] {
         return { ...row, says: [...new Set(alike.flatMap(({ says }) => says))] };
       });
     const samples = all.flatMap(({ samples }) =>
-      samples.map((each) =>
-        rowOf(each, each.through.length > 0 && `through ${titlesOf(each.through)}`),
-      ),
+      samples.map((each) => rowOf(each, each.entry?.about ?? false, ...each.physics)),
     );
     const evaluators = all.flatMap(({ evaluators, others }) => [
       ...evaluators.map((each) =>
@@ -219,28 +215,17 @@ function groupsOf(hub: Hub, entry: Entry): Group[] {
     const none = "No study in the Hub uses it yet.";
     return [{ kind: "study", name: "Studies", rows, none }, ...made([key])];
   }
-  const { problems, samples, studies } = usesOf(hub, key);
+  const { problems, studies } = usesOf(hub, key);
   const plain = (all: Entry[]) => all.map((each) => rowOf({ key: each.key, entry: each }));
-  const others: Group[] = [
-    { kind: "study", name: "Studies", rows: plain(studies) },
-    { kind: "samples", name: "Included in", rows: plain(samples) },
-    {
-      kind: "samples",
-      name: "Includes",
-      rows: kind === "samples" ? includedIn(hub, entry).map((each) => rowOf(each)) : [],
-    },
-  ];
+  const others: Group[] = [{ kind: "study", name: "Studies", rows: plain(studies) }];
   return [
     {
       kind: "problem",
       name: "Problems",
-      rows: problems.map(({ problem, through }) =>
-        rowOf(
-          { key: problem.key, entry: problem },
-          through.length > 0 && `through ${titlesOf(through)}`,
-        ),
+      rows: problems.map(({ problem, physics }) =>
+        rowOf({ key: problem.key, entry: problem }, ...physics),
       ),
-      none: `No problem in the Hub uses ${kind === "samples" ? "them" : "it"} yet.`,
+      none: "No problem in the Hub uses it yet.",
     },
     ...others.filter(({ rows }) => rows.length > 0),
   ];

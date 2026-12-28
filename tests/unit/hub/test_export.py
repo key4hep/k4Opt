@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import textwrap
 from collections.abc import Callable, Mapping, Sequence
 from itertools import count
 from pathlib import Path
@@ -18,6 +19,9 @@ import pytest
 
 from k4opt.cli import build_parser, main
 from k4opt.hub.checkout import Hub, HubError, open_hub
+from k4opt.hub.samples import samples_of
+from k4opt.problem import parse_problem
+from tests.support.problems import document
 
 ROOT = Path(__file__).resolve().parents[3]
 STUDIO = ROOT / "studio" / "tests" / "hub.json"
@@ -112,6 +116,11 @@ class Sum(Base):
 
 class Other(Base):
     metrics = {"cells": "1"}
+"""
+
+GUN = """particle: gamma
+energy: {value: 3, unit: GeV}
+direction: {distribution: uniform, theta: [85, 95], phi: [0, 360], unit: deg}
 """
 
 SAMPLES = """# Photons for tests.
@@ -405,99 +414,189 @@ def test_a_problem_says_what_it_is_made_of(make: Make) -> None:
         {"title": "Energy in the absorber", "set": {"Active": "true"}},
     ]
     assert problem["parameters"][0]["default"] == 50
-    assert [m["file"] for m in problem["samples"]] == ["samples/s.yaml"] * 2
-    assert problem["includes"] == []
+    assert [use["name"] for use in problem["samples"]] == ["low", "high"]
+    assert problem["includes"] == ["samples/s.yaml"]
     thing, combined = problem["bindings"]
     assert thing["evaluator"] == "evaluators/thing.py:Thing" and combined["upstream"] == ["thing"]
     assert combined["samples"] == ["low", "high"]
 
 
-def test_samples_are_named_by_what_is_fired(make: Make) -> None:
-    samples = make().entry("samples", "samples/s.yaml")
-    assert samples["title"] == "Photons, 1–50 GeV"
-    assert samples["note"] == "Photons for tests.\n\nSecond paragraph."  # without the command
-    assert samples["members"][0]["stages"] == ["generation", "simulation"]
+def samples_in(made: Made, problem: str) -> list[dict[str, Any]]:
+    """The entries of the samples of ``problem``, in the order it writes them."""
+    return [made.entry("samples", use["key"]) for use in made.entry("problems", problem)["samples"]]
 
 
-def test_a_sample_file_may_leave_the_rest_to_the_problem(make: Make) -> None:
-    """The shared ``stages`` of docs/reference/problem.md: other problems simulate otherwise."""
-    samples = """gamma_10gev: {generation: {energy: {value: 10, unit: GeV}}}
-gamma_50gev: {generation: {energy: {value: 50, unit: GeV}}}
-of_a_file: {generation: {file: events.hepmc}, simulation: {physics.list: FTFP_BERT}}
-all_shared: {title: As the problem says}
-"""
-    stages = """stages:
-  generation: {particle: gamma, direction: {distribution: uniform, theta: [80, 100], phi: [0, 360], unit: deg}}
+SCANS = """
+photons:
+  title: Photons
+  generation:
+    particle: gamma
+    energy: {values: [1, 45.6, 150], unit: GeV}
+    direction: {distribution: uniform, theta: [85, 95], phi: [0, 360], unit: deg}
   simulation: {physics.list: FTFP_BERT}
-"""  # noqa: E501
-    problem = PROBLEM.replace("samples/s.yaml", "samples/bare.yaml").replace("[low, high]", "[g]")
-    problem = problem.replace("[g]", "[gamma_10gev, gamma_50gev]") + stages
-    two = "".join(samples.splitlines(keepends=True)[:2])
-    made = make(
-        {"samples/more.yaml": samples, "samples/bare.yaml": two, "problems/q.yaml": problem}
+muons:
+  generation:
+    particle: mu-
+    momentum: {value: 100, unit: GeV}
+    vertex: {value: [0, 0, 100], unit: mm}
+    direction:
+      {distribution: uniform, theta: {values: [[10, 25], [90, 90]]}, phi: [0, 90], unit: deg}
+  simulation: {}
+many:
+  generation:
+    particle: {values: [pi-, proton]}
+    momentum: {values: [1, 10], unit: GeV}
+    direction: {distribution: uniform, theta: [85, 95], phi: [0, 360], unit: deg}
+  simulation: {}
+"""
+
+
+def scans(text: str = SCANS) -> str:
+    """The problem of the tests with the samples ``text``."""
+    inline = "samples:" + text.replace("\n", "\n  ").rstrip() + "\n"
+    names = ", ".join(line[:-1] for line in text.splitlines() if line[:1].isalpha())
+    problem = PROBLEM.replace("samples: !include samples/s.yaml\n", inline)
+    return problem.replace("[low, high]", f"[{names}]")
+
+
+def test_samples_say_what_is_fired_and_what_varies(make: Make) -> None:
+    made = make({"problems/q.yaml": scans()})
+    photons, muons, many = samples_in(made, "problems/q.yaml")
+    assert (photons["title"], photons["about"]) == ("Photons, 1–150 GeV", "3 energies, θ 85–95°")
+    assert muons["title"] == "Muons, 100 GeV"
+    assert muons["about"] == "θ 10–25°, 90°, φ 0–90°, vertex (0, 0, 100) mm"
+    assert many["title"] == "Negative pions and protons, 1–10 GeV"
+    assert many["about"] == "2 particles, 2 momenta, θ 85–95°"
+    assert (photons["particles"], many["particles"]) == (["gamma"], ["pi-", "proton"])
+    assert photons["settings"][1] == {"name": "energy", "unit": "GeV", "values": [1, 45.6, 150]}
+    use = made.entry("problems", "problems/q.yaml")["samples"][0]
+    assert use == {
+        "key": photons["key"],
+        "name": "photons",
+        "samples": ["photons_1gev", "photons_45p6gev", "photons_150gev"],
+        "physics": "FTFP_BERT",
+    }
+
+
+def test_the_yaml_of_samples_makes_the_same_ones(make: Make) -> None:
+    made = make({"problems/q.yaml": scans()})
+    entries = samples_in(made, "problems/q.yaml")
+    text = "".join(each["yaml"].removeprefix("samples:\n") for each in entries)
+    again = scans("\n" + textwrap.dedent(text))
+    assert samples_in(make({"problems/q.yaml": again}), "problems/q.yaml") == [
+        each | {"added": again_each["added"]}
+        for each, again_each in zip(entries, samples_in(made, "problems/q.yaml"), strict=True)
+    ]
+
+
+def test_samples_drawn_otherwise_or_set_by_a_parameter_say_so(make: Make) -> None:
+    gun = """
+  generation:
+    particle: gamma
+    energy: {value: 91.18761, unit: GeV}
+    direction: {distribution: uniform, theta: [85, 95], phi: [0, 360], unit: deg}
+  simulation: {}"""
+    flat = gun.replace("uniform", "cos(theta)")
+    left = gun.replace("    energy: {value: 91.18761, unit: GeV}\n", "")
+    problem = scans(f'\n"no":{gun}\nflat:{flat}\nopen:{left}\n')
+    problem = problem.replace("[flat, open]", '["no", flat, open]')
+    problem = problem.replace(
+        "parameters:",
+        "parameters:\n  beam: {type: continuous, unit: GeV, targets: "
+        "{generation: {option: energy, samples: [open]}}}",
     )
-    alone = made.entry("samples", "samples/more.yaml")
-    assert [m["stages"] for m in alone["members"]] == [
-        ["generation"], ["generation"], ["generation", "simulation"], [],
-    ]  # fmt: skip
-    first = alone["members"][0]
-    assert (first["particle"], first["direction"]) == (None, None)
-    assert first["energy"] == {"value": 10, "unit": "GeV"}
-    whole = made.entry("problems", "problems/q.yaml")["samples"][0]
-    assert (whole["particle"], whole["stages"]) == ("gamma", ["generation", "simulation"])
-    assert whole["file"] == "samples/bare.yaml"
+    made = make({"problems/q.yaml": problem})
+    uniform, flat, varied = samples_in(made, "problems/q.yaml")
+    assert uniform["title"] == flat["title"] == "Photons, 91.18761 GeV"
+    assert (uniform["about"], flat["about"]) == ("θ 85–95°", "θ 85–95°, drawn by cos(theta)")
+    assert "  'no':\n" in uniform["yaml"]
+    assert (varied["title"], varied["about"]) == (
+        "Photons",
+        "energy set by a parameter, θ 85–95°",
+    )
+    assert varied["settings"][-1] == {"name": "energy", "unit": None, "values": []}
+    assert "      # energy: set by a parameter of the problem\n" in varied["yaml"]
 
 
-def test_the_files_a_sample_file_includes_are_among_the_files(
+def test_a_scan_in_another_order_is_the_same_entry(make: Make) -> None:
+    turned = SCANS.replace("[1, 45.6, 150]", "[150, 1, 45.6]")
+    assert turned != SCANS
+    made = make({"problems/q.yaml": scans(), "problems/r.yaml": scans(turned)})
+    first, second = (samples_in(made, f"problems/{name}.yaml")[0]["key"] for name in "qr")
+    assert first == second
+
+
+def test_samples_of_several_problems_are_one_entry(make: Make) -> None:
+    """Included or written in the problem, under another name and simulated otherwise."""
+    inline = SCANS.replace("photons:", "g:").replace("FTFP_BERT", "QGSP_BERT")
+    changes = {
+        "samples/scans.yaml": SCANS,
+        "problems/q.yaml": PROBLEM.replace("s.yaml", "scans.yaml").replace(
+            "[low, high]", "[photons, muons, many]"
+        ),
+        "problems/r.yaml": scans(inline.replace("value: 100,", "value: 100.0,")),
+    }
+    made = make(changes)
+    uses = [made.entry("problems", f"problems/{name}.yaml")["samples"] for name in "qr"]
+    assert [use["key"] for use in uses[0]] == [use["key"] for use in uses[1]]
+    assert [use[0]["physics"] for use in uses] == ["FTFP_BERT", "QGSP_BERT"]
+    keys = [each["key"] for each in made.json["samples"]]
+    assert len(keys) == len(set(keys)) == 5  # with low and high of the other problem
+
+
+def test_the_same_photons_simulated_and_reconstructed_otherwise_are_one_entry() -> None:
+    doc: dict[str, Any] = document()
+    gun: dict[str, Any] = {"particle": "gamma", "energy": {"value": 10, "unit": "GeV"}}
+    angles = {"theta": [85, 95], "phi": [0, 9], "unit": "deg"}
+    gun["direction"] = {"distribution": "cos(theta)", **angles}
+    light: dict[str, Any] = {"title": "10 GeV γ", "generation": gun, "simulation": {}}
+    doc["samples"] = {"light": light}
+    (one,), _ = samples_of(parse_problem(doc))
+    light["generation"] = {"momentum" if key == "energy" else key: gun[key] for key in gun}
+    light["reconstruction"] = {"options": "run.py"}
+    next(iter(doc["evaluators"].values()))["stage"] = "reconstruction"
+    (other,), _ = samples_of(parse_problem(doc))
+    assert one == other  # what follows the simulation is the detector's
+    assert one["title"] == "Photons, 10 GeV"
+    assert (
+        one["yaml"]
+        == """samples:
+  light:
+    title: 10 GeV γ
+    generation:
+      particle: gamma
+      energy: {value: 10, unit: GeV}
+      direction: {distribution: cos(theta), theta: [85, 95], phi: [0, 9], unit: deg}
+    simulation: {}
+"""
+    )
+
+
+def test_events_of_a_file_need_not_be_there(make: Make) -> None:
+    text = """
+zh:
+  title: ZH events
+  generation: {file: /data/of/another/site/zh.hepmc}
+  simulation: {}
+"""
+    (zh,) = samples_in(make({"problems/q.yaml": scans(text)}), "problems/q.yaml")
+    assert (zh["title"], zh["about"]) == ("ZH events", "/data/of/another/site/zh.hepmc")
+    assert zh["particles"] == []
+
+
+def test_the_files_that_included_samples_include_are_among_the_files(
     make: Make, capsys: pytest.CaptureFixture[str]
 ) -> None:
     changes = {
-        "samples/more.yaml": "low: {generation: !include parts/gun.yaml, simulation: {}}\n",
-        "parts/gun.yaml": "particle: gamma\nenergy: {value: 3, unit: GeV}\n",
+        "samples/s.yaml": "low: {generation: !include parts/gun.yaml, simulation: {}}\n"
+        "high: {generation: !include parts/gun.yaml, simulation: {}}\n",
+        "parts/gun.yaml": GUN,
     }
     made = make(changes)
     assert "parts/gun.yaml" in made.json["files"]
     git(made.hub, "rm", "-q", "--cached", "parts/gun.yaml")
     assert Made(made.hub).status == 1
-    error = capsys.readouterr().err
-    assert "samples/more.yaml" in error and "git does not track parts/gun.yaml" in error
-
-
-GUN = (
-    "{generation: {particle: gamma, energy: {value: 1, unit: GeV}, "
-    "direction: {distribution: uniform, theta: [85, 95], phi: [0, 360], unit: deg}}, "
-    "simulation: {}}"
-)
-
-
-@pytest.mark.parametrize(
-    ("samples", "changes", "direct", "of_a"),
-    [
-        ("!include samples/a.yaml",
-         {"samples/a.yaml": "!include samples/b.yaml\n"},
-         ["samples/a.yaml"], ["samples/b.yaml"]),
-        ("!join [!include samples/a.yaml, !include samples/b.yaml]",
-         {"samples/a.yaml": f"high: {GUN}\n"},
-         ["samples/a.yaml", "samples/b.yaml"], []),
-        ("!include parts/all.yaml",
-         {"parts/all.yaml": "!include samples/a.yaml\n",
-          "samples/a.yaml": "!include parts/b.yaml\n",
-          "parts/b.yaml": "!include samples/b.yaml\n"},
-         ["samples/a.yaml"], ["samples/b.yaml"]),
-    ],
-    ids=["through another", "both", "through fragments"],
-)  # fmt: skip
-def test_a_problem_names_the_sample_files_it_includes_itself(
-    make: Make, samples: str, changes: dict[str, str], direct: list[str], of_a: list[str]
-) -> None:
-    problem = PROBLEM.replace("!include samples/s.yaml", samples)
-    if of_a:  # then there is one sample, that of b.yaml
-        problem = problem.replace("[low, high]", "[low]")
-    made = make({"problems/q.yaml": problem, "samples/b.yaml": f"low: {GUN}\n", **changes})
-    found = made.entry("problems", "problems/q.yaml")
-    assert found["sampleFiles"] == direct
-    assert {"samples/b.yaml", *changes} <= set(found["files"])  # all it is made of
-    assert made.entry("samples", "samples/a.yaml")["includes"] == of_a
+    assert "git does not track parts/gun.yaml" in capsys.readouterr().err
 
 
 def test_a_problem_and_a_configuration_list_the_files_they_are_made_of(make: Make) -> None:
@@ -532,14 +631,16 @@ def test_an_entry_says_since_when_it_is_there(make: Make, tmp_path: Path) -> Non
     shutil.copy(hub / "studies/det/s/check.yaml", hub / "studies/det/s/again.yaml")
     git(hub, "add", "-A")
     git(hub, "commit", "-q", "-m", "a name", "--no-verify", day="2026-12-20")
-    (hub / "samples" / "new.yaml").write_text(SAMPLES)
-    git(hub, "add", "samples/new.yaml")
+    (hub / "problems" / "new.yaml").write_text(scans())
+    git(hub, "add", "problems/new.yaml")
     made = Made(hub)
     assert made.entry("problems", "problems/copy.yaml")["added"] == "2026-12-10"
     assert made.entry("problems", "problems/named.yaml")["added"] == "2026-12-05"
     assert made.entry("evaluators", "evaluators/combined.py:Sum")["added"] == "2026-12-05"
     assert made.entry("studies", "studies/det/s")["added"] == "2026-12-05"  # its first study file
-    assert made.entry("samples", "samples/new.yaml")["added"] is None  # not committed yet
+    # since the first problem that has them
+    assert {each["added"] for each in samples_in(made, "problems/copy.yaml")} == {"2026-12-05"}
+    assert {each["added"] for each in samples_in(made, "problems/new.yaml")} == {None}
     shallow = tmp_path / "shallow"
     git(tmp_path, "clone", "-q", "--depth", "1", hub.as_uri(), str(shallow))
     assert open_hub(shallow).added == {}  # nothing, rather than the day of its only commit
@@ -638,10 +739,10 @@ def test_the_commands_parse_and_write_to_directories_of_their_own(make: Make) ->
         ({"labels.yaml": "a: [b"}, ["labels.yaml"]),
         ({"studies/det/s/README.md": "---\n- a\n---\n# S\n"}, ["det/s/README.md", "topics"]),
         ({"studies/det/s/README.md": "---\na: [b\n---\n# S\n"}, ["det/s/README.md"]),
-        ({"samples/more.yaml": "[1, 2]"}, ["samples/more.yaml", "by name"]),
+        ({"samples/s.yaml": "[1, 2]"}, ["problems/p.yaml", "samples"]),
         (
-            {"samples/more.yaml": SAMPLES.replace("{value: 1, unit: GeV}", "{value: ten}")},
-            ["samples/more.yaml", "energy"],
+            {"samples/s.yaml": SAMPLES.replace("{value: 1, unit: GeV}", "{value: ten}")},
+            ["problems/p.yaml", "samples.low.generation.energy"],
         ),
         *(
             (
@@ -820,15 +921,6 @@ def test_what_is_left_out_is_said_also_when_the_export_fails(
     assert "studies/det/s/other.yml" in capsys.readouterr().err
 
 
-def test_the_properties_of_a_sample_are_no_stage(make: Make) -> None:
-    samples = SAMPLES.replace("low:\n", "low:\n  properties: {process: Zbb}\n")
-    made = make({"samples/s.yaml": samples})
-    for kind, key in (("problems", "problems/p.yaml"), ("samples", "samples/s.yaml")):
-        found = made.entry(kind, key)
-        members = found["samples"] if kind == "problems" else found["members"]
-        assert [m["stages"] for m in members] == [["generation", "simulation"]] * 2
-
-
 def test_changes_that_are_not_committed_are_said(
     make: Make, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -887,7 +979,11 @@ def test_every_problem_and_study_of_the_examples_is_read(cld: Made) -> None:
 
 def test_a_problem_joined_from_fragments_that_names_its_bindings_itself(cld: Made) -> None:
     problem = cld.entry("problems", "problems/cld-pi0.yaml")
-    assert problem["includes"] == ["parameters/cld/geometry.yaml", "parameters/cld/pandora.yaml"]
+    assert problem["includes"] == [
+        "parameters/cld/geometry.yaml",
+        "parameters/cld/pandora.yaml",
+        "samples/pi0.yaml",
+    ]
     assert all("text" in cld.json["files"][path] for path in problem["includes"])
     assert [(b["binding"], b["evaluator"]) for b in problem["bindings"]] == [
         ("pi0", "evaluators/pfo_pi0.py:PfoPi0"),
