@@ -16,6 +16,7 @@ import pytest
 from k4opt.frozen import thaw
 from k4opt.problem import ProblemConfigError, Statistics, parse_problem
 from k4opt.problem.candidate import configure, unseeded, validate_candidate
+from k4opt.problem.models import Sample, Stage
 from k4opt.problem.statistics import (
     REPLICATES,
     check_statistics,
@@ -148,7 +149,7 @@ def test_a_seed_is_the_same_in_every_process_and_lies_where_every_program_takes_
             check=True,
         )
         # pinned: a record made today reads back with the seeds it holds
-        assert int(done.stdout) == stage_seed(42, GAMMA, "simulation") == 1555778078
+        assert int(done.stdout) == stage_seed(42, GAMMA, "simulation") == 199269151
 
 
 def test_a_seed_follows_the_events_of_a_sample_and_nothing_else_of_it() -> None:
@@ -163,13 +164,18 @@ def test_a_seed_follows_the_events_of_a_sample_and_nothing_else_of_it() -> None:
     # its name, title and properties, and how the events are simulated, play no part
     assert seeds("photons", title="photons", properties={"origin": "gun"}) == first
     assert seeds(simulation={"executor": "ddsim", "physics.list": "QGSP_BERT"}) == first
-    # the gun does, whatever the order of its keys
+    # the gun does, whatever the order of its keys and the form of its numbers
     assert seeds(generation=dict(reversed(gun.items()))) == first
+    assert seeds(generation=gun | {"energy": {"value": 10.0, "unit": "GeV"}}) == first
     assert seeds(generation=gun | {"energy": {"value": 20, "unit": "GeV"}}) != first
     # and so does the file that holds the events, however its path is spelled
     file = seeds(generation={"file": "zh.hepmc"})
     assert seeds(generation={"file": "./zh.hepmc"}) == file != first
     assert seeds(generation={"file": "zz.hepmc"}) != file
+    reco = {"simulation": Stage("simulation", file="a.root")}
+    assert stage_seed(42, Sample("a", reco), "reconstruction") != stage_seed(
+        42, Sample("a", {"simulation": Stage("simulation", file="b.root")}), "reconstruction"
+    )
 
 
 def test_the_candidates_that_vary_the_energy_of_the_gun_have_one_seed() -> None:

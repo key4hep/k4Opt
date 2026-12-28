@@ -250,11 +250,13 @@ def probing(spec: ProblemSpec) -> Statistics:
 def _events_of(sample: Sample) -> object:
     """What the events of ``sample`` are made from, as the problem writes it: the last file that
     is given for a stage (without its detours), or the options of its first stage (the particle
-    gun), without the values a parameter sets: the seeds of all candidates are the same."""
+    gun; ``10`` and ``10.0`` alike), without the values a parameter sets: the seeds of all
+    candidates are the same."""
     files = [stage.file for stage in sample.stages.values() if stage.file is not None]
     if files:
         return posixpath.normpath(files[-1])
-    return thaw(next(iter(sample.stages.values())).options)
+    gun = next(iter(sample.stages.values())).options
+    return json.loads(json.dumps(thaw(gun)), parse_int=float)
 
 
 def stage_seed(seed: int, sample: Sample, stage: str, replicate: int = 0) -> int:
