@@ -78,7 +78,7 @@ def Setting(  # noqa: N802 - as a class
     """
     if isinstance(default, Mapping):
         default = FrozenMap(default)  # what a dataclass takes as a default: nothing can change it
-    said = {"unit": unit, "min": min, "max": max, "above": above, "about": about}
+    said = {"unit": unit, "min": min, "above": above, "max": max, "about": about}
     return dataclasses.field(default=default, metadata=said)
 
 
@@ -97,10 +97,11 @@ class SettingSpec:
 
     @property
     def kind(self) -> str:
-        """The type as an author writes it, such as ``tuple[float, ...]``."""
-        if isinstance(self.type, type):
-            return self.type.__name__
-        return str(self.type).replace("collections.abc.", "").replace("typing.", "")
+        """The type as an author writes it, such as ``tuple[float, ...]``; the same in every
+        version of Python, with ``None`` last."""
+        kinds = [each for each in _alternatives(self.type) if each is not types.NoneType]
+        written = " | ".join(_written(each) for each in kinds or [self.type])
+        return f"{written} | None" if kinds else written
 
     @property
     def choices(self) -> tuple[Any, ...]:
@@ -183,6 +184,12 @@ def _alternatives(kind: Any) -> tuple[Any, ...]:
     if typing.get_origin(kind) in (types.UnionType, typing.Union):
         return typing.get_args(kind)
     return ()
+
+
+def _written(kind: Any) -> str:
+    if isinstance(kind, type) and not typing.get_args(kind):
+        return kind.__name__
+    return str(kind).replace("collections.abc.", "").replace("typing.", "")
 
 
 def _is_scalar(kind: Any) -> bool:

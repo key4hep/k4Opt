@@ -8,7 +8,7 @@ import decimal
 import math
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal, Optional
 
 import pytest
 
@@ -499,3 +499,25 @@ def test_limits_that_no_value_is_within_are_refused(limits: dict[str, float]) ->
     its = {"n": Setting(**limits), "__annotations__": {"n": int}}
     with pytest.raises(EvaluationContractError, match="n: no value is within its limits"):
         declared_settings(type("Empty", (Evaluator,), its))
+
+
+def test_a_type_reads_the_same_in_every_version_of_python() -> None:
+    class Kinds(Evaluator):
+        name, version, metrics = "demo.kinds", "1", {"n": "1"}
+        a: float
+        b: float | None = None
+        c: Optional[int] = None  # noqa: UP045 - what Python 3.13 makes of some T | None
+        d: Literal["x", "y"] | None = None
+        e: tuple[float, ...] = ()
+        f: Mapping[str, int] = Setting({})
+        g: None | str = None  # noqa: RUF036
+
+    assert [each.kind for each in declared_settings(Kinds).values()] == [
+        "float",
+        "float | None",
+        "int | None",
+        "Literal['x', 'y'] | None",
+        "tuple[float, ...]",
+        "Mapping[str, int]",
+        "str | None",
+    ]
