@@ -76,6 +76,11 @@ def of(tmp_path: Path) -> Of:
         "import other\nclass Mine:\n    Results = dict\nclass It(Evaluator):\n"
         "    baseline = Mine.Results()\n    results = other.Results()\n"
         '    events = Events("simulation")',
+        # what a function or a class imports is no name of the file; what a condition does is one
+        'class It(Evaluator):\n    from x import y as Read\n    events = Events("simulation")\n'
+        "def unrelated():\n    from threading import Event as Events",
+        "try:\n    from k4opt.evaluation import Events as E\nexcept ImportError:\n    pass\n"
+        'class It(Evaluator):\n    events = E("simulation")',
     ],
 )
 def test_the_stage_is_that_of_the_events_the_class_reads(of: Of, code: str) -> None:

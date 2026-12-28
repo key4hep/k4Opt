@@ -76,9 +76,15 @@ def reads_of(reference: str, root: Path) -> dict[str, Read]:
 
 
 def _imported(tree: ast.Module) -> dict[str, str]:
-    """The names that ``tree`` imports, each with the dotted name of what it stands for."""
+    """The names that ``tree`` imports, each with the dotted name of what it stands for. What a
+    function or a class imports is a name of its own."""
     names: dict[str, str] = {}
-    for node in ast.walk(tree):
+    nodes: list[ast.AST] = list(reversed(tree.body))
+    while nodes:  # in the order of the text: a later import of a name replaces an earlier one
+        node = nodes.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        nodes += reversed(list(ast.iter_child_nodes(node)))  # of if and try
         if isinstance(node, ast.Import):  # import a.b makes a; import a.b as c makes c
             for alias in node.names:
                 top = alias.name.partition(".")[0]
