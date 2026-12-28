@@ -40,7 +40,7 @@ settings:
 metrics:
   constant_term: c in σ/E = √(a²/E + c²)
   resolution_at_*: σ/E at this energy
-  resolution_at_10gev*: At 10 GeV
+  resolution_at_10*: At 10 or 100 GeV
 diagnostics:
   response_*: Mean response
 ---
@@ -86,11 +86,14 @@ def test_the_words_of_an_evaluator_are_read(tmp_path: Path) -> None:
     assert words.of("inputs", "energies") == "One particle, at several energies"
     assert words.of("settings", "bootstrap") == "Number of resamplings"
     assert words.of("metrics", "resolution_at_50gev") == "σ/E at this energy"
+    assert words.of("metrics", "resolution_at_100gev") == "At 10 or 100 GeV"  # the longest
     assert words.of("diagnostics", "response_10gev") == "Mean response"
     assert words.of("metrics", "other") is None
 
 
-@pytest.mark.parametrize("words", ["", "---\n---\n", "## Method\n\nAdds up.\n"])
+@pytest.mark.parametrize(
+    "words", ["", "---\n---\n", "---\nmetrics: null\n---\n", "## Method\n\nAdds up.\n"]
+)
 def test_every_part_may_be_left_out(tmp_path: Path, words: str) -> None:
     found = description_of(load_evaluator(write(tmp_path, words)))
     assert found is not None
@@ -109,7 +112,7 @@ def test_what_an_editor_leaves_before_the_front_matter_does_not_hide_it(
 
 
 def test_headings_are_no_part_of_the_texts(tmp_path: Path) -> None:
-    applies = "Any.\n```\n# a: 1\n```"
+    applies = "Any.\n```\n# a: 1\n```\n````\n```\n## b\n```\n# c\n````\n- d\n  ```\n# e\n  ```"
     first = "Half of the events.\n```\n# b\n```"
     text = f"# Energy\n{first}\n\n## Applicability\n{applies}\n\n# Method\nLong.\n"
     words = description_of(load_evaluator(write(tmp_path, text)))
@@ -129,6 +132,8 @@ def test_a_file_describes_the_only_evaluator_beside_it(tmp_path: Path) -> None:
         description_of(load_evaluator(write(tmp_path, WORDS, other)))
     alias = CLASS + "\n\nOld = Resolution\n"
     assert description_of(load_evaluator(write(tmp_path, WORDS, alias))) is not None
+    base = CLASS.replace("_Base", "Base")  # which has no evaluate() of its own
+    assert description_of(load_evaluator(write(tmp_path, WORDS, base))) is not None
     alone = write(tmp_path, WORDS)
     Path(alone.partition(":")[0]).with_suffix(".md").unlink()
     assert description_of(load_evaluator(alone)) is None
@@ -162,6 +167,7 @@ def test_a_name_the_class_does_not_have_is_a_mistake(
     [
         ("title:", "titles:", "line 2: 'titles' is none of title, labels, inputs"),
         ("title: Energy resolution", "title: [a]", "line 2: title must be a text"),
+        ("title: Energy resolution", "title: null", "line 2: title must be a text"),
         ("[ECAL, HCAL]", "ECAL", r"line 3: labels.Detector must be a list, such as \[ECAL\]"),
         ("  hits: Hits", "  hits:", "line 6: collections.hits must be a text"),
         ("  hits: Hits", "  - hits", "line 6: collections must be a mapping"),

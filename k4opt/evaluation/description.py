@@ -74,11 +74,13 @@ class Description:
     at: Mapping[tuple[str, str], int] = field(default_factory=dict)  # the line each name is in
 
     def of(self, section: str, name: str) -> str | None:
-        """What the ``name`` of ``section`` is: its own line, else that of a pattern it fits."""
+        """What the ``name`` of ``section`` is: its own line, else that of the longest pattern
+        it fits."""
         said = self.said.get(section, {})
         if name in said:
             return said[name]
-        return next((said[each] for each in said if _fits(name, each)), None)
+        best = max((each for each in said if _fits(name, each)), key=len, default=None)
+        return None if best is None else said[best]
 
     def mistakes(self, cls: type[Evaluator]) -> list[str]:
         """The names that ``cls`` does not declare, each as a message with its line. Diagnostics
@@ -116,7 +118,8 @@ def _fits(name: str, pattern: str) -> bool:
 def description_of(cls: type[Evaluator]) -> Description | None:
     """The words of ``cls``, if there is a Markdown file beside its Python file;
     :class:`DescriptionError` for one that cannot be read, or that could be of several evaluators
-    of that Python file (those whose name starts with ``_`` do not count)."""
+    of that Python file (one without ``evaluate()``, or whose name starts with ``_``, does not
+    count)."""
     module: Any = sys.modules.get(cls.__module__)
     file = getattr(module, "__file__", None)
     if file is None or not (path := Path(file).with_suffix(".md")).is_file():
@@ -128,6 +131,7 @@ def description_of(cls: type[Evaluator]) -> Description | None:
         and issubclass(each, Evaluator)
         and each.__module__ == cls.__module__
         and not each.__name__.startswith("_")
+        and not getattr(each.evaluate, "__isabstractmethod__", False)
     ]
     evaluators = list(dict.fromkeys(evaluators))  # a class with two names is one
     if len(evaluators) > 1:
@@ -154,7 +158,10 @@ def read_description(path: Path) -> Description:
     body = re.sub(r"\A\s*#[ \t].*", "", text[front.end() :] if front else text)  # a title there
     # a comment in a block of code is no heading
     body = re.sub(
-        r"^(```|~~~).*?^\1", lambda code: code[0].replace("\n#", "\n\0"), body, flags=re.S | re.M
+        r"^[ \t]*(`{3,}|~{3,}).*?^[ \t]*\1",
+        lambda code: code[0].replace("\n#", "\n\0"),
+        body,
+        flags=re.S | re.M,
     )
     lead, *sections = (
         part.replace("\0", "#") for part in re.split(r"^##?[ \t]+", body, flags=re.M)
@@ -192,8 +199,11 @@ def _front(file: str, text: str) -> _Front:
     def fail(node: yaml.Node, message: str) -> DescriptionError:
         return DescriptionError(f"{file}, line {node.start_mark.line + 1}: {message}")
 
+    def is_null(node: yaml.Node) -> bool:  # left out, ~ or null
+        return node.tag == "tag:yaml.org,2002:null"
+
     def entries(node: yaml.Node, what: str) -> dict[str, tuple[yaml.Node, yaml.Node]]:
-        if isinstance(node, yaml.ScalarNode) and not node.value:
+        if is_null(node):
             return {}
         if not isinstance(node, yaml.MappingNode):
             raise fail(node, f"{what} must be a mapping")
@@ -207,7 +217,7 @@ def _front(file: str, text: str) -> _Front:
         return found
 
     def line(node: yaml.Node, what: str) -> str:
-        if not isinstance(node, yaml.ScalarNode) or not node.value.strip():
+        if not isinstance(node, yaml.ScalarNode) or is_null(node) or not node.value.strip():
             raise fail(node, f"{what} must be a text")
         return " ".join(node.value.split())
 

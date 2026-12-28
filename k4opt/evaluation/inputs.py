@@ -154,7 +154,6 @@ class Input[R]:
     """An input of an evaluator class; on an instance, what it reads."""
 
     name = ""
-    about: str | None = None
 
     def __set_name__(self, owner: type, name: str) -> None:
         if self.name not in ("", name):  # it would read what the problem gives the last one
