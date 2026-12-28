@@ -225,7 +225,7 @@ result.status, result["ecal_barrel.hottest_cell_fraction"].value
 
 | Argument | Value |
 | --- | --- |
-| `inputs` | Each input by name. `Events`: a file or a list of `Event(hits=[...])`, with no collection the class does not declare. `Results`: what the other evaluator returns, such as `{"width": Value(4.1, 0.2)}`, or what `measure` gave for it. `Geometry`: the compact file. With `many=True`: a mapping of a name to each, `{"gamma_1gev": "low.root", "gamma_10gev": "high.root"}`; for `Results`, `"gamma_1gev/calo.photon"` names the sample and the evaluator. |
+| `inputs` | Each input by name. `Events`: a file or a list of `Event(hits=[...])`, with exactly the collections the class declares, `particles=[]` for an empty one. `Results`: what the other evaluator returns, such as `{"width": Value(4.1, 0.2)}`, or what `measure` gave for it. `Geometry`: the compact file. With `many=True`: a mapping of a name to each, `{"gamma_1gev": "low.root", "gamma_10gev": "high.root"}`; for `Results`, `"gamma_1gev/calo.photon"` names the sample and the evaluator. |
 | `collections`, `settings` | As in a problem. The path of a file is relative to the current directory. A list of events needs no `collections`. |
 | `seed`, `workdir` | `self.seed`, and an existing directory as `self.workdir`. |
 

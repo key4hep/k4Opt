@@ -81,12 +81,12 @@ def test_a_made_up_event_holds_what_one_of_a_file_would() -> None:
         def evaluate(self) -> dict[str, float]:
             return {"cells": sum(len(event.particles) for event in self.events)}
 
-    with pytest.raises(EvaluationContractError, match="collections particles, which the class"):
+    with pytest.raises(EvaluationContractError, match="event 1 has the collections particles, wh"):
         measure(Careless, inputs={"events": [Event(hits=[]), Event(hits=[], particles=[1])]})
     with pytest.raises(AttributeError, match="no collection 'particles'; it has hits"):
         measure(Careless, inputs={"events": [Event(hits=[])]})
-    with pytest.raises(AttributeError, match="no collection 'hits'"):
-        measure(Cells, inputs={"events": [Event()]})
+    with pytest.raises(EvaluationContractError, match=r"event 1 lacks .* hits, .* as hits=\[\]"):
+        measure(Cells, inputs={"events": [Event(hits=[]), Event()]})
 
 
 def test_a_verdict_is_a_result_and_a_rejection_or_a_mistake_is_raised() -> None:

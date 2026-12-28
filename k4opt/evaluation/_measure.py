@@ -188,12 +188,17 @@ def _events(given: object, what: str, declared: Collection[str]) -> tuple[Event,
     if not all(isinstance(event, Event) for event in events):
         raise EvaluationContractError(f"{what} must be a file or a list of Event, got {given!r}")
     made = cast("tuple[Event, ...]", events)
-    # an event of a file holds no others, so evaluate() must not find them here either
-    if others := sorted({each for event in made for each in event._collections} - set(declared)):
-        raise EvaluationContractError(
-            f"{what}: an Event has the collections {', '.join(others)}, which the class does not "
-            f"declare; it reads {', '.join(declared) or 'none'}"
-        )
+    for index, event in enumerate(made):  # as one of a file, which has all of them and no others
+        if missing := [name for name in declared if name not in event._collections]:
+            raise EvaluationContractError(
+                f"{what}: event {index} lacks the collections {', '.join(missing)}, which the "
+                f"class declares; give an empty one as {missing[0]}=[]"
+            )
+        if others := sorted(set(event._collections) - set(declared)):
+            raise EvaluationContractError(
+                f"{what}: event {index} has the collections {', '.join(others)}, which the class "
+                f"does not declare; it reads {', '.join(declared) or 'none'}"
+            )
     return made
 
 
