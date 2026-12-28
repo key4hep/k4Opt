@@ -158,7 +158,7 @@ def read_description(path: Path) -> Description:
     body = re.sub(r"\A\s*#[ \t].*", "", text[front.end() :] if front else text)  # a title there
     # a comment in a block of code is no heading
     body = re.sub(
-        r"^[ \t]*(`{3,}|~{3,}).*?^[ \t]*\1",
+        r"^[ \t]*(`{3,}|~{3,}).*?^[ \t]*\1[`~]*[ \t]*$",
         lambda code: code[0].replace("\n#", "\n\0"),
         body,
         flags=re.S | re.M,
