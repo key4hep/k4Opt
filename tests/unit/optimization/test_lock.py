@@ -33,7 +33,7 @@ BLOCKING = """
 
     class Probe(Evaluator):
         name, version = "test.trade_off", "1"
-        settings = {"x": float}  # the candidate's value, which it sets
+        x: float  # the candidate's value, which it sets
         metrics = {"a": "mm", "b": "1/mm"}
 
         def evaluate(self, request):
@@ -43,7 +43,7 @@ BLOCKING = """
                 while time.monotonic() < deadline:
                     time.sleep(0.05)
                 self.fail("nobody stopped it")
-            x = request.settings["x"]
+            x = self.x
             return {"a": x, "b": 1 / x}
 """
 
@@ -55,12 +55,13 @@ INTERRUPTING = """
     class Probe(Evaluator):
         name, version = "test.trade_off", "1"
         metrics = {"a": "mm", "b": "1/mm"}
-        settings = {"x": float, "how": "sigterm"}
+        x: float
+        how: str = "sigterm"
 
         def evaluate(self, request):
-            if request.settings["how"] == "sigterm":
+            if self.how == "sigterm":
                 os.kill(os.getpid(), signal.SIGTERM)  # as a batch system ends a job
-            if request.settings["how"] == "sighup":
+            if self.how == "sighup":
                 os.kill(os.getpid(), signal.SIGHUP)  # as a terminal that closes does
             raise KeyboardInterrupt  # as Ctrl-C does
 """

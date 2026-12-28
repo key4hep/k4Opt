@@ -89,22 +89,25 @@ objectives:
 
 ## Settings
 
-To make a value configurable, declare it as a setting. A setting with a unit is a `Quantity`; the
-problem writes it with its unit, and the evaluator receives a number in the declared unit:
+To make a value configurable, give the class an attribute with a type. One without a default must be
+given in the problem. A setting with a unit is written there with its unit, and the evaluator gets
+the number in its own unit:
 
 ```python
-from k4opt.evaluation import Quantity, Setting
+from k4opt.evaluation import Setting
 
-settings = {
-    # required; in the problem: {value: 70, unit: keV}
-    "threshold": Quantity("GeV", about="Energy above which a cell fires"),
-    "layers": Setting(40, about="Number of layers"),  # 40 unless the problem gives another
-}
-...
-threshold = request.settings["threshold"]  # 7e-05
+class CellCount(Evaluator):
+    ...
+    # in the problem: threshold: {value: 70, unit: keV}
+    threshold: float = Setting(unit="GeV", min=0, about="Energy above which a cell fires")
+    layers: int = 40  # 40 unless the problem gives another
+
+    def evaluate(self, request):
+        ...  # self.threshold is 7e-05
 ```
 
-`about` is optional. It says what to put there, and k4opt repeats it when a setting is missing.
+`about` says what to put there, and k4opt repeats it when the setting is missing. `min`, `max` and
+`above` are limits, checked before anything runs.
 
 A parameter can be bound to a setting, so a threshold can be optimized with the geometry
 ([Parameters and bindings](../concepts/parameters.md)).

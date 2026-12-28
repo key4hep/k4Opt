@@ -27,7 +27,7 @@ no noise, digitization or reconstruction, which would change both.
 
 import numpy as np
 
-from k4opt.evaluation import Collection, Evaluator, Mean, Metric, Quantity
+from k4opt.evaluation import Collection, Evaluator, Mean, Metric, Setting
 
 PHOTON = 22  # PDG code
 CORE = 20.0  # mm, the radius of the core of a shower, across the photon's direction
@@ -80,9 +80,9 @@ class CaloPhoton(Evaluator):
         "hits": Collection("SimCalorimeterHit", about="Hits of the calorimeter"),
         "particles": Collection("MCParticle", default="MCParticles"),
     }
-    # the settings of that entry: the threshold above which a cell fires (required). The problem
-    # writes it with any energy unit; the evaluator gets it in GeV, the energy unit of EDM4hep
-    settings = {"threshold": Quantity("GeV", about="Energy above which a cell fires")}
+    # a setting of that entry, which the problem must give as it has no default. The problem writes
+    # it with any energy unit; self.threshold is in GeV, the energy unit of EDM4hep
+    threshold: float = Setting(unit="GeV", min=0, about="Energy above which a cell fires")
     # metric -> unit and what it is
     metrics = {
         "ecal_barrel.angular_residual": Metric(
@@ -94,7 +94,6 @@ class CaloPhoton(Evaluator):
     }
 
     def evaluate(self, request):
-        threshold = request.settings["threshold"]
         residuals, fired_cells = [], []
         # one event at a time, its hits and particles read from that same event
         for event in self.events(request):
@@ -114,7 +113,7 @@ class CaloPhoton(Evaluator):
             # a photon that converted in the tracker arrives as an electron and a positron
             if photon.isDecayedInTracker():
                 continue
-            fired = [hit for hit in event.hits if hit.getEnergy() >= threshold]
+            fired = [hit for hit in event.hits if hit.getEnergy() >= self.threshold]
             fired_cells.append(len(fired))
             energies = np.array([hit.getEnergy() for hit in fired])
             # nothing to take a direction from: no cell fired, or (threshold 0) none has energy

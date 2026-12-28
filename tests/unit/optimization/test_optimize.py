@@ -15,7 +15,7 @@ import pytest
 import yaml
 
 from k4opt import K4OptError
-from k4opt.evaluation import EvaluationContractError
+from k4opt.evaluation import EvaluationContractError, Evaluator
 from k4opt.execution import Evaluations, RunError
 from k4opt.optimization import STUDY_NAME, OptimizationError, load_results
 from k4opt.optimization._render import render_study, trial_line
@@ -160,7 +160,7 @@ def test_invalid_and_failed_candidates_are_told_without_values_and_the_study_goe
         else:
             assert told_now.values is None and told_now.feasible is None
             assert reported.objectives is None and reported.feasible is None
-            assert f"x = {x} is below" in (told_now.message or "")
+            assert f"x = {float(x)} is below" in (told_now.message or "")
             assert told_now.constraints == {}  # never a made-up 0 or inf
     assert {t.status for t in report.trials} == {"valid", "invalid", "failed"}
 
@@ -259,15 +259,16 @@ def test_check_and_evaluate_see_each_trials_own_candidate(
         objectives=[("seen", "minimize")],
     )
     checking = candidate_check()
-    checking.instances().clear()  # type: ignore[attr-defined]  # those of earlier tests
-    checking.checked.clear()  # type: ignore[attr-defined]
+    checked, evaluated = checking.seen()  # type: ignore[attr-defined]
+    checked.clear()  # those of earlier tests
+    evaluated.clear()
     report = study(problem, tmp_path / "s", trials=4, evaluators=[checking], strategy=strategy)
     proposed = [dict(t.candidate) for t in report.trials]
     # no instance binds the class: its check() is asked once per trial, about that trial alone,
     # and each trial creates one new instance, which evaluates that trial's values only
     values = [c[RADIUS] for c in proposed]
-    assert checking.checked == values  # type: ignore[attr-defined]
-    assert [i.evaluated for i in checking.instances()] == [[v] for v in values]  # type: ignore[attr-defined]
+    assert checked == values
+    assert evaluated == values
     assert len(set(map(str, proposed))) == 4
 
 
@@ -287,7 +288,7 @@ def checked_problem(write_problem: Callable[..., Path], **settings: float) -> Pa
 def test_a_candidate_an_evaluator_rejects_is_rejected_and_the_study_goes_on(
     tmp_path: Path, write_problem: Callable[..., Path], strategy: str, told: Told
 ) -> None:
-    problem = checked_problem(write_problem, reject=250)
+    problem = checked_problem(write_problem, rejects=250)
     trials = 8 if strategy == "optuna" else 2
     evaluators = [candidate_check()]
     report = study(problem, tmp_path / "s", trials, evaluators, strategy=strategy, grid=None)
@@ -313,7 +314,7 @@ def test_a_candidate_an_evaluator_rejects_is_rejected_and_the_study_goes_on(
 def test_a_check_that_ends_otherwise_than_rejecting_stops_the_study_at_it(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
-    problem = checked_problem(write_problem, refuse=250)
+    problem = checked_problem(write_problem, refuses=250)
     with pytest.raises(OptimizationError, match=r"trial (\d+) stops the study .*work with 250"):
         study(problem, tmp_path / "s", trials=20, evaluators=[candidate_check()])
     *before, stopped = ledger(tmp_path / "s").entries
@@ -330,7 +331,7 @@ def test_a_check_is_only_ever_asked_about_proposed_candidates(
 ) -> None:
     # it refuses the lower bound, which a continuous sampler does not propose: the study runs
     problem = write_problem(
-        evaluators=[{"name": "test.candidate_check", "version": "1", "settings": {"reject": 100}}],
+        evaluators=[{"name": "test.candidate_check", "version": "1", "settings": {"rejects": 100}}],
         objectives=[("seen", "minimize")],
     )
     report = study(problem, tmp_path / "s", trials=4, evaluators=[candidate_check()])
@@ -343,7 +344,7 @@ BROKEN = {
 
         class Probe(Evaluator):
             name, version = "test.trade_off", "1"
-            settings = {"x": float}  # the candidate's value, which it sets
+            x: float  # the candidate's value, which it sets
             metrics = {"a": "mm", "b": "1/mm"}
 
             def evaluate(self, request):
@@ -354,7 +355,7 @@ BROKEN = {
 
         class Probe(Evaluator):
             name, version = "test.trade_off", "1"
-            settings = {"x": float}  # the candidate's value, which it sets
+            x: float  # the candidate's value, which it sets
             metrics = {"a": "mm", "b": "1/mm"}
 
             def evaluate(self, request):
@@ -365,7 +366,7 @@ BROKEN = {
 
         class Probe(Evaluator):
             name, version = "test.trade_off", "1"
-            settings = {"x": float}  # the candidate's value, which it sets
+            x: float  # the candidate's value, which it sets
             metrics = {"a": "mm", "b": "1/mm"}
 
             def evaluate(self, request):
@@ -539,9 +540,9 @@ def test_unusable_workers_are_refused_by_the_session_before_anything_is_created(
 def test_an_evaluator_without_a_source_hash_cannot_make_a_study(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
-    class Inline:  # defined here: its file was imported before anything could hash it
+    class Inline(Evaluator):  # defined here: its file was imported before anything could hash it
         name, version = "test.trade_off", "1"
-        settings = {"x": float}  # the candidate's value, which it sets
+        x: float
         metrics = {"a": "mm", "b": "1/mm"}
 
         def evaluate(self, request: Any) -> Any:

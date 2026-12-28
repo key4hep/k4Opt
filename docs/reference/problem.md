@@ -130,10 +130,12 @@ An evaluator setting accepts a parameter whose values fit what the evaluator dec
 
 | The evaluator declares | The parameter's values |
 | --- | --- |
-| `Quantity(unit)` | numbers with a unit of the same dimension (converted) |
+| a number with a `unit` | numbers with a unit of the same dimension (converted) |
 | `float` | numbers without a unit |
 | `int` | integers without a unit |
-| `str`, `bool` | strings, booleans |
+| `str`, `Literal`, `bool` | strings, the strings it lists, booleans |
+
+All of the parameter's values must be within the limits of the setting.
 
 ## `samples`
 

@@ -594,7 +594,7 @@ UNITS = """
 
     class Probe(Evaluator):
         name, version = "test.trade_off", "1"
-        settings = {"x": float}  # the candidate's value, which it sets
+        x: float  # the candidate's value, which it sets
         # the same code, configured where it is imported to report in another unit
         metrics = {
             "a": os.environ.get("PYTEST_K4OPT_UNIT", "mm"),
@@ -602,7 +602,7 @@ UNITS = """
         }
 
         def evaluate(self, request):
-            x = request.settings["x"]
+            x = self.x
             return {"a": x, "b": 1 / x}
 """
 
@@ -624,13 +624,13 @@ ARTIFACTS = """
 
     class Probe(Evaluator):
         name, version = "test.trade_off", "1"
-        settings = {"x": float}  # the candidate's value, which it sets
+        x: float  # the candidate's value, which it sets
         metrics = {"a": "mm", "b": "1/mm"}
         # the same code, configured where it is imported to name its file otherwise
         artifacts = {os.environ.get("PYTEST_K4OPT_ARTIFACT", "plot"): "a and b"}
 
         def evaluate(self, request):
-            x = request.settings["x"]
+            x = self.x
             (name,) = self.artifacts
             path = request.workdir / "plot.txt"
             path.write_text(f"{x} {1 / x}")
@@ -1089,11 +1089,11 @@ FILE_SIZE = """
     class Probe(Evaluator):
         name, version = "test.file_size", "1"
         stage = "generation"
-        settings = {"x": float}  # the candidate's value, which it sets
+        x: float  # the candidate's value, which it sets
         metrics = {"generation.bytes": "B"}
 
         def evaluate(self, request):
-            x = request.settings["x"]
+            x = self.x
             return {"generation.bytes": request.inputs["generation"].stat().st_size + x / 1000}
 """
 
@@ -1253,7 +1253,7 @@ ROLES = """
 
     class Probe(Evaluator):
         name, version = "test.toy_significance", "1"
-        settings = {"luminosity_invab": float}
+        luminosity_invab: float
         metrics = {"expected_significance": "1"}
         # the same code, configured where it is imported to read another metric
         metric = os.environ.get("PYTEST_K4OPT_METRIC", "selected.sum_weights")
@@ -1334,7 +1334,7 @@ def rejecting(write_problem: Callable[..., Path], diagnostic: str | None = None)
             "type": "categorical",
             "choices": [150, 250, *range(300, 600, 50)],
         },
-        evaluators=[check | {"settings": {"reject": 250}}]
+        evaluators=[check | {"settings": {"rejects": 250}}]
         + ([check | {"as": diagnostic}] if diagnostic else []),
         objectives=[("test.candidate_check", "seen", "minimize")],
     )

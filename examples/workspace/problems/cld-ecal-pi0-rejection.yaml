@@ -70,10 +70,9 @@ evaluators:
       radius:
         value: 10
         unit: mm
-      bins:
-        low: 0
-        high: 1
-        count: 1000
+      low: 0
+      high: 1
+      bins: 1000
 
   pi0_rejection:
     implementation: evaluators/separation.py:Separation

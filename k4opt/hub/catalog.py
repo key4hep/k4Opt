@@ -299,8 +299,7 @@ def _configuration(hub: Hub, path: str) -> tuple[Entry, set[str]]:
         composed = compose(hub.root / path, hub.root)
         study = load_study(hub.root / path)
         planned = study_map(study).levels
-        criteria = [judging.criteria for judging in study.judgings if judging.criteria]
-        own = implementations(hub, study.problem, criteria)
+        own = implementations(hub, study.problem, study)
         files = {path, *(source.name for source in composed.sources)}
         hub.check_tracked(files, f"{path} includes files")
         strategy_files = []

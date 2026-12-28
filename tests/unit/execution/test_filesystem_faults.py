@@ -40,7 +40,7 @@ import k4opt
 from k4opt.execution import EvaluationSession, Rejected, RunOutcome
 from k4opt.execution.errors import LostError
 from tests.support import simulation, stack
-from tests.support.evaluators import implementations, reco_cells
+from tests.support.evaluators import reco_cells
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.problems import statistics
 from tests.support.simulation import COLLECTION, events_with
@@ -280,7 +280,7 @@ def opening(
     opened: list[EvaluationSession] = []
 
     def open_() -> EvaluationSession:
-        session = EvaluationSession.open(problem, implementations(reco_cells()), observe="none")
+        session = EvaluationSession.open(problem, [reco_cells()], observe="none")
         opened.append(session)
         return session
 

@@ -146,14 +146,11 @@ def test_a_dry_run_shows_what_is_written(
     from k4opt.optimization import load_study
     from k4opt.optimization._evaluate import preview
     from k4opt.optimization._report import render_preview
-    from tests.support.evaluators import implementations
     from tests.support.studies import evaluation_study
 
     study = load_study(evaluation_study(with_set(problem_file, SET, title)))
     out = io.StringIO()
-    render_preview(
-        preview(study, {RADIUS: 450.0}, implementations=implementations(cell_count())), out
-    )
+    render_preview(preview(study, {RADIUS: 450.0}, implementations=[cell_count()]), out)
     text = out.getvalue()
     assert "\x1b" not in text
     assert (
@@ -173,7 +170,6 @@ def test_a_dry_run_shows_each_value_below_its_change(
     from k4opt.optimization import load_study
     from k4opt.optimization._evaluate import preview
     from k4opt.optimization._report import render_preview
-    from tests.support.evaluators import implementations
     from tests.support.studies import evaluation_study
 
     doc: dict[str, Any] = yaml.safe_load(problem_file.read_text())
@@ -188,7 +184,7 @@ def test_a_dry_run_shows_each_value_below_its_change(
     shown = preview(
         load_study(evaluation_study(path)),
         {RADIUS: 450.0},
-        implementations=implementations(cell_count()),
+        implementations=[cell_count()],
     )
     render_preview(shown, out)
     lines = out.getvalue().splitlines()

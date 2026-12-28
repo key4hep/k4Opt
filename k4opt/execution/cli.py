@@ -15,7 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal, TextIO
 
-from k4opt.evaluation import EvaluationContractError, EvaluatorProtocol, load_evaluator
+from k4opt.evaluation import EvaluationContractError, Evaluator, load_evaluator
 from k4opt.execution._where import Workers
 from k4opt.execution.batch import LAUNCH_NAME, SCHEDULERS_NAME
 from k4opt.execution.errors import RunError
@@ -33,12 +33,12 @@ def evaluator_reference(text: str) -> tuple[str, str]:
     return binding, reference
 
 
-def given_classes(given: Sequence[tuple[str, str]]) -> dict[str, type[EvaluatorProtocol]]:
+def given_classes(given: Sequence[tuple[str, str]]) -> dict[str, type[Evaluator]]:
     """The classes ``--evaluator`` gave, by binding, each loaded (its file is executed) by
     :func:`~k4opt.evaluation.load_evaluator`, a path relative to the current directory;
     :class:`EvaluationContractError` for a binding given twice, whose class would otherwise be
     the last one given."""
-    classes: dict[str, type[EvaluatorProtocol]] = {}
+    classes: dict[str, type[Evaluator]] = {}
     for binding, reference in given:
         if binding in classes:
             raise EvaluationContractError(f"--evaluator: {binding!r} is given twice")

@@ -5,7 +5,7 @@ An evaluator is a Python class that measures a candidate. For a walk-through, se
 `k4opt.evaluation`.
 
 ```python
-from k4opt.evaluation import Collection, Evaluator, Mean, Quantity
+from k4opt.evaluation import Collection, Evaluator, Mean, Setting
 
 
 class CellCount(Evaluator):
@@ -13,13 +13,13 @@ class CellCount(Evaluator):
     version = "1"
     stage = "simulation"
     collections = {"hits": Collection("SimCalorimeterHit")}
-    settings = {"threshold": Quantity("GeV")}
     metrics = {"ecal.cells": "1"}
 
+    threshold: float = Setting(unit="GeV", min=0)
+
     def evaluate(self, request):
-        threshold = request.settings["threshold"]  # a float, in GeV
         cells = [
-            len({hit.getCellID() for hit in event.hits if hit.getEnergy() >= threshold})
+            len({hit.getCellID() for hit in event.hits if hit.getEnergy() >= self.threshold})
             for event in self.events(request)
         ]
         return {"ecal.cells": Mean(cells)}  # the mean over the events ± its standard error
@@ -27,8 +27,9 @@ class CellCount(Evaluator):
 
 ## Class attributes
 
-Only `name`, `version` and `evaluate` are required. Subclassing `Evaluator` is optional but gives
-the helpers below. Attributes must be plain data on the class.
+An evaluator is a subclass of `Evaluator`. Only `name`, `version` and `evaluate` are required. These
+attributes are plain data on the class; every other attribute with a type is a
+[setting](#settings).
 
 | Attribute | Meaning |
 | --- | --- |
@@ -40,28 +41,58 @@ the helpers below. Attributes must be plain data on the class.
 | `required` | `True` for a check that should decide whether a candidate is valid, such as one for overlaps. k4OptHub then shows it with `required: true`; k4opt itself goes by the problem file. |
 | `stage` | The stage it reads (`simulation`, `reconstruction`). Omit for an evaluator that reads no stage. |
 | `collections` | Role → `Collection(type, default=None)`. The type is an EDM4hep type without `edm4hep::` (`"SimCalorimeterHit"`), or a link (`"Link<ReconstructedParticle,MCParticle>"`). The problem names the collection of each role; a `default` makes that optional. For a combined evaluator, the collections of the stage its roles read. |
-| `settings` | Key → a type (`str`, `int`, `float`, `bool`, `list`, `dict`) for a required setting, a default value for an optional one, or `Quantity(unit, default=...)` for a number with a unit. `Setting(type or default, about="...")` also says what it is. |
 | `metrics` | Metric → unit (`"1"` for dimensionless), or `Metric(unit, about="...")` to also say what the metric is. A name holds letters, digits, `.`, `_` and `-`. Every valid result returns all of them, so that all candidates are compared by the same metrics in the same units. |
 | `artifacts` | Name → description of the files a valid result returns. |
 | `roles` | For combined evaluators: role → `Role(metrics=..., artifacts=..., many=False, stage=None)`. |
 
-`Setting`, `Quantity`, `Collection` and `Role` take `about="..."`, what to put there in a few words
+`Setting`, `Collection` and `Role` take `about="..."`, what to put there in a few words
 (`"Number of layers"`). k4opt repeats it when one is missing or wrong, and k4OptHub shows it.
 
 The `about` of the evaluator and of its metrics are recorded with a study and shown to everyone who
 opens it. They are texts for readers: changing one changes no result and needs no new `version`.
 Like any other change of the evaluator's file, a new text cannot come between a study and its `--resume`.
 
-A `Quantity` setting is written `{value: 70, unit: keV}` in the problem and arrives as a float in
-the declared unit. Units: energy `eV`, `keV`, `MeV`, `GeV`, `TeV`; length `um`, `mm`, `cm`, `m`. A bare number is refused.
+## Settings
+
+A setting is an attribute with a type. Without a default, the problem or a parameter must give it.
+In the evaluator, `self.threshold` is its value. It cannot be changed there. Use it only in methods:
+outside them, as in `window = 2 * cut`, `cut` is always the default.
+
+```python
+threshold: float = Setting(unit="GeV", min=0)  # required, with a unit
+layers: int = 11  # 11 unless the problem gives another
+mode: Literal["fast", "full"] = "fast"
+energies: tuple[float, ...] = Setting((10.0, 45.6), unit="GeV", above=0)
+cut: float | None = None
+```
+
+| Part | Meaning |
+| --- | --- |
+| type | `bool`, `int`, `float`, `str`, `Literal[...]`, or, with `T` one of these, `tuple[T, ...]` for a list, `Mapping[str, T]` or `T \| None`. |
+| `unit` | The unit the evaluator gets. The problem writes `{value: 70, unit: keV}`, or `{value: [10, 45.6], unit: GeV}` for a list; a number without its unit is refused. |
+| `min`, `max`, `above` | Limits, in `unit`; of each number of a list. `above=0` refuses 0 itself. |
+| `about` | What to put there. |
+
+Units: energy `eV`, `keV`, `MeV`, `GeV`, `TeV`; length `um`, `mm`, `cm`, `m`; angle `mrad`, `rad`,
+`deg`; time `ps`, `ns`, `us`, `ms`, `s`.
+
+A subclass has the settings of its base. To change one that has a unit or limits, write the whole
+`Setting(...)` again.
+
+k4opt checks the settings before anything runs. A study whose parameter would go beyond a limit does
+not start. Limits are compared after the conversion to `unit`, so a value exactly at a limit may be
+refused if it was given in another unit: π/6 rad is 29.999999999999996 deg.
 
 ## Methods
 
 | Method | Meaning |
 | --- | --- |
 | `evaluate(self, request)` | Required. Returns a result (below). |
-| `check(cls, request)` | Optional classmethod, called before anything of a candidate runs. Call `cls.reject("why")` to reject a candidate it cannot measure; raise `EvaluationContractError` for a mistake in the problem. Must be cheap: no files, no physics. |
-| `metrics_for(cls, settings)` | Optional classmethod: more `{metric: unit}`, for metric names that depend on settings (a resolution at each listed energy). It may not read a setting that a parameter sets: all candidates must have the same metrics. |
+| `check(self, request)` | Optional, for what types and limits cannot say, such as one setting that must be below another. Called before anything of a candidate runs. Call `self.reject("why")` to reject a candidate it cannot measure; raise `EvaluationContractError` for a mistake in the problem. Must be cheap: no files, no physics. |
+| `extra_metrics(self)` | Optional: more `{metric: unit}`, for metric names that depend on settings (a resolution at each listed energy). It may not read a setting that a parameter sets: all candidates must have the same metrics. |
+
+An evaluator has no `__init__`: k4opt creates it with its settings. Prepare what you need in
+`evaluate`, in local variables: nothing can be stored on `self`.
 
 Every evaluation gets a new instance, but one process runs many of them, one after another. So create
 the lists you fill in `evaluate`, not on the class or in the module, where the values of one candidate
@@ -87,7 +118,6 @@ Helpers of `Evaluator`:
 
 | Field | Meaning |
 | --- | --- |
-| `settings` | The settings, with defaults filled in and quantities converted. Parameters reach an evaluator only through settings. |
 | `collections` | Role → collection name. |
 | `inputs` | Stage → path of its output (`inputs["simulation"]`), and `inputs["geometry"]`, the candidate's compact file. |
 | `workdir` | A directory to write artifacts in. |

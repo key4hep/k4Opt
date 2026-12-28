@@ -14,14 +14,13 @@ from pathlib import Path
 import pytest
 import yaml
 
-from k4opt import K4OptError
 from k4opt.cli import build_parser
-from k4opt.evaluation import Declaration, load_evaluator, with_defaults
+from k4opt.evaluation import load_evaluator
+from k4opt.execution import check_evaluators
 from k4opt.optimization import _config as study_config
 from k4opt.optimization import load_study
 from k4opt.problem import _evaluators, _parameters, read_problem
 from k4opt.problem import config as problem_config
-from k4opt.problem.contract import check_bindings
 
 REPO = Path(__file__).resolve().parents[3]
 DOCS = REPO / "docs"
@@ -112,14 +111,11 @@ def test_every_example_problem_is_valid(path: Path) -> None:
 def test_every_example_study_judges_by_declared_metrics(path: Path) -> None:
     study = load_study(path)
     criteria = study.criteria()
-    declared = {
-        entry.binding: Declaration.of(
-            cls := load_evaluator(str(WORKSPACE / entry.implementation)),
-            with_defaults(cls, entry.settings),
-        )
+    classes = {
+        entry.binding: load_evaluator(str(WORKSPACE / entry.implementation))
         for entry in study.problem.evaluators
     }
-    check_bindings(study.problem, declared, K4OptError, [criteria] if criteria else [])
+    check_evaluators(study.problem, classes, [criteria] if criteria else [])
 
 
 def table_keys(page: Path, heading: str) -> set[str]:

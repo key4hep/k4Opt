@@ -4,6 +4,7 @@ instances."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -91,16 +92,34 @@ def lifecycle() -> type[Evaluator]:
     return load_evaluator(LIFECYCLE)
 
 
-def implementations(*given: Any) -> list[type[Any]]:
-    """What a test evaluates with: a class as it is, and an instance as a class each of whose new
-    instances is that very instance, so that the test can watch what it is asked (its classmethods,
-    ``check`` say, find it as ``cls.watched``). k4opt itself creates a new instance for every
-    evaluation."""
-    return [item if isinstance(item, type) else _watched(item) for item in given]
+class Log:
+    """What a test keeps of the calls an evaluator class gets: on the class, as k4opt creates the
+    instances. No list, since k4opt refuses an evaluation that changes one of its class."""
+
+    def __init__(self) -> None:
+        self._entries: list[Any] = []
+
+    def append(self, entry: Any) -> None:
+        self._entries.append(entry)
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter(self._entries)
+
+    def __getitem__(self, index: int) -> Any:
+        return self._entries[index]
+
+    def __eq__(self, other: object) -> bool:
+        return list(self) == list(other) if isinstance(other, (list, Log)) else NotImplemented
+
+    __hash__ = None  # type: ignore[assignment]
 
 
-def _watched(instance: Any) -> type[Any]:
-    cls = type(instance)
-    # __new__ gives an object that is no instance of the subclass, so __init__ does not run again,
-    # and the class k4opt sees, type(instance), is the same for every "new" instance
-    return type(cls.__name__, (cls,), {"__new__": lambda subclass: instance, "watched": instance})
+def fresh(cls: Any, **given: Any) -> Any:
+    """A subclass of the evaluator class ``cls`` for one test: with an empty :class:`Log` for each
+    that ``cls`` has, and what else is ``given`` for its class attributes."""
+    logs = {name: Log() for name in dir(cls) if isinstance(getattr(cls, name), Log)}
+    body = {**logs, **given, "__module__": cls.__module__, "__qualname__": cls.__qualname__}
+    return type(cls.__name__, (cls,), body)

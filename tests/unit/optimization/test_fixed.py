@@ -145,7 +145,7 @@ def test_a_fixed_parameter_needs_no_distribution_the_sampler_could_draw(
     document["parameters"]["huge"] = {
         "type": "integer",
         "range": [0, 2**60],
-        "targets": {"evaluators": {"test.candidate_check": "refuse"}},
+        "targets": {"evaluators": {"test.candidate_check": "refuses"}},
     }
     two_parameters.write_text(yaml.safe_dump(document))
     simulation.install(monkeypatch)

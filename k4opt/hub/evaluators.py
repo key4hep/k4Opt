@@ -12,9 +12,9 @@ from typing import Any
 from k4opt.errors import CodeLoadError, K4OptError
 from k4opt.evaluation import (
     Declaration,
-    Quantity,
+    Evaluator,
     Role,
-    Setting,
+    SettingSpec,
     check_class,
     declared_artifacts,
     declared_collections,
@@ -22,6 +22,7 @@ from k4opt.evaluation import (
     declared_settings,
 )
 from k4opt.execution import check_evaluators, implementations_of
+from k4opt.frozen import thaw
 from k4opt.hub.checkout import (
     Entry,
     Hub,
@@ -31,7 +32,8 @@ from k4opt.hub.checkout import (
     paragraphs,
     without_example,
 )
-from k4opt.problem import Criteria, ProblemSpec, is_binding_name
+from k4opt.optimization import StudySpec
+from k4opt.problem import ProblemSpec, is_binding_name
 from k4opt.problem.plan import RESERVED_NAMES
 from k4opt.problem.stages import STAGE_TYPES
 from k4opt.usercode import code_of, load_class
@@ -96,11 +98,15 @@ def metrics_of(declaration: Declaration) -> list[Entry]:
 
 
 def implementations(
-    hub: Hub, problem: ProblemSpec, criteria: Sequence[Criteria] = ()
+    hub: Hub, problem: ProblemSpec, study: StudySpec | None = None
 ) -> dict[str, Entry]:
     """The class each binding of ``problem`` names, with the metrics it has with the settings the
     problem gives it, by binding. The problem's settings, collections and roles, and the metrics
-    ``criteria`` name, are checked as before a study runs."""
+    and values of ``study``, are checked as before it runs."""
+    held = {p.name: p.default for p in problem.parameters if p.default is not None}
+    criteria = [] if study is None else [j.criteria for j in study.judgings if j.criteria]
+    domains = {} if study is None else study.all_domains
+    held |= {} if study is None else study.fixed
     classes = implementations_of(problem, hub.root)
     return {
         binding: {
@@ -109,7 +115,9 @@ def implementations(
             "about": declaration.about,
             "metrics": metrics_of(declaration),
         }
-        for binding, declaration in check_evaluators(problem, classes, criteria).items()
+        for binding, declaration in check_evaluators(
+            problem, classes, criteria, domains, held
+        ).items()
     }
 
 
@@ -126,7 +134,7 @@ def evaluator_entry(hub: Hub, reference: str, cls: Any) -> Entry:
         declaration = Declaration.of(cls)
         labels = _labels(hub, path, declared_labels(cls))
         collections, artifacts = declared_collections(cls), declared_artifacts(cls) or {}
-        settings = [_setting(key, each) for key, each in declared_settings(cls).items()]
+        settings = [_setting(each) for each in declared_settings(cls).values()]
     except HubError:
         raise
     except K4OptError as exc:
@@ -163,34 +171,22 @@ def evaluator_entry(hub: Hub, reference: str, cls: Any) -> Entry:
         "settings": settings,
         "metrics": metrics_of(declaration),
         # whether its settings name further ones: those of a problem are with its binding
-        "namesMetrics": hasattr(cls, "metrics_for"),
+        "namesMetrics": cls.extra_metrics is not Evaluator.extra_metrics,
         "artifacts": [{"name": key, "about": each} for key, each in artifacts.items()],
     }
 
 
-def _setting(name: str, declared: Any) -> Entry:
-    """A setting: its type (``None``: said by its default), its unit, its default and what its
-    evaluator says it is."""
-    about = getattr(declared, "about", None)
-    if isinstance(declared, Setting):
-        declared = declared.value
-    if isinstance(declared, Quantity):
-        required = declared.default is None
-        given = {} if required else {"default": declared.default}
-        return {
-            "name": name,
-            "type": "number",
-            "unit": declared.unit,
-            "required": required,
-            "about": about,
-            **given,
-        }
-    if isinstance(declared, type):
-        kind, given = declared.__name__, {}
-    else:
-        kind, given = type(declared).__name__, {"default": declared}
-    said = {"name": name, "type": kind, "unit": None, "required": not given, "about": about}
-    return {**said, **given}
+def _setting(declared: SettingSpec) -> Entry:
+    """A setting: its type as the evaluator writes it, its unit, its default and what
+    its evaluator says it is."""
+    return {
+        "name": declared.name,
+        "type": declared.kind,
+        "unit": declared.unit,
+        "required": declared.required,
+        "about": declared.about,
+        **({} if declared.required else {"default": thaw(declared.default)}),
+    }
 
 
 def _labels(hub: Hub, path: str, declared: Mapping[str, Sequence[str]]) -> list[Entry]:

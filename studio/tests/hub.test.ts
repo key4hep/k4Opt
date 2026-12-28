@@ -691,6 +691,16 @@ describe("what is said of an entry", () => {
     expect(alone.blanks.map(({ about }) => about)).toContain(
       "An evaluator that writes “histogram” and measures “shower_width”",
     );
+
+    // a setting says what to write for its type
+    const wanted = (type: string) => {
+      const setting = { name: "s", type, unit: null, default: null, about: null, required: true };
+      const catalog = readHub(changed((made) => (made.evaluators[0].settings = [setting])));
+      return of(catalog.evaluators[0]?.key ?? "", catalog).text;
+    };
+    expect(wanted("int")).toContain("s: <whole number>\n");
+    expect(wanted("float | None")).toContain("s: <number>\n");
+    expect(wanted("Literal['fast', 'full']")).toContain("s: <one of 'fast', 'full'>\n");
   });
 });
 

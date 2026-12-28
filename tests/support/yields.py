@@ -4,7 +4,7 @@ tests of combined evaluators. Loaded from its file, as ``k4opt evaluate --evalua
 
 import json
 
-from k4opt.evaluation import Collection, Evaluator, Quantity, Result, Value
+from k4opt.evaluation import Collection, Evaluator, Result, Setting, Value
 
 SELECTED = "selected.sum_weights"
 GENERATED = "generated.sum_weights"
@@ -16,13 +16,13 @@ class Yields(Evaluator):
     stage = "simulation"
     collections = {"hits": Collection("SimCalorimeterHit")}
     # an event is selected if its hits deposit at least min_energy
-    settings = {"min_energy": Quantity("GeV", default=0.0)}
+    min_energy: float = Setting(0.0, unit="GeV")
     metrics = {SELECTED: "1", GENERATED: "1"}
     artifacts = {"histogram": "the energy each event deposited, in GeV: JSON [energy, ...]"}
 
     def evaluate(self, request):
         energies = [sum(hit.getEnergy() for hit in event.hits) for event in self.events(request)]
-        selected = sum(1 for energy in energies if energy >= request.settings["min_energy"])
+        selected = sum(1 for energy in energies if energy >= self.min_energy)
         histogram = request.workdir / "histogram.json"
         histogram.write_text(json.dumps(energies))
         return Result(

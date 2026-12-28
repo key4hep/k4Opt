@@ -40,10 +40,8 @@ class EnergyResolution(Evaluator):
     about = "Half of the events calibrate the calorimeter, the other half are measured."
     labels = {"Detector": ["ECAL"], "Measures": ["Energy resolution"]}
     collections = {"hits": Collection("SimCalorimeterHit", about="The simulated hits of the calorimeter")}
-    settings = {
-        "layers": Setting(int, about="Number of longitudinal layers"),
-        "threshold": Quantity("GeV", about="Energy above which a cell counts"),
-    }
+    layers: int = Setting(min=1, about="Number of longitudinal layers")
+    threshold: float = Setting(unit="GeV", min=0, about="Energy above which a cell counts")
     metrics = {"resolution": Metric("%", about="Width of the response over its mean")}
 ```
 

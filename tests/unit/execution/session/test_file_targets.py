@@ -19,7 +19,7 @@ from k4opt.problem import Domain
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError, unverified_edits
 from tests.support import simulation
 from tests.support.common import accepted
-from tests.support.evaluators import implementations, reco_cells
+from tests.support.evaluators import reco_cells
 from tests.support.problems import statistics
 from tests.support.simulation import COLLECTION, events_with
 from tests.support.stack import install_k4run
@@ -81,9 +81,7 @@ def opened(problem: Path, **options: Any) -> EvaluationSession:
     :data:`DOMAINS` (and ``domains``, if given)."""
     domains = DOMAINS | options.pop("domains", {})
     options.setdefault("observe", OBSERVE)
-    return EvaluationSession.open(
-        problem, implementations(reco_cells()), domains=domains, **options
-    )
+    return EvaluationSession.open(problem, [reco_cells()], domains=domains, **options)
 
 
 @pytest.fixture
@@ -295,9 +293,7 @@ def test_a_job_the_session_could_not_try_is_tried_for_each_candidate(
     # evaluated alone, without defaults: no candidate to dry-run the job with when the session
     # opens, so each candidate's own values are tried before anything of it runs
     install_k4run(monkeypatch, read=[SETTINGS], refuse="argument --cms: invalid choice: '91'")
-    with EvaluationSession.open(
-        reco_file, implementations(reco_cells()), observe=OBSERVE
-    ) as session:
+    with EvaluationSession.open(reco_file, [reco_cells()], observe=OBSERVE) as session:
         rejected = session.evaluate(
             {RADIUS: 450.0, "cut": 2.0}, tmp_path / "run", statistics(session.spec)
         )
@@ -579,9 +575,7 @@ def test_a_standalone_session_tries_each_candidate_s_values_in_the_job_s_files(
         return dry_run(**kwargs)
 
     monkeypatch.setattr(k4run, "dry_run", spy)
-    with EvaluationSession.open(
-        reco_file, implementations(reco_cells()), observe=OBSERVE
-    ) as session:
+    with EvaluationSession.open(reco_file, [reco_cells()], observe=OBSERVE) as session:
         assert tried == []  # no candidate yet: nothing to try
         session.check({"cut": 2.5}, statistics(session.spec))
         session.check({}, statistics(session.spec))  # the default

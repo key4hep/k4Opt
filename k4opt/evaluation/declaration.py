@@ -4,8 +4,8 @@ An evaluator declares, as plain data on its class: ``name`` and ``version``, a `
 ``about`` (how it measures, in a sentence or two) and ``labels`` (by group:
 ``{"Detector": ["ECAL"]}``) for those who look for one or read what it measured, the ``stage`` it
 reads, the ``collections`` it reads from that stage's file (:class:`Collection`, by role), its
-``settings`` (:mod:`k4opt.evaluation.settings`), its ``metrics`` with their units
-(:class:`Metric`, to say what one is), the ``artifacts`` a ``valid`` result returns and, for a
+settings (:mod:`k4opt.evaluation.settings`), its ``metrics`` with their units (:class:`Metric`, to
+say what one is), the ``artifacts`` a ``valid`` result returns and, for a
 combined evaluator, its ``roles`` (:class:`Role`). k4opt reads them from the class, never from an
 instance, and without running any of the class's code (:func:`check_class`): binding an evaluator to
 a problem creates nothing, and an instance, created only where an evaluation runs, cannot declare
@@ -18,7 +18,7 @@ readers and nothing is checked against.
 :meth:`Declaration.of` reads it from a class, :meth:`~Declaration.to_dict` writes it as a record
 holds it and :meth:`Declaration.from_dict` reads it back, so a record is checked against what its
 implementation declared without that implementation. Nothing in it is Python-specific: the
-defaults of settings (a :class:`~k4opt.evaluation.Quantity`), the :class:`Collection` objects and
+settings, the :class:`Collection` objects and
 what each artifact holds stay with the class that declared them.
 """
 
@@ -27,8 +27,7 @@ from __future__ import annotations
 import inspect
 import keyword
 import re
-from collections.abc import Iterator, Mapping
-from copy import deepcopy
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -39,7 +38,7 @@ from k4opt.frozen import FrozenMap, Json
 from k4opt.usercode import raised
 
 DECLARED = (
-    "name", "version", "title", "about", "labels", "required", "stage", "collections", "settings",
+    "name", "version", "title", "about", "labels", "required", "stage", "collections",
     "metrics", "artifacts", "roles",
 )  # fmt: skip
 """What an evaluator class declares, as plain data on the class."""
@@ -273,91 +272,79 @@ def collection_names(evaluator: object, given: Mapping[str, Json]) -> dict[str, 
     return names
 
 
-def metric_units(
-    evaluator: object, settings: Mapping[str, object] | None = None
-) -> dict[str, str] | None:
-    """The declared ``{metric: unit}`` of ``evaluator``, ``None`` if it declares none:
-    its ``metrics``, and with ``settings`` (those of a binding, defaults included) also what its
-    classmethod ``metrics_for(settings)`` declares, if it has one: metrics whose names depend on
-    the settings (a value at each energy a setting lists, say)."""
-    declared = declared_metrics(evaluator, settings)
-    return None if declared is None else {key: metric.unit for key, metric in declared.items()}
+def metric_units(evaluator: object) -> dict[str, str] | None:
+    """The ``metrics`` that ``evaluator`` declares, each with its unit; ``None`` if it declares
+    none. Not those its settings add (:func:`declared_metrics`)."""
+    declared = getattr(evaluator, "metrics", None)
+    if declared is None:
+        return None
+    return {key: metric.unit for key, metric in _units(declared, "metrics").items()}
 
 
-class _Watched(Mapping[str, object]):
-    """The settings of a binding as ``metrics_for`` gets them: ``varied`` are those a parameter
-    sets, each with its parameter. Reading one is noted (``read``), also where the evaluator
-    catches the error or reads a copy, and refused. The values are copies: changing one changes no
-    default of the evaluator."""
+def _planned(
+    cls: Any, settings: Mapping[str, object], varied: Mapping[str, str], read: dict[str, None]
+) -> Any:
+    """An instance of ``cls`` as there is one before any candidate: with ``settings``, but none of
+    those ``varied``. Reading one of these is noted in ``read``, also where the evaluator catches
+    the error, and refused."""
 
-    def __init__(
-        self,
-        settings: Mapping[str, object],
-        varied: Mapping[str, str],
-        read: dict[str, None] | None = None,
-    ) -> None:
-        self._settings, self._varied = deepcopy({**settings, **varied}), varied
-        self.read = {} if read is None else read
+    def unknown(name: str) -> property:
+        def get(_: object) -> object:
+            read[name] = None
+            raise EvaluationContractError(f"{name} has no value before a candidate")
 
-    def __getitem__(self, key: str) -> object:
-        if key in self._varied:
-            self.read[key] = None
-            raise EvaluationContractError(f"{key} has no value before a candidate")
-        return self._settings[key]
+        return property(get)
 
-    def __deepcopy__(self, memo: object) -> _Watched:
-        return _Watched(self._settings, self._varied, self.read)
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(self._settings)
-
-    def __len__(self) -> int:
-        return len(self._settings)
+    probe: Any = type(cls.__name__, (cls,), {"__module__": cls.__module__})
+    for name in varied:
+        setattr(probe, name, unknown(name))
+    instance = object.__new__(probe)
+    vars(instance).update(settings)
+    return instance
 
 
 def declared_metrics(
-    evaluator: object,
-    settings: Mapping[str, object] | None = None,
-    varied: Mapping[str, str] | None = None,
+    cls: Any, settings: Mapping[str, object] | None = None, varied: Mapping[str, str] | None = None
 ) -> dict[str, Metric] | None:
-    """The metrics of :func:`metric_units`, each with what ``evaluator`` says it is. ``varied``
-    holds the settings that parameters set, each with its parameter: ``metrics_for`` may not read
-    one, since what a binding measures must be the same for every candidate."""
-    declared = getattr(evaluator, "metrics", None)
+    """The metrics the evaluator class ``cls`` declares, by name: its ``metrics`` and, with the
+    ``settings`` of a binding, those of its ``extra_metrics()``. ``varied`` are the settings that
+    parameters set, each with its parameter: ``extra_metrics()`` may not read one, since what a
+    binding measures must be the same for every candidate."""
+    declared = getattr(cls, "metrics", None)
     units = None if declared is None else _units(declared, "metrics")
-    more = getattr(evaluator, "metrics_for", None)
-    if settings is None or more is None:
+    if settings is None:
         return units
-    watched = _Watched(settings, varied or {})
+    varied, read = varied or {}, dict[str, None]()
     extra: dict[str, Metric] = {}
     failed = None
     try:
-        extra = _units(more(watched), "metrics_for")  # which reads it: it may be a lazy mapping
+        # read here: it may be a lazy mapping
+        extra = _units(_planned(cls, settings, varied, read).extra_metrics(), "extra_metrics")
     except (Exception, Verdict) as exc:
         failed = exc
-    if watched.read:
-        read = ", ".join(f"{key!r}, which {(varied or {})[key]} sets" for key in watched.read)
+    if read:
+        names = ", ".join(f"{name!r}, which {varied[name]} sets" for name in read)
         raise EvaluationContractError(
-            f"metrics_for reads the setting {read}: every candidate must be measured by the same "
-            "metrics. Give the setting one value in the problem, or do not read it there"
+            f"extra_metrics() reads the setting {names}: every candidate must be measured by the "
+            "same metrics. Give the setting one value in the problem, or return what depends on "
+            "it as diagnostics"
         )
     if isinstance(failed, K4OptError):
         raise failed
     if failed is not None:
-        cls = evaluator if isinstance(evaluator, type) else type(evaluator)
         raise EvaluationContractError(
-            f"{cls.__qualname__}.metrics_for() failed: {raised(failed, cls)}"
+            f"{cls.__qualname__}.extra_metrics() failed: {raised(failed, cls)}"
         ) from failed
     if clash := sorted(extra.keys() & (units or {})):
         raise EvaluationContractError(
-            f"metrics_for declares {', '.join(clash)}, which metrics declares already"
+            f"extra_metrics() names {', '.join(clash)}, which metrics has already"
         )
-    return {**(units or {}), **extra}
+    return {**(units or {}), **extra} if extra else units
 
 
 def _units(declared: object, what: str) -> dict[str, Metric]:
-    """``declared`` (``metrics``, or what ``metrics_for`` returned) as ``{metric: Metric}``; raises
-    :class:`EvaluationContractError` for what is not such a mapping."""
+    """``declared`` (``metrics``, or what ``extra_metrics()`` returned) as ``{metric: Metric}``;
+    raises :class:`EvaluationContractError` for what is not such a mapping."""
     if not isinstance(declared, Mapping):
         raise EvaluationContractError(
             f"{what}: declare a mapping of metric to its unit, such as "
@@ -423,13 +410,13 @@ def check_class(cls: object) -> type:
     """``cls`` if it is an evaluator class whose declarations can be read without running its
     code; :class:`EvaluationContractError` otherwise.
 
-    It must be a class with ``name``, ``version`` and an ``evaluate`` method of its own (not only
-    the abstract one of :class:`~k4opt.evaluation.Evaluator`). Each of
-    :data:`DECLARED` it has must be plain data on the class (a string, a mapping, ``None``), not
-    a property, a method or another descriptor, whose value only code could give. Its ``check``,
-    if it has one, must be a classmethod (or a staticmethod): k4opt calls it with each candidate's
-    request without creating an instance, so that refusing a candidate costs no initialization.
+    It must be a subclass of :class:`~k4opt.evaluation.Evaluator` with ``name``, ``version`` and an
+    ``evaluate`` method of its own. Each of :data:`DECLARED` it has must be plain data on the class
+    (a string, a mapping, ``None``), not a property, a method or another descriptor, whose value
+    only code could give.
     """
+    from k4opt.evaluation.base import Evaluator  # which reads the declarations below
+
     if not isinstance(cls, type):
         # a function that builds an instance could configure it in ways the class's source,
         # which the records identify as the code that ran, does not say
@@ -438,6 +425,21 @@ def check_class(cls: object) -> type:
             "source is recorded and of which k4opt creates an instance per evaluation"
         )
     label = cls.__qualname__
+    if not issubclass(cls, Evaluator):
+        raise EvaluationContractError(
+            f"{label} is no evaluator: write class {label}(Evaluator), of k4opt.evaluation"
+        )
+    for method in ("evaluate", "check", "extra_metrics"):
+        its = inspect.getattr_static(cls, method)
+        if isinstance(its, (classmethod, staticmethod)):
+            raise EvaluationContractError(
+                f"{label}.{method} would not see the settings of the problem: remove the "
+                f"@{type(its).__name__} above it"
+            )
+        if method != "evaluate" and not callable(its):
+            raise EvaluationContractError(
+                f"{label}.{method} must be a method; give what it is now another name"
+            )
     missing = [
         member
         for member in ("name", "version", "evaluate")
@@ -472,6 +474,14 @@ def check_class(cls: object) -> type:
     if title is not None and (not isinstance(title, str) or not title.strip()):
         raise EvaluationContractError(f"{label}.title must be a text, got {title!r}")
     check_about(label, getattr(cls, "about", None))
+    if "__dataclass_params__" not in vars(cls):
+        raise EvaluationContractError(
+            f"{label}: the __init_subclass__() of its base must call super().__init_subclass__()"
+        )
+    if not vars(cls)["__dataclass_params__"].frozen:
+        raise EvaluationContractError(
+            f"{label}: remove @dataclass, which would drop the units and limits of its settings"
+        )
     required = getattr(cls, "required", False)
     if not isinstance(required, bool):
         raise EvaluationContractError(f"{label}.required must be True or False, got {required!r}")
@@ -479,15 +489,6 @@ def check_class(cls: object) -> type:
         declared_labels(cls)
     except EvaluationContractError as exc:
         raise EvaluationContractError(f"{label}.{exc}") from None
-    check = inspect.getattr_static(cls, "check", None)
-    if check is not None and not isinstance(check, (classmethod, staticmethod)):
-        raise EvaluationContractError(
-            f"{label}.check must be a classmethod: k4opt calls it with each candidate's request "
-            "without creating the evaluator, before anything of the candidate runs. Write "
-            "@classmethod def check(cls, request), and keep it to inexpensive checks of the "
-            "request (no files, geometry or physics: those belong in evaluate(), which runs "
-            "isolated and time-limited)"
-        )
     return cls
 
 
@@ -527,9 +528,9 @@ class Declaration:
         varied: Mapping[str, str] | None = None,
     ) -> Declaration:
         """What the evaluator class ``implementation`` declares, read without running its code
-        (:func:`check_class`), but for ``metrics_for``, which declares the metrics that depend on
-        ``settings`` (those of a binding, defaults included), if given, and may read none that a
-        parameter sets (``varied``: :func:`declared_metrics`); raises
+        (:func:`check_class`), but for ``extra_metrics()``, which gives those that depend on the
+        ``settings`` of a binding, if given, and may read none that a parameter sets (``varied``:
+        :func:`declared_metrics`); raises
         :class:`EvaluationContractError` for a class that is no evaluator or a declaration that
         cannot be read."""
         evaluator: Any = check_class(implementation)

@@ -4,12 +4,11 @@
 (:func:`~k4opt.problem.candidate.configure`) and what holds for every candidate
 (:class:`~k4opt.execution._binding._Binding`): the stages of each sample with what the candidate
 sets in them, checked complete; each evaluator's settings with what it sets in them, and the
-request each evaluation gets (:class:`_Prepared`). Then each evaluator class's ``check`` is asked
+request each evaluation gets (:class:`_Prepared`). Then each evaluator's ``check`` is asked
 about its request: a required evaluation may reject the candidate (:class:`Rejected`), which is
 then neither created nor run. A diagnostic cannot: what the candidate's status does not depend on
 cannot veto it either, so a diagnostic whose ``check`` rejects the candidate is only not run, and
-recorded ``invalid``. No instance is created here: an evaluation's instance is created where it
-runs.
+recorded ``invalid``. The instance that runs is another one, created where it runs.
 
 ``check`` runs in the session's own process and is not time-limited: it is the evaluator's
 inexpensive check of its request, not part of the evaluation.
@@ -27,12 +26,11 @@ from k4opt.evaluation import (
     EvaluationContractError,
     EvaluationRequest,
     Verdict,
-    check_settings,
-    with_defaults,
+    given_settings,
 )
 from k4opt.execution._binding import _Binding
 from k4opt.execution._conditions import StageContext
-from k4opt.execution._instances import _Bound, _check_unchanged
+from k4opt.execution._instances import _Bound, instance_of
 from k4opt.execution._reconstruction import DryRuns, try_candidate
 from k4opt.execution._stages import check_stages
 from k4opt.execution.errors import InfrastructureLossError, as_loss
@@ -100,7 +98,7 @@ def _preflight(
     of each sample that its level runs with what the candidate sets in them, complete (a stage
     the problem defines is checked as a whole when the session opens), and the settings of each
     evaluation, with what the candidate sets in them; then calls
-    each evaluator class's ``check`` once with the request its evaluation would get for this
+    each evaluator's ``check`` once with the request its evaluation would get for this
     candidate (its settings and collections resolved, the events, seed and properties of its
     sample; no roles, since nothing exists yet for them to read), in plan order, up to the first
     required evaluation whose ``check`` rejects it (:class:`~k4opt.evaluation.CandidateRejected`);
@@ -135,10 +133,6 @@ def _preflight(
     entries = dict(evaluations(configuration.samples, configuration.evaluators))
     ids = {task.id for task in plan.tasks}
     planned = [(task, bound) for task, bound in binding.evaluations if task in ids]
-    for task, bound in planned:  # before any check(), which may use the candidate
-        _check_unchanged(bound)  # the requests are made from what the class declares
-        entry, cls = entries[task], bound.implementation
-        check_settings(cls, with_defaults(cls, entry.settings))
     requests = {}
     for task, bound in planned:
         context = None if task.sample is None else contexts[task.sample]
@@ -152,11 +146,8 @@ def _preflight(
         )
     declined: dict[TaskId, str] = {}
     for task, bound in planned:
-        check = getattr(bound.implementation, "check", None)
-        if check is None:
-            continue
         try:
-            check(requests[task])
+            instance_of(bound, requests[task]).check(requests[task])
         except CandidateRejected as exc:
             if plan[task].required:
                 return Rejected(task.label, str(exc))
@@ -165,7 +156,7 @@ def _preflight(
             raise EvaluationContractError(
                 f"evaluator {entries[task].binding!r}: check() ended with "
                 f"{type(exc).__name__} ({exc}), but nothing has run that could fail or be "
-                "invalid; reject the candidate with cls.reject('...'), or raise "
+                "invalid; reject the candidate with self.reject('...'), or raise "
                 "EvaluationContractError for settings the evaluator cannot work with"
             ) from exc
         except Exception as exc:
@@ -223,6 +214,14 @@ def _supplied(binding: _Binding, sample: str) -> set[str]:
     }
 
 
+def _settings(bound: _Bound, entry: EvaluatorSpec) -> Mapping[str, Json]:
+    """What the instances of an evaluation get as settings, with what the candidate sets."""
+    try:
+        return given_settings(bound.implementation, entry.settings)
+    except EvaluationContractError as exc:
+        raise EvaluationContractError(f"evaluator {entry.binding!r}: {exc}") from None
+
+
 def _request(
     context: StageContext | None,
     entry: EvaluatorSpec,
@@ -241,7 +240,7 @@ def _request(
     """
     events, seed = (None, None) if context is None else context.conditions(entry.stage)
     return EvaluationRequest(
-        settings=with_defaults(bound.implementation, entry.settings),
+        settings=_settings(bound, entry),
         collections=bound.collections,
         events=events,
         seed=seed,

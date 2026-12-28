@@ -11,7 +11,7 @@ import json
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 import yaml
@@ -19,9 +19,10 @@ import yaml
 from k4opt.evaluation import (
     EvaluationContractError,
     EvaluationRequest,
-    Quantity,
+    Evaluator,
     Result,
     Returned,
+    Setting,
     load_evaluator,
 )
 from k4opt.execution import EvaluationSession
@@ -45,18 +46,18 @@ ECHOED = "evaluations/test.echo"  # the work of the test.echo binding in a recor
 DECLARED = "implementations/test.echo"  # what its implementation declares, in a record
 
 
-class Echo:
+class Echo(Evaluator):
     """The candidate's radius as its metric, with a note as its artifact; reads no stage."""
 
     name = "test.echo"
     version = "1"
-    settings = {"x": Quantity("mm")}  # the candidate's radius, which it sets
-    metrics: dict[str, str] | None = {ECHO: "1"}
-    artifacts: dict[str, str] | None = {"note": "what it measured"}
+    x: float = Setting(unit="mm")
+    metrics: ClassVar[Any] = {ECHO: "1"}
+    artifacts: ClassVar[Any] = {"note": "what it measured"}
     returned = ("note",)  # the artifacts it returns
 
     def evaluate(self, request: EvaluationRequest) -> Returned:
-        value = request.settings["x"]
+        value = self.x
         assert request.workdir is not None
         files = {}
         for name in self.returned:
@@ -180,14 +181,14 @@ def test_a_record_is_read_back_without_its_implementation(
     monkeypatch.setattr(sys, "path", list(sys.path))  # load_evaluator puts tmp_path first
     source = tmp_path / "echo_gone.py"
     source.write_text(
-        "from k4opt.evaluation import Quantity\n"
-        "class Echo:\n"
+        "from k4opt.evaluation import Evaluator, Setting\n"
+        "class Echo(Evaluator):\n"
         "    name = 'test.echo'\n"
         "    version = '1'\n"
-        "    settings = {'x': Quantity('mm')}\n"
+        "    x: float = Setting(unit='mm')\n"
         f"    metrics = {{{ECHO!r}: '1'}}\n"
         "    def evaluate(self, request):\n"
-        "        value = request.settings['x']\n"
+        "        value = self.x\n"
         f"        return {{{ECHO!r}: value}}\n"
     )
     loaded = load_evaluator(f"{source}:Echo")

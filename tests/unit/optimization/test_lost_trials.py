@@ -39,11 +39,13 @@ from k4opt.execution.errors import UnexplainedLossError, UnfencedLossError
 class Probe(Evaluator):
     name = "test.trade_off"
     version = "1"
-    settings = {"x": float, "invalid_below": 0.0, "failed_below": 0.0}
+    x: float
+    invalid_below: float = 0.0
+    failed_below: float = 0.0
     metrics = {"a": "mm", "b": "1/mm"}
 
     def evaluate(self, request):
-        x = request.settings["x"]
+        x = self.x
         told = json.loads(os.environ["PYTEST_K4OPT_LOSSES"])
         count = Path(told["dir"]) / f"{x}.count"
         done = int(count.read_text()) if count.exists() else 0

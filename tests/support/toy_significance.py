@@ -23,11 +23,11 @@ class ToySignificance(Evaluator):
         "signal": Role(metrics=[SELECTED, GENERATED]),
         "backgrounds": Role(many=True, metrics=[SELECTED, GENERATED]),
     }
-    settings = {"luminosity_invab": float}
+    luminosity_invab: float
     metrics = {"expected_significance": "1", "expected_background": "1"}
 
     def evaluate(self, request):
-        luminosity = 1e3 * request.settings["luminosity_invab"]  # fb^-1
+        luminosity = 1e3 * self.luminosity_invab  # fb^-1
 
         def expected(item):
             cross_section = item.properties.get("cross_section")

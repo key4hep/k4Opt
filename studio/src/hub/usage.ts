@@ -6,11 +6,17 @@ import type { Evaluator, Hub } from "./read";
 const TYPES: Record<string, string> = {
   int: "whole number",
   float: "number",
-  number: "number",
   str: "text",
   bool: "true or false",
-  list: "list",
-  dict: "mapping",
+};
+
+/** What to write for a setting of the type `type`, as Python writes it. */
+const wordsOf = (type: string): string => {
+  if (type.endsWith(" | None")) return wordsOf(type.slice(0, -" | None".length));
+  if (type.startsWith("Literal[")) return `one of ${type.slice("Literal[".length, -1)}`;
+  if (type.startsWith("tuple")) return "list";
+  if (type.startsWith("Mapping")) return "mapping";
+  return TYPES[type] ?? "value";
 };
 
 export interface Blank {
@@ -128,7 +134,7 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
       settings
         .filter(({ required }) => required)
         .map(({ name, type, unit, about }) => {
-          const words = TYPES[type] ?? "value";
+          const words = wordsOf(type);
           const value = blank(
             "settings",
             name,

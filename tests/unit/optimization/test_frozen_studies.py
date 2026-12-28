@@ -74,14 +74,14 @@ STUDY = {
         class Versions(Evaluator):
             name = "test.versions"
             version = "1"
-            settings = {"x": float}
+            x: float
             metrics = {"a": "mm"}
             def evaluate(self, request):
                 program = subprocess.run("mytool", capture_output=True, text=True).stdout.strip()
                 print("RAN", helper.WHERE, tool.WHERE, program, os.environ["MY_SCALE"],
                       os.environ.get("SLURM_JOB_ID"), len(os.environ["MY_NOTE"]))
                 time.sleep(0.5)
-                return {"a": request.settings["x"]}
+                return {"a": self.x}
         """,
     "evaluators/helper.py": "WHERE = 'before'\n",
 }
@@ -218,8 +218,8 @@ def test_a_study_of_copies_is_one_of_its_workspace(tmp_path: Path, slurm: FakeSl
     write(scan.workspace / "problems" / "p.yaml", problem_text)
     measure = scan.workspace / "evaluators" / "versions.py"
     code = measure.read_text().replace('{"a": "mm"}', '{"a": "mm"}; stage = "simulation"')
-    given = 'return {"a": request.settings["x"]}'
-    write(measure, code.replace(given, 'return {"a": 1.0 * request.settings["x"]}'))
+    given = 'return {"a": self.x}'
+    write(measure, code.replace(given, 'return {"a": 1.0 * self.x}'))
     write(scan.workspace / ".gitignore", "data/\nchecks/\n")
     git(scan.workspace, "init", "-q")
     git(scan.workspace, "add", ".")
@@ -461,8 +461,8 @@ def test_a_study_elsewhere_reuses_a_stage_unless_a_file_it_read_changed(
     write(problem, text + SAMPLE + "    reconstruction: {executor: k4run, options: reco/job.py}\n")
     evaluator = scan.workspace / "evaluators" / "versions.py"
     code = evaluator.read_text().replace('{"a": "mm"}', '{"a": "mm"}; stage = "reconstruction"')
-    given = 'return {"a": request.settings["x"]}'
-    write(evaluator, code.replace(given, 'return {"a": 1.0 * request.settings["x"]}'))
+    given = 'return {"a": self.x}'
+    write(evaluator, code.replace(given, 'return {"a": 1.0 * self.x}'))
     job = """
         import sys
         from pathlib import Path

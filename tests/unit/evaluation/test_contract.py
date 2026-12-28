@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import FrozenInstanceError, dataclass
+from dataclasses import FrozenInstanceError
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
@@ -18,7 +18,7 @@ from k4opt.evaluation import (
     EvaluationContractError,
     EvaluationRequest,
     EvaluationResult,
-    EvaluatorProtocol,
+    Evaluator,
     Measurement,
     Result,
     Returned,
@@ -30,10 +30,10 @@ from k4opt.evaluation import (
 
 M = Measurement("m", 1, "1")  # any measurement, for results that only need to be valid
 
-# --- two evaluators behind the same protocol, run by hand, no Key4hep, no problem.yaml ---
+# --- two evaluators run by hand, no Key4hep, no problem.yaml ---
 
 
-class FakeSimulation:
+class FakeSimulation(Evaluator):
     """Reads a prepared input and writes an artifact; it has no metric to report."""
 
     name = "fake.simulation"
@@ -48,12 +48,11 @@ class FakeSimulation:
         return Result(artifacts={"events": out})
 
 
-@dataclass(frozen=True)
-class FakeAnalysis:
+class FakeAnalysis(Evaluator):
     """Reads an artifact and reports a measurement with unit and uncertainty."""
 
-    name: str = "fake.analysis"
-    version: str = "2"
+    name = "fake.analysis"
+    version = "2"
 
     def evaluate(self, request: EvaluationRequest) -> Returned:
         text = request.inputs["events"].read_text()
@@ -61,8 +60,7 @@ class FakeAnalysis:
         return {"n_events": Value(n, math.sqrt(n))}
 
 
-def run(evaluator: EvaluatorProtocol, request: EvaluationRequest) -> EvaluationResult:
-    """Typed usage: mypy checks that the fakes, plain classes, satisfy the protocol."""
+def run(evaluator: Evaluator, request: EvaluationRequest) -> EvaluationResult:
     return conclude(evaluator.evaluate(request), {"n_events": "1"})
 
 

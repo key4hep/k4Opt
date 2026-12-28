@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from k4opt.evaluation import EvaluationRequest, Measurement, Returned, Value
+from k4opt.evaluation import EvaluationRequest, Evaluator, Measurement, Returned, Value
 from k4opt.execution import EvaluationSession
 from k4opt.problem import MetricRef
 from k4opt.problem.plan import Kind, evaluator_task, stage_task
@@ -36,7 +36,7 @@ SUM = "exact.sum"
 BIG = 2**60 + 1  # no float holds it
 
 
-class Exact:
+class Exact(Evaluator):
     """Values a float would not keep: an integer beyond 2**53 and the sum ``0.1 + 0.2``, the
     second without an uncertainty."""
 
@@ -56,7 +56,7 @@ def diagnosed(tmp_path: Path, *extra: Any) -> EvaluationSession:
         [{"evaluator": Echo.name, "metric": ECHO, "max": 500, "unit": "1"}],
         [(Echo.name, ECHO)],
     )
-    return open_problem(tmp_path, data, by, Echo(), *extra)
+    return open_problem(tmp_path, data, by, Echo, *extra)
 
 
 def read(session: EvaluationSession, value: float, output: Path) -> CheckedRecord:
@@ -76,7 +76,7 @@ def summary_of(session: EvaluationSession, value: float, output: Path) -> dict[s
 def test_every_task_reads_back_in_plan_order_with_its_status_time_and_memory(
     tmp_path: Path,
 ) -> None:
-    checked = read(diagnosed(tmp_path, Cost()), 450.0, tmp_path / "run")
+    checked = read(diagnosed(tmp_path, Cost), 450.0, tmp_path / "run")
     assert list(checked.tasks) == ["geometry", "test.echo", "test.cost"]
     geometry, echo, cost = checked.tasks.values()
     assert (geometry.id.kind, geometry.status, geometry.required) == (Kind.GEOMETRY, "done", True)
@@ -95,7 +95,7 @@ def test_every_task_reads_back_in_plan_order_with_its_status_time_and_memory(
 def test_a_measurement_that_is_neither_objective_nor_constraint_is_read_back(
     tmp_path: Path,
 ) -> None:
-    checked = read(diagnosed(tmp_path, Cost()), 450.0, tmp_path / "run")
+    checked = read(diagnosed(tmp_path, Cost), 450.0, tmp_path / "run")
     echo, cost = MetricRef(Echo.name, ECHO), MetricRef(Cost.name, COST)
     assert list(checked.measurements) == [echo, cost]
     assert checked.measurements[cost] == Measurement(COST, 7.0, "1")
@@ -109,7 +109,7 @@ def test_a_measurement_that_is_neither_objective_nor_constraint_is_read_back(
 def test_an_invalid_evaluation_keeps_its_values_in_its_task_and_out_of_the_measurements(
     tmp_path: Path,
 ) -> None:
-    checked = read(diagnosed(tmp_path, Cost()), 595.0, tmp_path / "run")  # echo: too far out
+    checked = read(diagnosed(tmp_path, Cost), 595.0, tmp_path / "run")  # echo: too far out
     assert (checked.status, checked.message) == ("invalid", "test.echo invalid: too far out")
     echo = checked.tasks[Echo.name]
     assert echo.status == "invalid" and echo.message == "too far out"
@@ -123,7 +123,7 @@ def test_an_invalid_evaluation_keeps_its_values_in_its_task_and_out_of_the_measu
 def test_the_same_metric_of_two_bindings_is_two_measurements(tmp_path: Path) -> None:
     data = document([Echo.name, "echo2"])
     by: Any = ([], [(Echo.name, ECHO)])
-    checked = read(open_problem(tmp_path, data, by, Echo()), 450.0, tmp_path / "run")
+    checked = read(open_problem(tmp_path, data, by, Echo), 450.0, tmp_path / "run")
     assert list(checked.measurements) == [
         MetricRef(Echo.name, ECHO),
         MetricRef("echo2", ECHO),
@@ -132,7 +132,7 @@ def test_the_same_metric_of_two_bindings_is_two_measurements(tmp_path: Path) -> 
 
 
 def test_values_units_and_uncertainties_keep_their_type_and_every_digit(tmp_path: Path) -> None:
-    checked = read(diagnosed(tmp_path, Exact()), 450.0, tmp_path / "run")
+    checked = read(diagnosed(tmp_path, Exact), 450.0, tmp_path / "run")
     count = checked.measurements[MetricRef(Exact.name, EXACT)]
     total = checked.measurements[MetricRef(Exact.name, SUM)]
     assert type(count.value) is int and count.value == BIG
@@ -141,7 +141,7 @@ def test_values_units_and_uncertainties_keep_their_type_and_every_digit(tmp_path
 
 
 def test_what_is_read_back_cannot_be_changed(tmp_path: Path) -> None:
-    checked = read(diagnosed(tmp_path, Cost()), 450.0, tmp_path / "run")
+    checked = read(diagnosed(tmp_path, Cost), 450.0, tmp_path / "run")
     task = checked.tasks[Cost.name]
     with pytest.raises(dataclasses.FrozenInstanceError):
         task.status = "failed"  # type: ignore[misc]
@@ -153,7 +153,7 @@ def test_what_is_read_back_cannot_be_changed(tmp_path: Path) -> None:
 
 
 def test_a_task_reads_back_as_the_json_form_names_it(tmp_path: Path) -> None:
-    checked = read(diagnosed(tmp_path, Cost()), 450.0, tmp_path / "run")
+    checked = read(diagnosed(tmp_path, Cost), 450.0, tmp_path / "run")
     assert checked.tasks[Cost.name].to_dict() == {
         "status": "valid",
         "required": False,
@@ -195,7 +195,7 @@ def test_a_task_reads_back_as_the_json_form_names_it(tmp_path: Path) -> None:
 def test_a_time_or_memory_that_is_none_is_refused(
     tmp_path: Path, path: tuple[str, ...], value: object, message: str
 ) -> None:
-    session = diagnosed(tmp_path, Cost())
+    session = diagnosed(tmp_path, Cost)
     data = summary_of(session, 450.0, tmp_path / "run")
     entry = data
     for key in path[:-1]:
@@ -206,7 +206,7 @@ def test_a_time_or_memory_that_is_none_is_refused(
 
 
 def test_a_measurement_recorded_twice_is_refused(tmp_path: Path) -> None:
-    session = diagnosed(tmp_path, Cost())
+    session = diagnosed(tmp_path, Cost)
     data = summary_of(session, 450.0, tmp_path / "run")
     measured = data["evaluations"]["test.cost"]["measurements"]
     measured.append(dict(measured[0]))
@@ -217,7 +217,7 @@ def test_a_measurement_recorded_twice_is_refused(tmp_path: Path) -> None:
 def test_an_evaluation_that_says_it_was_blocked_though_nothing_kept_it_is_refused(
     tmp_path: Path,
 ) -> None:
-    session = diagnosed(tmp_path, Cost())
+    session = diagnosed(tmp_path, Cost)
     data = summary_of(session, 450.0, tmp_path / "run")
     entry = data["evaluations"]["test.cost"]
     blocked = {"status": "blocked", "message": "not run: geometry failed", "measurements": []}

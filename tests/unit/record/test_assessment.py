@@ -19,9 +19,10 @@ from k4opt.evaluation import (
     EvaluationFailed,
     EvaluationInvalid,
     EvaluationRequest,
+    Evaluator,
     Measurement,
-    Quantity,
     Returned,
+    Setting,
     Value,
     Verdict,
 )
@@ -32,7 +33,7 @@ from k4opt.problem.plan import Judging
 from k4opt.record import Assessment, CheckedRecord, ObjectiveValue, RecordError
 from k4opt.record.assess import assess
 from tests.support.evaluate import evaluate_candidate
-from tests.support.evaluators import implementations
+from tests.support.evaluators import fresh
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.problems import statistics
 
@@ -85,15 +86,14 @@ def problem(
     return Judged(spec, criteria(spec, list(constraints), list(objectives)))
 
 
-class Fixed:
-    """Returns the result it was made with."""
+class Fixed(Evaluator):
+    """Returns ``returned``."""
 
     name = "test.fixed"
     version = "1"
     metrics: ClassVar = {"a": "mrad", "b": "mrad"}
 
-    def __init__(self, returned: Returned | Verdict) -> None:
-        self.returned = returned
+    returned: ClassVar[Returned | Verdict]
 
     def evaluate(self, request: EvaluationRequest) -> Returned:
         if isinstance(self.returned, Verdict):
@@ -113,7 +113,7 @@ def objective(m: Measurement, evaluator: str = "test.fixed") -> ObjectiveValue:
 def evaluated(case: Judged, *evaluators: Any) -> Any:
     """The record of a candidate of ``case`` evaluated, as a study judges it, by ``evaluators``."""
     judging = Judging(case.criteria)
-    return evaluate_candidate(case.spec, {CELL: 5.0}, implementations(*evaluators), judging=judging)
+    return evaluate_candidate(case.spec, {CELL: 5.0}, [*evaluators], judging=judging)
 
 
 def judged(
@@ -125,7 +125,7 @@ def judged(
     if status != "valid":
         ended = EvaluationInvalid if status == "invalid" else EvaluationFailed
         returned = ended(f"the evaluator says {status}")
-    record = evaluated(case, Fixed(returned))
+    record = evaluated(case, fresh(Fixed, returned=returned))
     if not represents:  # as for a stage supplied with --input
         record = dataclasses.replace(record, represents_candidate=False)
     return assess(case.criteria, record)
@@ -263,8 +263,8 @@ def test_a_valid_owner_does_not_make_a_candidate_a_required_check_finds_invalid_
     None
 ):
     case = _checked(required=True)
-    owner = _Owner({"a": 0.5})
-    check = _Check(EvaluationInvalid("the candidate fails a validity check"))
+    owner = fresh(_Owner, returned={"a": 0.5})
+    check = fresh(_Check, returned=EvaluationInvalid("the candidate fails a validity check"))
     record = evaluated(case, owner, check)
     assert record.status == "invalid"
     assert record.message == "test.check invalid: the candidate fails a validity check"
@@ -279,9 +279,9 @@ def test_a_diagnostic_that_does_not_succeed_leaves_the_candidate_valid_and_asses
     check: str,
 ) -> None:
     case = _checked(required=False)
-    owner = _Owner({"a": 0.5})
+    owner = fresh(_Owner, returned={"a": 0.5})
     ended = EvaluationInvalid if check == "invalid" else EvaluationFailed
-    record = evaluated(case, owner, _Check(ended("the check says no")))
+    record = evaluated(case, owner, fresh(_Check, returned=ended("the check says no")))
     assert (record.status, record.message) == ("valid", None)
     assert [(d.id.label, d.status, d.message) for d in record.diagnostics] == [
         ("test.check", check, "the check says no")
@@ -294,9 +294,9 @@ def test_a_diagnostic_that_does_not_succeed_leaves_the_candidate_valid_and_asses
 def test_a_standalone_evaluation_requires_every_evaluation_and_is_not_assessed() -> None:
     # without criteria the check is no diagnostic: the candidate is judged by its workflow
     spec = _checked(required=False).spec
-    owner = _Owner({"a": 0.5})
-    check = _Check(EvaluationInvalid("the candidate fails a validity check"))
-    record = evaluate_candidate(spec, {CELL: 5.0}, implementations(owner, check))
+    owner = fresh(_Owner, returned={"a": 0.5})
+    check = fresh(_Check, returned=EvaluationInvalid("the candidate fails a validity check"))
+    record = evaluate_candidate(spec, {CELL: 5.0}, [owner, check])
     assert (record.status, record.diagnostics) == ("invalid", ())
     assert record.message == "test.check invalid: the candidate fails a validity check"
 
@@ -336,23 +336,23 @@ ECHOED = "evaluations/test.echo"  # where the record holds the work of the test.
 COST = "readout.cost"
 
 
-class Echo:
+class Echo(Evaluator):
     """The candidate's radius, which the problem sets in its setting ``radius``, as a metric;
     ``invalid`` from 590 mm on."""
 
     name = "test.echo"
     version = "1"
-    settings = {RADIUS: Quantity("mm")}
+    radius: float = Setting(unit="mm")
     metrics = {ECHO: "1"}
 
     def evaluate(self, request: EvaluationRequest) -> Returned:
-        value = request.settings[RADIUS]
+        value = self.radius
         if value >= 590:
             raise EvaluationInvalid("too far out", {ECHO: value})
         return {ECHO: value}
 
 
-class Cost:
+class Cost(Evaluator):
     """A constant readout cost, a second evaluator that reads no stage."""
 
     name = "test.cost"
@@ -385,7 +385,7 @@ def open_problem(
     version, ``1``, and each binding is evaluated by the evaluator of its name, or Echo's."""
     data["geometry"] = MINI_COMPACT
     data["parameters"] = {}
-    classes = {type(e).name: e for e in evaluators}
+    classes = {e.name: e for e in evaluators}
     echoes = [b for b in data["evaluators"] if b not in classes or b == Echo.name]
     for binding in echoes:
         data["evaluators"][binding]["version"] = Echo.version
@@ -401,8 +401,7 @@ def open_problem(
     path.write_text(yaml.safe_dump(data, sort_keys=False))
     judgings = () if by is None else (Judging(criteria(parse_problem(data), *by)),)
     given = {
-        binding: implementations(classes.get(binding, classes.get(Echo.name)))[0]
-        for binding in data["evaluators"]
+        binding: classes.get(binding, classes.get(Echo.name)) for binding in data["evaluators"]
     }
     return EvaluationSession.open(path, given, judgings=judgings)
 
@@ -414,7 +413,7 @@ def mini_k4geo(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def session(tmp_path: Path) -> EvaluationSession:
-    return open_session(tmp_path, Echo())
+    return open_session(tmp_path, Echo)
 
 
 def summary_of(session: EvaluationSession, value: float, output: Path) -> dict[str, Any]:
@@ -458,7 +457,7 @@ def test_a_record_of_a_problem_that_differs_only_in_its_titles_is_accepted(
 
 
 def test_a_standalone_record_validates_without_criteria(tmp_path: Path) -> None:
-    session = open_session(tmp_path, Echo(), Cost(), judged=False)
+    session = open_session(tmp_path, Echo, Cost, judged=False)
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "run", statistics(session.spec))
     data: dict[str, Any] = json.loads(outcome.summary_path.read_text())
     # judged by its workflow alone: every evaluation required, nothing assessed or diagnosed
@@ -722,7 +721,7 @@ def _owner_changed(data: dict[str, Any]) -> None:
 def test_each_value_of_a_record_is_that_of_the_evaluator_its_metric_names(
     tmp_path: Path, change: Callable[[dict[str, Any]], None], message: str
 ) -> None:
-    pair = open_session(tmp_path, Echo(), Cost())
+    pair = open_session(tmp_path, Echo, Cost)
     data = summary_of(pair, 450.0, tmp_path / "run")
     assert [m["label"] for m in data["metrics"]] == [
         "test.echo/candidate.first_value",
@@ -744,7 +743,7 @@ def _twice(tmp_path: Path) -> EvaluationSession:
         [{"evaluator": "again", "metric": ECHO, "max": 500, "unit": "1"}],
         [("test.echo", ECHO), ("again", ECHO)],
     )
-    return open_problem(tmp_path, document(["test.echo", "again"]), by, Echo())
+    return open_problem(tmp_path, document(["test.echo", "again"]), by, Echo)
 
 
 def _other_binding_changed(data: dict[str, Any]) -> None:

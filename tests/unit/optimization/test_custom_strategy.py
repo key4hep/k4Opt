@@ -203,7 +203,7 @@ def test_it_is_told_what_was_measured_and_never_a_value_no_evaluation_produced(
             {
                 "name": "test.candidate_check",
                 "version": "1",
-                "settings": {"reject": 300},
+                "settings": {"rejects": 300},
                 "required": True,  # its check rejects a candidate
             },
         ],
@@ -907,12 +907,12 @@ EDITING = """
         \"\"\"test.trade_off, which rewrites the file PYTEST_EDITED names as it evaluates.\"\"\"
 
         name, version = "test.trade_off", "1"
-        settings = {"x": float}
+        x: float
         metrics = {"a": "mm", "b": "1/mm"}
 
         def evaluate(self, request):
             Path(os.environ["PYTEST_EDITED"]).write_text("go on, then stop")
-            x = request.settings["x"]
+            x = self.x
             return {"a": x, "b": 1 / x}
 """
 

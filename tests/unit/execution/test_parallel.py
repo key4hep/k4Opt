@@ -68,7 +68,7 @@ from k4opt.record.results import DONE, TaskResult
 from k4opt.software.observe import FOOTPRINT
 from tests.support import stack
 from tests.support.common import accepted, scientific
-from tests.support.evaluators import CELL_COUNT, cell_count, implementations, worker_probe
+from tests.support.evaluators import CELL_COUNT, cell_count, fresh, worker_probe
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.imports import FromFile
 from tests.support.in_place import K4OPT
@@ -660,37 +660,6 @@ def test_each_task_records_its_own_peak_memory_in_reused_workers(
     # what the worker held while ddsim ran is its own, not ddsim's
     simulated = big["samples"]["gamma"]["stages"]["simulation"]["peak_memory_bytes"]
     assert simulated["process"] < 300 * MIB
-
-
-@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="/proc/self/clear_refs is Linux's")
-def test_what_making_the_instance_took_counts_in_a_worker(
-    tmp_path: Path,
-    doc: dict[str, Any],
-    session_of: Opener,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    problem = write_problem(tmp_path / "probe.yaml", doc, ("p",))
-    stack.install(monkeypatch)
-    probe(monkeypatch, init={"allocate": 300})  # in __init__, released before evaluate()
-    summary = verified(evaluated(session_of(2, problem), {RADIUS: 450.0}, tmp_path / "a"))
-    memory = summary["samples"]["gamma"]["evaluations"]["p"]["peak_memory_bytes"]
-    assert memory["process"] >= 300 * MIB
-
-
-def test_what_making_the_instance_took_counts_in_the_tasks_time(
-    tmp_path: Path,
-    doc: dict[str, Any],
-    session_of: Opener,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    problem = write_problem(tmp_path / "probe.yaml", doc, ("p",))
-    stack.install(monkeypatch)
-    probe(monkeypatch, init={"sleep": 0.5})
-    outcome = evaluated(session_of(2, problem), {RADIUS: 450.0}, tmp_path / "a")
-    (result,) = [r for r in outcome.candidate.results.values() if r.id.label == "gamma/p"]
-    assert result.record is not None and result.record.elapsed_seconds is not None
-    assert result.elapsed_seconds is not None and result.elapsed_seconds >= 0.5  # the task
-    assert result.record.elapsed_seconds < 0.5  # its evaluate() call alone
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="/proc/self/clear_refs is Linux's")
@@ -1409,15 +1378,15 @@ def test_an_evaluator_a_worker_cannot_load_again_is_refused_when_the_session_ope
 ) -> None:
     # never evaluated inline instead: the session runs where it was asked to, or not at all
     with pytest.raises(RunError, match=r"was not loaded that way by k4opt\.evaluation.*inline"):
-        EvaluationSession.open(problem, implementations(cell_count()()), workers=workers)  # type: ignore[arg-type]
+        EvaluationSession.open(problem, [fresh(cell_count())], workers=workers)  # type: ignore[arg-type]
     assert stack.workers() == []
 
 
-def test_an_evaluator_given_as_it_is_evaluates_inline(
+def test_a_class_that_was_not_loaded_from_its_file_evaluates_inline(
     tmp_path: Path, problem: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stack.install(monkeypatch)
-    with EvaluationSession.open(problem, implementations(cell_count()())) as session:
+    with EvaluationSession.open(problem, [fresh(cell_count())]) as session:
         outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert outcome.candidate.status == "valid", outcome.candidate.message
     assert outcome.summary["environment"]["observed"]["execution"] == {

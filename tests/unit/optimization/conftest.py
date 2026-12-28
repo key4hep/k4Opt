@@ -453,7 +453,7 @@ PROBE = """
 
     class Probe(Evaluator):
         name, version = "test.trade_off", "1"
-        settings = {"x": float}  # the candidate's value, which it sets
+        x: float  # the candidate's value, which it sets
         metrics = {"a": "mm", "b": "1/mm"}
 
         def evaluate(self, request):
@@ -469,7 +469,7 @@ PROBE = """
                 time.sleep(0.01)
             if run in told.get("invalid", []):
                 self.invalid(f"{run} is invalid")
-            x = request.settings["x"]
+            x = self.x
             return {"a": x, "b": 1 / x}
 """
 """``test.trade_off`` that marks its start, waits for a file as the environment says (``await``,

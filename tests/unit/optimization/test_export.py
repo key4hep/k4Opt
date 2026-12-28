@@ -222,7 +222,7 @@ ODD = """
 
     class Probe(Evaluator):
         name, version = "test.trade_off", "1"
-        settings = {"x": float}  # the candidate's value, which it sets
+        x: float  # the candidate's value, which it sets
         metrics = {"a": "mm", "b": "1/mm"}
 
         def evaluate(self, request):

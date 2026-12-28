@@ -2,14 +2,14 @@
 problem sets. It reads no pipeline stage, so it needs no
 simulation; for the framework's tests."""
 
-from k4opt.evaluation import Evaluator, Quantity
+from k4opt.evaluation import Evaluator, Setting
 
 
 class ParameterEcho(Evaluator):
     name = "test.parameter_echo"
     version = "1"
-    settings = {"x": Quantity("mm")}
+    x: float = Setting(unit="mm")
     metrics = {"candidate.first_value": "1"}
 
     def evaluate(self, request):
-        return {"candidate.first_value": request.settings["x"]}
+        return {"candidate.first_value": self.x}
