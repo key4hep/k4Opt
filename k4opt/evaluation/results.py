@@ -70,7 +70,7 @@ class Result:
 
     ``diagnostics`` are recorded for people: any names that are no metrics, each with its unit,
     and not necessarily the same for every candidate, so nothing is judged by them. ``artifacts``
-    are the declared files, by name, written in ``request.workdir``."""
+    are the declared files, by name, written in ``self.workdir``."""
 
     values: Values = field(default_factory=lambda: FrozenMap({}))
     diagnostics: Diagnostics = field(default_factory=lambda: FrozenMap({}), kw_only=True)
