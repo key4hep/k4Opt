@@ -210,8 +210,8 @@ def test_what_an_evaluator_says_in_words_is_not_its_identity() -> None:
     entry = {"name": "e", "version": "1", "source": {"sha256": "s"}, "metrics": [metric]}
     told = entry | {"title": "Width", "about": "How.", "metrics": [metric | {"about": "What."}]}
     assert implementation(told) == implementation(entry)
-    other = entry | {"metrics": [metric | {"unit": "cm"}]}
-    assert implementation(other) != implementation(entry)
+    for other in ({"metrics": [metric | {"unit": "cm"}]}, {"files": ["table"]}):
+        assert implementation(entry | other) != implementation(entry)
 
 
 def test_an_inner_level_that_tunes_values_in_files_shares_each_simulation(

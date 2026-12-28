@@ -677,7 +677,17 @@ def _evaluations(
         if fragment.status == Status.BLOCKED and workdir is not None:
             raise RecordError(f"{where}: it is blocked, so it was never called, yet has a workdir")
         used = _mapping(_mapping(entry["settings"], where).get("used"), f"{where}: settings.used")
-        files_of = [n for n in declared[spec_entry.binding].files if used.get(n) is not None]
+        files_of = []
+        for name in declared[spec_entry.binding].files:
+            if name not in used:
+                raise RecordError(f"{where}: settings.used lacks the file {name}")
+            if spec_entry.settings.get(name, used[name]) != used[name]:
+                raise RecordError(
+                    f"{where}: settings.used.{name} is {used[name]!r}, but the problem gives "
+                    f"{spec_entry.settings[name]!r}"
+                )
+            if used[name] is not None:
+                files_of.append(name)
         _check_data(entry.get("data"), files_of, workdir is not None, where)
         own: dict[str, Measurement] = {}
         for index, item in enumerate(_list(entry.get("measurements"), f"{where}: measurements")):

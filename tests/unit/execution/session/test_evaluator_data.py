@@ -142,6 +142,33 @@ def test_a_record_without_a_well_formed_identity_of_the_data_read_is_refused(
         CheckedRecord.from_summary(session.spec, summary)
 
 
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda used: used.pop("calibration"), "settings.used lacks the file calibration"),
+        (lambda used: used.update(calibration=None), "is None, but the problem gives '/"),
+        (lambda used: used.update(calibration="/other.txt"), "is '/other.txt', but the problem"),
+    ],
+)
+def test_a_record_cannot_leave_out_a_file_the_problem_names(
+    tmp_path: Path,
+    problem_file: Path,
+    calibration: Path,
+    fake: simulation.FakeDdsim,
+    change: Any,
+    message: str,
+) -> None:
+    problem = with_data(problem_file, {"calibration": str(calibration)})
+    with EvaluationSession.open(problem, [calibrated()]) as session:
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    summary = copy.deepcopy(dict(outcome.summary))
+    evaluation = summary["samples"]["gamma"]["evaluations"]["test.calibrated"]
+    del evaluation["data"]["calibration"]
+    change(evaluation["settings"]["used"])
+    with pytest.raises(RecordError, match=message):
+        CheckedRecord.from_summary(session.spec, summary)
+
+
 def test_an_evaluation_that_was_not_called_names_no_data(
     tmp_path: Path, problem_file: Path, calibration: Path, fake: simulation.FakeDdsim
 ) -> None:
