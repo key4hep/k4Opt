@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from k4opt.cli import main
+from k4opt.evaluation import Description, Evaluator, define
 
 EVALUATOR = """from pathlib import Path
 
@@ -131,6 +132,18 @@ def test_as_json_it_is_what_the_hub_holds(show) -> None:  # type: ignore[no-unty
     assert found["metrics"] == [{"name": "width", "unit": "mm", "about": "Mean width"}]
     assert found["metricPatterns"] == [{"name": "layer_*", "about": "Energy in this layer"}]
     assert found["diagnostics"] == [{"name": "lost", "about": "Energy outside"}]
+
+
+def test_a_line_for_several_declared_metrics_is_no_further_one() -> None:
+    class Widths(Evaluator):
+        metrics = {"width_barrel": "mm", "width_endcap": "mm"}
+
+        def evaluate(self): ...  # type: ignore[no-untyped-def]
+
+    lines = {"metrics": {"width_*": "Width of the shower"}}
+    found = define(Widths, Description(Path("widths.md"), said=lines))
+    assert [each["about"] for each in found["metrics"]] == ["Width of the shower"] * 2
+    assert found["metricPatterns"] == []
 
 
 def test_a_name_the_evaluator_does_not_have_is_warned_of(show) -> None:  # type: ignore[no-untyped-def]
