@@ -159,7 +159,7 @@ def test_a_record_cannot_leave_out_a_file_the_problem_names(
     message: str,
 ) -> None:
     problem = with_data(problem_file, {"calibration": str(calibration)})
-    with EvaluationSession.open(problem, [calibrated()]) as session:
+    with EvaluationSession.open(problem, {"test.calibrated": calibrated()}) as session:
         outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     summary = copy.deepcopy(dict(outcome.summary))
     evaluation = summary["samples"]["gamma"]["evaluations"]["test.calibrated"]
