@@ -453,6 +453,9 @@ def _picture(study: StudySpec, called: Names, *, every_level: bool = False) -> _
             boxes[key] = _Box(called.sample(name), lines, members)
         else:
             names = _names([called.sample(m) for m in members])
+            for scan, points in spec.scans.items():
+                if points == members:
+                    names = f"{scan} ({len(members)} samples)"
             boxes[key] = _Box(
                 f"{len(members)} samples", (names, *_differences(spec, top, members)), members
             )
@@ -553,16 +556,25 @@ def _differing(spec: ProblemSpec, stage: Stage) -> list[tuple[str, Json]]:
     ]
     if not others:
         return []
-    return [
-        (key, value)
-        for key, value in stage.options.items()
-        if any(other.options.get(key) != value for other in others)
-    ]
+    found: list[tuple[str, Json]] = []
+    for key, value in stage.options.items():
+        held = [other.options.get(key) for other in others]
+        if all(other == value for other in held):
+            continue
+        if isinstance(value, Mapping) and "value" not in value:  # by what differs in it
+            found += [
+                (part, item)
+                for part, item in value.items()
+                if any(not isinstance(h, Mapping) or h.get(part) != item for h in held)
+            ]
+        else:
+            found.append((key, value))
+    return found
 
 
 def _differences(spec: ProblemSpec, top: Sequence[MapNode], members: Sequence[str]) -> list[str]:
     """What tells the samples of a stack apart: each option of their stages and each property
-    whose value differs between them, with the value of each."""
+    whose value differs between them, with its values, each once."""
     lines: dict[str, list[str]] = {}
     for member in members:
         stages = [n for n in top if n.sample == member and n.kind == "stage"]
@@ -574,11 +586,16 @@ def _differences(spec: ProblemSpec, top: Sequence[MapNode], members: Sequence[st
         said += [(key, _shown(value)) for key, value in spec.samples[member].properties.items()]
         for key, value in said:
             lines.setdefault(key, []).append(value)
-    return [
-        f"{key}: {_clipped(', '.join(values))}"
-        for key, values in lines.items()
-        if len(values) == len(members) and len(set(values)) > 1
-    ]
+    found = []
+    for key, values in lines.items():
+        if len(values) != len(members) or len(set(values)) == 1:
+            continue
+        values = list(dict.fromkeys(values))
+        pairs = [value.split(" ") for value in values]
+        if all(len(pair) == 2 and pair[1] == pairs[0][1] for pair in pairs):  # one unit, said once
+            values = [*(pair[0] for pair in pairs[:-1]), values[-1]]
+        found.append(f"{key}: {_clipped(', '.join(values), 72)}")
+    return found
 
 
 def _names(members: Sequence[str], shown: int = 4) -> str:
@@ -618,9 +635,9 @@ def _shown(value: Json) -> str:
     return _number(value)
 
 
-def _clipped(value: Json) -> str:
+def _clipped(value: Json, longest: int = _LONGEST) -> str:
     text = value if isinstance(value, str) else _shown(value)
-    return text if len(text) <= _LONGEST else text[: _LONGEST - 1] + "…"
+    return text if len(text) <= longest else text[: longest - 1] + "…"
 
 
 @dataclass(frozen=True, slots=True)

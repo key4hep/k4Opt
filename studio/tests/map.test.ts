@@ -1360,6 +1360,59 @@ describe("what a problem writes into its geometry", () => {
   });
 });
 
+describe("alike samples that differ in one setting of the gun", () => {
+  it.each([
+    [
+      "momentum",
+      [
+        { value: 10, unit: "GeV" },
+        { value: 45.6, unit: "GeV" },
+      ],
+      ["10", "45.6"],
+      "GeV",
+    ],
+    [
+      "vertex",
+      [
+        { value: [0, 0, 0], unit: "mm" },
+        { value: [0, 0, 9], unit: "mm" },
+      ],
+      ["(0, 0, 0)", "(0, 0, 9)"],
+      "mm",
+    ],
+    [
+      "theta",
+      [
+        [10, 25],
+        [90, 90],
+      ],
+      ["10–25", "90"],
+      "°",
+    ],
+  ])("read by its values: %s", (key, values, labels, unit) => {
+    const data = twin();
+    const { gamma, gamma2 } = data.study.problem.definition.samples;
+    [gamma, gamma2].forEach(({ generation }: Any, i) => {
+      if (key === "momentum") delete generation.energy;
+      if (key === "theta") generation.direction.theta = values[i];
+      else generation[key] = values[i];
+    });
+    const [strip] = modelOf(data).passes.at(-1)?.strips ?? [];
+    expect([strip?.labels, strip?.unit]).toEqual([labels, unit]);
+  });
+
+  it("read by what differs in their titles, where two settings do", () => {
+    const data = twin();
+    const { gamma, gamma2 } = data.study.problem.definition.samples;
+    Object.assign(gamma, { title: "Photons (10 GeV, 10–25 deg)" });
+    Object.assign(gamma2, { title: "Photons (50 GeV, 90 deg)" });
+    gamma2.generation.energy = { value: 50, unit: "GeV" };
+    gamma2.generation.direction.theta = [90, 90];
+    const [strip] = modelOf(data).passes.at(-1)?.strips ?? [];
+    expect(strip?.labels).toEqual(["10 GeV, 10–25 deg", "50 GeV, 90 deg"]);
+  });
+});
+
 describe("alike samples defined otherwise but for their energy", () => {
   it("are not called by their energies alone, and their settings are told apart", () => {
     const data = twin();

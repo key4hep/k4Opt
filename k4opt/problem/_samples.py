@@ -166,7 +166,7 @@ def _samples(
             called, label = name, title
             if point is not None:
                 called = f"{name}_{point.suffix}"
-                label = title and f"{title}, {point.label}"
+                label = title and f"{title} ({point.label})"
                 if not _SAMPLE_NAME.fullmatch(called):
                     raise _fail(where, f"shorten the name: {called} is over 64 characters")
             if called in samples or called in {*m, *(s.name for s in made)} - {name}:

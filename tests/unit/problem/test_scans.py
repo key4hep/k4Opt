@@ -103,7 +103,7 @@ def test_every_setting_of_the_gun_takes_values_and_several_multiply(
     spec = parse_problem(doc)
     assert spec.scans["photons"] == tuple(f"photons_{suffix}" for suffix in suffixes)
     assert [spec.samples[name].title for name in spec.scans["photons"]] == [
-        f"Shots, {title}" for title in titles
+        f"Shots ({title})" for title in titles
     ]
 
 

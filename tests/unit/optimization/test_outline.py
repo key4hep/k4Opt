@@ -552,7 +552,7 @@ def test_a_long_task_name_puts_how_it_is_made_and_how_often_under_it(example: An
 
 def test_a_stack_of_samples_of_other_event_counts_says_how_they_are_made(tmp_path: Path) -> None:
     lines = pictured(bindings(tmp_path, events={"gamma_10gev": 1000, "gamma_50gev": 500}), 4)
-    assert "10 GeV γ, 50 GeV γ · 1,000 events, 500 events · energy: 10 GeV, 50 GeV" in lines
+    assert "10 GeV γ, 50 GeV γ · 1,000 events, 500 events · energy: 10, 50 GeV" in lines
     assert any(line.startswith("├── simulation ddsim 4× each") for line in lines)
     assert "simulation 8× (6,000 events) · calo.photon 8×" in lines
 
@@ -599,6 +599,21 @@ def test_explain_says_what_changes_in_the_geometry(tmp_path: Path) -> None:
     assert said({"file": file, "set": change["set"]}) == ["geometry.set writes 1 value"]
     explained = {"file": file, "description": "A thicker\nECAL.", "changes": [change]}
     assert said(explained) == ["A thicker ECAL.", "• Outer radius"]
+
+
+def test_a_scan_is_one_box_that_says_what_it_scans() -> None:
+    doc: dict[str, Any] = document()
+    photons = doc["samples"].pop("gamma")
+    photons["title"] = "Photons"
+    photons["generation"]["energy"] = {"values": [1, 45.6, 150], "unit": "GeV"}
+    photons["generation"]["direction"]["theta"] = {"values": [[10, 25], [90, 90]]}
+    doc["samples"]["photons"] = photons
+    out = io.StringIO()
+    render_problem(parse_problem(doc), out)
+    said = " ".join(out.getvalue().split())
+    assert "photons (6 samples)" in said
+    assert "energy: 1, 45.6, 150 GeV" in said
+    assert "theta: [10, 25], [90, 90]" in said
 
 
 def test_as_many_events_of_several_samples_are_said_together() -> None:

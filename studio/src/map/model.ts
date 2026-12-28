@@ -317,9 +317,13 @@ export function some(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
-/** `titles` where they tell the samples apart, else their `names`, which always do. */
+/** `titles` where they tell the samples apart, else their `names`, which always do. Of titles alike
+ * but for the parentheses at their end ("Photons (1 GeV, 90 deg)"), what those hold. */
 function labelsOf(titles: string[], names: string[]): string[] {
-  return new Set(titles).size === titles.length ? titles : names;
+  if (new Set(titles).size < titles.length) return names;
+  const parts = titles.map((title) => /^(.+) \(([^()]+)\)$/.exec(title));
+  const isAlike = titles.length > 1 && parts.every((part) => part && part[1] === parts[0]?.[1]);
+  return isAlike ? parts.map((part) => part?.[2] ?? "") : titles;
 }
 
 export const GLYPHS: Record<string, string> = {
@@ -599,34 +603,20 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
     const [first = ""] = members;
     const own = [...nodes.values()].filter((n) => n.level === level && n.sample === first);
     const of = (name: string) => members.map((member) => `${level}/${member}/${name}`);
-    const energyOf = (sample: string) => {
-      const generation = sampleOf(sample).generation as Fields | undefined;
-      const energy = (generation?.energy ?? generation?.momentum) as Fields | undefined;
-      return typeof energy?.value === "number"
-        ? { value: number(energy.value), unit: String(energy.unit ?? "") }
-        : null;
-    };
     const titleOf = (sample: string) => {
-      const held = sampleOf(sample);
-      const energy = energyOf(sample);
-      const particle = (held.generation as Fields | undefined)?.particle;
-      if (typeof held.title === "string") return held.title;
-      return energy && typeof particle === "string"
-        ? `${energy.value} ${energy.unit} ${particle}`
+      const { title, generation } = sampleOf(sample);
+      const gun = (generation ?? {}) as Fields;
+      const fired = (gun.energy ?? gun.momentum) as Fields | undefined;
+      if (typeof title === "string") return title;
+      return typeof fired?.value === "number" && typeof gun.particle === "string"
+        ? `${number(fired.value)} ${fired.unit} ${gun.particle}`
         : sample;
     };
-    const energies = members.map(energyOf);
+    // a group reads by the values of one setting of the gun where that is all that differs
+    const scan = members.length > 1 ? scanOf(members.map(sampleOf)) : null;
     const particles = members.map((m) => (sampleOf(m).generation as Fields | undefined)?.particle);
     const [particle] = particles;
     const isOneParticle = particles.every((p) => p !== undefined && p === particle);
-    // a group reads by energies alone where they are all that differs: one particle, every member
-    // an energy in one unit, no two alike
-    const byEnergy =
-      members.length > 1 &&
-      isOneParticle &&
-      sameButEnergy(members.map(sampleOf)) &&
-      energies.every((e) => e !== null && e.unit === energies[0]?.unit) &&
-      new Set(energies.map((e) => e?.value)).size === members.length;
     const firstTitle = sampleOf(first).title;
     const glyph =
       members.length > 1 && !isOneParticle
@@ -656,10 +646,8 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
         .filter((id) => nodes.has(id)),
       title: members.length > 1 ? `${members.length} samples` : titleOf(first),
       members,
-      labels: byEnergy
-        ? energies.map((e) => e?.value ?? "")
-        : labelsOf(members.map(titleOf), members),
-      unit: byEnergy ? (energies[0]?.unit ?? "") : "",
+      labels: scan?.labels ?? labelsOf(members.map(titleOf), members),
+      unit: scan?.unit ?? "",
       glyph,
       events: members.map(
         (member) =>
@@ -1183,16 +1171,35 @@ export function canonical(value: unknown): string {
   return JSON.stringify(value) ?? "null";
 }
 
-/** Whether the samples `held` are defined alike but for their energy and title. */
-function sameButEnergy(held: Fields[]): boolean {
-  const rest = held.map((sample) => {
-    const { title: _, ...others } = sample;
-    const generation = { ...((others.generation as Fields | undefined) ?? {}) };
-    delete generation.energy;
-    delete generation.momentum;
-    return canonical({ ...others, generation });
-  });
-  return rest.every((each) => each === rest[0]);
+/** What tells the samples `held` apart where they are alike but for their titles and one number of
+ * the particle gun, or one range of angles: its value in each, in one unit. */
+function scanOf(held: Fields[]): { labels: string[]; unit: string } | null {
+  const read = (key: string, sample: Fields): [label: string, unit: unknown] | null => {
+    const gun = (sample.generation ?? {}) as Fields;
+    if (key === "theta" || key === "phi") {
+      const { [key]: range, unit } = (gun.direction ?? {}) as Fields;
+      if (!Array.isArray(range)) return null;
+      return [[...new Set(range.map(number))].join("–"), unit === "deg" ? "°" : unit];
+    }
+    const { value, unit } = (gun[key] ?? {}) as Fields;
+    if (value === undefined) return null;
+    return [Array.isArray(value) ? `(${value.map(number).join(", ")})` : number(value), unit];
+  };
+  const without = (key: string, { title: _, ...sample }: Fields) => {
+    const { [key]: __, ...gun } = (sample.generation ?? {}) as Fields;
+    const { [key]: ___, ...direction } = (gun.direction ?? {}) as Fields;
+    return canonical({ ...sample, generation: { ...gun, direction } });
+  };
+  for (const key of ["energy", "momentum", "theta", "phi", "vertex"]) {
+    if (new Set(held.map((sample) => without(key, sample))).size > 1) continue;
+    const values = held.map((sample) => read(key, sample));
+    const [first] = values;
+    if (first && values.every((value) => value?.[1] === first[1])) {
+      const labels = values.map((value) => value?.[0] ?? "");
+      if (new Set(labels).size === held.length) return { labels, unit: String(first[1] ?? "") };
+    }
+  }
+  return null;
 }
 
 /** The settings `held` of several samples, one row each: once where all agree, else each
