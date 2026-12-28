@@ -403,4 +403,4 @@ def render_trial(
             printable(f"{entry.label} {entry.status}: {entry.message}")
             for entry in trial.diagnostics
         ]
-        _print(out, style, "diagnostics", diagnostics)
+        _print(out, style, "others", diagnostics)

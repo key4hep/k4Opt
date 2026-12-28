@@ -786,7 +786,7 @@ class EvaluationSession:
         if not diagnostics:
             return None
         return (
-            f"diagnostics (recorded, do not affect the result): {', '.join(diagnostics)}; "
+            f"recorded, but not part of the result: {', '.join(diagnostics)}; "
             "mark an evaluator required: true if its result must count"
         )
 

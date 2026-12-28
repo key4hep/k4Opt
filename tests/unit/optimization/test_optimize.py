@@ -715,7 +715,7 @@ def test_a_diagnostic_that_fails_leaves_its_trial_complete_and_is_counted(
     log = Log()
     report = study(diagnosed_problem, tmp_path / "s", trials=6, strategy=strategy, **log.kwargs())
     assert (
-        "diagnostics (recorded, do not affect the result): check; mark an evaluator "
+        "recorded, but not part of the result: check; mark an evaluator "
         "required: true if its result must count"
     ) in log.warnings
     failing = 0
@@ -730,7 +730,7 @@ def test_a_diagnostic_that_fails_leaves_its_trial_complete_and_is_counted(
             if below
             else []
         )
-        assert ("(1 diagnostic did not succeed)" in trial_line(trial)) is below
+        assert ("(1 other evaluation did not succeed)" in trial_line(trial)) is below
     assert 0 < failing < 6  # both ways, to mean much
 
 

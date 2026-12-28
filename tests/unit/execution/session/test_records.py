@@ -639,7 +639,7 @@ def test_a_diagnostic_that_does_not_succeed_is_recorded_and_leaves_the_candidate
     )
     assert session.diagnostics() == ("pion/test.cell_count",)
     assert session.notice() == (
-        "diagnostics (recorded, do not affect the result): pion/test.cell_count; mark an "
+        "recorded, but not part of the result: pion/test.cell_count; mark an "
         "evaluator required: true if its result must count"
     )
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))

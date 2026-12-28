@@ -40,9 +40,9 @@ fitted over several energies. It can read other combined evaluators too. See [Co
 
 ## What decides whether a candidate is valid
 
-In a study, the evaluations that an objective or constraint needs decide whether a candidate is
-valid: those it reads, and those that these read. The others run and are recorded, but cannot
-invalidate a candidate. Mark an evaluation `required: true` to make it decide without being an
+In a study with `optimization`, the evaluations that an objective or constraint needs decide whether a
+candidate is valid: those it reads, and those that these read. The others run and are recorded, but
+cannot invalidate a candidate. In a study without it, every evaluation must succeed. Mark an evaluation `required: true` to make it decide without being an
 objective, as a geometry-overlap check should.
 
 ## Metrics and diagnostics
