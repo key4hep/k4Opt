@@ -19,6 +19,7 @@ def define(cls: type[Evaluator], words: Description | None = None) -> dict[str, 
     name (``None`` for one without). Raises :class:`~k4opt.evaluation.EvaluationContractError` for
     a class that cannot be read."""
     declaration = Declaration.of(cls)
+    lines = {} if words is None else words.said
 
     def said(section: str, name: str) -> str | None:
         return None if words is None else words.of(section, name)
@@ -71,6 +72,15 @@ def define(cls: type[Evaluator], words: Description | None = None) -> dict[str, 
         "metrics": described_metrics(declaration, words),
         # whether its settings name further ones
         "namesMetrics": cls.extra_metrics is not Evaluator.extra_metrics,
+        # the words for those, such as resolution_at_*, and for diagnostics, which no class names
+        "metricPatterns": [
+            {"name": name, "about": about}
+            for name, about in lines.get("metrics", {}).items()
+            if name.endswith("*")
+        ],
+        "diagnostics": [
+            {"name": name, "about": about} for name, about in lines.get("diagnostics", {}).items()
+        ],
         "artifacts": [
             {"name": name, "about": said("artifacts", name)} for name in declaration.artifacts or ()
         ],

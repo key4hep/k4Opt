@@ -129,6 +129,8 @@ def test_as_json_it_is_what_the_hub_holds(show) -> None:  # type: ignore[no-unty
     }
     assert table["default"] is None and "default" not in layers
     assert found["metrics"] == [{"name": "width", "unit": "mm", "about": "Mean width"}]
+    assert found["metricPatterns"] == [{"name": "layer_*", "about": "Energy in this layer"}]
+    assert found["diagnostics"] == [{"name": "lost", "about": "Energy outside"}]
 
 
 def test_a_name_the_evaluator_does_not_have_is_warned_of(show) -> None:  # type: ignore[no-untyped-def]

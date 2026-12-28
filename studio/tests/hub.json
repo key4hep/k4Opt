@@ -2249,6 +2249,8 @@
     }
    ],
    "namesMetrics": false,
+   "metricPatterns": [],
+   "diagnostics": [],
    "artifacts": [],
    "name": "calo_photon",
    "map": {
@@ -2428,6 +2430,8 @@
     }
    ],
    "namesMetrics": false,
+   "metricPatterns": [],
+   "diagnostics": [],
    "artifacts": [],
    "name": "ecal_channels",
    "map": {
@@ -2534,6 +2538,8 @@
     }
    ],
    "namesMetrics": false,
+   "metricPatterns": [],
+   "diagnostics": [],
    "artifacts": [],
    "name": "hottest_cell",
    "map": {
@@ -2709,6 +2715,8 @@
     }
    ],
    "namesMetrics": false,
+   "metricPatterns": [],
+   "diagnostics": [],
    "artifacts": [],
    "name": "pfo_pi0",
    "map": {
@@ -2901,6 +2909,8 @@
     {"name": "cut", "unit": "1", "about": "Upper edge of the accepted values"}
    ],
    "namesMetrics": false,
+   "metricPatterns": [],
+   "diagnostics": [],
    "artifacts": [],
    "name": "separation",
    "map": {
@@ -3188,6 +3198,8 @@
     }
    ],
    "namesMetrics": false,
+   "metricPatterns": [],
+   "diagnostics": [],
    "artifacts": [{"name": "histogram", "about": "Halo fractions as JSON: edges, counts, underflow, overflow"}],
    "name": "shower_shape",
    "map": {

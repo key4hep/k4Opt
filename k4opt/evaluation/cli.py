@@ -16,7 +16,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any, TextIO
 
 from k4opt.evaluation.definition import define
-from k4opt.evaluation.description import Description, DescriptionError, description_of
+from k4opt.evaluation.description import DescriptionError, description_of
 from k4opt.evaluation.loader import load_evaluator
 from k4opt.evaluation.settings import LIMITS
 from k4opt.terminal import Steps, Style, color, width
@@ -61,7 +61,7 @@ def cmd_show(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     if args.json:
         print(json.dumps(found, indent=2, ensure_ascii=False, allow_nan=False), file=out)
     else:
-        _print(found, words, Style(color(out)), min(width(out) or 100, 100), out)
+        _print(found, Style(color(out)), min(width(out) or 100, 100), out)
     return 0
 
 
@@ -69,21 +69,18 @@ type _Row = tuple[str, str, str | None]
 """A name, what it is, and what it means in words."""
 
 
-def _print(
-    found: Mapping[str, Any], words: Description | None, style: Style, columns: int, out: TextIO
-) -> None:
+def _print(found: Mapping[str, Any], style: Style, columns: int, out: TextIO) -> None:
     print(style.bold(found["title"]), file=out)
     if found["summary"]:
         print(textwrap.fill(found["summary"], columns), file=out)
     if found["required"]:
         print("A problem should say required: true for it.", file=out)
     metrics = [(each["name"], f"[{each['unit']}]", each["about"]) for each in found["metrics"]]
-    diagnostics = {} if words is None else words.said.get("diagnostics", {})
     sections = {
         "Reads": list(_reads(found)),
         "Settings": [(each["name"], _setting(each), each["about"]) for each in found["settings"]],
-        "Measures": metrics + (_named_by_settings(words) if found["namesMetrics"] else []),
-        "Diagnostics": [(name, "", about) for name, about in diagnostics.items()],
+        "Measures": metrics + (_named_by_settings(found) if found["namesMetrics"] else []),
+        "Diagnostics": [(each["name"], "", each["about"]) for each in found["diagnostics"]],
         "Artifacts": [(each["name"], "", each["about"]) for each in found["artifacts"]],
     }
     rows = [row for section in sections.values() for row in section]
@@ -130,8 +127,9 @@ def _setting(each: Mapping[str, Any]) -> str:
     return ", ".join(said)
 
 
-def _named_by_settings(words: Description | None) -> list[_Row]:
+def _named_by_settings(found: Mapping[str, Any]) -> list[_Row]:
     """The metrics whose names the settings make, by the lines of the Markdown file for them."""
-    lines = {} if words is None else words.said.get("metrics", {})
-    made = [(name, "named by its settings", lines[name]) for name in lines if name.endswith("*")]
-    return [*made] or [("...", "and more, named by its settings", None)]
+    made = [
+        (each["name"], "named by its settings", each["about"]) for each in found["metricPatterns"]
+    ]
+    return made or [("...", "and more, named by its settings", None)]
