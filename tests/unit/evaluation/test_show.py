@@ -82,7 +82,7 @@ Reads
              Hits of the calorimeter
 
 Settings
-  window     float in mm, at most 1234567, above 0, default 2.0
+  window     float in mm, above 0, at most 1234567, default 2.0
              Largest distance from the axis
   table      Path | None, default null
   layers     int, required
@@ -126,7 +126,7 @@ def test_as_json_it_is_what_the_hub_holds(show) -> None:  # type: ignore[no-unty
         "name": "window",
         "type": "float",
         "unit": "mm",
-        "limits": {"max": 1234567, "above": 0},
+        "limits": {"above": 0, "max": 1234567},
         "required": False,
         "about": "Largest distance from the axis",
         "default": 2.0,

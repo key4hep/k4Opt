@@ -52,15 +52,14 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
 def cmd_show(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     with _aside(err):
         cls = load_evaluator(args.evaluator)
-    words = None
     try:
         words = description_of(cls)
+        found = define(cls, words)  # first what is wrong with the class, then with its words
         mistakes = [] if words is None else words.mistakes(cls)
     except DescriptionError as exc:  # the evaluator works all the same
-        mistakes = [str(exc)]
+        found, mistakes = define(cls), [str(exc)]
     for mistake in mistakes:
         Steps(err).warn(mistake)
-    found = define(cls, words)
     if args.json:
         print(json.dumps(found, indent=2, ensure_ascii=False, allow_nan=False), file=out)
     else:

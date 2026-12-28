@@ -2900,7 +2900,7 @@
      "name": "signal_efficiency",
      "type": "float",
      "unit": null,
-     "limits": {"max": 1, "above": 0},
+     "limits": {"above": 0, "max": 1},
      "required": true,
      "about": "Share of the signal to keep, 0 to 1"
     }
