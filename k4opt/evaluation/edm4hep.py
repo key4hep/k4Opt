@@ -41,8 +41,6 @@ def _frames(path: Path) -> Any:
 def _unreadable(path: Path) -> Iterator[None]:
     try:
         yield
-    except EvaluationFailed:
-        raise
     except ImportError as exc:  # what podio needs, loaded as a file is opened (a ROOT library)
         raise ReaderUnavailable(f"cannot read {path.name}: {type(exc).__name__}: {exc}") from exc
     except Exception as exc:

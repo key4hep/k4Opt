@@ -27,7 +27,7 @@ no noise, digitization or reconstruction, which would change both.
 
 import numpy as np
 
-from k4opt.evaluation import Collection, Evaluator, Metric, Quantity
+from k4opt.evaluation import Collection, Evaluator, Mean, Metric, Quantity
 
 PHOTON = 22  # PDG code
 CORE = 20.0  # mm, the radius of the core of a shower, across the photon's direction
@@ -133,5 +133,7 @@ class CaloPhoton(Evaluator):
         # the evaluation ran, but there is nothing to measure
         if not residuals:
             self.invalid("no photon reached the calorimeter and fired a cell")
-        # lists are averaged: their mean with the standard error becomes the measurement
-        return {"ecal_barrel.angular_residual": residuals, "ecal_barrel.fired_cells": fired_cells}
+        return {  # the mean over the photons, with its standard error
+            "ecal_barrel.angular_residual": Mean(residuals),
+            "ecal_barrel.fired_cells": Mean(fired_cells),
+        }

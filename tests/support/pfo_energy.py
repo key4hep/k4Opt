@@ -1,7 +1,7 @@
 """Evaluator ``pfo.energy``: the mean energy of the particle-flow objects per event, which every
 calibration of the reconstruction changes (the acceptance test of a rerun)."""
 
-from k4opt.evaluation import Collection, Evaluator
+from k4opt.evaluation import Collection, Evaluator, Mean
 
 
 class PfoEnergy(Evaluator):
@@ -15,4 +15,4 @@ class PfoEnergy(Evaluator):
         totals = [sum(p.getEnergy() for p in event.pfos) for event in self.events(request)]
         if not totals:
             self.invalid("no events")
-        return {"pfo.energy": totals}
+        return {"pfo.energy": Mean(totals)}

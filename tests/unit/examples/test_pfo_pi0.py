@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from k4opt.evaluation import EvaluationRequest, Status, load_evaluator, result_from
+from k4opt.evaluation import EvaluationRequest, Status, conclude, load_evaluator, metric_units
 from tests.support import simulation
 from tests.support.evaluators import EXAMPLES
 
@@ -113,7 +113,7 @@ def resolved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *events: simulatio
         inputs={"reconstruction": reconstruction},
     )
     evaluator = load_evaluator(PFO_PI0)()
-    result = result_from(evaluator, evaluator.evaluate(request))
+    result = conclude(evaluator.evaluate(request), metric_units(evaluator) or {})
     assert result.status is Status.VALID
     (measured,) = [m for m in result.measurements if m.metric == "pi0.resolved"]
     return measured.value

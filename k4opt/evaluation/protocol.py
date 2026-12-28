@@ -5,12 +5,12 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from k4opt.evaluation.base import Values
-from k4opt.evaluation.models import EvaluationRequest, EvaluationResult
+from k4opt.evaluation.models import EvaluationRequest
+from k4opt.evaluation.results import Returned
 
 
 class EvaluatorProtocol(Protocol):
-    """Anything that turns an :class:`EvaluationRequest` into an :class:`EvaluationResult`.
+    """Anything that measures what an :class:`EvaluationRequest` asks for.
 
     There is one calling convention for every scientific procedure: a simulation, a
     reconstruction, an analysis or a cost model are all evaluators. No base class is
@@ -30,12 +30,11 @@ class EvaluatorProtocol(Protocol):
     @property
     def version(self) -> str: ...
 
-    def evaluate(self, request: EvaluationRequest) -> EvaluationResult | Values:
+    def evaluate(self, request: EvaluationRequest) -> Returned:
         """Evaluate one candidate.
 
-        Report a scientific or execution problem through ``status`` (``invalid`` or
-        ``failed``) and a ``message``, not by returning made-up measurements; raising
-        :class:`EvaluationInvalid` or :class:`EvaluationFailed` does the same. Bugs and
+        Report a scientific or execution problem by raising :class:`EvaluationInvalid` or
+        :class:`EvaluationFailed`, not by returning made-up measurements. Bugs and
         misuse (a missing required input, say) may raise anything else, which stops the study
         with an :class:`EvaluationContractError` that says where in the evaluator it was raised.
         """

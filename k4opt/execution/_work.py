@@ -30,16 +30,16 @@ from k4opt.evaluation import (
     EvaluationRequest,
     EvaluationResult,
     EvaluatorProtocol,
-    ReaderUnavailable,
+    Returned,
     RoleInput,
     Status,
+    Verdict,
     available_collections,
     collection_types,
     collections_stage,
+    conclude,
     declared_collections,
-    result_from,
 )
-from k4opt.evaluation.base import Values
 from k4opt.evaluation.declaration import Collection as Declared
 from k4opt.execution._conditions import StageOutcome
 from k4opt.execution._files import (
@@ -199,7 +199,7 @@ def _run_task(
         if kind is Kind.GEOMETRY:
             return _geometry(context, spec, root, began)
         return _stage(context, spec, root, seen, began)
-    except (OSError, GeometryIOError, ReaderUnavailable) as exc:
+    except (OSError, GeometryIOError) as exc:
         # k4opt's own work on files and processes (no code of the problem's runs here): where
         # the machine, its filesystem or its software fails it, that says nothing about the
         # candidate (the geometry component says so itself: a geometry that is wrong never
@@ -580,7 +580,7 @@ def _evaluation(
 
     def ended(result: EvaluationResult) -> tuple[TaskOutcome, Observations]:
         """A result of an evaluator that was not called."""
-        _check_result(context, task, measuring, result)
+        _check_result(task, measuring, result)
         return TaskOutcome(
             task, result.status, result.message, elapsed_seconds=_since(began), result=result
         ), Observations()
@@ -624,6 +624,13 @@ def _evaluation(
             ) from None
     request = replace(request, workdir=workdir)
     surrounding = contextlib.nullcontext() if output is None or workdir is None else output(workdir)
+
+    def concluded(returned: Returned, invalid: str | None = None) -> EvaluationResult:
+        try:
+            return conclude(returned, measuring.declaration.metrics or {}, invalid)
+        except EvaluationContractError as exc:
+            raise EvaluationContractError(f"evaluator {bound.entry.binding!r}: {exc}") from exc
+
     started, held = None, {}
     try:
         # what its __init__ prints goes where its evaluate() prints
@@ -633,16 +640,16 @@ def _evaluation(
             started = time.perf_counter()
             logged = None if output is None or workdir is None else portable(workdir, root)
             answer = _called(bound, evaluator, request, logged)
-            result = result_from(evaluator, answer, measuring.declaration)
-    except (EvaluationFailed, EvaluationInvalid) as exc:
+            result = concluded(answer)
+    except Verdict as exc:
         # k4opt's EDM4hep reader, which the evaluator read with, cannot be loaded here or was
         # failed by the filesystem: the machine's failure, never the evaluator's verdict on the
         # candidate. Any other verdict is the evaluator's own
         unless_read_lost(exc, task.label, made_as)
-        if isinstance(exc, EvaluationFailed):
-            result = EvaluationResult.failed(str(exc))
+        if isinstance(exc, EvaluationInvalid):
+            result = concluded({} if exc.result is None else exc.result, str(exc))
         else:
-            result = EvaluationResult.invalid(str(exc))
+            result = EvaluationResult.failed(str(exc))
     except OSError as exc:
         if exc.errno not in MACHINE:  # a mistake of the evaluator's, or a file that is not there
             raise
@@ -659,7 +666,7 @@ def _evaluation(
     assert started is not None  # an instance that cannot be created raises
     elapsed = time.perf_counter() - started
     check_kept_nothing(bound, held)  # whatever its verdict: the next one runs all the same
-    _check_result(context, task, measuring, result)
+    _check_result(task, measuring, result)
     made = artifacts(task, result, workdir)
     besides = _read_besides(context, spec, root, bound, opened, made_as)
     changed = watched()
@@ -668,7 +675,6 @@ def _evaluation(
             _changed_during(changed),
             result.measurements,
             artifacts=result.artifacts,
-            provenance=result.provenance,
         )
     returned = {name: portable(path, root) for name, path in result.artifacts.items()}
     return TaskOutcome(
@@ -686,15 +692,13 @@ def _evaluation(
 
 def _called(
     bound: _Bound, evaluator: EvaluatorProtocol, request: EvaluationRequest, logged: Path | None
-) -> EvaluationResult | Values:
+) -> Returned:
     """What ``evaluator`` returns for ``request``. An exception that is a mistake in it (none of
     those that are a verdict, nor k4opt's own or the filesystem's) is an
     :class:`EvaluationContractError` that says the line of its code it came through; its traceback
     goes where the evaluator prints: its log in ``logged``, the terminal if that is ``None``."""
     try:
         return evaluator.evaluate(request)
-    except (EvaluationFailed, EvaluationInvalid, CandidateRejected):
-        raise
     except Exception as exc:
         if isinstance(exc, OSError) and is_io_failure(exc):
             raise
@@ -768,17 +772,13 @@ def _read_besides(
     }
 
 
-def _check_result(
-    context: SessionContext, task: TaskId, measuring: Measuring, result: EvaluationResult
-) -> None:
-    """The result of the evaluation ``task`` against what the problem asks of it
+def _check_result(task: TaskId, measuring: Measuring, result: EvaluationResult) -> None:
+    """The result of the evaluation ``task`` against what its implementation declares
     (:func:`~k4opt.problem.contract.check_result`), raising
     :class:`~k4opt.evaluation.EvaluationContractError`."""
     check_result(
-        context.spec,
         task,
         measuring.declaration,
-        measuring.demanded,
         result.status,
         result.measurements,
         list(result.artifacts),

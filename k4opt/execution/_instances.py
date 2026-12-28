@@ -21,6 +21,7 @@ from k4opt.evaluation import (
     Declaration,
     EvaluationContractError,
     EvaluatorProtocol,
+    Verdict,
     declared_artifacts,
     declared_collections,
 )
@@ -114,7 +115,7 @@ def _instance(bound: _Bound) -> EvaluatorProtocol:
             f"evaluator {bound.entry.binding!r}: creating {label}() rejected the candidate "
             f"({exc}); a candidate is rejected in check() alone, before anything of it runs"
         ) from exc
-    except Exception as exc:
+    except (Exception, Verdict) as exc:
         traceback.print_exc()  # goes where the evaluator prints
         raise EvaluationContractError(
             f"evaluator {bound.entry.binding!r}: creating {label}() failed: {raised(exc, cls)}"

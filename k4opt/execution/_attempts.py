@@ -781,7 +781,6 @@ def _result(result: EvaluationResult) -> dict[str, Any]:
             for m in result.measurements
         ],
         "artifacts": {name: path.as_posix() for name, path in result.artifacts.items()},
-        "provenance": thaw(FrozenMap(result.provenance)),
     }
 
 
@@ -792,14 +791,13 @@ def _from_result(data: Mapping[str, Any]) -> EvaluationResult:
             Measurement(
                 _str(m["metric"]),
                 _num(m["value"]),
-                _opt_str(m["unit"]),
+                _str(m["unit"]),
                 _opt_num(m["uncertainty"]),
             )
             for m in data["measurements"]
         ),
         _from_paths(data["artifacts"]),
         _opt_str(data["message"]),
-        _dict(data["provenance"]),
     )
 
 

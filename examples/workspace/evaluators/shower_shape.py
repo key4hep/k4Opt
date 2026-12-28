@@ -15,11 +15,11 @@ import numpy as np
 from k4opt.evaluation import (
     Collection,
     EvaluationContractError,
-    EvaluationResult,
     Evaluator,
-    Measurement,
+    Mean,
     Metric,
     Quantity,
+    Result,
     Setting,
 )
 
@@ -91,7 +91,4 @@ class ShowerShape(Evaluator):
         }
         path = request.workdir / "histogram.json"
         path.write_text(json.dumps(histogram), encoding="utf-8")
-        return EvaluationResult.valid(
-            [Measurement.from_values("ecal_barrel.halo_fraction", fractions, "1")],
-            artifacts={"histogram": path},
-        )
+        return Result({"ecal_barrel.halo_fraction": Mean(fractions)}, artifacts={"histogram": path})

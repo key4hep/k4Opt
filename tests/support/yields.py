@@ -4,7 +4,7 @@ tests of combined evaluators. Loaded from its file, as ``k4opt evaluate --evalua
 
 import json
 
-from k4opt.evaluation import Collection, EvaluationResult, Evaluator, Measurement, Quantity
+from k4opt.evaluation import Collection, Evaluator, Quantity, Result, Value
 
 SELECTED = "selected.sum_weights"
 GENERATED = "generated.sum_weights"
@@ -25,10 +25,7 @@ class Yields(Evaluator):
         selected = sum(1 for energy in energies if energy >= request.settings["min_energy"])
         histogram = request.workdir / "histogram.json"
         histogram.write_text(json.dumps(energies))
-        return EvaluationResult.valid(
-            [
-                Measurement(SELECTED, selected, "1", selected**0.5),
-                Measurement(GENERATED, len(energies), "1"),
-            ],
+        return Result(
+            {SELECTED: Value(selected, selected**0.5), GENERATED: len(energies)},
             artifacts={"histogram": histogram},
         )

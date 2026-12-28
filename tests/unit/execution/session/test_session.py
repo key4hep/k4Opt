@@ -198,7 +198,7 @@ def test_summary_is_written_and_truthful(
     assert source.name == "cell_count.py"
     assert implementation["source"]["sha256"] == hashlib.sha256(source.read_bytes()).hexdigest()
     assert implementation["source"]["executed"] is True  # loaded as FILE.py:Class
-    assert evaluator["provenance"] == {} and evaluator["artifacts"] == {}  # none of its own
+    assert evaluator["artifacts"] == {}  # none of its own
     assert evaluator["reads"] == ["geometry", "gamma/generation", "gamma/simulation"]
     assert evaluator["blocked_by"] == []
     measured = accepted(tmp_path / "a", "samples/gamma/evaluators/test.cell_count")

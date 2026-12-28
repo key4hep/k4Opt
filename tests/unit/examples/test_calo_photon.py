@@ -22,7 +22,8 @@ from k4opt.evaluation import (
     EvaluationRequest,
     Status,
     collection_names,
-    result_from,
+    conclude,
+    metric_units,
     with_defaults,
 )
 from tests.support import simulation
@@ -64,7 +65,7 @@ def request(tmp_path: Path, **changes: Any) -> EvaluationRequest:
 def evaluate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *events: Event) -> dict[str, Any]:
     simulation.install_events(monkeypatch, events)
     evaluator = calo_photon()()
-    result = result_from(evaluator, evaluator.evaluate(request(tmp_path)))
+    result = conclude(evaluator.evaluate(request(tmp_path)), metric_units(evaluator) or {})
     assert result.status is Status.VALID
     return {m.metric: m for m in result.measurements}
 
@@ -170,7 +171,10 @@ def test_cells_without_energy_give_no_direction_at_threshold_zero(
     simulation.install_events(monkeypatch, [event([cell(0), cell(2)]), event([cell(0, 0.0)])])
     evaluator = calo_photon()()
     zero = request(tmp_path, settings={"threshold": 0.0})
-    measured = {m.metric: m for m in result_from(evaluator, evaluator.evaluate(zero)).measurements}
+    measured = {
+        m.metric: m
+        for m in conclude(evaluator.evaluate(zero), metric_units(evaluator) or {}).measurements
+    }
     assert measured[CELLS].value == pytest.approx(1.5)  # at the threshold, so the cell fires
     assert measured[RESIDUAL].value == pytest.approx(mrad(1))
 

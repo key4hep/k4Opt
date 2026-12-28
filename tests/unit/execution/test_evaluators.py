@@ -17,13 +17,16 @@ from k4opt.evaluation import (
     Collection,
     EvaluationContractError,
     EvaluationFailed,
+    EvaluationInvalid,
     EvaluationRequest,
-    EvaluationResult,
     Evaluator,
-    Measurement,
+    Mean,
     Quantity,
+    Result,
+    Returned,
     Role,
     Status,
+    Value,
 )
 from k4opt.execution import _drive, _work
 from k4opt.problem import MetricRef, ProblemSpec, parse_problem
@@ -304,12 +307,12 @@ def test_an_evaluator_that_keeps_values_on_its_class_is_refused(
     class Pooling(Base):
         def evaluate(self, request: EvaluationRequest) -> Any:
             self.values["x"].append(request.settings["x"])  # type: ignore[arg-type]
-            return {ECHO: self.values["x"]}
+            return {ECHO: Mean(self.values["x"])}
 
     class Own(Base):
         def evaluate(self, request: EvaluationRequest) -> Any:
             self.values = {"x": [request.settings["x"]]}  # type: ignore[list-item]
-            return {ECHO: self.values["x"]}
+            return {ECHO: Mean(self.values["x"])}
 
     spec = problem(doc, "test.parameter_echo")
     with pytest.raises(EvaluationContractError, match=r"changed .*Base\.values, which belongs to"):
@@ -578,13 +581,13 @@ def toy(name: str, status: str) -> Any:
         metrics = {f"{name}.value": "1"}
         locals()["name"] = name  # a class attribute, as every declaration is
 
-        def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
-            measured = [Measurement(f"{name}.value", 1.0, unit="1")]
-            if status == "valid":
-                return EvaluationResult.valid(measured)
+        def evaluate(self, request: EvaluationRequest) -> Returned:
+            measured = {f"{name}.value": 1.0}
             if status == "invalid":
-                return EvaluationResult.invalid("unusable", measured)  # keeps a diagnostic
-            return EvaluationResult.failed("crashed")
+                raise EvaluationInvalid("unusable", measured)  # keeps what it measured
+            if status == "failed":
+                raise EvaluationFailed("crashed")
+            return measured
 
     return Toy
 
@@ -765,17 +768,17 @@ class Rival(Evaluator):
         return {"ecal_barrel.mean_hit_cells": 99}
 
 
-class Silent(Evaluator):
-    """Declares no metrics, and reports one of another evaluator's, by name."""
+class Aside(Evaluator):
+    """Reports a diagnostic that is named as a metric of another evaluator."""
 
-    name = "test.silent"
+    name = "test.aside"
     version = "1"
 
     def evaluate(self, request: EvaluationRequest) -> Any:
-        return {CELLS: 7}
+        return Result(diagnostics={CELLS: Value(7, unit="1")})
 
 
-@pytest.mark.parametrize(("other", "value"), [(Rival, 99), (Silent, 7)])
+@pytest.mark.parametrize(("other", "value"), [(Rival, 99), (Aside, 7)])
 def test_a_metric_two_evaluators_report_is_two_values_each_of_its_own_evaluator(
     doc: dict[str, Any],
     tmp_path: Path,
@@ -812,11 +815,11 @@ def plotter(name: str) -> Any:
         metrics: dict[Any, str] = {}
         locals()["name"] = name  # a class attribute, as every declaration is
 
-        def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
+        def evaluate(self, request: EvaluationRequest) -> Returned:
             assert request.workdir is not None
             plot = request.workdir / "plot.txt"
             plot.write_text(name)
-            return EvaluationResult.valid(artifacts={"plot": plot})
+            return Result(artifacts={"plot": plot})
 
     return Plotter
 
@@ -980,7 +983,7 @@ class Truth(Evaluator):
     metrics = {"truth.particles": "1"}
 
     def evaluate(self, request: EvaluationRequest) -> Any:
-        return {"truth.particles": [len(e.particles) for e in self.events(request)]}
+        return {"truth.particles": Mean(len(e.particles) for e in self.events(request))}
 
 
 def test_collections_of_a_stage_that_makes_no_file_are_refused_before_anything_runs(
@@ -1412,21 +1415,20 @@ def test_combined_evaluators_that_share_an_evaluation_read_it_made_once(
     assert candidate.value(MetricRef("c2", SUM)).value == 6
 
 
-def test_a_valid_evaluation_a_role_reads_must_carry_the_metrics_the_role_reads(
+def test_a_valid_evaluation_carries_every_metric_it_declares(
     doc: dict[str, Any], tmp_path: Path, geometry: Path, log: list[str]
 ) -> None:
     class Partial(yields()):  # type: ignore[misc]
         def evaluate(self, request: EvaluationRequest) -> Any:
             result = super().evaluate(request)
-            kept = [m for m in result.measurements if m.metric != GENERATED]
-            return dataclasses.replace(result, measurements=tuple(kept))
+            return dataclasses.replace(result, values={SELECTED: result.values[SELECTED]})
 
     spec = combined_problem(doc, {"roles": {"signal": SIGNAL}})
     reading = combiner(signal=Role(metrics=[SELECTED, GENERATED]))
     with pytest.raises(
         EvaluationContractError,
         match=re.escape(
-            "evaluator 'gamma/test.yields' returned a valid result without required metric(s): "
+            "evaluator 'gamma/test.yields' returned a valid result without its declared metric(s) "
             "generated.sum_weights"
         ),
     ):

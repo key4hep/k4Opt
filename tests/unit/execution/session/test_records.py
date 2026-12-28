@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import hashlib
 import heapq
 import json
@@ -18,7 +17,7 @@ from k4opt import program
 from k4opt.evaluation import (
     Artifact,
     EvaluationRequest,
-    result_from,
+    Result,
 )
 from k4opt.execution import EvaluationSession, RunError
 from k4opt.problem import load_problem
@@ -301,11 +300,11 @@ def plotting(**declared: str) -> type[Any]:
         artifacts = declared or {"histogram": HISTOGRAM}
 
         def evaluate(self, request: EvaluationRequest) -> Any:
-            measured = result_from(self, super().evaluate(request))
+            measured = super().evaluate(request)
             assert request.workdir is not None
             histogram = request.workdir / "histogram.json"
             histogram.write_text(json.dumps([3, 2, 4]))
-            return dataclasses.replace(measured, artifacts={"histogram": histogram})
+            return Result(measured, artifacts={"histogram": histogram})
 
     return Plotting
 

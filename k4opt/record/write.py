@@ -158,7 +158,6 @@ def _evaluation(
         **_reads(task, result),
         "measurements": [{"metric": m.metric} | _measurement(m) for m in outcome.measurements],
         "artifacts": {name: _artifact(made, run_dir) for name, made in result.made.items()},
-        "provenance": thaw(outcome.provenance),
         # the files it read beyond the stages, as the session identified them; none unless called
         "data": {} if request.workdir is None else _data(entry.binding, request.data, identified),
         # those it read without the problem naming them, as its evaluator's Python opened them

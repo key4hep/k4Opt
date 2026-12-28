@@ -50,7 +50,7 @@ from k4opt.problem import (
     parse_problem,
 )
 from k4opt.problem.candidate import in_domain, validate_value
-from k4opt.problem.contract import Demands, check_bindings, check_entries, check_measurements
+from k4opt.problem.contract import check_bindings, check_entries, check_measurements
 from k4opt.problem.plan import Kind, Plan, TaskId, judged_plan
 from k4opt.problem.statistics import Statistics, check_statistics
 from k4opt.record import SUMMARY_NAME, Assessment, CheckedRecord, RecordedTask, RecordError
@@ -884,7 +884,6 @@ class _Declared:
 
     plan: Plan
     implementations: Mapping[str, Declaration]  # by binding
-    demands: Demands
 
     @classmethod
     def of(cls, study: Mapping[str, Json], scope: StudyScope) -> _Declared:
@@ -897,10 +896,10 @@ class _Declared:
             }
             check_entries(spec, declared, RecordError)
             criteria = [j.criteria for j in scope.study.judgings if j.criteria is not None]
-            demands = check_bindings(spec, declared, RecordError, criteria)
+            check_bindings(spec, declared, RecordError, criteria)
         except (RecordError, KeyError, AttributeError) as exc:
             _refuse("study's implementations", f"do not declare what its problem binds: {exc}")
-        return cls(judged_plan(spec, scope.judging), FrozenMap(declared), demands)
+        return cls(judged_plan(spec, scope.judging), FrozenMap(declared))
 
 
 def _declared_name(binding: str, entry: object) -> str:
@@ -992,10 +991,8 @@ def _tasks(
             recorded = tasks[task.id.label]
             if recorded.status != Status.BLOCKED:
                 check_measurements(
-                    scope.spec,
                     task.id,
                     declared.implementations[task.id.name],
-                    declared.demands.get(task.id, ()),
                     Status(recorded.status),
                     recorded.measurements,
                     RecordError,
@@ -1054,7 +1051,7 @@ def _measurement(value: object, at: str) -> Measurement:
         return Measurement(
             _text(data["metric"], f"{at}.metric"),  # type: ignore[arg-type]
             _number(data["value"], f"{at}.value"),  # type: ignore[arg-type]
-            _text(data["unit"], f"{at}.unit", optional=True),
+            _text(data["unit"], f"{at}.unit"),  # type: ignore[arg-type]
             _number(data["uncertainty"], f"{at}.uncertainty", optional=True),
         )
     except EvaluationContractError as exc:

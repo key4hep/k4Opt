@@ -15,7 +15,16 @@ from typing import Any, ClassVar, NamedTuple
 import pytest
 import yaml
 
-from k4opt.evaluation import EvaluationRequest, EvaluationResult, Measurement, Quantity
+from k4opt.evaluation import (
+    EvaluationFailed,
+    EvaluationInvalid,
+    EvaluationRequest,
+    Measurement,
+    Quantity,
+    Returned,
+    Value,
+    Verdict,
+)
 from k4opt.execution import EvaluationSession
 from k4opt.problem import Criteria, ProblemSpec, parse_problem
 from k4opt.problem.config import constraints_of, objectives_of
@@ -83,11 +92,13 @@ class Fixed:
     version = "1"
     metrics: ClassVar = {"a": "mrad", "b": "mrad"}
 
-    def __init__(self, result: EvaluationResult) -> None:
-        self.result = result
+    def __init__(self, returned: Returned | Verdict) -> None:
+        self.returned = returned
 
-    def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
-        return self.result
+    def evaluate(self, request: EvaluationRequest) -> Returned:
+        if isinstance(self.returned, Verdict):
+            raise self.returned
+        return self.returned
 
 
 def a(value: float, uncertainty: float | None = None) -> Measurement:
@@ -109,9 +120,12 @@ def judged(
     case: Judged, *measurements: Measurement, status: str = "valid", represents: bool = True
 ) -> Assessment:
     """The assessment of a candidate whose only evaluator returned these measurements."""
-    message = None if status == "valid" else f"the evaluator says {status}"
-    result = EvaluationResult(status, measurements, message=message)  # type: ignore[arg-type]
-    record = evaluated(case, Fixed(result))
+    values = {m.metric: Value(m.value, m.uncertainty) for m in measurements}
+    returned: Returned | Verdict = {"b": 0.0} | values
+    if status != "valid":
+        ended = EvaluationInvalid if status == "invalid" else EvaluationFailed
+        returned = ended(f"the evaluator says {status}")
+    record = evaluated(case, Fixed(returned))
     if not represents:  # as for a stage supplied with --input
         record = dataclasses.replace(record, represents_candidate=False)
     return assess(case.criteria, record)
@@ -249,8 +263,8 @@ def test_a_valid_owner_does_not_make_a_candidate_a_required_check_finds_invalid_
     None
 ):
     case = _checked(required=True)
-    owner = _Owner(EvaluationResult.valid([a(0.5)]))
-    check = _Check(EvaluationResult.invalid("the candidate fails a validity check"))
+    owner = _Owner({"a": 0.5})
+    check = _Check(EvaluationInvalid("the candidate fails a validity check"))
     record = evaluated(case, owner, check)
     assert record.status == "invalid"
     assert record.message == "test.check invalid: the candidate fails a validity check"
@@ -265,9 +279,9 @@ def test_a_diagnostic_that_does_not_succeed_leaves_the_candidate_valid_and_asses
     check: str,
 ) -> None:
     case = _checked(required=False)
-    owner = _Owner(EvaluationResult.valid([a(0.5)]))
-    result = EvaluationResult(check, message="the check says no")  # type: ignore[arg-type]
-    record = evaluated(case, owner, _Check(result))
+    owner = _Owner({"a": 0.5})
+    ended = EvaluationInvalid if check == "invalid" else EvaluationFailed
+    record = evaluated(case, owner, _Check(ended("the check says no")))
     assert (record.status, record.message) == ("valid", None)
     assert [(d.id.label, d.status, d.message) for d in record.diagnostics] == [
         ("test.check", check, "the check says no")
@@ -280,8 +294,8 @@ def test_a_diagnostic_that_does_not_succeed_leaves_the_candidate_valid_and_asses
 def test_a_standalone_evaluation_requires_every_evaluation_and_is_not_assessed() -> None:
     # without criteria the check is no diagnostic: the candidate is judged by its workflow
     spec = _checked(required=False).spec
-    owner = _Owner(EvaluationResult.valid([a(0.5)]))
-    check = _Check(EvaluationResult.invalid("the candidate fails a validity check"))
+    owner = _Owner({"a": 0.5})
+    check = _Check(EvaluationInvalid("the candidate fails a validity check"))
     record = evaluate_candidate(spec, {CELL: 5.0}, implementations(owner, check))
     assert (record.status, record.diagnostics) == ("invalid", ())
     assert record.message == "test.check invalid: the candidate fails a validity check"
@@ -331,12 +345,11 @@ class Echo:
     settings = {RADIUS: Quantity("mm")}
     metrics = {ECHO: "1"}
 
-    def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
+    def evaluate(self, request: EvaluationRequest) -> Returned:
         value = request.settings[RADIUS]
-        measured = [Measurement(ECHO, value, "1")]
         if value >= 590:
-            return EvaluationResult.invalid("too far out", measured)
-        return EvaluationResult.valid(measured)
+            raise EvaluationInvalid("too far out", {ECHO: value})
+        return {ECHO: value}
 
 
 class Cost:
@@ -346,8 +359,8 @@ class Cost:
     version = "1"
     metrics = {COST: "1"}
 
-    def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
-        return EvaluationResult.valid([Measurement(COST, 7.0, "1")])
+    def evaluate(self, request: EvaluationRequest) -> Returned:
+        return {COST: 7.0}
 
 
 def open_session(tmp_path: Path, *evaluators: Any, judged: bool = True) -> EvaluationSession:
@@ -559,7 +572,7 @@ def _failed_with_reason(data: dict[str, Any]) -> None:
         (_set(f"{ECHOED}/settings", None), "evaluator 'test.echo': settings must be a mapping"),
         (
             _set(f"{ECHOED}/measurements", []),
-            "evaluator 'test.echo' returned a valid result without required metric(s)",
+            "evaluator 'test.echo' returned a valid result without its declared metric(s)",
         ),
         (_set(f"{ECHOED}/measurements/0/value", "450"), "must be a number"),
         (_set(f"{ECHOED}/measurements/0/value", 400.0), "recorded"),
@@ -693,7 +706,7 @@ def _owner_changed(data: dict[str, Any]) -> None:
     [
         (
             _moved,
-            "evaluator 'test.echo' returned a valid result without required metric(s): "
+            "evaluator 'test.echo' returned a valid result without its declared metric(s) "
             "candidate.first",
         ),
         (

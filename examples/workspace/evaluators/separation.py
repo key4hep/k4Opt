@@ -21,12 +21,11 @@ import numpy as np
 
 from k4opt.evaluation import (
     EvaluationContractError,
-    EvaluationResult,
     Evaluator,
-    Measurement,
     Metric,
     Role,
     Setting,
+    Value,
 )
 
 REPLICAS = 400  # how often the signal is drawn again: the uncertainty is good to 4 %
@@ -123,18 +122,12 @@ class Separation(Evaluator):
         kept, passed = np.cumsum(s), np.cumsum(b)
         # the background counted at each of these cuts, and how much that differs between them
         mean, variance = counted(passed[others], sum(b))
-        measured = {
-            "background_rejection": (
-                1 - passed[last] / sum(b),
-                math.sqrt(np.mean(variance) + np.var(mean)),
+        return {
+            "background_rejection": Value(
+                1 - passed[last] / sum(b), math.sqrt(np.mean(variance) + np.var(mean))
             ),
-            "signal_efficiency": (
-                kept[last] / sum(s),
-                math.sqrt(counted(kept[last], sum(s))[1]),
+            "signal_efficiency": Value(
+                kept[last] / sum(s), math.sqrt(counted(kept[last], sum(s))[1])
             ),
-            "cut": (edges[last + 1], np.std(np.array(edges)[others + 1])),
+            "cut": Value(edges[last + 1], np.std(np.array(edges)[others + 1])),
         }
-        return EvaluationResult.valid(
-            Measurement(metric, float(value), "1", float(uncertainty))
-            for metric, (value, uncertainty) in measured.items()
-        )

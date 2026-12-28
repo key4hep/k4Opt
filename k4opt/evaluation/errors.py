@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from k4opt.errors import K4OptError
+
+if TYPE_CHECKING:
+    from k4opt.evaluation.results import Returned
 
 
 class EvaluationContractError(K4OptError):
@@ -23,7 +27,15 @@ class EvaluatorLoadError(K4OptError):
     """
 
 
-class EvaluationFailed(K4OptError):  # noqa: N818 - names the status ``failed``
+class Verdict(BaseException):
+    """What an evaluator raises to end its evaluation without a usable result.
+
+    Not an :class:`Exception`, so that an ``except Exception`` around a fit, say, cannot take the
+    evaluator's verdict (or a file that cannot be read) for a failed fit and go on.
+    """
+
+
+class EvaluationFailed(Verdict):
     """Raised by an evaluator (or a reading helper) when the execution failed.
 
     ``k4opt`` turns it into a ``failed`` result whose message is the text of the exception, so
@@ -57,11 +69,16 @@ class FileUnread(EvaluationFailed):
         return type(self), (str(self), self.path)
 
 
-class EvaluationInvalid(K4OptError):  # noqa: N818 - names the status ``invalid``
+class EvaluationInvalid(Verdict):
     """Raised by an evaluator when the evaluation ran but its result is not usable.
 
-    ``k4opt`` turns it into an ``invalid`` result whose message is the text of the exception.
+    ``k4opt`` turns it into an ``invalid`` result whose message is the text of the exception and
+    which keeps what ``result`` holds: anything ``evaluate`` may return.
     """
+
+    def __init__(self, message: str, result: Returned | None = None) -> None:
+        super().__init__(message)
+        self.result = result
 
 
 class CandidateRejected(K4OptError):  # noqa: N818 - names the outcome ``rejected``

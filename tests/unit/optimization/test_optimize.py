@@ -350,7 +350,7 @@ BROKEN = {
                 return {"a": 1.0}
     """,
     "unit": """
-        from k4opt.evaluation import EvaluationResult, Evaluator, Measurement
+        from k4opt.evaluation import Evaluator, Value
 
         class Probe(Evaluator):
             name, version = "test.trade_off", "1"
@@ -358,8 +358,7 @@ BROKEN = {
             metrics = {"a": "mm", "b": "1/mm"}
 
             def evaluate(self, request):
-                a = Measurement("a", 1.0, "cm")
-                return EvaluationResult.valid([a, Measurement("b", 1.0, "1/mm")])
+                return {"a": Value(1.0, unit="cm"), "b": 1.0}
     """,
     "bug": """
         from k4opt.evaluation import Evaluator
@@ -379,7 +378,7 @@ BROKEN = {
     ("kind", "error"),
     [
         ("missing", "evaluator 'test.trade_off' returned a valid result"),
-        ("unit", "measurement a has unit 'cm'"),
+        ("unit", "evaluator 'test.trade_off': 'a' is a metric, whose unit metrics declares (mm)"),
         (
             "bug",
             "evaluator 'test.trade_off': evaluate() failed: ZeroDivisionError: division by zero (",

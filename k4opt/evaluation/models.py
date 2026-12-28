@@ -12,7 +12,6 @@ from __future__ import annotations
 import math
 import numbers
 import re
-import statistics
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -66,7 +65,7 @@ def check_output_name(value: object, what: str) -> str:
     return value
 
 
-def _real(value: object, what: str) -> int | float:
+def finite(value: object, what: str) -> int | float:
     """Return ``value`` as a finite ``int`` or ``float``; booleans are not numbers.
 
     Any other real number (``numpy.int64``, ``numpy.float32``) becomes the Python number it
@@ -78,21 +77,6 @@ def _real(value: object, what: str) -> int | float:
     if isinstance(number, float) and not math.isfinite(number):
         raise EvaluationContractError(f"{what} must be finite, got {value!r}")
     return number
-
-
-def _is_boolean(value: object) -> bool:
-    """Whether ``value`` is a boolean of Python or of numpy, which is not imported for it."""
-    return isinstance(value, bool) or getattr(getattr(value, "dtype", None), "kind", None) == "b"
-
-
-def _efficiency(passed: int, total: int) -> tuple[float, float]:
-    """The fraction ``passed / total`` with its uncertainty: the standard deviation of what the
-    true efficiency may be after these counts, each efficiency as likely before them (a Beta
-    distribution; T. Ullrich and Z. Xu, physics/0701199). It is ``sqrt(p (1 - p) / N)`` where both
-    counts are large, and not zero where all passed or none did."""
-    n, k = total, passed
-    variance = (k + 1) * (n - k + 1) / ((n + 2) ** 2 * (n + 3))
-    return k / n, math.sqrt(variance)
 
 
 def _paths(value: Mapping[str, Path], what: str) -> FrozenMap[str, Path]:
@@ -206,50 +190,23 @@ class Measurement:
 
     ``metric`` names it among those of its evaluator, like ``ecal_barrel.position_rms``
     (:data:`OUTPUT_NAME`). ``value`` is a finite number. ``unit`` is a descriptive
-    label and is never converted. ``uncertainty`` is a symmetric, nonnegative uncertainty of
-    ``value``; ``None`` means that none was provided, not that it is zero. What a metric
-    means, and how value and uncertainty are estimated, is defined by the evaluator's
-    documentation for its version.
+    label (``1`` for a plain number) and is never converted. ``uncertainty`` is a symmetric,
+    nonnegative uncertainty of ``value``; ``None`` means that none was provided, not that it is
+    zero. What a metric means, and how value and uncertainty are estimated, is defined by the
+    evaluator's documentation for its version.
     """
 
     metric: str
     value: int | float
-    unit: str | None = None
+    unit: str
     uncertainty: int | float | None = None
-
-    @classmethod
-    def from_values(
-        cls, metric: str, values: Sequence[int | float], unit: str | None = None
-    ) -> Measurement:
-        """The unweighted mean of ``values`` (one per event, say) with its statistical uncertainty.
-        Values that are all ``True`` or ``False`` (an event passed, or not) give the efficiency:
-        the fraction that is ``True``, with an uncertainty that is never zero.
-
-        Every value counts once, so weighted events (signed weights included) need an estimate
-        of the evaluator's own. The uncertainty is the standard error of the mean, ``s / sqrt(N)``
-        with the sample standard deviation ``s`` (``ddof=1``); a single value has none.
-        """
-        where = f"measurement {metric}"
-        if len(values) == 0:
-            raise EvaluationContractError(f"{where}: no values to average")
-        if all(map(_is_boolean, values)):
-            fraction, spread = _efficiency(sum(map(bool, values)), len(values))
-            return cls(metric, fraction, unit, spread)
-        reals = [_real(value, f"{where}: value") for value in values]
-        try:
-            mean = statistics.fmean(reals)
-            error = statistics.stdev(reals) / math.sqrt(len(reals)) if len(reals) > 1 else None
-        except OverflowError:
-            raise EvaluationContractError(f"{where}: values too large to average") from None
-        return cls(metric, mean, unit, error)
 
     def __post_init__(self) -> None:
         where = f"measurement {check_output_name(self.metric, 'metric')}"
-        object.__setattr__(self, "value", _real(self.value, f"{where}: value"))
-        if self.unit is not None:
-            _name(self.unit, f"{where}: unit")
+        object.__setattr__(self, "value", finite(self.value, f"{where}: value"))
+        _name(self.unit, f"{where}: unit")
         if self.uncertainty is not None:
-            uncertainty = _real(self.uncertainty, f"{where}: uncertainty")
+            uncertainty = finite(self.uncertainty, f"{where}: uncertainty")
             if uncertainty < 0:
                 raise EvaluationContractError(
                     f"{where}: uncertainty must not be negative, got {self.uncertainty!r}"
@@ -259,28 +216,27 @@ class Measurement:
 
 @dataclass(frozen=True, slots=True)
 class EvaluationResult:
-    """What an evaluator returns for one request.
+    """The result of one evaluation, as k4opt checks and records it, made from what the
+    evaluator returned or raised (:func:`~k4opt.evaluation.conclude`).
 
     Build one with :meth:`valid`, :meth:`invalid` or :meth:`failed`. ``status`` separates
     three outcomes that are never collapsed into a number: ``valid`` (the evaluation ran and
     its result is scientifically usable), ``invalid`` (it ran, but the result is not usable, for
     example the evaluator's own checks failed) and ``failed`` (the execution failed); the last
     two need a ``message``. Measurements are independent of the status: an ``invalid`` result
-    may keep diagnostic values (hit counts of a configuration that violates a validity
-    condition), which an optimizer must not use as objectives, and a ``valid`` result may have
-    none (it only produced ``artifacts``; a problem that asks for a metric still requires it).
-    A missing measurement is simply absent: never ``0`` or ``inf``. Each metric is measured
-    once. ``artifacts`` names local output files that can be inputs of a later evaluation, each
-    named after :data:`OUTPUT_NAME`; whether they exist is not checked here (k4opt checks that
-    each is a file in the evaluator's ``workdir``, and hashes it). ``message`` explains the status.
-    ``provenance`` is JSON-compatible metadata that the evaluator chose to supply.
+    may keep values (hit counts of a configuration that violates a validity condition), which an
+    optimizer must not use as objectives. A measurement that its evaluator does not declare as a
+    metric is a diagnostic, for people to read. A missing measurement is simply absent: never ``0``
+    or ``inf``. Each metric is measured once. ``artifacts`` names local output files that can be
+    inputs of a later evaluation, each named after :data:`OUTPUT_NAME`; whether they exist is not
+    checked here (k4opt checks that each is a file in the evaluator's ``workdir``, and hashes it).
+    ``message`` explains the status.
     """
 
     status: Status
     measurements: tuple[Measurement, ...] = ()
     artifacts: Mapping[str, Path] = field(default_factory=lambda: FrozenMap({}))
     message: str | None = None
-    provenance: Mapping[str, Json] = field(default_factory=lambda: FrozenMap({}))
 
     @classmethod
     def valid(
@@ -288,11 +244,10 @@ class EvaluationResult:
         measurements: Sequence[Measurement] = (),
         *,
         artifacts: Mapping[str, Path] | None = None,
-        provenance: Mapping[str, Json] | None = None,
         message: str | None = None,
     ) -> EvaluationResult:
         """A scientifically usable result."""
-        return cls(Status.VALID, tuple(measurements), artifacts or {}, message, provenance or {})
+        return cls(Status.VALID, tuple(measurements), artifacts or {}, message)
 
     @classmethod
     def invalid(
@@ -301,10 +256,9 @@ class EvaluationResult:
         measurements: Sequence[Measurement] = (),
         *,
         artifacts: Mapping[str, Path] | None = None,
-        provenance: Mapping[str, Json] | None = None,
     ) -> EvaluationResult:
         """The evaluation ran but its result is not usable; say why. Diagnostics may be kept."""
-        return cls(Status.INVALID, tuple(measurements), artifacts or {}, message, provenance or {})
+        return cls(Status.INVALID, tuple(measurements), artifacts or {}, message)
 
     @classmethod
     def failed(
@@ -313,10 +267,9 @@ class EvaluationResult:
         measurements: Sequence[Measurement] = (),
         *,
         artifacts: Mapping[str, Path] | None = None,
-        provenance: Mapping[str, Json] | None = None,
     ) -> EvaluationResult:
         """The execution failed (crash, missing output); say what happened."""
-        return cls(Status.FAILED, tuple(measurements), artifacts or {}, message, provenance or {})
+        return cls(Status.FAILED, tuple(measurements), artifacts or {}, message)
 
     def __post_init__(self) -> None:
         try:
@@ -346,7 +299,6 @@ class EvaluationResult:
         object.__setattr__(self, "artifacts", _artifacts(self.artifacts))
         if self.message is not None and not isinstance(self.message, str):
             raise EvaluationContractError("message must be a string")
-        object.__setattr__(self, "provenance", _json_mapping(self.provenance, "provenance"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -387,12 +339,12 @@ class RoleInput:
     evaluator ``binding`` (``zz/zh.selection``), the evaluation of the candidate by ``binding``
     (``significance``, without a ``sample``), or the ``stage`` of ``sample`` (``zz/simulation``).
 
-    For an evaluation, ``measurements`` are those of its ``valid`` result, ``artifacts`` the files
-    it returned, by name, ``settings`` the settings it received and ``provenance`` what it
-    reported; for a stage, ``artifacts`` holds its file, by the stage's name, and ``provenance``
-    how it was made. ``events`` and ``seed`` are those of the stage the item was made from, and
-    ``properties`` those the problem gives ``sample``: k4opt only delivers them, so normalizing a
-    sample (a cross section times a luminosity, say) is the combined evaluator's own work.
+    For an evaluation, ``measurements`` are the metrics of its ``valid`` result, ``artifacts`` the
+    files it returned, by name, ``settings`` the settings it received; for a stage, ``artifacts``
+    holds its file, by the stage's name, and ``provenance`` how it was made. ``events`` and
+    ``seed`` are those of the stage the item was made from, and ``properties`` those the problem
+    gives ``sample``: k4opt only delivers them, so normalizing a sample (a cross section times a
+    luminosity, say) is the combined evaluator's own work.
     """
 
     sample: str | None = None
@@ -469,9 +421,8 @@ class EvaluationRecord:
     of the ``evaluate()`` call alone, measured with ``time.perf_counter()``, and ``None`` if the
     evaluator was not called; it is not CPU time, memory use or an estimate.
 
-    ``result.provenance`` is what the evaluator chose to report; ``candidate_key`` and
-    ``elapsed_seconds`` are what the framework observed. Neither is proof of the software
-    environment actually used.
+    ``candidate_key`` and ``elapsed_seconds`` are what the framework observed, no proof of the
+    software environment actually used.
     """
 
     request: EvaluationRequest
@@ -497,7 +448,7 @@ class EvaluationRecord:
             )
         if self.elapsed_seconds is None:
             return
-        if _real(self.elapsed_seconds, "elapsed_seconds") < 0:
+        if finite(self.elapsed_seconds, "elapsed_seconds") < 0:
             raise EvaluationContractError(
                 f"elapsed_seconds must not be negative, got {self.elapsed_seconds!r}"
             )

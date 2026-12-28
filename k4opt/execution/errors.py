@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import ClassVar
 
 from k4opt.errors import K4OptError
-from k4opt.evaluation.errors import ReaderUnavailable
 from k4opt.geometry.errors import GeometryIOError
 
 
@@ -110,15 +109,12 @@ def as_loss(error: Exception, where: str) -> Exception:
 
     The one rule every boundary of the execution applies, so that no failure of the machine is
     ever taken for a verdict on the candidate: a loss stays one; the filesystem or the machine
-    failing k4opt's work (an :class:`OSError`, a
-    :class:`~k4opt.geometry.GeometryIOError`) is an :class:`InfrastructureLossError`; the
-    EDM4hep reader that cannot be loaded here (:class:`~k4opt.evaluation.ReaderUnavailable`) an
-    :class:`EnvironmentLossError`. Anything else is what it is. ``where`` says whose work it was
-    (a task's label, the record of a candidate)."""
+    failing k4opt's work (an :class:`OSError`, a :class:`~k4opt.geometry.GeometryIOError`) is an
+    :class:`InfrastructureLossError` (what fails its EDM4hep reader is told apart where it reads,
+    ``inspected``). Anything else is what it is. ``where`` says whose work it was (a task's label,
+    the record of a candidate)."""
     if isinstance(error, LostError):
         return error
-    if isinstance(error, ReaderUnavailable):
-        return EnvironmentLossError(f"{where}: {error}")
     if isinstance(error, GeometryIOError):
         return InfrastructureLossError(f"{where}: {error}")
     if isinstance(error, OSError):

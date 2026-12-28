@@ -21,8 +21,9 @@ from k4opt.evaluation import (
     Declaration,
     EvaluationInvalid,
     EvaluationRequest,
+    conclude,
     load_evaluator,
-    result_from,
+    metric_units,
     with_defaults,
 )
 from k4opt.init import FILES, GITIGNORE, InitError, create_workspace
@@ -489,7 +490,7 @@ def measure(root: Path, monkeypatch: pytest.MonkeyPatch, *events: Event) -> Any:
         collections={"hits": COLLECTION, "particles": "MCParticles"},
         inputs={"simulation": file},
     )
-    return result_from(evaluator, evaluator.evaluate(request))
+    return conclude(evaluator.evaluate(request), metric_units(evaluator) or {})
 
 
 def event(*hits: tuple[float, float], converted: bool = False) -> Event:

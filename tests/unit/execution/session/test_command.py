@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import hashlib
 import io
 import json
@@ -18,7 +17,6 @@ from k4opt.errors import K4OptError
 from k4opt.evaluation import (
     EvaluationContractError,
     Quantity,
-    result_from,
 )
 from k4opt.execution import RunError
 from k4opt.execution.errors import UnfencedLossError
@@ -458,25 +456,6 @@ def test_the_command_reports_an_unloadable_evaluator_without_creating_anything(
     with pytest.raises(SystemExit) as exited:  # what is no BINDING=FILE:Class is a usage error
         main([*argv[:-1], "gone.py:Nope", "--dry-run"], stdout=io.StringIO(), stderr=io.StringIO())
     assert exited.value.code == 2 and "expected BINDING=FILE.py:Class" in capsys.readouterr().err
-
-
-def test_the_evaluator_provenance_is_saved_in_the_summary(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
-) -> None:
-    class Annotating(Spy):
-        def evaluate(self, request: Any) -> Any:
-            result = result_from(self, super().evaluate(request))
-            return dataclasses.replace(result, provenance={"selection": "barrel", "algo": [2, 1]})
-
-    outcome = run_candidate(
-        problem_file, [f"{RADIUS}=450.0"], tmp_path / "runs" / "a", evaluators=[Annotating()]
-    )
-    on_disk = json.loads(outcome.summary_path.read_text())
-    (evaluator,) = on_disk["samples"]["gamma"]["evaluations"].values()
-    assert evaluator["provenance"] == {"selection": "barrel", "algo": [2, 1]}
-    assert (
-        on_disk["samples"]["gamma"]["stages"]["simulation"]["returncode"] == 0
-    )  # the stage's record stays apart
 
 
 def test_the_preflight_request_has_the_conditions_the_evaluation_gets(

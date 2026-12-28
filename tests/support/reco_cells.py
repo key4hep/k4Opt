@@ -2,7 +2,7 @@
 the reconstruction stage for the framework's tests. Loaded from its file, as ``k4opt evaluate
 --evaluator`` loads one."""
 
-from k4opt.evaluation import Collection, Evaluator
+from k4opt.evaluation import Collection, Evaluator, Mean
 
 
 class RecoCells(Evaluator):
@@ -14,4 +14,4 @@ class RecoCells(Evaluator):
 
     def evaluate(self, request):
         cells = [len({hit.getCellID() for hit in event.hits}) for event in self.events(request)]
-        return {"ecal_barrel.mean_hit_cells": cells}
+        return {"ecal_barrel.mean_hit_cells": Mean(cells)}

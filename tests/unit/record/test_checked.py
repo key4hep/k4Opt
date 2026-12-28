@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from k4opt.evaluation import EvaluationRequest, EvaluationResult, Measurement
+from k4opt.evaluation import EvaluationRequest, Measurement, Returned, Value
 from k4opt.execution import EvaluationSession
 from k4opt.problem import MetricRef
 from k4opt.problem.plan import Kind, evaluator_task, stage_task
@@ -44,10 +44,8 @@ class Exact:
     version = "1"
     metrics = {EXACT: "1", SUM: "1"}
 
-    def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
-        return EvaluationResult.valid(
-            [Measurement(EXACT, BIG, "1", 3), Measurement(SUM, 0.1 + 0.2, "1")]
-        )
+    def evaluate(self, request: EvaluationRequest) -> Returned:
+        return {EXACT: Value(BIG, 3), SUM: 0.1 + 0.2}
 
 
 def diagnosed(tmp_path: Path, *extra: Any) -> EvaluationSession:
@@ -223,16 +221,16 @@ def test_an_evaluation_that_says_it_was_blocked_though_nothing_kept_it_is_refuse
     data = summary_of(session, 450.0, tmp_path / "run")
     entry = data["evaluations"]["test.cost"]
     blocked = {"status": "blocked", "message": "not run: geometry failed", "measurements": []}
-    entry |= blocked | {"workdir": None, "artifacts": {}, "provenance": {}, "log": None}
+    entry |= blocked | {"workdir": None, "artifacts": {}, "log": None}
     with pytest.raises(RecordError, match=r"'test\.cost' is blocked, but every task it reads"):
         CheckedRecord.from_summary(session.spec, data)
 
 
 def test_a_recorded_task_holds_no_mutable_measurements() -> None:
-    given = [Measurement(COST, 1)]
+    given = [Measurement(COST, 1, "1")]
     task = RecordedTask(evaluator_task(Cost.name), "valid", True, measurements=given)  # type: ignore[arg-type]
     given.clear()
-    assert task.measurements == (Measurement(COST, 1),) and task.succeeded
+    assert task.measurements == (Measurement(COST, 1, "1"),) and task.succeeded
     assert task.label == "test.cost"
 
 
@@ -265,19 +263,22 @@ def test_a_recorded_task_holds_no_mutable_measurements() -> None:
         ),
         (
             RecordedTask(
-                stage_task("simulation", "g"), "done", True, measurements=(Measurement(COST, 1),)
+                stage_task("simulation", "g"),
+                "done",
+                True,
+                measurements=(Measurement(COST, 1, "1"),),
             ),
             "it is a stage that is done, yet it measured",
         ),
         (
             RecordedTask(
-                evaluator_task("e"), "blocked", True, "x", measurements=(Measurement(COST, 1),)
+                evaluator_task("e"), "blocked", True, "x", measurements=(Measurement(COST, 1, "1"),)
             ),
             "it is a evaluator that is blocked, yet it measured",
         ),
         (
             RecordedTask(
-                evaluator_task("e"), "valid", True, measurements=(Measurement(COST, 1),) * 2
+                evaluator_task("e"), "valid", True, measurements=(Measurement(COST, 1, "1"),) * 2
             ),
             "it measured readout.cost twice",
         ),
@@ -295,7 +296,7 @@ def test_a_task_that_ran_or_reused_an_output_as_recorded_holds_up() -> None:
         RecordedTask(stage_task("simulation", "g"), "done", True, elapsed_seconds=0.0, reused=True),
         RecordedTask(stage_task("simulation", "g"), "failed", True, "x", 2.0, PeakMemory(1, 2)),
         RecordedTask(
-            evaluator_task("e"), "invalid", False, "x", measurements=(Measurement(COST, 1),)
+            evaluator_task("e"), "invalid", False, "x", measurements=(Measurement(COST, 1, "1"),)
         ),
         RecordedTask(evaluator_task("e"), "blocked", True, "not run: g/simulation failed"),
     ):

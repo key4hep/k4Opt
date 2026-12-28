@@ -67,10 +67,16 @@ def _role_input(
     if item.evaluator is not None:
         record = result.record
         assert record is not None  # every evaluation has one
+        (declared,) = (
+            bound.declaration
+            for bound in prepared.binding.evaluators
+            if bound.entry.binding == item.evaluator
+        )
+        metrics = declared.metrics or {}  # what else it measured is a diagnostic, for people
         return RoleInput(
             item.sample,
             binding=item.evaluator,
-            measurements=record.result.measurements,
+            measurements=tuple(m for m in record.result.measurements if m.metric in metrics),
             artifacts={
                 name: portable_artifact(artifact, root) for name, artifact in result.made.items()
             },
@@ -78,7 +84,6 @@ def _role_input(
             seed=record.request.seed,
             properties=properties,
             settings=record.request.settings,
-            provenance=record.result.provenance,
         )
     assert item.stage is not None
     assert item.sample is not None
