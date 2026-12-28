@@ -109,7 +109,8 @@ def measure(
                 _sample(key, read.stage, each, events[name].get(key)) for key, each in items.items()
             )
             if len(events[name]) == len(items):  # an event has them by the names of the class
-                names = {key: key for key in read.collections} | names
+                unnamed = [key for key, each in read.collections.items() if each.default is None]
+                names = {key: key for key in unnamed} | names
     request = EvaluationRequest(
         settings=values,
         collections=collection_names(cls, names),

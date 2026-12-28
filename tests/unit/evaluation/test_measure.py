@@ -9,6 +9,7 @@ import pytest
 
 from k4opt.evaluation import (
     CandidateRejected,
+    Collection,
     Efficiency,
     EvaluationContractError,
     EvaluationResult,
@@ -87,6 +88,21 @@ def test_a_made_up_event_holds_what_one_of_a_file_would() -> None:
         measure(Careless, inputs={"events": [Event(hits=[])]})
     with pytest.raises(EvaluationContractError, match=r"event 1 lacks .* hits, .* as hits=\[\]"):
         measure(Cells, inputs={"events": [Event(hits=[]), Event()]})
+
+
+def test_a_made_up_event_leaves_a_collection_the_name_it_has_by_default() -> None:
+    class Named(Evaluator):
+        name, version = "demo.named", "1"
+        events = Events(
+            "simulation", hits="CalorimeterHit", particles=Collection("MCParticle", "P")
+        )
+        metrics = {"n": "1"}
+
+        def evaluate(self) -> dict[str, float]:
+            assert dict(self.events.collections) == {"hits": "hits", "particles": "P"}
+            return {"n": 1}
+
+    assert measure(Named, inputs={"events": [Event(hits=[], particles=[])]}).status == "valid"
 
 
 def test_a_verdict_is_a_result_and_a_rejection_or_a_mistake_is_raised() -> None:
