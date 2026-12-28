@@ -244,6 +244,28 @@ def test_a_parameter_may_set_what_metrics_for_does_not_read(
     assert outcome.summary["status"] == "valid"
 
 
+@pytest.mark.parametrize("copied", [copy.deepcopy, copy.copy, lambda settings: settings])
+def test_metrics_for_may_change_the_values_it_gets(
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, copied: Any
+) -> None:
+    class Sorting(AtEnergies):
+        settings = {"energies": [20, 10]}
+
+        @classmethod
+        def metrics_for(cls, settings: dict[str, Any]) -> dict[str, str]:
+            energies = copied(settings)["energies"]
+            energies.sort()
+            return {label(e): "%" for e in energies}
+
+    doc = yaml.safe_load(problem_file.read_text())
+    doc["evaluators"]["test.at_energies"] = {}
+    problem_file.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    with EvaluationSession.open(problem_file, [cell_count(), Sorting]) as session:
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    assert outcome.summary["status"] == "valid"
+    assert Sorting.settings == {"energies": [20, 10]}
+
+
 def test_a_missing_setting_is_said_before_metrics_for_misses_it(problem_file: Path) -> None:
     class Needed(AtEnergies):
         settings = {"energies": Setting(list, about="Energies to report at"), "cut": 1.0}

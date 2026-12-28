@@ -28,6 +28,7 @@ import inspect
 import keyword
 import re
 from collections.abc import Iterator, Mapping
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -286,12 +287,17 @@ def metric_units(
 class _Watched(Mapping[str, object]):
     """The settings of a binding as ``metrics_for`` gets them: ``varied`` are those a parameter
     sets, each with its parameter. Reading one is noted (``read``), also where the evaluator
-    catches the error, and refused. It cannot be changed, so a copy of it is itself, and what is
-    read of the copy is noted too."""
+    catches the error or reads a copy, and refused. The values are copies: changing one changes no
+    default of the evaluator."""
 
-    def __init__(self, settings: Mapping[str, object], varied: Mapping[str, str]) -> None:
-        self._settings, self._varied = {**settings, **varied}, varied
-        self.read: dict[str, None] = {}
+    def __init__(
+        self,
+        settings: Mapping[str, object],
+        varied: Mapping[str, str],
+        read: dict[str, None] | None = None,
+    ) -> None:
+        self._settings, self._varied = deepcopy({**settings, **varied}), varied
+        self.read = {} if read is None else read
 
     def __getitem__(self, key: str) -> object:
         if key in self._varied:
@@ -299,11 +305,8 @@ class _Watched(Mapping[str, object]):
             raise EvaluationContractError(f"{key} has no value before a candidate")
         return self._settings[key]
 
-    def __copy__(self) -> _Watched:
-        return self
-
     def __deepcopy__(self, memo: object) -> _Watched:
-        return self
+        return _Watched(self._settings, self._varied, self.read)
 
     def __iter__(self) -> Iterator[str]:
         return iter(self._settings)
