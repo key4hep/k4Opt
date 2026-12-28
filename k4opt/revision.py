@@ -20,7 +20,7 @@ import shutil
 import subprocess
 import tempfile
 import urllib.parse
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -381,9 +381,8 @@ def _way(path: str, top: Path) -> list[str]:
     return [*(link for link in links if Path(link).is_relative_to(top)), at]
 
 
-def source_digest(directory: Path, without: Collection[str] = ()) -> str:
-    """SHA-256 over the relative path and the content of every ``.py`` file below ``directory``,
-    but for those in the directories ``without`` directly in it.
+def source_digest(directory: Path) -> str:
+    """SHA-256 over the relative path and the content of every ``.py`` file below ``directory``.
 
     Equal for two copies of the same files wherever they are; any edit, added or renamed file
     changes it. Raises the :class:`OSError` of a filesystem that fails to list a directory of it,
@@ -391,6 +390,16 @@ def source_digest(directory: Path, without: Collection[str] = ()) -> str:
     digest, read as files that changed (:meth:`pathlib.Path.rglob` leaves a directory out so).
     A directory or a file that went while it is walked is one that changed, as ever.
     """
+    return _digest(_sources(directory))
+
+
+def _digest(files: Mapping[str, str]) -> str:
+    canonical = json.dumps(dict(sorted(files.items())), separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(canonical.encode("ascii")).hexdigest()
+
+
+def _sources(directory: Path) -> dict[str, str]:
+    """The SHA-256 of every ``.py`` file below ``directory``, by its relative path."""
 
     def refuse(error: OSError) -> None:
         if is_io_failure(error):
@@ -399,8 +408,6 @@ def source_digest(directory: Path, without: Collection[str] = ()) -> str:
     files: dict[str, str] = {}
     for top, directories, names in os.walk(directory, onerror=refuse):
         directories.sort()
-        if top == str(directory):
-            directories[:] = [name for name in directories if name not in without]
         for name in names:
             path = Path(top, name)
             if not name.endswith(".py") or not is_file(path):
@@ -412,11 +419,16 @@ def source_digest(directory: Path, without: Collection[str] = ()) -> str:
                     raise
                 continue  # went as it was found
             files[path.relative_to(directory).as_posix()] = hashlib.sha256(data).hexdigest()
-    canonical = json.dumps(dict(sorted(files.items())), separators=(",", ":"), ensure_ascii=True)
-    return hashlib.sha256(canonical.encode("ascii")).hexdigest()
+    return files
 
 
 @functools.cache
+def _own_sources() -> Mapping[str, str]:
+    """The files of the k4opt package, read once, so that all that is said of them is of one
+    moment."""
+    return _sources(Path(__file__).parent)
+
+
 def code_fingerprint() -> str:
     """The :func:`source_digest` of the k4opt package, taken once per process.
 
@@ -427,7 +439,7 @@ def code_fingerprint() -> str:
     only narrows the gap to the files' state at that moment, and :func:`code_unchanged` tells
     when the files have moved on.
     """
-    return source_digest(Path(__file__).parent)
+    return _digest(_own_sources())
 
 
 NO_STAGE_CODE = ("hub", "init", "optimization", "publication", "visualization")
@@ -435,12 +447,12 @@ NO_STAGE_CODE = ("hub", "init", "optimization", "publication", "visualization")
 and what is made of the results. A new component counts as code of the stages until it is here."""
 
 
-@functools.cache
 def stage_fingerprint() -> str:
-    """The :func:`source_digest` of the part of k4opt that can change what a stage makes, taken
-    when :func:`code_fingerprint` is: a change of the rest (a plot, an export, a strategy) leaves a
+    """As :func:`code_fingerprint`, and of the same files as it read, for the part of k4opt that can
+    change what a stage makes: a change of the rest (a plot, an export, a strategy) leaves a
     simulation what it was, to be reused."""
-    return source_digest(Path(__file__).parent, without=NO_STAGE_CODE)
+    files = _own_sources().items()
+    return _digest({name: sha for name, sha in files if name.split("/")[0] not in NO_STAGE_CODE})
 
 
 def code_unchanged() -> bool:

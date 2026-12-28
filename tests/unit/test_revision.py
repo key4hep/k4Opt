@@ -12,7 +12,6 @@ import pytest
 import k4opt
 from k4opt import geometry, revision
 from k4opt.revision import (
-    NO_STAGE_CODE,
     GitInfo,
     Origin,
     checkout_of,
@@ -52,15 +51,34 @@ def test_an_edit_a_new_file_or_a_rename_changes_the_digest(tmp_path: Path) -> No
     assert len({before, edited, added, renamed}) == 4
 
 
-def test_the_code_of_the_stages_leaves_out_only_what_no_stage_runs(tmp_path: Path) -> None:
-    files = {f"{at}/a.py": "x = 1\n" for at in ("pkg", "pkg/hub", "pkg/ddsim", "pkg/ddsim/hub")}
-    package = write_tree(tmp_path, files) / "pkg"
-    before = source_digest(package, without=("hub",))
-    (package / "hub" / "a.py").write_text("x = 2\n")
-    assert source_digest(package, without=("hub",)) == before != source_digest(package)
-    (package / "ddsim" / "hub" / "a.py").write_text("x = 2\n")  # only one directly in it
-    assert source_digest(package, without=("hub",)) != before
-    assert stage_fingerprint() == source_digest(Path(k4opt.__file__).parent, NO_STAGE_CODE)
+def test_the_code_of_the_stages_is_that_of_the_same_moment_without_what_no_stage_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = ("revision.py", "hub/a.py", "ddsim/a.py", "ddsim/hub/a.py")
+    package = write_tree(tmp_path, {f"pkg/{name}": "x = 1\n" for name in files}) / "pkg"
+    monkeypatch.setattr(revision, "__file__", str(package / "revision.py"))
+
+    def identified() -> tuple[str, str]:
+        revision._own_sources.cache_clear()
+        return code_fingerprint(), stage_fingerprint()
+
+    try:
+        whole, stages = identified()
+        (package / "hub" / "a.py").write_text("x = 2\n")
+        assert identified()[0] != whole and identified()[1] == stages
+        (package / "ddsim" / "hub" / "a.py").write_text("x = 2\n")  # another directory hub
+        assert identified()[1] != stages
+
+        revision._own_sources.cache_clear()
+        whole = code_fingerprint()
+        (package / "ddsim" / "a.py").write_text("x = 2\n")  # edited before the other is asked for
+        edited = stage_fingerprint()
+        assert not code_unchanged()
+        (package / "ddsim" / "a.py").write_text("x = 1\n")
+        assert code_unchanged()
+        assert identified() == (whole, edited)
+    finally:
+        revision._own_sources.cache_clear()
 
 
 def test_the_running_code_is_identified_by_its_files() -> None:

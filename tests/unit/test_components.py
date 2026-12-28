@@ -35,9 +35,13 @@ def imports(path: Path) -> list[str]:
     """Every module ``path`` imports from k4opt, by its dotted name."""
     found = []
     for node in ast.walk(ast.parse(path.read_text())):
-        if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("k4opt"):
-            found.append(node.module)
-            found += [f"{node.module}.{alias.name}" for alias in node.names]
+        if isinstance(node, ast.ImportFrom):
+            package = ("k4opt", *path.relative_to(PACKAGE).parent.parts)
+            above = package[: len(package) + 1 - node.level] if node.level else ()
+            module = ".".join([*above, *filter(None, [node.module])])
+            if module.split(".")[0] == "k4opt":
+                found.append(module)
+                found += [f"{module}.{alias.name}" for alias in node.names]
         elif isinstance(node, ast.Import):
             found += [alias.name for alias in node.names if alias.name.startswith("k4opt")]
     return found
@@ -115,3 +119,14 @@ def test_only_the_optuna_strategy_imports_optuna() -> None:
         and path.relative_to(PACKAGE).as_posix() != "optimization/_optuna.py"
     ]
     assert wrong == []
+
+
+def test_a_relative_import_is_seen_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(globals(), "PACKAGE", tmp_path)
+    (tmp_path / "execution").mkdir()
+    for name in ("a.py", "__init__.py"):
+        (path := tmp_path / "execution" / name).write_text(
+            "from ..hub import x\nfrom . import b\nfrom .c import d\nfrom .. import e\n"
+        )
+        found = ["k4opt.hub", "k4opt.execution", "k4opt.execution.c", "k4opt"]
+        assert [each for each in imports(path) if each in found] == found
