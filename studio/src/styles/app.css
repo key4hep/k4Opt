@@ -1803,6 +1803,13 @@ button.recipe .icon {
   .figure:fullscreen .plot {
     flex: 1;
   }
+  /* the row has the height, not the plot: the title beside it has to fit in, too */
+  .figure:not(:fullscreen) .view[data-view="scatter"] {
+    grid-template-rows: max(340px, 52dvh) auto;
+  }
+  .view[data-view="scatter"] > .plot {
+    height: auto;
+  }
 }
 
 /* What a problem writes into its geometry: on the page of the Hub and in the details of the map */

@@ -226,6 +226,59 @@ test("the titles of the axes are beside them, in the middle", async ({ page }) =
   }
 });
 
+for (const size of [
+  { width: 420, height: 850 },
+  { width: 850, height: 420 },
+])
+  test(`the plot fits a narrow screen of ${size.width} by ${size.height}`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await page.getByRole("button", { name: "Full screen" }).click();
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement !== null)).toBe(true);
+    // the plot, what is under it, and nothing left over or on top of each other
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const of = (name: string) =>
+            document.querySelector(`.figure ${name}`)?.getBoundingClientRect() ?? new DOMRect();
+          const [view, plot, under] = [of(".view"), of(".plot"), of(".under")];
+          const drawn = of(".plot .main-svg");
+          return [
+            Math.abs(plot.bottom - under.top) < 1,
+            Math.abs(under.bottom - view.bottom) < 1,
+            Math.abs(drawn.height - plot.height) < 1,
+            view.bottom <= window.innerHeight,
+          ];
+        }),
+      )
+      .toEqual([true, true, true, true]);
+  });
+
+test("a title longer than its axis is cut, and still chooses what the axis shows", async ({
+  page,
+}) => {
+  const title = page.getByLabel("Vertical axis");
+  for (const size of [
+    { width: 1440, height: 620 },
+    { width: 420, height: 850 },
+  ]) {
+    await page.setViewportSize(size);
+    const plot = page.locator(".plot");
+    const before = await plot.boundingBox();
+    await title.evaluate((select: HTMLSelectElement) => {
+      const option = select.selectedOptions[0];
+      if (option) option.textContent = "a very long name ".repeat(12);
+    });
+    await expect.poll(async () => (await title.boundingBox())?.height).toBeGreaterThan(150);
+    const [at, now] = [await title.boundingBox(), await plot.boundingBox()];
+    expect(now?.height).toBe(before?.height);
+    expect(at?.height).toBeLessThan(now?.height ?? 0);
+  }
+  await title.selectOption("trial");
+  await expect(title).toHaveValue("trial");
+  await expect(title).toHaveAttribute("title", "Trial");
+  await expect(page.locator(".plot")).toHaveAttribute("aria-label", /^Trial against /);
+});
+
 test("the figure fills the screen, and is downloaded as an image", async ({ page }) => {
   const width = async () => (await page.locator(".plot").boundingBox())?.width ?? 0;
   const before = await width();
