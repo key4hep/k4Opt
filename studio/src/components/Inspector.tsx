@@ -189,6 +189,27 @@ function Details(props: Pick<Props, "level" | "rerun" | "onSelect" | "onGo"> & {
         </Section>
       )}
 
+      {trial.others.length > 0 && (
+        <section className="fold">
+          <details>
+            <summary>
+              <h3>Also measured</h3> <span>{trial.others.length}</span>
+            </summary>
+            {trial.others.map((each) => (
+              <Row
+                key={each.label}
+                name={each.called}
+                hint={each.label}
+                value={number(each.value, each.unit, each.uncertainty)}
+              >
+                {each.about}
+                {isExact && <span className="exact">{noteOf(each, true)}</span>}
+              </Row>
+            ))}
+          </details>
+        </section>
+      )}
+
       {troubled.length > 0 && (
         <Section title="Did not succeed">
           {troubled.map((task) => (

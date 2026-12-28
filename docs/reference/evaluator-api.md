@@ -256,7 +256,7 @@ Sampling calorimeters whose readout also records the passive material.
 | the rest | Free: the method, equations, references. |
 
 Types, units, limits and defaults stand in the class alone. The title, the first paragraph and the lines
-of the metrics are recorded when a study starts. Changing the file changes no result
+of the metrics and diagnostics are recorded when a study starts. Changing the file changes no result
 and does not keep a study from resuming. A mistake in it, such as a name the class does not
 have, is a warning when a study starts and an error in k4OptHub.
 

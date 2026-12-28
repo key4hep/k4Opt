@@ -47,6 +47,13 @@ export interface ObjectiveValue {
   uncertainty: number | null;
 }
 
+/** What an evaluator measured, whether or not the study judges by it. */
+export interface Measurement extends ObjectiveValue {
+  called: string;
+  /** What it is in words, from the evaluator's Markdown file. */
+  about: string | null;
+}
+
 export interface Limit {
   called: string;
   bound: string;
@@ -76,6 +83,8 @@ export interface Trial {
   candidate: Map<string, Scalar>;
   objectives: Map<string, ObjectiveValue>;
   limits: Limit[];
+  /** What was measured beside the objectives and what the limits are on. */
+  others: Measurement[];
   seconds: number | null;
   message: string | null;
   tasks: Task[];
@@ -278,8 +287,9 @@ export function readResults(data: unknown): Results {
   );
 
   const evaluators = new Set(Object.keys(fields(problem.evaluators ?? {}, "problem.evaluators")));
+  const words = wordsOf(fields(study.implementations ?? {}, "implementations"));
   const trials = list(form.trials, "trials").map((t, i) =>
-    trial(t, i, calledConstraints, evaluators),
+    trial(t, i, { calledConstraints, calledSamples, evaluators, words }),
   );
   if (new Set(trials.map((t) => t.number)).size !== trials.length)
     refuse("trials", "holds two trials of one number");
@@ -404,12 +414,76 @@ function strategy(value: unknown): string {
   return sampler === null ? name : `${name}, ${text(sampler.name, "strategy.sampler.name")}`;
 }
 
-function trial(
-  value: unknown,
-  index: number,
-  calledConstraints: Map<string, string>,
-  evaluators: Set<string>,
-): Trial {
+/** What each evaluator says of its metrics and diagnostics; a name may end with `*`. */
+type Words = Map<string, [name: string, about: string][]>;
+
+function wordsOf(implementations: Fields): Words {
+  return new Map(
+    Object.entries(implementations).map(([binding, value]) => {
+      const at = `the description of ${binding}`;
+      const said = fields(fields(value, binding).description ?? {}, at);
+      const lines = [said.metrics, said.diagnostics].flatMap((held) =>
+        Object.entries(fields(held ?? {}, at)).map(([name, about]): [string, string] => [
+          name,
+          text(about, at),
+        ]),
+      );
+      return [binding, lines];
+    }),
+  );
+}
+
+const aboutOf = (words: Words, binding: string, metric: string) => {
+  const lines = words.get(binding) ?? [];
+  const fits = (name: string) => name.endsWith("*") && metric.startsWith(name.slice(0, -1));
+  return (lines.find(([name]) => name === metric) ?? lines.find(([name]) => fits(name)))?.[1];
+};
+
+/** What the evaluations of a trial, its `tasks`, measured, but for what is in `judged`. */
+function othersOf(tasks: Fields, judged: Set<string>, study: StudyNames, at: string) {
+  const found = Object.entries(tasks).flatMap(([task, entry]) => {
+    const split = task.lastIndexOf("/");
+    const sample = split < 0 ? null : task.slice(0, split);
+    const measurements = fields(entry, `${at}'s task ${task}`).measurements ?? [];
+    return list(measurements, `${at}'s ${task}'s measurements`).map((each) => {
+      const held = fields(each, `${at}'s ${task}'s measurement`);
+      const metric = text(held.metric, `${at}'s ${task}'s metric`);
+      const label = `${task}/${metric}`;
+      return {
+        label,
+        metric,
+        sample,
+        title: null,
+        value: finite(held.value, `${at}'s ${label}`),
+        unit: optional(held.unit, `${at}'s ${label}'s unit`, text),
+        uncertainty: optional(held.uncertainty, `${at}'s ${label}'s uncertainty`, finite),
+        about: aboutOf(study.words, task.slice(split + 1), metric) ?? null,
+      };
+    });
+  });
+  const called = measured(found, study.calledSamples);
+  return found
+    .filter(({ label }) => !judged.has(label))
+    .map(({ label, value, unit, uncertainty, about }) => ({
+      label,
+      called: called.get(label) ?? label,
+      value,
+      unit,
+      uncertainty,
+      about,
+    }));
+}
+
+/** What the trials of a study are read with. */
+interface StudyNames {
+  calledConstraints: Map<string, string>;
+  calledSamples: Map<string, string>;
+  evaluators: Set<string>;
+  words: Words;
+}
+
+function trial(value: unknown, index: number, study: StudyNames): Trial {
+  const { calledConstraints, evaluators } = study;
   const held = fields(value, `trials[${index}]`);
   const n = finite(held.number, `trials[${index}]'s number`);
   if (!Number.isInteger(n) || n < 0) refuse(`trials[${index}]`, "has no trial number");
@@ -418,6 +492,8 @@ function trial(
   const objectives = optional(assessment?.objectives, `${at}'s objectives`, list) ?? [];
   const limits = optional(assessment?.limits, `${at}'s limits`, list) ?? [];
   const record = optional(held.record, `${at}'s record`, fields);
+  const tasks = fields(held.tasks, `${at}'s tasks`);
+  const judged = [...objectives, ...limits].map((each) => labelOf(fields(each, at), at));
   return {
     number: n,
     outcome: text(held.outcome, `${at}'s outcome`),
@@ -452,9 +528,10 @@ function trial(
         satisfied: optional(l.satisfied, `${at}'s ${name}'s satisfied`, flag),
       };
     }),
+    others: othersOf(tasks, new Set(judged), study, at),
     seconds: optional(held.elapsed_seconds, `${at}'s elapsed_seconds`, finite),
     message: optional(held.message, `${at}'s message`, text),
-    tasks: Object.entries(fields(held.tasks, `${at}'s tasks`)).map(([name, entry]) => {
+    tasks: Object.entries(tasks).map(([name, entry]) => {
       const t = fields(entry, `${at}'s task ${name}`);
       return {
         label: name,

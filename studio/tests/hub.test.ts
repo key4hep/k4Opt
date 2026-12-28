@@ -721,7 +721,15 @@ describe("what is said of an entry", () => {
 
     // a setting says what to write for its type
     const wanted = (type: string) => {
-      const setting = { name: "s", type, unit: null, default: null, about: null, required: true };
+      const setting = {
+        name: "s",
+        type,
+        unit: null,
+        default: null,
+        about: null,
+        required: true,
+        limits: {},
+      };
       const catalog = readHub(changed((made) => (made.evaluators[0].settings = [setting])));
       return of(catalog.evaluators[0]?.key ?? "", catalog).text;
     };
@@ -943,6 +951,17 @@ describe("an evaluator that a study ran", () => {
     expect(found.get(codeOf(sha256, name, ["a".repeat(64)]))).toBe(key);
     expect(found.get(codeOf(sha256, name, ["b".repeat(64)]))).toBeUndefined();
     expect(found.get(codeOf(sha256, name))).toBeUndefined();
+  });
+
+  it("says what values its settings take", () => {
+    const { settings } = written.evaluators[0] as Any;
+    const read = (limits: Any) =>
+      readHub(changed((catalog) => (catalog.evaluators[0].settings[0].limits = limits)))
+        .evaluators[0]?.settings[0]?.limits;
+    expect(settings[0].limits).toEqual({ min: 0 });
+    expect(hub.evaluators[0]?.settings[0]?.limits).toBe("at least 0");
+    expect(read({ max: 1, above: 0 })).toBe("at most 1, above 0");
+    expect(read({})).toBe("");
   });
 
   it("is searched for by what it says of itself and its metrics", () => {

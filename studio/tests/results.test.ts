@@ -113,6 +113,42 @@ describe.each([
   });
 });
 
+describe("what was measured beside the objectives", () => {
+  const measurement = (metric: string) => ({ metric, value: 2, unit: "mm", uncertainty: 0.5 });
+
+  it("is listed with its words, but not what the study judges by", () => {
+    const data = copy();
+    const { measurements } = data.trials[0].tasks["test.trade_off"];
+    measurements.push(measurement("width"), measurement("width_at_10gev"), measurement("lost"));
+    data.study.implementations["test.trade_off"].description = {
+      title: null,
+      summary: null,
+      metrics: { width: "The width" },
+      diagnostics: { "width_*": "The width at this energy" },
+    };
+    const [trial, next] = readResults(data).trials;
+    expect(trial?.others.map(({ called, about }) => [called, about])).toEqual([
+      ["width", "The width"],
+      ["width_at_10gev", "The width at this energy"],
+      ["lost", null],
+    ]);
+    expect(trial?.others[0]).toMatchObject({ value: 2, unit: "mm", uncertainty: 0.5 });
+    expect(next?.others).toEqual([]); // each trial has its own
+  });
+
+  it("says the sample where two samples measure the same", () => {
+    const data: Any = structuredClone(quickstart);
+    const { tasks } = data.trials[0];
+    tasks["gamma_10gev/calo.photon"].measurements.push(measurement("width"));
+    tasks["gamma_50gev/calo.photon"] = structuredClone(tasks["gamma_10gev/calo.photon"]);
+    const names = readResults(data).trials[0]?.others.map(({ called }) => called);
+    expect(names?.filter((name) => name.startsWith("width"))).toEqual([
+      expect.stringMatching(/^width · /),
+      "width · gamma_50gev",
+    ]);
+  });
+});
+
 describe("a file that is no export Studio reads", () => {
   const refused = (change: (data: Any) => void) => {
     const data = copy();

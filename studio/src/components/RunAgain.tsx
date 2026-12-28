@@ -36,7 +36,7 @@ export function RunAgain(props: { level: Level; trial: Trial; rerun: Rerun }) {
     };
   }, [isOpen, rerun]);
   return (
-    <section className="run-again">
+    <section className="fold run-again">
       <details open={isOpen} onToggle={(event) => setOpen(event.currentTarget.open)}>
         <summary>
           <h3>Run this trial yourself</h3>

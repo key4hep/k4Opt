@@ -523,8 +523,11 @@ a.hub-label:hover {
   font-size: 12px;
   font-weight: 400;
 }
-.hub-table td code {
+.hub-table td :is(code, small) {
   color: var(--muted);
+}
+.hub-table td small {
+  display: block;
 }
 .hub-fold > summary {
   padding: 8px 0;
