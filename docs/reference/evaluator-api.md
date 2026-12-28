@@ -115,7 +115,7 @@ return {
 | Value | Meaning |
 | --- | --- |
 | `Mean(values)` | The unweighted mean, with its standard error `s/√N`. A single value has no uncertainty. Weighted events need a `Value` with your own estimate. |
-| `Efficiency(passed)` | The fraction that is `True`, for a metric with the unit `"1"`, with the standard deviation of the efficiencies these counts allow ([Ullrich and Xu](https://arxiv.org/abs/physics/0701199)). It is close to `√(p(1−p)/N)`, but not zero when every event passes, or none. |
+| `Efficiency(passed)` | The fraction that is `True`, for a metric with the unit `"1"`, with the standard deviation of the efficiencies these counts allow (a Beta distribution with a flat prior, see [Casadei, JINST 7 (2012) P08021](https://arxiv.org/abs/0908.0130)). It is close to `√(p(1−p)/N)`, but not zero when every event passes, or none. |
 | `Value(value, uncertainty)` | Your own estimate. |
 | a number | No uncertainty is stated, which does not mean that it is zero. |
 

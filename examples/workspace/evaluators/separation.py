@@ -40,8 +40,8 @@ def cut_bin(signal, efficiency):
 
 def counted(passed, total):
     """The mean and the variance of what the true efficiency may be after ``passed`` of ``total``
-    events, each efficiency as likely before them (a Beta distribution; T. Ullrich and Z. Xu,
-    physics/0701199)."""
+    events, each efficiency as likely before them (a Beta distribution; D. Casadei,
+    JINST 7 (2012) P08021)."""
     a, b = passed + 1.0, total - passed + 1.0
     return a / (a + b), a * b / ((a + b) ** 2 * (a + b + 1))
 

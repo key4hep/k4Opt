@@ -47,8 +47,8 @@ class Efficiency:
     """The fraction of ``passed``, ``True`` or ``False`` for each event, that is ``True``.
 
     Its uncertainty is the standard deviation of what the true efficiency may be after these
-    counts, each efficiency as likely before them (a Beta distribution; T. Ullrich and Z. Xu,
-    physics/0701199). It is ``sqrt(p (1 - p) / N)`` where both counts are large, and not zero
+    counts, each efficiency as likely before them (a Beta distribution; D. Casadei,
+    JINST 7 (2012) P08021). It is ``sqrt(p (1 - p) / N)`` where both counts are large, and not zero
     where all passed or none did."""
 
     passed: Iterable[bool]
