@@ -12,7 +12,7 @@ import pytest
 import yaml
 
 from k4opt.cli import main
-from k4opt.evaluation import Quantity
+from k4opt.evaluation import Setting
 from k4opt.execution import RunOutcome
 from k4opt.geometry import GeometrySource
 from k4opt.optimization import evaluate as evaluate_study
@@ -25,8 +25,8 @@ from k4opt.problem.plan import Judging
 from tests.support import simulation
 from tests.support.evaluators import (
     CELL_COUNT,
+    Log,
     cell_count,
-    implementations,
     toy_significance,
     yields,
 )
@@ -55,7 +55,7 @@ def run_candidate(
     evaluator unless the test passes ``evaluators`` of its own (classes, or instances to watch);
     ``inputs`` as ``SAMPLE/STAGE=FILE`` strings. The other ``changes`` are those of
     :func:`k4opt.optimization.evaluate`."""
-    changes["implementations"] = implementations(*changes.pop("evaluators", [cell_count()]))
+    changes["implementations"] = changes.pop("evaluators", [cell_count()])
     study = load_study(evaluation_study(problem, changes.pop("events", None)))
     values = parse_candidate(study.problem, assignments)
     inputs = parse_inputs(changes.pop("inputs", [])) or None  # as k4opt evaluate reads them
@@ -148,22 +148,16 @@ def evaluate(*argv: str) -> tuple[int, str, str]:
 
 
 class Spy(cell_count()):  # type: ignore[misc]
-    """The test evaluator, recording the requests of check() and evaluate() (watched, see
-    :func:`~tests.support.evaluators.implementations`)."""
+    """The test evaluator, recording the requests of check() and evaluate(); see
+    :func:`~tests.support.evaluators.fresh`."""
 
     # the candidate's radius, where the problem sets it (spied())
-    settings: dict[str, Any] = {RADIUS: Quantity("mm", default=0.0)}
+    radius: float = Setting(0.0, unit="mm")
+    checked = Log()
+    evaluated = Log()
 
-    def __init__(self) -> None:
-        self.checked: list[Any] = []
-        self.evaluated: list[Any] = []
-
-    @classmethod
-    def check(cls, request: Any) -> None:
-        watched = getattr(cls, "watched", None)
-        if watched is not None:
-            watched.checked.append(request)
-        super().check(request)
+    def check(self, request: Any) -> None:
+        self.checked.append(request)
 
     def evaluate(self, request: Any) -> Any:
         self.evaluated.append(request)

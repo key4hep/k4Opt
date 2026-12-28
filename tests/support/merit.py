@@ -9,15 +9,13 @@ class Merit(Evaluator):
     name = "test.merit"
     version = "1"
     roles = {"significance": Role(metrics=["expected_significance"])}
-    settings = {"weight": float}
+    weight: float
     metrics = {"merit": "1"}
 
     def evaluate(self, request):
         (item,) = request.roles["significance"]
         assert (item.sample, item.events, dict(item.properties)) == (None, None, {})
-        return {
-            "merit": request.settings["weight"] * item.measurement("expected_significance").value
-        }
+        return {"merit": self.weight * item.measurement("expected_significance").value}
 
 
 class Total(Evaluator):

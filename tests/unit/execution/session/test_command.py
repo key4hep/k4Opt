@@ -16,7 +16,8 @@ from k4opt.cli import main
 from k4opt.errors import K4OptError
 from k4opt.evaluation import (
     EvaluationContractError,
-    Quantity,
+    Evaluator,
+    Setting,
 )
 from k4opt.execution import RunError
 from k4opt.execution.errors import UnfencedLossError
@@ -31,6 +32,7 @@ from k4opt.record import SUMMARY_NAME
 from tests.support import simulation
 from tests.support.evaluators import (
     cell_count,
+    fresh,
 )
 from tests.support.problems import EVENTS, SEED, add_targets
 from tests.support.simulation import events_with
@@ -225,7 +227,7 @@ def test_a_dry_run_shows_a_setting_with_the_samples_it_is_of(
     problem_file.write_text(yaml.safe_dump(doc, sort_keys=False))
 
     class Thresholded(cell_count()):  # type: ignore[misc]
-        settings = {"threshold": Quantity("GeV")}
+        threshold: float = Setting(unit="GeV")
 
     study = load_study(evaluation_study(problem_file))
     values = parse_candidate(study.problem, [f"{RADIUS}=450", "threshold=70"])
@@ -255,14 +257,13 @@ def test_a_setting_a_parameter_cannot_set_names_that_parameter(
     problem_file.write_text(yaml.safe_dump(doc))
 
     class Thresholded(cell_count()):  # type: ignore[misc]
-        settings = {"threshold": Quantity("GeV")}
+        threshold: float = Setting(unit="GeV")
 
     with pytest.raises(EvaluationContractError) as info:
         run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a", evaluators=[Thresholded])
     assert str(info.value) == (
-        f"parameters.{RADIUS}.targets.evaluators.test.cell_count: setting 'threshold' expects a "
-        "quantity in GeV, a unit of energy (eV, keV, MeV, GeV, TeV), but the parameter's values "
-        "are numbers in mm"
+        f"parameters.{RADIUS}.targets.evaluators.test.cell_count: 'threshold' needs a unit of "
+        "energy (eV, keV, MeV, GeV, TeV), but the parameter's values are numbers in mm"
     )
     assert not (tmp_path / "a").exists()
 
@@ -484,7 +485,7 @@ def test_the_command_reports_an_unloadable_evaluator_without_creating_anything(
 def test_the_preflight_request_has_the_conditions_the_evaluation_gets(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    spy = Spy()
+    spy = fresh(Spy)
     run_candidate(problem_file, [f"{RADIUS}=450.0"], tmp_path / "runs" / "a", evaluators=[spy])
     (evaluated,) = spy.evaluated
     # The validated request is reused after materialization; check() runs exactly once.
@@ -500,13 +501,13 @@ def test_the_preflight_request_has_the_conditions_the_evaluation_gets(
 def test_a_plain_evaluator_is_validated_before_materialization(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, invalid: str
 ) -> None:
-    class Plain:
+    class Plain(Evaluator):
         name = "test.cell_count"
         version = "1"
         stage = "simulation"
         collections = {"hits": cell_count().collections["hits"]}
         metrics = cell_count().metrics
-        settings = {"threshold": Quantity("GeV", default=1)}
+        threshold: float = Setting(1, unit="GeV")
 
         def evaluate(self, request: Any) -> Any:
             pytest.fail("invalid requests must be rejected before execution")
@@ -526,7 +527,7 @@ def test_a_plain_evaluator_is_validated_before_materialization(
             problem_file,
             [f"{RADIUS}=450"],
             tmp_path / "a",
-            evaluators=[Plain()],
+            evaluators=[Plain],
             inputs=[f"gamma/simulation={supplied}"],
         )
     assert not (tmp_path / "a").exists() and fake.calls == []
@@ -542,7 +543,7 @@ def test_summary_preserves_the_definition_loaded_before_execution(
             problem_file.write_text("replaced while evaluating")
             return super().evaluate(request)
 
-    outcome = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a", evaluators=[Editing()])
+    outcome = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a", evaluators=[Editing])
     assert outcome.summary["problem"]["definition"] == definition
     assert json.loads(outcome.summary_path.read_text())["problem"]["definition"] == definition
 
@@ -592,14 +593,12 @@ def test_the_candidate_time_counts_the_checks_and_every_task_the_geometry_too(
         return materialize(self, *args, **kwargs)
 
     class Checking(Spy):
-        @classmethod
-        def check(cls, request: Any) -> None:
+        def check(self, request: Any) -> None:
             clock.now += 0.5
-            super().check(request)
 
     monkeypatch.setattr(GeometrySource, "materialize", slow_materialize)
     outcome = run_candidate(
-        problem_file, [f"{RADIUS}=450"], tmp_path / "a", evaluators=[Checking()]
+        problem_file, [f"{RADIUS}=450"], tmp_path / "a", evaluators=[fresh(Checking)]
     )
     assert outcome.summary["elapsed_seconds"] == 100.5
     assert outcome.summary["geometry"]["elapsed_seconds"] == 100.0  # type: ignore[index]

@@ -20,7 +20,6 @@ from itertools import pairwise
 import numpy as np
 
 from k4opt.evaluation import (
-    EvaluationContractError,
     Evaluator,
     Metric,
     Role,
@@ -57,17 +56,12 @@ class Separation(Evaluator):
         "signal": Role(artifacts=("histogram",), about="The sample to keep"),
         "background": Role(artifacts=("histogram",), about="The sample to reject"),
     }
-    settings = {"signal_efficiency": Setting(float, about="Share of the signal to keep, 0 to 1")}
+    signal_efficiency: float = Setting(above=0, max=1, about="Share of the signal to keep, 0 to 1")
     metrics = {
         "background_rejection": Metric("1", about="Share of the background events above the cut"),
         "signal_efficiency": Metric("1", about="Share of the signal events below the cut"),
         "cut": Metric("1", about="Upper edge of the accepted values"),
     }
-
-    @classmethod
-    def check(cls, request):
-        if not 0 < request.settings["signal_efficiency"] <= 1:
-            raise EvaluationContractError("signal_efficiency must be in (0, 1]")
 
     def _histogram(self, item):
         try:
@@ -107,7 +101,7 @@ class Separation(Evaluator):
         # the events beyond the last edge are one more bin, which the cut may not reach
         s, b = np.array([*s, signal_overflow]), np.array([*b, background_overflow])
         edges = [*edges, edges[-1]]
-        efficiency = request.settings["signal_efficiency"]
+        efficiency = self.signal_efficiency
         if sum(s[:-1]) / sum(s) < efficiency:
             self.invalid("signal efficiency needs overflow events; increase the last bin edge")
         last = cut_bin(s, efficiency)

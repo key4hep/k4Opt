@@ -4,7 +4,7 @@ holds it and read back the same, with or without metrics, artifacts and roles.""
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -15,14 +15,13 @@ from k4opt.evaluation import (
     EvaluationContractError,
     Evaluator,
     Metric,
-    Quantity,
     Role,
+    Setting,
     check_class,
     collections_stage,
     declared_collections,
     declared_labels,
     metric_units,
-    with_defaults,
 )
 from k4opt.frozen import thaw
 
@@ -48,7 +47,7 @@ class Reader(Evaluator):
     stage = "simulation"
     metrics = {"ecal.rms": "mm", "cells": "1"}
     artifacts = {"histogram": "the widths, JSON", "plot": "a PNG"}
-    settings = {"threshold": Quantity("GeV", default=0.1)}
+    threshold: float = Setting(0.1, unit="GeV")
     collections = {"hits": Collection("SimCalorimeterHit")}
 
     def evaluate(self, request: Any) -> Any:
@@ -77,9 +76,9 @@ class Empty(Evaluator):
 
     name = "test.empty"
     version = "1"
-    metrics: dict[str, str] = {}
-    artifacts: dict[str, str] = {}
-    roles: dict[str, Role] = {}
+    metrics: ClassVar[dict[str, str]] = {}
+    artifacts: ClassVar[dict[str, str]] = {}
+    roles: ClassVar[dict[str, Role]] = {}
 
     def evaluate(self, request: Any) -> Any:
         return {}
@@ -164,12 +163,12 @@ class Above(Reader):
 
     metrics = {"cells": Metric("1", about="Cells per event")}
 
-    @classmethod
-    def metrics_for(cls, settings: Any) -> dict[str, Metric]:
-        cut = settings["cut"]
+    cut: int
+
+    def extra_metrics(self) -> dict[str, Metric]:
         return {
-            "efficiency": Metric("1", about=f"Share above {cut} GeV"),
-            f"rms_{cut}": Metric("mm", about=f"Width above {cut} GeV"),
+            "efficiency": Metric("1", about=f"Share above {self.cut} GeV"),
+            f"rms_{self.cut}": Metric("mm", about=f"Width above {self.cut} GeV"),
         }
 
 
@@ -317,30 +316,10 @@ def test_a_name_and_a_version_are_texts(attribute: str, value: object) -> None:
         check_class(cls)
 
 
-@pytest.mark.parametrize(
-    ("attribute", "value", "message"),
-    [
-        ("metrics", ["energy"], r"metrics: declare a mapping of metric to its unit"),
-        ("settings", ["cut"], r"settings: declare a mapping of key to a type"),
-    ],
-)
-def test_a_declaration_that_is_no_mapping_breaks_the_contract(
-    attribute: str, value: object, message: str
-) -> None:
-    from k4opt.evaluation import EvaluationContractError, check_bound, check_settings
-
-    cls = type("Listed", (Plain,), {attribute: value})
-    if attribute == "metrics":
-        with pytest.raises(EvaluationContractError, match=message):
-            Declaration.of(cls)
-        return
-    for call in (
-        lambda: check_settings(cls, {}),
-        lambda: with_defaults(cls, {}),
-        lambda: check_bound(cls, "cut", float, None),
-    ):
-        with pytest.raises(EvaluationContractError, match=message):
-            call()
+def test_metrics_that_are_no_mapping_break_the_contract() -> None:
+    cls = type("Listed", (Plain,), {"metrics": ["energy"]})
+    with pytest.raises(EvaluationContractError, match="metrics: declare a mapping of metric to"):
+        Declaration.of(cls)
 
 
 @pytest.mark.parametrize(

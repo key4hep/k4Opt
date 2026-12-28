@@ -580,7 +580,7 @@ def test_the_example_of_every_kind_of_target_parses_and_fits_its_evaluator() -> 
         ("cell_threshold", "evaluator calo.photon: threshold"),
     ]
     threshold = problem.parameters[2]
-    check_bound(calo_photon()(), "threshold", float, threshold.unit)  # keV into its GeV
+    check_bound(calo_photon(), "threshold", float, threshold.unit)  # keV into its GeV
     candidate = {"ecal_cell_size": 8.0, "range_cut": 0.5, "cell_threshold": 70.0}
     values, _ = validate_candidate(problem, candidate)
     configuration = configure(problem, values, statistics(problem))

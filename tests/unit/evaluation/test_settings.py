@@ -1,0 +1,293 @@
+"""The settings of an evaluator: what a class declares, what a problem gives it, and what a
+parameter may set."""
+
+from __future__ import annotations
+
+import dataclasses
+import decimal
+import math
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any, ClassVar, Literal
+
+import pytest
+
+from k4opt.evaluation import (
+    EvaluationContractError,
+    Evaluator,
+    Setting,
+    check_bound,
+    declared_settings,
+    given_settings,
+    load_evaluator,
+    units,
+)
+
+
+class Tuned(Evaluator):
+    name, version = "demo.tuned", "1"
+
+    threshold: float = Setting(unit="GeV", min=0, about="Energy of a hit")
+    layers: int
+    scale: float = 1
+    field: str = "layer"
+    strict: bool = False
+    mode: Literal["fast", "full"] = "fast"
+    energies: tuple[float, ...] = Setting((10.0, 45.6), unit="GeV", above=0)
+    windows: Mapping[str, float] = Setting({"low": 0.5}, max=1)
+    cut: float | None = Setting(None, unit="mm")
+    tilt: float = Setting(0.0, unit="rad")
+    # neither has a type, so neither is a setting
+    CORE = 20.0
+    metrics = {"n": "1"}
+
+
+GIVEN: dict[str, Any] = {"threshold": {"value": 70, "unit": "keV"}, "layers": 11}
+
+
+def given(**settings: Any) -> Mapping[str, Any]:
+    return given_settings(Tuned, GIVEN | settings)
+
+
+def test_an_instance_has_its_settings_as_attributes_which_nothing_changes() -> None:
+    tuned = Tuned(**given(energies={"value": [20, 5e4], "unit": "MeV"}, windows={"low": 1}))
+    assert (tuned.threshold, tuned.layers, tuned.scale, tuned.mode) == (70e-6, 11, 1.0, "fast")
+    assert isinstance(tuned.scale, float)
+    assert (tuned.energies, tuned.windows, tuned.cut) == ((0.02, 50.0), {"low": 1.0}, None)
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        tuned.layers = 12  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        tuned.windows["low"] = 2  # type: ignore[index]
+
+
+def test_a_subclass_has_the_settings_of_its_base() -> None:
+    class More(Tuned):
+        layers: int = 40
+        rings: int
+
+    assert given_settings(More, {"threshold": GIVEN["threshold"], "rings": 3})["layers"] == 40
+    assert [*declared_settings(More)] == [*declared_settings(Tuned), "rings"]
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"layers": True}, "settings.layers must be an integer, got True"),
+        ({"layers": 1.5}, "settings.layers must be an integer, got 1.5"),
+        ({"scale": True}, "settings.scale must be a number, got True"),
+        ({"scale": math.inf}, "settings.scale must be a number, got inf"),
+        ({"scale": 10**400}, "settings.scale is too large a number"),
+        ({"field": 3}, "settings.field must be a text, got 3"),
+        ({"strict": 0}, "settings.strict must be true or false, got 0"),
+        ({"mode": "slow"}, "settings.mode must be one of fast, full, got 'slow'"),
+        ({"energies": {"value": 10, "unit": "GeV"}}, "settings.energies must be a list, got 10"),
+        ({"windows": [1]}, r"settings.windows must be a mapping, got \[1\]"),
+        ({"windows": {"low": 2}}, "settings.windows.low must be at most 1, got 2"),
+        ({"scale": None}, "settings.scale must be a number, got None"),
+        ({"layer": 1}, "Tuned has no setting 'layer'; did you mean 'layers'"),
+        ({"CORE": 1.0}, "no setting 'CORE', but a constant; to make it one, write CORE: float ="),
+        ({"zeta": 1}, "Tuned has no setting 'zeta'; it has threshold, layers"),
+    ],
+)
+def test_what_a_setting_does_not_take_is_refused(changes: dict[str, Any], message: str) -> None:
+    with pytest.raises(EvaluationContractError, match=message):
+        given(**changes)
+
+
+def test_a_setting_without_a_default_must_be_given_unless_a_parameter_sets_it() -> None:
+    with pytest.raises(
+        EvaluationContractError, match=r"threshold \(Energy of a hit\), layers must be given"
+    ):
+        given_settings(Tuned, {})
+    assert "layers" not in given_settings(Tuned, {"threshold": GIVEN["threshold"]}, ["layers"])
+
+
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_a_required_text_cannot_be_blank_but_an_optional_one_can(blank: str) -> None:
+    class Named(Evaluator):
+        name, version = "demo.named", "1"
+        tree: str
+        label: str = "x"
+
+    with pytest.raises(EvaluationContractError, match=r"settings\.tree must not be blank"):
+        given_settings(Named, {"tree": blank})
+    assert given_settings(Named, {"tree": "t", "label": blank})["label"] == blank
+
+
+# --- units -----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        (70, r"threshold \(Energy of a hit\) needs a unit, such as {value: 70, unit: GeV}; got 70"),
+        ({"value": 70, "unit": "keV", "extra": 1}, "needs a unit"),
+        ({"value": True, "unit": "keV"}, "must be a number, got True"),
+        ({"value": math.inf, "unit": "keV"}, "must be a number, got inf"),
+        ({"value": 10**320, "unit": "keV"}, r"\(Energy of a hit\): too large to express in GeV"),
+        ({"value": 1e308, "unit": "TeV"}, "too large to express in GeV"),
+        ({"value": 1e-300, "unit": "eV"}, "too small to express in GeV"),
+        ({"value": 5e-324, "unit": "GeV"}, "too small to express in GeV"),
+        ({"value": 70, "unit": "mm"}, r"unit must be one of energy \(eV, keV, MeV, GeV, TeV\)"),
+        ({"value": 70, "unit": "kev"}, "unit must be one of energy"),
+        ({"value": -1, "unit": "keV"}, r"must be at least 0 GeV, got -1e-06"),
+    ],
+)
+def test_a_setting_with_a_unit_needs_a_number_and_a_unit_of_its_kind(
+    value: Any, message: str
+) -> None:
+    with pytest.raises(EvaluationContractError, match=message):
+        given(threshold=value)
+
+
+def test_each_number_of_a_list_is_converted_and_checked() -> None:
+    with pytest.raises(EvaluationContractError, match=r"{value: \[10, 50\], unit: GeV}"):
+        given(energies=(10, 50))
+    with pytest.raises(EvaluationContractError, match=r"energies\[1\] must be above 0 GeV, got 0"):
+        given(energies={"value": [10, 0], "unit": "GeV"})
+
+
+def test_a_conversion_is_exact_whatever_the_decimal_context() -> None:
+    # an evaluator or a library it imports may narrow the context of the process
+    with decimal.localcontext(prec=5):
+        assert given(threshold={"value": 123.456789, "unit": "GeV"})["threshold"] == 123.456789
+        assert units.convert(123.456789, "GeV", "MeV") == 123456.789
+    assert given(threshold={"value": 10**310, "unit": "eV"})["threshold"] == 1e301
+    assert given(threshold={"value": 0, "unit": "keV"})["threshold"] == 0.0
+
+
+def test_an_angle_may_be_given_in_degrees_and_a_time_in_any_unit() -> None:
+    assert given(tilt={"value": 180, "unit": "deg"})["tilt"] == math.pi
+    assert units.convert(100, "mrad", "rad") == 0.1
+    assert units.convert(math.pi, "rad", "deg") == 180
+    assert units.convert(90, "deg", "mrad") == pytest.approx(500 * math.pi)
+    assert (units.convert(30, "ps", "ns"), units.convert(1, "s", "ns")) == (0.03, 1e9)
+
+
+# --- classes that cannot be ------------------------------------------------------------------
+
+
+def declaring(**attributes: Any) -> type[Evaluator]:
+    """A class with these settings, each ``(type, default)`` or a type."""
+    body: dict[str, Any] = {"name": "demo.odd", "version": "1", "__annotations__": {}}
+    for name, each in attributes.items():
+        kind, *default = each if isinstance(each, tuple) else (each,)
+        body["__annotations__"][name] = kind
+        if default:
+            body[name] = default[0]
+    return type("Odd", (Evaluator,), body)
+
+
+@pytest.mark.parametrize(
+    ("setting", "message"),
+    [
+        (Path, "Odd.x: a setting cannot be .*; use bool, int, float, str"),
+        (dict, "a setting cannot be"),
+        (tuple[float, float], "a setting cannot be"),
+        (int | str, "a setting cannot be"),
+        ((int, "many"), "Odd.x must be an integer, got 'many'"),
+        ((float, Setting(-1.0, min=0)), "Odd.x must be at least 0, got -1.0"),
+        ((float, Setting(unit="furlong")), "Odd.x: unit must be one of eV, .*deg.*, got 'furlong'"),
+        ((int, Setting(unit="mm")), "Odd.x: only a float, or a tuple of them, has a unit"),
+        ((str, Setting(min=1)), "Odd.x: only a number has limits"),
+        ((float, Setting(min="1")), "Odd.x: min must be a number"),  # type: ignore[call-overload]
+        ((int, Setting(about=" ")), "Odd.x: about must be a text"),
+    ],
+)
+def test_a_setting_that_no_problem_could_give_is_the_evaluators_mistake(
+    setting: Any, message: str
+) -> None:
+    with pytest.raises(EvaluationContractError, match=message):
+        declared_settings(declaring(x=setting))
+
+
+def test_a_class_whose_settings_are_not_what_they_look_like_is_refused() -> None:
+    with pytest.raises(EvaluationContractError, match="a default cannot be a list or a dict"):
+        declaring(x=(list, [1]))
+    with pytest.raises(EvaluationContractError, match=r"Odd\.metrics is k4opt's own and no"):
+        declaring(metrics=(dict, {}))
+    with pytest.raises(EvaluationContractError, match=r"Odd\.check is k4opt's own"):
+        declaring(check=(bool, True))
+    with pytest.raises(EvaluationContractError, match=r"write its type again .* scale: \.\.\. = 2"):
+
+        class Silent(Tuned):
+            scale = 2  # a dataclass would keep the default of the base
+
+    with pytest.raises(EvaluationContractError, match=r"Made has an __init__\(\)"):
+
+        class Made(Evaluator):
+            def __init__(self) -> None: ...
+
+    class Constant(Tuned):
+        table: ClassVar[tuple[int, ...]] = (1, 2)
+
+    assert "table" not in declared_settings(Constant)
+
+
+def test_types_written_as_text_are_read_too(tmp_path: Path) -> None:
+    file = tmp_path / "postponed.py"
+    file.write_text(
+        "from __future__ import annotations\n"
+        "from k4opt.evaluation import Evaluator, Setting\n\n\n"
+        "class Postponed(Evaluator):\n"
+        '    name, version = "demo.postponed", "1"\n'
+        '    x: float = Setting(unit="mm")\n\n'
+        "    def evaluate(self, request):\n"
+        "        return {}\n"
+    )
+    cls = load_evaluator(f"{file}:Postponed")
+    assert given_settings(cls, {"x": {"value": 1, "unit": "cm"}}) == {"x": 10.0}
+
+
+# --- settings that parameters set ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("name", "values", "unit"),
+    [
+        ("threshold", float, "keV"),
+        ("threshold", int, "TeV"),
+        ("scale", float, None),
+        ("scale", int, None),
+        ("layers", int, None),
+        ("field", str, None),
+        ("strict", bool, None),
+        ("mode", str, None),
+        ("cut", float, "cm"),
+        ("tilt", float, "deg"),
+    ],
+)
+def test_a_parameter_sets_a_setting_its_values_fit(
+    name: str, values: type, unit: str | None
+) -> None:
+    check_bound(Tuned, name, values, unit)
+
+
+@pytest.mark.parametrize(
+    ("name", "values", "unit", "message"),
+    [
+        ("layer", int, None, "Tuned has no setting 'layer'; did you mean 'layers'"),
+        (
+            "threshold",
+            float,
+            None,
+            r"'threshold' needs a unit of energy \(eV, keV, MeV, GeV, TeV\), but the parameter's "
+            "values are numbers without a unit",
+        ),
+        ("threshold", float, "mm", "but the parameter's values are numbers in mm"),
+        ("threshold", str, None, "but the parameter's values are texts"),
+        ("scale", float, "mm", "'scale' has no unit, but the parameter's values are numbers in mm"),
+        ("scale", bool, None, "'scale' is a number, but the parameter's values are true or false"),
+        ("layers", float, None, "'layers' is an integer, but the parameter's values are numbers"),
+        ("field", int, None, "'field' is a text"),
+        ("strict", int, None, "'strict' is true or false"),
+        ("mode", int, None, "'mode' is one of fast, full"),
+        ("windows", float, None, "'windows' is a mapping, which no parameter can set"),
+        ("energies", float, "GeV", "'energies' is a list, which no parameter can set"),
+    ],
+)
+def test_a_parameter_cannot_set_a_setting_its_values_do_not_fit(
+    name: str, values: type, unit: str | None, message: str
+) -> None:
+    with pytest.raises(EvaluationContractError, match=message):
+        check_bound(Tuned, name, values, unit)

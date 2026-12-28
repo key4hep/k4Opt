@@ -8,7 +8,6 @@ discard tails.
 """
 
 import json
-from collections.abc import Mapping
 
 import numpy as np
 
@@ -18,7 +17,6 @@ from k4opt.evaluation import (
     Evaluator,
     Mean,
     Metric,
-    Quantity,
     Result,
     Setting,
 )
@@ -28,11 +26,13 @@ class ShowerShape(Evaluator):
     name, version, stage = "calo.shower_shape", "1", "simulation"
     title = "Shower width"
     collections = {"hits": Collection("SimCalorimeterHit", about="Hits of the calorimeter")}
-    settings = {
-        "threshold": Quantity("GeV", about="Energy above which a cell fires"),
-        "radius": Quantity("mm", about="Distance from the shower axis where the halo starts"),
-        "bins": Setting(dict, about="Bins of the histogram: low, high and count"),
-    }
+    threshold: float = Setting(unit="GeV", min=0, about="Energy above which a cell fires")
+    radius: float = Setting(
+        unit="mm", above=0, about="Distance from the shower axis where the halo starts"
+    )
+    low: float = Setting(min=0, about="Lower edge of the histogram")
+    high: float = Setting(about="Upper edge of the histogram")
+    bins: int = Setting(min=1, about="Number of bins of the histogram")
     metrics = {
         "ecal_barrel.halo_fraction": Metric(
             "1", about="Mean share of the energy farther than the radius from the shower axis"
@@ -40,29 +40,14 @@ class ShowerShape(Evaluator):
     }
     artifacts = {"histogram": "halo fractions: JSON edges, counts, underflow, overflow"}
 
-    @classmethod
-    def check(cls, request):
-        bins = request.settings["bins"]
-        if not isinstance(bins, Mapping) or set(bins) != {"low", "high", "count"}:
-            raise EvaluationContractError("bins needs low, high and count")
-        low, high, count = (bins[k] for k in ("low", "high", "count"))
-        if (
-            any(isinstance(v, bool) or not isinstance(v, (float, int)) for v in (low, high))
-            or not 0 <= low < high
-            or isinstance(count, bool)
-            or not isinstance(count, int)
-            or count < 1
-        ):
-            raise EvaluationContractError("bins needs 0 <= low < high and a positive integer count")
-        if request.settings["threshold"] < 0:
-            raise EvaluationContractError("threshold must be nonnegative")
-        if request.settings["radius"] <= 0:
-            raise EvaluationContractError("radius must be positive")
+    def check(self, request):
+        if self.low >= self.high:
+            raise EvaluationContractError("low must be below high")
 
     def evaluate(self, request):
         fractions = []
         for event in self.events(request):
-            hits = [h for h in event.hits if h.getEnergy() > request.settings["threshold"]]
+            hits = [h for h in event.hits if h.getEnergy() > self.threshold]
             if not hits:
                 self.invalid("an event has no energy above threshold; no halo fraction")
             weights = np.array([h.getEnergy() for h in hits])
@@ -76,12 +61,11 @@ class ShowerShape(Evaluator):
             axis = center / radius
             offsets = positions - center
             distances = np.linalg.norm(offsets - np.outer(offsets @ axis, axis), axis=1)
-            halo = weights[distances > request.settings["radius"]].sum()
+            halo = weights[distances > self.radius].sum()
             fractions.append(float(halo / weights.sum()))
         if not fractions:
             self.invalid("no showers to measure")
-        bins = request.settings["bins"]
-        edges = np.linspace(bins["low"], bins["high"], bins["count"] + 1)
+        edges = np.linspace(self.low, self.high, self.bins + 1)
         counts, _ = np.histogram(fractions, bins=edges)
         histogram = {
             "edges": edges.tolist(),

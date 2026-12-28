@@ -54,6 +54,7 @@ from k4opt.execution._binding import (
     _context,
     _edits,
     _evaluator_data,
+    check_searched,
     implementations_of,
 )
 from k4opt.execution._conditions import StageContext
@@ -653,6 +654,7 @@ class EvaluationSession:
             catalog=problem.catalog,
             judgings=judgings,
         )
+        check_searched(spec, binding.evaluators, domains or {})
         for sample in binding.contexts:
             given = {task.name for task in supplied if task.sample == sample}
             targets = binding.targets[sample]

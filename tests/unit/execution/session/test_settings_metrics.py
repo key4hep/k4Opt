@@ -1,10 +1,9 @@
-"""An evaluator may declare metrics whose names depend on its settings (``metrics_for``): a study
+"""An evaluator may declare metrics whose names depend on its settings (``extra_metrics``): a study
 may then judge by them like by any declared metric, and the record says what each binding
 declared."""
 
 from __future__ import annotations
 
-import copy
 from collections import UserDict
 from pathlib import Path
 from typing import Any
@@ -12,8 +11,9 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt.evaluation import EvaluationContractError, EvaluationFailed, Setting
+from k4opt.evaluation import EvaluationContractError, EvaluationFailed, Evaluator, Setting
 from k4opt.execution import EvaluationSession
+from k4opt.problem.models import Domain
 from k4opt.record import CheckedRecord
 from tests.support import simulation
 from tests.support.evaluators import cell_count
@@ -25,20 +25,18 @@ def label(energy: float) -> str:
     return f"at_{energy:g}gev".replace(".", "p")
 
 
-class AtEnergies:
+class AtEnergies(Evaluator):
     """A value at each energy its setting lists, as a resolution at reference energies is."""
 
     name, version = "test.at_energies", "1"
-    settings = {"energies": [10.0]}
+    energies: tuple[float, ...] = (10.0,)
     metrics = {"total": "1"}
 
-    @classmethod
-    def metrics_for(cls, settings: dict[str, Any]) -> dict[str, str]:
-        return {label(e): "%" for e in settings["energies"]}
+    def extra_metrics(self) -> dict[str, str]:
+        return {label(e): "%" for e in self.energies}
 
     def evaluate(self, request: Any) -> dict[str, float]:
-        energies = request.settings["energies"]
-        return {"total": 1.0} | {label(e): e / 10 for e in energies}
+        return {"total": 1.0} | {label(e): e / 10 for e in self.energies}
 
 
 def with_binding(problem_file: Path, settings: dict[str, Any] | None = None) -> Path:
@@ -110,47 +108,43 @@ def test_a_metric_the_settings_do_not_declare_is_refused(
         EvaluationSession.open(path, [cell_count(), AtEnergies], judgings=[judging])
 
 
-def test_metrics_for_may_not_declare_a_metric_again(
+def test_extra_metrics_may_not_declare_a_metric_again(
     problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     class Twice(AtEnergies):
-        @classmethod
-        def metrics_for(cls, settings: dict[str, Any]) -> dict[str, str]:
+        def extra_metrics(self) -> dict[str, str]:
             return {"total": "%"}
 
     path = with_binding(problem_file)
-    with pytest.raises(EvaluationContractError, match=r"total, which metrics declares"):
+    with pytest.raises(EvaluationContractError, match=r"total, which metrics has already"):
         EvaluationSession.open(path, [cell_count(), Twice])
 
 
-def test_a_mistake_in_metrics_for_or_check_says_where_it_is(
+def test_a_mistake_in_extra_metrics_or_check_says_where_it_is(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     here = rf"\({__file__}:\d+\)"
 
     class Misspelt(AtEnergies):
-        @classmethod
-        def metrics_for(cls, settings: dict[str, Any]) -> dict[str, str]:
-            return {label(e): "%" for e in settings["energy"]}
+        def extra_metrics(self) -> dict[str, str]:
+            return {label(e): "%" for e in self.energy}  # type: ignore[attr-defined]
 
     class GivingUp(AtEnergies):
-        @classmethod
-        def metrics_for(cls, settings: dict[str, Any]) -> dict[str, str]:
+        def extra_metrics(self) -> dict[str, str]:
             raise EvaluationFailed("no table")
 
     class Unchecked(AtEnergies):
-        @classmethod
-        def check(cls, request: Any) -> None:
-            request.settings["energy"]
+        def check(self, request: Any) -> None:
+            self.energy  # type: ignore[attr-defined]  # noqa: B018
 
     path = with_binding(problem_file)
-    said = rf"Misspelt\.metrics_for\(\) failed: KeyError: 'energy' {here}"
+    said = rf"Misspelt\.extra_metrics\(\) failed: AttributeError: .* 'energy' {here}"
     with pytest.raises(EvaluationContractError, match=said):
         EvaluationSession.open(path, [cell_count(), Misspelt])
-    said = rf"GivingUp\.metrics_for\(\) failed: EvaluationFailed: no table {here}"
+    said = rf"GivingUp\.extra_metrics\(\) failed: EvaluationFailed: no table {here}"
     with pytest.raises(EvaluationContractError, match=said):
         EvaluationSession.open(path, [cell_count(), GivingUp])
-    said = rf"evaluator 'test\.at_energies': check\(\) failed: KeyError: 'energy' {here}"
+    said = rf"evaluator 'test\.at_energies': check\(\) failed: AttributeError: .* 'energy' {here}"
     with (
         EvaluationSession.open(path, [cell_count(), Unchecked]) as session,
         pytest.raises(EvaluationContractError, match=said),
@@ -158,62 +152,53 @@ def test_a_mistake_in_metrics_for_or_check_says_where_it_is(
         session.evaluate({RADIUS: 450.0}, tmp_path / "run", statistics(session.spec))
 
 
-class Length:
-    """A length of 10 mm, reported in the unit its setting asks for: a unit that metrics_for
+class Length(Evaluator):
+    """A length of 10 mm, reported in the unit its setting asks for: a unit that extra_metrics
     reads."""
 
     name, version = "test.length", "1"
-    settings = {"unit": "mm"}
+    unit: str = "mm"
 
-    @classmethod
-    def metrics_for(cls, settings: dict[str, Any]) -> dict[str, str]:
-        return {"length": settings["unit"]}
+    def extra_metrics(self) -> Any:
+        return {"length": self.unit}
 
     def evaluate(self, request: Any) -> dict[str, float]:
-        return {"length": 10.0 if request.settings["unit"] == "mm" else 1.0}
+        return {"length": 10.0 if self.unit == "mm" else 1.0}
+
+
+class Needing(Length):
+    """As ``Length``, but only a parameter gives the unit: there is no default to go by."""
+
+    unit: str
 
 
 class Quiet(Length):
     """As ``Length``, but does without the setting where it cannot read it."""
 
-    @classmethod
-    def metrics_for(cls, settings: dict[str, Any]) -> dict[str, str]:
+    def extra_metrics(self) -> Any:
         try:
-            return super().metrics_for(settings)
+            return super().extra_metrics()
         except Exception:
             return {"length": "mm"}
-
-
-class Copying(Quiet):
-    """As ``Quiet``, but reads a copy of the settings."""
-
-    @classmethod
-    def metrics_for(cls, settings: dict[str, Any]) -> dict[str, str]:
-        return super().metrics_for(copy.deepcopy(settings))
-
-
-class ShallowlyCopying(Quiet):
-    @classmethod
-    def metrics_for(cls, settings: dict[str, Any]) -> dict[str, str]:
-        return super().metrics_for(copy.copy(settings))
 
 
 class Lazy(Length):
     """Returns a mapping that reads the setting only when a unit is asked of it."""
 
-    @classmethod
-    def metrics_for(cls, settings: dict[str, Any]) -> Any:
+    def extra_metrics(self) -> Any:
+        def unit() -> str:
+            return self.unit
+
         class Units(UserDict[str, str]):
             def __getitem__(self, metric: str) -> str:
-                return Quiet.metrics_for(settings)[metric]
+                return unit()
 
         return Units(length="")
 
 
-@pytest.mark.parametrize("evaluator", [Length, Quiet, Copying, ShallowlyCopying, Lazy])
-@pytest.mark.parametrize("declared", ["mm", str])  # with a default, or for a parameter to give
+@pytest.mark.parametrize("evaluator", [Length, Needing, Quiet, Lazy])
 def test_metrics_that_would_change_from_candidate_to_candidate_are_refused_at_the_start(
-    problem_file: Path, evaluator: type[Length], declared: Any
+    problem_file: Path, evaluator: type[Length]
 ) -> None:
     doc = yaml.safe_load(problem_file.read_text())
     doc["evaluators"]["test.length"] = {}
@@ -223,20 +208,19 @@ def test_metrics_that_would_change_from_candidate_to_candidate_are_refused_at_th
         "targets": {"evaluators": {"test.length": "unit"}},
     }
     problem_file.write_text(yaml.safe_dump(doc), encoding="utf-8")
-    varied = type("Varied", (evaluator,), {"settings": {"unit": declared}})
     said = (
-        "evaluator 'test.length': metrics_for reads the setting 'unit', which "
+        r"evaluator 'test.length': extra_metrics\(\) reads the setting 'unit', which "
         "parameters.length_unit sets: every candidate must be measured by the same metrics"
     )
     with pytest.raises(EvaluationContractError, match=said):
-        EvaluationSession.open(problem_file, [cell_count(), varied])
+        EvaluationSession.open(problem_file, [cell_count(), evaluator])
 
 
-def test_a_parameter_may_set_what_metrics_for_does_not_read(
+def test_a_parameter_may_set_what_extra_metrics_does_not_read(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     class Scaled(AtEnergies):
-        settings = {"energies": [10.0], "scale": float}
+        scale: float
 
     path = with_binding(problem_file)
     doc = yaml.safe_load(path.read_text())
@@ -252,60 +236,25 @@ def test_a_parameter_may_set_what_metrics_for_does_not_read(
     assert outcome.summary["status"] == "valid"
 
 
-@pytest.mark.parametrize("copied", [copy.deepcopy, copy.copy, lambda settings: settings])
-def test_metrics_for_may_change_the_values_it_gets(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, copied: Any
-) -> None:
-    class Sorting(AtEnergies):
-        settings = {"energies": [20, 10]}
-
-        @classmethod
-        def metrics_for(cls, settings: dict[str, Any]) -> dict[str, str]:
-            energies = copied(settings)["energies"]
-            energies.sort()
-            return {label(e): "%" for e in energies}
-
-    doc = yaml.safe_load(problem_file.read_text())
-    doc["evaluators"]["test.at_energies"] = {}
-    problem_file.write_text(yaml.safe_dump(doc), encoding="utf-8")
-    with EvaluationSession.open(problem_file, [cell_count(), Sorting]) as session:
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
-    assert outcome.summary["status"] == "valid"
-    assert Sorting.settings == {"energies": [20, 10]}
-
-
-def test_a_missing_setting_is_said_before_metrics_for_misses_it(problem_file: Path) -> None:
-    class Needed(AtEnergies):
-        settings = {"energies": Setting(list, about="Energies to report at"), "cut": 1.0}
-
-    doc = yaml.safe_load(problem_file.read_text())
-    doc["evaluators"]["test.at_energies"] = {}
-    problem_file.write_text(yaml.safe_dump(doc), encoding="utf-8")
-    with pytest.raises(EvaluationContractError, match=r"missing .*energies.*Energies to report"):
-        EvaluationSession.open(problem_file, [cell_count(), Needed])
-
-
-class Optional:
-    """Declares its metric only where its setting asks for it, and measures it everywhere."""
-
-    name, version, stage = "test.optional", "1", "simulation"
-    settings = {"declare": True}
-
-    @classmethod
-    def metrics_for(cls, settings: dict[str, Any]) -> dict[str, str]:
-        return {"x": "GeV"} if settings["declare"] else {}
-
-    def evaluate(self, request: Any) -> dict[str, float]:
-        return {"x": 1.0}
-
-
-def test_an_empty_declaration_declares_no_metric(
+def test_a_study_that_would_go_beyond_a_limit_does_not_start(
     problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    doc = yaml.safe_load(problem_file.read_text())
-    doc["evaluators"]["test.optional"] = {"stage": "simulation", "settings": {"declare": False}}
-    problem_file.write_text(yaml.safe_dump(doc), encoding="utf-8")
-    wanted = {"evaluator": "test.optional", "metric": "x", "sample": "gamma"}
-    judging = judged(problem_file, [wanted | {"direction": "minimize"}])
-    with pytest.raises(EvaluationContractError, match=r"does not measure x"):
-        EvaluationSession.open(problem_file, [cell_count(), Optional], judgings=[judging])
+    class Limited(AtEnergies):
+        scale: float = Setting(unit="mm", above=0)
+
+    path = with_binding(problem_file)
+    doc = yaml.safe_load(path.read_text())
+    doc["parameters"]["scale"] = {
+        "type": "continuous",
+        "unit": "cm",
+        "targets": {"evaluators": {"test.at_energies": "scale"}},
+    }
+    path.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    classes = [cell_count(), Limited]
+    said = (
+        r"parameters\.scale: the study tries 0\.0 cm, but of evaluator 'test\.at_energies' "
+        r"settings\.scale must be above 0 mm, got 0\.0"
+    )
+    with pytest.raises(EvaluationContractError, match=said):
+        EvaluationSession.open(path, classes, domains={"scale": Domain(range=(0.0, 2.0))})
+    EvaluationSession.open(path, classes, domains={"scale": Domain(range=(0.1, 2.0))}).close()

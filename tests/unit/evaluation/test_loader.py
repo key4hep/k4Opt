@@ -25,9 +25,10 @@ from tests.support.common import git_checkout, requires_git
 from tests.support.imports import FromFile
 
 GOOD = """
+from k4opt.evaluation import Evaluator
 
 
-class Good:
+class Good(Evaluator):
     name = "demo.good"
     version = "3"
 
@@ -38,17 +39,6 @@ class Good:
 class NoEvaluate:
     name = "demo.bad"
     version = "1"
-
-
-class NeedsArguments:
-    name = "demo.args"
-    version = "1"
-
-    def __init__(self, required):
-        self.required = required
-
-    def evaluate(self, request):
-        raise NotImplementedError
 
 
 def make_good():
@@ -79,12 +69,6 @@ def test_a_file_and_class_give_the_evaluator_class(evaluator_file: Path) -> None
     evaluator = cls()
     assert (evaluator.name, evaluator.version) == ("demo.good", "3")
     assert evaluator.evaluate(None) == {"answer": 42}  # type: ignore[arg-type]
-
-
-def test_a_class_is_loaded_without_being_created(evaluator_file: Path) -> None:
-    # whoever evaluates with it creates the instances, and reports a constructor that fails
-    cls = load_evaluator(f"{evaluator_file}:NeedsArguments")
-    assert cls.__name__ == "NeedsArguments"
 
 
 def test_loading_a_file_twice_shares_the_module(evaluator_file: Path) -> None:
@@ -123,11 +107,11 @@ def test_a_file_edited_since_it_was_executed_is_not_loaded_again(evaluator_file:
 
 IMPORTS = """
 import {helper}
+from k4opt.evaluation import Evaluator
 from {package} import tools
 
 
-
-class Good:
+class Good(Evaluator):
     name = "demo.good"
     version = "3"
 

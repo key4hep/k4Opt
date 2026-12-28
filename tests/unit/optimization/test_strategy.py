@@ -111,7 +111,7 @@ def test_a_malformed_proposal_is_not_a_rejected_candidate(
     tmp_path: Path, write_problem: Callable[..., Path], scripted: Any
 ) -> None:
     problem = write_problem(
-        evaluators=[{"name": "test.candidate_check", "version": "1", "settings": {"reject": 250}}],
+        evaluators=[{"name": "test.candidate_check", "version": "1", "settings": {"rejects": 250}}],
         objectives=[("seen", "minimize")],
     )
     scripted([Proposal({RADIUS: 250.0}), Proposal({RADIUS: 50.0}), Proposal({RADIUS: 300.0})])

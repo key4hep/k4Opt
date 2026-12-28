@@ -34,14 +34,14 @@ from k4opt.errors import ConfigError
 from k4opt.evaluation import (
     Declaration,
     EvaluationContractError,
+    Evaluator,
     EvaluatorLoadError,
-    EvaluatorProtocol,
     check_bound,
-    check_settings,
     collection_names,
     collections_stage,
+    declared_settings,
+    given_settings,
     load_evaluator,
-    with_defaults,
 )
 from k4opt.execution._conditions import StageContext, stage_paths
 from k4opt.execution._instances import _Bound, _Declared, _declared
@@ -60,6 +60,7 @@ from k4opt.geometry import Catalog, GeometrySource
 from k4opt.problem.contract import check_bindings, check_entries
 from k4opt.problem.models import (
     Criteria,
+    Domain,
     EvaluatorSpec,
     FileDestination,
     Parameter,
@@ -84,14 +85,14 @@ from k4opt.problem.statistics import seeded
 from k4opt.usercode import class_name, source_of
 from k4opt.workspace import check_belongs
 
-type Implementations = Mapping[str, type[EvaluatorProtocol]] | Sequence[type[EvaluatorProtocol]]
+type Implementations = Mapping[str, type[Evaluator]] | Sequence[type[Evaluator]]
 """Classes given for bindings that name no ``implementation``: by binding, or a sequence whose
 each class is given for the binding named as the evaluator it declares (``name``)."""
 
 
 def implementations_of(
     spec: ProblemSpec, root: Path, given: Implementations = ()
-) -> dict[str, type[EvaluatorProtocol]]:
+) -> dict[str, type[Evaluator]]:
     """The class of each binding of the problem, by binding in problem order: the one its entry
     names (``implementation:``), loaded by :func:`~k4opt.evaluation.load_evaluator` (a ``FILE.py``
     of the workspace of ``root``, which it must belong to, or an importable module), or the one
@@ -131,7 +132,7 @@ def implementations_of(
             f"no evaluator given for {', '.join(map(repr, missing))}: its entry names no "
             "implementation, so give its class (k4opt evaluate --evaluator BINDING=FILE.py:Class)"
         )
-    loaded: dict[str, type[EvaluatorProtocol]] = {}
+    loaded: dict[str, type[Evaluator]] = {}
     for binding in bindings:
         if binding in by_binding:
             loaded[binding] = by_binding[binding]
@@ -152,9 +153,7 @@ def implementations_of(
     return loaded
 
 
-def _bind(
-    spec: ProblemSpec, implementations: Mapping[str, type[EvaluatorProtocol]]
-) -> tuple[_Bound, ...]:
+def _bind(spec: ProblemSpec, implementations: Mapping[str, type[Evaluator]]) -> tuple[_Bound, ...]:
     """Resolve each binding of the problem, in problem order, against what its class declares: what
     needs no candidate. A class that is no evaluator class or declares anything but plain data, and
     an entry that does not fit it, is an :class:`EvaluationContractError`. Nothing is created."""
@@ -175,16 +174,15 @@ def _bound(spec: ProblemSpec, entry: EvaluatorSpec, declared: _Declared) -> _Bou
                 check_bound(cls, destination.setting, _values(parameter), parameter.unit)
             except EvaluationContractError as exc:
                 raise EvaluationContractError(
-                    f"parameters.{parameter.name}.targets.evaluators.{entry.binding}: setting "
-                    f"{destination.setting!r} {exc}"
+                    f"parameters.{parameter.name}.targets.evaluators.{entry.binding}: {exc}"
                 ) from None
     with _named(entry.binding):
-        settings = with_defaults(cls, entry.settings)
-        check_settings(cls, settings, pending_settings(spec, entry.binding))
+        varied = _set_by(spec, entry.binding)
+        settings = given_settings(cls, entry.settings, varied)
         return _Bound(
             entry,
             declared,
-            Declaration.of(cls, settings, _set_by(spec, entry.binding)),
+            Declaration.of(cls, settings, varied),
             FrozenMap(collection_names(cls, entry.collections)),
         )
 
@@ -201,8 +199,8 @@ def _identical(spec: ProblemSpec, evaluators: Sequence[_Bound]) -> tuple[str, ..
             # with the parameters that set its settings: each sets them anew for a candidate
             _canonical(
                 {
-                    **with_defaults(bound.implementation, bound.entry.settings),
-                    **_set_by(spec, bound.entry.binding),
+                    **given_settings(bound.implementation, bound.entry.settings, varied),
+                    **varied,
                 }
             ),
             _canonical(bound.collections),
@@ -211,6 +209,7 @@ def _identical(spec: ProblemSpec, evaluators: Sequence[_Bound]) -> tuple[str, ..
             ),
         )
         for bound in evaluators
+        for varied in [_set_by(spec, bound.entry.binding)]
     }
     names = {bound.entry.binding: bound.declaration.name for bound in evaluators}
     seen: dict[tuple[str | None, tuple[object, str, str, str]], str] = {}
@@ -280,14 +279,27 @@ def _values(parameter: Parameter) -> type:
     return int if all(isinstance(choice, int) for choice in choices) else float
 
 
-def pending_settings(spec: ProblemSpec, binding: str) -> dict[str, tuple[type, str | None]]:
-    """The settings of ``binding`` that parameters set, each with the type of its parameter's
-    values and its unit (:func:`~k4opt.evaluation.check_settings`)."""
-    return {
-        destination.setting: (_values(parameter), parameter.unit)
-        for parameter, destination in spec.destinations
-        if isinstance(destination, SettingDestination) and destination.evaluator == binding
-    }
+def check_searched(
+    spec: ProblemSpec, evaluators: Sequence[_Bound], domains: Mapping[str, Domain]
+) -> None:
+    """Raise :class:`EvaluationContractError` if a study would search values, those of
+    ``domains`` by parameter, that a setting they are given to does not take, such as one beyond
+    its limits: found before anything runs, not at the first candidate that gets there."""
+    of = {bound.entry.binding: bound for bound in evaluators}
+    for parameter, destination in spec.destinations:
+        if parameter.name not in domains or not isinstance(destination, SettingDestination):
+            continue
+        setting = declared_settings(of[destination.evaluator].implementation)[destination.setting]
+        for value in domains[parameter.name].edges:
+            unit = parameter.unit
+            try:
+                setting.read(value if unit is None else {"value": value, "unit": unit}, "settings")
+            except EvaluationContractError as exc:
+                raise EvaluationContractError(
+                    f"parameters.{parameter.name}: the study tries {value}"
+                    f"{'' if unit is None else f' {unit}'}, but of evaluator "
+                    f"{destination.evaluator!r} {exc}"
+                ) from None
 
 
 def _canonical(settings: Mapping[str, Json]) -> str:
@@ -431,7 +443,7 @@ def _named(binding: str) -> Iterator[None]:
 
 def check_evaluators(
     spec: ProblemSpec,
-    implementations: Mapping[str, type[EvaluatorProtocol]],
+    implementations: Mapping[str, type[Evaluator]],
     criteria: Sequence[Criteria] = (),
 ) -> dict[str, Declaration]:
     """Check each evaluator of the problem against what its class declares, and that the metrics
@@ -446,7 +458,7 @@ def check_evaluators(
 
 def _bind_problem(
     spec: ProblemSpec,
-    implementations: Mapping[str, type[EvaluatorProtocol]],
+    implementations: Mapping[str, type[Evaluator]],
     provided: Mapping[TaskId, Path] | None = None,
     *,
     root: Path | None = None,

@@ -47,7 +47,7 @@ def problem(path: Path, doc: dict[str, Any]) -> Path:
 
 
 @pytest.mark.parametrize("workers", ["inline", 2])
-def test_each_evaluation_checks_its_request_and_creates_one_instance_where_it_runs(
+def test_each_candidate_is_checked_here_and_evaluated_once_where_it_runs(
     tmp_path: Path, doc: dict[str, Any], monkeypatch: pytest.MonkeyPatch, workers: int | str
 ) -> None:
     log = tmp_path / "lifecycle.log"
@@ -67,17 +67,9 @@ def test_each_evaluation_checks_its_request_and_creates_one_instance_where_it_ru
     lines = [line.split() for line in log.read_text().splitlines()]
     here = str(os.getpid())
     checks = [rest for kind, *rest in lines if kind == "check"]
-    inits = [rest for kind, *rest in lines if kind == "init"]
     evaluated = [rest for kind, *rest in lines if kind == "evaluate"]
     # the check of each candidate's request, once, in the session's own process
     assert checks == [[here, str(x)] for x in values]
-    # one instance per evaluation, no other, created where it evaluates: never in the session's
-    # process with workers, which would only discard it
-    assert len(inits) == len(evaluated) == len(values)
-    assert [pid for pid, _ in inits] == [pid for pid, *_ in evaluated]
-    assert {pid == here for pid, _ in inits} == {workers == "inline"}
-    # each evaluates its own candidate, from a fresh state: nothing an instance kept reaches
-    # another candidate
-    assert sorted(float(x) for _, _, x, _ in evaluated) == values
-    assert {calls for *_, calls in evaluated} == {"0"}
-    assert [instance for _, instance in inits] == [instance for _, instance, *_ in evaluated]
+    # each evaluated once, with its own setting: never in the session's process with workers
+    assert sorted(float(x) for _, x in evaluated) == values
+    assert {pid == here for pid, _ in evaluated} == {workers == "inline"}

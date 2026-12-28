@@ -247,7 +247,7 @@ def test_the_json_form_reads_back_whatever_the_order_of_its_keys(
     document["parameters"]["r"] = {  # never x, so never rejected: a second inner value
         "type": "continuous",
         "range": [10.0, 20.0],
-        "targets": {"evaluators": {"test.candidate_check": "reject"}},
+        "targets": {"evaluators": {"test.candidate_check": "rejects"}},
     }
     document["optimization"]["inner"]["parameters"] = ["x", "r"]
     nested.write_text(yaml.safe_dump(document))

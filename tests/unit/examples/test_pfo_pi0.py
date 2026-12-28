@@ -108,11 +108,10 @@ def resolved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *events: simulatio
     reconstruction = tmp_path / "reco.edm4hep.root"
     reconstruction.write_bytes(b"fake")
     request = EvaluationRequest(
-        settings={"min_energy": 1.0},
         collections=COLLECTIONS,
         inputs={"reconstruction": reconstruction},
     )
-    evaluator = load_evaluator(PFO_PI0)()
+    evaluator = load_evaluator(PFO_PI0)(min_energy=1.0)
     result = conclude(evaluator.evaluate(request), metric_units(evaluator) or {})
     assert result.status is Status.VALID
     (measured,) = [m for m in result.measurements if m.metric == "pi0.resolved"]

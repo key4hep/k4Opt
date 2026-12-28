@@ -123,17 +123,6 @@ def test_an_evaluation_that_runs_too_long_fails_and_its_worker_is_replaced(
     assert int((marks / "b").read_text()) != stopped
 
 
-def test_an_evaluator_whose_creation_hangs_is_stopped_with_what_it_printed(
-    tmp_path: Path, session: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    probe(monkeypatch, init={"print": "loading the model", "sleep": 600})
-    outcome = evaluated(session(evaluator=1.0), tmp_path / "a")
-    assert outcome.candidate.status == Status.FAILED
-    assert "ran longer than the evaluator timeout (1 s)" in (outcome.candidate.message or "")
-    log = tmp_path / "a" / verified(outcome)["samples"]["gamma"]["evaluations"]["p"]["log"]
-    assert "loading the model" in log.read_text()  # created where its evaluate() prints
-
-
 def test_a_worker_that_ignores_sigterm_is_killed(
     tmp_path: Path, session: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

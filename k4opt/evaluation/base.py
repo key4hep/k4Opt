@@ -1,25 +1,21 @@
 """The base class for evaluators.
 
-Subclassing :class:`Evaluator` is optional: any class with ``name``, ``version`` and
-``evaluate`` is accepted (see :class:`~k4opt.evaluation.protocol.EvaluatorProtocol`). Whatever an
-evaluator declares is plain data on its class, read without creating it
-(:mod:`k4opt.evaluation.declaration`). The base class adds what most evaluators would write
-anyway:
+An evaluator is a subclass of :class:`Evaluator` with a ``name``, a ``version`` and an ``evaluate``
+method. What it declares is on its class, read without creating it
+(:mod:`k4opt.evaluation.declaration`):
 
 * ``title`` names the measurement in words, and ``labels = {"Detector": ["ECAL"]}`` says what it is
-  for; a :class:`~k4opt.evaluation.Setting`, a ``Quantity``, a ``Collection`` and a ``Role`` take
-  ``about``, what each is: for those who look for an evaluator and have to fill these in;
+  for; a :func:`~k4opt.evaluation.Setting`, a ``Collection`` and a ``Role`` take ``about``, what
+  each is: for those who look for an evaluator and have to fill these in;
 * ``required = True`` says that a problem should mark it ``required: true``, as for a check whose
   failure makes a candidate useless; the problem decides, and k4OptHub shows it with the mark;
 * ``collections = {"hits": Collection("SimCalorimeterHit")}`` declares the EDM4hep collections
   the evaluator reads from the file of its stage, by role: the problem names each one (or a
   ``default`` does), and ``self.events(request)`` yields every event with them as attributes
   (``event.hits``), all read from that one event;
-* ``settings = {"threshold": Quantity("GeV"), "cut": 0.5}`` declares the evaluator's settings
-  (:mod:`k4opt.evaluation.settings`): a type for a required key, a default value for an optional
-  one, a :class:`~k4opt.evaluation.Quantity` for a number with a unit. ``check`` rejects missing
-  and unknown keys, wrong types and blank required text before anything runs; the request carries
-  the defaults, and each quantity as a float in its declared unit;
+* an attribute with a type is a setting (:mod:`k4opt.evaluation.settings`): ``cut: float = 0.5``,
+  or ``threshold: float = Setting(unit="GeV", above=0)``, which the problem must give.
+  ``self.threshold`` is its value, checked before anything runs, and cannot be changed;
 * ``metrics = {"hit_cells": "1"}`` maps each metric to its unit;
 * ``artifacts = {"histogram": "shower widths, JSON {edges, counts}"}`` names the files a
   ``valid`` result returns, each with what it holds: every one, written in ``request.workdir``,
@@ -32,26 +28,28 @@ anyway:
 * ``evaluate`` returns ``{"hit_cells": Mean(cells)}``, a value for each metric, or a
   :class:`~k4opt.evaluation.Result` with diagnostics and files as well
   (:mod:`k4opt.evaluation.results`);
-* ``cls.reject(...)`` in ``check`` rejects the candidate before anything of it runs;
+* ``self.reject(...)`` in ``check`` rejects the candidate before anything of it runs;
   ``self.invalid(...)`` and ``self.fail(...)`` end an evaluation with that status.
 
 ``request.read(stage, collection, type)`` reads one collection of any stage's file; collections
 read that way are not matched up event by event.
 
-An evaluation's lifecycle: ``check`` (a classmethod) is called with the candidate's request in
-the session's own process, before anything of the candidate is created; then, where the
-evaluation runs (a worker process, or that same process), one new instance is created and its
-``evaluate`` called once, and the instance is dropped.
+An instance is created with the settings of a candidate, and its ``check`` called, in the
+session's own process, before anything of the candidate is created. Another one is created where the
+evaluation runs (a worker process, or that same process), and its ``evaluate`` called once.
 """
 
 from __future__ import annotations
 
+import dataclasses
+import inspect
 from abc import abstractmethod
 from collections.abc import Iterator, Mapping, Sequence
-from typing import NoReturn
+from typing import ClassVar, NoReturn
 
 from k4opt.evaluation.declaration import (
     Collection,
+    Metric,
     Role,
     collection_names,
     collections_stage,
@@ -68,7 +66,6 @@ from k4opt.evaluation.errors import (
 )
 from k4opt.evaluation.models import EvaluationRequest, RoleInput
 from k4opt.evaluation.results import Returned
-from k4opt.evaluation.settings import check_settings
 
 
 def _named(events: Iterator[Event], label: str) -> Iterator[Event]:
@@ -84,44 +81,91 @@ def _named(events: Iterator[Event], label: str) -> Iterator[Event]:
         raise EvaluationFailed(f"{label}: {exc}") from exc
 
 
+def _make_dataclass(cls: type) -> None:
+    """Make the evaluator class ``cls`` a frozen dataclass of its settings. Raises
+    :class:`EvaluationContractError` for one whose settings could not be what they look like."""
+    label = cls.__qualname__
+    for method in ("__init__", "__post_init__"):
+        if method in vars(cls):
+            raise EvaluationContractError(
+                f"{label} has an {method}(): k4opt creates an evaluator with its settings; prepare "
+                "what it needs in evaluate()"
+            )
+    own = inspect.get_annotations(cls)
+    for name in own:
+        if (name in vars(Evaluator) or name in ("name", "version")) and not _is_class_var(
+            own[name]
+        ):
+            raise EvaluationContractError(
+                f"{label}.{name} is k4opt's own and no setting: leave out its type, or rename it"
+            )
+    inherited = {field.name for field in dataclasses.fields(cls)} if _is_made(cls) else set()
+    for name in inherited & vars(cls).keys() - own.keys():
+        raise EvaluationContractError(
+            f"{label}.{name} is a setting of its base: write its type again to give it another "
+            f"default, {name}: ... = {vars(cls)[name]!r}"
+        )
+    try:
+        dataclasses.dataclass(frozen=True, kw_only=True, eq=False)(cls)
+    except ValueError as exc:  # a list, a dict or a set as a default
+        raise EvaluationContractError(
+            f"{label}: a default cannot be a list or a dict: write a tuple, (1, 2), or "
+            f"Setting({{...}}) ({exc})"
+        ) from None
+
+
+def _is_class_var(annotation: object) -> bool:
+    return "ClassVar" in str(annotation)
+
+
+def _is_made(cls: type) -> bool:
+    """Whether a base of ``cls`` is an evaluator with settings already."""
+    return dataclasses.is_dataclass(cls)
+
+
 class Evaluator:
     """Base class of evaluators; see the module documentation. ``name`` and ``version`` are
-    required; ``stage`` (the pipeline stage it reads), ``collections``, ``settings``,
-    ``metrics``, ``artifacts`` and ``roles`` (a combined evaluator's inputs) are optional, each
-    plain data on the class."""
+    required; ``stage`` (the pipeline stage it reads), ``collections``, ``metrics``, ``artifacts``
+    and ``roles`` (a combined evaluator's inputs) are optional, each plain data on the class. Every
+    other attribute with a type is a setting."""
 
-    name: str
-    version: str
-    title: str | None = None
-    labels: Mapping[str, Sequence[str]] | None = None
-    required: bool = False
-    stage: str | None = None
-    collections: Mapping[str, Collection] | None = None
-    settings: Mapping[str, object] | None = None
-    metrics: Mapping[str, str] | None = None
-    artifacts: Mapping[str, str] | None = None
-    roles: Mapping[str, Role] | None = None
+    name: ClassVar[str]
+    version: ClassVar[str]
+    title: ClassVar[str | None] = None
+    labels: ClassVar[Mapping[str, Sequence[str]] | None] = None
+    required: ClassVar[bool] = False
+    stage: ClassVar[str | None] = None
+    collections: ClassVar[Mapping[str, Collection] | None] = None
+    metrics: ClassVar[Mapping[str, str | Metric] | None] = None
+    artifacts: ClassVar[Mapping[str, str] | None] = None
+    roles: ClassVar[Mapping[str, Role] | None] = None
+
+    def __init_subclass__(cls) -> None:
+        super().__init_subclass__()
+        _make_dataclass(cls)
 
     @abstractmethod
     def evaluate(self, request: EvaluationRequest) -> Returned:
         """Measure the candidate of ``request``; every evaluator implements it."""
         raise NotImplementedError
 
-    @classmethod
-    def check(cls, request: EvaluationRequest) -> None:
-        """Check the request a candidate gives this evaluator, before anything of the candidate
-        is created; ``cls.reject("...")`` rejects the candidate.
+    def check(self, request: EvaluationRequest) -> None:
+        """Check what a candidate gives this evaluator, before anything of the candidate is
+        created; ``self.reject("...")`` rejects the candidate.
 
-        The default rejects settings that do not match ``settings`` (:func:`check_settings`, an
-        :class:`EvaluationContractError`: the problem's mistake, not the candidate's). Override
-        it for rules beyond that, and call ``super().check(request)``. It is called with no
-        instance, in the session's own process and without a time limit, so keep it to
-        inexpensive checks of the request alone (its settings, collections, events, seed and
-        sample properties): no files, geometry or physics, which belong in ``evaluate()``."""
-        check_settings(cls, request.settings)
+        The type, unit and limits of each setting are checked already: this is for rules beyond
+        them, such as one setting that must be below another. It is called in the session's own
+        process and without a time limit, so keep it to inexpensive checks of the settings and the
+        request (its collections, events, seed and sample properties): no files, geometry or
+        physics, which belong in ``evaluate()``."""
 
-    @classmethod
-    def reject(cls, message: str) -> NoReturn:
+    def extra_metrics(self) -> Mapping[str, str | Metric]:
+        """More ``{metric: unit}``, for metrics whose names depend on the settings, such as a
+        resolution at each energy a setting lists. It is called once, when the study starts, and
+        may not read a setting that a parameter sets: every candidate has the same metrics."""
+        return {}
+
+    def reject(self, message: str) -> NoReturn:
         """Reject the candidate (in ``check`` only): it cannot be evaluated, nothing of it runs,
         and an optimizer goes on with the next."""
         raise CandidateRejected(message)

@@ -29,7 +29,7 @@ from k4opt.evaluation import (
     EvaluationInvalid,
     EvaluationRequest,
     EvaluationResult,
-    EvaluatorProtocol,
+    Evaluator,
     Returned,
     RoleInput,
     Status,
@@ -55,9 +55,9 @@ from k4opt.execution._files import (
 )
 from k4opt.execution._instances import (
     _Bound,
-    _instance,
     check_kept_nothing,
     held_by_class,
+    instance_of,
 )
 from k4opt.execution._stages import make_stage
 from k4opt.execution._tasks import (
@@ -633,10 +633,9 @@ def _evaluation(
 
     started, held = None, {}
     try:
-        # what its __init__ prints goes where its evaluate() prints
         with surrounding, reading() as opened:
             held = held_by_class(bound.implementation)
-            evaluator = _instance(bound)
+            evaluator = instance_of(bound, request)
             started = time.perf_counter()
             logged = None if output is None or workdir is None else portable(workdir, root)
             answer = _called(bound, evaluator, request, logged)
@@ -691,7 +690,7 @@ def _evaluation(
 
 
 def _called(
-    bound: _Bound, evaluator: EvaluatorProtocol, request: EvaluationRequest, logged: Path | None
+    bound: _Bound, evaluator: Evaluator, request: EvaluationRequest, logged: Path | None
 ) -> Returned:
     """What ``evaluator`` returns for ``request``. An exception that is a mistake in it (none of
     those that are a verdict, nor k4opt's own or the filesystem's) is an

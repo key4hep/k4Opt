@@ -6,12 +6,17 @@ import type { Evaluator, Hub } from "./read";
 const TYPES: Record<string, string> = {
   int: "whole number",
   float: "number",
-  number: "number",
   str: "text",
   bool: "true or false",
-  list: "list",
-  dict: "mapping",
 };
+
+/** What to write for a setting of the type `type`, as Python writes it. */
+const wordsOf = (type: string) =>
+  type.startsWith("tuple")
+    ? "list"
+    : type.startsWith("Mapping")
+      ? "mapping"
+      : (TYPES[type] ?? "value");
 
 export interface Blank {
   /** What it is of, and its name there: two may have the same name. */
@@ -128,7 +133,7 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
       settings
         .filter(({ required }) => required)
         .map(({ name, type, unit, about }) => {
-          const words = TYPES[type] ?? "value";
+          const words = wordsOf(type);
           const value = blank(
             "settings",
             name,

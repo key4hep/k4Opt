@@ -22,9 +22,9 @@ from k4opt.evaluation import (
     EvaluationInvalid,
     EvaluationRequest,
     conclude,
+    given_settings,
     load_evaluator,
     metric_units,
-    with_defaults,
 )
 from k4opt.init import FILES, GITIGNORE, InitError, create_workspace
 from k4opt.jsonio import publish
@@ -82,7 +82,7 @@ def check_usable(root: Path, search: str = "grid of 2 points") -> None:
     study = load_study(path)
     (entry,) = study.problem.evaluators
     evaluator = load_evaluator(str(root / entry.implementation))
-    declared = {entry.binding: Declaration.of(evaluator, with_defaults(evaluator, entry.settings))}
+    declared = {entry.binding: Declaration.of(evaluator, given_settings(evaluator, entry.settings))}
     criteria = study.criteria()
     assert criteria
     check_bindings(study.problem, declared, K4OptError, [criteria])
@@ -486,7 +486,6 @@ def measure(root: Path, monkeypatch: pytest.MonkeyPatch, *events: Event) -> Any:
     file = root / "events.edm4hep.root"
     file.write_bytes(b"fake")
     request = EvaluationRequest(
-        settings={},
         collections={"hits": COLLECTION, "particles": "MCParticles"},
         inputs={"simulation": file},
     )

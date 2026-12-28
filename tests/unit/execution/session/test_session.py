@@ -19,18 +19,15 @@ from k4opt import __version__, program
 from k4opt.errors import ConfigError, K4OptError
 from k4opt.evaluation import (
     CandidateRejected,
-    Collection,
     EvaluationContractError,
     EvaluationFailed,
     EvaluationInvalid,
-    EvaluationRequest,
     Evaluator,
     EvaluatorLoadError,
-    Quantity,
     collection_names,
+    given_settings,
     load_evaluator,
     metric_units,
-    with_defaults,
 )
 from k4opt.execution import EvaluationSession, Rejected, RunError, RunOutcome
 from k4opt.geometry import GeometrySource, Override
@@ -44,9 +41,10 @@ from tests.support import simulation
 from tests.support.common import accepted, tree_digest
 from tests.support.evaluators import (
     CELL_COUNT,
+    Log,
     calo_photon,
     cell_count,
-    implementations,
+    fresh,
 )
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.problems import statistics
@@ -117,9 +115,7 @@ def test_geometry_is_discovered_once_per_run(
 def test_summary_is_written_and_truthful(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    with EvaluationSession.open(
-        problem_file, implementations(cell_count()), judgings=[BY_CELLS]
-    ) as session:
+    with EvaluationSession.open(problem_file, [cell_count()], judgings=[BY_CELLS]) as session:
         outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert isinstance(outcome, RunOutcome)
     on_disk = json.loads((tmp_path / "a" / SUMMARY_NAME).read_text())
@@ -654,7 +650,7 @@ def test_text_values_are_read_by_the_parameter_kind(
 def test_the_example_problem_is_valid_and_matches_the_example_evaluator() -> None:
     problem = parse_problem(yaml.safe_load((EXAMPLES / "cld-ecal-granularity.yaml").read_text()))
     study = yaml.safe_load((STUDIES / "cld-ecal-granularity.yaml").read_text())
-    evaluator = calo_photon()()
+    evaluator = calo_photon()
     (entry,) = problem.evaluators
     assert (entry.binding, entry.stage) == (evaluator.name, evaluator.stage)
     assert entry.implementation == "evaluators/calo_photon.py:CaloPhoton"
@@ -668,14 +664,12 @@ def test_the_example_problem_is_valid_and_matches_the_example_evaluator() -> Non
         "ecal_barrel.angular_residual": "mrad",
         "ecal_barrel.fired_cells": "1",
     }
-    # the request the framework builds: the threshold in GeV, the hits and the default particles
-    request = EvaluationRequest(
-        settings=with_defaults(evaluator, entry.settings),
-        collections=collection_names(evaluator, entry.collections),
-    )
-    evaluator.check(request)
-    assert request.settings == {"threshold": 70e-6}
-    assert request.collections == {"hits": "ECalBarrelCollection", "particles": "MCParticles"}
+    # what the framework gives it: the threshold in GeV, the hits and the default particles
+    assert given_settings(evaluator, entry.settings) == {"threshold": 70e-6}
+    assert collection_names(evaluator, entry.collections) == {
+        "hits": "ECalBarrelCollection",
+        "particles": "MCParticles",
+    }
 
 
 # --- one session, many candidates ----------------------------------------------------------
@@ -689,8 +683,8 @@ def candidates(requests: list[Any]) -> list[object]:
 def test_a_session_checks_and_measures_each_candidate_with_a_request_of_its_own(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, guard: list[str]
 ) -> None:
-    spy = Spy()
-    session = EvaluationSession.open(spied(problem_file), implementations(spy))
+    spy = fresh(Spy)
+    session = EvaluationSession.open(spied(problem_file), [spy])
     session.check({RADIUS: 300.0}, statistics(session.spec))  # checks, and creates and runs nothing
     first = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     second = session.evaluate({RADIUS: 500.0}, tmp_path / "b", statistics(session.spec))
@@ -712,11 +706,9 @@ def test_a_check_that_rejects_one_candidate_rejects_only_that_one(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, guard: list[str]
 ) -> None:
     class Picky(Spy):
-        @classmethod
-        def check(cls, request: Any) -> None:
-            super().check(request)
-            if request.settings[RADIUS] == 500.0:
-                cls.reject("this evaluator cannot measure a radius of 500 mm")
+        def check(self, request: Any) -> None:
+            if self.radius == 500.0:
+                self.reject("this evaluator cannot measure a radius of 500 mm")
 
     session = EvaluationSession.open(spied(problem_file), [Picky])
     rejected = session.evaluate({RADIUS: 500.0}, tmp_path / "a", statistics(session.spec))
@@ -737,9 +729,8 @@ def test_only_a_required_evaluation_s_check_rejects_its_candidate(
     class Veto(Spy):
         name = "test.veto"
 
-        @classmethod
-        def check(cls, request: Any) -> None:
-            cls.reject("the readout cannot be built")
+        def check(self, request: Any) -> None:
+            self.reject("the readout cannot be built")
 
     doc = yaml.safe_load(problem_file.read_text())
     veto = {"stage": "simulation", "collections": {"hits": COLLECTION}}
@@ -785,8 +776,7 @@ def test_a_check_that_ends_otherwise_than_rejecting_stops_the_session_s_evaluati
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, ending: type[Exception]
 ) -> None:
     class Broken(Spy):
-        @classmethod
-        def check(cls, request: Any) -> None:
+        def check(self, request: Any) -> None:
             raise ending("cannot tell")
 
     session = EvaluationSession.open(problem_file, [Broken])
@@ -794,15 +784,6 @@ def test_a_check_that_ends_otherwise_than_rejecting_stops_the_session_s_evaluati
     with pytest.raises(EvaluationContractError, match="cannot tell"):
         session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert not (tmp_path / "a").exists() and fake.calls == []
-
-
-def test_a_check_must_be_a_classmethod(problem_file: Path) -> None:
-    class Bound(Spy):
-        def check(self, request: Any) -> None:  # type: ignore[override]
-            pass
-
-    with pytest.raises(EvaluationContractError, match=r"Bound\.check must be a classmethod"):
-        EvaluationSession.open(problem_file, [Bound])
 
 
 def test_an_evaluator_without_evaluate_of_its_own_is_refused_before_anything_runs(
@@ -830,72 +811,30 @@ def test_an_evaluator_without_evaluate_of_its_own_is_refused_before_anything_run
 def test_a_declaration_computed_by_code_is_refused(problem_file: Path) -> None:
     class Computed(Spy):
         @property
-        def settings(self) -> dict[str, Any]:  # type: ignore[override]
+        def metrics(self) -> dict[str, Any]:  # type: ignore[override]
             return {}
 
-    with pytest.raises(EvaluationContractError, match=r"Computed\.settings is a property"):
+    with pytest.raises(EvaluationContractError, match=r"Computed\.metrics is a property"):
         EvaluationSession.open(problem_file, [Computed])
 
 
 # --- an evaluator class, and one new instance of it for every evaluation --------------------
 
 
-def test_every_evaluation_gets_one_new_instance_where_it_runs(
+def test_every_evaluation_gets_a_new_instance_with_its_settings(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    created: list[Spy] = []
-
     class Counted(Spy):
-        def __init__(self) -> None:
-            super().__init__()
-            created.append(self)
+        instances = Log()
+
+        def evaluate(self, request: Any) -> Any:
+            self.instances.append(self)
+            return super().evaluate(request)
 
     session = EvaluationSession.open(spied(problem_file), [Counted])
-    session.check({RADIUS: 300.0}, statistics(session.spec))
-    assert created == []  # binding and checking create nothing
     session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     session.evaluate({RADIUS: 500.0}, tmp_path / "b", statistics(session.spec))
-    # each evaluation has an instance of its own, so nothing one keeps reaches another candidate
-    assert [candidates(i.evaluated) for i in created] == [[450.0], [500.0]]
-
-
-def test_an_evaluator_that_cannot_be_created_stops_its_candidate_without_a_record(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
-) -> None:
-    class Broken(Spy):
-        def __init__(self) -> None:
-            raise RuntimeError("no model file")
-
-    session = EvaluationSession.open(problem_file, [Broken])  # nothing is created to bind it
-    with pytest.raises(EvaluationContractError, match=r"Broken\(\) failed: RuntimeError: no model"):
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
-    # created where it runs, after what it reads: the simulation ran, and nothing is recorded
-    assert len(fake.calls) == 1 and not (tmp_path / "a" / "summary.json").exists()
-
-
-@pytest.mark.parametrize(
-    ("field", "later"),
-    [
-        ("name", "test.other"),
-        ("version", "2"),
-        ("metrics", {"other": "1"}),
-        ("settings", {"threshold": Quantity("GeV", default=1.0)}),
-        ("collections", {"hits": Collection("SimTrackerHit")}),
-        ("artifacts", {"other": "a file"}),
-    ],
-)
-def test_an_instance_declares_nothing_of_its_own(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, field: str, later: Any
-) -> None:
-    class Drifting(Spy):
-        def __init__(self) -> None:
-            super().__init__()
-            setattr(self, field, later)  # the record names what the class declared
-
-    session = EvaluationSession.open(problem_file, [Drifting])
-    with pytest.raises(EvaluationContractError, match=rf"an instance of .*Drifting sets {field}"):
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
-    assert not (tmp_path / "a" / "summary.json").exists()
+    assert [each.radius for each in Counted.instances] == [450.0, 500.0]
 
 
 def test_only_an_evaluator_class_is_accepted(problem_file: Path) -> None:
@@ -909,22 +848,19 @@ def test_only_an_evaluator_class_is_accepted(problem_file: Path) -> None:
             EvaluationSession.open(problem_file, [given])
 
 
-def test_a_nested_default_an_evaluator_changes_stops_the_next_candidate(
+def test_a_declaration_an_evaluator_changes_stops_the_next_candidate(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, guard: list[str]
 ) -> None:
     class Mutating(Spy):
-        settings = {"cuts": {"min": 1}}  # a default: the problem sets no settings
-
         def evaluate(self, request: Any) -> Any:
-            assert request.settings == {"cuts": {"min": 1}}
-            self.settings["cuts"]["min"] = 2  # the class's own dict, shared by every instance
+            type(self).metrics = {**self.metrics, "other": "1"}
             return super().evaluate(request)
 
     session = EvaluationSession.open(problem_file, [Mutating])
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert isinstance(outcome, RunOutcome) and outcome.candidate.status == "valid"
     # the next candidate's preflight finds the class changed, before anything of it is created
-    with pytest.raises(EvaluationContractError, match=r"settings \{'cuts': \{'min': 2\}\}"):
+    with pytest.raises(EvaluationContractError, match=r"now declares metrics .*'other'"):
         session.evaluate({RADIUS: 500.0}, tmp_path / "b", statistics(session.spec))
     assert not (tmp_path / "b").exists() and len(fake.calls) == 1
 

@@ -13,8 +13,7 @@ which it then creates), ``crash`` crashes it (SIGSEGV), ``stall`` writes the sta
 the coordinator and never the rest, ``sleep`` sleeps that many seconds, ``ignore_term`` ignores
 SIGTERM first (so that only SIGKILL ends it), ``child`` starts a ``sleep`` program that would
 outlive it, writing its pid to that file, ``setenv`` sets the variables it maps in its process.
-Under the key ``init``, ``sleep``, ``print`` and ``allocate`` do the same while any instance is
-created. In a worker process that loaded it, ``{"materialize": {"sleep": S}}`` makes every
+In a worker process that loaded it, ``{"materialize": {"sleep": S}}`` makes every
 candidate's geometry take S seconds more to make: k4opt's own work hanging there."""
 
 import json
@@ -47,21 +46,11 @@ class WorkerProbe(Evaluator):
     name = "test.worker_probe"
     version = "1"
     stage = "simulation"
-    settings = {"binding": ""}
+    binding: str = ""
     metrics = {"checked": "1"}
 
-    def __init__(self):
-        told = json.loads(os.environ.get("PYTEST_WORKER_PROBE", "{}")).get("init", {})
-        if "print" in told:
-            print(told["print"], flush=True)
-        if "allocate" in told:
-            held = bytearray(told["allocate"] << 20)
-            held[:: 1 << 12] = b"x" * len(held[:: 1 << 12])  # every page resident
-            del held
-        time.sleep(told.get("sleep", 0))
-
     def evaluate(self, request):
-        binding = request.settings["binding"]
+        binding = self.binding
         workdir = request.workdir  # <run>/samples/<sample>/evaluators/<binding>/attempts/<id>
         if workdir.parent.name == "attempts":
             workdir = workdir.parents[1]  # <run>/samples/<sample>/evaluators/<binding>

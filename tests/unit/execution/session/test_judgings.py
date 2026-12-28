@@ -199,7 +199,7 @@ def test_check_and_evaluate_reject_a_candidate_for_the_judgings_that_require_its
 ) -> None:
     doc = yaml.safe_load(nested_file.read_text())
     doc["parameters"]["x"]["targets"]["evaluators"]["test.candidate_check"] = "x"
-    doc["evaluators"]["test.candidate_check"] = {"settings": {"reject": 0.3}}
+    doc["evaluators"]["test.candidate_check"] = {"settings": {"rejects": 0.3}}
     nested_file.write_text(yaml.safe_dump(doc))
     seen = {"evaluator": "test.candidate_check", "metric": "seen"}
     checked = below(nested_file, seen | {"direction": "maximize"})

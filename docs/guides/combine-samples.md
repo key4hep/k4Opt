@@ -27,7 +27,9 @@ evaluators:
     settings:
       threshold: {value: 70, unit: keV}
       radius: {value: 10, unit: mm}
-      bins: {low: 0, high: 1, count: 1000}
+      low: 0
+      high: 1
+      bins: 1000
   pi0_rejection:
     implementation: evaluators/separation.py:Separation
     roles:
@@ -52,14 +54,15 @@ A combined evaluator declares `roles` instead of a `stage`, and finds its inputs
 `request.roles`:
 
 ```python
-from k4opt.evaluation import Evaluator, Role
+from k4opt.evaluation import Evaluator, Role, Setting
 
 
 class Separation(Evaluator):
     name, version = "calo.separation", "1"
     roles = {"signal": Role(artifacts=("histogram",)), "background": Role(artifacts=("histogram",))}
-    settings = {"signal_efficiency": float}
     metrics = {"background_rejection": "1"}
+
+    signal_efficiency: float = Setting(above=0, max=1)
 
     def evaluate(self, request):
         (signal,) = request.roles["signal"]

@@ -23,7 +23,7 @@ It measures the reconstruction as configured, not the cells alone: Pandora's set
 for CLD's cells. It is a demonstration, not a validated pi0 identification.
 """
 
-from k4opt.evaluation import Collection, Efficiency, Evaluator, Mean, Metric, Quantity
+from k4opt.evaluation import Collection, Efficiency, Evaluator, Mean, Metric, Setting
 
 PHOTON, PI0 = 22, 111  # PDG codes
 
@@ -86,7 +86,7 @@ class PfoPi0(Evaluator):
         "links": Collection("Link<ReconstructedParticle,MCParticle>", default="RecoMCTruthLink"),
     }
     # a photon below this energy, generated or reconstructed, is not one of the pair asked about
-    settings = {"min_energy": Quantity("GeV", about="Photons below this energy are left out")}
+    min_energy: float = Setting(unit="GeV", min=0, about="Photons below this energy are left out")
     metrics = {
         "pi0.resolved": Metric(
             "1",
@@ -98,7 +98,6 @@ class PfoPi0(Evaluator):
     }
 
     def evaluate(self, request):
-        threshold = request.settings["min_energy"]
         resolved, photons_found = [], []
         for event in self.events(request):
             primaries = [p for p in event.particles if p.getGeneratorStatus() == 1]
@@ -111,11 +110,13 @@ class PfoPi0(Evaluator):
             if (
                 len(photons) != 2
                 or any(p.isDecayedInTracker() for p in photons)
-                or any(p.getEnergy() < threshold for p in photons)
+                or any(p.getEnergy() < self.min_energy for p in photons)
             ):
                 continue
             wanted = {key(p) for p in photons}
-            found = [p for p in event.pfos if p.getPDG() == PHOTON and p.getEnergy() >= threshold]
+            found = [
+                p for p in event.pfos if p.getPDG() == PHOTON and p.getEnergy() >= self.min_energy
+            ]
             # the generated photon that gave each reconstructed photon most of its calorimeter
             # energy: a link of a track's energy alone gives it none, and a particle of both
             # photons' showers is of neither

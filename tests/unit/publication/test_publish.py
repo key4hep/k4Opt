@@ -257,11 +257,12 @@ PROBE = """
 
     class Probe(Evaluator):
         name, version = "test.trade_off", "1"
-        settings = {"x": float, "calibration": str}
+        x: float
+        calibration: str
         metrics = {"a": "mm", "b": "1/mm"}
 
         def evaluate(self, request):
-            x = request.settings["x"]
+            x = self.x
             if x < 200:
                 self.invalid(f"x = {x}: see /home/me/logs/ddsim.log, set up by /cvmfs/sw/setup.sh")
             return {"a": x, "b": 1 / x}
@@ -341,11 +342,11 @@ LEAKY = """
 
     class Probe(Evaluator):
         name, version = "test.trade_off", "1"
-        settings = {"x": float}
+        x: float
         metrics = {"a": "mm", "b": "1/mm"}
 
         def evaluate(self, request):
-            x = request.settings["x"]
+            x = self.x
             if x < 200:
                 self.invalid("login failed with pass" + 'word = "' + "hunter2" * 2 + '"')
             return {"a": x, "b": 1 / x}
@@ -494,7 +495,7 @@ def test_a_secret_in_what_a_study_says_of_itself_blocks_publishing_it(tmp_path: 
 
 def test_a_credential_under_a_key_that_names_one_blocks_publishing_too(tmp_path: Path) -> None:
     probe = evaluator_from(
-        tmp_path / "evaluators", "probe", PROBE.replace('"calibration": str', '"db_password": str')
+        tmp_path / "evaluators", "probe", PROBE.replace("calibration: str", "db_password: str")
     )
     plain = "correct" + "horsebattery"  # no token of any provider: only its key says what it is
     output = study(

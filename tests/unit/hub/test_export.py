@@ -46,7 +46,7 @@ EVALUATOR = '''"""``calo.thing``: a measurement. It has more to say.
 An ordinary paragraph about ALLEGRO.
 """
 
-from k4opt.evaluation import Collection, Evaluator, Metric, Quantity, Setting
+from k4opt.evaluation import Collection, Evaluator, Metric, Setting
 
 import near
 
@@ -55,7 +55,9 @@ import near
 class Thing(Evaluator):
     name, version, stage = "calo.thing", "1", "simulation"
     collections = {"hits": Collection("SimCalorimeterHit", default="Hits")}
-    settings = {"layers": int, "cut": Quantity("GeV", default=0.5), "window": 2.0}
+    layers: int
+    cut: float = Setting(0.5, unit="GeV")
+    window: float = 2.0
     metrics = {"energy": Metric("GeV", about="Mean energy per event")}
     about = "Adds up the energy of all cells."
     artifacts = {"table": "all of it"}
@@ -86,8 +88,8 @@ UNITS = {"sum": "GeV", "mean": "GeV", f"{PREFIX}_x": "1"}
 
 
 class Base(Evaluator):
-    version: str = "2"
-    settings: dict = {"window": 2.0}
+    version = "2"
+    window: float = 2.0
 
     def evaluate(self, request):
         return {}
@@ -98,9 +100,8 @@ class Sum(Base):
     roles = {"points": Role(many=True, artifacts=("table",))}
     metrics = UNITS
 
-    @classmethod
-    def metrics_for(cls, settings):
-        return {f"within_{settings['window']:g}": "1"}
+    def extra_metrics(self):
+        return {f"within_{self.window:g}": "1"}
 
 
 class Other(Base):
@@ -291,7 +292,7 @@ def test_an_evaluator_is_listed_with_what_it_declares(make: Make) -> None:
     said = [{k: v for k, v in each.items() if k != "about"} for each in thing["settings"]]
     assert said == [
         {"name": "layers", "type": "int", "unit": None, "required": True},
-        {"name": "cut", "type": "number", "unit": "GeV", "required": False, "default": 0.5},
+        {"name": "cut", "type": "float", "unit": "GeV", "required": False, "default": 0.5},
         {"name": "window", "type": "float", "unit": None, "required": False, "default": 2.0},
     ]
     assert thing["metrics"] == [{"name": "energy", "unit": "GeV", "about": "Mean energy per event"}]
@@ -331,7 +332,7 @@ SAID = EVALUATOR.replace(
     labels = {"Events": ["Photons"], "Detector": ["ECAL"]}
     collections = {"hits": Collection("SimCalorimeterHit", default="Hits", about="The hits")}
 """,
-).replace('"layers": int', '"layers": Setting(int, about="Number of layers")')
+).replace("layers: int", 'layers: int = Setting(about="Number of layers")')
 LABELS = "Detector: [ECAL, Tracker]\nEvents: [Photons]\n"
 
 
@@ -630,23 +631,27 @@ def test_the_commands_parse_and_write_to_directories_of_their_own(make: Make) ->
         ),
         *(
             (
-                {"evaluators/thing.py": EVALUATOR.replace('"window": 2.0', f'"window": {default}')},
+                {
+                    "evaluators/thing.py": EVALUATOR.replace(
+                        "window: float = 2.0", f"window: float = {default}"
+                    )
+                },
                 ["evaluators/thing.py", said],
             )
             for default, said in (
-                ("float('nan')", "finite number"),
-                ("[{1, 2}]", "finite number"),
-                ("(1, 2)", "settings.window: cannot declare tuple"),
+                ("float('nan')", "Thing.window must be a number, got nan"),
+                ("[1, 2]", "write a tuple"),
+                ("(1, 2)", "Thing.window must be a number, got (1, 2)"),
             )
         ),
         # what the problem and the study give an evaluator, as a session checks it
         (
             {"problems/p.yaml": PROBLEM.replace("{layers: 3}", "{}")},
-            ["problems/p.yaml", "'thing'", "missing ['layers']"],
+            ["problems/p.yaml", "'thing'", "layers must be given"],
         ),
         (
             {"problems/p.yaml": PROBLEM.replace("layers: 3", "layers: 3, wide: 1")},
-            ["unknown ['wide']"],
+            ["has no setting 'wide'"],
         ),
         (
             {

@@ -7,8 +7,9 @@ import copy
 import dataclasses
 import re
 import time
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -21,10 +22,10 @@ from k4opt.evaluation import (
     EvaluationRequest,
     Evaluator,
     Mean,
-    Quantity,
     Result,
     Returned,
     Role,
+    Setting,
     Status,
     Value,
 )
@@ -37,9 +38,10 @@ from tests.support import simulation
 from tests.support.common import accepted
 from tests.support.evaluate import evaluate_candidate
 from tests.support.evaluators import (
+    Log,
     cell_count,
+    fresh,
     hit_energy,
-    implementations,
     parameter_echo,
     toy_significance,
     yields,
@@ -175,28 +177,22 @@ def log(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 def Spy(inner: type[Any], log: list[str]) -> Any:  # noqa: N802 - stands for the class it makes
-    """An instance of a subclass of ``inner``, the class ``inner`` declares, that logs each
-    ``check`` and ``evaluate`` and keeps the requests it evaluates (watched: see
-    :func:`~tests.support.evaluators.implementations`)."""
+    """A subclass of ``inner`` that logs each ``check`` and ``evaluate`` and keeps the requests it
+    evaluates."""
 
     class Spy(inner):  # type: ignore[misc, valid-type]
-        def __init__(self) -> None:
-            super().__init__()
-            self.evaluated: list[EvaluationRequest] = []
+        evaluated = Log()
 
-        @classmethod
-        def check(cls, request: EvaluationRequest) -> None:
-            log.append(f"check {cls.name}")
-            check = getattr(super(), "check", None)
-            if check is not None:
-                check(request)
+        def check(self, request: EvaluationRequest) -> None:
+            log.append(f"check {self.name}")
+            super().check(request)
 
         def evaluate(self, request: EvaluationRequest) -> Any:
             log.append(f"evaluate {self.name}")
             self.evaluated.append(request)
             return super().evaluate(request)
 
-    return Spy()
+    return Spy
 
 
 def evaluate(
@@ -222,8 +218,8 @@ def given(evaluators: list[Any] | dict[str, Any]) -> Any:
     """What a test evaluates with (:func:`~tests.support.evaluators.implementations`): classes or
     instances, each for the binding of its declared name, or by binding."""
     if isinstance(evaluators, dict):
-        return dict(zip(evaluators, implementations(*evaluators.values()), strict=True))
-    return implementations(*evaluators)
+        return dict(zip(evaluators, [*evaluators.values()], strict=True))
+    return [*evaluators]
 
 
 # --- the stages run once, whatever number of evaluators read them ---
@@ -300,18 +296,18 @@ def test_an_evaluator_that_keeps_values_on_its_class_is_refused(
     # the next candidate would be measured on the values of this one too
     class Base(Evaluator):
         name, version = "test.parameter_echo", "1"
-        settings = {"x": Quantity("mm")}
+        x: float = Setting(unit="mm")
         metrics = {ECHO: "1"}
         values: dict[str, list[float]] = {"x": []}
 
     class Pooling(Base):
         def evaluate(self, request: EvaluationRequest) -> Any:
-            self.values["x"].append(request.settings["x"])  # type: ignore[arg-type]
+            self.values["x"].append(self.x)  # type: ignore[arg-type]
             return {ECHO: Mean(self.values["x"])}
 
     class Own(Base):
         def evaluate(self, request: EvaluationRequest) -> Any:
-            self.values = {"x": [request.settings["x"]]}  # type: ignore[list-item]
+            self.values = {"x": [self.x]}  # type: ignore[list-item]
             return {ECHO: Mean(self.values["x"])}
 
     spec = problem(doc, "test.parameter_echo")
@@ -327,12 +323,12 @@ def test_an_evaluator_that_keeps_values_of_a_candidate_it_gives_up_is_refused(
     # it changes its class on this way alone: no later candidate would show it
     class GivingUp(Evaluator):
         name, version = "test.parameter_echo", "1"
-        settings = {"x": Quantity("mm")}
+        x: float = Setting(unit="mm")
         metrics = {ECHO: "1"}
-        values: list[object] = []
+        values: ClassVar[list[object]] = []
 
         def evaluate(self, request: EvaluationRequest) -> Any:
-            self.values.append(request.settings["x"])
+            self.values.append(self.x)
             if verdict == "invalid":
                 self.invalid("too few events")
             raise EvaluationFailed("no fit")
@@ -341,19 +337,15 @@ def test_an_evaluator_that_keeps_values_of_a_candidate_it_gives_up_is_refused(
         evaluate(problem(doc, "test.parameter_echo"), [GivingUp], tmp_path / "run", geometry)
 
 
-@pytest.mark.parametrize("way", ["__init__", "removed", "replaced"])
+@pytest.mark.parametrize("way", ["removed", "replaced"])
 def test_an_evaluator_that_changes_its_class_in_any_way_is_refused(
     doc: dict[str, Any], tmp_path: Path, geometry: Path, way: str
 ) -> None:
     class Changing(Evaluator):
         name, version = "test.parameter_echo", "1"
-        settings = {"x": Quantity("mm")}
+        x: float = Setting(unit="mm")
         metrics = {ECHO: "1"}
-        values: Any = [1.0]
-
-        def __init__(self) -> None:
-            if way == "__init__":
-                self.values.append(2.0)
+        values = [1.0]
 
         def evaluate(self, request: EvaluationRequest) -> Any:
             if way == "removed":
@@ -372,12 +364,12 @@ def test_an_evaluator_named_as_its_base_that_changes_its_class_is_refused(
     # class Pooling(other.Pooling), each with a list of that name
     class Pooling(Evaluator):
         name, version = "test.parameter_echo", "1"
-        settings = {"x": Quantity("mm")}
+        x: float = Setting(unit="mm")
         metrics = {ECHO: "1"}
-        values: list[object] = []
+        values: ClassVar[list[object]] = []
 
     def evaluated(self: Any, request: EvaluationRequest) -> Any:
-        self.values.append(request.settings["x"])
+        self.values.append(self.x)
         return {ECHO: 1.0}
 
     body = {"values": [], "evaluate": evaluated, "__qualname__": Pooling.__qualname__}
@@ -394,8 +386,7 @@ class FileSize(Evaluator):
     stage = "generation"
     metrics = {"generation.bytes": "B"}
 
-    def __init__(self) -> None:
-        self.seen: list[EvaluationRequest] = []
+    seen = Log()
 
     def evaluate(self, request: EvaluationRequest) -> Any:
         self.seen.append(request)
@@ -417,7 +408,7 @@ def test_each_evaluator_reads_the_files_of_the_stages_it_needs_and_no_others(
         "test.file_size",
         generation_file="zh.hepmc",
     )
-    cells, size = Spy(cell_count(), log), FileSize()
+    cells, size = Spy(cell_count(), log), fresh(FileSize)
     candidate = evaluate(spec, [cells, size], tmp_path, geometry, tmp_path)
     assert log.count("ddsim") == 1
     # simulation needs generation, so its reader gets both files; the generation reader only its own
@@ -456,11 +447,11 @@ def test_supplied_stage_files_only_reach_the_evaluators_that_read_them(
     )
     events_file = tmp_path / "provided.root"
     events_file.write_bytes(b"fake")
-    cells, size, echo = Spy(cell_count(), log), FileSize(), Spy(parameter_echo(), log)
+    cells, size, echo = Spy(cell_count(), log), FileSize, Spy(parameter_echo(), log)
     result = evaluate_candidate(
         spec,
         {CELL: 6},
-        implementations(cells, size, echo),
+        [cells, size, echo],
         inputs={"geometry": geometry, "gamma/simulation": events_file},
         workdir=tmp_path / "run",
         directory=tmp_path,
@@ -510,7 +501,7 @@ def test_a_generation_reader_keeps_its_result_when_the_simulation_fails(
         "test.file_size",
         generation_file="zh.hepmc",
     )
-    size = FileSize()
+    size = FileSize
     candidate = evaluate(spec, [cell_count(), size], tmp_path, geometry, tmp_path)
     cells, sized = candidate.records
     assert cells.result.status is Status.BLOCKED
@@ -551,7 +542,7 @@ def test_a_supplied_simulation_does_not_depend_on_the_generation_another_evaluat
     candidate = evaluate_candidate(
         spec,
         {CELL: 6},
-        implementations(cells, FileSize()),
+        [cells, FileSize],
         inputs={"gamma/simulation": events_file},
         directory=tmp_path,
     )
@@ -607,9 +598,7 @@ def test_the_candidate_status_follows_its_evaluators(
     doc: dict[str, Any], first: str, second: str, status: str, message: str | None
 ) -> None:
     spec = problem(doc, "a", "b")
-    candidate = evaluate_candidate(
-        spec, {CELL: 6}, implementations(toy("a", first), toy("b", second))
-    )
+    candidate = evaluate_candidate(spec, {CELL: 6}, [toy("a", first), toy("b", second)])
     assert candidate.status == status
     assert candidate.message == message
     for name, own in (("a", first), ("b", second)):
@@ -708,7 +697,7 @@ def test_another_version_is_refused(doc: dict[str, Any], tmp_path: Path, log: li
         match=r"'test\.hit_energy': the problem expects version '2' of test\.hit_energy, "
         r"but its class declares '1'",
     ):
-        evaluate_candidate(spec, {CELL: 6}, implementations(cell_count(), hit_energy()))
+        evaluate_candidate(spec, {CELL: 6}, [cell_count(), hit_energy()])
     assert log == []
 
 
@@ -831,7 +820,7 @@ def test_each_evaluator_writes_and_names_its_files_on_its_own(
     candidate = evaluate_candidate(
         spec,
         {CELL: 6},
-        implementations(plotter("a"), plotter("b"), parameter_echo()),
+        [plotter("a"), plotter("b"), parameter_echo()],
         workdir=tmp_path,
     )
     plots = {r.evaluator_name: r.result.artifacts.get("plot") for r in candidate.records}
@@ -871,10 +860,8 @@ def test_every_second_is_counted_once(
 
     def slow(inner: type[Any]) -> type[Any]:
         class Slow(inner):  # type: ignore[misc, valid-type]
-            @classmethod
-            def check(cls, request: EvaluationRequest) -> None:
+            def check(self, request: EvaluationRequest) -> None:
                 clock.now += 0.5
-                super().check(request)
 
             def evaluate(self, request: EvaluationRequest) -> Any:
                 clock.now += 1.0
@@ -913,7 +900,7 @@ def test_analysis_metrics_need_no_analysis_stage(
             return {"ecal.max_hits": busiest}
 
     spec = problem(doc, "test.busiest")
-    candidate = evaluate(spec, [Busiest()], tmp_path, geometry)
+    candidate = evaluate(spec, [Busiest], tmp_path, geometry)
     assert stages(candidate) == ["generation", "simulation"]
     assert candidate.value(MetricRef("test.busiest", "ecal.max_hits", "gamma")).value == 4
 
@@ -998,7 +985,7 @@ def test_collections_of_a_stage_that_makes_no_file_are_refused_before_anything_r
         r"'gun' "
         r"runs inside samples\.gamma\.simulation and writes no file of its own",
     ):
-        evaluate(spec, [cell_count(), Truth()], tmp_path, geometry)
+        evaluate(spec, [cell_count(), Truth], tmp_path, geometry)
     assert log == [] and not (tmp_path / "run").exists()
 
 
@@ -1016,7 +1003,7 @@ def test_collections_of_an_edm4hep_generation_file_are_read(
         "test.truth",
         generation_file="zh.edm4hep.root",
     )
-    candidate = evaluate(spec, [cell_count(), Truth()], tmp_path, geometry, tmp_path)
+    candidate = evaluate(spec, [cell_count(), Truth], tmp_path, geometry, tmp_path)
     assert candidate.status is Status.VALID and measured(candidate, TRUTH).value == 1
 
 
@@ -1044,7 +1031,7 @@ def test_collections_of_a_file_podio_cannot_read_are_refused_before_anything_run
         evaluate_candidate(
             spec,
             {CELL: 6},
-            implementations(cell_count(), Truth()),
+            [cell_count(), Truth],
             inputs=inputs,
             workdir=tmp_path / "run",
             directory=tmp_path,
@@ -1087,7 +1074,7 @@ class Threshold(Evaluator):
     version = "1"
     stage = "simulation"
     collections = {"hits": Collection("SimCalorimeterHit")}
-    settings = {"min_hits": 1}
+    min_hits: int = 1
     metrics = {BUSY: "1"}
 
     def __init__(self) -> None:
@@ -1095,7 +1082,7 @@ class Threshold(Evaluator):
         self.asked: list[int] = []
 
     def evaluate(self, request: EvaluationRequest) -> Any:
-        least = request.settings["min_hits"]
+        least = self.min_hits
         self.asked.append(least)
         return {BUSY: sum(len(event.hits) >= least for event in self.events(request))}
 
@@ -1200,7 +1187,7 @@ def test_two_bindings_that_measure_the_same_are_a_warning(
 class CutThreshold(Threshold):
     """:class:`Threshold` with a mapping setting too."""
 
-    settings = {"min_hits": 1, "cuts": {}}
+    cuts: Mapping[str, int] = Setting({})
 
 
 @pytest.mark.parametrize(
@@ -1335,7 +1322,7 @@ def test_roles_that_do_not_fit_their_implementation_are_refused_before_anything_
 ) -> None:
     spec = combined_problem(doc, {"roles": roles})
     with pytest.raises(EvaluationContractError, match=re.escape(message)):
-        evaluate_candidate(spec, {CELL: 6}, implementations(yields(), combiner(**declared)))
+        evaluate_candidate(spec, {CELL: 6}, [yields(), combiner(**declared)])
     assert log == []
 
 
@@ -1350,7 +1337,7 @@ def test_a_combined_evaluator_and_its_entry_must_agree_that_it_is_one(
             "roles: from its entry"
         ),
     ):
-        evaluate_candidate(spec, {CELL: 6}, implementations(yields(), combiner()))
+        evaluate_candidate(spec, {CELL: 6}, [yields(), combiner()])
     spec = combined_problem(doc, {})
     with pytest.raises(
         EvaluationContractError,
@@ -1359,9 +1346,7 @@ def test_a_combined_evaluator_and_its_entry_must_agree_that_it_is_one(
             "each reads under roles: in its entry"
         ),
     ):
-        evaluate_candidate(
-            spec, {CELL: 6}, implementations(yields(), combiner(signal=Role(metrics=[SELECTED])))
-        )
+        evaluate_candidate(spec, {CELL: 6}, [yields(), combiner(signal=Role(metrics=[SELECTED]))])
     assert log == []
 
 
@@ -1374,7 +1359,7 @@ def test_malformed_settings_of_a_combined_evaluator_are_refused_before_anything_
     with pytest.raises(
         EvaluationContractError, match=re.escape("settings.luminosity_invab: expected float")
     ):
-        evaluate_candidate(spec, {CELL: 6}, implementations(yields(), toy_significance()))
+        evaluate_candidate(spec, {CELL: 6}, [yields(), toy_significance()])
     assert log == []
 
 

@@ -47,7 +47,7 @@ GATED = """
 
     class Probe(Evaluator):
         name, version = "test.trade_off", "1"
-        settings = {"x": float}  # the candidate's value, which it sets
+        x: float  # the candidate's value, which it sets
         metrics = {"a": "mm", "b": "1/mm"}
 
         def evaluate(self, request):
@@ -69,7 +69,7 @@ GATED = """
                 raise ValueError(f"{run} is broken")
             if run in told.get("fail", []):
                 self.fail(f"{run} failed")
-            x = request.settings["x"]
+            x = self.x
             return {"a": x, "b": 1 / x}
 """
 

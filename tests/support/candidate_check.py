@@ -1,42 +1,33 @@
 """``test.candidate_check``: records the value of its setting ``x``, which a parameter of the
-problem sets, in every request its ``check()`` (in ``CandidateCheck.checked``) and ``evaluate()``
-see, and rejects in ``check()`` a value equal to its ``reject`` setting (raises an
-``EvaluationContractError`` for one equal to its ``refuse`` setting), for the optimizer's tests.
-It reads no stage, so it needs no simulation. ``CandidateCheck.instances()`` gives every instance,
-in order."""
+problem sets, in every request its ``check()`` (in ``CandidateCheck.seen()[0]``) and
+``evaluate()`` (in ``[1]``) see, and rejects in ``check()`` a value equal to its ``rejects`` setting
+(raises an ``EvaluationContractError`` for one equal to its ``refuses`` setting), for the
+optimizer's tests. It reads no stage, so it needs no simulation."""
 
 from k4opt.evaluation import EvaluationContractError, Evaluator
 
-_INSTANCES = []  # not on the class, which an evaluation must not change
+_SEEN = ([], [])  # not on the class, which an evaluation must not change
 
 
 class CandidateCheck(Evaluator):
     name = "test.candidate_check"
     version = "1"
-    settings = {"x": float, "reject": -1.0, "refuse": -1.0}
+    x: float
+    rejects: float = -1.0
+    refuses: float = -1.0
     metrics = {"seen": "1"}
 
-    checked = []
-
-    def __init__(self):
-        self.evaluated = []
-        _INSTANCES.append(self)
-
     @staticmethod
-    def instances():
-        return _INSTANCES
+    def seen():
+        return _SEEN
 
-    @classmethod
-    def check(cls, request):
-        super().check(request)
-        x = request.settings["x"]
-        CandidateCheck.checked.append(x)
-        if x == request.settings["refuse"]:
-            raise EvaluationContractError(f"this evaluator cannot work with {x}")
-        if x == request.settings["reject"]:
-            cls.reject(f"this evaluator cannot measure {x}")
+    def check(self, request):
+        _SEEN[0].append(self.x)
+        if self.x == self.refuses:
+            raise EvaluationContractError(f"this evaluator cannot work with {self.x:g}")
+        if self.x == self.rejects:
+            self.reject(f"this evaluator cannot measure {self.x:g}")
 
     def evaluate(self, request):
-        x = request.settings["x"]
-        self.evaluated.append(x)
-        return {"seen": x}
+        _SEEN[1].append(self.x)
+        return {"seen": self.x}

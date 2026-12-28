@@ -326,11 +326,11 @@ ODD = """
 
     class Probe(Evaluator):
         name, version = "test.trade_off", "1"
-        settings = {"x": float}  # the candidate's value, which it sets
+        x: float  # the candidate's value, which it sets
         metrics = {"a": "mm", "b": "1/mm"}
 
         def evaluate(self, request):
-            x = request.settings["x"]
+            x = self.x
             if x < 300:
                 self.invalid("\\x1b[31mred\\x1b[0m from a log")
             return {"a": x, "b": 1 / x}

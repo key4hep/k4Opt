@@ -21,11 +21,11 @@ from k4opt.evaluation import (
     EvaluationContractError,
     EvaluationRequest,
     Evaluator,
-    Quantity,
     Result,
     Returned,
     Role,
     RoleInput,
+    Setting,
     Value,
     edm4hep,
     load_evaluator,
@@ -300,8 +300,11 @@ def test_a_setting_with_a_unit_is_recorded_as_written_and_as_received(
     doc = yaml.safe_load(problem_file.read_text())
     doc["evaluators"]["test.cell_count"]["settings"] = {"threshold": {"value": 70, "unit": "keV"}}
     problem_file.write_text(yaml.safe_dump(doc))
-    gated = type("Gated", (cell_count(),), {"settings": {"threshold": Quantity("GeV")}})
-    outcome = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a", evaluators=[gated])
+
+    class Gated(cell_count()):  # type: ignore[misc]
+        threshold: float = Setting(unit="GeV")
+
+    outcome = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a", evaluators=[Gated])
     on_disk = json.loads(outcome.summary_path.read_text())
     (evaluator,) = on_disk["samples"]["gamma"]["evaluations"].values()
     assert evaluator["settings"] == {
@@ -608,9 +611,7 @@ def test_each_item_of_a_role_holds_what_its_task_made_and_the_sample_it_is_of(
     seen: dict[str, EvaluationRequest] = {}
 
     class Watched(toy_significance()):  # type: ignore[misc]
-        @classmethod
-        def check(cls, request: EvaluationRequest) -> None:
-            super().check(request)
+        def check(self, request: EvaluationRequest) -> None:
             seen["check"] = request
 
         def evaluate(self, request: EvaluationRequest) -> Any:
@@ -1249,10 +1250,10 @@ def test_a_threshold_alone_is_evaluated_on_a_fixed_simulation_file(
     seen: list[float] = []
 
     class Thresholded(cell_count()):  # type: ignore[misc]
-        settings = {"threshold": Quantity("GeV")}
+        threshold: float = Setting(unit="GeV")
 
         def evaluate(self, request: Any) -> Any:
-            seen.append(request.settings["threshold"])
+            seen.append(self.threshold)
             return super().evaluate(request)
 
     with EvaluationSession.open(problem_file, [Thresholded]) as session:

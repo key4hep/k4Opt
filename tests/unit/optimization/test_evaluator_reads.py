@@ -35,22 +35,22 @@ TOP = json.loads((HERE / "top.json").read_text())["scale"]
 class Probe(Evaluator):
     name = "test.trade_off"
     version = "1"
-    settings = {"x": float, "invalid_below": 0.0, "failed_below": 0.0}
+    x: float
+    invalid_below: float = 0.0
+    failed_below: float = 0.0
     metrics = {"a": "mm", "b": "1/mm"}
 
-    def __init__(self):
-        with open(HERE / "init.json", "rb") as handle:
-            self.scale = TOP * json.load(handle)["scale"]
-
     def evaluate(self, request):
-        scale = self.scale * json.loads((HERE / "inside.json").read_text())["scale"]
+        with open(HERE / "opened.json", "rb") as handle:
+            scale = TOP * json.load(handle)["scale"]
+        scale *= json.loads((HERE / "inside.json").read_text())["scale"]
         Path(request.workdir, "own.txt").write_text("own")  # its own: no input
         Path(request.workdir, "own.txt").read_text()
-        x = scale * request.settings["x"]
+        x = scale * self.x
         return {"a": x, "b": 1 / x}
 """
 
-FILES = ("top.json", "init.json", "inside.json")
+FILES = ("top.json", "opened.json", "inside.json")
 
 
 @pytest.fixture
@@ -138,12 +138,14 @@ sys.path.append(str(Path(__file__).parents[1] / "common"))
 class Probe(Evaluator):
     name = "test.trade_off"
     version = "1"
-    settings = {{"x": float, "invalid_below": 0.0, "failed_below": 0.0}}
+    x: float
+    invalid_below: float = 0.0
+    failed_below: float = 0.0
     metrics = {{"a": "mm", "b": "1/mm"}}
 
     def evaluate(self, request):
         {inside}
-        x = {module}.SCALE * request.settings["x"]
+        x = {module}.SCALE * self.x
         return {{"a": x, "b": 1 / x}}
 """
 
@@ -276,7 +278,9 @@ def change(new):  # as someone else would
 class Probe(Evaluator):
     name = "test.trade_off"
     version = "1"
-    settings = {{"x": float, "invalid_below": 0.0, "failed_below": 0.0}}
+    x: float
+    invalid_below: float = 0.0
+    failed_below: float = 0.0
     metrics = {{"a": "mm", "b": "1/mm"}}
 
     def evaluate(self, request):
