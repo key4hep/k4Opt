@@ -77,6 +77,27 @@ k4opt problem resolve [-h] problem
 | --- | --- |
 | `PROBLEM` | path to a k4opt problem YAML file |
 
+## `k4opt evaluator`
+
+Look at an evaluator before a problem uses it. Nothing is simulated.
+
+```text
+k4opt evaluator [-h] ACTION ...
+```
+
+### `k4opt evaluator show`
+
+Print what an evaluator offers: the inputs and collections it reads, its settings with their units, limits and defaults, and its metrics. The words are those of the Markdown file beside it; a name in that file that the evaluator does not have is warned of. This runs the evaluator's file, so it needs what that imports.
+
+```text
+k4opt evaluator show [-h] [--json] FILE.py:Class
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `FILE.py:Class` | as implementation: in a problem names it |
+| `--json` | print it as JSON instead |
+
 ## `k4opt evaluate`
 
 Evaluate the one candidate of a study that searches nothing (no optimization): the values it fixes and the problem's defaults, with the study's events and seed. Generate the candidate's geometry, run the stages of each sample of the problem on it once (ddsim, k4run) and measure the result with every evaluator of the problem. Needs the Key4hep environment.

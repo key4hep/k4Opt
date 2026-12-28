@@ -118,6 +118,12 @@ You can change it at any time: it is no part of the measurement, so a study stil
 class does not have gives a warning when a study starts. The reference lists
 [what it can hold](../reference/evaluator-api.md#description).
 
+See what others will see of it, with its units, limits and defaults:
+
+```bash
+k4opt evaluator show examples/workspace/evaluators/hottest_cell.py:HottestCell
+```
+
 ## Files it reads
 
 If the evaluator needs a calibration, a lookup table or a trained model, make the file a setting of

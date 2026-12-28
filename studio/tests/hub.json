@@ -2200,16 +2200,17 @@
  "evaluators": [
   {
    "key": "evaluators/calo_photon.py:CaloPhoton",
-   "title": "Photon direction from the calorimeter",
    "file": "evaluators/calo_photon.py",
-   "class": "CaloPhoton",
    "helpers": [],
    "page": "evaluators/calo_photon.md",
+   "labels": [],
+   "class": "CaloPhoton",
+   "title": "Photon direction from the calorimeter",
    "summary": "Compares the direction from the photon's vertex to the center of its shower with the photon's true direction. Photons that convert in the tracker are left out.",
    "applies": null,
-   "labels": [],
    "required": false,
    "stage": "simulation",
+   "geometry": false,
    "collections": [
     {
      "name": "hits",
@@ -2230,6 +2231,7 @@
      "name": "threshold",
      "type": "float",
      "unit": "GeV",
+     "limits": {"min": 0},
      "required": true,
      "about": "Energy above which a cell fires"
     }
@@ -2371,24 +2373,33 @@
   },
   {
    "key": "evaluators/ecal_channels.py:EcalChannels",
-   "title": "Readout channels of a calorimeter barrel",
    "file": "evaluators/ecal_channels.py",
-   "class": "EcalChannels",
    "helpers": [],
    "page": "evaluators/ecal_channels.md",
+   "labels": [],
+   "class": "EcalChannels",
+   "title": "Readout channels of a calorimeter barrel",
    "summary": "An estimate from the settings, not a count of the cells of the geometry.",
    "applies": null,
-   "labels": [],
    "required": false,
    "stage": null,
+   "geometry": false,
    "collections": [],
    "roles": [],
    "settings": [
-    {"name": "layers", "type": "int", "unit": null, "required": true, "about": "Number of layers"},
+    {
+     "name": "layers",
+     "type": "int",
+     "unit": null,
+     "limits": {"min": 1},
+     "required": true,
+     "about": "Number of layers"
+    },
     {
      "name": "radius",
      "type": "float",
      "unit": "mm",
+     "limits": {"above": 0},
      "required": true,
      "about": "Mean radius of the barrel"
     },
@@ -2396,6 +2407,7 @@
      "name": "length",
      "type": "float",
      "unit": "mm",
+     "limits": {"above": 0},
      "required": true,
      "about": "Length of the barrel"
     },
@@ -2403,6 +2415,7 @@
      "name": "cell_size",
      "type": "float",
      "unit": "mm",
+     "limits": {"above": 0},
      "required": true,
      "about": "Side of a square cell"
     }
@@ -2492,16 +2505,17 @@
   },
   {
    "key": "evaluators/hottest_cell.py:HottestCell",
-   "title": "Energy of the hottest cell",
    "file": "evaluators/hottest_cell.py",
-   "class": "HottestCell",
    "helpers": [],
    "page": "evaluators/hottest_cell.md",
+   "labels": [],
+   "class": "HottestCell",
+   "title": "Energy of the hottest cell",
    "summary": "The share of a photon's energy in the calorimeter that its most energetic cell holds. Photons that miss the calorimeter are left out.",
    "applies": null,
-   "labels": [],
    "required": false,
    "stage": "simulation",
+   "geometry": false,
    "collections": [
     {
      "name": "hits",
@@ -2640,16 +2654,17 @@
   },
   {
    "key": "evaluators/pfo_pi0.py:PfoPi0",
-   "title": "Photons resolved from neutral pions",
    "file": "evaluators/pfo_pi0.py",
-   "class": "PfoPi0",
    "helpers": [],
    "page": "evaluators/pfo_pi0.md",
+   "labels": [],
+   "class": "PfoPi0",
+   "title": "Photons resolved from neutral pions",
    "summary": "Uses the pions that decayed into two photons, neither converted in the tracker and each of at least the minimum energy.",
    "applies": null,
-   "labels": [],
    "required": false,
    "stage": "reconstruction",
+   "geometry": false,
    "collections": [
     {
      "name": "pfos",
@@ -2676,6 +2691,7 @@
      "name": "min_energy",
      "type": "float",
      "unit": "GeV",
+     "limits": {"min": 0},
      "required": true,
      "about": "Photons below this energy are left out"
     }
@@ -2833,16 +2849,17 @@
   },
   {
    "key": "evaluators/separation.py:Separation",
-   "title": "Background rejection at a fixed signal efficiency",
    "file": "evaluators/separation.py",
-   "class": "Separation",
    "helpers": [],
    "page": "evaluators/separation.md",
+   "labels": [],
+   "class": "Separation",
+   "title": "Background rejection at a fixed signal efficiency",
    "summary": "Accepts values of one variable up to a cut: the first bin edge at which enough of the signal events are kept.",
    "applies": null,
-   "labels": [],
    "required": false,
    "stage": null,
+   "geometry": false,
    "collections": [],
    "roles": [
     {
@@ -2869,6 +2886,7 @@
      "name": "signal_efficiency",
      "type": "float",
      "unit": null,
+     "limits": {"max": 1, "above": 0},
      "required": true,
      "about": "Share of the signal to keep, 0 to 1"
     }
@@ -3100,16 +3118,17 @@
   },
   {
    "key": "evaluators/shower_shape.py:ShowerShape",
-   "title": "Shower width",
    "file": "evaluators/shower_shape.py",
-   "class": "ShowerShape",
    "helpers": [],
    "page": "evaluators/shower_shape.md",
+   "labels": [],
+   "class": "ShowerShape",
+   "title": "Shower width",
    "summary": "The share of the energy of each event that lies far from the shower axis, before any reconstruction.",
    "applies": null,
-   "labels": [],
    "required": false,
    "stage": "simulation",
+   "geometry": false,
    "collections": [
     {
      "name": "hits",
@@ -3124,6 +3143,7 @@
      "name": "threshold",
      "type": "float",
      "unit": "GeV",
+     "limits": {"min": 0},
      "required": true,
      "about": "Energy above which a cell fires"
     },
@@ -3131,6 +3151,7 @@
      "name": "radius",
      "type": "float",
      "unit": "mm",
+     "limits": {"above": 0},
      "required": true,
      "about": "Distance from the shower axis where the halo starts"
     },
@@ -3138,6 +3159,7 @@
      "name": "low",
      "type": "float",
      "unit": null,
+     "limits": {"min": 0},
      "required": true,
      "about": "Lower edge of the histogram"
     },
@@ -3145,6 +3167,7 @@
      "name": "high",
      "type": "float",
      "unit": null,
+     "limits": {},
      "required": true,
      "about": "Upper edge of the histogram"
     },
@@ -3152,6 +3175,7 @@
      "name": "bins",
      "type": "int",
      "unit": null,
+     "limits": {"min": 1},
      "required": true,
      "about": "Number of bins of the histogram"
     }

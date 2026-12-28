@@ -34,11 +34,12 @@ from k4opt.evaluation import units
 from k4opt.evaluation.errors import EvaluationContractError
 from k4opt.frozen import FrozenMap, Json
 
-_LIMITS: Mapping[str, tuple[str, Any]] = {
+LIMITS: Mapping[str, tuple[str, Any]] = {
     "min": ("at least", lambda value, limit: value >= limit),
     "max": ("at most", lambda value, limit: value <= limit),
     "above": ("above", lambda value, limit: value > limit),
 }
+"""What limits a setting: its words, and whether a value holds it."""
 _NAMES = {
     float: "a number",
     int: "an integer",
@@ -175,7 +176,7 @@ class SettingSpec:
                 self._check_limits(each, f"{at}.{key}")
         elif value is not None:
             for name, limit in self.limits.items():
-                words, holds = _LIMITS[name]
+                words, holds = LIMITS[name]
                 if not holds(value, limit):
                     unit = f" {self.unit}" if self.unit else ""
                     raise EvaluationContractError(
