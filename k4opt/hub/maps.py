@@ -126,7 +126,7 @@ def map_alone(entry: Entry, evaluators: Iterable[Entry]) -> Entry | None:
     elif not bind_whole(entry):
         return None
     spare = _SPARE
-    while any(each["name"] == spare for each in by_key.values()):
+    while any(each["name"].casefold() == spare for each in by_key.values()):
         spare += "_"
     if not samples:
         # a problem measures a sample, which this evaluator does not need: taken out again below

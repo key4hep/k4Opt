@@ -977,7 +977,7 @@ def test_an_evaluator_is_shown_with_all_that_one_of_the_candidate_reads(make: Ma
     assert len(drawn["samples"]) == 2
 
 
-@pytest.mark.parametrize("name", ["merit", "spare"])
+@pytest.mark.parametrize("name", ["merit", "spare", "Spare"])
 def test_a_map_of_what_reads_no_sample_shows_none(make: Make, name: str) -> None:
     merit = MERIT.replace('    points = Events("simulation")\n', "").replace("sum", "cells")
     merit = merit.replace("GeV", "1")
