@@ -21,6 +21,7 @@ Typical use::
             return {"answer": 42}  # no inputs: nothing runs first
 """
 
+from k4opt.evaluation._measure import measure
 from k4opt.evaluation.base import Evaluator
 from k4opt.evaluation.declaration import (
     Declaration,
@@ -150,6 +151,7 @@ __all__ = [
     "give",
     "given_settings",
     "load_evaluator",
+    "measure",
     "metric_units",
     "read_collection",
     "read_events",

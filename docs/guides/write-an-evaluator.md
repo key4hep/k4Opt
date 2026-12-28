@@ -154,9 +154,29 @@ outlives a trial, keep it below `~/.cache`, which k4opt does not watch.
 
 Test an evaluator on inputs with a known answer, including the cases where it must report
 `invalid` or `failed`. For an evaluator that returns uncertainties, check on many toy samples that
-they cover the true value as often as they should. The tests of
+they cover the true value as often as they should.
+
+`measure` calls an evaluator without a problem or a simulation. Make up the events:
+
+```python
+from types import SimpleNamespace
+from k4opt.evaluation import Event, load_evaluator, measure
+
+HottestCell = load_evaluator("evaluators/hottest_cell.py:HottestCell")
+
+def hit(energy):
+    return SimpleNamespace(getEnergy=lambda: energy)
+
+def test_the_hottest_of_two_cells():
+    result = measure(HottestCell, inputs={"events": [Event(hits=[hit(3), hit(1)])]})
+    assert result["ecal_barrel.hottest_cell_fraction"].value == 0.75
+```
+
+or give a file, `inputs={"events": "photons.edm4hep.root"}`, with
+`collections={"hits": "ECalBarrelCollection"}`. [All it takes](../reference/evaluator-api.md#measure)
+is in the reference; the tests of
 [`calo.photon`](https://github.com/key4hep/k4Opt/blob/main/tests/unit/examples/test_calo_photon.py)
-show how to feed an evaluator events without running a simulation.
+are a larger example.
 
 Everything an evaluator can declare and receive: [Evaluator API](../reference/evaluator-api.md).
 A larger example, reading reconstructed particles and their truth links:

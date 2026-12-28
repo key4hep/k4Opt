@@ -220,6 +220,14 @@ class EvaluationResult:
     artifacts: Mapping[str, Path] = field(default_factory=lambda: FrozenMap({}))
     message: str | None = None
 
+    def __getitem__(self, metric: str) -> Measurement:
+        """The measurement of ``metric``, also of a diagnostic."""
+        for measured in self.measurements:
+            if measured.metric == metric:
+                return measured
+        why = f" ({self.status}: {self.message})" if self.message else ""
+        raise KeyError(f"no measurement of {metric!r}{why}")
+
     @classmethod
     def valid(
         cls,

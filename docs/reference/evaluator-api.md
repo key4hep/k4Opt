@@ -213,3 +213,22 @@ input of another evaluator.
 
 `self.invalid` and `self.fail` also end the evaluation inside a `try` with `except Exception`, such as
 one around a fit. Never return a made-up value such as 0 instead.
+
+## `measure`
+
+Calls an evaluator in a test or a notebook, without a problem file:
+
+```python
+result = measure(HottestCell, inputs={"events": "photons.edm4hep.root"}, collections={"hits": "ECalBarrelCollection"})
+result.status, result["ecal_barrel.hottest_cell_fraction"].value
+```
+
+| Argument | Value |
+| --- | --- |
+| `inputs` | Each input by name. `Events`: a file or a list of `Event(hits=[...])`. `Results`: what the other evaluator returns, such as `{"width": Value(4.1, 0.2)}`. `Geometry`: the compact file. With `many=True`: a mapping of a name to each, `{"gamma_1gev": "low.root", "gamma_10gev": "high.root"}`. |
+| `collections`, `settings` | As in a problem. The path of a file is relative to the current directory. A list of events needs no `collections`. |
+| `seed`, `workdir` | `self.seed`, and an existing directory as `self.workdir`. |
+
+Settings, `check` and the result are checked as in a study. `self.invalid` and `self.fail` give a
+result with that `status` and a `message`; `self.reject` raises `CandidateRejected`. The `properties`
+of a sample are empty.
