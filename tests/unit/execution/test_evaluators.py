@@ -1415,6 +1415,33 @@ def test_combined_evaluators_that_share_an_evaluation_read_it_made_once(
     assert candidate.value(MetricRef("c2", SUM)).value == 6
 
 
+def test_a_role_reads_the_metrics_of_an_evaluation_and_not_its_diagnostics(
+    doc: dict[str, Any], tmp_path: Path, geometry: Path, log: list[str]
+) -> None:
+    class Diagnosing(yields()):  # type: ignore[misc]
+        def evaluate(self, request: EvaluationRequest) -> Any:
+            aside = {"aside": Value(7, unit="GeV")}
+            return dataclasses.replace(super().evaluate(request), diagnostics=aside)
+
+    seen: list[str] = []
+
+    class Reading(combiner(signal=Role(metrics=[SELECTED]))):  # type: ignore[misc]
+        def evaluate(self, request: EvaluationRequest) -> Any:
+            (item,) = request.roles["signal"]
+            seen.extend(m.metric for m in item.measurements)
+            return super().evaluate(request)
+
+    spec = combined_problem(doc, {"roles": {"signal": SIGNAL}})
+    candidate = evaluate(spec, [Diagnosing, Reading], tmp_path, geometry)
+    assert candidate.status is Status.VALID and seen == [SELECTED, GENERATED]
+    recorded = [m.metric for m in candidate.records[0].result.measurements]
+    assert recorded == [SELECTED, GENERATED, "aside"]
+
+    unread = combiner(signal=Role(metrics=["aside"]))
+    with pytest.raises(EvaluationContractError, match=r"reads aside of .* does not declare it"):
+        evaluate(spec, [Diagnosing, unread], tmp_path / "b", geometry)
+
+
 def test_a_valid_evaluation_carries_every_metric_it_declares(
     doc: dict[str, Any], tmp_path: Path, geometry: Path, log: list[str]
 ) -> None:

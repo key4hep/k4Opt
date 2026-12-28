@@ -85,7 +85,7 @@ def test_entries_may_come_from_numpy_or_a_generator_and_are_taken_as_they_are_no
 def test_a_metric_of_no_events_is_invalid_and_the_rest_is_kept(empty: Any, tmp_path: Path) -> None:
     files = {"plot": tmp_path / "plot.png"}
     result = conclude(Result({"cells": empty, "rms": 1.0}, artifacts=files), METRICS)
-    assert (result.status, result.message) == (Status.INVALID, "cells: no events to average")
+    assert (result.status, result.message) == (Status.INVALID, "cells: no events to measure")
     assert (result.measurements, result.artifacts) == ((Measurement("rms", 1.0, "mm"),), files)
     # what the evaluator itself says is the reason comes first
     assert conclude({"cells": empty}, METRICS, "no photon").message == "no photon"
@@ -129,6 +129,11 @@ def test_a_diagnostic_carries_its_own_unit_and_need_not_be_there() -> None:
         ({"cells": None}, "measurement cells: value must be a number, got None"),
         ({"cells": Value(1, -1)}, "measurement cells: uncertainty must not be negative"),
         (Result(diagnostics={"x": 1}), "diagnostic 'x' needs its unit"),
+        # an empty selection excuses no mistake: the next candidate would stop the study
+        (Result(diagnostics={"e1": Mean([])}), "diagnostic 'e1' needs its unit"),
+        (Result(diagnostics={"e1": Mean([], unit="")}), "unit"),
+        (Result(diagnostics={"a/b": Efficiency([])}), "must start with a letter or digit"),
+        ({"cells": Mean([])}, "did not return 'rms', which the class declares"),
         (Result(diagnostics={"rms": Value(1, unit="mm")}), "'rms' under diagnostics, but the cl"),
         (Result(diagnostics={"a/b": Value(1, unit="mm")}), "must start with a letter or digit"),
         (None, "must return {metric: value} or a Result, got NoneType"),
@@ -161,3 +166,12 @@ def test_an_array_with_a_row_per_event_is_no_list_of_entries() -> None:
     for rows in (passed, passed * 1.0):
         with pytest.raises(EvaluationContractError, match="must be a number, got array"):
             measured(Mean(rows))
+
+
+def test_a_result_given_to_invalid_may_lack_metrics_but_holds_no_mistake() -> None:
+    kept = conclude({"cells": 3}, METRICS, "no fit")
+    assert kept == EvaluationResult.invalid("no fit", [Measurement("cells", 3, "1")])
+    with pytest.raises(EvaluationContractError, match=r"given 'cell', which .* declare\. Correct"):
+        conclude({"cell": 3}, METRICS, "no fit")
+    with pytest.raises(EvaluationContractError, match=r"self\.invalid\(\) must be .* got list"):
+        conclude([3], METRICS, "no fit")

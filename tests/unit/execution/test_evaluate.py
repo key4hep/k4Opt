@@ -22,6 +22,7 @@ from k4opt.evaluation import (
     EvaluationRecord,
     EvaluationRequest,
     EvaluationResult,
+    Evaluator,
     Mean,
     Measurement,
     Result,
@@ -296,12 +297,44 @@ def test_a_verdict_is_the_result_and_keeps_what_the_evaluator_gives_with_it(
     assert evaluate_one(spec, {CELL: 5.0}, Toy(verdict)).result == result
 
 
+def test_invalid_ends_the_evaluation_through_an_except_and_keeps_what_it_is_given(
+    spec: ProblemSpec, tmp_path: Path
+) -> None:
+    class Fitting(Evaluator):
+        name, version, settings, metrics = Toy.name, Toy.version, Toy.settings, Toy.metrics
+        artifacts = {"fit": "the last step of the fit"}
+        given: ClassVar[dict[str, Any]] = {"a.cells": 50}
+
+        def evaluate(self, request: EvaluationRequest) -> Returned:
+            assert request.workdir is not None
+            path = request.workdir / "fit.txt"
+            path.write_text("step 7")
+            try:
+                diagnostics = {"chi2": Value(9.5, unit="1")}
+                self.invalid(
+                    "no fit", Result(self.given, diagnostics=diagnostics, artifacts={"fit": path})
+                )
+            except Exception:
+                return {"a.rms": 0.0, "a.cells": 0}
+
+    result = evaluate_one(spec, {CELL: 5.0}, Fitting(), workdir=tmp_path / "a").result
+    assert (result.status, result.message) == ("invalid", "no fit")
+    assert result.measurements == (Measurement("a.cells", 50, "1"), Measurement("chi2", 9.5, "1"))
+    assert result.artifacts["fit"].read_text() == "step 7"
+
+    class Wrong(Fitting):
+        given: ClassVar[dict[str, Any]] = {"a.cell": 50}
+
+    with pytest.raises(EvaluationContractError, match=r"was given 'a\.cell', which the class does"):
+        evaluate_one(spec, {CELL: 5.0}, Wrong(), workdir=tmp_path / "b")
+
+
 def test_the_mean_of_no_events_makes_the_result_invalid_and_does_not_stop_a_study(
     spec: ProblemSpec,
 ) -> None:
     record = evaluate_one(spec, {CELL: 5.0}, Toy({"a.rms": Mean([]), "a.cells": 50}))
     assert record.result == EvaluationResult.invalid(
-        "a.rms: no events to average", [Measurement("a.cells", 50, "1")]
+        "a.rms: no events to measure", [Measurement("a.cells", 50, "1")]
     )
 
 
