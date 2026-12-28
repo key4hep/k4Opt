@@ -22,6 +22,7 @@ from k4opt.evaluation.errors import (
     EvaluationFailed,
     EvaluationInvalid,
     ReaderUnavailable,
+    Verdict,
 )
 from k4opt.evaluation.inputs import Events, Geometry, Given, Results, Role, give
 from k4opt.evaluation.models import Artifact, EvaluationRequest, EvaluationResult, RoleInput
@@ -120,7 +121,13 @@ def measure(
         give(made, Given(request, running=running, events=events))
         return made
 
-    instance(running=False).check()
+    try:
+        instance(running=False).check()
+    except Verdict as exc:
+        raise EvaluationContractError(
+            f"check() ended with {type(exc).__name__} ({exc}); reject the candidate with "
+            "self.reject('...')"
+        ) from exc
     try:
         result = conclude(instance(running=True).evaluate(), metrics)
     except EvaluationInvalid as exc:

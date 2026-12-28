@@ -230,6 +230,8 @@ result.status, result["ecal_barrel.hottest_cell_fraction"].value
 | `seed`, `workdir` | `self.seed`, and an existing directory as `self.workdir`. |
 
 Settings, `check` and the result are checked as in a study. `self.invalid` and `self.fail` give a
-result with that `status` and a `message`; `self.reject` raises `CandidateRejected`. Two things
-differ: the `properties` of a sample are empty, and an evaluator that keeps something from one call to
-the next is not noticed.
+result with that `status` and a `message`; `self.reject` raises `CandidateRejected`. What only
+a study knows is missing: the `properties` and `seed` of a sample, and the `settings`, `count`,
+`seed` and `properties` of a result. Three mistakes go unnoticed: a wrong collection name where the
+evaluator opens the file itself, a diagnostic of a result that is read as a metric, and an evaluator
+that keeps something from one call to the next.

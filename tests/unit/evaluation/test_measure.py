@@ -193,12 +193,18 @@ def test_what_only_a_study_would_notice_is_raised() -> None:
         def evaluate(self) -> Any:
             self.reject("too late")
 
+    class Early(Late):
+        def check(self) -> None:
+            self.invalid("too early")
+
     class Unread(Late):
         def evaluate(self) -> Any:
             raise ReaderUnavailable("no podio")
 
     with pytest.raises(EvaluationContractError, match=r"\(too late\); only check\(\) can"):
         measure(Late)
+    with pytest.raises(EvaluationContractError, match=r"\(too early\); reject the candidate with"):
+        measure(Early)
     with pytest.raises(ReaderUnavailable, match="no podio"):
         measure(Unread)
 
