@@ -384,8 +384,8 @@ class Artifact:
 @dataclass(frozen=True, slots=True)
 class RoleInput:
     """One item a role of a combined evaluator reads: the evaluation of ``sample`` by the
-    evaluator ``binding`` (``zz/zh.selection``), or the ``stage`` of ``sample``
-    (``zz/simulation``).
+    evaluator ``binding`` (``zz/zh.selection``), the evaluation of the candidate by ``binding``
+    (``significance``, without a ``sample``), or the ``stage`` of ``sample`` (``zz/simulation``).
 
     For an evaluation, ``measurements`` are those of its ``valid`` result, ``artifacts`` the files
     it returned, by name, ``settings`` the settings it received and ``provenance`` what it
@@ -395,7 +395,7 @@ class RoleInput:
     sample (a cross section times a luminosity, say) is the combined evaluator's own work.
     """
 
-    sample: str
+    sample: str | None = None
     binding: str | None = None
     stage: str | None = None
     measurements: tuple[Measurement, ...] = ()
@@ -408,8 +408,8 @@ class RoleInput:
 
     @property
     def label(self) -> str:
-        """``sample/binding`` or ``sample/stage``, as records name the item."""
-        return f"{self.sample}/{self.binding or self.stage}"
+        """``[sample/]binding`` or ``sample/stage``, as records name the item."""
+        return "/".join(part for part in (self.sample, self.binding or self.stage) if part)
 
     def measurement(self, metric: str) -> Measurement:
         """The measurement of ``metric``; :class:`EvaluationContractError` if there is none, which
@@ -423,7 +423,8 @@ class RoleInput:
         )
 
     def __post_init__(self) -> None:
-        _name(self.sample, "sample")
+        if self.sample is not None or self.stage is not None:
+            _name(self.sample, "sample")
         if (self.binding is None) == (self.stage is None):
             raise EvaluationContractError(
                 "a role input is an evaluation (binding) or a stage, exactly one of them"

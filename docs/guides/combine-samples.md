@@ -110,4 +110,18 @@ the samples can be read at the same time, and each has its own result, status an
     it reads photons of many energies, calibrates each layer and fits the resolution, with
     bootstrap uncertainties.
 
-A combined evaluator cannot read the results of another combined evaluator.
+## Combining further
+
+A combined evaluator can also read an evaluator that measures the candidate as a whole: another
+combined evaluator, or a cost. Such an input names no sample:
+
+```yaml
+performance_per_cost:
+  implementation: evaluators/merit.py:PerformancePerCost
+  roles:
+    performance: {evaluator: pi0_rejection}
+    cost: {evaluator: construction_cost}
+```
+
+This goes to any depth, as long as no evaluator ends up reading itself. In the class, such an
+input has no `sample`, `events` or `properties`.

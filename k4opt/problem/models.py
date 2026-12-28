@@ -351,9 +351,10 @@ class EvaluatorSpec:
 @dataclass(frozen=True, slots=True)
 class Reference:
     """An item a role of a combined evaluator reads: the evaluation of ``sample`` by the binding
-    ``evaluator``, or the ``stage`` of ``sample`` (its file); exactly one of them is set."""
+    ``evaluator``, or its evaluation of the candidate without one, or the ``stage`` of ``sample``
+    (its file)."""
 
-    sample: str
+    sample: str | None = None
     evaluator: str | None = None
     stage: str | None = None
 
@@ -362,16 +363,19 @@ class Reference:
             raise ProblemConfigError(
                 f"a reference to {self.sample} names an evaluator or a stage, exactly one of them"
             )
+        if self.stage is not None and self.sample is None:
+            raise ProblemConfigError(f"a reference to the stage {self.stage} names its sample")
 
     @property
     def label(self) -> str:
-        """``sample/evaluator`` or ``sample/stage``: the task it reads, as records name it."""
-        return f"{self.sample}/{self.evaluator or self.stage}"
+        """``[sample/]evaluator`` or ``sample/stage``: the task it reads, as records name it."""
+        return "/".join(part for part in (self.sample, self.evaluator or self.stage) if part)
 
     def to_dict(self) -> dict[str, object]:
+        of = {} if self.sample is None else {"sample": self.sample}
         if self.evaluator is not None:
-            return {"sample": self.sample, "evaluator": self.evaluator}
-        return {"sample": self.sample, "stage": self.stage}
+            return {**of, "evaluator": self.evaluator}
+        return {**of, "stage": self.stage}
 
 
 STAGE_KEYS = ("executor", "file", "events", "first_event", "seed", "timeout", "edits")

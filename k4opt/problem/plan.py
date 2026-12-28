@@ -4,7 +4,8 @@ A task is the smallest step with a meaning of its own: the candidate's ``geometr
 once, read by every simulation and every evaluator), one pipeline stage of one sample
 (``gamma/simulation``), or one evaluation: an evaluator, named by its binding, on one sample
 (``gamma/calo.photon``) or on the candidate (``readout``); a combined evaluator is an evaluation of
-the candidate that reads, by role, evaluations or stages of several samples. Each task names the
+the candidate that reads, by role, stages of samples and other evaluations, of samples or of the
+candidate. Each task names the
 tasks it reads, its ``needs``, and nothing else orders it. Three seams keep what runs apart
 from how it runs:
 
@@ -39,6 +40,7 @@ import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
+from graphlib import TopologicalSorter
 from typing import Literal, NamedTuple
 
 from k4opt.evaluation import EvaluationContractError
@@ -125,14 +127,19 @@ def evaluations(
 ) -> list[tuple[TaskId, EvaluatorSpec]]:
     """Each evaluation of a problem with ``samples`` and ``evaluators``, with the entry that binds
     it, in plan order: those of each sample in the order of ``samples``, each in problem order,
-    then those of the candidate."""
+    then those of the candidate, each after those it reads. Raises :class:`graphlib.CycleError`
+    if evaluations of the candidate read each other in a circle."""
     found = [
         (evaluator_task(entry.binding, sample), entry)
         for sample in samples
         for entry in evaluators
         if sample in entry.samples
     ]
-    return found + [(evaluator_task(e.binding), e) for e in evaluators if e.stage is None]
+    whole = {entry.binding: entry for entry in evaluators if entry.stage is None}
+    order: TopologicalSorter[str] = TopologicalSorter()
+    for binding, entry in whole.items():
+        order.add(binding, *(i.evaluator for i in entry.reads if i.evaluator in whole))
+    return found + [(evaluator_task(each), whole[each]) for each in order.static_order()]
 
 
 def read_stages(sample: str, evaluators: Sequence[EvaluatorSpec]) -> tuple[str, ...]:
@@ -144,10 +151,11 @@ def read_stages(sample: str, evaluators: Sequence[EvaluatorSpec]) -> tuple[str, 
 
 
 def reference_task(item: Reference) -> TaskId:
-    """The task a role item reads: an evaluation, or a stage, of its sample."""
+    """The task a role item reads: an evaluation, or a stage of a sample."""
     if item.evaluator is not None:
         return evaluator_task(item.evaluator, item.sample)
     assert item.stage is not None
+    assert item.sample is not None
     return stage_task(item.stage, item.sample)
 
 
@@ -177,9 +185,9 @@ class Plan:
 
     The order of ``tasks`` is the order they run in with one job: the geometry, then for
     each sample its stages in pipeline order and its evaluations in problem order, then the
-    evaluations of the candidate. It is one of the orders in which every task comes after its
-    needs, and nothing may depend on which one: another executor may run any of them, or several
-    tasks at once.
+    evaluations of the candidate, each after those it reads. It is one of the orders in which every
+    task comes after its needs, and nothing may depend on which one: another executor may run any
+    of them, or several tasks at once.
     """
 
     tasks: tuple[Task, ...]

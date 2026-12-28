@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from graphlib import CycleError
 from typing import Any
 
 from k4opt.frozen import Json
@@ -23,7 +24,7 @@ from k4opt.problem.models import (
     Reference,
     freeze,
 )
-from k4opt.problem.plan import RESERVED_NAMES
+from k4opt.problem.plan import RESERVED_NAMES, evaluations
 from k4opt.problem.stages import STAGE_TYPES
 from k4opt.workspace import check_reference
 
@@ -77,6 +78,11 @@ def _evaluators(raw: object, samples: list[str]) -> tuple[EvaluatorSpec, ...]:
         evaluators.append(_binding(binding, item, path, samples))
     for entry in evaluators:  # once all are known: a role may read a later one
         _check_roles(entry, f"evaluators.{entry.binding}.roles", evaluators, samples)
+    try:
+        evaluations(samples, evaluators)
+    except CycleError as exc:
+        circle = " -> ".join(reversed(exc.args[1]))  # each reads the next
+        raise _fail("evaluators", f"evaluators read each other in a circle: {circle}") from None
     return tuple(evaluators)
 
 
@@ -181,8 +187,9 @@ _REFERENCE_KEYS = ("sample", "samples", "evaluator", "stage")
 
 def _roles(raw: object, path: str) -> dict[str, tuple[Reference, ...]]:
     """The items each role of a combined evaluator reads, by role: each role is given one
-    reference, ``{sample, evaluator}`` (an evaluation) or ``{sample, stage}`` (a stage's file),
-    with ``samples:`` for one such item per sample, or a list of references."""
+    reference, ``{sample, evaluator}`` (an evaluation), ``{evaluator}`` (one of the candidate) or
+    ``{sample, stage}`` (a stage's file), with ``samples:`` for one such item per sample, or a list
+    of references."""
     m = _mapping(raw, path, tuple(raw) if isinstance(raw, Mapping) else ())
     if not m:
         raise _fail(
@@ -213,13 +220,17 @@ def _roles(raw: object, path: str) -> dict[str, tuple[Reference, ...]]:
 def _references(raw: object, path: str) -> list[Reference]:
     """The items one reference of a role stands for: one per sample it names."""
     m = _mapping(raw, path, _REFERENCE_KEYS)
-    if ("sample" in m) == ("samples" in m):
-        raise _fail(path, "needs exactly one of 'sample' and 'samples'")
     if ("evaluator" in m) == ("stage" in m):
         raise _fail(
             path, "needs exactly one of 'evaluator' (its evaluation) and 'stage' (its file)"
         )
-    if "sample" in m:
+    named = [key for key in ("sample", "samples") if key in m]
+    if len(named) == 2 or ("stage" in m and not named):
+        raise _fail(path, "needs exactly one of 'sample' and 'samples'")
+    samples: list[str | None]
+    if not named:
+        samples = [None]  # the candidate
+    elif "sample" in m:
         samples = [_text(m["sample"], f"{path}.sample")]
     else:
         listed = _sequence(m["samples"], f"{path}.samples")
@@ -237,13 +248,13 @@ def _check_roles(
     entry: EvaluatorSpec, path: str, evaluators: list[EvaluatorSpec], samples: list[str]
 ) -> None:
     """Each item a role of ``entry`` reads is of a sample of the problem, and an evaluation of it
-    by a binding that measures it; the stage of a stage item is checked with the samples
-    (:func:`_check_pipeline`)."""
+    by a binding that measures it, or of the candidate by one that measures no sample; the stage
+    of a stage item is checked with the samples (:func:`_check_pipeline`)."""
     measures = {other.binding: other.samples for other in evaluators}
     for role, items in entry.roles.items():
         for item in items:
             where = f"{path}.{role}"
-            if item.sample not in samples:
+            if item.sample is not None and item.sample not in samples:
                 known = f"its samples are {', '.join(samples)}" if samples else "it has none"
                 raise _fail(where, f"the problem has no sample {item.sample!r}; {known}")
             if item.evaluator is None:
@@ -255,13 +266,19 @@ def _check_roles(
                     f"{', '.join(measures)}",
                 )
             measured = measures[item.evaluator]
-            if not measured:
+            if item.sample is None and measured:
                 raise _fail(
                     where,
-                    f"{item.evaluator!r} measures the candidate, not a sample; chained combined "
-                    "evaluators are not supported yet",
+                    f"evaluator {item.evaluator!r} measures {', '.join(measured)}; name one with "
+                    "sample:, or several with samples:",
                 )
-            if item.sample not in measured:
+            if item.sample is not None and not measured:
+                raise _fail(
+                    where,
+                    f"evaluator {item.evaluator!r} measures the candidate, not a sample; remove "
+                    f"{item.sample!r}",
+                )
+            if item.sample is not None and item.sample not in measured:
                 raise _fail(
                     where,
                     f"evaluator {item.evaluator!r} does not measure {item.sample!r}; it measures "

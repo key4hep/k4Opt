@@ -321,7 +321,7 @@ def _files_read(bound: _Bound) -> tuple[str, list[str]] | None:
     stage = collections_stage(bound.implementation)
     if stage is None or not bound.collections:
         return None
-    of_roles = [item.sample for item in bound.entry.reads if item.stage == stage]
+    of_roles = [item.sample for item in bound.entry.reads if item.sample and item.stage == stage]
     return stage, list(dict.fromkeys([*bound.entry.samples, *of_roles]))
 
 

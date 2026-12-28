@@ -27,6 +27,7 @@ from k4opt.evaluation import (
     Role,
     RoleInput,
     edm4hep,
+    load_evaluator,
 )
 from k4opt.execution import EvaluationSession, RunError, RunOutcome
 from k4opt.frozen import thaw
@@ -34,7 +35,7 @@ from k4opt.problem import Criteria, Objective, load_problem
 from k4opt.problem.plan import Judging, Kind, TaskId
 from k4opt.problem.statistics import stage_seed
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
-from tests.support import simulation
+from tests.support import simulation, stack
 from tests.support.common import accepted, counted_hashes, scientific
 from tests.support.evaluators import (
     CELL_COUNT,
@@ -642,6 +643,65 @@ def test_each_item_of_a_role_holds_what_its_task_made_and_the_sample_it_is_of(
     summary = json.loads(outcome.summary_path.read_text())
     recorded = summary["samples"]["zz"]["evaluations"]["test.yields"]["artifacts"]["histogram"]
     assert histogram.sha256 == recorded["sha256"] and histogram.bytes == recorded["bytes"]
+
+
+def merits(problem_file: Path) -> dict[str, type[Any]]:
+    """:func:`combined` with ``total``, which reads ``half`` and ``double``, which both read
+    ``significance``; the classes of its bindings."""
+    doc = combined(problem_file)
+    doc["evaluators"] |= {
+        "total": {"roles": {"merits": [{"evaluator": "half"}, {"evaluator": "double"}]}},
+        **{
+            name: {
+                "roles": {"significance": {"evaluator": "significance"}},
+                "settings": {"weight": weight},
+            }
+            for name, weight in (("half", 0.5), ("double", 2.0))
+        },
+    }
+    problem_file.write_text(yaml.safe_dump(doc, sort_keys=False))
+    merit = Path(simulation.__file__).with_name("merit.py")
+    one = load_evaluator(f"{merit}:Merit")
+    total = load_evaluator(f"{merit}:Total")
+    return combined_classes() | {"half": one, "double": one, "total": total}
+
+
+@pytest.mark.parametrize("workers", ["inline", 2])
+def test_evaluators_read_evaluations_of_the_candidate_to_any_depth(
+    tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch, workers: Any
+) -> None:
+    if workers == "inline":
+        simulation.install(monkeypatch)
+    else:
+        stack.install(monkeypatch)
+    classes = merits(problem_file)
+    judging = judged(
+        problem_file, [{"evaluator": "total", "metric": "total"} | {"direction": "maximize"}]
+    )
+    with EvaluationSession.open(
+        problem_file, classes, judgings=[judging], workers=workers, observe="none"
+    ) as session:
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    record = outcome.candidate
+    assert record.status == "valid", record.message
+    (significance, _) = record.evaluations["significance"].result.measurements
+    (total,) = record.evaluations["total"].result.measurements
+    assert total.value == pytest.approx(2.5 * significance.value)
+    summary = json.loads(outcome.summary_path.read_text())
+    assert summary["evaluations"]["total"]["roles"] == {"merits": ["half", "double"]}
+    assert CheckedRecord.from_summary(session.spec, summary).assessment == outcome.assessment
+
+
+def test_what_reads_a_blocked_evaluation_of_the_candidate_is_blocked(
+    tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    simulation.install(monkeypatch, returncode=2)
+    session = EvaluationSession.open(problem_file, merits(problem_file))
+    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    results = outcome.candidate.evaluations
+    assert {results[name].result.status for name in ("significance", "half", "total")} == {
+        "blocked"
+    }
 
 
 def test_a_combined_evaluator_is_blocked_by_an_input_that_did_not_succeed(

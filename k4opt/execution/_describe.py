@@ -63,7 +63,7 @@ def _role_input(
 ) -> RoleInput:
     """One item of a role, from the result of its task, which succeeded: an evaluation with what
     it measured and made, or a stage with its file."""
-    properties = prepared.binding.properties[item.sample]
+    properties = {} if item.sample is None else prepared.binding.properties[item.sample]
     if item.evaluator is not None:
         record = result.record
         assert record is not None  # every evaluation has one
@@ -81,6 +81,7 @@ def _role_input(
             provenance=record.result.provenance,
         )
     assert item.stage is not None
+    assert item.sample is not None
     assert result.output is not None  # a stage that makes a file
     name = stage_output(item.stage)
     made = result.made.get(name)

@@ -160,7 +160,7 @@ def _binding(hub: Hub, composed: Composed, spec: ProblemSpec, name: str, keys: N
         wrong = _no_evaluator(hub, implementation)
         raise HubError(f"{where[0]}, line {where[1]}: {name}: {wrong}")
     items = [item for role in entry.roles.values() for item in role]
-    samples = [*entry.samples, *(item.sample for item in items)]
+    samples = [*entry.samples, *(item.sample for item in items if item.sample)]
     return {
         "binding": name,
         "evaluator": evaluator,

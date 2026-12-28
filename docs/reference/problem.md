@@ -182,7 +182,7 @@ targets and records refer to this measurement. Names must differ ignoring case, 
 | `samples` | List of the samples it measures, once each. May be omitted with one sample. To measure samples with different settings, add the evaluator again under another name. |
 | `collections` | Role → EDM4hep collection, for the roles the class declares (`hits: ECalBarrelCollection`). |
 | `settings` | The evaluator's settings. A quantity is written `{value: 70, unit: keV}`. |
-| `roles` | For a [combined evaluator](../guides/combine-samples.md): role → `{sample or samples, evaluator or stage}`. Excludes `stage` and `samples`; `collections` are those of the stage its roles read. |
+| `roles` | For a [combined evaluator](../guides/combine-samples.md): role → `{sample or samples, evaluator or stage}`; an evaluator that measures the candidate is named without a sample: `{evaluator: NAME}`. Excludes `stage` and `samples`; `collections` are those of the stage its roles read. |
 | `required` | `true`: the candidate is invalid if this evaluation does not succeed, even though no objective reads it (a geometry check). |
 | `timeout` | Seconds each evaluation may take. |
 | `data` | Name → file or directory the evaluator reads besides its stage (a calibration, a model). Identified by content and handed over as `request.data` ([example](../guides/write-an-evaluator.md#files-it-reads)). |
