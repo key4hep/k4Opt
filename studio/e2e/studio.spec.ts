@@ -725,6 +725,7 @@ test("a trial lists what was measured beside its objectives, with the evaluator'
   await row(page, 1).click();
   await expect(more).toHaveCount(0); // only its objectives
   await row(page, 0).click();
+  await expect(page.getByText("measured 300 ± 12 mm")).toBeVisible(); // by a constraint
   const words = more.getByText("Mean reconstructed over true energy");
   await expect(words).toBeHidden();
   await more.locator("summary").click();
@@ -732,7 +733,7 @@ test("a trial lists what was measured beside its objectives, with the evaluator'
   await expect(more).toContainText("0.98");
   await row(page, 4).click(); // it keeps its values, but nothing was judged
   await expect(page.getByText("measured, not judged")).toHaveCount(3); // and the limit
-  await expect(more).toContainText("from an evaluation that is invalid");
+  await expect(more).toContainText("the evaluation is marked invalid");
 });
 
 test("the controls of a figure that cannot be drawn are off", async ({ page }) => {

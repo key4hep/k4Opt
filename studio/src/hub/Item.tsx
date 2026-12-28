@@ -624,6 +624,12 @@ function Metrics({ hub, evaluator }: { hub: Hub; evaluator: Evaluator }) {
 
 const isEmpty = (value: string | null) => value === null || /^(null|""|\[\]|\{\})?$/.test(value);
 
+/** What a setting is where a problem says nothing: `2 mm`, `none, in GeV` or `required`. */
+function defaultOf({ required, unit, default: value }: Evaluator["settings"][number]): string {
+  if (!required && !isEmpty(value)) return unit === null ? `${value}` : `${value} ${unit}`;
+  return `${required ? "required" : "none"}${unit === null ? "" : `, in ${unit}`}`;
+}
+
 function Settings({ evaluator }: { evaluator: Evaluator }) {
   return (
     <details className="hub-fold">
@@ -646,11 +652,7 @@ function Settings({ evaluator }: { evaluator: Evaluator }) {
               </td>
               <td>{setting.about}</td>
               <td>
-                {setting.required
-                  ? `required${setting.unit === null ? "" : `, in ${setting.unit}`}`
-                  : [isEmpty(setting.default) ? "none" : setting.default, setting.unit]
-                      .filter(Boolean)
-                      .join(" ")}
+                {defaultOf(setting)}
                 {setting.limits !== "" && <small>{setting.limits}</small>}
               </td>
             </tr>

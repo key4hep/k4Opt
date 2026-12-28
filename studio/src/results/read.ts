@@ -63,6 +63,7 @@ export interface Limit {
   limit: number;
   unit: string | null;
   value: number | null;
+  uncertainty: number | null;
   /** By how much the limit is violated; zero or below where it is met. */
   margin: number | null;
   satisfied: boolean | null;
@@ -436,10 +437,12 @@ function wordsOf(implementations: Fields): Words {
   );
 }
 
+/** The line of a metric, else that of the longest pattern it fits. */
 const aboutOf = (words: Words, binding: string, metric: string) => {
   const lines = words.get(binding) ?? [];
   const fits = (name: string) => name.endsWith("*") && metric.startsWith(name.slice(0, -1));
-  return (lines.find(([name]) => name === metric) ?? lines.find(([name]) => fits(name)))?.[1];
+  const longest = lines.filter(([name]) => fits(name)).sort(([a], [b]) => b.length - a.length)[0];
+  return (lines.find(([name]) => name === metric) ?? longest)?.[1];
 };
 
 /** What the evaluations of a trial, its `tasks`, measured, but for what is in `judged`. */
@@ -534,6 +537,7 @@ function trial(value: unknown, index: number, study: StudyNames): Trial {
         limit: finite(l.limit, `${at}'s ${name}'s limit`),
         unit: optional(l.unit, `${at}'s ${name}'s unit`, text),
         value: optional(l.value, `${at}'s ${name}`, finite),
+        uncertainty: optional(l.uncertainty, `${at}'s ${name}'s uncertainty`, finite),
         margin: optional(l.margin, `${at}'s ${name}'s margin`, finite),
         satisfied: optional(l.satisfied, `${at}'s ${name}'s satisfied`, flag),
       };

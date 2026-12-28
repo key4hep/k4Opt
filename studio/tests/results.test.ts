@@ -124,7 +124,7 @@ describe("what was measured beside the objectives", () => {
       title: null,
       summary: null,
       metrics: { width: "The width" },
-      diagnostics: { "width_*": "The width at this energy" },
+      diagnostics: { "wid*": "Any width", "width_*": "The width at this energy" }, // the longest
     };
     const [trial, next] = readResults(data).trials;
     expect(trial?.others.map(({ called, about }) => [called, about])).toEqual([
@@ -134,6 +134,7 @@ describe("what was measured beside the objectives", () => {
     ]);
     expect(trial?.others[0]).toMatchObject({ value: 2, unit: "mm", uncertainty: 0.5 });
     expect(next?.others).toEqual([]); // each trial has its own
+    expect(trial?.limits[0]).toMatchObject({ value: 300, uncertainty: 12.5 });
   });
 
   it("keeps what a trial measured that was not judged, and how the evaluation ended", () => {

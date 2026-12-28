@@ -2,6 +2,7 @@ import { type ReactNode, useRef, useState } from "react";
 import { count, duration, exact, number, parameterText, type Scalar } from "../results/format";
 import { type Level, roleOf, tuning } from "../results/levels";
 import {
+  type Measurement,
   type ObjectiveValue,
   type Parameter,
   stagesOf,
@@ -188,7 +189,7 @@ function Details(props: Pick<Props, "level" | "rerun" | "onSelect" | "onGo"> & {
             >
               {limit.value === null
                 ? missing(limit.label)
-                : `measured ${number(limit.value, limit.unit)}`}
+                : `measured ${number(limit.value, limit.unit, limit.uncertainty)}`}
             </Row>
           ))}
         </Section>
@@ -207,13 +208,7 @@ function Details(props: Pick<Props, "level" | "rerun" | "onSelect" | "onGo"> & {
                 hint={each.label}
                 value={number(each.value, each.unit, each.uncertainty)}
               >
-                {[
-                  each.about,
-                  each.status !== "valid" && `from an evaluation that is ${each.status}`,
-                ]
-                  .filter(Boolean)
-                  .join("; ")}
-                {isExact && <span className="exact">{noteOf(each, true)}</span>}
+                {saidOf(each, isExact)}
               </Row>
             ))}
           </details>
@@ -328,6 +323,21 @@ function noteOf({ value, uncertainty }: ObjectiveValue, isExact: boolean): strin
   if (uncertainty === null)
     return isExact ? `${value}, no uncertainty recorded` : "no uncertainty recorded";
   return isExact ? `${value} ± ${uncertainty}` : null;
+}
+
+/** What is said under what no objective or limit judges, if there is anything to say. */
+function saidOf(each: Measurement, isExact: boolean): ReactNode {
+  const words = [
+    each.about,
+    each.status !== "valid" && `the evaluation is marked ${each.status}`,
+  ].filter(Boolean);
+  if (words.length === 0 && !isExact) return null;
+  return (
+    <>
+      {words.join("; ")}
+      {isExact && <span className="exact">{noteOf(each, true)}</span>}
+    </>
+  );
 }
 
 /** Whether the value of `parameter` is shown with fewer digits than it was recorded with. */
