@@ -15,7 +15,6 @@ def _log(line):
 
 class Lifecycle(Evaluator):
     name = "test.lifecycle"
-    version = "1"
     x: float = Setting(unit="mm")
     metrics = {"x": "mm"}
 

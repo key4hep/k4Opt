@@ -47,7 +47,6 @@ def _graded(write_problem: Callable[..., Path]) -> Path:
         evaluators=[
             {
                 "name": "test.trade_off",
-                "version": "1",
                 "settings": {"invalid_below": 250.0, "failed_below": 180.0},
             }
         ],
@@ -429,7 +428,6 @@ def reference(tmp_path_factory: pytest.TempPathFactory) -> _Reference:
         evaluators=[
             {
                 "name": "test.trade_off",
-                "version": "1",
                 "settings": {"invalid_below": 250.0, "failed_below": 180.0},
             }
         ],

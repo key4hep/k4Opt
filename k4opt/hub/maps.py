@@ -87,15 +87,15 @@ def map_alone(entry: Entry, evaluators: Iterable[Entry]) -> Entry | None:
         return name
 
     def bind(each: Entry, **given: Any) -> None:
-        bound[each["key"]] = {"implementation": f"{each['file']}:{each['class']}", **given}
+        bound[each["name"]] = {"implementation": each["key"], **given}
 
     def bind_whole(each: Entry, readers: tuple[str, ...] = ()) -> bool:
         """Bind ``each``, which measures the candidate, with all it reads, in turn; ``False`` where
         what a role reads is not known."""
         key = each["key"]
-        if key in bound:
+        if each["name"] in bound:
             return True
-        if key in readers:  # by their names they would read each other
+        if key in readers:  # they would read each other
             return False
         roles: Entry = {}
         for role in each["roles"]:
@@ -105,7 +105,7 @@ def map_alone(entry: Entry, evaluators: Iterable[Entry]) -> Entry | None:
                 writer = by_key.get(role["evaluator"])
                 if writer is None:
                     return False
-                stage, source = writer["stage"], {"evaluator": writer["key"]}
+                stage, source = writer["stage"], {"evaluator": writer["name"]}
                 if stage is None:
                     if not bind_whole(writer, (*readers, key)):
                         return False
@@ -114,7 +114,7 @@ def map_alone(entry: Entry, evaluators: Iterable[Entry]) -> Entry | None:
             title = "Your samples" if role["many"] else f"Your {name} sample"
             made = sample(name, title, stage)
             if writer is not None:
-                read = bound.get(writer["key"], {}).get("samples", [])
+                read = bound.get(writer["name"], {}).get("samples", [])
                 bind(writer, stage=stage, samples=[*read, made])
             roles[name] = {**({"samples": [made]} if role["many"] else {"sample": made}), **source}
         bind(each, **({"inputs": roles} if roles else {}))
@@ -125,11 +125,14 @@ def map_alone(entry: Entry, evaluators: Iterable[Entry]) -> Entry | None:
         bind(entry, stage=entry["stage"], samples=[made])
     elif not bind_whole(entry):
         return None
+    spare = _SPARE
+    while any(each["name"].casefold() == spare for each in by_key.values()):
+        spare += "_"
     if not samples:
         # a problem measures a sample, which this evaluator does not need: taken out again below
         samples[_SPARE] = {"generation": {"file": "yours"}, "simulation": {}}
-        spare = {"implementation": "spare.py:Spare", "stage": "simulation", "samples": [_SPARE]}
-        bound[_SPARE] = spare
+        simulated = {"stage": "simulation", "samples": [_SPARE]}
+        bound[spare] = {"implementation": "spare.py:Spare", **simulated}
     problem = {
         "schema_version": "k4opt.problem/v1alpha1",
         "name": "yours",
@@ -143,15 +146,15 @@ def map_alone(entry: Entry, evaluators: Iterable[Entry]) -> Entry | None:
         "samples": samples,
         "evaluators": bound,
     }  # fmt: skip
-    known = {key: by_key[key] for key in bound if key in by_key}
+    known = {each["name"]: each for each in by_key.values() if each["name"] in bound}
     try:
         found = map_of(StudySpec.flat(parse_problem(problem)), known)
     except K4OptError:  # a stage no sample has without more being said of it
         return None
     definition, drawn = found["study"]["problem"]["definition"], found["map"]
     del definition["parameters"]["yours"]["unit"]
-    for held in (definition["samples"], definition["evaluators"]):
-        held.pop(_SPARE, None)
+    definition["samples"].pop(_SPARE, None)
+    definition["evaluators"].pop(spare, None)
     drawn["nodes"] = [n for n in drawn["nodes"] if n.get("sample") != _SPARE]
     kept = {n["id"] for n in drawn["nodes"]}
     drawn["edges"] = [e for e in drawn["edges"] if {e["source"], e["target"]} <= kept]

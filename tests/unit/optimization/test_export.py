@@ -108,9 +108,9 @@ def test_the_csv_holds_one_row_per_trial_with_every_value_as_recorded(
 def test_two_bindings_of_one_metric_are_two_columns_and_two_lines_of_show(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
-    strict = {"name": "test.trade_off", "as": "strict", "version": "1"}
+    strict = {"name": "test.trade_off", "as": "strict"}
     problem = write_problem(
-        evaluators=[{"name": "test.trade_off", "version": "1"}, strict],
+        evaluators=[{"name": "test.trade_off"}, strict],
         objectives=[
             ("test.trade_off", "a", "minimize"),
             ("strict", "a", "maximize"),
@@ -221,7 +221,7 @@ ODD = """
     from k4opt.evaluation import Evaluator
 
     class Probe(Evaluator):
-        name, version = "test.trade_off", "1"
+        name = "test.trade_off"
         x: float  # the candidate's value, which it sets
         metrics = {"a": "mm", "b": "1/mm"}
 

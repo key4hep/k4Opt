@@ -23,7 +23,7 @@ class EvaluatorLoadError(K4OptError):
     """An evaluator named as ``FILE.py:Class`` or ``module:Class`` cannot be loaded.
 
     The file or module is missing or fails to import, the class is not there, it cannot be
-    created without arguments, or the object lacks ``name``, ``version`` or ``evaluate``.
+    created without arguments, or the object lacks ``evaluate``.
     """
 
 

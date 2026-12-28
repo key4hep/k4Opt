@@ -45,7 +45,7 @@ from tests.unit.optimization.conftest import (
     summary,
 )
 
-TRADE = {"name": "test.trade_off", "version": "1"}
+TRADE = {"name": "test.trade_off"}
 
 
 def study(
@@ -255,7 +255,7 @@ def test_check_and_evaluate_see_each_trials_own_candidate(
     tmp_path: Path, write_problem: Callable[..., Path], strategy: str
 ) -> None:
     problem = write_problem(
-        evaluators=[{"name": "test.candidate_check", "version": "1"}],
+        evaluators=[{"name": "test.candidate_check"}],
         objectives=[("seen", "minimize")],
     )
     checking = candidate_check()
@@ -280,7 +280,7 @@ def checked_problem(write_problem: Callable[..., Path], **settings: float) -> Pa
             "type": "categorical",
             "choices": [150, 250],
         },
-        evaluators=[{"name": "test.candidate_check", "version": "1", "settings": settings}],
+        evaluators=[{"name": "test.candidate_check", "settings": settings}],
         objectives=[("seen", "minimize")],
     )
 
@@ -331,7 +331,7 @@ def test_a_check_is_only_ever_asked_about_proposed_candidates(
 ) -> None:
     # it refuses the lower bound, which a continuous sampler does not propose: the study runs
     problem = write_problem(
-        evaluators=[{"name": "test.candidate_check", "version": "1", "settings": {"rejects": 100}}],
+        evaluators=[{"name": "test.candidate_check", "settings": {"rejects": 100}}],
         objectives=[("seen", "minimize")],
     )
     report = study(problem, tmp_path / "s", trials=4, evaluators=[candidate_check()])
@@ -343,7 +343,7 @@ BROKEN = {
         from k4opt.evaluation import Evaluator
 
         class Probe(Evaluator):
-            name, version = "test.trade_off", "1"
+            name = "test.trade_off"
             x: float  # the candidate's value, which it sets
             metrics = {"a": "mm", "b": "1/mm"}
 
@@ -354,7 +354,7 @@ BROKEN = {
         from k4opt.evaluation import Evaluator, Value
 
         class Probe(Evaluator):
-            name, version = "test.trade_off", "1"
+            name = "test.trade_off"
             x: float  # the candidate's value, which it sets
             metrics = {"a": "mm", "b": "1/mm"}
 
@@ -365,7 +365,7 @@ BROKEN = {
         from k4opt.evaluation import Evaluator
 
         class Probe(Evaluator):
-            name, version = "test.trade_off", "1"
+            name = "test.trade_off"
             x: float  # the candidate's value, which it sets
             metrics = {"a": "mm", "b": "1/mm"}
 
@@ -541,7 +541,7 @@ def test_an_evaluator_without_a_source_hash_cannot_make_a_study(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
     class Inline(Evaluator):  # defined here: its file was imported before anything could hash it
-        name, version = "test.trade_off", "1"
+        name = "test.trade_off"
         x: float
         metrics = {"a": "mm", "b": "1/mm"}
 
@@ -584,8 +584,8 @@ def test_evaluators_that_read_the_simulation_share_one_ddsim_run_per_trial(
     reads = {"stage": "simulation", "collections": {"hits": COLLECTION}}
     problem = write_problem(
         evaluators=[
-            {"name": "test.cell_count", "version": "1"} | reads,
-            {"name": "test.hit_energy", "version": "1"} | reads,
+            {"name": "test.cell_count"} | reads,
+            {"name": "test.hit_energy"} | reads,
         ],
         objectives=[
             ("test.cell_count", "ecal_barrel.mean_hit_cells", "minimize"),
@@ -759,7 +759,6 @@ def test_a_candidate_a_reconstruction_does_not_take_is_rejected_and_read_back(
         evaluators=[
             {
                 "name": "test.reco_cells",
-                "version": "1",
                 "stage": "reconstruction",
                 "collections": {"hits": COLLECTION},
             }

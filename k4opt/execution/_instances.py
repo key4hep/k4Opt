@@ -63,8 +63,6 @@ def _identity(declared: _Declared) -> dict[str, object]:
     declaration = declared.declaration
     return {
         "class": declared.cls,
-        "name": declaration.name,
-        "version": declaration.version,
         "stage": declaration.stage,
         "settings": declared.settings,
         "collections": declared.collections,

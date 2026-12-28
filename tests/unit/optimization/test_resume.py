@@ -185,10 +185,10 @@ def test_a_study_of_two_bindings_of_one_implementation_resumes(
     assert record["evaluations"]["strict"]["settings"]["used"]["invalid_below"] == 250.0
 
 
-def test_two_classes_that_declare_the_same_name_and_version_are_kept_apart(
+def test_two_classes_that_declare_the_same_are_kept_apart(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
-    """Two bindings, each of a class of its own that declares ``test.trade_off`` version 1: the
+    """Two bindings, each of a class of its own that declares the same: the
     study and its records keep the two apart by binding and class, never merged by what they
     declare, and a resume with the classes swapped is refused."""
     twin_file = tmp_path / "twin.py"
@@ -197,14 +197,13 @@ def test_two_classes_that_declare_the_same_name_and_version_are_kept_apart(
         '    """The same declaration, another class."""\n'
     )
     original, twin = trade_off(), load_evaluator(f"{twin_file}:Twin")
-    assert (twin.name, twin.version) == (original.name, original.version)
     problem, output = two_bindings(write_problem), tmp_path / "s"
     run(problem, output, 1, seed=3, evaluators={"test.trade_off": original, "strict": twin})
     study = json.loads((output / "study.json").read_text())
     implementations = study["implementations"]
-    assert [(b, i["name"], i["class"]) for b, i in implementations.items()] == [
-        ("test.trade_off", "test.trade_off", "TradeOff"),
-        ("strict", "test.trade_off", "Twin"),
+    assert [(b, i["class"]) for b, i in implementations.items()] == [
+        ("test.trade_off", "TradeOff"),
+        ("strict", "Twin"),
     ]
     assert summary(output, 0)["implementations"] == implementations
     before = tree_digest(output)
@@ -611,7 +610,7 @@ UNITS = """
     from k4opt.evaluation import Evaluator, Events, Results
 
     class Probe(Evaluator):
-        name, version = "test.trade_off", "1"
+        name = "test.trade_off"
         x: float  # the candidate's value, which it sets
         # the same code, configured where it is imported to report in another unit
         metrics = {
@@ -641,7 +640,7 @@ ARTIFACTS = """
     from k4opt.evaluation import Evaluator, Events, Result, Results
 
     class Probe(Evaluator):
-        name, version = "test.trade_off", "1"
+        name = "test.trade_off"
         x: float  # the candidate's value, which it sets
         metrics = {"a": "mm", "b": "1/mm"}
         # the same code, configured where it is imported to name its file otherwise
@@ -993,9 +992,7 @@ def test_a_finished_trial_keeps_the_record_its_ledger_names(
     tmp_path: Path, write_problem: Callable[..., Path], change: str, state: str
 ) -> None:
     settings = {"failed_below": 300}  # failed trials keep their records too
-    problem = write_problem(
-        evaluators=[{"name": "test.trade_off", "version": "1", "settings": settings}]
-    )
+    problem = write_problem(evaluators=[{"name": "test.trade_off", "settings": settings}])
     output = tmp_path / "s"
     run(problem, output, 3, seed=1)
     record = output / "trial-000001" / "summary.json"
@@ -1105,7 +1102,7 @@ FILE_SIZE = """
     from k4opt.evaluation import Evaluator, Events, Results
 
     class Probe(Evaluator):
-        name, version = "test.file_size", "1"
+        name = "test.file_size"
         events = Events("generation")
         x: float  # the candidate's value, which it sets
         metrics = {"generation.bytes": "B"}
@@ -1119,7 +1116,7 @@ FILE_SIZE = """
 @pytest.fixture
 def file_problem(tmp_path: Path, write_problem: Callable[..., Path]) -> Path:
     problem = write_problem(
-        evaluators=[{"name": "test.file_size", "version": "1", "stage": "generation"}],
+        evaluators=[{"name": "test.file_size", "stage": "generation"}],
         objectives=[("generation.bytes", "minimize")],
     )
     (tmp_path / "zh.hepmc").write_text("HepMC::Version 3\n")
@@ -1164,7 +1161,7 @@ CALIBRATED = """
     from k4opt.evaluation import Evaluator
 
     class Probe(Evaluator):
-        name, version = "test.trade_off", "1"
+        name = "test.trade_off"
         x: float
         calibration: Path
         metrics = {"a": "mm", "b": "1/mm"}
@@ -1288,7 +1285,7 @@ ROLES = """
     from k4opt.evaluation import Evaluator, Events, Results
 
     class Probe(Evaluator):
-        name, version = "test.toy_significance", "1"
+        name = "test.toy_significance"
         luminosity_invab: float
         metrics = {"expected_significance": "1"}
         # the same code, configured where it is imported to read another metric
@@ -1364,7 +1361,7 @@ def test_a_study_whose_parameter_sets_the_geometry_and_a_stage_resumes_configure
 def rejecting(write_problem: Callable[..., Path], diagnostic: str | None = None) -> Path:
     """A problem whose radius has eight values, and whose evaluator rejects 250; with a
     ``diagnostic``, also a ``test.candidate_check`` of that name, which no objective reads."""
-    check = {"name": "test.candidate_check", "version": "1"}
+    check = {"name": "test.candidate_check"}
     return write_problem(
         parameter={
             "targets": {"geometry": "Study_radius"},

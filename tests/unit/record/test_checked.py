@@ -41,7 +41,6 @@ class Exact(Evaluator):
     second without an uncertainty."""
 
     name = "test.exact"
-    version = "1"
     metrics = {EXACT: "1", SUM: "1"}
 
     def evaluate(self) -> Returned:

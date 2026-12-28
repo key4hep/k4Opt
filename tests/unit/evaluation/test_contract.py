@@ -39,9 +39,6 @@ M = Measurement("m", 1, "1")  # any measurement, for results that only need to b
 class FakeSimulation(Evaluator):
     """Reads a prepared input and writes an artifact; it has no metric to report."""
 
-    name = "fake.simulation"
-    version = "1"
-
     geometry = Geometry()
 
     def evaluate(self) -> Returned:
@@ -52,9 +49,6 @@ class FakeSimulation(Evaluator):
 
 class FakeAnalysis(Evaluator):
     """Reads an artifact and reports a measurement with unit and uncertainty."""
-
-    name = "fake.analysis"
-    version = "2"
 
     events = Events("simulation")
 
@@ -93,11 +87,6 @@ def test_artifacts_pass_between_stages_by_hand(tmp_path: Path) -> None:
     (m,) = measured.measurements
     assert (m.metric, m.value, m.unit, m.uncertainty) == ("n_events", 25, "1", 5.0)
     assert not measured.artifacts
-
-
-def test_evaluator_identity_is_plain_attributes() -> None:
-    assert (FakeSimulation().name, FakeSimulation().version) == ("fake.simulation", "1")
-    assert (FakeAnalysis().name, FakeAnalysis().version) == ("fake.analysis", "2")
 
 
 # --- Measurement ---

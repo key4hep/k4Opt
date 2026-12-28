@@ -34,7 +34,6 @@ from k4opt.workspace import check_reference
 _EVALUATOR_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _KEYS = (
     "implementation",
-    "version",
     "stage",
     "samples",
     "collections",
@@ -46,14 +45,14 @@ _KEYS = (
 
 
 def is_binding_name(name: str) -> bool:
-    """Whether ``name`` can be the name of a binding, unless it is one of ``RESERVED_NAMES``."""
-    return _EVALUATOR_NAME.fullmatch(name) is not None
+    """Whether a problem can call an evaluator ``name``."""
+    return _EVALUATOR_NAME.fullmatch(name) is not None and name not in RESERVED_NAMES
 
 
 def _name(value: object, path: str) -> str:
     """A binding's name: letters, digits, ``.``, ``_`` and ``-``."""
     name = _text(value, path)
-    if not is_binding_name(name):
+    if _EVALUATOR_NAME.fullmatch(name) is None:
         raise _fail(
             path,
             f"{_show(name)} must start with a letter or digit and hold only letters, digits, '.', "
@@ -67,9 +66,9 @@ def _evaluators(
 ) -> tuple[EvaluatorSpec, ...]:
     """The ``evaluators``, a mapping from each binding's name (what tasks, records and metrics
     call it) to the implementation it binds and how: the stage it reads and the samples it
-    measures, or the candidate if it reads none. The implementation's name, version and contract
-    are its class's, never repeated here (an expected ``version`` may be given). The stage is taken
-    from the text of the class, if the workspace ``root`` is given, unless the entry says it."""
+    measures, or the candidate if it reads none. What the implementation measures is its class's to
+    say, never repeated here. The stage is taken from the text of the class, if the workspace
+    ``root`` is given, unless the entry says it."""
     m = _mapping(raw, "evaluators", tuple(raw) if isinstance(raw, Mapping) else ())
     if not m:
         raise _fail("evaluators", "must bind at least one evaluator")
@@ -134,7 +133,6 @@ def _binding(
         required=_required(m["required"], f"{path}.required") if "required" in m else False,
         timeout=_seconds(m["timeout"], f"{path}.timeout") if "timeout" in m else None,
         implementation=implementation,
-        version=_text(m["version"], f"{path}.version") if "version" in m else None,
     )
 
 

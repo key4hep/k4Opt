@@ -21,11 +21,11 @@ from k4opt.optimization._events import check_generated, held
 from k4opt.problem import CandidateError
 from k4opt.problem.statistics import REPLICATES
 from tests.support import simulation
-from tests.support.evaluators import candidate_check, cell_count
+from tests.support.evaluators import by_name, candidate_check, cell_count
 from tests.support.studies import write_study
 from tests.unit.optimization.test_nested import nested_problem
 
-CLASSES = [cell_count(), candidate_check()]
+CLASSES = by_name(cell_count(), candidate_check())
 
 
 def hepmc(count: int) -> bytes:

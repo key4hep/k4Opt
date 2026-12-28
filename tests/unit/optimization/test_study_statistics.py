@@ -54,7 +54,6 @@ def simulated(write_problem: Callable[..., Path]) -> Path:
         evaluators=[
             {
                 "name": "test.cell_count",
-                "version": "1",
                 "stage": "simulation",
                 "collections": {"hits": "ECalBarrelCollection"},
             }

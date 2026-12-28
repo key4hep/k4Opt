@@ -125,7 +125,7 @@ def test_diagnostics_that_differ_between_trials_read_back(
         from k4opt.evaluation import Evaluator, Result, Value
 
         class Probe(Evaluator):
-            name, version = "test.trade_off", "1"
+            name = "test.trade_off"
             x: float
             metrics = {"a": "mm", "b": "1/mm"}
 

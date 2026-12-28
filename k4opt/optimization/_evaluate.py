@@ -123,7 +123,7 @@ def terminate_as_interrupt() -> Iterator[None]:
 
 def _open(
     study: StudySpec,
-    implementations: Implementations,
+    implementations: Implementations | None,
     inputs: Mapping[str, str | os.PathLike[str]] | None,
     workers: Workers,
     observe: Observation,
@@ -224,7 +224,7 @@ def preview(
     values: Mapping[str, Scalar] | None = None,
     *,
     replicate: int | None = None,
-    implementations: Implementations = (),
+    implementations: Implementations | None = None,
     inputs: Mapping[str, str | os.PathLike[str]] | None = None,
     warn: Callable[[str], None] | None = None,
 ) -> Preview:
@@ -262,7 +262,7 @@ def evaluate(
     *,
     values: Mapping[str, Scalar] | None = None,
     replicate: int | None = None,
-    implementations: Implementations = (),
+    implementations: Implementations | None = None,
     inputs: Mapping[str, str | os.PathLike[str]] | None = None,
     workers: Workers = "inline",
     reuse: Sequence[str | os.PathLike[str]] = (),

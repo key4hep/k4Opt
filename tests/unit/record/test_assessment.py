@@ -32,7 +32,7 @@ from k4opt.problem.plan import Judging
 from k4opt.record import Assessment, CheckedRecord, ObjectiveValue, RecordError
 from k4opt.record.assess import assess
 from tests.support.evaluate import evaluate_candidate
-from tests.support.evaluators import fresh
+from tests.support.evaluators import by_name, fresh
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.problems import statistics
 
@@ -89,7 +89,6 @@ class Fixed(Evaluator):
     """Returns ``returned``."""
 
     name = "test.fixed"
-    version = "1"
     metrics: ClassVar = {"a": "mrad", "b": "mrad"}
 
     returned: ClassVar[Returned | Verdict]
@@ -112,7 +111,7 @@ def objective(m: Measurement, evaluator: str = "test.fixed") -> ObjectiveValue:
 def evaluated(case: Judged, *evaluators: Any) -> Any:
     """The record of a candidate of ``case`` evaluated, as a study judges it, by ``evaluators``."""
     judging = Judging(case.criteria)
-    return evaluate_candidate(case.spec, {CELL: 5.0}, [*evaluators], judging=judging)
+    return evaluate_candidate(case.spec, {CELL: 5.0}, by_name(*evaluators), judging=judging)
 
 
 def judged(
@@ -295,7 +294,7 @@ def test_a_standalone_evaluation_requires_every_evaluation_and_is_not_assessed()
     spec = _checked(required=False).spec
     owner = fresh(_Owner, returned={"a": 0.5})
     check = fresh(_Check, returned=EvaluationInvalid("the candidate fails a validity check"))
-    record = evaluate_candidate(spec, {CELL: 5.0}, [owner, check])
+    record = evaluate_candidate(spec, {CELL: 5.0}, by_name(owner, check))
     assert (record.status, record.diagnostics) == ("invalid", ())
     assert record.message == "test.check invalid: the candidate fails a validity check"
 
@@ -340,7 +339,6 @@ class Echo(Evaluator):
     ``invalid`` from 590 mm on."""
 
     name = "test.echo"
-    version = "1"
     radius: float = Setting(unit="mm")
     metrics = {ECHO: "1"}
 
@@ -355,7 +353,6 @@ class Cost(Evaluator):
     """A constant readout cost, a second evaluator that reads no stage."""
 
     name = "test.cost"
-    version = "1"
     metrics = {COST: "1"}
 
     def evaluate(self) -> Returned:
@@ -380,14 +377,12 @@ def open_problem(
     *evaluators: Any,
 ) -> EvaluationSession:
     """A session of the problem ``data`` on the mini geometry, judged ``by`` these constraints
-    and objectives (:func:`criteria`), or standalone; the bindings of :class:`Echo` expect its
-    version, ``1``, and each binding is evaluated by the evaluator of its name, or Echo's."""
+    and objectives (:func:`criteria`), or standalone; each binding is evaluated by the evaluator of
+    its name, or Echo's."""
     data["geometry"] = MINI_COMPACT
     data["parameters"] = {}
     classes = {e.name: e for e in evaluators}
     echoes = [b for b in data["evaluators"] if b not in classes or b == Echo.name]
-    for binding in echoes:
-        data["evaluators"][binding]["version"] = Echo.version
     data["parameters"][RADIUS] = {
         "targets": {
             "geometry": "InnerTracker_Barrel_radius_1",
@@ -548,15 +543,9 @@ def _failed_with_reason(data: dict[str, Any]) -> None:
             _set("implementations/test.echo/class", ""),
             "implementation of 'test.echo' names no class",
         ),
-        (_set("implementations/test.echo/name", None), "implementation of 'test.echo' names no"),
         (_set("evaluations", []), "evaluations must be a mapping"),
         (_set("evaluations", {"echo": {}}), "its evaluations are ['echo'], but its plan's"),
         (_set("implementations", {}), "its implementations are of [], but the problem binds"),
-        (
-            _set("implementations/test.echo/version", "2"),
-            "evaluator 'test.echo': the problem expects version '1' of test.echo, but its class "
-            "declares '2'",
-        ),
         # what the record says of a binding's code and inputs is the problem's, too
         (
             _set("implementations/test.echo/stage", "simulation"),
@@ -754,8 +743,7 @@ def _other_binding_changed(data: dict[str, Any]) -> None:
     ("change", "message"),
     [
         (_other_binding_changed, "metric again/candidate.first_value: recorded"),
-        (_set("implementations/again/version", "2"), "the problem expects version '1' of"),
-        (_set("implementations/again", {}), "implementation of 'again' names no evaluator"),
+        (_set("implementations/again", {}), "implementation of 'again' names no class"),
     ],
 )
 def test_two_bindings_of_one_implementation_are_two_owners_in_a_record(
@@ -765,7 +753,7 @@ def test_two_bindings_of_one_implementation_are_two_owners_in_a_record(
     data = summary_of(session, 450.0, tmp_path / "run")
     # by binding: each says what its implementation declares, its class and source
     assert list(data["implementations"]) == ["test.echo", "again"]
-    assert data["implementations"]["again"]["name"] == "test.echo"
+    assert data["implementations"]["again"] == data["implementations"]["test.echo"]
     assert list(data["evaluations"]) == ["test.echo", "again"]
     assert [m["label"] for m in data["metrics"]] == [
         "test.echo/candidate.first_value",

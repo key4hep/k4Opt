@@ -39,7 +39,7 @@ from k4opt.optimization.studymap import study_map
 from k4opt.problem.statistics import stage_seed
 from tests.support import simulation, stack
 from tests.support.common import accepted
-from tests.support.evaluators import CELL_COUNT, candidate_check, cell_count, trade_off
+from tests.support.evaluators import CELL_COUNT, by_name, candidate_check, cell_count, trade_off
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.problems import SEED as STUDY_SEED
 from tests.support.studies import bindings_of, budget, optimize_problem, write_study
@@ -75,11 +75,10 @@ def nested_problem(write_problem: Callable[..., Path]) -> Path:
         evaluators=[
             {
                 "name": "test.cell_count",
-                "version": "1",
                 "stage": "simulation",
                 "collections": {"hits": "ECalBarrelCollection"},
             },
-            {"name": "test.candidate_check", "version": "1"},
+            {"name": "test.candidate_check"},
         ],
         objectives=[CELLS],
     )
@@ -349,7 +348,7 @@ def three_levels(nested: Path) -> Path:
         "range": [1.0, 2.0],
         "targets": {"evaluators": {"test.trade_off": "x"}},
     }
-    document["evaluators"].append({"name": "test.trade_off", "version": "1"})
+    document["evaluators"].append({"name": "test.trade_off"})
     document["optimization"]["inner"]["trials"] = 2
     document["optimization"]["inner"]["inner"] = {
         "parameters": ["z"],
@@ -601,7 +600,13 @@ def test_a_check_holds_to_what_the_study_measured_until_it_runs(
     file.write_text(yaml.safe_dump(written))
     # what is shown of it is what runs
     study = load_study(file)
-    shown = preview(study, implementations=[cell_count(), candidate_check()])
+    shown = preview(
+        study,
+        implementations={
+            "test.cell_count": cell_count(),
+            "test.candidate_check": candidate_check(),
+        },
+    )
     map_ = study_map(study)
     (stage,) = [n for n in map_.nodes if n.kind == "stage" and n.name == "simulation"]
     ran = shown.configuration.samples["gamma"].stages["simulation"]
@@ -682,7 +687,7 @@ def test_a_check_on_another_stack_is_warned_of(
         assert len(said) == 1 and says in said[0]
     # and again where the check runs, if that is not what the study ran on
     monkeypatch.setattr(EvaluationSession, "identity", known)
-    study, classes = load_study(tmp_path / "k4opt.yaml"), [cell_count(), candidate_check()]
+    study, classes = load_study(tmp_path / "k4opt.yaml"), by_name(cell_count(), candidate_check())
     said = []
     preview(study, implementations=classes, warn=said.append)
     assert not any("the study" in warning for warning in said)
@@ -1190,7 +1195,7 @@ def repeated(nested: Path) -> Path:
     radius fixed, every top trial simulates one geometry."""
     document = yaml.safe_load(nested.read_text())
     del document["optimization"]["inner"]["objective"]  # the problem's one objective
-    document["evaluators"].append({"name": "test.trade_off", "version": "1", "as": "outer"})
+    document["evaluators"].append({"name": "test.trade_off", "as": "outer"})
     document["parameters"]["y"] = {
         "type": "continuous",
         "range": [1.0, 2.0],

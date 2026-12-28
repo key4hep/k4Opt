@@ -9,7 +9,6 @@ from k4opt.evaluation import Evaluator, Events, Mean
 
 class Calibrated(Evaluator):
     name = "test.calibrated"
-    version = "1"
     events = Events("simulation", hits="SimCalorimeterHit")
     calibration: Path
     tables: Path | None = None

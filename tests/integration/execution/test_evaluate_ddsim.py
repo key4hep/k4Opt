@@ -215,9 +215,9 @@ def test_two_evaluators_read_one_simulation(shared: dict[str, Any]) -> None:
     photon, cells = shared["samples"][SAMPLE]["evaluations"].values()
     assert photon["status"] == cells["status"] == "valid"
     implementations = shared["implementations"]
-    assert [(b, i["name"], i["class"]) for b, i in implementations.items()] == [
-        ("calo.photon", "calo.photon", "CaloPhoton"),
-        ("test.cell_count", "test.cell_count", "CellCount"),
+    assert [(b, i["class"]) for b, i in implementations.items()] == [
+        ("calo.photon", "CaloPhoton"),
+        ("test.cell_count", "CellCount"),
     ]
     chain = ["geometry", f"{SAMPLE}/generation", f"{SAMPLE}/simulation"]
     assert photon["reads"] == cells["reads"] == chain

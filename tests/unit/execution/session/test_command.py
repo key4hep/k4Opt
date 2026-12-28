@@ -61,7 +61,7 @@ def test_command_prints_the_result_and_exits_zero(
         f"candidate:   {RADIUS} = 450 mm\nstatistics:  evaluation seed 42, replicate 0\n"
         "status:      valid\n"
     )
-    assert "evaluator:   test.cell_count 1 on gamma: valid" in out
+    assert "evaluator:   test.cell_count on gamma: valid" in out
     assert "ecal_barrel.mean_hit_cells = 3 ± 0.57735 [1]" in out
     assert "feasible:" not in out and "limit:" not in out  # judged by no criteria
     assert "events:      gamma: 3 of 3" in out
@@ -78,7 +78,7 @@ def test_the_command_tells_diagnostics_from_metrics(
     source.write_text(
         "from k4opt.evaluation import Evaluator, Events, Result, Value\n\n\n"
         "class Layers(Evaluator):\n"
-        '    name, version = "test.cell_count", "1"\n'
+        '    name = "test.cell_count"\n'
         '    events = Events("simulation", hits="SimCalorimeterHit")\n'
         '    metrics = {"ecal_barrel.mean_hit_cells": "1"}\n\n'
         "    def evaluate(self):\n"
@@ -232,7 +232,7 @@ def test_a_dry_run_shows_a_setting_with_the_samples_it_is_of(
 
     study = load_study(evaluation_study(problem_file))
     values = parse_candidate(study.problem, [f"{RADIUS}=450", "threshold=70"])
-    shown = preview(study, values, implementations=[Thresholded])
+    shown = preview(study, values, implementations={"test.cell_count": Thresholded})
     out = io.StringIO()
     render_preview(shown, out)
     lines = out.getvalue().splitlines()
@@ -261,7 +261,12 @@ def test_a_setting_a_parameter_cannot_set_names_that_parameter(
         threshold: float = Setting(unit="GeV")
 
     with pytest.raises(EvaluationContractError) as info:
-        run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a", evaluators=[Thresholded])
+        run_candidate(
+            problem_file,
+            [f"{RADIUS}=450"],
+            tmp_path / "a",
+            evaluators={"test.cell_count": Thresholded},
+        )
     assert str(info.value) == (
         f"parameters.{RADIUS}.targets.evaluators.test.cell_count: 'threshold' needs a unit of "
         "energy (eV, keV, MeV, GeV, TeV), but the parameter's values are numbers in mm"
@@ -281,7 +286,7 @@ def test_command_exits_nonzero_for_a_failed_run(
     assert "feasible:" not in out
     assert "events:" not in out  # ddsim wrote no file, so no events were counted
     assert "k4opt: evaluation failed: gamma/simulation failed: ddsim exited with status 1" in err
-    assert "evaluator:   test.cell_count 1 on gamma: blocked" in out
+    assert "evaluator:   test.cell_count on gamma: blocked" in out
 
 
 def test_command_exits_nonzero_for_an_invalid_run(
@@ -487,7 +492,12 @@ def test_the_preflight_request_has_the_conditions_the_evaluation_gets(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     spy = fresh(Spy)
-    run_candidate(problem_file, [f"{RADIUS}=450.0"], tmp_path / "runs" / "a", evaluators=[spy])
+    run_candidate(
+        problem_file,
+        [f"{RADIUS}=450.0"],
+        tmp_path / "runs" / "a",
+        evaluators={"test.cell_count": spy},
+    )
     (evaluated,) = spy.evaluated
     # The validated request is reused after materialization; check() runs exactly once.
     assert len(spy.checked) == 1
@@ -504,7 +514,6 @@ def test_a_plain_evaluator_is_validated_before_materialization(
 ) -> None:
     class Plain(Evaluator):
         name = "test.cell_count"
-        version = "1"
         events = Events("simulation", hits="SimCalorimeterHit")
         metrics = cell_count().metrics
         threshold: float = Setting(1, unit="GeV")
@@ -527,7 +536,7 @@ def test_a_plain_evaluator_is_validated_before_materialization(
             problem_file,
             [f"{RADIUS}=450"],
             tmp_path / "a",
-            evaluators=[Plain],
+            evaluators={"test.cell_count": Plain},
             inputs=[f"gamma/simulation={supplied}"],
         )
     assert not (tmp_path / "a").exists() and fake.calls == []
@@ -543,7 +552,9 @@ def test_summary_preserves_the_definition_loaded_before_execution(
             problem_file.write_text("replaced while evaluating")
             return super().evaluate()
 
-    outcome = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a", evaluators=[Editing])
+    outcome = run_candidate(
+        problem_file, [f"{RADIUS}=450"], tmp_path / "a", evaluators={"test.cell_count": Editing}
+    )
     assert outcome.summary["problem"]["definition"] == definition
     assert json.loads(outcome.summary_path.read_text())["problem"]["definition"] == definition
 
@@ -598,7 +609,10 @@ def test_the_candidate_time_counts_the_checks_and_every_task_the_geometry_too(
 
     monkeypatch.setattr(GeometrySource, "materialize", slow_materialize)
     outcome = run_candidate(
-        problem_file, [f"{RADIUS}=450"], tmp_path / "a", evaluators=[fresh(Checking)]
+        problem_file,
+        [f"{RADIUS}=450"],
+        tmp_path / "a",
+        evaluators={"test.cell_count": fresh(Checking)},
     )
     assert outcome.summary["elapsed_seconds"] == 100.5
     assert outcome.summary["geometry"]["elapsed_seconds"] == 100.0  # type: ignore[index]

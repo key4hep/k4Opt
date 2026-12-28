@@ -58,7 +58,6 @@ from k4opt.evaluation import Evaluator, Results, Setting
 
 
 class Separation(Evaluator):
-    name, version = "calo.separation", "1"
     signal = Results(artifacts=("histogram",))
     background = Results(artifacts=("histogram",))
     metrics = {"background_rejection": "1"}
@@ -83,7 +82,6 @@ in between. Its problem then needs one entry only:
 
 ```python
 class Resolution(Evaluator):
-    name, version = "calo.resolution", "1"
     energies = Events("simulation", many=True, hits="SimCalorimeterHit")
     metrics = {"resolution": "%"}
 

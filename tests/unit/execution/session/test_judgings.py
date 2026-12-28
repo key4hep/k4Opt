@@ -19,7 +19,7 @@ from k4opt.problem.config import objective_of
 from k4opt.problem.plan import Judging
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from tests.support import simulation
-from tests.support.evaluators import candidate_check, cell_count, trade_off
+from tests.support.evaluators import by_name, candidate_check, cell_count, trade_off
 from tests.support.problems import statistics
 from tests.unit.execution.session.conftest import BY_CELLS, RADIUS
 
@@ -68,9 +68,11 @@ def test_each_judging_requires_names_and_judges_its_own_criteria(
     tmp_path: Path, nested_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     inner_judging = below(nested_file)
-    implementations = [cell_count(), trade_off()]
+    implementations = by_name(cell_count(), trade_off())
     with EvaluationSession.open(
-        nested_file, implementations, judgings=[BY_CELLS, inner_judging]
+        nested_file,
+        implementations,
+        judgings=[BY_CELLS, inner_judging],
     ) as session:
         top = evaluate(session, 0.8, tmp_path / "top")
         inner = evaluate(session, 0.8, tmp_path / "inner", inner_judging)
@@ -98,9 +100,11 @@ def test_a_candidate_only_its_inner_criteria_reject_is_valid_at_the_top(
     tmp_path: Path, nested_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     inner_judging = below(nested_file)
-    implementations = [cell_count(), trade_off()]
+    implementations = by_name(cell_count(), trade_off())
     with EvaluationSession.open(
-        nested_file, implementations, judgings=[BY_CELLS, inner_judging]
+        nested_file,
+        implementations,
+        judgings=[BY_CELLS, inner_judging],
     ) as session:
         top = evaluate(session, 0.2, tmp_path / "top")
         inner = evaluate(session, 0.2, tmp_path / "inner", inner_judging)
@@ -123,7 +127,9 @@ def test_a_record_that_says_it_was_judged_otherwise_is_refused(
     tmp_path: Path, nested_file: Path, fake: simulation.FakeDdsim, change: Any, says: str
 ) -> None:
     with EvaluationSession.open(
-        nested_file, [cell_count(), trade_off()], judgings=[BY_CELLS]
+        nested_file,
+        {"test.cell_count": cell_count(), "test.trade_off": trade_off()},
+        judgings=[BY_CELLS],
     ) as session:
         record = evaluate(session, 0.8, tmp_path / "top")
         change(record)
@@ -136,7 +142,9 @@ def test_a_judging_the_session_was_not_opened_for_is_refused_before_anything_is_
 ) -> None:
     with (
         EvaluationSession.open(
-            nested_file, [cell_count(), trade_off()], judgings=[BY_CELLS]
+            nested_file,
+            {"test.cell_count": cell_count(), "test.trade_off": trade_off()},
+            judgings=[BY_CELLS],
         ) as session,
         pytest.raises(CandidateError, match="the session was opened to judge by"),
     ):
@@ -153,9 +161,11 @@ def test_the_diagnostics_of_a_session_are_those_of_a_judging(
     nested_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     inner_judging = below(nested_file)
-    implementations = [cell_count(), trade_off()]
+    implementations = by_name(cell_count(), trade_off())
     with EvaluationSession.open(
-        nested_file, implementations, judgings=[BY_CELLS, inner_judging]
+        nested_file,
+        implementations,
+        judgings=[BY_CELLS, inner_judging],
     ) as session:
         assert session.diagnostics() == ("test.trade_off",)
         # a judging without diagnostics runs none: what its criteria do not read is not run
@@ -178,7 +188,9 @@ def test_candidates_of_two_judgings_in_one_evaluation_share_their_stages(
     ]
     with (
         EvaluationSession.open(
-            nested_file, [cell_count(), trade_off()], judgings=[BY_CELLS, cells]
+            nested_file,
+            {"test.cell_count": cell_count(), "test.trade_off": trade_off()},
+            judgings=[BY_CELLS, cells],
         ) as s,
         s.evaluate_each(requests) as evaluations,
     ):
@@ -204,7 +216,7 @@ def test_check_and_evaluate_reject_a_candidate_for_the_judgings_that_require_its
     seen = {"evaluator": "test.candidate_check", "metric": "seen"}
     checked = below(nested_file, seen | {"direction": "maximize"})
     candidate = {RADIUS: 450.0, "x": 0.3}
-    implementations = [cell_count(), trade_off(), candidate_check()]
+    implementations = by_name(cell_count(), trade_off(), candidate_check())
     with EvaluationSession.open(
         nested_file, implementations, judgings=[BY_CELLS, checked]
     ) as session:
@@ -228,9 +240,11 @@ def test_a_stage_a_judging_does_not_run_is_not_checked_for_its_candidates(
         raise EvaluationContractError("this simulation cannot run")
 
     inner_judging = below(nested_file)
-    implementations = [cell_count(), trade_off()]
+    implementations = by_name(cell_count(), trade_off())
     with EvaluationSession.open(
-        nested_file, implementations, judgings=[BY_CELLS, inner_judging]
+        nested_file,
+        implementations,
+        judgings=[BY_CELLS, inner_judging],
     ) as session:
         # the candidate's simulation would not run: only the problem's own judging runs it
         monkeypatch.setitem(

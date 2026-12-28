@@ -1,18 +1,17 @@
 """Internal: what makes two runs belong to one study, compared between a study and a session.
 
-Whether a study may be resumed, and whether the record of a trial belongs to its study, are
-decided by one comparison (:func:`compared`) of what must be equal: the problem's definition (but
-not its name, titles or where its evaluators' classes are), the content of every file it names,
-each binding's implementation (:func:`implementation`: the name and version it declares, its
-stage, class, source hash, declared metrics, artifacts and roles), the unmodified geometry's
-fingerprint, the attribute each geometry destination of the parameters resolves to and the
-content of the files its external references read, where each value a parameter sets in a file
-of a stage lies (``edits``, present only where there are any), the software it runs on (the
-build of the stack, the system and every variable not known to be irrelevant, by its id) and the
-hash of k4opt's code. Locations are recorded and never compared, so a study whose files moved
-resumes. :func:`digest` condenses the comparison, :func:`differences` says what differs, and the
-revision warnings say what a hash leaves out (an evaluator checkout with uncommitted changes, or
-at another commit).
+Whether a study may be resumed, and whether the record of a trial belongs to its study, are decided
+by one comparison (:func:`compared`) of what must be equal: the problem's definition (but not its
+name, titles or where its evaluators' classes are), the content of every file it names, each
+binding's implementation (:func:`implementation`: its stage, class, source hash, declared metrics,
+artifacts and roles), the unmodified geometry's fingerprint, the attribute each geometry destination
+of the parameters resolves to and the content of the files its external references read, where each
+value a parameter sets in a file of a stage lies (``edits``, present only where there are any), the
+software it runs on (the build of the stack, the system and every variable not known to be
+irrelevant, by its id) and the hash of k4opt's code. Locations are recorded and never compared, so a
+study whose files moved resumes. :func:`digest` condenses the comparison, :func:`differences` says
+what differs, and the revision warnings say what a hash leaves out (an evaluator checkout with
+uncommitted changes, or at another commit).
 
 The programs of the stack the stages run (ddsim, k4run) are compared apart
 (:func:`program_differences`), by where their executable is (a release of the stack is told
@@ -45,8 +44,6 @@ def _contents(externals: object) -> object:
 
 
 IMPLEMENTATION_PARTS = {
-    "name": "declares another evaluator name than",
-    "version": "declares another version than",
     "stage": "declares another stage than",
     "class": "was measured by another class than",
     "sha256": "ran other code than",
@@ -62,8 +59,8 @@ study in it is said to (``... the study's``)."""
 
 def implementation(entry: object) -> dict[str, Any]:
     """What identifies the implementation of a binding, from what a record, a session's identity
-    or ``study.json`` holds of it (:func:`k4opt.execution` ``implementations``, by binding): the
-    evaluator it declares (its ``name`` and ``version``), its ``stage``, the ``class`` the
+    or ``study.json`` holds of it (:func:`k4opt.execution` ``implementations``, by binding): its
+    ``stage``, the ``class`` the
     reference selects (one file may define several alike), the identity of its source
     (``sha256``, ``helpers``) and the units, artifacts, roles and files it declares (an instance can
     declare them otherwise), but not what it is in words (``description``). The one form
@@ -73,8 +70,6 @@ def implementation(entry: object) -> dict[str, Any]:
     source = held.get("source")
     source = source if isinstance(source, Mapping) else {}
     return {
-        "name": held.get("name"),
-        "version": held.get("version"),
         "stage": held.get("stage"),
         "class": held.get("class"),
         "sha256": source.get("sha256"),
@@ -221,12 +216,7 @@ def differences(study: Mapping[str, Any], current: Mapping[str, Any]) -> list[st
     else:
         for name, old in old_implementations.items():
             new, entry = new_implementations[name], current["implementations"][name]
-            if _differ([old["name"], old["version"]], [new["name"], new["version"]]):
-                found.append(
-                    f"evaluator {name!r} is implemented by {new['name']} {new['version']}, not "
-                    f"{old['name']} {old['version']}"
-                )
-            elif _differ(old["stage"], new["stage"]):
+            if _differ(old["stage"], new["stage"]):
                 found.append(
                     f"evaluator {name!r} declares the stage {new['stage']!r}, not {old['stage']!r}"
                 )

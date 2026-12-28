@@ -90,8 +90,8 @@ def test_loads_the_checked_in_example() -> None:
     assert parameter.name == "ecal_cell_size"
     assert (parameter.kind, parameter.unit, parameter.default) == ("continuous", "mm", None)
     assert parameter.geometry_default  # CLD's own value, read when loaded with its geometry
-    assert [(e.binding, e.implementation, e.version, e.stage) for e in problem.evaluators] == [
-        ("calo.photon", "evaluators/calo_photon.py:CaloPhoton", None, "simulation")
+    assert [(e.binding, e.implementation, e.stage) for e in problem.evaluators] == [
+        ("calo.photon", "evaluators/calo_photon.py:CaloPhoton", "simulation")
     ]
     assert problem.evaluators[0].collections == {"hits": "ECalBarrelCollection"}
     assert problem.evaluators[0].settings == {"threshold": {"value": 70, "unit": "keV"}}
@@ -403,28 +403,19 @@ def test_unknown_keys_inside_settings_are_allowed(doc: dict[str, Any]) -> None:
 
 
 def test_several_evaluators_keep_their_order_and_own_settings(doc: dict[str, Any]) -> None:
-    doc["evaluators"]["detector.cost"] = {"version": "2"}
+    doc["evaluators"]["detector.cost"] = {"required": True}
     problem = parse_problem(doc)
     first, second = problem.evaluators
-    assert (first.binding, first.version, second.binding, second.version) == (
-        "calo.single_particle_shower",
-        None,  # whichever version its class declares
-        "detector.cost",
-        "2",  # the version its class must declare
-    )
+    assert (first.required, second.required) == (False, True)
     assert first.settings == {"collection": "ECalBarrelCollection"} and second.settings == {}
     assert problem.bindings == ("calo.single_particle_shower", "detector.cost")
     assert parse_problem(problem.to_dict()) == problem
 
 
-def test_an_evaluator_binding_needs_no_name_version_or_implementation(doc: dict[str, Any]) -> None:
+def test_an_evaluator_binding_needs_no_name_or_implementation(doc: dict[str, Any]) -> None:
     # the binding is its name everywhere; its class (given by the caller here) declares the rest
     (entry,) = parse_problem(doc).evaluators
-    assert (entry.binding, entry.implementation, entry.version) == (
-        "calo.single_particle_shower",
-        None,
-        None,
-    )
+    assert (entry.binding, entry.implementation) == ("calo.single_particle_shower", None)
     for key in ("name", "as"):
         doc["evaluators"]["calo.single_particle_shower"][key] = "x"
         reject(doc, f"evaluators.calo.single_particle_shower: unknown key(s) ['{key}']")
@@ -461,8 +452,7 @@ def test_an_implementation_is_a_file_or_module_and_a_class(
         ([{"name": "x"}], "evaluators: must be a mapping, got list"),
         ({"x": "calo.photon"}, "evaluators.x: must be a mapping, got str"),
         ({"x": {"extra": 1}}, "evaluators.x: unknown key(s) ['extra']"),
-        ({"x": {"version": 1}}, "evaluators.x.version: must be a non-empty string"),
-        ({"x": {"version": ""}}, "evaluators.x.version: must be a non-empty string"),
+        ({"x": {"version": "1"}}, "evaluators.x: unknown key(s) ['version']"),
         ({"a/b": {}}, "evaluators: 'a/b' must start"),
         ({"..": {}}, "evaluators: '..' must start"),
         ({"-x": {}}, "must start with a letter or digit"),

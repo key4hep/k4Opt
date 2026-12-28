@@ -5,6 +5,8 @@ const json = (path: string) => JSON.parse(readFileSync(new URL(path, import.meta
 const catalog = json("../tests/catalog.json");
 const hub = json("../tests/hub.json");
 const PROBLEM = "problems/cld-ecal-granularity.yaml";
+const PHOTON = "evaluators/calo_photon.py:CaloPhoton";
+const PI0 = "evaluators/pfo_pi0.py:PfoPi0";
 
 const problems: string[] = [];
 const asked: string[] = [];
@@ -84,8 +86,8 @@ test("a tab for each kind, and one search for all", async ({ page }) => {
 
   await page.keyboard.press("/");
   await expect(search(page)).toBeFocused();
-  await search(page).fill("calo.photon");
-  await expect(row(page, "calo.photon")).toBeVisible();
+  await search(page).fill("calo_photon");
+  await expect(row(page, PHOTON)).toBeVisible();
   await expect(tab(page, "All")).toHaveAttribute("aria-current", "page");
   await search(page).fill("π⁰");
   await expect(row(page, "samples/pi0.yaml")).toBeVisible();
@@ -126,9 +128,9 @@ test("Back returns to the list as it was", async ({ page }) => {
 test("the tab a search began at is known after a look at an entry", async ({ page }) => {
   await page.goto("./?hub&kind=evaluator");
   await search(page).fill("photon");
-  await row(page, "calo.photon").click();
+  await row(page, PHOTON).click();
   await page.goBack();
-  await expect(row(page, "calo.photon")).toBeFocused();
+  await expect(row(page, PHOTON)).toBeFocused();
   await search(page).fill("");
   await expect(tab(page, "Evaluators")).toHaveAttribute("aria-current", "page");
 });
@@ -136,7 +138,7 @@ test("the tab a search began at is known after a look at an entry", async ({ pag
 test("an entry is where the reader left it, after a reload and a look at Results", async ({
   page,
 }) => {
-  await page.goto("./?hub=calo.photon");
+  await page.goto(`./?hub=${PHOTON}`);
   await page.getByRole("heading", { name: "Metrics" }).scrollIntoViewIfNeeded();
   await page.mouse.wheel(0, 200);
   await page.waitForTimeout(300);
@@ -151,7 +153,7 @@ test("an entry is where the reader left it, after a reload and a look at Results
 });
 
 test("an entry keeps its open folds, and a scroll just before leaving it", async ({ page }) => {
-  await page.goto("./?hub=calo.photon");
+  await page.goto(`./?hub=${PHOTON}`);
   const fold = page.locator("details.hub-fold", { hasText: "Source code" }).first();
   await fold.locator("summary").first().click();
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
@@ -200,7 +202,7 @@ test("a study keeps the run that was chosen", async ({ page }) => {
 
 test("a cleared search leads to the tab chosen last", async ({ page }) => {
   await page.goto("./?hub&kind=evaluator");
-  await row(page, "calo.photon").click();
+  await row(page, PHOTON).click();
   await page.goBack();
   await tab(page, "Problems").click();
   await search(page).fill("calo");
@@ -216,7 +218,7 @@ test("a cleared search leads to the tab chosen last", async ({ page }) => {
 test("the header stays above a map, and a small window shows the map as a list", async ({
   page,
 }) => {
-  await page.goto("./?hub=calo.photon");
+  await page.goto(`./?hub=${PHOTON}`);
   const tools = page.locator(".map .tools");
   await tools.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - 20));
   const link = section(page, "Results");
@@ -240,7 +242,7 @@ test("the header stays above a map, and a small window shows the map as a list",
 
 test("the map of an evaluator names no executor for the stage it leaves open", async ({ page }) => {
   await page.setViewportSize({ width: 820, height: 900 });
-  await page.goto("./?hub=calo.photon");
+  await page.goto(`./?hub=${PHOTON}`);
   await page.locator(".map .stack [aria-pressed]", { hasText: "generation" }).first().click();
   const details = page.locator(".map .details");
   await expect(details).toContainText("Stage");
@@ -254,7 +256,7 @@ for (const [width, height] of [
   test(`the details of a map do not cover the card at ${width} px`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width, height });
-    for (const at of [PROBLEM, "calo.photon", hub.studies[0].key])
+    for (const at of [PROBLEM, PHOTON, hub.studies[0].key])
       for (const which of ["first", "last"] as const) {
         await page.goto(`./?hub=${at}`);
         const card = page.locator(".map .stack [aria-pressed]")[which]();
@@ -387,11 +389,11 @@ test("a study and an entry are there again after a look at the other part", asyn
   await section(page, "Hub").click();
   await page.getByRole("link", { name: "List", exact: true }).click();
   await tab(page, "Evaluators").click();
-  await row(page, "calo.photon").click();
+  await row(page, PHOTON).click();
   await section(page, "Results").click();
   expect(query(page)).toBe(shown);
   await section(page, "Hub").click();
-  expect(query(page)).toBe("?hub=calo.photon");
+  expect(query(page)).toBe(`?hub=${encodeURIComponent(PHOTON)}`);
   // and from there the same link leads to the list
   await section(page, "Hub").click();
   expect(query(page)).toBe("?hub&kind=evaluator");
@@ -408,9 +410,9 @@ test("where the browser does not copy, the text is marked to be copied by hand",
     navigator.clipboard.writeText = () => Promise.reject(new Error("no"));
   });
   const marked = () => page.evaluate(() => getSelection()?.toString().trim());
-  await page.goto("./?hub=calo.photon");
-  await page.getByRole("button", { name: "Copy the name" }).click();
-  expect(await marked()).toBe("calo.photon");
+  await page.goto(`./?hub=${PHOTON}`);
+  await page.getByRole("button", { name: "Copy the implementation" }).click();
+  expect(await marked()).toBe(PHOTON);
   await expect(page.getByRole("button", { name: /^Press .+ to copy$/ })).toBeVisible();
   await page.getByText("Source code").click();
   await page.locator(".hub-folds .hub-code").first().getByRole("button", { name: "Copy" }).click();
@@ -438,20 +440,20 @@ test("an evaluator is copied into a problem, and leads to its results", async ({
   context,
 }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.goto("./?hub=calo.photon");
+  await page.goto(`./?hub=${PHOTON}`);
   await page.getByRole("button", { name: "Copy", exact: true }).first().click();
   await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   expect(copied).toContain("evaluators/calo_photon.py:CaloPhoton");
-  await page.getByRole("link", { name: "Published studies with this name" }).click();
-  expect(query(page)).toBe("?evaluator=calo.photon");
+  await page.getByRole("link", { name: "Published studies with this class" }).click();
+  expect(query(page)).toBe("?evaluator=CaloPhoton");
   await expect(page.getByRole("combobox", { name: "Search the studies" })).toBeVisible();
 });
 
 for (const width of [390, 1440])
   test(`an entry leads to what uses it, and Back to the link at ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
-    await page.goto("./?hub=pfo.pi0");
+    await page.goto(`./?hub=${PI0}`);
     await expect(heading(page)).toBeFocused();
     const jump = page.getByRole("button", { name: "Used in 1 problem, 1 study" });
     await expect(jump).toBeInViewport();
@@ -461,7 +463,7 @@ for (const width of [390, 1440])
     const used = page.getByRole("heading", { name: "Used in" });
     await expect(used).toBeFocused();
     await expect(used).toBeInViewport();
-    expect(query(page)).toBe("?hub=pfo.pi0");
+    expect(query(page)).toBe(`?hub=${PI0}`);
 
     const study = page.locator(".hub-links .hub-links a");
     await expect(study).toContainText("Study · cld-pi0-nested");
@@ -492,7 +494,7 @@ test("an entry says what is not used, and what is not in the Hub", async ({ page
   pi0.bindings = pi0.bindings.filter(({ binding }: { binding: string }) => binding !== "pi0");
   await publish(page, { "catalog.json": catalog, "hub.json": other });
 
-  await page.goto("./?hub=pfo.pi0");
+  await page.goto(`./?hub=${PI0}`);
   await expect(page.getByRole("button", { name: "Not used in a problem yet" })).toBeVisible();
   await expect(page.getByText("No problem in the Hub uses it yet.")).toBeVisible();
   await expect(page.getByText("none in the Hub uses it now")).toBeVisible();
@@ -530,9 +532,9 @@ test("the code of an evaluator says which others import a part of it", async ({ 
 test("how an evaluator measures is told in full on its page", async ({ page }) => {
   const long = structuredClone(hub);
   const summary = "Leaves out what converts in the tracker. ".repeat(12).trim();
-  long.evaluators.find(({ key }: { key: string }) => key === "pfo.pi0").summary = summary;
+  long.evaluators.find(({ key }: { key: string }) => key === PI0).summary = summary;
   await publish(page, { "catalog.json": catalog, "hub.json": long });
-  await page.goto("./?hub=pfo.pi0");
+  await page.goto(`./?hub=${PI0}`);
   const told = page.getByText(summary, { exact: true });
   await expect(told).toBeVisible();
   const hidden = await told.evaluate((p) => p.scrollHeight - p.clientHeight);
@@ -557,7 +559,7 @@ test("an evaluator of a study leads to the same file in the Hub", async ({ page 
     .first()
     .click();
   await page.getByRole("link", { name: "View in k4OptHub" }).click();
-  expect(query(page)).toContain("hub=calo.photon");
+  expect(query(page)).toContain(`hub=${encodeURIComponent(PHOTON)}`);
   await expect(heading(page)).toHaveText("Photon direction from the calorimeter");
 });
 
@@ -687,7 +689,7 @@ for (const width of [390, 820, 1440])
     for (const at of [
       "?hub&kind=study",
       "?hub&kind=evaluator",
-      "?hub=calo.photon",
+      `?hub=${PHOTON}`,
       `?hub=${PROBLEM}`,
       "?hub=samples/pi0.yaml",
       `?hub=${hub.studies[0].key}`,

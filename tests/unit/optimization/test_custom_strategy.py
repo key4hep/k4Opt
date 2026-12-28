@@ -34,7 +34,7 @@ from tests.unit.optimization.conftest import GUN, PROBE, RADIUS, endings, evalua
 REPOSITORY = Path(__file__).resolve().parents[3]
 COMPASS = REPOSITORY / "examples" / "workspace" / "strategies" / "compass.py"
 SETTINGS = REPOSITORY / "examples" / "workspace" / "strategies" / "compass.yaml"
-INVALID_BELOW = {"name": "test.trade_off", "version": "1", "settings": {"invalid_below": 250.0}}
+INVALID_BELOW = {"name": "test.trade_off", "settings": {"invalid_below": 250.0}}
 
 RECORDER = """
     import json
@@ -199,10 +199,9 @@ def test_it_is_told_what_was_measured_and_never_a_value_no_evaluation_produced(
 ) -> None:
     problem = write_problem(
         evaluators=[
-            {"name": "test.trade_off", "version": "1", "settings": {"invalid_below": 200.0}},
+            {"name": "test.trade_off", "settings": {"invalid_below": 200.0}},
             {
                 "name": "test.candidate_check",
-                "version": "1",
                 "settings": {"rejects": 300},
                 "required": True,  # its check rejects a candidate
             },
@@ -599,11 +598,10 @@ def test_a_strategy_of_ones_own_searches_its_level_and_a_grid_the_level_below(
         evaluators=[
             {
                 "name": "test.cell_count",
-                "version": "1",
                 "stage": "simulation",
                 "collections": {"hits": "ECalBarrelCollection"},
             },
-            {"name": "test.trade_off", "version": "1"},
+            {"name": "test.trade_off"},
         ],
         objectives=[cells],
     )
@@ -906,7 +904,7 @@ EDITING = """
     class Probe(Evaluator):
         \"\"\"test.trade_off, which rewrites the file PYTEST_EDITED names as it evaluates.\"\"\"
 
-        name, version = "test.trade_off", "1"
+        name = "test.trade_off"
         x: float
         metrics = {"a": "mm", "b": "1/mm"}
 

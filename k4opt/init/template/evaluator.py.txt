@@ -12,8 +12,6 @@ from k4opt.evaluation import Collection, Evaluator, Events, Mean
 
 
 class PhotonShower(Evaluator):
-    name = "photon_shower"  # as in problems/example.yaml
-    version = "1"  # count up when you change what a metric means
 
     # What to read: the events after the simulation, and of each event these collections. The
     # problem says which hits; the particles have a default.

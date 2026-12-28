@@ -1,15 +1,14 @@
 """What an evaluator implementation declares of itself: read from its class, kept as plain data.
 
-An evaluator declares on its class ``name`` and ``version``, its inputs
-(:mod:`k4opt.evaluation.inputs`), its settings (:mod:`k4opt.evaluation.settings`), its ``metrics``
-with their units and the ``artifacts`` a ``valid`` result returns. What these are in words stands
-beside it (:mod:`k4opt.evaluation.description`). k4opt reads them from the class, never from an
-instance, and without running any of the class's code (:func:`check_class`): binding an evaluator to
-a problem creates nothing, and an instance, created only where an evaluation runs, cannot declare
-otherwise.
+An evaluator declares on its class its inputs (:mod:`k4opt.evaluation.inputs`), its settings
+(:mod:`k4opt.evaluation.settings`), its ``metrics`` with their units and the ``artifacts`` a
+``valid`` result returns. What these are in words stands beside it
+(:mod:`k4opt.evaluation.description`). k4opt reads them from the class, never from an instance, and
+without running any of the class's code (:func:`check_class`): binding an evaluator to a problem
+creates nothing, and an instance, created only where an evaluation runs, cannot declare otherwise.
 
-:class:`Declaration` is the scientific part of that contract in a normalized form: the name and
-version, the stage and the roles (what its inputs read: :func:`declared_stage`,
+:class:`Declaration` is the scientific part of that contract in a normalized form: the
+stage and the roles (what its inputs read: :func:`declared_stage`,
 :func:`declared_roles`), the metrics with their units and the names of the artifacts.
 :meth:`Declaration.of` reads it from a class, :meth:`~Declaration.to_dict` writes it as a record
 holds it and :meth:`Declaration.from_dict` reads it back, so a record is checked against what its
@@ -41,7 +40,7 @@ from k4opt.frozen import FrozenMap, Json
 from k4opt.usercode import raised
 
 DECLARED = (
-    "name", "version", "required", "metrics", "artifacts",
+    "required", "metrics", "artifacts",
 )  # fmt: skip
 """What an evaluator class declares, as plain data on the class."""
 
@@ -227,10 +226,9 @@ def check_class(cls: object) -> type:
     """``cls`` if it is an evaluator class whose declarations can be read without running its
     code; :class:`EvaluationContractError` otherwise.
 
-    It must be a subclass of :class:`~k4opt.evaluation.Evaluator` with ``name``, ``version`` and an
-    ``evaluate`` method of its own. Each of :data:`DECLARED` it has must be plain data on the class
-    (a string, a mapping, ``None``), not a property, a method or another descriptor, whose value
-    only code could give.
+    It must be a subclass of :class:`~k4opt.evaluation.Evaluator` with an ``evaluate`` method.
+    Each of :data:`DECLARED` it has must be plain data on the class (a string, a mapping, ``None``),
+    not a property, a method or another descriptor, whose value only code could give.
     """
     from k4opt.evaluation.base import Evaluator  # which reads the declarations below
 
@@ -257,25 +255,9 @@ def check_class(cls: object) -> type:
             raise EvaluationContractError(
                 f"{label}.{method} must be a method; give what it is now another name"
             )
-    missing = [
-        member
-        for member in ("name", "version", "evaluate")
-        if inspect.getattr_static(cls, member, None) is None
-    ]
-    evaluate = inspect.getattr_static(cls, "evaluate", None)
-    if missing or not callable(evaluate):
-        raise EvaluationContractError(
-            f"{label} is not an evaluator: needs name, version and an evaluate() method"
-            + (f" (missing {', '.join(missing)})" if missing else "")
-        )
-    for attribute in ("name", "version"):
-        value = inspect.getattr_static(cls, attribute)
-        if not hasattr(type(value), "__get__") and (
-            not isinstance(value, str) or not value.strip()
-        ):
-            raise EvaluationContractError(
-                f"{label}.{attribute} must be a text in quotes that is not blank, got {value!r}"
-            )
+    evaluate = inspect.getattr_static(cls, "evaluate")
+    if not callable(evaluate):
+        raise EvaluationContractError(f"{label}.evaluate must be a method")
     if getattr(evaluate, "__isabstractmethod__", False):
         raise EvaluationContractError(
             f"{label} does not implement evaluate(): it inherits the abstract one of its base"
@@ -318,14 +300,12 @@ def _check_takes_nothing(label: str, name: str, method: object) -> None:
 
 @dataclass(frozen=True, slots=True)
 class Declaration:
-    """What an implementation declares: ``name`` and ``version``, the ``stage`` it reads
+    """What an implementation declares: the ``stage`` it reads
     (``None``: none), its ``metrics`` by name with the unit every measurement of
     one carries, the names of the ``artifacts`` a ``valid`` result of it returns and its
     ``roles``; ``None`` for metrics, artifacts or roles it does not declare at all. ``files`` are
     its settings that name a file."""
 
-    name: str
-    version: str
     stage: str | None = None
     metrics: Mapping[str, str] | None = None
     artifacts: tuple[str, ...] | None = None
@@ -355,8 +335,6 @@ class Declaration:
         cannot be read."""
         evaluator: Any = check_class(implementation)
         return cls(
-            evaluator.name,
-            evaluator.version,
             declared_stage(evaluator),
             declared_metrics(evaluator, settings, varied),
             declared_artifacts(evaluator),
@@ -365,8 +343,7 @@ class Declaration:
         )
 
     def to_dict(self) -> dict[str, Json]:
-        """The declaration as a record holds it, by its implementation's name: all but the
-        name, each metric as ``{metric, unit}`` and each role as
+        """The declaration as a record holds it: each metric as ``{metric, unit}`` and each role as
         ``{many, stage, metrics, artifacts}``."""
         metrics: tuple[Json, ...] | None = None
         if self.metrics is not None:
@@ -383,7 +360,6 @@ class Declaration:
                 for name, role in self.roles.items()
             }
         return {
-            "version": self.version,
             "stage": self.stage,
             "metrics": metrics,
             "artifacts": self.artifacts,
@@ -392,19 +368,15 @@ class Declaration:
         }
 
     @classmethod
-    def from_dict(cls, name: str, data: object, error: type[K4OptError]) -> Declaration:
-        """The declaration of the implementation ``name`` that a record holds as ``data``
-        (:meth:`to_dict`); raises ``error`` for data that is no such declaration."""
-        where = f"implementation {name!r}"
+    def from_dict(cls, binding: str, data: object, error: type[K4OptError]) -> Declaration:
+        """What the implementation of ``binding`` declares, that a record holds as ``data``
+        (:meth:`to_dict`); raises ``error`` for data that is no declaration."""
+        where = f"implementation of {binding!r}"
         entry = _mapping(data, where, error)
-        version, stage = entry.get("version"), entry.get("stage")
-        if not isinstance(version, str) or not version.strip():
-            raise error(f"{where}: version must be a nonblank string, got {version!r}")
+        stage = entry.get("stage")
         if stage is not None and (not isinstance(stage, str) or not stage.strip()):
             raise error(f"{where}: stage must be null or a nonblank string, got {stage!r}")
         return cls(
-            name,
-            version,
             stage,
             _metrics(entry.get("metrics"), where, error),
             _names(entry.get("artifacts"), f"{where}: artifacts", error),

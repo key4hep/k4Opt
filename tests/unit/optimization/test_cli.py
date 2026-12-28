@@ -73,9 +73,7 @@ def test_a_study_without_a_valid_trial_is_reported_and_the_command_fails(
 ) -> None:
     pytest.importorskip("optuna")
     settings = {"failed_below": 700}
-    problem = write_problem(
-        evaluators=[{"name": "test.trade_off", "version": "1", "settings": settings}]
-    )
+    problem = write_problem(evaluators=[{"name": "test.trade_off", "settings": settings}])
     code, out, err = optimize(seeded(problem), "--trials", "2", "--output", str(tmp_path / "s"))
     assert code == 1 and err.endswith("the study has no valid trial, so it has no result\n")
     first, _, *summary = after_outline(out.splitlines())
@@ -325,7 +323,7 @@ ODD = """
     from k4opt.evaluation import Evaluator
 
     class Probe(Evaluator):
-        name, version = "test.trade_off", "1"
+        name = "test.trade_off"
         x: float  # the candidate's value, which it sets
         metrics = {"a": "mm", "b": "1/mm"}
 

@@ -31,7 +31,7 @@ from tests.support.problems import ABOUT, document, optimization, study_statisti
 from tests.support.studies import optimize_problem, split, study_of
 from tests.unit.optimization.conftest import Log, problem_document, summary
 
-CHECK = [{"name": "test.candidate_check", "version": "1"}]
+CHECK = [{"name": "test.candidate_check"}]
 SEEN = [("seen", "minimize")]
 
 

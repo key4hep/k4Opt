@@ -891,7 +891,7 @@ class _Declared:
         recorded = _mapping(study.get("implementations"), "study's implementations", None)
         try:
             declared = {
-                binding: Declaration.from_dict(_declared_name(binding, entry), entry, RecordError)
+                binding: Declaration.from_dict(binding, entry, RecordError)
                 for binding, entry in recorded.items()
             }
             check_entries(spec, declared, RecordError)
@@ -900,15 +900,6 @@ class _Declared:
         except (RecordError, KeyError, AttributeError) as exc:
             _refuse("study's implementations", f"do not declare what its problem binds: {exc}")
         return cls(judged_plan(spec, scope.judging), FrozenMap(declared))
-
-
-def _declared_name(binding: str, entry: object) -> str:
-    """The name of the evaluator the implementation of ``binding`` declares, as a study records
-    it: the binding names the problem's use of it, never the implementation."""
-    name = entry.get("name") if isinstance(entry, Mapping) else None
-    if not isinstance(name, str) or not name.strip():
-        raise RecordError(f"implementation of {binding!r} names no evaluator: {name!r}")
-    return name
 
 
 def _trial(

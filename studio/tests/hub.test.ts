@@ -140,7 +140,7 @@ describe("the connections of the Hub", () => {
 
   it("name a study once, and of its runs only those of the problem", () => {
     expect(studiesOf(hub, P).map(({ runs }) => runs)).toEqual([["cld-pi0-nested"]]);
-    const { problems, studies } = usesOf(hub, "calo.photon"); // in two problems of one study
+    const { problems, studies } = usesOf(hub, "evaluators/calo_photon.py:CaloPhoton"); // in two problems of one study
     expect(problems.flatMap((use) => use.studies)).toHaveLength(2);
     expect(studies.map(({ key }) => key)).toEqual(["studies/cld"]);
   });
@@ -262,10 +262,11 @@ describe("the connections of the Hub", () => {
       "package.module:Mine",
     ]);
     // being in a list of files is no use
-    expect(usesOf(without, "ecal.channels").problems.map((use) => use.problem.key)).toEqual([
-      "problems/cld-ecal-pi0-rejection.yaml",
-      "problems/cld-pi0.yaml",
-    ]);
+    expect(
+      usesOf(without, "evaluators/ecal_channels.py:EcalChannels").problems.map(
+        (use) => use.problem.key,
+      ),
+    ).toEqual(["problems/cld-ecal-pi0-rejection.yaml", "problems/cld-pi0.yaml"]);
     expect(warned).toHaveBeenCalledOnce();
     warned.mockRestore();
   });
@@ -315,12 +316,12 @@ describe("an address of the Hub", () => {
     ["?hub&kind=other", { query: "", kind: "study" }],
     ["?hub&q=photon+energy", { query: "photon energy", kind: null }],
     ["?hub&q=photon&kind=study", { query: "photon", kind: "study" }],
-    ["?hub=calo.photon", { key: "calo.photon" }],
+    ["?hub=evaluators/calo_photon.py:CaloPhoton", { key: "evaluators/calo_photon.py:CaloPhoton" }],
     ["?hub=studies%2Fcld%2Fpi0", { key: "studies/cld/pi0" }],
     ["?hub&view=groups", { view: "groups", focus: null, kind: null }],
     ["?hub&view=map&focus=a.b", { view: "map", focus: "a.b", kind: null }],
     ["?hub&view=other", { view: "map", focus: null, kind: null }],
-    ["?study=x&hub=calo.photon", null], // links to results stay what they are
+    ["?study=x&hub=evaluators/calo_photon.py:CaloPhoton", null], // links to results stay what they are
   ])("%s", (address, link) => {
     expect(readHubLink(address)).toEqual(link);
   });
@@ -397,14 +398,22 @@ describe("the search", () => {
   });
 
   it("puts an exact name first", () => {
-    expect(keys("calo.photon")[0]).toBe("calo.photon");
+    expect(keys("evaluators/calo_photon.py:CaloPhoton")[0]).toBe(
+      "evaluators/calo_photon.py:CaloPhoton",
+    );
+    const two = readHub(
+      changed((catalog) => (catalog.evaluators[0].name = "calo_photon.CaloPhoton")),
+    );
+    const [first] = search(indexHub(two), "calo_photon.CaloPhoton");
+    expect(first?.entry.key).toBe("evaluators/calo_photon.py:CaloPhoton");
+    expect(keys("calo_photon")[0]).toBe("evaluators/calo_photon.py:CaloPhoton");
     expect(keys("problems/cld-pi0.yaml")[0]).toBe("problems/cld-pi0.yaml");
   });
 
   it("finds an evaluator by the particles it is used with, however they are written", () => {
     for (const query of ["pi0", "π⁰", "neutral pion", "Pio"])
-      expect(keys(query)).toContain("pfo.pi0");
-    expect(keys("photon")).toContain("calo.hottest_cell");
+      expect(keys(query)).toContain("evaluators/pfo_pi0.py:PfoPi0");
+    expect(keys("photon")).toContain("evaluators/hottest_cell.py:HottestCell");
     expect(keys("e-")).toEqual([]);
     for (const query of ["γ", "pi0", "π⁰", "pion"]) expect(keys(query)).toContain("studies/cld");
   });
@@ -412,30 +421,34 @@ describe("the search", () => {
   it("says why it found an entry whose row does not show it", () => {
     const why = (query: string, key: string) =>
       search(entries, query).find(({ entry }) => entry.key === key)?.why;
-    expect(why("angular residual", "calo.photon")).toBeNull(); // among its metrics
-    expect(why("photon", "calo.hottest_cell")).toBe("Used with samples of: γ");
+    expect(why("angular residual", "evaluators/calo_photon.py:CaloPhoton")).toBeNull(); // among its metrics
+    expect(why("photon", "evaluators/hottest_cell.py:HottestCell")).toBe("Used with samples of: γ");
     expect(why("photon", "problems/cld-ecal-granularity.yaml")).toBeNull();
-    expect(why("ecal.channels", "problems/cld-pi0.yaml")).toBe("Evaluator: ecal.channels");
+    expect(why("EcalChannels", "problems/cld-pi0.yaml")).toBe(
+      "Evaluator: evaluators/ecal_channels.py:EcalChannels",
+    );
   });
 
   it("finds samples by their energy and name, and metrics by the name to write", () => {
     for (const query of ["50 GeV", "pi0_50gev", "pions, 50 GeV", "(pi0)"])
       expect(keys(query)).toContain("samples/pi0.yaml");
     expect(keys("20 GeV")).not.toContain("samples/pi0.yaml");
-    expect(keys("ecal_barrel_angular_residual")).toContain("calo.photon");
+    expect(keys("ecal_barrel_angular_residual")).toContain("evaluators/calo_photon.py:CaloPhoton");
     // one that only the settings of a problem name
     const named = readHub(
       changed((catalog) => {
         const { bindings } = catalog.problems.find((p: Any) =>
-          p.bindings.some((b: Any) => b.evaluator === "calo.photon"),
+          p.bindings.some((b: Any) => b.evaluator === "evaluators/calo_photon.py:CaloPhoton"),
         );
         bindings
-          .find((b: Any) => b.evaluator === "calo.photon")
+          .find((b: Any) => b.evaluator === "evaluators/calo_photon.py:CaloPhoton")
           .metrics.push({ name: "resolution_at_10gev", unit: "%" });
       }),
     );
     for (const query of ["resolution_at_10gev", "resolution at 10 GeV"])
-      expect(search(indexHub(named), query).map(({ entry }) => entry.key)).toContain("calo.photon");
+      expect(search(indexHub(named), query).map(({ entry }) => entry.key)).toContain(
+        "evaluators/calo_photon.py:CaloPhoton",
+      );
   });
 
   it("takes a number whole, with its unit", () => {
@@ -586,13 +599,13 @@ describe("what is said of an entry", () => {
       if (!found) throw new Error(`no ${name}`);
       return usageOf(in_, found);
     };
-    const usage = of("calo.separation");
+    const usage = of("evaluators/separation.py:Separation");
     expect(usage.text).toContain("      signal:\n        sample: <your signal sample>\n");
-    expect(usage.text).toContain("        evaluator: calo.shower_shape\n");
-    expect(usage.reads.map(({ key }) => key)).toEqual(["calo.shower_shape"]);
+    expect(usage.text).toContain("        evaluator: shower_shape\n");
+    expect(usage.reads.map(({ key }) => key)).toEqual(["evaluators/shower_shape.py:ShowerShape"]);
     expect(usage.text).not.toMatch(/gamma|pi0_50gev/);
 
-    const { text, blanks } = of("calo.shower_shape");
+    const { text, blanks } = of("evaluators/shower_shape.py:ShowerShape");
     expect(blanks.find(({ name }) => name === "hits")).toMatchObject({
       type: "Collection of",
       holds: "edm4hep::SimCalorimeterHit",
@@ -604,25 +617,29 @@ describe("what is said of an entry", () => {
     expect(text).not.toContain("required");
     const deciding = readHub(
       changed((catalog) => {
-        catalog.evaluators.find((e: Any) => e.key === "calo.shower_shape").required = true;
+        catalog.evaluators.find(
+          (e: Any) => e.key === "evaluators/shower_shape.py:ShowerShape",
+        ).required = true;
       }),
     );
-    expect(of("calo.shower_shape", deciding).text).toMatch(
+    expect(of("evaluators/shower_shape.py:ShowerShape", deciding).text).toMatch(
       /implementation: .*\n {4}required: true\n/,
     );
 
     // one that measures the whole candidate is read without a sample
     const whole = of(
-      "calo.separation",
+      "evaluators/separation.py:Separation",
       readHub(
         changed((catalog) => {
-          const separation = catalog.evaluators.find((e: Any) => e.key === "calo.separation");
-          separation.roles[0].evaluator = "ecal.channels";
+          const separation = catalog.evaluators.find(
+            (e: Any) => e.key === "evaluators/separation.py:Separation",
+          );
+          separation.roles[0].evaluator = "evaluators/ecal_channels.py:EcalChannels";
           separation.roles[1].evaluator = null;
         }),
       ),
     );
-    expect(whole.text).toContain("      signal:\n        evaluator: ecal.channels\n");
+    expect(whole.text).toContain("      signal:\n        evaluator: ecal_channels\n");
     expect(whole.blanks.map(({ name }) => name)).not.toContain("signal: sample");
     // and where it is not known which is read, the blank says so
     expect(whole.text).toContain("        sample: <your background sample>\n");
@@ -633,23 +650,31 @@ describe("what is said of an entry", () => {
     // each role that takes several samples has its own
     const changedRoles = readHub(
       changed((catalog) => {
-        const separation = catalog.evaluators.find((e: Any) => e.key === "calo.separation");
+        const separation = catalog.evaluators.find(
+          (e: Any) => e.key === "evaluators/separation.py:Separation",
+        );
         for (const role of separation.roles) role.many = true;
       }),
     );
-    expect(of("calo.separation", changedRoles).text).toContain("samples: [<your signal samples>]");
+    expect(of("evaluators/separation.py:Separation", changedRoles).text).toContain(
+      "samples: [<your signal samples>]",
+    );
 
     // two that need different evaluators say so of each
     const apart = readHub(
       changed((catalog) => {
-        const { roles } = catalog.evaluators.find((e: Any) => e.key === "calo.separation");
+        const { roles } = catalog.evaluators.find(
+          (e: Any) => e.key === "evaluators/separation.py:Separation",
+        );
         for (const [i, role] of roles.entries()) {
           role.evaluator = null;
           role.artifacts = [`file ${i}`];
         }
       }),
     );
-    const needs = of("calo.separation", apart).blanks.filter(({ name }) => /evaluator/.test(name));
+    const needs = of("evaluators/separation.py:Separation", apart).blanks.filter(({ name }) =>
+      /evaluator/.test(name),
+    );
     expect(needs.map(({ name }) => name)).toEqual(["signal: evaluator", "background: evaluator"]);
     expect(needs.map(({ about }) => about).join()).toMatch(/file 0.*file 1/);
 
@@ -658,23 +683,25 @@ describe("what is said of an entry", () => {
       const named = readHub(
         changed((catalog) => {
           for (const each of catalog.evaluators) {
-            if (each.key === "calo.shower_shape") each.key = name;
-            for (const role of each.roles)
-              if (role.evaluator === "calo.shower_shape") role.evaluator = name;
+            if (each.key === "evaluators/shower_shape.py:ShowerShape") each.name = name;
           }
         }),
       );
-      expect(of(name, named).text).toContain(`  "${name}":\n`);
-      expect(of("calo.separation", named).text).toContain(`evaluator: "${name}"\n`);
+      expect(of("evaluators/shower_shape.py:ShowerShape", named).text).toContain(`  "${name}":\n`);
+      expect(of("evaluators/separation.py:Separation", named).text).toContain(
+        `evaluator: "${name}"\n`,
+      );
     }
 
     const words = readHub(
       changed((catalog) => {
-        const { roles } = catalog.evaluators.find((e: Any) => e.key === "calo.separation");
+        const { roles } = catalog.evaluators.find(
+          (e: Any) => e.key === "evaluators/separation.py:Separation",
+        );
         roles[0].name = "on";
       }),
     );
-    expect(of("calo.separation", words).text).toContain('      "on":\n');
+    expect(of("evaluators/separation.py:Separation", words).text).toContain('      "on":\n');
 
     // no evaluator writes what it reads: the blank says what to look for
     const without = readHub(
@@ -686,7 +713,7 @@ describe("what is said of an entry", () => {
           }
       }),
     );
-    const alone = of("calo.separation", without);
+    const alone = of("evaluators/separation.py:Separation", without);
     expect(alone.text).toContain("evaluator: <an evaluator>");
     expect(alone.blanks.map(({ about }) => about)).toContain(
       "An evaluator that writes “histogram” and measures “shower_width” in mm",
@@ -920,9 +947,9 @@ describe("an evaluator that a study ran", () => {
 
   it("is searched for by what it says of itself and its metrics", () => {
     const keys = (query: string) => search(indexHub(hub), query).map(({ entry }) => entry.key);
-    expect(keys("resolved from neutral")).toContain("pfo.pi0"); // its title
-    expect(keys("converted in the tracker")).toContain("pfo.pi0"); // how it measures
-    expect(keys("divided by the cell area")).toContain("ecal.channels"); // a metric
+    expect(keys("resolved from neutral")).toContain("evaluators/pfo_pi0.py:PfoPi0"); // its title
+    expect(keys("converted in the tracker")).toContain("evaluators/pfo_pi0.py:PfoPi0"); // how it measures
+    expect(keys("divided by the cell area")).toContain("evaluators/ecal_channels.py:EcalChannels"); // a metric
   });
 });
 

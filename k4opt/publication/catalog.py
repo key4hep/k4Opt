@@ -85,7 +85,7 @@ FORM: Mapping[str, Any] = {
     ],
     "levels": [{"strategy": str, "class": (str, None), "trials": (int, None)}],
     "problem": (str, None),
-    "evaluators": [{"binding": str, "name": str, "class": str}],
+    "evaluators": [{"binding": str, "class": str}],
     "files": [str],
     "preview": (PREVIEW, None),
     "snapshot": _FILE,
@@ -363,7 +363,7 @@ def _derived(results: StudyResults) -> dict[str, object]:
         ],
         "problem": spec.name,
         "evaluators": [
-            {"binding": binding, "name": made["name"], "class": made["class"]}
+            {"binding": binding, "class": made["class"]}
             for binding, made in _objects(results.document, "implementations")
         ],
         "files": _included(results.document),

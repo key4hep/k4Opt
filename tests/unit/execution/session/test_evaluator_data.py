@@ -49,7 +49,7 @@ def test_an_evaluator_reads_the_data_the_problem_names_as_the_session_identified
     tmp_path: Path, problem_file: Path, calibration: Path, fake: simulation.FakeDdsim
 ) -> None:
     problem = with_data(problem_file, {"calibration": "data/calibration.txt"})  # from the root
-    with EvaluationSession.open(problem, [calibrated()]) as session:
+    with EvaluationSession.open(problem, {"test.calibrated": calibrated()}) as session:
         outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         identity = session.identity()
         record = CheckedRecord.from_summary(session.spec, dict(outcome.summary))
@@ -69,7 +69,7 @@ def test_the_metrics_can_depend_on_a_file_whatever_directory_the_run_starts_in(
     given: dict[str, str],
 ) -> None:
     class PerLine(Evaluator):
-        name, version = "test.calibrated", "1"
+        name = "test.calibrated"
         events = Events("simulation", hits="SimCalorimeterHit")
         table: Path = Path("data/calibration.txt")
 
@@ -82,7 +82,7 @@ def test_the_metrics_can_depend_on_a_file_whatever_directory_the_run_starts_in(
     calibration.write_text("low high")
     problem = with_data(problem_file, given)
     monkeypatch.chdir(tmp_path / "data")
-    with EvaluationSession.open(problem, [PerLine]) as session:
+    with EvaluationSession.open(problem, {"test.calibrated": PerLine}) as session:
         outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         record = CheckedRecord.from_summary(session.spec, dict(outcome.summary))
     assert {ref.metric for ref in record.measurements} == {"at_low", "at_high"}
@@ -97,7 +97,7 @@ def test_each_evaluation_records_the_data_it_read_by_content(
 ) -> None:
     (calibration.parent / "reference.txt").write_text("1")
     problem = with_data(problem_file, {"calibration": str(calibration), "tables": "data"})
-    with EvaluationSession.open(problem, [calibrated()]) as session:
+    with EvaluationSession.open(problem, {"test.calibrated": calibrated()}) as session:
         outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     data = outcome.summary["samples"]["gamma"]["evaluations"]["test.calibrated"]["data"]
     assert data == {
@@ -134,7 +134,7 @@ def test_a_record_without_a_well_formed_identity_of_the_data_read_is_refused(
     message: str,
 ) -> None:
     problem = with_data(problem_file, {"calibration": str(calibration)})
-    with EvaluationSession.open(problem, [calibrated()]) as session:
+    with EvaluationSession.open(problem, {"test.calibrated": calibrated()}) as session:
         outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     summary = copy.deepcopy(dict(outcome.summary))
     change(summary["samples"]["gamma"]["evaluations"]["test.calibrated"]["data"])
@@ -159,7 +159,7 @@ def test_a_record_cannot_leave_out_a_file_the_problem_names(
     message: str,
 ) -> None:
     problem = with_data(problem_file, {"calibration": str(calibration)})
-    with EvaluationSession.open(problem, [calibrated()]) as session:
+    with EvaluationSession.open(problem, {"test.calibrated": calibrated()}) as session:
         outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     summary = copy.deepcopy(dict(outcome.summary))
     evaluation = summary["samples"]["gamma"]["evaluations"]["test.calibrated"]
@@ -174,7 +174,7 @@ def test_an_evaluation_that_was_not_called_names_no_data(
 ) -> None:
     problem = with_data(problem_file, {"calibration": str(calibration)})
     fake.returncode = 1  # the simulation fails: the evaluation is blocked
-    with EvaluationSession.open(problem, [calibrated()]) as session:
+    with EvaluationSession.open(problem, {"test.calibrated": calibrated()}) as session:
         outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     summary = copy.deepcopy(dict(outcome.summary))
     evaluation = summary["samples"]["gamma"]["evaluations"]["test.calibrated"]
@@ -189,7 +189,7 @@ def test_data_changed_between_two_candidates_stops_the_session(
     tmp_path: Path, problem_file: Path, calibration: Path, fake: simulation.FakeDdsim
 ) -> None:
     problem = with_data(problem_file, {"calibration": str(calibration)})
-    with EvaluationSession.open(problem, [calibrated()]) as session:
+    with EvaluationSession.open(problem, {"test.calibrated": calibrated()}) as session:
         session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         calibration.write_text("999.0")
         with pytest.raises(ProvenanceError, match=rf"{LABEL}\.calibration: .* changed"):
@@ -202,7 +202,7 @@ def test_a_directory_of_data_is_identified_file_by_file(
 ) -> None:
     (calibration.parent / "reference.txt").write_text("1")
     problem = with_data(problem_file, {"calibration": str(calibration), "tables": "data/"})
-    with EvaluationSession.open(problem, [calibrated()]) as session:
+    with EvaluationSession.open(problem, {"test.calibrated": calibrated()}) as session:
         labels = [label for label in session.identity()["inputs"] if label.startswith(LABEL)]
         assert sorted(labels) == [
             f"{LABEL}.calibration",
@@ -219,7 +219,7 @@ def test_data_that_is_not_there_is_refused_when_the_session_opens(
 ) -> None:
     problem = with_data(problem_file, {"calibration": "data/missing.txt"})
     with pytest.raises(EvaluationContractError, match=r"settings\.calibration: .* is no file"):
-        EvaluationSession.open(problem, [calibrated()])
+        EvaluationSession.open(problem, {"test.calibrated": calibrated()})
 
 
 @pytest.mark.parametrize(
@@ -236,7 +236,9 @@ def test_a_file_is_a_path_of_the_workspace_or_absolute(
     problem_file: Path, given: Any, message: str
 ) -> None:
     with pytest.raises(EvaluationContractError, match=message):
-        EvaluationSession.open(with_data(problem_file, {"calibration": given}), [calibrated()])
+        EvaluationSession.open(
+            with_data(problem_file, {"calibration": given}), {"test.calibrated": calibrated()}
+        )
 
 
 def test_no_parameter_sets_a_file(problem_file: Path, calibration: Path) -> None:
@@ -249,7 +251,7 @@ def test_no_parameter_sets_a_file(problem_file: Path, calibration: Path) -> None
     }
     problem_file.write_text(yaml.safe_dump(doc))
     with pytest.raises(EvaluationContractError, match="is a file, which no parameter can set"):
-        EvaluationSession.open(problem_file, [calibrated()])
+        EvaluationSession.open(problem_file, {"test.calibrated": calibrated()})
 
 
 def test_a_default_is_relative_to_the_workspace_too(
@@ -262,7 +264,9 @@ def test_a_default_is_relative_to_the_workspace_too(
             assert isinstance(self.calibration, Path) and self.tables is None
             return {}
 
-    with EvaluationSession.open(with_data(problem_file, {}), [Default]) as session:
+    with EvaluationSession.open(
+        with_data(problem_file, {}), {"test.calibrated": Default}
+    ) as session:
         outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         record = CheckedRecord.from_summary(session.spec, dict(outcome.summary))
         assert f"{LABEL}.calibration" in session.identity()["inputs"]

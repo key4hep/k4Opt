@@ -43,10 +43,6 @@ def shower_center(positions, energies):
 
 
 class CaloPhoton(Evaluator):
-    # must match the name of an entry of evaluators in the problem file
-    name = "calo.photon"
-    # must match the version of that entry
-    version = "1"
     # the events it reads, from the file of a stage: k4opt runs the gun and ddsim first and checks
     # the event count. Of each event it reads these collections, with the type of their elements:
     # the problem names the calorimeter hits; the generated particles have a default name
@@ -55,7 +51,7 @@ class CaloPhoton(Evaluator):
         hits="SimCalorimeterHit",
         particles=Collection("MCParticle", default="MCParticles"),
     )
-    # a setting of that entry, which the problem must give as it has no default. The problem writes
+    # a setting, which the problem must give as it has no default. The problem writes
     # it with any energy unit; self.threshold is in GeV, the energy unit of EDM4hep
     threshold: float = Setting(unit="GeV", min=0)
     # metric -> unit

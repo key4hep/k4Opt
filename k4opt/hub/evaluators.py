@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 from collections.abc import Mapping, Sequence
+from inspect import isabstract
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +15,6 @@ from k4opt.evaluation import (
     Evaluator,
     Role,
     SettingSpec,
-    check_class,
     declared_artifacts,
     declared_collections,
     declared_settings,
@@ -28,8 +28,7 @@ from k4opt.hub.checkout import (
     HubError,
 )
 from k4opt.optimization import StudySpec
-from k4opt.problem import ProblemSpec, is_binding_name
-from k4opt.problem.plan import RESERVED_NAMES
+from k4opt.problem import ProblemSpec
 from k4opt.problem.stages import STAGE_TYPES
 from k4opt.usercode import code_of, load_class
 
@@ -38,47 +37,24 @@ def load_evaluators(hub: Hub) -> dict[str, type]:
     """The evaluators of the checkout, by ``FILE.py:Class`` as a problem names them. This runs
     their files, as a study does."""
     found: dict[str, type] = {}
-    names: dict[str, str] = {}
     for path in hub.files("evaluators", "*.py"):
         try:
             module = ast.parse(hub.text(path), path)
         except SyntaxError as exc:
             raise HubError(f"{path}, line {exc.lineno}: {exc.msg}") from None
         for node in module.body:
-            if not isinstance(node, ast.ClassDef) or not (node.bases or _evaluates(node)):
+            if not isinstance(node, ast.ClassDef) or not node.bases or node.name.startswith("_"):
                 continue
             reference = f"{path}:{node.name}"
             try:
                 cls = load_class(str(hub.root / reference), "evaluator")
             except CodeLoadError as exc:
                 raise HubError(f"{path} cannot be loaded: {exc}") from exc
-            evaluate = getattr(cls, "evaluate", None)
-            if (
-                not hasattr(cls, "name")
-                or not callable(evaluate)
-                or getattr(evaluate, "__isabstractmethod__", False)
-            ):
-                continue  # a base or a helper, which measures nothing itself
-            try:
-                name = str(getattr(check_class(cls), "name", ""))
-            except K4OptError as exc:
-                raise HubError(f"{path}: {exc}") from exc
-            if not is_binding_name(name) or name in RESERVED_NAMES:
-                raise HubError(
-                    f"{path}: a problem cannot use the name {name!r} of {node.name}: take letters, "
-                    "digits, '.', '_' and '-', and not the name of a stage"
-                )
-            if other := names.get(name):
-                raise HubError(
-                    f"{other} and {reference} both declare the evaluator {name!r}: "
-                    "give each a name of its own"
-                )
-            names[name], found[reference] = reference, cls
+            if not issubclass(cls, Evaluator) or isabstract(cls):
+                continue  # a helper or a base, which measures nothing itself
+            if not getattr(cls.evaluate, "__isabstractmethod__", False):
+                found[reference] = cls
     return found
-
-
-def _evaluates(node: ast.ClassDef) -> bool:
-    return any(isinstance(each, ast.FunctionDef) and each.name == "evaluate" for each in node.body)
 
 
 def metrics_of(declaration: Declaration, words: Description | None) -> list[Entry]:
@@ -147,9 +123,8 @@ def evaluator_entry(hub: Hub, reference: str, cls: Any) -> Entry:
         page = words.path.resolve().relative_to(hub.root).as_posix()
         hub.check_tracked([page], path)
     return {
-        "key": declaration.name,
+        "key": reference,
         "title": (words and words.title) or name,
-        "version": declaration.version,
         "file": path,
         "class": name,
         "helpers": [each for each in code_files(hub, cls, path) if each != path],

@@ -8,7 +8,6 @@ from k4opt.evaluation import Evaluator
 
 class TradeOff(Evaluator):
     name = "test.trade_off"
-    version = "1"
     x: float
     invalid_below: float = 0.0
     failed_below: float = 0.0

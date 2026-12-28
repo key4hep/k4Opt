@@ -38,7 +38,6 @@ from k4opt.execution.errors import UnexplainedLossError, UnfencedLossError
 
 class Probe(Evaluator):
     name = "test.trade_off"
-    version = "1"
     x: float
     invalid_below: float = 0.0
     failed_below: float = 0.0

@@ -69,7 +69,7 @@ and only files that git tracks are read. The file (`k4opt.hub/1`) holds:
 | `studies` | question, status and topics, and each configuration with its commands, and for each level its strategy and the files that its settings name (`strategyFiles`) |
 | `problems` | geometry file, parameters, samples, and each evaluator with its settings and its metrics |
 | `samples` | what each sample file gives: what is fired, and which stages it writes (a problem's [`stages`](../reference/problem.md#stages) may add the rest) |
-| `evaluators` | what each evaluator declares, and what its [Markdown file](../reference/evaluator-api.md#description) (`page`) says of it; a mistake in that file stops the export |
+| `evaluators` | each evaluator class (`FILE.py:Class`) but those whose name begins with `_`, a `name` that a problem may give it, what it declares, and what its [Markdown file](../reference/evaluator-api.md#description) (`page`) says of it; a mistake in that file stops the export |
 
 - `null` means that the source does not say.
 - `map` of a problem, a configuration and an evaluator is what Studio draws, as for recorded

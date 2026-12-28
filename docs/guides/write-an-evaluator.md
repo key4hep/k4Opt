@@ -11,8 +11,6 @@ the readout.
 --8<-- "examples/workspace/evaluators/hottest_cell.py:7:"
 ```
 
-- `name` and `version` identify the measurement. Change the version when the definition of a
-  metric changes, so that results of the two definitions are never mixed up.
 - `events = Events("simulation", hits=...)` is what it reads: the simulated events of a sample, and
   of each event the hits. k4opt runs the simulation first; the evaluator never starts ddsim itself.
   The problem says what the collection of hits is called, so the same code serves other detectors.
@@ -56,8 +54,8 @@ k4opt evaluate examples/workspace/studies/hottest-cell-check.yaml --param ecal_c
 
 ```text
 status:      valid
-evaluator:   calo.hottest_cell 1 on gamma_10gev: valid
-metric:      simulation/ecal_barrel.hottest_cell_fraction = 0.037326 ± 0.000537099 [1]
+evaluator:   calo.hottest_cell on gamma_10gev: valid
+metric:      ecal_barrel.hottest_cell_fraction = 0.037326 ± 0.000537099 [1]
 ```
 
 | Cell size | Share of the energy in the hottest cell |

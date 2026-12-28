@@ -1620,7 +1620,7 @@ def test_an_evaluator_inside_k4opt_is_offered_as_its_own_unit(tmp_path: Path) ->
     kept = store.put(b"class Mine: ...\n")
     inside = Path(k4opt.__file__).parent / "mine.py"  # an untracked evaluator in k4opt's checkout
     entry = {"path": str(inside), "files": {"mine.py": {"sha256": kept, "kept": kept}}}
-    evaluator = Requirement("evaluator:mine", "evaluator", "mine v1", "1 files, kept", entry=entry)
+    evaluator = Requirement("evaluator:mine", "evaluator", "mine", "1 files, kept", entry=entry)
     readiness = Readiness((evaluator,), (), "2026-11-08T00:00:00+00:00", store=store)
     pieces, _, _ = artifacts._gathered(readiness)
     assert [(p.unit, p.name) for p in pieces] == [("evaluator:mine", "mine.py")]

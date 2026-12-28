@@ -31,10 +31,7 @@ GENERATED = "generated.sum_weights"
 
 
 class Plain(Evaluator):
-    """Declares nothing but its name and version."""
-
-    name = "test.plain"
-    version = "1"
+    """Declares nothing."""
 
     def evaluate(self) -> Any:
         return {}
@@ -43,8 +40,6 @@ class Plain(Evaluator):
 class Reader(Evaluator):
     """Reads the simulation, with metrics, artifacts, settings and collections."""
 
-    name = "test.reader"
-    version = "3"
     events = Events("simulation", hits="SimCalorimeterHit")
     metrics = {"ecal.rms": "mm", "cells": "1"}
     artifacts = ("histogram", "plot")
@@ -57,8 +52,6 @@ class Reader(Evaluator):
 class Combined(Evaluator):
     """A role of each kind: one item, many, one with artifacts, and a stage's file."""
 
-    name = "test.combined"
-    version = "2"
     metrics = {"significance": "1"}
     signal = Results(metrics={SELECTED: "1", GENERATED: "1"})
     backgrounds = Results(many=True, metrics={SELECTED: "1"})
@@ -72,8 +65,6 @@ class Combined(Evaluator):
 class Empty(Evaluator):
     """Declares empty metrics and artifacts, which are not the same as none."""
 
-    name = "test.empty"
-    version = "1"
     metrics: ClassVar[dict[str, str]] = {}
     artifacts = ()
 
@@ -84,24 +75,21 @@ class Empty(Evaluator):
 @pytest.mark.parametrize("cls", [Plain, Reader, Combined, Empty])
 def test_a_declaration_reads_back_as_it_was_written(cls: type[Evaluator]) -> None:
     declared = Declaration.of(cls)
-    assert Declaration.from_dict(declared.name, declared.to_dict(), K4OptError) == declared
+    assert Declaration.from_dict("demo", declared.to_dict(), K4OptError) == declared
     # and as JSON gives it back from a summary
     data = json.loads(json.dumps(thaw(declared.to_dict())))
-    assert Declaration.from_dict(declared.name, data, K4OptError) == declared
+    assert Declaration.from_dict("demo", data, K4OptError) == declared
 
 
 def test_a_declaration_holds_what_the_record_needs_and_nothing_python() -> None:
     declared = Declaration.of(Reader)
     assert declared == Declaration(
-        "test.reader",
-        "3",
         "simulation",
         {"ecal.rms": "mm", "cells": "1"},
         ("histogram", "plot"),
         None,
     )
     assert thaw(declared.to_dict()) == {
-        "version": "3",
         "stage": "simulation",
         "metrics": [
             {"metric": "ecal.rms", "unit": "mm"},
@@ -213,7 +201,6 @@ def _written() -> dict[str, Any]:
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        (lambda d: d.update(version=""), "version must be a nonblank string"),
         (lambda d: d.update(stage=3), "stage must be null or a nonblank string"),
         (lambda d: d.update(metrics={}), "metrics must be a list"),
         (lambda d: d["metrics"].append(dict(d["metrics"][0])), "is declared twice"),
@@ -235,7 +222,7 @@ def _written() -> dict[str, Any]:
 def test_data_that_is_no_declaration_raises_the_error_asked_for(change: Any, message: str) -> None:
     data = _written()
     change(data)
-    with pytest.raises(RefusedError, match=r"^implementation 'test.combined'") as raised:
+    with pytest.raises(RefusedError, match=r"^implementation of 'test.combined'") as raised:
         Declaration.from_dict("test.combined", data, RefusedError)
     assert message in str(raised.value)
 
@@ -247,19 +234,10 @@ def test_a_class_that_inherits_evaluate_without_implementing_it_is_no_evaluator(
     from k4opt.evaluation import EvaluationContractError, check_class
 
     class Unfinished(Evaluator):
-        name, version = "test.unfinished", "1"
+        pass
 
     with pytest.raises(EvaluationContractError, match="Unfinished does not implement evaluate"):
         check_class(Unfinished)
-
-
-@pytest.mark.parametrize(("attribute", "value"), [("version", 1), ("version", " "), ("name", 5)])
-def test_a_name_and_a_version_are_texts(attribute: str, value: object) -> None:
-    from k4opt.evaluation import EvaluationContractError, check_class
-
-    cls = type("Odd", (Plain,), {attribute: value})
-    with pytest.raises(EvaluationContractError, match=rf"Odd\.{attribute} must be a text"):
-        check_class(cls)
 
 
 def test_metrics_that_are_no_mapping_break_the_contract() -> None:

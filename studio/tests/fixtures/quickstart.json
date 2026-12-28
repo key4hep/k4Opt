@@ -4,7 +4,7 @@
     "schema": "k4opt.study/1",
     "id": "c0d5f75f-99ce-40cc-8321-865439728624",
     "created": "2026-12-09T00:33:53+00:00",
-    "identity": "a391e4a607cd4686f01d48cec5fab6145bcb919583fbfd78d092713b8a0f50d9",
+    "identity": "ad55cfd0adf6cdb1ec88f99c4f8608209253752f9da0c4b636616975ae2b2837",
     "name": "quickstart-c0d5f75f",
     "problem": {
       "definition": {
@@ -79,8 +79,6 @@
     "inputs": {},
     "implementations": {
       "calo.photon": {
-        "name": "calo.photon",
-        "version": "1",
         "class": "CaloPhoton",
         "stage": "simulation",
         "metrics": [

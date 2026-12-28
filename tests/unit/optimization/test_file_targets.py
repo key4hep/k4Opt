@@ -46,7 +46,6 @@ def problem(tmp_path: Path, nested: bool = False) -> Path:
         evaluators=[
             {
                 "name": "test.reco_cells",
-                "version": "1",
                 "stage": "reconstruction",
                 "collections": {"hits": "ECalBarrelCollection"},
             }
@@ -207,7 +206,7 @@ def test_the_identity_holds_where_each_value_is_and_tells_another_apart() -> Non
 
 def test_what_an_evaluator_says_in_words_is_not_its_identity() -> None:
     metric = {"metric": "rms", "unit": "mm"}
-    entry = {"name": "e", "version": "1", "source": {"sha256": "s"}, "metrics": [metric]}
+    entry = {"name": "e", "source": {"sha256": "s"}, "metrics": [metric]}
     told = entry | {
         "description": {"title": "Width", "summary": "How.", "metrics": {"rms": "What."}}
     }

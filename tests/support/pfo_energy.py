@@ -6,7 +6,6 @@ from k4opt.evaluation import Collection, Evaluator, Events, Mean
 
 class PfoEnergy(Evaluator):
     name = "pfo.energy"
-    version = "1"
     events = Events(
         "reconstruction", pfos=Collection("ReconstructedParticle", default="PandoraPFOs")
     )

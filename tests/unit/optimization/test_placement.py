@@ -291,7 +291,8 @@ def test_a_third_kind_of_batch_system_needs_its_module_and_one_line_nothing_else
     assert isinstance(batch.jobs, FakeJobs) and batch.jobs.runtime == 3600.0
     try:
         here = evaluate(
-            study, tmp_path / "e", values={RADIUS: 300.0}, implementations=[trade_off()],
+            study, tmp_path / "e", values={RADIUS: 300.0},
+            implementations={"test.trade_off": trade_off()},
             workers=batch,
         )  # fmt: skip
     finally:
@@ -319,12 +320,17 @@ def test_a_candidate_is_evaluated_as_jobs_of_its_output_which_are_gone_when_it_e
     stack.install(monkeypatch)
     study = one_candidate(write_problem())
     batch = Batch(jobs, recipe_for_this_process(), 2, tmp_path / "batch", timing=FAST)
-    here = evaluate(study, tmp_path / "here", values={RADIUS: 300.0}, implementations=[trade_off()])
+    here = evaluate(
+        study,
+        tmp_path / "here",
+        values={RADIUS: 300.0},
+        implementations={"test.trade_off": trade_off()},
+    )
     there = evaluate(
         study,
         tmp_path / "there",
         values={RADIUS: 300.0},
-        implementations=[trade_off()],
+        implementations={"test.trade_off": trade_off()},
         workers=batch,
     )
     assert isinstance(here, RunOutcome) and isinstance(there, RunOutcome)
@@ -361,7 +367,7 @@ def test_an_interrupted_evaluation_leaves_no_job_behind(
             study,
             tmp_path / "s",
             values={RADIUS: 300.0},
-            implementations=[trade_off()],
+            implementations={"test.trade_off": trade_off()},
             workers=batch,
         )
     assert jobs.submitted and not jobs.live()
@@ -390,7 +396,7 @@ def test_an_evaluation_into_an_output_another_evaluates_into_touches_none_of_its
             study,
             tmp_path / "there",
             values={RADIUS: 300.0},
-            implementations=[trade_off()],
+            implementations={"test.trade_off": trade_off()},
             workers=batch,
         )
     assert not looked and not jobs.submitted and claim.exists()  # the other's, as it was

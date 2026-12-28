@@ -113,7 +113,7 @@ def evaluate(
 ) -> CandidateRecord:
     """The bridge with ``evaluator``, a class or a watched instance, as the problem's only
     evaluator."""
-    return evaluate_candidate(spec, candidate, [evaluator], **kwargs)
+    return evaluate_candidate(spec, candidate, {"calo.single_particle_shower": evaluator}, **kwargs)
 
 
 def evaluate_one(
@@ -122,11 +122,6 @@ def evaluate_one(
     """The record of ``evaluator``, the problem's only evaluator."""
     (record,) = evaluate(spec, candidate, evaluator, **kwargs).records
     return record
-
-
-def record_task(record: EvaluationRecord) -> TaskId:
-    """The evaluation of ``record``, of the evaluator of that name on ``gamma``."""
-    return TaskId(Kind.EVALUATOR, record.evaluator_name, "gamma")
 
 
 def provenance(candidate: CandidateRecord) -> dict[str, Any]:
@@ -156,7 +151,6 @@ class Reader(Evaluator):
     its own, ``mine``, when it has a directory."""
 
     name = "calo.single_particle_shower"
-    version = "1"
     events = Events("simulation")
     metrics: ClassVar[Any] = {"a.rms": "mm", "a.cells": "1"}
     collection: str = ""  # which the tests' problem sets
@@ -770,7 +764,9 @@ def test_a_failed_stage_blocks_the_evaluator_which_never_runs(
     assert {"stdout", "stderr"} <= set(simulated.artifacts)
     assert simulated.provenance["returncode"] == 3
     assert simulated.status == "failed" and "status 3" in (simulated.message or "")
-    assert candidate.results[record_task(record)].blocked_by == (stage_task("simulation", "gamma"),)
+    assert candidate.results[
+        TaskId(Kind.EVALUATOR, "calo.single_particle_shower", "gamma")
+    ].blocked_by == (stage_task("simulation", "gamma"),)
 
 
 @pytest.mark.parametrize(
@@ -965,7 +961,6 @@ def test_an_evaluator_may_return_plain_values(
 
     class Plain(Evaluator):
         name = "calo.single_particle_shower"
-        version = "1"
         events = Events("simulation")
         metrics = {"a.rms": "mm", "a.cells": "1"}
         collection: str
@@ -991,7 +986,6 @@ def test_the_declared_defaults_reach_check_and_evaluate(
 
     class Tuned(Evaluator):
         name = "calo.single_particle_shower"
-        version = "1"
         events = Events("simulation")
         collection: str
         threshold: float = 0.5
@@ -1228,7 +1222,6 @@ class OwnWorkflow(Evaluator):
     """An evaluator with no ``stage``: it runs nothing from the framework."""
 
     name = "calo.single_particle_shower"
-    version = "1"
     metrics: ClassVar[Any] = {"a.rms": "mm", "a.cells": "1"}
     collection: str = ""  # which the tests' problem sets
 

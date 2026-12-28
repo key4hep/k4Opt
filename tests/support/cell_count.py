@@ -6,7 +6,6 @@ from k4opt.evaluation import Evaluator, Events, Mean
 
 class CellCount(Evaluator):
     name = "test.cell_count"
-    version = "1"
     events = Events("simulation", hits="SimCalorimeterHit")
     metrics = {"ecal_barrel.mean_hit_cells": "1"}
 

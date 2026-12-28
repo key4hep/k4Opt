@@ -6,7 +6,6 @@ from k4opt.evaluation import Evaluator, Events, Mean
 
 class HitEnergy(Evaluator):
     name = "test.hit_energy"
-    version = "1"
     events = Events("simulation", hits="SimCalorimeterHit")
     metrics = {"ecal_barrel.mean_hit_energy": "GeV"}
 

@@ -126,7 +126,7 @@ def optimize(
     output: str | os.PathLike[str],
     *,
     trials: int | None = None,
-    implementations: Implementations = (),
+    implementations: Implementations | None = None,
     resume: bool = False,
     workers: int | Literal["auto", "inline"] | Batch | None = None,
     on: str | None = None,
@@ -143,39 +143,37 @@ def optimize(
 
     ``study`` is a :class:`StudySpec` or the path of a study file (:func:`load_study`). The
     problem's evaluators are measured by the classes their entries name; ``implementations``
-    (evaluator classes, as :func:`~k4opt.evaluation.load_evaluator` returns them: by binding, or
-    each for the binding named as the evaluator it declares) supply those whose entries name none,
-    and a class given for one that names its own is refused. Every trial gets new
-    instances. A new study needs an ``output`` that does not exist or is empty. ``resume``
-    continues the study in ``output``: it must have been made with the same problem, files,
-    evaluators, geometry, Key4hep stack and k4opt code (and Optuna version, for its strategy), the
-    same optimization (values held, levels, their budgets and objectives below the top) and the
-    same strategy, and is refused otherwise; the study must state the recorded strategy (a seed it
-    leaves out is the recorded one). Trials a stopped session left without a result are
-    evaluated again first, under their numbers; ``trials`` counts every trial, and each ends with
-    a result, so a resume with as many as the study has only finishes those. An evaluation lost
-    to what is no evidence against the candidate (the infrastructure, a process killed from
-    outside, another software environment) is no result: its trial is evaluated again, and its
-    strategy never hears of it; a trial lost three times in a session stops the study, still
-    running, for a resume. Each trial of a study with levels below its top stands for
-    a study of the level below, in ``output/inner``. ``workers`` says
-    where the tasks run, as for :meth:`~k4opt.execution.EvaluationSession.open`: ``"inline"``
-    (the default), one after another in this process (an evaluator that crashes the process ends
-    the study, which ``resume`` continues), or that many worker processes, of one trial and of
-    several (``k4opt optimize`` runs one by default); the strategy is asked for a candidate only
-    when a slot would otherwise be idle, and told each trial as it ends. ``on`` names an
-    execution profile instead (:mod:`k4opt.execution.profiles`: ``workers`` for one of this
-    machine, ``jobs`` at once for one of a batch system, whose jobs must find this process's
-    software: start it in the environment the profile's recipe makes, as ``k4opt optimize --on``
-    does by itself). None of it is part of the study. A
-    trial a stage or an evaluation of which runs longer than the problem's ``timeout`` for it
-    fails, and the study goes on. A stage of a trial is not run again when a stage with its
+    (evaluator classes by binding, as :func:`~k4opt.evaluation.load_evaluator` returns them) supply
+    those whose entries name none, and a class given for one that names its own is refused. Every
+    trial gets new instances. A new study needs an ``output`` that does not exist or is empty.
+    ``resume`` continues the study in ``output``: it must have been made with the same problem,
+    files, evaluators, geometry, Key4hep stack and k4opt code (and Optuna version, for its
+    strategy), the same optimization (values held, levels, their budgets and objectives below the
+    top) and the same strategy, and is refused otherwise; the study must state the recorded strategy
+    (a seed it leaves out is the recorded one). Trials a stopped session left without a result are
+    evaluated again first, under their numbers; ``trials`` counts every trial, and each ends with a
+    result, so a resume with as many as the study has only finishes those. An evaluation lost to
+    what is no evidence against the candidate (the infrastructure, a process killed from outside,
+    another software environment) is no result: its trial is evaluated again, and its strategy never
+    hears of it; a trial lost three times in a session stops the study, still running, for a resume.
+    Each trial of a study with levels below its top stands for a study of the level below, in
+    ``output/inner``. ``workers`` says where the tasks run, as for
+    :meth:`~k4opt.execution.EvaluationSession.open`: ``"inline"`` (the default), one after another
+    in this process (an evaluator that crashes the process ends the study, which ``resume``
+    continues), or that many worker processes, of one trial and of several (``k4opt optimize`` runs
+    one by default); the strategy is asked for a candidate only when a slot would otherwise be idle,
+    and told each trial as it ends. ``on`` names an execution profile instead
+    (:mod:`k4opt.execution.profiles`: ``workers`` for one of this machine, ``jobs`` at once for one
+    of a batch system, whose jobs must find this process's software: start it in the environment the
+    profile's recipe makes, as ``k4opt optimize --on`` does by itself). None of it is part of the
+    study. A trial a stage or an evaluation of which runs longer than the problem's ``timeout`` for
+    it fails, and the study goes on. A stage of a trial is not run again when a stage with its
     signature made its output already (the same definition, inputs, geometry, files, programs,
-    environment and k4opt code): in this session, in an earlier trial
-    of the study (on a resume), or in the runs and studies ``reuse`` names; its record says where
-    the output comes from. Neither is part of the study, nor is ``observe``: how closely each
-    stage's program is watched, as for :meth:`~k4opt.execution.EvaluationSession.open`; another
-    study reuses an output only if its stage was watched at the ``files`` level.
+    environment and k4opt code): in this session, in an earlier trial of the study (on a resume), or
+    in the runs and studies ``reuse`` names; its record says where the output comes from. Neither is
+    part of the study, nor is ``observe``: how closely each stage's program is watched, as for
+    :meth:`~k4opt.execution.EvaluationSession.open`; another study reuses an output only if its
+    stage was watched at the ``files`` level.
 
     ``warn`` is called with each warning, ``progress`` with each trial as it ends, the trials a
     resume finishes first (``recovered``), ``activity`` with what runs whenever that changes
@@ -215,7 +213,7 @@ def evaluate(
     *,
     values: Mapping[str, Scalar] | None = None,
     replicate: int | None = None,
-    implementations: Implementations = (),
+    implementations: Implementations | None = None,
     inputs: Mapping[str, str | os.PathLike[str]] | None = None,
     workers: int | Literal["auto", "inline"] | Batch | None = None,
     on: str | None = None,

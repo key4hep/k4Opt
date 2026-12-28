@@ -14,7 +14,7 @@ import pytest
 
 from k4opt.optimization import OptimizationError, StudyResults, load_results
 from k4opt.optimization._proposal import EXHAUSTED, LIMIT, WAITING, Proposal
-from tests.support.evaluators import candidate_check, trade_off
+from tests.support.evaluators import by_name, candidate_check, trade_off
 from tests.support.studies import budget, optimize_problem
 from tests.unit.optimization.conftest import RADIUS, endings, ledger
 
@@ -26,7 +26,7 @@ strategies take its place when it runs."""
 
 def run(problem: Path, output: Path, trials: int, **kwargs: Any) -> StudyResults:
     kwargs = kwargs if kwargs.get("resume") else GRID | kwargs
-    evaluators = kwargs.pop("evaluators", [trade_off()])
+    evaluators = kwargs.pop("evaluators", by_name(trade_off()))
     return optimize_problem(
         problem, evaluators, output, **budget(trials, kwargs.get("resume", False)), **kwargs
     )
@@ -111,7 +111,7 @@ def test_a_malformed_proposal_is_not_a_rejected_candidate(
     tmp_path: Path, write_problem: Callable[..., Path], scripted: Any
 ) -> None:
     problem = write_problem(
-        evaluators=[{"name": "test.candidate_check", "version": "1", "settings": {"rejects": 250}}],
+        evaluators=[{"name": "test.candidate_check", "settings": {"rejects": 250}}],
         objectives=[("seen", "minimize")],
     )
     scripted([Proposal({RADIUS: 250.0}), Proposal({RADIUS: 50.0}), Proposal({RADIUS: 300.0})])

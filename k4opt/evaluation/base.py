@@ -1,8 +1,7 @@
 """The base class for evaluators.
 
-An evaluator is a subclass of :class:`Evaluator` with a ``name``, a ``version`` and an ``evaluate``
-method. What it declares is on its class, read without creating it
-(:mod:`k4opt.evaluation.declaration`):
+An evaluator is a subclass of :class:`Evaluator` with an ``evaluate`` method. What it declares is on
+its class, read without creating it (:mod:`k4opt.evaluation.declaration`):
 
 * ``required = True`` says that a problem should mark it ``required: true``, as for a check whose
   failure makes a candidate useless; the problem decides, and k4OptHub shows it with the mark;
@@ -196,12 +195,10 @@ def _check_overridden(cls: type, field: dataclasses.Field[Any], own: Mapping[str
 
 
 class Evaluator:
-    """Base class of evaluators; see the module documentation. ``name`` and ``version`` are
-    required; ``metrics`` and ``artifacts`` are optional, plain data on the class. What it reads are
-    its inputs, and every other attribute with a type is a setting."""
+    """Base class of evaluators; see the module documentation. ``metrics`` and ``artifacts``
+    are optional, plain data on the class. What it reads are its inputs, and every other attribute
+    with a type is a setting."""
 
-    name: ClassVar[str]
-    version: ClassVar[str]
     required: ClassVar[bool] = False
     metrics: ClassVar[Mapping[str, str] | None] = None
     artifacts: ClassVar[Sequence[str] | None] = None

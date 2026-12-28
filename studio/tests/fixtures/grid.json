@@ -4,7 +4,7 @@
   "schema": "k4opt.study/1",
   "id": "bde3068e-2e44-47b9-ae5c-5a947b31ff46",
   "created": "2026-12-09T00:09:53+00:00",
-  "identity": "0dc54fe158e39f27ad2c39a4eca142cfcccd29507ae1c340fa4a9a59bdcd5d80",
+  "identity": "9b9368190b3be61c2c560571478828eedc8482a402c9ffbd10f5b7d536af1028",
   "name": "cld-pi0-grid-bde3068e",
   "problem": {
    "definition": {
@@ -221,8 +221,6 @@
   },
   "implementations": {
    "pi0": {
-    "name": "pfo.pi0",
-    "version": "1",
     "class": "PfoPi0",
     "stage": "reconstruction",
     "metrics": [
@@ -249,8 +247,6 @@
     }
    },
    "readout": {
-    "name": "ecal.channels",
-    "version": "1",
     "class": "EcalChannels",
     "stage": null,
     "metrics": [

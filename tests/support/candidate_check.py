@@ -11,7 +11,6 @@ _SEEN = ([], [])  # not on the class, which an evaluation must not change
 
 class CandidateCheck(Evaluator):
     name = "test.candidate_check"
-    version = "1"
     x: float
     rejects: float = -1.0
     refuses: float = -1.0

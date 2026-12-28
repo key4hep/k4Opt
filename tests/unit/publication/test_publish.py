@@ -45,7 +45,7 @@ from k4opt.publication.write import check_target
 from k4opt.record.results import recorded_message
 from k4opt.software import Build
 from tests.support.common import tree_digest
-from tests.support.evaluators import trade_off
+from tests.support.evaluators import by_name, trade_off
 from tests.support.problems import ABOUT
 from tests.support.software import LABEL
 from tests.support.studies import TRADE, mixed_study, nested_study, optimize_problem, study
@@ -256,7 +256,7 @@ PROBE = """
     from k4opt.evaluation import Evaluator
 
     class Probe(Evaluator):
-        name, version = "test.trade_off", "1"
+        name = "test.trade_off"
         x: float
         calibration: str
         metrics = {"a": "mm", "b": "1/mm"}
@@ -276,7 +276,7 @@ def test_the_local_paths_a_snapshot_carries_are_listed_before_anything_is_publis
     output = study(
         tmp_path / "s",
         6,
-        implementations=[probe],
+        implementations=by_name(probe),
         parameter={
             "targets": {"geometry": "Study_radius"},
             "type": "categorical",
@@ -341,7 +341,7 @@ LEAKY = """
     from k4opt.evaluation import Evaluator
 
     class Probe(Evaluator):
-        name, version = "test.trade_off", "1"
+        name = "test.trade_off"
         x: float
         metrics = {"a": "mm", "b": "1/mm"}
 
@@ -360,7 +360,7 @@ def test_a_message_that_looks_like_it_holds_a_secret_is_published_as_a_note(
     output = study(
         tmp_path / "s",
         6,
-        implementations=[leaky],
+        implementations=by_name(leaky),
         parameter={
             "targets": {"geometry": "Study_radius"},
             "type": "categorical",
@@ -424,7 +424,7 @@ def test_a_secret_in_the_study_itself_blocks_publishing_it(tmp_path: Path) -> No
     output = study(
         tmp_path / "s",
         2,
-        implementations=[probe],
+        implementations=by_name(probe),
         evaluators=[TRADE | {"settings": {"calibration": f"https://example.org/c.json?{token}"}}],
     )
     results = load_results(output)
@@ -501,7 +501,7 @@ def test_a_credential_under_a_key_that_names_one_blocks_publishing_too(tmp_path:
     output = study(
         tmp_path / "s",
         2,
-        implementations=[probe],
+        implementations=by_name(probe),
         evaluators=[TRADE | {"settings": {"db_password": plain}}],
     )
     results = load_results(output)
@@ -946,10 +946,9 @@ def test_the_catalog_says_what_a_study_is_built_of(
     ]
     assert entry["problem"] == "trade" and entry["files"] == []
     assert entry["evaluators"] == [
-        {"binding": "test.cell_count", "name": "test.cell_count", "class": "CellCount"},
+        {"binding": "test.cell_count", "class": "CellCount"},
         {
             "binding": "test.candidate_check",
-            "name": "test.candidate_check",
             "class": "CandidateCheck",
         },
     ]

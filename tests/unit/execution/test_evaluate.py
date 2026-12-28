@@ -31,7 +31,7 @@ from k4opt.evaluation import (
 )
 from k4opt.problem import CandidateError, ProblemSpec, parse_problem
 from tests.support.evaluate import evaluate_candidate
-from tests.support.evaluators import Log, fresh
+from tests.support.evaluators import Log, by_name, fresh
 from tests.support.given import request_of
 from tests.support.problems import judging, optimization
 
@@ -40,7 +40,6 @@ CELL = "ecal_cell_size"
 
 class Toy(Evaluator):
     name = "calo.single_particle_shower"
-    version = "1"
     metrics: ClassVar[Any] = {"a.rms": "mm", "a.cells": "1"}
     # the setting a parameter sets in tests of large numbers, which no geometry takes
     collection: str
@@ -72,7 +71,7 @@ def evaluate_one(
     judged = judging(
         spec, study["objectives"], study["constraints"] if constraints is None else constraints
     )
-    found = evaluate_candidate(spec, candidate, [evaluator], judging=judged, **kwargs)
+    found = evaluate_candidate(spec, candidate, by_name(evaluator), judging=judged, **kwargs)
     (record,) = found.records
     return record
 
@@ -124,7 +123,6 @@ def test_success_builds_request_and_record(spec: ProblemSpec, tmp_path: Path) ->
             Measurement("extra", 3, "1"),
         ]
     )
-    assert (record.evaluator_name, record.evaluator_version) == (Toy.name, Toy.version)
     assert record.elapsed_seconds is not None and record.elapsed_seconds >= 0
     assert record.candidate_key == ((CELL, "continuous", "num", "6e0"),)
     with pytest.raises(FrozenInstanceError):
@@ -246,15 +244,10 @@ def test_kind_is_part_of_the_key(doc: dict[str, Any]) -> None:
     )
 
 
-@pytest.mark.parametrize(("attr", "value"), [("name", "other"), ("version", "2")])
-def test_evaluator_mismatch_fails_before_evaluation(
-    doc: dict[str, Any], attr: str, value: str
-) -> None:
-    doc["evaluators"][Toy.name]["version"] = "1"  # the version the problem expects
-    spec = make(doc)
-    toy = fresh(Toy, **{attr: value})  # what the class declares decides
-    with pytest.raises(EvaluationContractError, match=value):
-        evaluate_one(spec, {CELL: 5.0}, toy)
+def test_a_class_for_no_binding_fails_before_evaluation(doc: dict[str, Any]) -> None:
+    toy = fresh(Toy)
+    with pytest.raises(EvaluationContractError, match="given for 'other'"):
+        evaluate_candidate(make(doc), {CELL: 5.0}, {"other": toy})
     assert toy.calls == []
 
 
@@ -372,8 +365,6 @@ def test_record_validates_fields(spec: ProblemSpec) -> None:
         fields: dict[str, Any] = {
             "request": record.request,
             "result": record.result,
-            "evaluator_name": "n",
-            "evaluator_version": "1",
             "candidate_key": record.candidate_key,
             "elapsed_seconds": 0.0,
         }
@@ -387,7 +378,6 @@ def test_record_validates_fields(spec: ProblemSpec) -> None:
         {"elapsed_seconds": True},
         {"candidate_key": [("a", "b", "c", "d")]},
         {"candidate_key": (("a",),)},
-        {"evaluator_name": " "},
         {"result": None},
         {"request": None},
     ):

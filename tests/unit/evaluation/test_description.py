@@ -12,7 +12,6 @@ CLASS = """from k4opt.evaluation import Evaluator, Events, Setting
 
 
 class _Base(Evaluator):
-    version = "1"
     bootstrap: int = 200
 
 

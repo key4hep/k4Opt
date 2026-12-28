@@ -320,11 +320,10 @@ def test_a_stage_has_the_events_and_seed_its_level_s_trials_ran_with(
         evaluators=[
             {
                 "name": "test.cell_count",
-                "version": "1",
                 "stage": "simulation",
                 "collections": {"hits": "ECalBarrelCollection"},
             },
-            {"name": "test.candidate_check", "version": "1"},
+            {"name": "test.candidate_check"},
         ],
         objectives=[("test.cell_count", *cells.values(), "minimize")],
     )

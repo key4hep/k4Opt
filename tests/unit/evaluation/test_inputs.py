@@ -30,13 +30,11 @@ YIELD = "selected.sum_weights"
 
 
 class Hit(Evaluator):
-    name, version = "demo.hits", "1"
     events = Events("simulation", hits="SimCalorimeterHit")
     geometry = Geometry()
 
 
 class Merit(Evaluator):
-    name, version = "demo.merit", "1"
     signal = Results(metrics={YIELD: "1"}, artifacts=("histogram",))
     backgrounds = Results(many=True, metrics={YIELD: "1"})
     samples = Events("reconstruction", many=True, hits="CalorimeterHit")
@@ -116,7 +114,6 @@ def test_an_error_of_reading_says_which_sample(monkeypatch: pytest.MonkeyPatch) 
 
 def test_events_without_collections_are_a_file_alone() -> None:
     class Size(Evaluator):
-        name, version = "demo.size", "1"
         events = Events("simulation")
 
     size = given(Size(), of_a_sample())
@@ -234,6 +231,6 @@ def test_a_method_that_takes_more_than_self_is_refused_when_loaded(method: str) 
     def asks(self: Any, request: Any) -> Any:
         return {}
 
-    its = {"name": "demo.old", "version": "1", "evaluate": lambda self: {}} | {method: asks}
+    its = {"name": "demo.old", "evaluate": lambda self: {}} | {method: asks}
     with pytest.raises(EvaluationContractError, match=rf"must be written as def {method}\(self\)"):
         check_class(type("Old", (Evaluator,), its))

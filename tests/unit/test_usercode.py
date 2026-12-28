@@ -22,7 +22,7 @@ BOTH = """
     from k4opt.evaluation import Evaluator
 
     class Measure(Evaluator):
-        name, version = "demo.measure", "1"
+        name = "demo.measure"
 
         def evaluate(self):
             return {"x": 1.0}

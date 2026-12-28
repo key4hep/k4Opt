@@ -32,7 +32,7 @@ BLOCKING = """
     from k4opt.evaluation import Evaluator
 
     class Probe(Evaluator):
-        name, version = "test.trade_off", "1"
+        name = "test.trade_off"
         x: float  # the candidate's value, which it sets
         metrics = {"a": "mm", "b": "1/mm"}
 
@@ -53,7 +53,7 @@ INTERRUPTING = """
     from k4opt.evaluation import Evaluator
 
     class Probe(Evaluator):
-        name, version = "test.trade_off", "1"
+        name = "test.trade_off"
         metrics = {"a": "mm", "b": "1/mm"}
         x: float
         how: str = "sigterm"
@@ -178,9 +178,7 @@ def test_of_processes_starting_one_study_at_once_exactly_one_runs_it(
 def test_an_interrupted_trial_stays_running_and_the_lock_is_removed(
     tmp_path: Path, write_problem: Callable[..., Path], how: str
 ) -> None:
-    problem = write_problem(
-        evaluators=[{"name": "test.trade_off", "version": "1", "settings": {"how": how}}]
-    )
+    problem = write_problem(evaluators=[{"name": "test.trade_off", "settings": {"how": how}}])
     interrupting = evaluator_from(tmp_path / "evaluators", f"interrupting_{how}", INTERRUPTING)
     handlers = [signal.getsignal(signum) for signum in (signal.SIGTERM, signal.SIGHUP)]
     with pytest.raises(KeyboardInterrupt):
@@ -290,9 +288,7 @@ def test_a_killed_study_is_refused_until_its_lock_is_removed_and_then_recovered(
 def test_a_study_told_to_ignore_a_closing_terminal_runs_on(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
-    problem = write_problem(
-        evaluators=[{"name": "test.trade_off", "version": "1", "settings": {"how": "sighup"}}]
-    )
+    problem = write_problem(evaluators=[{"name": "test.trade_off", "settings": {"how": "sighup"}}])
     source = INTERRUPTING.replace("raise KeyboardInterrupt", 'self.fail("it ran on")')
     ignoring = evaluator_from(tmp_path / "evaluators", "ignoring", source)
     before = signal.signal(signal.SIGHUP, signal.SIG_IGN)  # as nohup does
