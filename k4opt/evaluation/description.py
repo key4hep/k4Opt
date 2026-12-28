@@ -121,21 +121,21 @@ def description_of(cls: type[Evaluator]) -> Description | None:
     file = getattr(module, "__file__", None)
     if file is None or not (path := Path(file).with_suffix(".md")).is_file():
         return None
-    evaluators = [
+    evaluators = {  # a class with two names is one
         each
-        for name, each in vars(module).items()
+        for each in vars(module).values()
         if isinstance(each, type)
         and issubclass(each, Evaluator)
         and each.__module__ == cls.__module__
-        and not name.startswith("_")
-    ]
+        and not each.__name__.startswith("_")
+    }
     if len(evaluators) > 1:
-        names = ", ".join(each.__name__ for each in evaluators)
+        names = ", ".join(sorted(each.__name__ for each in evaluators))
         raise DescriptionError(
             f"{path.name} is not used: {path.stem}.py holds several evaluators ({names}); give "
             "each a file of its own, or begin the names of those that are only a base with _"
         )
-    return read_description(path) if evaluators == [cls] else None
+    return read_description(path) if evaluators == {cls} else None
 
 
 def read_description(path: Path) -> Description:
@@ -151,13 +151,17 @@ def read_description(path: Path) -> Description:
             f"{path.name}, line {line}: a second line --- must end what this starts"
         )
     body = re.sub(r"\A\s*#[ \t].*", "", text[front.end() :] if front else text)  # a title there
+    # a comment in a block of code is no heading
+    body = re.sub(
+        r"^(```|~~~).*?^\1", lambda code: code[0].replace("\n#", "\n\0"), body, flags=re.S | re.M
+    )
     lead, *sections = re.split(r"^##?[ \t]+", body, flags=re.M)
     summary = next(filter(None, map(str.strip, re.split(r"\n[ \t]*\n", lead))), None)
     applicability = None
     for section in sections:
         heading, _, under = section.partition("\n")
         if heading.strip().lower() == "applicability":
-            applicability = under.strip() or None
+            applicability = under.replace("\0", "#").strip() or None
     # as many lines before it as in the file, so that a mistake is said with its line there
     yaml_text = "\n" * text.count("\n", 0, front.start(1)) + front[1] if front else ""
     title, labels, said, at = _front(path.name, yaml_text)

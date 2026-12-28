@@ -110,7 +110,7 @@ A parameter can be bound to a setting, so a threshold can be optimized with the 
 ## Describe it for others
 
 What the numbers mean in words goes into a Markdown file of the same name beside the Python file. It is
-optional. Studio shows it to those who look at your study:
+optional. Studio shows its first paragraph and the lines of the metrics with your study:
 
 ```markdown title="examples/workspace/evaluators/hottest_cell.md"
 --8<-- "examples/workspace/evaluators/hottest_cell.md"

@@ -109,10 +109,11 @@ def test_what_an_editor_leaves_before_the_front_matter_does_not_hide_it(
 
 
 def test_headings_are_no_part_of_the_texts(tmp_path: Path) -> None:
-    text = "# Energy\nHalf of the events.\n\n## Applicability\nAny.\n\n# Method\nLong.\n"
+    applies = "Any.\n```\n# a: 1\n```"
+    text = f"# Energy\nHalf of the events.\n\n## Applicability\n{applies}\n\n# Method\nLong.\n"
     words = description_of(load_evaluator(write(tmp_path, text)))
     assert words is not None
-    assert (words.summary, words.applicability) == ("Half of the events.", "Any.")
+    assert (words.summary, words.applicability) == ("Half of the events.", applies)
 
 
 def test_a_pattern_also_covers_names_the_class_lists(tmp_path: Path) -> None:
@@ -125,6 +126,8 @@ def test_a_file_describes_the_only_evaluator_beside_it(tmp_path: Path) -> None:
     other = CLASS + "\n\nclass Other(Resolution):\n    pass\n"
     with pytest.raises(DescriptionError, match=r"not used: .* evaluators \(Resolution, Other\)"):
         description_of(load_evaluator(write(tmp_path, WORDS, other)))
+    alias = CLASS + "\n\nOld = Resolution\n"
+    assert description_of(load_evaluator(write(tmp_path, WORDS, alias))) is not None
     alone = write(tmp_path, WORDS)
     Path(alone.partition(":")[0]).with_suffix(".md").unlink()
     assert description_of(load_evaluator(alone)) is None
