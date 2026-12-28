@@ -107,14 +107,14 @@ k4opt evaluate [-h] [--evaluator BINDING=FILE.py:Class] [--param NAME=VALUE] [--
 Run a study: a strategy (Optuna's TPE sampler, a grid, or one of your own) proposes candidates, and each is evaluated as k4opt evaluate evaluates one, into a trial directory of the study. Needs the Key4hep environment, and Optuna for its strategy.
 
 ```text
-k4opt optimize [-h] [--trials N] --output DIR [--evaluator BINDING=FILE.py:Class] [--resume] [--reuse DIR] [--on PROFILE] [--workers N|auto|inline] [--jobs N] [--runtime TIME] [--memory SIZE] [--observe {files,libraries,none}] STUDY
+k4opt optimize [-h] [--trials N] [--output DIR] [--evaluator BINDING=FILE.py:Class] [--resume] [--reuse DIR] [--on PROFILE] [--workers N|auto|inline] [--jobs N] [--runtime TIME] [--memory SIZE] [--observe {files,libraries,none}] [--dry-run] STUDY
 ```
 
 | Argument | Meaning |
 | --- | --- |
 | `STUDY` | a study file: its problem, what to optimize and how; the paths inside it are relative to its workspace root, never to the current directory |
 | `--trials N` | how many trials the study has in all once the run ends (a resume evaluates again the trials a stopped session left without a result, and adds new ones up to N); default: the study file's trials, or a grid's every point |
-| `--output DIR` | the study directory: new or empty for a new study, the study's own with --resume (required) |
+| `--output DIR` | the study directory: new or empty for a new study, the study's own with --resume |
 | `--evaluator BINDING=FILE.py:Class` | the class of an evaluator binding whose entry in the problem names no implementation, as for k4opt evaluate (repeatable) |
 | `--resume` | continue the study in DIR: the same problem, files, code, optimization and strategy (a seed the study file leaves out is the one drawn) |
 | `--reuse DIR` | a run or a study whose identical stages the trials reuse (repeatable) |
@@ -124,6 +124,7 @@ k4opt optimize [-h] [--trials N] --output DIR [--evaluator BINDING=FILE.py:Class
 | `--runtime TIME` | on a batch profile, how long one job may run: a duration (20m, 8h, 2d), or on HTCondor at CERN one of its job flavours (workday). A task that needs longer is stopped, and the study with it. Asked for at the terminal if neither this nor the profile says |
 | `--memory SIZE` | on a batch profile, how much memory every job may use (8GB). A job that uses more is stopped, and the study with it, saying what it used. Asked for at the terminal if neither this nor the profile says |
 | `--observe OBSERVE` | how closely the program of each stage is watched as it runs: 'files' (default) records every file it read, under strace, which another study needs to reuse its output; 'libraries' only the libraries it loaded; 'none' nothing. Where strace cannot run, the next level that works is taken, with a warning. It changes no output and is not part of the study (one of `files`, `libraries`, `none`) |
+| `--dry-run` | check that a new study can start here, as a start does (its geometry, evaluators, settings, metrics, strategy and software, with --observe), and run nothing. No --output is needed. An evaluator's own check() sees each candidate only once it is proposed |
 
 ## `k4opt explain`
 

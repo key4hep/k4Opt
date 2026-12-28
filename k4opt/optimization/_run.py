@@ -21,6 +21,7 @@ import json
 import os
 import shlex
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, TypeGuard, cast
 
@@ -191,6 +192,61 @@ def optimize(
     observe: Observation = "files",
     implementations: Implementations = (),
 ) -> StudyResults:
+    directory = Path(os.path.abspath(Path(output).expanduser()))
+    with _opened(
+        study, trials, implementations, workers=workers, observe=observe, reuse=reuse, status=status
+    ) as opened:
+        return _run_study(
+            opened,
+            directory,
+            resume=resume,
+            warn=warn,
+            progress=progress,
+            activity=activity,
+            status=status,
+            launch=launched_with(),
+        )
+
+
+def check(
+    study: StudySpec,
+    *,
+    trials: int | None = None,
+    implementations: Implementations = (),
+    reuse: Sequence[str | os.PathLike[str]] = (),
+    observe: Observation = "files",
+    warn: Warn,
+) -> None:
+    """Check ``study`` as :func:`optimize` does before a new study creates anything, and stop
+    there: ``k4opt optimize --dry-run``."""
+    with _opened(
+        study, trials, implementations, workers="inline", observe=observe, reuse=reuse
+    ) as opened:
+        _new(opened, _identified(opened, warn), warn)
+
+
+@dataclass(frozen=True, slots=True)
+class _Opened:
+    """A study with the values its geometry gives, the session that evaluates its candidates, the
+    ``trials`` asked for in all and its strategies of one's own, by level."""
+
+    session: EvaluationSession
+    study: StudySpec
+    trials: int | None
+    customs: Mapping[int, Custom]
+
+
+@contextlib.contextmanager
+def _opened(
+    study: StudySpec,
+    trials: int | None,
+    implementations: Implementations,
+    *,
+    workers: int | Literal["auto", "inline"] | Batch,
+    observe: Observation,
+    reuse: Sequence[str | os.PathLike[str]],
+    status: Callable[[str], None] | None = None,
+) -> Iterator[_Opened]:
     if not study.runnable:
         raise OptimizationError(
             "the study says neither where its problem is nor the roots of its workspaces: a study "
@@ -208,7 +264,6 @@ def optimize(
     if total is not None:
         check_trials(total)
     customs = _customs(study)
-    directory = Path(os.path.abspath(Path(output).expanduser()))
 
     check_generated(study, study.depth)  # the top level's trials are the last replicate
     if status is not None:  # minutes, on a shared filesystem: said, so that nothing looks stuck
@@ -229,19 +284,7 @@ def optimize(
         session.check_events(study.statistics, study.depth)
         study = study.settled(session.defaults, session.unsettled)  # the geometry's values
         session.reuse(reuse)
-        return _run_study(
-            session,
-            directory,
-            study,
-            trials=total,
-            customs=customs,
-            resume=resume,
-            warn=warn,
-            progress=progress,
-            activity=activity,
-            status=status,
-            launch=launched_with(),
-        )
+        yield _Opened(session, study, total, customs)
 
 
 def _said_otherwise(directory: Path, document: Mapping[str, Any], study: StudySpec) -> str | None:
@@ -287,25 +330,11 @@ def _customs(study: StudySpec) -> dict[int, Custom]:
     return found
 
 
-def _run_study(
-    session: EvaluationSession,
-    directory: Path,
-    study: StudySpec,
-    *,
-    trials: int | None,
-    customs: Mapping[int, Custom],
-    resume: bool,
-    warn: Warn,
-    progress: Progress,
-    activity: Watch | None,
-    status: Callable[[str], None] | None = None,
-    launch: Mapping[str, Any] | None = None,
-) -> StudyResults:
-    # everything that can be checked before a file is created
-    session.check_limits()  # the problem's time limits can be kept where the trials run
-    # the evaluators' settings were checked when the session opened
-    # what the session runs with, and what the study evaluates every candidate with
-    identity: dict[str, Any] = {**session.identity(), "statistics": study.statistics.to_dict()}
+def _identified(opened: _Opened, warn: Warn) -> dict[str, Any]:
+    """What the session runs with, and what the study evaluates every candidate with; ``warn`` is
+    called with what the session has to say."""
+    session = opened.session
+    identity = {**session.identity(), "statistics": opened.study.statistics.to_dict()}
     reasons = unhashed(identity)
     if reasons:
         raise OptimizationError(f"the study could not identify what it runs: {'; '.join(reasons)}")
@@ -313,7 +342,48 @@ def _run_study(
         warn(warning)
     if (notice := session.notice()) is not None:
         warn(notice)
-    custom = customs.get(0)
+    return identity
+
+
+def _new(
+    opened: _Opened, identity: Mapping[str, Any], warn: Warn
+) -> tuple[StudySpec, dict[str, Any], Strategy | None, int]:
+    """A new study, nothing of it created yet: with each level's seed drawn where it gives none,
+    its document, its top strategy, made if it is one's own (a bad setting creates nothing), and
+    its trials."""
+    for warning in dirty_checkouts(identity["implementations"]):
+        warn(warning)
+    customs, made = opened.customs, None
+    study = resolve(opened.study, customs)
+    scope = StudyScope.of(study)
+    for warning in dict.fromkeys(w for each in customs.values() for w in each.dirty()):
+        warn(warning)
+    level = study.strategies[0].record
+    assert level is not None
+    chosen = node_record(level, scope, customs.get(0))
+    document = new_document(scope, identity, chosen)
+    total = _total(opened.trials, study)
+    if (custom := customs.get(0)) is not None:
+        made = open_strategy(chosen, scope, study=document["id"], custom=custom)
+    return study, document, made, total
+
+
+def _run_study(
+    opened: _Opened,
+    directory: Path,
+    *,
+    resume: bool,
+    warn: Warn,
+    progress: Progress,
+    activity: Watch | None,
+    status: Callable[[str], None] | None = None,
+    launch: Mapping[str, Any] | None = None,
+) -> StudyResults:
+    session, study, customs = opened.session, opened.study, opened.customs
+    # everything that can be checked before a file is created
+    session.check_limits()  # the problem's time limits can be kept where the trials run
+    # the evaluators' settings were checked when the session opened
+    identity = _identified(opened, warn)
     made: Strategy | None = None
     if resume:
         document = read_study(directory)
@@ -324,29 +394,19 @@ def _run_study(
             )
         # the study file's strategies, with the seeds the record holds where it states none
         study = resolve(study, customs, recorded=document.get("optimization"))
-        scope = StudyScope.of(study)
-        total = _total(trials, study)
+        total = _total(opened.trials, study)
     else:
-        for warning in dirty_checkouts(identity["implementations"]):
-            warn(warning)
-        study = resolve(study, customs)  # each level's seed drawn, where the study gives none
-        scope = StudyScope.of(study)
-        for warning in dict.fromkeys(w for each in customs.values() for w in each.dirty()):
-            warn(warning)
-        level = study.strategies[0].record
-        assert level is not None
-        chosen = node_record(level, scope, custom)
-        document = new_document(scope, identity, chosen)
-        total = _total(trials, study)  # before anything is created
+        study, document, made, total = _new(opened, identity, warn)
         _refuse_used(directory, SCHEDULERS_NAME, LAUNCH_NAME)
-        if custom is not None:  # made before anything is created: a bad setting creates nothing
-            made = open_strategy(chosen, scope, study=document["id"], custom=custom)
         try:
             make_dirs(directory)
         except OSError as exc:
             raise OptimizationError(f"cannot create {directory}: {exc}") from exc
+    scope = StudyScope.of(study)
 
-    def check(document: Mapping[str, Any], identity: Mapping[str, Any], scope: StudyScope) -> None:
+    def unchanged(
+        document: Mapping[str, Any], identity: Mapping[str, Any], scope: StudyScope
+    ) -> None:
         check_resume(document, identity, scope, _silent, customs)  # warned of at the top
 
     # the lock first: the session owns the study's run directories and batch jobs under it
@@ -391,7 +451,7 @@ def _run_study(
             scope,
             total,
             identity,
-            check,
+            unchanged,
             progress,
             warn,
             resume,

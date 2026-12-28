@@ -5,9 +5,9 @@
         [--input SAMPLE/STAGE=FILE ...] [--replicate N] [--reuse DIR] [--on PROFILE]
         [--workers N|auto|inline] [--jobs N] [--observe files|libraries|none]
         (--output DIR | --dry-run)
-    k4opt optimize STUDY --output DIR [--trials N] [--evaluator BINDING=FILE.py:Class ...]
+    k4opt optimize STUDY [--trials N] [--evaluator BINDING=FILE.py:Class ...]
         [--resume] [--reuse DIR] [--on PROFILE] [--workers N|auto|inline] [--jobs N]
-        [--observe files|libraries|none]
+        [--observe files|libraries|none] (--output DIR | --dry-run)
     k4opt explain STUDY|PROBLEM [--trials N]
     k4opt study show DIR [--needs]
     k4opt study trial DIR NUMBER
@@ -23,8 +23,8 @@ how; ``evaluate`` runs one that optimizes nothing, its one candidate. Thin wrapp
 evaluation required, no criteria judged) or one ``--dry-run`` checked; 1 for a candidate that is
 not valid or that an evaluator rejected (nothing is created for it). ``optimize`` exits 0 when
 the study has as many trials as asked for in all (or its strategy has nothing more to
-propose) and one of them is valid, and 1 when none is, the study cannot start or resume, a trial
-stops it, or it is interrupted; a
+propose) and one of them is valid, or ``--dry-run`` found that it can start; and 1 when none is,
+the study cannot start or resume, a trial stops it, or it is interrupted; a
 new study first prints what it will do, as ``k4opt explain`` does: its parameters, its search and
 what each candidate runs (:mod:`k4opt.optimization._outline`). ``explain`` reads the files alone
 (no geometry, no code) and needs no Key4hep; of a problem it says what evaluating a candidate
@@ -60,6 +60,7 @@ from k4opt.optimization._outline import render_evaluation, render_outline, rende
 from k4opt.optimization._read import trials_of
 from k4opt.optimization._render import Progress, render_study
 from k4opt.optimization._report import render_outcome, render_preview
+from k4opt.optimization._run import check as check_study
 from k4opt.optimization._show import render_results, render_trial
 from k4opt.optimization._spec import StudySpec
 from k4opt.optimization.commands import fitting
@@ -209,7 +210,6 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
     _trials(parser)
     parser.add_argument(
         "--output",
-        required=True,
         metavar="DIR",
         help="the study directory: new or empty for a new study, the study's own with --resume",
     )
@@ -250,6 +250,16 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
             "output; 'libraries' only the libraries it loaded; 'none' nothing. Where strace "
             "cannot run, the next level that works is taken, with a warning. It changes no "
             "output and is not part of the study"
+        ),
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help=(
+            "check that a new study can start here, as a start does (its geometry, evaluators, "
+            "settings, metrics, strategy and software, with --observe), and run nothing. No "
+            "--output is needed. An evaluator's own check() sees each candidate only once it is "
+            "proposed"
         ),
     )
     parser.set_defaults(func=cmd_optimize)
@@ -386,14 +396,43 @@ def _searched(path: str) -> StudySpec:
     return study
 
 
+def _misused(args: argparse.Namespace, err: TextIO) -> bool:
+    """Whether ``--dry-run`` and what the command would do without it are not told apart, which
+    ``err`` then says. Of a study, how its programs are observed decides whether it can start, so
+    its dry run takes ``--observe``."""
+    if (args.output is None) != args.dry_run:
+        print(f"k4opt {args.command}: give exactly one of --output DIR and --dry-run", file=err)
+        return True
+    study = args.command == "optimize"
+    running = ("on", "workers", "jobs", "runtime", "memory", *(() if study else ("observe",)))
+    told = [name for name in running if getattr(args, name) is not None]
+    if args.dry_run and told:
+        print(
+            f"k4opt {args.command}: --{told[0]} says how a {'study' if study else 'candidate'} "
+            "runs, and --dry-run runs none; leave it out",
+            file=err,
+        )
+        return True
+    return False
+
+
 def cmd_optimize(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    if _misused(args, err):
+        return 2
+    if args.dry_run and args.resume:
+        print("k4opt optimize: --dry-run checks a new study; leave --resume out", file=err)
+        return 2
+
     def check() -> None:
         study = _searched(args.study)
         _planned(study, args.trials)
         _ready(study)
 
-    # first: on a batch profile, the rest runs where its software is
-    where = placed(args, 1, err, check=check)
+    if args.dry_run:
+        check()
+        where = None
+    else:  # first: on a batch profile, the rest runs where its software is
+        where = placed(args, 1, err, check=check)
     implementations = given_classes(args.evaluator)
     study = _searched(args.study)  # before anything is planned
     if args.resume:
@@ -403,6 +442,17 @@ def cmd_optimize(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     else:
         expected = _planned(study, args.trials)
         render_outline(study, expected, out, color=color(out), title=Path(args.study).stem)
+    if args.dry_run:
+        check_study(
+            study,
+            trials=args.trials,
+            implementations=implementations,
+            reuse=args.reuse,
+            observe=args.observe,
+            warn=lambda message: print(f"k4opt: warning: {message}", file=err, flush=True),
+        )
+        print("\nThe study can start here. Nothing was run.", file=out)
+        return 0
     try:
         with Progress(expected, out, err, bar=interactive(out), color=color(out)) as progress:
             report = optimize(
@@ -549,20 +599,7 @@ def cmd_export(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 
 def cmd_evaluate(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    if (args.output is None) != args.dry_run:
-        print("k4opt evaluate: give exactly one of --output DIR and --dry-run", file=err)
-        return 2
-    told = [
-        name
-        for name in ("on", "workers", "jobs", "runtime", "memory", "observe")
-        if getattr(args, name) is not None
-    ]
-    if args.dry_run and told:
-        print(
-            f"k4opt evaluate: --{told[0]} says how a candidate runs, and --dry-run runs none; "
-            "leave it out",
-            file=err,
-        )
+    if _misused(args, err):
         return 2
 
     def check() -> None:

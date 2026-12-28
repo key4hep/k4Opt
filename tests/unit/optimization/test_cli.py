@@ -137,6 +137,60 @@ def test_a_study_that_cannot_start_or_go_on_exits_1(
     assert err.startswith("k4opt: error: ") and "no study to resume" in err
 
 
+def test_a_dry_run_checks_what_a_start_checks_and_creates_nothing(
+    tmp_path: Path, write_problem: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("optuna")
+    fake = simulation.install(monkeypatch)
+    study = seeded(write_problem())
+    before = tree_digest(tmp_path)
+    code, out, err = optimize(study, "--trials", "2", "--dry-run")
+    assert code == 0, err
+    assert out.endswith("\nThe study can start here. Nothing was run.\n")
+    assert not fake.calls and tree_digest(tmp_path) == before
+
+
+@pytest.mark.parametrize(
+    ("change", "said"),
+    [
+        (
+            {"evaluators": [{"name": "test.trade_off", "settings": {"failed_bellow": 1}}]},
+            "failed_bellow",
+        ),
+        ({"constraints": [{"metric": "c", "max": 1}]}, "does not measure c"),
+    ],
+)
+def test_a_dry_run_refuses_what_a_start_refuses(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    monkeypatch: pytest.MonkeyPatch,
+    change: dict[str, object],
+    said: str,
+) -> None:
+    pytest.importorskip("optuna")
+    simulation.install(monkeypatch)
+    study = seeded(write_problem(**change))
+    code, _, dry = optimize(study, "--trials", "1", "--dry-run")
+    assert code == 1 and said in dry
+    code, _, start = optimize(study, "--trials", "1", "--output", str(tmp_path / "s"))
+    assert code == 1 and start == dry
+    assert not (tmp_path / "s").exists()
+
+
+@pytest.mark.parametrize(
+    ("argv", "said"),
+    [
+        ([], "give exactly one of --output DIR and --dry-run"),
+        (["--dry-run", "--output", "x"], "give exactly one of --output DIR and --dry-run"),
+        (["--dry-run", "--workers", "2"], "--workers says how a study runs"),
+        (["--dry-run", "--resume"], "leave --resume out"),
+    ],
+)
+def test_a_dry_run_takes_nothing_about_running(argv: list[str], said: str) -> None:
+    code, out, err = optimize(Path("no-study.yaml"), *argv)
+    assert (code, out) == (2, "") and said in err
+
+
 def test_a_binding_given_twice_is_refused_before_anything_runs(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
