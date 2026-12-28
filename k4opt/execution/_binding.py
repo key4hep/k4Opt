@@ -40,7 +40,6 @@ from k4opt.evaluation import (
     check_settings,
     collection_names,
     collections_stage,
-    declared_collections,
     load_evaluator,
     with_defaults,
 )
@@ -155,51 +154,75 @@ def implementations_of(
 
 def _bind(
     spec: ProblemSpec, implementations: Mapping[str, type[EvaluatorProtocol]]
-) -> list[tuple[EvaluatorSpec, _Declared]]:
-    """Pair every entry the problem declares with what the class of its binding declares, in
-    problem order. A class that is no evaluator class or declares anything but plain data is an
-    :class:`EvaluationContractError` (:func:`~k4opt.evaluation.check_class`). Nothing is
-    created. Bindings of one class share what it declares."""
-    found: dict[type, _Declared] = {}
-    for cls in implementations.values():
-        if cls not in found:
-            found[cls] = _declared(cls)
-    return [(entry, found[implementations[entry.binding]]) for entry in spec.evaluators]
+) -> tuple[_Bound, ...]:
+    """Resolve each binding of the problem, in problem order, against what its class declares: what
+    needs no candidate. A class that is no evaluator class or declares anything but plain data, and
+    an entry that does not fit it, is an :class:`EvaluationContractError`. Nothing is created."""
+    found = {cls: _declared(cls) for cls in implementations.values()}
+    declared = {binding: found[implementations[binding]] for binding in spec.bindings}
+    check_entries(
+        spec, {name: each.declaration for name, each in declared.items()}, EvaluationContractError
+    )
+    return tuple(_bound(spec, entry, declared[entry.binding]) for entry in spec.evaluators)
 
 
-def _identical(
-    spec: ProblemSpec, evaluators: Sequence[tuple[EvaluatorSpec, type]]
-) -> tuple[str, ...]:
+def _bound(spec: ProblemSpec, entry: EvaluatorSpec, declared: _Declared) -> _Bound:
+    cls = declared.cls
+    # a setting a parameter sets, first, so that a refusal names that parameter
+    for parameter, destination in spec.destinations:
+        if isinstance(destination, SettingDestination) and destination.evaluator == entry.binding:
+            try:
+                check_bound(cls, destination.setting, _values(parameter), parameter.unit)
+            except EvaluationContractError as exc:
+                raise EvaluationContractError(
+                    f"parameters.{parameter.name}.targets.evaluators.{entry.binding}: setting "
+                    f"{destination.setting!r} {exc}"
+                ) from None
+    with _named(entry.binding):
+        settings = with_defaults(cls, entry.settings)
+        check_settings(cls, settings, pending_settings(spec, entry.binding))
+        return _Bound(
+            entry,
+            declared,
+            Declaration.of(cls, settings, _set_by(spec, entry.binding)),
+            FrozenMap(collection_names(cls, entry.collections)),
+        )
+
+
+def _identical(spec: ProblemSpec, evaluators: Sequence[_Bound]) -> tuple[str, ...]:
     """A warning for each binding that binds an implementation as an earlier one does on the same
     sample, or on the candidate: with the same settings (their defaults filled in), collections
     and roles, it measures the same twice. And one for each sample whose stages are those of an
     earlier one: it simulates the same conditions again, on events of its own (each sample's
     seeds are its own, :func:`~k4opt.problem.statistics.stage_seed`), or reads the same files."""
     keys = {
-        entry.binding: (
-            evaluator,
+        bound.entry.binding: (
+            bound.implementation,
             # with the parameters that set its settings: each sets them anew for a candidate
             _canonical(
-                {**with_defaults(evaluator, entry.settings), **_set_by(spec, entry.binding)}
+                {
+                    **with_defaults(bound.implementation, bound.entry.settings),
+                    **_set_by(spec, bound.entry.binding),
+                }
             ),
-            _canonical(collection_names(evaluator, entry.collections)),
+            _canonical(bound.collections),
             _canonical(
-                {role: tuple(i.label for i in items) for role, items in entry.roles.items()}
+                {role: tuple(i.label for i in items) for role, items in bound.entry.roles.items()}
             ),
         )
-        for entry, evaluator in evaluators
+        for bound in evaluators
     }
-    classes = {entry.binding: getattr(cls, "name", cls.__name__) for entry, cls in evaluators}
+    names = {bound.entry.binding: bound.declaration.name for bound in evaluators}
     seen: dict[tuple[str | None, tuple[object, str, str, str]], str] = {}
     warnings: dict[str, None] = {}
-    for task, entry in evaluations(spec.samples, [entry for entry, _ in evaluators]):
+    for task, entry in evaluations(spec.samples, spec.evaluators):
         key = (task.sample, keys[entry.binding])
         if key not in seen:
             seen[key] = entry.binding
             continue
         where = "" if task.sample is None else f" on {task.sample}"
         warning = (
-            f"evaluators {seen[key]!r} and {entry.binding!r} bind {classes[entry.binding]} with "
+            f"evaluators {seen[key]!r} and {entry.binding!r} bind {names[entry.binding]} with "
             f"the same settings and {'roles' if entry.roles else 'collections'}{where}; each is "
             "evaluated separately"
         )
@@ -292,20 +315,20 @@ def _unused_constants(spec: ProblemSpec, catalog: Catalog | None) -> tuple[str, 
     )
 
 
-def _files_read(entry: EvaluatorSpec, evaluator: type) -> tuple[str, list[str]] | None:
-    """The stage whose files ``evaluator`` reads its collections from and the samples ``entry``
-    has it read them of, itself or by its roles; ``None`` if it declares no collections."""
-    stage = collections_stage(evaluator)
-    if stage is None or not declared_collections(evaluator):
+def _files_read(bound: _Bound) -> tuple[str, list[str]] | None:
+    """The stage whose files ``bound`` reads its collections from and the samples it reads them
+    of, itself or by its roles; ``None`` if it declares no collections."""
+    stage = collections_stage(bound.implementation)
+    if stage is None or not bound.collections:
         return None
-    of_roles = [item.sample for item in entry.reads if item.stage == stage]
-    return stage, list(dict.fromkeys([*entry.samples, *of_roles]))
+    of_roles = [item.sample for item in bound.entry.reads if item.stage == stage]
+    return stage, list(dict.fromkeys([*bound.entry.samples, *of_roles]))
 
 
 def _unexpected_collections(
     spec: ProblemSpec,
     catalog: Catalog | None,
-    evaluators: Sequence[tuple[EvaluatorSpec, type]],
+    evaluators: Sequence[_Bound],
     provided: Collection[TaskId],
 ) -> tuple[str, ...]:
     """A warning for each collection an evaluator reads from a stage of a sample that its
@@ -319,8 +342,8 @@ def _unexpected_collections(
     if catalog is None:
         return ()
     warnings: dict[str, None] = {}
-    for entry, evaluator in evaluators:
-        files = _files_read(entry, evaluator)
+    for bound in evaluators:
+        files = _files_read(bound)
         if files is None:
             continue
         read, samples = files
@@ -332,15 +355,15 @@ def _unexpected_collections(
             expected = expected_collections(read, stage, catalog)
             if expected is None:
                 continue
-            for role, name in collection_names(evaluator, entry.collections).items():
+            for role, name in bound.collections.items():
                 if name in expected:
                     continue
                 close = difflib.get_close_matches(name, expected, n=1)
                 hint = f"; did you mean {close[0]!r}?" if close else "."
                 warning = (
-                    f"evaluator {entry.binding!r}: {stage.executor} is not expected to write the "
-                    f"collection {name!r} ({role}) for {spec.geometry}{hint} The {read}'s output "
-                    "decides."
+                    f"evaluator {bound.entry.binding!r}: {stage.executor} is not expected to write "
+                    f"the collection {name!r} ({role}) for {spec.geometry}{hint} The {read}'s "
+                    "output decides."
                 )
                 warnings[warning] = None
     return tuple(warnings)
@@ -408,39 +431,6 @@ def _named(binding: str) -> Iterator[None]:
         raise EvaluationContractError(f"evaluator {binding!r}: {exc}") from None
 
 
-def _declarations(probed: Sequence[tuple[EvaluatorSpec, _Declared]]) -> dict[str, Declaration]:
-    """What each binding declares: its class's declaration, with the metrics its settings add."""
-    declarations = {}
-    for entry, found in probed:
-        with _named(entry.binding):
-            declarations[entry.binding] = Declaration.of(
-                found.cls, with_defaults(found.cls, entry.settings)
-            )
-    return declarations
-
-
-def _check_entry(spec: ProblemSpec, entry: EvaluatorSpec, evaluator: type) -> None:
-    """Check the settings and collections of ``entry``, and the parameters that set its settings,
-    against what ``evaluator`` declares: what needs no candidate, before any."""
-    # a setting a parameter sets, first, so that a refusal names that parameter
-    for parameter, destination in spec.destinations:
-        if isinstance(destination, SettingDestination) and destination.evaluator == entry.binding:
-            try:
-                check_bound(evaluator, destination.setting, _values(parameter), parameter.unit)
-            except EvaluationContractError as exc:
-                raise EvaluationContractError(
-                    f"parameters.{parameter.name}.targets.evaluators.{entry.binding}: setting "
-                    f"{destination.setting!r} {exc}"
-                ) from None
-    with _named(entry.binding):
-        check_settings(
-            evaluator,
-            with_defaults(evaluator, entry.settings),
-            pending_settings(spec, entry.binding),
-        )
-        collection_names(evaluator, entry.collections)
-
-
 def check_evaluators(
     spec: ProblemSpec,
     implementations: Mapping[str, type[EvaluatorProtocol]],
@@ -450,11 +440,8 @@ def check_evaluators(
     ``criteria`` name are measured, as a session does before its first candidate, but without the
     stages, the geometry and the files of the problem. Returns what each binding declares, with the
     metrics its settings add. Raises :class:`~k4opt.evaluation.EvaluationContractError`."""
-    probed = _bind(spec, implementations)
-    declarations = _declarations(probed)
-    check_entries(spec, declarations, EvaluationContractError)
-    for entry, found in probed:
-        _check_entry(spec, entry, found.cls)
+    bound = _bind(spec, implementations)
+    declarations = {each.entry.binding: each.declaration for each in bound}
     check_bindings(spec, declarations, EvaluationContractError, criteria)
     return declarations
 
@@ -488,35 +475,34 @@ def _bind_problem(
     provided = provided or {}
     contexts = {name: StageContext.of(spec, name, root) for name in spec.samples}
     targets = {sample: read_stages(sample, spec.evaluators) for sample in spec.samples}
-    probed = _bind(spec, implementations)
-    declarations = _declarations(probed)
-    check_entries(spec, declarations, EvaluationContractError)
-    bound: list[tuple[EvaluatorSpec, type]] = [(entry, found.cls) for entry, found in probed]
+    evaluators = _bind(spec, implementations)
+    of = {bound.entry.binding: bound for bound in evaluators}
     for sample, context in contexts.items():
         given = {task.name: path for task, path in provided.items() if task.sample == sample}
         check_stages(context, *targets[sample], provided=given)
-    for entry, evaluator in bound:
-        stage, samples = _files_read(entry, evaluator) or ("", [])
+    for bound in evaluators:
+        stage, samples = _files_read(bound) or ("", [])
         for sample in samples:
             given = {task.name: path for task, path in provided.items() if task.sample == sample}
             reason = no_edm4hep_file(contexts[sample], stage, given)
             if reason is not None:
                 raise EvaluationContractError(
-                    f"evaluator {entry.binding!r} reads collections from the {stage!r} stage of "
-                    f"{sample}, but {reason}"
+                    f"evaluator {bound.entry.binding!r} reads collections from the {stage!r} stage "
+                    f"of {sample}, but {reason}"
                 )
-        # before any candidate: a check() may depend on it
-        _check_entry(spec, entry, evaluator)
     judged = list(dict.fromkeys(judgings or [Judging()]))
     criteria = [j.criteria for j in judged if j.criteria is not None]
-    demands = check_bindings(spec, declarations, EvaluationContractError, criteria)
+    demands = check_bindings(
+        spec,
+        {name: bound.declaration for name, bound in of.items()},
+        EvaluationContractError,
+        criteria,
+    )
     warnings = (
         _unused_constants(spec, catalog)
-        + _unexpected_collections(spec, catalog, bound, provided)
-        + _identical(spec, bound)
+        + _unexpected_collections(spec, catalog, evaluators, provided)
+        + _identical(spec, evaluators)
     )
-    evaluators = tuple(_Bound(entry, found, declarations[entry.binding]) for entry, found in probed)
-    of = {bound.entry.binding: bound for bound in evaluators}
     planned = tuple(
         (task, of[entry.binding]) for task, entry in evaluations(spec.samples, spec.evaluators)
     )

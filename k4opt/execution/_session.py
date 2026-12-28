@@ -35,11 +35,9 @@ from k4opt.errors import K4OptError, is_dir, is_file, is_io_failure, realpath
 from k4opt.evaluation import (
     CandidateKey,
     CandidateRejected,
-    Declaration,
     EvaluationContractError,
     Scalar,
 )
-from k4opt.evaluation import with_defaults as evaluator_settings
 from k4opt.execution import _where
 from k4opt.execution._attempts import Authority, Owner, forget_accepted
 from k4opt.execution._backends import Backend, InlineBackend
@@ -1520,7 +1518,6 @@ class EvaluationSession:
             {(task.sample or "", task.name) for task in self._inputs},
         )
         self.check_events(statistics, replicate)
-        _same_metrics(self._binding, configuration)
         # first: a file that is gone changed, more than it is missing; a local build's files are
         # looked at before the record, which a change refuses
         try:
@@ -1532,31 +1529,6 @@ class EvaluationSession:
             return values, key, prepared, []
         overrides = geometry_overrides(self._baseline.problem, configuration)
         return values, key, prepared, overrides
-
-
-def _same_metrics(binding: _Binding, configuration: Configuration) -> None:
-    """Raise :class:`CandidateError` if an evaluator would declare other metrics for the candidate
-    of ``configuration`` than for the session: an evaluator whose metrics depend on its settings
-    (``metrics_for``), one of which a parameter sets. Every candidate of a session is measured
-    by one contract, so that a metric means one thing, in one unit, in every record."""
-    for bound, entry in zip(binding.evaluators, configuration.evaluators, strict=True):
-        cls = bound.implementation
-        if getattr(cls, "metrics_for", None) is None:
-            continue
-        found = Declaration.of(cls, evaluator_settings(cls, entry.settings)).metrics or {}
-        expected = bound.declaration.metrics or {}
-        if found != expected:
-            changed = sorted(
-                metric
-                for metric in {*found, *expected}
-                if found.get(metric) != expected.get(metric)
-            )
-            raise CandidateError(
-                f"evaluator {entry.binding!r} would measure other metrics for this candidate "
-                f"({', '.join(changed)}): its metrics_for depends on a setting a parameter sets. "
-                "The metrics of a binding, and their units, must be the same for every "
-                "candidate: let no parameter set the settings metrics_for reads"
-            )
 
 
 _END = object()  # what the requests give once there are none left; no request is it

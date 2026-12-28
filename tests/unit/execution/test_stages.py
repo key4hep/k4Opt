@@ -28,6 +28,7 @@ from k4opt.evaluation import (
     edm4hep,
 )
 from k4opt.execution import _stages as stages_module
+from k4opt.execution._binding import _bind
 from k4opt.execution._conditions import StageContext, StageOutcome
 from k4opt.execution._preflight import _request
 from k4opt.execution._stages import (
@@ -1296,7 +1297,8 @@ def test_check_and_evaluate_receive_the_same_request_fields(
     checking = Checking()
     evaluate_one(spec, {CELL: 6}, checking, inputs={"geometry": geometry}, workdir=tmp_path / "run")
     # what the preflight builds (no inputs yet) against what evaluate() was given
-    preflight = _request(context(spec), spec.evaluators[0])
+    (bound,) = _bind(spec, {spec.bindings[0]: Checking})
+    preflight = _request(context(spec), bound.entry, bound, {}, {})
     (evaluated,) = checking.calls
     assert (preflight.events, preflight.seed) == (EVENTS, stage_seed(SEED, "gamma", "simulation"))
     for field in ("settings", "events", "seed"):
