@@ -362,7 +362,7 @@ def _check_pipeline(
     for evaluator in evaluators:
         for role, items in evaluator.roles.items():
             for item in items:
-                if item.stage is None:
+                if item.stage is None or item.sample is None:
                     continue
                 stages = samples[item.sample].stages
                 where = f"evaluators.{evaluator.binding}.roles.{role}"

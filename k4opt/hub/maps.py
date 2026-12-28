@@ -52,17 +52,16 @@ def map_of(study: StudySpec, implementations: Mapping[str, Entry]) -> Entry:
     }
 
 
-def source_of(role: Entry, evaluators: Iterable[Entry]) -> str | None:
-    """The one evaluator of ``evaluators`` that writes the files and measures the metrics ``role``
-    needs. ``None`` for a role that reads a stage or says nothing of what it needs, and where none
-    or several have it: names alone do not tell which is meant."""
+def source_of(role: Entry, others: Iterable[Entry]) -> str | None:
+    """The one evaluator of ``others``, those but its own, that writes the files and measures the
+    metrics ``role`` needs. ``None`` for a role that reads a stage or says nothing of what it
+    needs, and where none or several have it: names alone do not tell which is meant."""
     if role["stage"] is not None or not (role["artifacts"] or role["metrics"]):
         return None
     found = [
         str(each["key"])
-        for each in evaluators
-        if each["stage"]
-        and set(role["artifacts"]) <= {a["name"] for a in each["artifacts"]}
+        for each in others
+        if set(role["artifacts"]) <= {a["name"] for a in each["artifacts"]}
         and set(role["metrics"]) <= {m["name"] for m in each["metrics"]}
     ]
     return found[0] if len(found) == 1 else None
@@ -78,8 +77,13 @@ def map_alone(entry: Entry, evaluators: Iterable[Entry]) -> Entry | None:
     samples: Entry = {}
     bound: Entry = {}
 
-    def sample(name: str, title: str, stage: str) -> str:
-        """A sample simulated, and processed up to ``stage``."""
+    def sample(role: str, title: str, stage: str) -> str:
+        """A sample for ``role`` (of another evaluator, one may have the same name), simulated, and
+        processed up to ``stage``."""
+        name, n = role, 1
+        while name in samples or name == _SPARE:
+            n += 1
+            name = f"{role}_{n}"
         samples[name] = {"title": title, "generation": {"file": "yours"}, "simulation": {}}
         if stage != "simulation":
             samples[name][stage] = {"options": "yours"}
@@ -88,33 +92,47 @@ def map_alone(entry: Entry, evaluators: Iterable[Entry]) -> Entry | None:
     def bind(each: Entry, **given: Any) -> None:
         bound[each["key"]] = {"implementation": f"{each['file']}:{each['class']}", **given}
 
-    roles: Entry = {}
-    for role in entry["roles"]:
-        name = role["name"]
-        stage, source = role["stage"], {"stage": role["stage"]}
-        if stage is None:
-            if role["evaluator"] is None:
-                return None
-            writer = by_key[role["evaluator"]]
-            stage, source = writer["stage"], {"evaluator": writer["key"]}
-        title = "Your samples" if role["many"] else f"Your {name} sample"
-        made = sample(name, title, stage)
-        if "evaluator" in source:
-            read = bound.get(writer["key"], {}).get("samples", [])
-            bind(writer, stage=stage, samples=[*read, made])
-        given = {"samples": [made]} if role["many"] else {"sample": made}
-        roles[name] = {**given, **source}
-    if roles:
-        bind(entry, roles=roles)
-    elif entry["stage"] is None:
-        # a problem measures a sample, which this evaluator does not need: taken out again below
-        made = sample(_SPARE, "Spare", "simulation")
-        spare = {"implementation": "spare.py:Spare", "stage": "simulation", "samples": [made]}
-        bound[_SPARE] = spare
-        bind(entry)
-    else:
+    def bind_whole(each: Entry, readers: tuple[str, ...] = ()) -> bool:
+        """Bind ``each``, which measures the candidate, with all it reads, in turn; ``False`` where
+        what a role reads is not known."""
+        key = each["key"]
+        if key in bound:
+            return True
+        if key in readers:  # by their names they would read each other
+            return False
+        roles: Entry = {}
+        for role in each["roles"]:
+            name, stage = role["name"], role["stage"]
+            source, writer = {"stage": stage}, None
+            if stage is None:
+                writer = by_key.get(role["evaluator"])
+                if writer is None:
+                    return False
+                stage, source = writer["stage"], {"evaluator": writer["key"]}
+                if stage is None:
+                    if not bind_whole(writer, (*readers, key)):
+                        return False
+                    roles[name] = source
+                    continue
+            title = "Your samples" if role["many"] else f"Your {name} sample"
+            made = sample(name, title, stage)
+            if writer is not None:
+                read = bound.get(writer["key"], {}).get("samples", [])
+                bind(writer, stage=stage, samples=[*read, made])
+            roles[name] = {**({"samples": [made]} if role["many"] else {"sample": made}), **source}
+        bind(each, **({"roles": roles} if roles else {}))
+        return True
+
+    if entry["stage"] is not None:
         made = sample("yours", "Your samples", entry["stage"])
         bind(entry, stage=entry["stage"], samples=[made])
+    elif not bind_whole(entry):
+        return None
+    if not samples:
+        # a problem measures a sample, which this evaluator does not need: taken out again below
+        samples[_SPARE] = {"generation": {"file": "yours"}, "simulation": {}}
+        spare = {"implementation": "spare.py:Spare", "stage": "simulation", "samples": [_SPARE]}
+        bound[_SPARE] = spare
     problem = {
         "schema_version": "k4opt.problem/v1alpha1",
         "name": "yours",

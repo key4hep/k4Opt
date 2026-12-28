@@ -35,7 +35,7 @@ wrong). An evaluator never invents a value such as 0 for something it could not 
 
 A **combined evaluator** reads several samples, or what other evaluators measured on them, and
 measures the candidate as a whole: a background rejection from signal and background samples, a resolution
-fitted over several energies. See [Combine samples](../guides/combine-samples.md).
+fitted over several energies. It can read other combined evaluators too. See [Combine samples](../guides/combine-samples.md).
 
 ## Required evaluations and diagnostics
 

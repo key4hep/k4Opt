@@ -106,13 +106,18 @@ export const problemsOf = (hub: Hub, study: Study): Problem[] =>
   problemsNamed(hub, study).flatMap(({ entry }) => entry ?? []);
 
 /** `binding` and all it reads from, each after those it reads. */
-export function chainOf(problem: Problem, binding: Binding, after: Binding[] = []): Binding[] {
-  const seen = [...after, binding];
-  const before = binding.upstream.flatMap((name) => {
-    const found = problem.bindings.find((each) => each.binding === name);
-    return found && !seen.includes(found) ? chainOf(problem, found, seen) : [];
-  });
-  return distinct([...before, binding]);
+export function chainOf(problem: Problem, binding: Binding): Binding[] {
+  const bindings = new Map(problem.bindings.map((each) => [each.binding, each]));
+  const seen = new Set<Binding>();
+  const chain: Binding[] = [];
+  const follow = (each: Binding | undefined) => {
+    if (!each || seen.has(each)) return;
+    seen.add(each);
+    for (const name of each.upstream) follow(bindings.get(name));
+    chain.push(each);
+  };
+  follow(binding);
+  return chain;
 }
 
 /** The samples a binding measures, itself or through what it reads. */

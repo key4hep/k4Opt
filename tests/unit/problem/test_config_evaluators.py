@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import re
 from collections.abc import Callable
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ import pytest
 
 from k4opt.problem import ProblemConfigError, Reference, parse_problem
 from k4opt.problem.config import objectives_of
+from k4opt.problem.plan import Kind, evaluator_task, judged_plan, varied
 from tests.support.problems import two_samples
 
 Write = Callable[..., Path]
@@ -144,6 +146,17 @@ def test_a_sample_only_a_role_reads_is_used(doc: dict[str, Any]) -> None:
         (
             {"signal": {"evaluator": SHOWER}},
             {},
+            f"evaluators.sep.roles.signal: evaluator {SHOWER!r} measures gamma, pion; name one "
+            "with sample:, or several with samples:",
+        ),
+        (
+            {"signal": {"stage": "simulation"}},
+            {},
+            "evaluators.sep.roles.signal: needs exactly one of 'sample' and 'samples'",
+        ),
+        (
+            {"signal": {"sample": "gamma", "samples": ["pion"], "evaluator": SHOWER}},
+            {},
             "evaluators.sep.roles.signal: needs exactly one of 'sample' and 'samples'",
         ),
         (
@@ -181,8 +194,13 @@ def test_a_sample_only_a_role_reads_is_used(doc: dict[str, Any]) -> None:
         (
             {"signal": {"sample": "gamma", "evaluator": "sep"}},
             {},
-            "evaluators.sep.roles.signal: 'sep' measures the candidate, not a sample; chained "
-            "combined evaluators are not supported yet",
+            "evaluators.sep.roles.signal: evaluator 'sep' measures the candidate, not a sample; "
+            "remove sample: or samples:",
+        ),
+        (
+            {"signal": {"evaluator": "sep"}},
+            {},
+            "evaluators: evaluators read each other in a circle: sep -> sep",
         ),
         (
             {"signal": {"sample": "gamma", "stage": "analysis"}},
@@ -218,6 +236,49 @@ def test_a_sample_only_a_role_reads_is_used(doc: dict[str, Any]) -> None:
 )
 def test_role_errors(doc: dict[str, Any], roles: object, entry: Any, message: str) -> None:
     reject(combined(doc, roles, **entry), message)
+
+
+def chained(doc: dict[str, Any]) -> dict[str, Any]:
+    """``doc`` with ``score``, which reads ``merit``, which reads ``sep``, in that order."""
+    doc = combined(doc, {"signal": {"sample": "gamma", "evaluator": SHOWER}})
+    sep = doc["evaluators"].pop("sep")
+    for name, reads in (("score", "merit"), ("merit", "sep")):
+        doc["evaluators"][name] = {"roles": {"of": {"evaluator": reads}}}
+    doc["evaluators"]["sep"] = sep
+    return doc
+
+
+def test_a_role_reads_evaluations_of_the_candidate_to_any_depth(doc: dict[str, Any]) -> None:
+    doc = chained(doc)
+    doc["parameters"]["efficiency"] = {
+        "type": "continuous",
+        "targets": {"evaluators": {"sep": "efficiency"}},
+    }
+    problem = parse_problem(doc)
+    assert parse_problem(problem.to_dict()) == problem
+    planned = [
+        task.id.label for task in judged_plan(problem).of(Kind.EVALUATOR) if task.id.sample is None
+    ]
+    assert planned == ["sep", "merit", "score"]  # each after what it reads
+    reach = varied(problem.samples, problem.evaluators, problem.parameters)
+    assert all("efficiency" in reach[evaluator_task(name)] for name in planned)
+    assert "efficiency" not in reach[evaluator_task(SHOWER, "gamma")]
+
+
+def test_a_reference_to_a_stage_names_its_sample() -> None:
+    assert Reference(evaluator="sep").label == "sep"
+    with pytest.raises(ProblemConfigError, match="the stage simulation names its sample"):
+        Reference(stage="simulation")
+
+
+def test_evaluators_that_read_each_other_are_refused_with_the_circle(doc: dict[str, Any]) -> None:
+    doc = chained(doc)
+    doc["evaluators"]["sep"]["roles"]["back"] = {"evaluator": "score"}
+    with pytest.raises(ProblemConfigError, match="read each other in a circle") as refused:
+        parse_problem(doc)
+    circle = str(refused.value).rpartition(": ")[2].split(" -> ")
+    reads = {("score", "merit"), ("merit", "sep"), ("sep", "score")}
+    assert set(pairwise(circle)) == reads
 
 
 def test_a_role_reads_an_evaluation_of_a_sample_its_evaluator_measures(

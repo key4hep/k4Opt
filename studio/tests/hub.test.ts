@@ -531,6 +531,29 @@ describe("what is said of an entry", () => {
       expect(chainOf(rejection, each)).toHaveLength(rejection.bindings.length);
   });
 
+  it("follows what several evaluators read only once", () => {
+    const rejection = structuredClone(problem("problems/cld-ecal-pi0-rejection.yaml"));
+    const [first] = rejection.bindings;
+    if (!first) throw new Error("no bindings");
+    let reads = 0;
+    // each of a row of two reads both of the row before
+    rejection.bindings = Array.from({ length: 60 }, (_, i) => {
+      const row = Math.floor(i / 2);
+      return {
+        ...first,
+        binding: `e${i}`,
+        get upstream() {
+          reads++;
+          return row === 0 ? [] : [`e${2 * row - 2}`, `e${2 * row - 1}`];
+        },
+      };
+    });
+    const last = rejection.bindings.at(-1);
+    if (!last) throw new Error("no bindings");
+    expect(chainOf(rejection, last)).toHaveLength(59);
+    expect(reads).toBe(59);
+  });
+
   it("shows energies on a scale that holds them all", () => {
     expect(scaleOf(hub)).toEqual([0.1, 1, 10, 100, 1000]);
     const wide = changed((catalog) => {
@@ -586,6 +609,24 @@ describe("what is said of an entry", () => {
     );
     expect(of("calo.shower_shape", deciding).text).toMatch(
       /implementation: .*\n {4}required: true\n/,
+    );
+
+    // one that measures the whole candidate is read without a sample
+    const whole = of(
+      "calo.separation",
+      readHub(
+        changed((catalog) => {
+          const separation = catalog.evaluators.find((e: Any) => e.key === "calo.separation");
+          separation.roles[0].evaluator = "ecal.channels";
+          separation.roles[1].evaluator = null;
+        }),
+      ),
+    );
+    expect(whole.text).toContain("      signal:\n        evaluator: ecal.channels\n");
+    // and where it is not known which is read, the blank says so
+    expect(whole.text).toContain("        sample: <your background sample>\n");
+    expect(whole.blanks.find(({ name }) => name === "background: sample")?.about).toContain(
+      "Leave it out for an evaluator that measures no sample",
     );
 
     // each role that takes several samples has its own

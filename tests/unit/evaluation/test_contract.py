@@ -469,6 +469,12 @@ def test_measurements_must_be_ordered_sequences(measurements: Any) -> None:
 # --- what a combined evaluator reads: role inputs ---------------------------------------------
 
 
+def test_a_role_input_of_the_candidate_has_no_sample_and_a_stage_always_has_one() -> None:
+    assert RoleInput(binding="sep").label == "sep"
+    with pytest.raises(EvaluationContractError, match="sample"):
+        RoleInput(stage="simulation")
+
+
 def test_a_role_input_is_an_evaluation_or_a_stage_of_a_sample() -> None:
     histogram = Artifact("zz/sel#histogram", Path("/run/h.json"), 3, "0" * 64)
     selected = Measurement("selected", -2.5, "1")  # signed weights: any sum
