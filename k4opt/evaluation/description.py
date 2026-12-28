@@ -121,21 +121,22 @@ def description_of(cls: type[Evaluator]) -> Description | None:
     file = getattr(module, "__file__", None)
     if file is None or not (path := Path(file).with_suffix(".md")).is_file():
         return None
-    evaluators = {  # a class with two names is one
+    evaluators = [
         each
         for each in vars(module).values()
         if isinstance(each, type)
         and issubclass(each, Evaluator)
         and each.__module__ == cls.__module__
         and not each.__name__.startswith("_")
-    }
+    ]
+    evaluators = list(dict.fromkeys(evaluators))  # a class with two names is one
     if len(evaluators) > 1:
-        names = ", ".join(sorted(each.__name__ for each in evaluators))
+        names = ", ".join(each.__name__ for each in evaluators)
         raise DescriptionError(
             f"{path.name} is not used: {path.stem}.py holds several evaluators ({names}); give "
             "each a file of its own, or begin the names of those that are only a base with _"
         )
-    return read_description(path) if evaluators == {cls} else None
+    return read_description(path) if evaluators == [cls] else None
 
 
 def read_description(path: Path) -> Description:
