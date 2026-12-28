@@ -11,6 +11,7 @@ import pytest
 
 from k4opt.cli import main
 from k4opt.problem import EvaluatorSpec, ProblemConfigError, Reference, read_problem
+from k4opt.workspace import WorkspaceError
 
 PROBLEM = """
 schema_version: k4opt.problem/v1alpha1
@@ -140,6 +141,20 @@ def test_a_stage_that_does_not_exist_and_a_file_that_is_not_there(of: Of, tmp_pa
         of("class It(")
     (tmp_path / "evaluators" / "it.py").unlink()
     with pytest.raises(ProblemConfigError, match=r"it\.implementation: .*it\.py does not exist"):
+        read_problem(tmp_path / "p.yaml")
+
+
+def test_a_file_of_another_workspace_is_refused_when_the_problem_is_read(
+    of: Of, tmp_path: Path
+) -> None:
+    of('class It(Evaluator):\n    events = Events("simulation")')
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / ".k4opt-root").touch()
+    file = tmp_path / "evaluators" / "it.py"
+    file.rename(other / "it.py")
+    file.symlink_to(other / "it.py")
+    with pytest.raises(WorkspaceError, match=r"evaluators/it\.py:It: .* belongs to the workspace"):
         read_problem(tmp_path / "p.yaml")
 
 

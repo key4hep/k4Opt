@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from k4opt._imports import locate
+from k4opt.workspace import check_belongs
 
 
 class StageUnknownError(Exception):
@@ -35,10 +36,12 @@ class Read(NamedTuple):
 def reads_of(reference: str, root: Path) -> dict[str, Read]:
     """The inputs of the class ``reference`` names (``FILE.py:Class``, relative to ``root``, or
     ``package.module:Class``) that read events or results, by name. Raises
-    :class:`StageUnknownError`."""
+    :class:`StageUnknownError`, or :class:`~k4opt.workspace.WorkspaceError` for a file of another
+    workspace."""
     where, _, name = reference.rpartition(":")
     if where.endswith(".py") or "/" in where:
-        file = root / Path(where).expanduser()
+        file = root / where
+        check_belongs(root, file, reference)
     elif (located := locate(where).get(where)) is not None:
         file = located
     else:
