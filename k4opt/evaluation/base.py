@@ -121,8 +121,15 @@ def _make_dataclass(cls: type) -> None:
         name = field.name
         if name in own and name in vars(cls):  # cls.name would be the default, whatever is given
             delattr(cls, name)
+        for base in cls.__mro__[1:]:
+            kind = inspect.get_annotations(base).get(name)
+            if name in vars(base) or (kind is not None and _is_class_var(kind)):
+                raise EvaluationContractError(
+                    f"{label}.{name} is a setting, but in its base {base.__qualname__} it is "
+                    "none: make it a setting there too, or give the setting another name"
+                )
         nearest = next(base for base in cls.__mro__ if name in inspect.get_annotations(base))
-        if vars(nearest)["__dataclass_fields__"][name] is not field or hasattr(cls, name):
+        if vars(nearest)["__dataclass_fields__"][name] is not field:
             raise EvaluationContractError(
                 f"{label}.{name}: its bases declare it differently; write {name}: ... = ... in "
                 f"{label} itself"

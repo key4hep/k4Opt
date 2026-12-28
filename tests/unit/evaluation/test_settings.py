@@ -383,13 +383,30 @@ def test_bases_that_disagree_on_a_default_are_refused() -> None:
     class Other(Base):
         cut: float = 5.0
 
-    class Tight:
+    assert declared_settings(type("Fine", (Other, Same), {}))["cut"].default == 5.0
+    with pytest.raises(EvaluationContractError, match=r"cut: its bases declare it differently"):
+        type("Mixed", (Same, Other), {})
+
+
+def test_a_setting_that_is_none_in_a_base_is_refused() -> None:
+    class Constant(Evaluator):
+        cut = 0.5
+
+    class Plain:
         cut = 7.0
 
-    assert declared_settings(type("Fine", (Other, Same), {}))["cut"].default == 5.0
-    for bases in ((Tight, Base), (Same, Other)):
-        with pytest.raises(EvaluationContractError, match=r"cut: its bases declare it differently"):
-            type("Mixed", bases, {})
+    class Typed:
+        cut: ClassVar[float] = 0.5
+
+    class Base(Evaluator):
+        cut: float = 1.0
+
+    own = {"cut": 0.7, "__annotations__": {"cut": float}}
+    for bases, its in (((Constant,), own), ((Plain, Evaluator), own), ((Plain, Base), {}),
+                       ((Typed, Base), {})):  # fmt: skip
+        said = rf"Mixed\.cut is a setting, but in its base .*{bases[0].__name__} it is none"
+        with pytest.raises(EvaluationContractError, match=said):
+            type("Mixed", bases, its)
 
 
 def test_bases_that_disagree_on_a_unit_or_a_limit_are_refused() -> None:
