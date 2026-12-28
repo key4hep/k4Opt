@@ -298,17 +298,16 @@ def test_an_evaluator_that_keeps_values_on_its_class_is_refused(
         name, version = "test.parameter_echo", "1"
         x: float = Setting(unit="mm")
         metrics = {ECHO: "1"}
-        values: dict[str, list[float]] = {"x": []}
+        values: ClassVar[dict[str, list[float]]] = {"x": []}
 
     class Pooling(Base):
         def evaluate(self, request: EvaluationRequest) -> Any:
-            self.values["x"].append(self.x)  # type: ignore[arg-type]
+            self.values["x"].append(self.x)
             return {ECHO: Mean(self.values["x"])}
 
     class Own(Base):
         def evaluate(self, request: EvaluationRequest) -> Any:
-            self.values = {"x": [self.x]}  # type: ignore[list-item]
-            return {ECHO: Mean(self.values["x"])}
+            return {ECHO: Mean([self.x])}
 
     spec = problem(doc, "test.parameter_echo")
     with pytest.raises(EvaluationContractError, match=r"changed .*Base\.values, which belongs to"):
@@ -567,7 +566,7 @@ def test_a_supplied_simulation_does_not_depend_on_the_generation_another_evaluat
 def toy(name: str, status: str) -> Any:
     """An evaluator of ``<name>.value`` that ends with ``status``."""
 
-    class Toy:
+    class Toy(Evaluator):
         version = "1"
         metrics = {f"{name}.value": "1"}
         locals()["name"] = name  # a class attribute, as every declaration is
@@ -664,7 +663,7 @@ class Ahead(Evaluator):
         ),
         (
             ("test.cell_count", "test.ahead"),
-            (cell_count, Ahead),
+            (cell_count, lambda: Ahead),
             {},
             r"evaluator 'test\.ahead' does not read the stage the problem says: add stage: "
             r"reconstruction to its entry",
@@ -799,9 +798,9 @@ def test_a_metric_two_evaluators_report_is_two_values_each_of_its_own_evaluator(
 def plotter(name: str) -> Any:
     """Writes ``plot.txt`` into its own directory and returns it as the artifact ``plot``."""
 
-    class Plotter:
+    class Plotter(Evaluator):
         version = "1"
-        metrics: dict[Any, str] = {}
+        metrics: ClassVar[dict[str, str]] = {}
         locals()["name"] = name  # a class attribute, as every declaration is
 
         def evaluate(self, request: EvaluationRequest) -> Returned:
@@ -1064,7 +1063,9 @@ def test_a_collection_no_evaluator_reads_cannot_fail_the_ones_that_read_the_file
 
 BUSY = "ecal_barrel.busy_events"
 
-CREATED: list[Any] = []  # every instance of Threshold: not on the class, which stays as it is
+CREATED: list[
+    Any
+] = []  # each instance of Threshold that measured: not on the class, which stays as it is
 
 
 class Threshold(Evaluator):
@@ -1077,13 +1078,9 @@ class Threshold(Evaluator):
     min_hits: int = 1
     metrics = {BUSY: "1"}
 
-    def __init__(self) -> None:
-        CREATED.append(self)
-        self.asked: list[int] = []
-
     def evaluate(self, request: EvaluationRequest) -> Any:
+        CREATED.append(self)
         least = self.min_hits
-        self.asked.append(least)
         return {BUSY: sum(len(event.hits) >= least for event in self.events(request))}
 
 
@@ -1133,7 +1130,7 @@ def test_two_bindings_of_one_implementation_read_one_simulation_with_their_own_s
     }
     # no probe: an instance of each binding of its own, each asked once
     first, second = CREATED
-    assert (first.asked, second.asked) == ([1], [3])
+    assert (first.min_hits, second.min_hits) == (1, 3)
     assert sorted(
         p.name for p in (tmp_path / "run" / "samples" / "gamma" / "evaluators").iterdir()
     ) == [
@@ -1357,7 +1354,7 @@ def test_malformed_settings_of_a_combined_evaluator_are_refused_before_anything_
     entry = {"as": "test.toy_significance", "roles": roles}
     spec = combined_problem(doc, entry | {"settings": {"luminosity_invab": "much"}})
     with pytest.raises(
-        EvaluationContractError, match=re.escape("settings.luminosity_invab: expected float")
+        EvaluationContractError, match=re.escape("settings.luminosity_invab must be a number")
     ):
         evaluate_candidate(spec, {CELL: 6}, [yields(), toy_significance()])
     assert log == []

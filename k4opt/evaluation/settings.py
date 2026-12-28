@@ -252,8 +252,8 @@ def _spec(label: str, field: dataclasses.Field[Any], kind: Any) -> SettingSpec:
     unit, about = said.pop("unit", None), said.pop("about", None)
     if not _is_supported(kind):
         raise EvaluationContractError(
-            f"{at}: a setting cannot be {kind!r}; use bool, int, float, str, a Literal of them, "
-            "tuple[T, ...], Mapping[str, T], or T | None"
+            f"{at}: a setting cannot be {kind!r}; use bool, int, float, str or a Literal of them, "
+            "each also as T | None, tuple[T, ...] or Mapping[str, T]"
         )
     check_about(at, about)
     if unit is not None and (not isinstance(unit, str) or units.dimension(unit) is None):
@@ -266,6 +266,9 @@ def _spec(label: str, field: dataclasses.Field[Any], kind: Any) -> SettingSpec:
             raise EvaluationContractError(f"{at}: {name} must be a number, got {limit!r}")
     if said and not (_number_type(kind) or kind is int or int in typing.get_args(kind)):
         raise EvaluationContractError(f"{at}: only a number has limits")
+    most = said.get("max", math.inf)
+    if said.get("min", -math.inf) > most or said.get("above", -math.inf) >= most:
+        raise EvaluationContractError(f"{at}: no value is within its limits")
     required = field.default is dataclasses.MISSING
     spec = SettingSpec(field.name, kind, required, None, unit, FrozenMap(said), about)
     if required:

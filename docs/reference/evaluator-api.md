@@ -67,7 +67,7 @@ cut: float | None = None
 
 | Part | Meaning |
 | --- | --- |
-| type | `bool`, `int`, `float`, `str`, `Literal[...]`, `tuple[T, ...]` for a list, `Mapping[str, T]`, or `T \| None`. |
+| type | `bool`, `int`, `float`, `str`, `Literal[...]`, or, with `T` one of these, `tuple[T, ...]` for a list, `Mapping[str, T]` or `T \| None`. |
 | `unit` | The unit the evaluator gets. The problem writes `{value: 70, unit: keV}`, or `{value: [10, 45.6], unit: GeV}` for a list; a number without its unit is refused. |
 | `min`, `max`, `above` | Limits, in `unit`; of each number of a list. `above=0` refuses 0 itself. |
 | `about` | What to put there. |
@@ -91,7 +91,7 @@ refused if it was given in another unit: π/6 rad is 29.999999999999996 deg.
 | `extra_metrics(self)` | Optional: more `{metric: unit}`, for metric names that depend on settings (a resolution at each listed energy). It may not read a setting that a parameter sets: all candidates must have the same metrics. |
 
 An evaluator has no `__init__`: k4opt creates it with its settings. Prepare what you need in
-`evaluate`.
+`evaluate`, in local variables: nothing can be stored on `self`.
 
 Every evaluation gets a new instance, but one process runs many of them, one after another. So create
 the lists you fill in `evaluate`, not on the class or in the module, where the values of one candidate

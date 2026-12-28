@@ -463,6 +463,10 @@ def check_class(cls: object) -> type:
     if title is not None and (not isinstance(title, str) or not title.strip()):
         raise EvaluationContractError(f"{label}.title must be a text, got {title!r}")
     check_about(label, getattr(cls, "about", None))
+    if not vars(cls)["__dataclass_params__"].frozen:
+        raise EvaluationContractError(
+            f"{label}: remove @dataclass, which would drop the units and limits of its settings"
+        )
     required = getattr(cls, "required", False)
     if not isinstance(required, bool):
         raise EvaluationContractError(f"{label}.required must be True or False, got {required!r}")

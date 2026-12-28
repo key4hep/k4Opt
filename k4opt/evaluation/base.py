@@ -98,8 +98,18 @@ def _make_dataclass(cls: type) -> None:
             raise EvaluationContractError(
                 f"{label}.{name} is k4opt's own and no setting: leave out its type, or rename it"
             )
-    for field in dataclasses.fields(cls) if dataclasses.is_dataclass(cls) else ():  # of its bases
+    inherited: dict[str, dataclasses.Field[Any]] = {}  # as dataclass() takes them from the bases
+    for base in reversed(cls.__mro__[1:]):
+        _check_base(cls, base)
+        if dataclasses.is_dataclass(base):
+            inherited |= {field.name: field for field in dataclasses.fields(base)}
+    for field in inherited.values():
         _check_overridden(cls, field, own)
+    for name, value in vars(cls).items():
+        if isinstance(value, dataclasses.Field) and name not in own:
+            raise EvaluationContractError(
+                f"{label}.{name} needs a type: write {name}: float = Setting(...)"
+            )
     try:
         dataclasses.dataclass(frozen=True, kw_only=True, eq=False)(cls)
     except ValueError as exc:  # a list, a dict or a set as a default
@@ -107,6 +117,27 @@ def _make_dataclass(cls: type) -> None:
             f"{label}: a default cannot be a list or a dict: write a tuple, (1, 2), or "
             f"Setting({{...}}) ({exc})"
         ) from None
+    cls.__setattr__ = _refuse_to_set  # type: ignore[assignment,method-assign]
+
+
+def _refuse_to_set(self: object, name: str, value: object) -> NoReturn:
+    raise dataclasses.FrozenInstanceError(
+        f"self.{name} cannot be set: an evaluator keeps nothing on self; use a local variable"
+    )
+
+
+def _check_base(cls: type, base: type) -> None:
+    """Raise :class:`EvaluationContractError` for a ``base`` of ``cls`` that is no evaluator and
+    has settings, which would be none in ``cls``."""
+    if issubclass(base, Evaluator):
+        return
+    typed = [n for n, kind in inspect.get_annotations(base).items() if not _is_class_var(kind)]
+    typed += [name for name, value in vars(base).items() if isinstance(value, dataclasses.Field)]
+    if typed:
+        raise EvaluationContractError(
+            f"{cls.__qualname__}: {typed[0]} of its base {base.__qualname__} is a setting only in "
+            f"an evaluator: write class {base.__name__}(Evaluator)"
+        )
 
 
 def _is_class_var(annotation: object) -> bool:

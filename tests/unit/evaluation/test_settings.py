@@ -17,6 +17,7 @@ from k4opt.evaluation import (
     Evaluator,
     Setting,
     check_bound,
+    check_class,
     declared_settings,
     given_settings,
     load_evaluator,
@@ -347,3 +348,51 @@ def test_a_declaration_that_is_incomplete_or_wrong_is_named() -> None:
 
         with pytest.raises(EvaluationContractError, match=r"Limited\.cut: min must be a number"):
             declared_settings(Limited)
+
+
+def test_settings_of_a_base_that_is_no_evaluator_are_refused() -> None:
+    class Cuts:
+        cut: float = 0.5
+
+    class Limited:
+        cut = Setting(0.5, unit="GeV")
+
+    for base in (Cuts, Limited):
+        with pytest.raises(EvaluationContractError, match=rf"write class {base.__name__}\(Evalu"):
+            type("Mixed", (base, Evaluator), {})
+
+
+def test_a_default_of_any_base_cannot_be_changed_without_its_type() -> None:
+    class First(Evaluator):
+        x: float = 1.0
+
+    class Second(Evaluator):
+        n: float = 3.0
+
+    with pytest.raises(EvaluationContractError, match="n is a setting of its base: write its type"):
+        type("Both", (First, Second), {"n": 9.0})
+
+
+def test_a_setting_without_a_type_is_refused() -> None:
+    with pytest.raises(EvaluationContractError, match=r"cut needs a type: write cut: float ="):
+        type("Untyped", (Evaluator,), {"cut": Setting(unit="GeV")})
+
+
+def test_an_evaluator_is_no_dataclass_of_its_own() -> None:
+    @dataclasses.dataclass
+    class Again(Evaluator):
+        name, version = "demo.again", "1"
+        cut: float = Setting(unit="GeV", above=0)
+
+        def evaluate(self, request: Any) -> Any:
+            return {}
+
+    with pytest.raises(EvaluationContractError, match="remove @dataclass"):
+        check_class(Again)
+
+
+@pytest.mark.parametrize("limits", [{"min": 10, "max": 5}, {"above": 5, "max": 5}])
+def test_limits_that_no_value_is_within_are_refused(limits: dict[str, float]) -> None:
+    its = {"n": Setting(**limits), "__annotations__": {"n": int}}
+    with pytest.raises(EvaluationContractError, match="n: no value is within its limits"):
+        declared_settings(type("Empty", (Evaluator,), its))
