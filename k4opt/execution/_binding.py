@@ -25,7 +25,7 @@ from __future__ import annotations
 import difflib
 import json
 import os
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -290,7 +290,12 @@ def check_searched(
         if parameter.name not in domains or not isinstance(destination, SettingDestination):
             continue
         setting = declared_settings(of[destination.evaluator].implementation)[destination.setting]
-        for value in domains[parameter.name].edges:
+        domain = domains[parameter.name]
+        tried: Iterable[Json] = domain.edges
+        if setting.choices and domain.range is not None:  # integers: each one between them, too
+            low, high = domain.range
+            tried = range(int(low), int(high) + 1)  # ends at the first that is no choice
+        for value in tried:
             unit = parameter.unit
             try:
                 setting.read(value if unit is None else {"value": value, "unit": unit}, "settings")

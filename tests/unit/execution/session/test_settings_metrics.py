@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from collections import UserDict
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 import yaml
@@ -258,3 +258,21 @@ def test_a_study_that_would_go_beyond_a_limit_does_not_start(
     with pytest.raises(EvaluationContractError, match=said):
         EvaluationSession.open(path, classes, domains={"scale": Domain(range=(0.0, 2.0))})
     EvaluationSession.open(path, classes, domains={"scale": Domain(range=(0.1, 2.0))}).close()
+
+
+def test_an_integer_range_must_hold_only_what_a_literal_lists(problem_file: Path) -> None:
+    class Listed(AtEnergies):
+        layers: Literal[1, 2, 4] = 1
+
+    path = with_binding(problem_file)
+    doc = yaml.safe_load(path.read_text())
+    doc["parameters"]["layers"] = {
+        "type": "integer",
+        "targets": {"evaluators": {"test.at_energies": "layers"}},
+    }
+    path.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    classes = [cell_count(), Listed]
+    with pytest.raises(EvaluationContractError, match=r"tries 3, but .* must be one of 1, 2, 4"):
+        EvaluationSession.open(path, classes, domains={"layers": Domain(range=(1, 4))})
+    for domain in (Domain(range=(1, 2)), Domain(values=(1, 4))):
+        EvaluationSession.open(path, classes, domains={"layers": domain}).close()

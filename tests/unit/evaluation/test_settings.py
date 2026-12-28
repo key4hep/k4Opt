@@ -218,6 +218,32 @@ def test_a_class_whose_settings_are_not_what_they_look_like_is_refused() -> None
         class Made(Evaluator):
             def __init__(self) -> None: ...
 
+    class Limited(Evaluator):
+        cut: float = Setting(1.0, unit="GeV", above=0, about="a cut")
+
+    dropped = (
+        r"Again\.cut has a unit or limits .* cut: \.\.\. = Setting\(2\.0, unit='GeV', above=0\)"
+    )
+    with pytest.raises(EvaluationContractError, match=dropped):
+        type("Again", (Limited,), {"__annotations__": {"cut": float}, "cut": 2.0})
+    with pytest.raises(EvaluationContractError, match=r"= Setting\(unit='GeV', above=0\)"):
+        type("Again", (Limited,), {"__annotations__": {"cut": float}})  # no default either
+    with pytest.raises(EvaluationContractError, match=r"its type again .* = Setting\(2\.0, unit"):
+        type("Again", (Limited,), {"cut": 2.0})
+
+    class Wider(Limited):
+        cut: float = Setting(2.0, unit="GeV")
+
+    assert declared_settings(Wider)["cut"].default == 2.0
+
+    with pytest.raises(EvaluationContractError, match=r"about is k4opt's own and no setting"):
+
+        class Described(Evaluator):
+            about: str = "what it measures"
+
+    with pytest.raises(TypeError, match="unexpected keyword argument 'minimum'"):
+        Setting(minimum=0)  # type: ignore[call-overload]
+
     class Constant(Tuned):
         table: ClassVar[tuple[int, ...]] = (1, 2)
 
@@ -291,3 +317,17 @@ def test_a_parameter_cannot_set_a_setting_its_values_do_not_fit(
 ) -> None:
     with pytest.raises(EvaluationContractError, match=message):
         check_bound(Tuned, name, values, unit)
+
+
+@pytest.mark.parametrize("number", [10**400, -(10**400)])
+def test_a_number_beyond_any_float_is_too_large(number: int) -> None:
+    with pytest.raises(EvaluationContractError, match="too large to express in GeV"):
+        given_settings(Tuned, GIVEN | {"threshold": {"value": number, "unit": "GeV"}})
+
+
+def test_a_literal_lists_no_float() -> None:
+    class Halves(Evaluator):
+        half: Literal[0.5, 1.5]  # type: ignore[valid-type]
+
+    with pytest.raises(EvaluationContractError, match="a setting cannot be"):
+        declared_settings(Halves)

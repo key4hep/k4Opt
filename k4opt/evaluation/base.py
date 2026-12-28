@@ -45,9 +45,10 @@ import dataclasses
 import inspect
 from abc import abstractmethod
 from collections.abc import Iterator, Mapping, Sequence
-from typing import ClassVar, NoReturn
+from typing import Any, ClassVar, NoReturn
 
 from k4opt.evaluation.declaration import (
+    DECLARED,
     Collection,
     Metric,
     Role,
@@ -93,18 +94,12 @@ def _make_dataclass(cls: type) -> None:
             )
     own = inspect.get_annotations(cls)
     for name in own:
-        if (name in vars(Evaluator) or name in ("name", "version")) and not _is_class_var(
-            own[name]
-        ):
+        if (name in DECLARED or name in vars(Evaluator)) and not _is_class_var(own[name]):
             raise EvaluationContractError(
                 f"{label}.{name} is k4opt's own and no setting: leave out its type, or rename it"
             )
-    inherited = {field.name for field in dataclasses.fields(cls)} if _is_made(cls) else set()
-    for name in inherited & vars(cls).keys() - own.keys():
-        raise EvaluationContractError(
-            f"{label}.{name} is a setting of its base: write its type again to give it another "
-            f"default, {name}: ... = {vars(cls)[name]!r}"
-        )
+    for field in dataclasses.fields(cls) if dataclasses.is_dataclass(cls) else ():  # of its bases
+        _check_overridden(cls, field, own)
     try:
         dataclasses.dataclass(frozen=True, kw_only=True, eq=False)(cls)
     except ValueError as exc:  # a list, a dict or a set as a default
@@ -118,9 +113,29 @@ def _is_class_var(annotation: object) -> bool:
     return "ClassVar" in str(annotation)
 
 
-def _is_made(cls: type) -> bool:
-    """Whether a base of ``cls`` is an evaluator with settings already."""
-    return dataclasses.is_dataclass(cls)
+def _check_overridden(cls: type, field: dataclasses.Field[Any], own: Mapping[str, object]) -> None:
+    """Raise :class:`EvaluationContractError` if ``cls``, whose annotations are ``own``, changes the
+    setting ``field`` of a base in a way that would not do what it looks like: a default without
+    the type would be ignored, and the unit and limits of the base would be lost silently."""
+    name, given = field.name, vars(cls).get(field.name)
+    kept = {
+        key: value for key, value in field.metadata.items() if key != "about" and value is not None
+    }
+    if name in own:
+        if not kept or isinstance(given, dataclasses.Field) or _is_class_var(own[name]):
+            return
+        problem = "has a unit or limits in its base, which this would drop: write them again"
+    elif name in vars(cls):
+        problem = "is a setting of its base: write its type again to give it another default"
+    else:
+        return
+    if kept and not isinstance(given, dataclasses.Field):
+        said = [repr(given)] if name in vars(cls) else []
+        said += [f"{key}={value!r}" for key, value in kept.items()]
+        written = f"Setting({', '.join(said)})"
+    else:
+        written = "Setting(...)" if isinstance(given, dataclasses.Field) else repr(given)
+    raise EvaluationContractError(f"{cls.__qualname__}.{name} {problem}, {name}: ... = {written}")
 
 
 class Evaluator:
@@ -132,6 +147,7 @@ class Evaluator:
     name: ClassVar[str]
     version: ClassVar[str]
     title: ClassVar[str | None] = None
+    about: ClassVar[str | None] = None
     labels: ClassVar[Mapping[str, Sequence[str]] | None] = None
     required: ClassVar[bool] = False
     stage: ClassVar[str | None] = None

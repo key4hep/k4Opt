@@ -63,4 +63,4 @@ def _float(value: int | float) -> float:
     try:
         return float(value)
     except OverflowError:  # an int beyond its range
-        return math.copysign(math.inf, value)
+        return -math.inf if value < 0 else math.inf

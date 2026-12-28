@@ -60,7 +60,15 @@ def Setting(
     above: float | None = None,
     about: str | None = None,
 ) -> Any: ...
-def Setting(default: Any = dataclasses.MISSING, **said: Any) -> Any:  # noqa: N802 - as a class
+def Setting(  # noqa: N802 - as a class
+    default: Any = dataclasses.MISSING,
+    *,
+    unit: str | None = None,
+    min: float | None = None,
+    max: float | None = None,
+    above: float | None = None,
+    about: str | None = None,
+) -> Any:
     """A setting with more to say than its type and default: ``x: float = Setting(unit="GeV")``.
 
     Without ``default`` the problem or a parameter must give it. With ``unit``, an energy, length,
@@ -70,6 +78,7 @@ def Setting(default: Any = dataclasses.MISSING, **said: Any) -> Any:  # noqa: N8
     """
     if isinstance(default, Mapping):
         default = FrozenMap(default)  # what a dataclass takes as a default: nothing can change it
+    said = {"unit": unit, "min": min, "max": max, "above": above, "about": about}
     return dataclasses.field(default=default, metadata=said)
 
 
@@ -92,6 +101,14 @@ class SettingSpec:
         if isinstance(self.type, type):
             return self.type.__name__
         return str(self.type).replace("collections.abc.", "").replace("typing.", "")
+
+    @property
+    def choices(self) -> tuple[Any, ...]:
+        """The values of a ``Literal``, also of an optional one; none for any other type."""
+        for kind in (self.type, *_alternatives(self.type)):
+            if typing.get_origin(kind) is Literal:
+                return typing.get_args(kind)
+        return ()
 
     def read(self, given: Json, where: str) -> Any:
         """``given``, as the problem writes it, as the evaluator gets it. Raises
@@ -169,7 +186,9 @@ def _alternatives(kind: Any) -> tuple[Any, ...]:
 
 
 def _is_scalar(kind: Any) -> bool:
-    return kind in (bool, int, float, str) or typing.get_origin(kind) is Literal
+    if typing.get_origin(kind) is Literal:  # as typing has it, which knows no Literal[0.5]
+        return all(type(each) in (bool, int, str) for each in typing.get_args(kind))
+    return kind in (bool, int, float, str)
 
 
 def _is_supported(kind: Any) -> bool:

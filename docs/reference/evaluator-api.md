@@ -75,6 +75,9 @@ cut: float | None = None
 Units: energy `eV`, `keV`, `MeV`, `GeV`, `TeV`; length `um`, `mm`, `cm`, `m`; angle `mrad`, `rad`,
 `deg`; time `ps`, `ns`, `us`, `ms`, `s`.
 
+A subclass has the settings of its base. To change one that has a unit or limits, write the whole
+`Setting(...)` again.
+
 k4opt checks the settings before anything runs. A study whose parameter would go beyond a limit does
 not start.
 
