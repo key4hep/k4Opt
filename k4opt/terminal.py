@@ -6,8 +6,11 @@ only: piped or written to a file, output stays plain text. ``NO_COLOR`` turns co
 
 from __future__ import annotations
 
+import contextlib
+import ctypes
 import os
 import shutil
+import sys
 import textwrap
 import time
 from collections.abc import Callable
@@ -243,3 +246,22 @@ def error_text(message: str, stream: TextIO) -> str:
         wrapped = _wrapped(line.strip(), max(most - indent, 20)) or [""]
         lines += [f"    {' ' * indent}{part}" for part in wrapped]
     return "\n" + "\n".join(lines) + "\n"
+
+
+def flush_output() -> OSError | None:
+    """Write out what Python and C (ROOT's ``printf``) still buffer for standard output: the
+    first :class:`OSError` of doing so (a full disk, a quota), if any, returned, not raised."""
+    failed: OSError | None = None
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except OSError as exc:
+            failed = failed or exc
+        except Exception:  # a stream replaced by one that cannot flush: nothing to write out
+            pass
+    with contextlib.suppress(Exception):
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.fflush(None) != 0:
+            code = ctypes.get_errno()
+            failed = failed or OSError(code, os.strerror(code))
+    return failed

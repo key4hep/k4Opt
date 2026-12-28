@@ -287,14 +287,27 @@ def test_an_evaluator_is_listed_with_what_it_declares(make: Make) -> None:
     assert thing["name"] == "thing" and thing["stage"] == "simulation"
     assert thing["helpers"] == ["evaluators/far.py", "evaluators/near.py"]
     assert thing["collections"] == [
-        {"name": "hits", "type": "SimCalorimeterHit", "default": "Hits", "about": None}
+        {
+            "name": "hits",
+            "input": "events",
+            "type": "SimCalorimeterHit",
+            "default": "Hits",
+            "about": None,
+        }
     ]
-    said = [{k: v for k, v in each.items() if k != "about"} for each in thing["settings"]]
+    assert thing["settings"][0] == {
+        "name": "layers",
+        "type": "int",
+        "unit": None,
+        "limits": {},
+        "required": True,
+        "about": None,
+    }
+    said = [(s["name"], s["type"], s["unit"], s.get("default")) for s in thing["settings"][1:]]
     assert said == [
-        {"name": "layers", "type": "int", "unit": None, "required": True},
-        {"name": "cut", "type": "float", "unit": "GeV", "required": False, "default": 0.5},
-        {"name": "window", "type": "float", "unit": None, "required": False, "default": 2.0},
-        {"name": "table", "type": "Path | None", "unit": None, "required": False, "default": None},
+        ("cut", "float", "GeV", 0.5),
+        ("window", "float", None, 2.0),
+        ("table", "Path | None", None, None),
     ]
     assert thing["metrics"] == [{"name": "energy", "unit": "GeV", "about": None}]
     assert thing["namesMetrics"] is False

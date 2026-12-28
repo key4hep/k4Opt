@@ -32,6 +32,7 @@ from k4opt.evaluation.declaration import (
     declared_stage,
     metric_units,
 )
+from k4opt.evaluation.definition import define
 from k4opt.evaluation.description import (
     Description,
     DescriptionError,
@@ -148,6 +149,7 @@ __all__ = [
     "declared_roles",
     "declared_settings",
     "declared_stage",
+    "define",
     "description_of",
     "ends_empty",
     "give",

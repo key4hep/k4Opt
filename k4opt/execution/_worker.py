@@ -52,6 +52,7 @@ from k4opt.hashing import Known, known, learn
 from k4opt.problem.plan import Kind, TaskId
 from k4opt.revision import code_fingerprint
 from k4opt.software import Software, compared_variables
+from k4opt.terminal import flush_output
 from k4opt.usercode import source_of
 
 # what tells an implementation's source apart, and whether those are the bytes that ran
@@ -291,25 +292,6 @@ class Session:
         return ("done", outcome, observed)
 
 
-def _flush() -> OSError | None:
-    """Write out what Python and C (ROOT's ``printf``) still buffer for standard output: the
-    first :class:`OSError` of doing so (a full disk, a quota), if any, returned, not raised."""
-    failed: OSError | None = None
-    for stream in (sys.stdout, sys.stderr):
-        try:
-            stream.flush()
-        except OSError as exc:
-            failed = failed or exc
-        except Exception:  # a stream replaced by one that cannot flush: nothing to write out
-            pass
-    with contextlib.suppress(Exception):
-        libc = ctypes.CDLL(None, use_errno=True)
-        if libc.fflush(None) != 0:
-            code = ctypes.get_errno()
-            failed = failed or OSError(code, os.strerror(code))
-    return failed
-
-
 @contextlib.contextmanager
 def _logged(workdir: Path) -> Iterator[None]:
     """Standard output and error of this process, Python's and every library's, in
@@ -324,7 +306,7 @@ def _logged(workdir: Path) -> Iterator[None]:
     def unkept(what: str, error: OSError) -> InfrastructureLossError:
         return InfrastructureLossError(f"{path} {what}: {error.strerror or error}")
 
-    _flush()
+    flush_output()
     try:
         saved = os.dup(1), os.dup(2)
     except OSError as exc:
@@ -341,7 +323,7 @@ def _logged(workdir: Path) -> Iterator[None]:
             yield
             returned = True
         finally:
-            unflushed = _flush()
+            unflushed = flush_output()
             os.dup2(saved[0], 1)
             os.dup2(saved[1], 2)
             try:
@@ -446,7 +428,7 @@ def main(argv: Sequence[str]) -> int:
         # unwound: what its task started is stopped. It now ends as the signal ends a process,
         # so that its status says a signal ended it, never an exit status of its own: whoever
         # waits for it tells a worker stopped from outside from one whose code exited
-        _flush()
+        flush_output()
         signal.signal(signal.SIGTERM, signal.SIG_DFL)
         os.kill(os.getpid(), signal.SIGTERM)
         return 128 + signal.SIGTERM  # pragma: no cover - ended by the signal above
