@@ -125,11 +125,14 @@ def map_alone(entry: Entry, evaluators: Iterable[Entry]) -> Entry | None:
         bind(entry, stage=entry["stage"], samples=[made])
     elif not bind_whole(entry):
         return None
+    spare = _SPARE
+    while any(each["name"] == spare for each in by_key.values()):
+        spare += "_"
     if not samples:
         # a problem measures a sample, which this evaluator does not need: taken out again below
         samples[_SPARE] = {"generation": {"file": "yours"}, "simulation": {}}
-        spare = {"implementation": "spare.py:Spare", "stage": "simulation", "samples": [_SPARE]}
-        bound[_SPARE] = spare
+        simulated = {"stage": "simulation", "samples": [_SPARE]}
+        bound[spare] = {"implementation": "spare.py:Spare", **simulated}
     problem = {
         "schema_version": "k4opt.problem/v1alpha1",
         "name": "yours",
@@ -150,8 +153,8 @@ def map_alone(entry: Entry, evaluators: Iterable[Entry]) -> Entry | None:
         return None
     definition, drawn = found["study"]["problem"]["definition"], found["map"]
     del definition["parameters"]["yours"]["unit"]
-    for held in (definition["samples"], definition["evaluators"]):
-        held.pop(_SPARE, None)
+    definition["samples"].pop(_SPARE, None)
+    definition["evaluators"].pop(spare, None)
     drawn["nodes"] = [n for n in drawn["nodes"] if n.get("sample") != _SPARE]
     kept = {n["id"] for n in drawn["nodes"]}
     drawn["edges"] = [e for e in drawn["edges"] if {e["source"], e["target"]} <= kept]

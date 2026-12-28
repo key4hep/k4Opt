@@ -977,13 +977,14 @@ def test_an_evaluator_is_shown_with_all_that_one_of_the_candidate_reads(make: Ma
     assert len(drawn["samples"]) == 2
 
 
-def test_a_map_of_what_reads_no_sample_shows_none(make: Make) -> None:
+@pytest.mark.parametrize("name", ["merit", "spare"])
+def test_a_map_of_what_reads_no_sample_shows_none(make: Make, name: str) -> None:
     merit = MERIT.replace('    points = Events("simulation")\n', "").replace("sum", "cells")
     merit = merit.replace("GeV", "1")
-    made = make({"evaluators/merit.py": merit})  # Other counts cells, and reads nothing
-    drawn = made.entry("evaluators", "evaluators/merit.py:Merit")["map"]
+    made = make({f"evaluators/{name}.py": merit})  # Other counts cells, and reads nothing
+    drawn = made.entry("evaluators", f"evaluators/{name}.py:Merit")["map"]
     definition = drawn["study"]["problem"]["definition"]
-    assert sorted(definition["evaluators"]) == ["Other", "merit"]
+    assert sorted(definition["evaluators"]) == ["Other", name]
     assert definition["samples"] == {}
     assert not [node for node in drawn["map"]["nodes"] if node.get("sample")]
 
