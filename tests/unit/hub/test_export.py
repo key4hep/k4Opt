@@ -139,7 +139,6 @@ samples: !include samples/s.yaml
 evaluators:
   thing:
     implementation: evaluators/thing.py:Thing
-    stage: simulation
     samples: &both [low, high]
     settings: {layers: 3}
   sum:
@@ -599,11 +598,11 @@ def test_the_commands_parse_and_write_to_directories_of_their_own(make: Make) ->
         ({"evaluators/again.py": EVALUATOR}, ["evaluators/again.py", "evaluators/thing.py"]),
         (
             {"problems/p.yaml": PROBLEM.replace("thing.py:Thing", "gone.py:Thing")},
-            ["problems/p.yaml, line", "evaluators/gone.py"],
+            ["problems/p.yaml", "evaluators/gone.py does not exist"],
         ),
         (
             {"problems/p.yaml": PROBLEM.replace("thing.py:Thing", "thing.py:Gone")},
-            ["problems/p.yaml, line", "no evaluator Gone"],
+            ["problems/p.yaml", "thing.py does not define the class Gone"],
         ),
         (
             {"studies/det/s/scan.yaml": SCAN.replace("problems/p.yaml", "problems/q.yaml")},
@@ -685,7 +684,7 @@ def test_the_commands_parse_and_write_to_directories_of_their_own(make: Make) ->
                     "    implementation: evaluators/thing.py:Thing\n", ""
                 )
             },
-            ["problems/p.yaml, line", "thing: say which class measures it"],
+            ["problems/p.yaml", "thing: say which class measures it"],
         ),
         (
             {

@@ -58,7 +58,6 @@ samples:
 evaluators:
   calo.shower_shape:
     implementation: evaluators/shower_shape.py:ShowerShape
-    stage: simulation
     samples: [gamma_50gev, pi0_50gev]
     collections:
       hits: ECalBarrelCollection

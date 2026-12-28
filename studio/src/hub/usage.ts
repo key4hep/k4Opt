@@ -104,7 +104,7 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
   const lines = [
     `implementation: ${file}:${evaluator.class}`,
     ...(evaluator.required ? ["required: true"] : []),
-    ...(stage === null ? [] : [`stage: ${stage}`, samples()]),
+    ...(stage === null ? [] : [samples()]),
     ...mapping(
       "collections",
       collections
@@ -130,7 +130,7 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
             : `sample: ${blank("roles", `${name}: sample`, `your ${name} sample`, about, "name of a sample")}`;
         return mapping(nameInYaml(name), [
           ...(isWhole(role) ? [] : [which()]),
-          role.stage === null ? from(role) : `stage: ${role.stage}`,
+          ...(role.stage === null ? [from(role)] : []),
         ]);
       }),
     ),

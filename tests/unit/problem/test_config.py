@@ -22,6 +22,7 @@ from k4opt.problem import (
     ProblemConfigError,
     load_problem,
     parse_problem,
+    read_problem,
 )
 from k4opt.problem.config import constraints_of, objectives_of
 from k4opt.problem.models import essential
@@ -78,7 +79,7 @@ def refuse(call: Callable[[], object], message: str) -> None:
 
 def test_loads_the_checked_in_example() -> None:
     # the CLD geometry is not part of the repository, so only the parse is checked
-    problem = parse_problem(yaml.safe_load(EXAMPLE.read_text()), source=EXAMPLE)
+    problem = read_problem(EXAMPLE)
     assert problem.name == "cld-ecal-granularity"
     assert problem.geometry == "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml"
     (parameter,) = problem.parameters
@@ -388,8 +389,7 @@ def test_collections_need_the_stage_they_are_read_from(doc: dict[str, Any]) -> N
     }
     reject(
         doc,
-        "evaluators.calo.single_particle_shower.collections: collections are read from the file "
-        "of the stage",
+        "evaluators.calo.single_particle_shower.collections: collections are those of the events",
     )
 
 

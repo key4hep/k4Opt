@@ -19,7 +19,6 @@ evaluators:
     inputs:
       energies:
         samples: [gamma_1gev, gamma_2gev, gamma_5gev, gamma_10gev, gamma_20gev, gamma_50gev, gamma_100gev, gamma_150gev]
-        stage: simulation
 ```
 
 What depends on the detector, such as the name of a collection, is given in the problem or read

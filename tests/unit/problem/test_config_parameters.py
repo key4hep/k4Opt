@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 
 from k4opt.evaluation import check_bound
 from k4opt.problem import (
@@ -19,6 +18,7 @@ from k4opt.problem import (
     SettingDestination,
     StageDestination,
     parse_problem,
+    read_problem,
 )
 from k4opt.problem.candidate import configure, validate_candidate
 from k4opt.problem.domains import check_domains, domain_of
@@ -573,7 +573,7 @@ def test_a_supplied_stage_represents_the_candidate_unless_a_parameter_reaches_it
 
 def test_the_example_of_every_kind_of_target_parses_and_fits_its_evaluator() -> None:
     path = EXAMPLES / "cld-ecal-bindings.yaml"
-    problem = parse_problem(yaml.safe_load(path.read_text()), source=path)
+    problem = read_problem(path)
     assert [(p.name, d.label) for p, d in problem.destinations] == [
         ("ecal_cell_size", "geometry constants.ECal_cell_size"),
         ("range_cut", "simulation physics.rangecut of gamma_10gev, gamma_50gev"),
@@ -592,7 +592,7 @@ def test_the_example_of_every_kind_of_target_parses_and_fits_its_evaluator() -> 
 
 def test_the_cell_size_of_the_pi0_example_reaches_the_geometry_and_the_readout() -> None:
     path = EXAMPLES / "cld-ecal-pi0-rejection.yaml"
-    problem = parse_problem(yaml.safe_load(path.read_text()), source=path)
+    problem = read_problem(path)
     (cell,) = problem.parameters
     assert cell.targets == (
         GeometryDestination("ECal_cell_size"),

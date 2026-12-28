@@ -467,7 +467,12 @@ def study_beside(
     from k4opt.optimization import load_study
 
     directory.mkdir(parents=True, exist_ok=True)
-    (directory / "problem.yaml").write_text(yaml.safe_dump(dict(problem)), encoding="utf-8")
+    evaluators = {  # their files are not beside it, to say which stage they read
+        name: entry if "inputs" in entry else {"stage": None} | entry
+        for name, entry in problem["evaluators"].items()
+    }
+    text = yaml.safe_dump({**problem, "evaluators": evaluators})
+    (directory / "problem.yaml").write_text(text, encoding="utf-8")
     document: dict[str, Any] = {
         "schema_version": "k4opt.study/v1alpha1",
         **ABOUT,

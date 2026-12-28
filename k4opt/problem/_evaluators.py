@@ -5,8 +5,10 @@ roles of a combined evaluator."""
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from functools import cache
 from graphlib import CycleError
+from pathlib import Path
 from typing import Any
 
 from k4opt.frozen import Json
@@ -19,6 +21,7 @@ from k4opt.problem._fields import (
     _show,
     _text,
 )
+from k4opt.problem._reads import ClassUnusableError, Read, StageUnknownError, reads_of
 from k4opt.problem.models import (
     EvaluatorSpec,
     Reference,
@@ -60,11 +63,14 @@ def _name(value: object, path: str) -> str:
     return name
 
 
-def _evaluators(raw: object, samples: list[str]) -> tuple[EvaluatorSpec, ...]:
+def _evaluators(
+    raw: object, samples: list[str], root: Path | None = None
+) -> tuple[EvaluatorSpec, ...]:
     """The ``evaluators``, a mapping from each binding's name (what tasks, records and metrics
     call it) to the implementation it binds and how: the stage it reads and the samples it
     measures, or the candidate if it reads none. The implementation's name, version and contract
-    are its class's, never repeated here (an expected ``version`` may be given)."""
+    are its class's, never repeated here (an expected ``version`` may be given). The stage is taken
+    from the text of the class, if the workspace ``root`` is given, unless the entry says it."""
     m = _mapping(raw, "evaluators", tuple(raw) if isinstance(raw, Mapping) else ())
     if not m:
         raise _fail("evaluators", "must bind at least one evaluator")
@@ -75,7 +81,7 @@ def _evaluators(raw: object, samples: list[str]) -> tuple[EvaluatorSpec, ...]:
         if binding in RESERVED_NAMES:
             reserved = ", ".join(RESERVED_NAMES)
             raise _fail(path, f"{binding!r} names a step k4opt runs itself; reserved: {reserved}")
-        evaluators.append(_binding(binding, item, path, samples))
+        evaluators.append(_binding(binding, item, path, samples, root))
     for entry in evaluators:  # once all are known: a role may read a later one
         _check_roles(entry, f"evaluators.{entry.binding}.inputs", evaluators, samples)
     try:
@@ -86,8 +92,22 @@ def _evaluators(raw: object, samples: list[str]) -> tuple[EvaluatorSpec, ...]:
     return tuple(evaluators)
 
 
-def _binding(binding: str, raw: object, path: str, samples: list[str]) -> EvaluatorSpec:
+def _binding(
+    binding: str, raw: object, path: str, samples: list[str], root: Path | None
+) -> EvaluatorSpec:
     m = _mapping(raw, path, _KEYS)
+    implementation = (
+        _implementation(m["implementation"], f"{path}.implementation")
+        if "implementation" in m
+        else None
+    )
+
+    @cache
+    def reads() -> Mapping[str, Read]:  # only for an entry that does not say it
+        if implementation is None or root is None:
+            return {}
+        return _reads(implementation, root, path, "inputs" in m)
+
     if "inputs" in m:
         others = [key for key in ("stage", "samples") if key in m]
         if others:
@@ -96,26 +116,69 @@ def _binding(binding: str, raw: object, path: str, samples: list[str]) -> Evalua
                 f"an evaluator with inputs: measures the candidate, so it takes no "
                 f"{', '.join(others)}; its inputs name what it reads",
             )
-    stage = _choice(m["stage"], f"{path}.stage", STAGE_TYPES) if "stage" in m else None
+    settings = _settings(m["settings"], f"{path}.settings") if "settings" in m else {}
+    if "stage" not in m and "inputs" not in m:
+        stage = _own_stage(reads(), path)
+    elif m.get("stage") is not None:
+        stage = _choice(m["stage"], f"{path}.stage", STAGE_TYPES)
+    else:
+        stage = None
     return EvaluatorSpec(
         binding,
-        settings=_settings(m["settings"], f"{path}.settings") if "settings" in m else {},
+        settings=settings,
         stage=stage,
         collections=(
             _collections(m["collections"], f"{path}.collections") if "collections" in m else {}
         ),
-        samples=_measured(m, path, stage, samples),
-        roles=_roles(m["inputs"], f"{path}.inputs") if "inputs" in m else {},
+        samples=_measured(m, path, stage, samples, root is not None),
+        roles=_roles(m["inputs"], f"{path}.inputs", reads) if "inputs" in m else {},
         required=_required(m["required"], f"{path}.required") if "required" in m else False,
         timeout=_seconds(m["timeout"], f"{path}.timeout") if "timeout" in m else None,
-        implementation=(
-            _implementation(m["implementation"], f"{path}.implementation")
-            if "implementation" in m
-            else None
-        ),
+        implementation=implementation,
         version=_text(m["version"], f"{path}.version") if "version" in m else None,
         data=_data(m["data"], f"{path}.data") if "data" in m else {},
     )
+
+
+def _reads(implementation: str, root: Path, path: str, combined: bool) -> Mapping[str, Read]:
+    """The inputs of the class of ``implementation`` that read events or results, by name.
+    ``combined``: whether the entry has ``inputs:``, where the stages are said then."""
+    try:
+        found = reads_of(implementation, root)
+    except ClassUnusableError as exc:
+        raise _fail(f"{path}.implementation", str(exc)) from None
+    except StageUnknownError as exc:
+        fix = (
+            "Add it to each input that reads events, such as {sample: NAME, stage: simulation}"
+            if combined
+            else "Add it here, such as stage: simulation, or stage: null if it reads none"
+        )
+        raise _fail(
+            f"{path}.implementation",
+            f"k4opt cannot tell which stage {implementation} reads: {exc}. {fix}",
+        ) from None
+    for name, read in found.items():
+        if read.stage is not None and read.stage not in STAGE_TYPES:
+            raise _fail(
+                f"{path}.implementation",
+                f"{name} of {implementation} reads {read.stage!r}, which is no stage; there are "
+                f"{', '.join(STAGE_TYPES)}",
+            )
+    return found
+
+
+def _own_stage(reads: Mapping[str, Read], path: str) -> str | None:
+    """The stage of the sample that an evaluator with the inputs ``reads`` measures; ``None`` if
+    it reads nothing."""
+    if not reads:
+        return None
+    (stage, many), *others = reads.values()
+    if stage is None or many or others:
+        raise _fail(
+            path,
+            f"its class has the inputs {', '.join(reads)}; say what each reads under inputs:",
+        )
+    return stage
 
 
 def _settings(raw: object, path: str) -> dict[str, Json]:
@@ -185,11 +248,13 @@ def _required(value: object, path: str) -> bool:
 _REFERENCE_KEYS = ("sample", "samples", "evaluator", "stage")
 
 
-def _roles(raw: object, path: str) -> dict[str, tuple[Reference, ...]]:
+def _roles(
+    raw: object, path: str, reads: Callable[[], Mapping[str, Read]]
+) -> dict[str, tuple[Reference, ...]]:
     """The items each role of a combined evaluator reads, by role: each role is given one
     reference, ``{sample, evaluator}`` (an evaluation), ``{evaluator}`` (one of the candidate) or
-    ``{sample, stage}`` (a stage's file), with ``samples:`` for one such item per sample, or a list
-    of references."""
+    ``{sample}`` (the file of the stage that its class ``reads`` there, unless ``stage`` says it),
+    with ``samples:`` for one such item per sample, or a list of references."""
     m = _mapping(raw, path, tuple(raw) if isinstance(raw, Mapping) else ())
     if not m:
         raise _fail(
@@ -205,7 +270,7 @@ def _roles(raw: object, path: str) -> dict[str, tuple[Reference, ...]]:
         items: list[Reference] = []
         for index, reference in enumerate(given):
             at = f"{where}[{index}]" if isinstance(value, (list, tuple)) else where
-            for item in _references(reference, at):
+            for item in _references(reference, at, role, reads):
                 if item in items:
                     raise _fail(
                         at,
@@ -217,13 +282,27 @@ def _roles(raw: object, path: str) -> dict[str, tuple[Reference, ...]]:
     return roles
 
 
-def _references(raw: object, path: str) -> list[Reference]:
-    """The items one reference of a role stands for: one per sample it names."""
-    m = _mapping(raw, path, _REFERENCE_KEYS)
-    if ("evaluator" in m) == ("stage" in m):
-        raise _fail(
-            path, "needs exactly one of 'evaluator' (its evaluation) and 'stage' (its file)"
-        )
+def _references(
+    raw: object, path: str, role: str, reads: Callable[[], Mapping[str, Read]]
+) -> list[Reference]:
+    """The items one reference of ``role`` stands for: one per sample it names."""
+    m = dict(_mapping(raw, path, _REFERENCE_KEYS))
+    if "evaluator" in m and "stage" in m:
+        raise _fail(path, "takes either evaluator: (its results) or stage: (its events), not both")
+    if "evaluator" not in m and "stage" not in m:
+        inputs = reads()
+        if not inputs:
+            raise _fail(path, "say what it reads: evaluator: (its results) or stage: (its events)")
+        if role not in inputs:
+            raise _fail(
+                path,
+                f"k4opt finds no input {role!r} in the text of its class, only "
+                f"{', '.join(inputs)}; correct the name, or add evaluator: or stage:",
+            )
+        read = inputs[role]
+        if read.stage is None:
+            raise _fail(path, "add evaluator:, the name of the evaluator whose results it reads")
+        m["stage"] = read.stage
     named = [key for key in ("sample", "samples") if key in m]
     if len(named) == 2 or ("stage" in m and not named):
         raise _fail(path, "needs exactly one of 'sample' and 'samples'")
@@ -287,13 +366,26 @@ def _check_roles(
 
 
 def _measured(
-    m: Mapping[str, Any], path: str, stage: str | None, samples: list[str]
+    m: Mapping[str, Any], path: str, stage: str | None, samples: list[str], looked: bool
 ) -> tuple[str, ...]:
     """The samples an evaluator entry measures: those it lists, the problem's only sample if it
-    lists none, and none if it reads no stage (it measures the candidate)."""
+    lists none, and none if it reads no stage (it measures the candidate). ``looked`` is whether
+    the stage of an entry that does not say it was looked for in its class."""
     if "samples" in m:
         where = f"{path}.samples"
         if stage is None:
+            if looked and "stage" not in m and "implementation" not in m:
+                raise _fail(
+                    path,
+                    "say which class measures it, implementation: FILE.py:Class, or, if "
+                    "--evaluator gives the class, which stage it reads, such as stage: simulation",
+                )
+            if looked and "stage" not in m:
+                raise _fail(
+                    where,
+                    "k4opt finds no Events in the text of its class; add stage:, such as stage: "
+                    "simulation, if it reads events, or remove samples:",
+                )
             raise _fail(
                 where,
                 "an evaluator measures samples at the stage it reads; add that stage, or remove "

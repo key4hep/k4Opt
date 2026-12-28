@@ -106,7 +106,6 @@ samples:
 evaluators:
   photon_shower:
     implementation: evaluators/example.py:PhotonShower
-    stage: simulation
     samples: [gamma_10gev, gamma_50gev]
     collections: {hits: ECalBarrelCollection}
 ```

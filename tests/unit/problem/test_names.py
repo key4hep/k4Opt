@@ -8,7 +8,7 @@ from typing import Any
 
 import yaml
 
-from k4opt.problem import Names, names, parse_problem
+from k4opt.problem import Names, names, parse_problem, read_problem
 from k4opt.problem.config import constraints_of, objectives_of
 
 WORKSPACE = Path(__file__).resolve().parents[3] / "examples" / "workspace"
@@ -19,9 +19,8 @@ def bindings() -> dict[str, Any]:
     """The example's problem with its study's objectives (``objectives``, an objective of one
     metric on each of two samples), without the example's titles, which each test gives as it
     needs them."""
-    document: dict[str, Any] = yaml.safe_load(
-        (WORKSPACE / "problems" / "cld-ecal-bindings.yaml").read_text()
-    )
+    problem = read_problem(WORKSPACE / "problems" / "cld-ecal-bindings.yaml")
+    document: dict[str, Any] = problem.to_dict()
     study = yaml.safe_load((WORKSPACE / "studies" / "cld-ecal-bindings.yaml").read_text())
     document["objectives"] = study["optimization"]["objectives"]
     for item in (

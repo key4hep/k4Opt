@@ -32,7 +32,13 @@ from k4opt.evaluation import (
 from k4opt.evaluation.declaration import declared_stage
 from k4opt.execution import EvaluationSession, Rejected, RunError, RunOutcome
 from k4opt.geometry import GeometrySource, Override
-from k4opt.problem import CandidateError, ProblemConfigError, load_problem, parse_problem
+from k4opt.problem import (
+    CandidateError,
+    ProblemConfigError,
+    load_problem,
+    parse_problem,
+    read_problem,
+)
 from k4opt.problem.candidate import configure, parse_candidate
 from k4opt.problem.config import objectives_of
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
@@ -649,7 +655,7 @@ def test_text_values_are_read_by_the_parameter_kind(
 
 
 def test_the_example_problem_is_valid_and_matches_the_example_evaluator() -> None:
-    problem = parse_problem(yaml.safe_load((EXAMPLES / "cld-ecal-granularity.yaml").read_text()))
+    problem = read_problem(EXAMPLES / "cld-ecal-granularity.yaml")
     study = yaml.safe_load((STUDIES / "cld-ecal-granularity.yaml").read_text())
     evaluator = calo_photon()
     (entry,) = problem.evaluators

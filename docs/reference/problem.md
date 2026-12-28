@@ -180,11 +180,11 @@ targets and records refer to this measurement. Names must differ ignoring case, 
 | --- | --- |
 | `implementation` | `FILE.py:Class` (relative to the workspace root) or `package.module:Class`. May be left out and given on the command line with `--evaluator NAME=FILE.py:Class`, where `FILE` is relative to the current directory and is executed. An entry that names its implementation cannot be given one with `--evaluator`. |
 | `version` | The version the class must declare. |
-| `stage` | The stage it reads; must equal that of the class's `Events`. Omitted for an evaluator that measures the candidate (a cost model, a geometry check, one with `inputs`). |
+| `stage` | Rarely needed: k4opt finds the stage in the text of the class, `Events("simulation")`, without running it. If it cannot, for example because the class inherits its `Events` from another file, it asks you to write `stage: simulation`, or `stage: null` for a class that reads no events. Without `implementation`, always write it. |
 | `samples` | List of the samples it measures, once each. May be omitted with one sample. To measure samples with different settings, add the evaluator again under another name. |
 | `collections` | Name → EDM4hep collection, for the names the class declares (`hits: ECalBarrelCollection`). |
 | `settings` | The evaluator's settings. A quantity is written `{value: 70, unit: keV}`. |
-| `inputs` | For a [combined evaluator](../guides/combine-samples.md): input → `{sample or samples, evaluator or stage}`; an evaluator that measures the candidate is named without a sample: `{evaluator: NAME}`. Excludes `stage` and `samples`; `collections` are those its `Events` read. |
+| `inputs` | For a [combined evaluator](../guides/combine-samples.md): input → `{sample or samples}` for its `Events`, with `evaluator: NAME` for its `Results`; an evaluator that measures the candidate is named without a sample: `{evaluator: NAME}`. Excludes `stage` and `samples`; `collections` are those its `Events` read. |
 | `required` | `true`: the candidate is invalid if this evaluation does not succeed, even though no objective reads it (a geometry check). |
 | `timeout` | Seconds each evaluation may take. |
 | `data` | Name → file or directory the evaluator reads besides its stage (a calibration, a model). Identified by content and handed over as `self.data` ([example](../guides/write-an-evaluator.md#files-it-reads)). |
