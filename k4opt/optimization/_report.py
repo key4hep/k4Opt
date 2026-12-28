@@ -119,11 +119,13 @@ def render_preview(preview: Preview, out: TextIO) -> None:
 
 def render_outcome(outcome: RunOutcome, out: TextIO) -> None:
     """What ``k4opt evaluate`` prints of an evaluated candidate: its values, status, each
-    evaluation and its metrics, the events read of each sample, what was supplied, its geometry,
-    memory and where its summary and files are."""
+    evaluation and what it measured, the events read of each sample, what was supplied, its
+    geometry, memory and where its summary and files are."""
     candidate = outcome.candidate
     evaluations = outcome.summary["evaluations"]  # of the candidate, with what their roles read
     assert isinstance(evaluations, Mapping)
+    implementations = outcome.summary["implementations"]
+    assert isinstance(implementations, Mapping)
     values, problem = outcome.summary["candidate"], outcome.summary["problem"]
     assert isinstance(values, Mapping)
     assert isinstance(problem, Mapping)
@@ -150,10 +152,13 @@ def render_outcome(outcome: RunOutcome, out: TextIO) -> None:
         if task.id.sample is None and (roles := evaluations[task.id.name]["roles"]):
             reads = "; ".join(f"{role} {', '.join(items)}" for role, items in roles.items())
             print(f"roles:       {reads}", file=out)
+        declared = implementations[task.id.name]["metrics"] or ()
+        metrics = {entry["metric"] for entry in declared}
         for m in result.measurements:
+            kind = "metric:" if m.metric in metrics else "diagnostic:"
             error = "" if m.uncertainty is None else f" ± {m.uncertainty:.6g}"
             unit = f" [{m.unit}]"
-            print(f"metric:      {m.metric} = {m.value:.6g}{error}{unit}", file=out)
+            print(f"{kind:<13}{m.metric} = {m.value:.6g}{error}{unit}", file=out)
     for sample, (read, requested) in outcome.events.items():
         print(f"events:      {sample}: {read} of {requested}", file=out)
     stages = candidate.plan.of(Kind.STAGE)

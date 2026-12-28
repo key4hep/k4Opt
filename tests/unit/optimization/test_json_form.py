@@ -25,7 +25,7 @@ from tests.support.common import git, requires_git
 from tests.support.evaluators import trade_off
 from tests.support.problems import ABOUT
 from tests.support.studies import optimize_problem
-from tests.unit.optimization.conftest import left_running
+from tests.unit.optimization.conftest import evaluator_from, left_running
 
 
 def run(problem: Path, output: Path, trials: int) -> None:
@@ -116,6 +116,35 @@ def test_a_study_reads_back_from_its_json_form_as_it_is(
     assert back.to_json() == study.to_json()  # the same form again
     for ours, theirs in zip(study.trials, back.trials, strict=True):
         assert (theirs.tasks, theirs.measurements) == (ours.tasks, ours.measurements)
+
+
+def test_diagnostics_that_differ_between_trials_read_back(
+    tmp_path: Path, write_problem: Callable[..., Path]
+) -> None:
+    source = """
+        from k4opt.evaluation import Evaluator, Result, Value
+
+        class Probe(Evaluator):
+            name, version = "test.trade_off", "1"
+            settings = {"x": float}
+            metrics = {"a": "mm", "b": "1/mm"}
+
+            def evaluate(self, request):
+                x = request.settings["x"]
+                name, unit = ("low", "GeV") if x < 500 else ("high", "MeV")
+                return Result({"a": x, "b": 1 / x}, diagnostics={name: Value(x, 1, unit=unit)})
+    """
+    probe = evaluator_from(tmp_path / "e", "diagnosing", source)
+    optimize_problem(write_problem(), [probe], tmp_path / "s", trials=8, seed=1)
+    study = load_results(tmp_path / "s")  # from each summary.json, checked
+    found = {
+        (m.metric, m.unit)
+        for trial in study.trials
+        for m in trial.tasks["test.trade_off"].measurements[2:]
+    }
+    assert found == {("low", "GeV"), ("high", "MeV")}
+    again = StudyResults.from_dict(json.loads(study.to_json()))
+    assert [t.tasks for t in again.trials] == [t.tasks for t in study.trials]
 
 
 def test_the_tasks_of_a_trial_read_back_in_plan_order_whatever_the_order_of_their_keys(

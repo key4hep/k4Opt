@@ -1,10 +1,10 @@
 """Immutable request and result models of the evaluation contract.
 
-An evaluator receives one :class:`EvaluationRequest` and returns one
-:class:`EvaluationResult` made of :class:`Measurement` objects and named artifacts. The
-models check what the contract promises (finite numbers, nonnegative uncertainty,
-nonblank names, unique metrics) and nothing about scientific meaning, files on disk or
-the search domain. Nested caller-owned data is copied on construction.
+An evaluator receives one :class:`EvaluationRequest`; k4opt makes one :class:`EvaluationResult`,
+of :class:`Measurement` objects and named artifacts, of what it returns
+(:mod:`k4opt.evaluation.results`). The models check what the contract promises (finite
+numbers, nonnegative uncertainty, nonblank names, unique metrics) and nothing about scientific
+meaning, files on disk or the search domain. Nested caller-owned data is copied on construction.
 """
 
 from __future__ import annotations

@@ -134,14 +134,15 @@ Return a `Result` to record more than the metrics, or to return files:
 ```python
 return Result(
     {"ecal.cells": Mean(cells)},
-    diagnostics={"energy_layer_1": Mean(energies, unit="GeV")},
+    diagnostics={"energy_layer_1": Mean(energies, unit="GeV"), "fit_chi2": Value(9.5, unit="1")},
     artifacts={"histogram": request.workdir / "histogram.json"},
 )
 ```
 
-A diagnostic is any other value, with its own unit (`"1"` for a plain number; an `Efficiency` needs
-none). It may differ from candidate to candidate, such as one value for each layer. It is saved in the
-record of the trial, but it cannot be an objective, a limit or the input of another evaluator.
+A diagnostic is any other `Value`, `Mean` or `Efficiency`. A `Value` and a `Mean` need their `unit`
+here, `"1"` if there is none. Diagnostics may differ from candidate to candidate, such as one value
+for each layer. They are saved in the record of the trial, but cannot be an objective, a limit or the
+input of another evaluator.
 
 ### Status
 

@@ -68,6 +68,29 @@ def test_command_prints_the_result_and_exits_zero(
     assert err.startswith(f"k4opt: warning: {UNEXPECTED}")  # printed before anything ran
 
 
+def test_the_command_tells_diagnostics_from_metrics(
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    source = tmp_path / "layers.py"
+    source.write_text(
+        "from k4opt.evaluation import Collection, Evaluator, Result, Value\n\n\n"
+        "class Layers(Evaluator):\n"
+        '    name, version, stage = "test.cell_count", "1", "simulation"\n'
+        '    collections = {"hits": Collection("SimCalorimeterHit")}\n'
+        '    metrics = {"ecal_barrel.mean_hit_cells": "1"}\n\n'
+        "    def evaluate(self, request):\n"
+        '        layers = {"layer_1": Value(2, 0.5, unit="GeV")}\n'
+        '        return Result({"ecal_barrel.mean_hit_cells": 3}, diagnostics=layers)\n'
+    )
+    argv = ["evaluate", str(evaluation_study(problem_file)), "--param", f"{RADIUS}=450"]
+    argv += ["--evaluator", f"test.cell_count={source}:Layers", "--output", str(tmp_path / "a")]
+    out, err = io.StringIO(), io.StringIO()
+    assert main(argv, stdout=out, stderr=err) == 0, err.getvalue()
+    assert (
+        "metric:      ecal_barrel.mean_hit_cells = 3 [1]\ndiagnostic:  layer_1 = 2 ± 0.5 [GeV]\n"
+    ) in out.getvalue()
+
+
 def test_a_dry_run_shows_what_the_candidate_sets_and_runs_nothing(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:

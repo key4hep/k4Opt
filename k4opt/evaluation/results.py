@@ -58,7 +58,10 @@ class Efficiency:
 
 
 type Values = Mapping[str, int | float | Value | Mean | Efficiency]
-"""Values by name."""
+"""Metrics by name; the class declares their units."""
+
+type Diagnostics = Mapping[str, Value | Mean | Efficiency]
+"""Diagnostics by name, each with its own unit, which a plain number has no place for."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,7 +73,7 @@ class Result:
     are the declared files, by name, written in ``request.workdir``."""
 
     values: Values = field(default_factory=lambda: FrozenMap({}))
-    diagnostics: Values = field(default_factory=lambda: FrozenMap({}), kw_only=True)
+    diagnostics: Diagnostics = field(default_factory=lambda: FrozenMap({}), kw_only=True)
     artifacts: Mapping[str, Path] = field(default_factory=lambda: FrozenMap({}), kw_only=True)
 
     def __post_init__(self) -> None:
@@ -93,30 +96,39 @@ def conclude(
     if isinstance(returned, Mapping):
         returned = Result(returned)
     if not isinstance(returned, Result):
-        raise EvaluationContractError(
-            "evaluate() must return {metric: value} or a Result, got "
-            f"{type(returned).__name__}; end an evaluation without a usable result with "
-            "self.invalid('...') or self.fail('...')"
+        what = (
+            "evaluate() must return" if invalid is None else "the result of self.invalid() must be"
         )
+        raise EvaluationContractError(
+            f"{what} {{metric: value}} or a Result, got {type(returned).__name__}; end "
+            "an evaluation without a usable result with self.invalid('...') or self.fail('...')"
+        )
+    said = "evaluate() returned" if invalid is None else "self.invalid() was given"
     values, diagnostics = returned.values, returned.diagnostics
     unknown = [name for name in values if name not in metrics]
+    # a result the evaluator itself calls invalid may lack metrics
+    absent = [name for name in metrics if name not in values] if invalid is None else []
     if unknown:
-        absent = [name for name in metrics if name not in values]
         raise EvaluationContractError(
-            f"evaluate() returned {_quoted(unknown)}, which the class does not declare"
+            f"{said} {_quoted(unknown)}, which the class does not declare"
             + (f", and not {_quoted(absent)}, which it does" if absent else "")
             + ". Correct the name, add it to metrics, or return it under diagnostics"
         )
     both = [name for name in diagnostics if name in metrics]
     if both:
         raise EvaluationContractError(
-            f"evaluate() returned {_quoted(both)} under diagnostics, but the class declares it "
+            f"{said} {_quoted(both)} under diagnostics, but the class declares it "
             "as a metric; return it with the values"
         )
     measured = {name: _measured(name, given, metrics[name]) for name, given in values.items()}
     empty = [name for name, measurement in measured.items() if measurement is None]
     if invalid is None and empty:
-        invalid = f"{', '.join(empty)}: no events to average"
+        if absent:  # the evaluator's mistake, which no selection excuses
+            raise EvaluationContractError(
+                f"evaluate() did not return {_quoted(absent)}, which the class declares; return "
+                "every metric, or end the evaluation with self.invalid('...')"
+            )
+        invalid = f"{', '.join(empty)}: no events to measure"
     more = [_measured(name, given, None) for name, given in diagnostics.items()]
     measurements = [m for m in (*measured.values(), *more) if m is not None]
     if invalid is None:
@@ -149,12 +161,13 @@ def _measured(name: str, given: object, declared: str | None) -> Measurement | N
         raise EvaluationContractError(_uncombined(name, given))
     else:  # a number; Measurement refuses anything else
         combined = Value(given)  # type: ignore[arg-type]
-    if combined is None:
-        return None
     if unit is None:
         raise EvaluationContractError(
             f"diagnostic {name!r} needs its unit: Value(..., unit='GeV'), '1' for a plain number"
         )
+    if combined is None:
+        Measurement(name, 0, unit)  # its name and unit are checked all the same
+        return None
     return Measurement(name, combined.value, unit, combined.uncertainty)
 
 
