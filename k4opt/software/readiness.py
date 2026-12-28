@@ -585,7 +585,7 @@ def requirements(
             )
     found.append(_k4opt(identity, document, store, at))
     for name, entry in (document.get("evaluators") or {}).items():
-        found.append(_evaluator(name, entry, identity, store, at))
+        found.append(_evaluator(name, entry, store, at))
     for r in found:
         if r.kind in ("package", "code") and r.used_by and r.unproven:
             gaps.add(f"{r.label}: {_unproven(r)}", f"{public_name(r.entry or {})}: {_unproven(r)}")
@@ -1150,10 +1150,7 @@ def _k4opt(
     )
 
 
-def _evaluator(
-    name: str, entry: Mapping[str, Any], identity: Mapping[str, Any], store: Store, at: str
-) -> Requirement:
-    version = ((identity.get("implementations") or {}).get(name) or {}).get("version")
+def _evaluator(name: str, entry: Mapping[str, Any], store: Store, at: str) -> Requirement:
     files = entry.get("files") or {}
     checks = tuple(
         _kept_check(store, at, str(file), kept.get("kept"), kept.get("sha256"))
@@ -1166,7 +1163,7 @@ def _evaluator(
     return Requirement(
         f"evaluator:{name}",
         "evaluator",
-        f"{name} v{version}",
+        name,
         f"{len(files)} files, kept",
         source={"sha256": entry.get("sha256")},
         checks=checks,

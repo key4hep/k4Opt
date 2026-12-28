@@ -365,7 +365,7 @@ def test_an_evaluator_module_not_kept_blocks_a_rerun(tmp_path: Path, stack: Path
     evaluator = tmp_path / "ev.py"
     evaluator.write_text("from helper import f\n")
     sha256 = hashlib.sha256(evaluator.read_bytes()).hexdigest()
-    implementation = {"version": "1", "source": {"path": str(evaluator), "sha256": sha256}}
+    implementation = {"source": {"path": str(evaluator), "sha256": sha256}}
     implementation["source"]["helpers"] = {"helper.py": "0" * 64}  # type: ignore[index]
     identity = {**IDENTITY, "implementations": {"e": implementation}}
     software = Software.now({"KEY4HEP_STACK": str(stack)}, site=[])
@@ -373,6 +373,7 @@ def test_an_evaluator_module_not_kept_blocks_a_rerun(tmp_path: Path, stack: Path
     readiness = requirements(tmp_path / "study", identity, [summary()])
     assert readiness.status == BLOCKED
     evaluator_requirement = next(r for r in readiness.requirements if r.kind == "evaluator")
+    assert evaluator_requirement.label == "e"
     assert [c.state for c in evaluator_requirement.checks] == ["available", "gone"]
 
 

@@ -93,12 +93,12 @@ def test_a_rerun_says_how_to_get_the_geometry_the_evaluators_and_k4opt() -> None
         id="geometry", kind="geometry", label="C/d.xml", identified="4 files, kept", facts={}
     )
     evaluator = _requirement(
-        id="evaluator:mine", kind="evaluator", label="mine v1", access="on request", facts={}
+        id="evaluator:mine", kind="evaluator", label="mine", access="on request", facts={}
     )
     k4opt = _requirement(id="k4opt", kind="k4opt", label="k4opt 0.1", facts={"commit": "a" * 40})
     steps = "\n".join(rerun_steps(_sheet(_base(), geometry, evaluator, k4opt)))
     assert "Restore the geometry C/d.xml (published here) and set K4GEO to it" in steps
-    assert "Get the evaluator mine v1 (ask the author)" in steps
+    assert "Get the evaluator mine (ask the author)" in steps
     assert f"Use k4opt at commit {'a' * 12}" in steps
 
 
