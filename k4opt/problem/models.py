@@ -681,6 +681,15 @@ class ProblemSpec:
                 "has both set and changes; move what set writes into changes, with a title",
             )
         _check_changes(self.geometry_changes)
+        folded: dict[str, str] = {}  # run directories may be on a file system that folds case
+        for name in self.bindings:
+            if (other := folded.get(name.casefold())) is not None:
+                raise _fail(
+                    f"evaluators.{name}",
+                    f"must differ from {other!r} in more than case, which run directories may not "
+                    "tell apart",
+                )
+            folded[name.casefold()] = name
         for sample in self.samples.values():
             for stage in sample.stages.values():
                 if stage.events is not None or stage.seed is not None or stage.edits:

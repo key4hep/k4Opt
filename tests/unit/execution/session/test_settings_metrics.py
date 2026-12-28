@@ -74,6 +74,32 @@ def test_a_metric_the_settings_declare_can_be_an_objective(
     assert {"metric": "at_45p6gev", "unit": "%"} in declared
 
 
+def test_two_bindings_of_one_class_declare_the_metrics_of_their_own_settings(
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    doc = yaml.safe_load(problem_file.read_text())
+    doc["evaluators"] |= {
+        "low": {"settings": {"energies": [10]}},
+        "high": {"settings": {"energies": [20]}},
+    }
+    problem_file.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    classes = {"test.cell_count": cell_count(), "low": AtEnergies, "high": AtEnergies}
+
+    def judge(binding: str) -> Any:
+        return judged(problem_file, [objective("at_20gev") | {"evaluator": binding}])
+
+    with pytest.raises(EvaluationContractError, match=r"'low' does not measure at_20gev"):
+        EvaluationSession.open(problem_file, classes, judgings=[judge("low")])
+    with EvaluationSession.open(problem_file, classes, judgings=[judge("high")]) as session:
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        CheckedRecord.from_summary(session.spec, dict(outcome.summary))
+    declared = {
+        binding: [m["metric"] for m in outcome.summary["implementations"][binding]["metrics"]]
+        for binding in ("low", "high")
+    }
+    assert declared == {"low": ["total", "at_10gev"], "high": ["total", "at_20gev"]}
+
+
 def test_a_metric_the_settings_do_not_declare_is_refused(
     problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:

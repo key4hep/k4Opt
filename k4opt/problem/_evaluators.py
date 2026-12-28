@@ -68,20 +68,12 @@ def _evaluators(raw: object, samples: list[str]) -> tuple[EvaluatorSpec, ...]:
     if not m:
         raise _fail("evaluators", "must bind at least one evaluator")
     evaluators: list[EvaluatorSpec] = []
-    folded: dict[str, str] = {}  # run directories may be on a file system that folds case
     for binding, item in m.items():
         path = f"evaluators.{binding}"
         _name(binding, "evaluators")
         if binding in RESERVED_NAMES:
             reserved = ", ".join(RESERVED_NAMES)
             raise _fail(path, f"{binding!r} names a step k4opt runs itself; reserved: {reserved}")
-        if binding.casefold() in folded:
-            raise _fail(
-                path,
-                f"{binding!r} differs only in case from {folded[binding.casefold()]!r}, which run "
-                "directories may not tell apart",
-            )
-        folded[binding.casefold()] = binding
         evaluators.append(_binding(binding, item, path, samples))
     for entry in evaluators:  # once all are known: a role may read a later one
         _check_roles(entry, f"evaluators.{entry.binding}.roles", evaluators, samples)
