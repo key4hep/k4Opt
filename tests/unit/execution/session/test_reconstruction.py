@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import shutil
@@ -15,6 +16,7 @@ import yaml
 from k4opt.evaluation import EvaluationContractError, edm4hep
 from k4opt.execution import EvaluationSession, ProvenanceError, Rejected, RunError
 from k4opt.k4run import properties
+from k4opt.problem import Statistics
 from k4opt.problem.statistics import stage_seed
 from k4opt.record import SUMMARY_NAME, CheckedRecord
 from tests.support import simulation, stack
@@ -112,6 +114,32 @@ def test_the_reconstruction_runs_on_the_candidate_s_geometry_and_simulation(
     assert programs["ddsim"]["path"] == simulation.DDSIM
     (measured,) = summary["samples"]["gamma"]["evaluations"]["test.reco_cells"]["measurements"]
     assert measured["metric"] == "ecal_barrel.mean_hit_cells"
+
+
+@pytest.mark.parametrize(("events", "simulations"), [((3, 3), 1), ((3, 2), 2)])
+def test_two_reconstructions_of_the_same_events_share_the_simulation(
+    tmp_path: Path,
+    reco_file: Path,
+    fake: simulation.FakeDdsim,
+    events: tuple[int, int],
+    simulations: int,
+) -> None:
+    doc = yaml.safe_load(reco_file.read_text())
+    tuned = copy.deepcopy(doc["samples"]["gamma"])
+    tuned["reconstruction"]["cms"] = 240
+    doc["samples"]["tuned"] = tuned
+    doc["evaluators"]["test.reco_cells"]["samples"] = ["gamma", "tuned"]
+    reco_file.write_text(yaml.safe_dump(doc))
+    given = Statistics(SEED, dict(zip(("gamma", "tuned"), events, strict=True)))
+    with EvaluationSession.open(reco_file, {"test.reco_cells": reco_cells()}) as session:
+        assert not [w for w in session.warnings if "identical stages" in w]
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", given)
+    assert len(fake.calls) == simulations
+    if simulations == 1:  # (the fake file of the other holds one event too many)
+        assert outcome.candidate.status == "valid"
+        stages = [outcome.summary["samples"][name]["stages"] for name in ("gamma", "tuned")]
+        assert ["reused" in each["simulation"] for each in stages].count(True) == 1
+        assert not [each for each in stages if "reused" in each["reconstruction"]]
 
 
 def test_a_reconstruction_draws_new_random_numbers_for_a_replicate(

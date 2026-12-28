@@ -49,7 +49,11 @@ values for such a comparison can be written by an evaluator as an artifact.
 
 Two samples with the same particle gun get the same particles, event by event. Use this to compare
 two physics lists, or two reconstructions, on the same particles: the difference is more precise.
-Their results are correlated, so do not combine them as if they were independent.
+Their results are correlated, so do not combine them as if they were independent. Two samples whose
+guns differ only in a value that parameters set, such as their energies, are correlated too.
+
+For independent events of one gun, for example to calibrate on one part and to measure on the other,
+use one larger sample and split it in the evaluator.
 
 If the samples also have the same `simulation` and number of events, k4Opt
 [simulates them once](reuse.md).

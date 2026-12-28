@@ -252,7 +252,7 @@ def _identical(spec: ProblemSpec, evaluators: Sequence[_Bound]) -> tuple[str, ..
         if stages in first:
             warnings[
                 f"samples {first[stages]} and {name} have identical stages: they measure the same "
-                "events"
+                "events, not independent ones"
             ] = None
         else:
             first[stages] = name

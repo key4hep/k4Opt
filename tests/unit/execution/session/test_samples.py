@@ -509,8 +509,8 @@ def test_samples_with_identical_stages_are_a_warning_and_simulated_once(
     two_samples(problem_file, **doc["samples"]["gamma"])
     session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
     assert (
-        "samples gamma and pion have identical stages: they measure the same events"
-        in session.warnings
+        "samples gamma and pion have identical stages: they measure the same events, "
+        "not independent ones" in session.warnings
     )
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert len(fake.calls) == 1
@@ -541,8 +541,8 @@ def test_samples_alike_but_for_the_parameter_that_sets_an_option_are_no_warning(
     problem_file.write_text(yaml.safe_dump(doc))
     session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
     assert (
-        "samples gamma and pion have identical stages: they measure the same events"
-        in session.warnings
+        "samples gamma and pion have identical stages: they measure the same events, "
+        "not independent ones" in session.warnings
     )
 
 
