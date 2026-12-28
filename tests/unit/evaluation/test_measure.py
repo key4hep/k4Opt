@@ -137,7 +137,7 @@ class Score(Evaluator):
     geometry = Geometry()
     table: Path
     metrics = {"score": "1"}
-    artifacts = {"summary": "what was read"}
+    artifacts = ("summary",)
 
     def evaluate(self) -> Any:
         assert self.geometry.name == "det.xml" and self.table.is_absolute()
@@ -267,7 +267,7 @@ def test_the_files_of_a_result_are_those_the_class_declares(tmp_path: Path) -> N
         name, version = "demo.lost", "1"
         kind: str
         metrics = {"n": "1"}
-        artifacts = {"table": "a table"}
+        artifacts = ("table",)
 
         def evaluate(self) -> Any:
             return Result({"n": 1}, artifacts={self.kind: self.workdir / "table"})

@@ -8,7 +8,7 @@ the readout.
 ## The class
 
 ```python title="examples/workspace/evaluators/hottest_cell.py"
---8<-- "examples/workspace/evaluators/hottest_cell.py:8:"
+--8<-- "examples/workspace/evaluators/hottest_cell.py:7:"
 ```
 
 - `name` and `version` identify the measurement. Change the version when the definition of a
@@ -17,9 +17,7 @@ the readout.
   of each event the hits. k4opt runs the simulation first; the evaluator never starts ddsim itself.
   The problem says what the collection of hits is called, so the same code serves other detectors.
 - `metrics` declares each metric with its unit (`"1"` for a ratio). A study can only optimize
-  or limit declared metrics, and every value is recorded with this unit. `Metric(unit, about=...)`
-  also says what the metric is, which Studio shows to those who look at your study. For a metric
-  that needs no words, write the unit alone.
+  or limit declared metrics, and every value is recorded with this unit.
 - `for event in self.events` gives one event at a time, with each declared collection as an
   attribute (`event.hits`).
 - `Mean(...)` reports the mean of one number per event, with the standard error of the mean.
@@ -97,18 +95,30 @@ from k4opt.evaluation import Setting
 class CellCount(Evaluator):
     ...
     # in the problem: threshold: {value: 70, unit: keV}
-    threshold: float = Setting(unit="GeV", min=0, about="Energy above which a cell fires")
+    threshold: float = Setting(unit="GeV", min=0)
     layers: int = 40  # 40 unless the problem gives another
 
     def evaluate(self):
         ...  # self.threshold is 7e-05
 ```
 
-`about` says what to put there, and k4opt repeats it when the setting is missing. `min`, `max` and
-`above` are limits, checked before anything runs.
+`min`, `max` and `above` are limits, checked before anything runs.
 
 A parameter can be bound to a setting, so a threshold can be optimized with the geometry
 ([Parameters and bindings](../concepts/parameters.md)).
+
+## Describe it for others
+
+What the numbers mean in words goes into a Markdown file of the same name beside the Python file. It is
+optional. Studio shows its first paragraph and the lines of the metrics with your study:
+
+```markdown title="examples/workspace/evaluators/hottest_cell.md"
+--8<-- "examples/workspace/evaluators/hottest_cell.md"
+```
+
+You can change it at any time: it is no part of the measurement, so a study still resumes. A name the
+class does not have gives a warning when a study starts. The reference lists
+[what it can hold](../reference/evaluator-api.md#description).
 
 ## Files it reads
 

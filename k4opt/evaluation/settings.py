@@ -3,7 +3,7 @@
 ::
 
     class Hits(Evaluator):
-        threshold: float = Setting(unit="GeV", above=0, about="Energy above which a cell fires")
+        threshold: float = Setting(unit="GeV", above=0)
         layers: int = 11
 
 declares a setting that the problem or a parameter must give, and one it may give. An instance has
@@ -32,7 +32,6 @@ from typing import Any, Literal, overload
 
 from k4opt.evaluation import units
 from k4opt.evaluation.errors import EvaluationContractError
-from k4opt.evaluation.inputs import check_about
 from k4opt.frozen import FrozenMap, Json
 
 _LIMITS: Mapping[str, tuple[str, Any]] = {
@@ -58,7 +57,6 @@ def Setting[T](
     min: float | None = None,
     max: float | None = None,
     above: float | None = None,
-    about: str | None = None,
 ) -> T: ...
 @overload
 def Setting(
@@ -67,7 +65,6 @@ def Setting(
     min: float | None = None,
     max: float | None = None,
     above: float | None = None,
-    about: str | None = None,
 ) -> Any: ...
 def Setting(  # noqa: N802 - as a class
     default: Any = dataclasses.MISSING,
@@ -76,25 +73,24 @@ def Setting(  # noqa: N802 - as a class
     min: float | None = None,
     max: float | None = None,
     above: float | None = None,
-    about: str | None = None,
 ) -> Any:
     """A setting with more to say than its type and default: ``x: float = Setting(unit="GeV")``.
 
     Without ``default`` the problem or a parameter must give it. With ``unit``, an energy, length,
     angle or time, the problem writes ``{value: 70, unit: keV}`` in any unit of that kind, and the
     evaluator gets the number in ``unit``. ``min``, ``max`` and ``above`` are limits in ``unit``,
-    of each number where there are several. ``about`` says what it is to whoever must give it.
+    of each number where there are several.
     """
     if isinstance(default, Mapping):
         default = FrozenMap(default)  # what a dataclass takes as a default: nothing can change it
-    said = {"unit": unit, "min": min, "above": above, "max": max, "about": about}
+    said = {"unit": unit, "min": min, "above": above, "max": max}
     return dataclasses.field(default=default, metadata=said)
 
 
 @dataclass(frozen=True, slots=True)
 class SettingSpec:
     """What a class declares of one setting: its ``type``, whether it is ``required`` or else its
-    ``default``, its ``unit``, ``limits`` (``min``, ``max``, ``above``) and ``about``."""
+    ``default``, its ``unit`` and ``limits`` (``min``, ``max``, ``above``)."""
 
     name: str
     type: Any
@@ -102,7 +98,6 @@ class SettingSpec:
     default: Any = None
     unit: str | None = None
     limits: Mapping[str, float] = FrozenMap({})
-    about: str | None = None
 
     @property
     def kind(self) -> str:
@@ -128,7 +123,7 @@ class SettingSpec:
     def read(self, given: Json, where: str) -> Any:
         """``given``, as the problem writes it, as the evaluator gets it, but for a path, which
         stays the text it is. Raises :class:`EvaluationContractError`, with ``where`` it is."""
-        at = f"{where}.{self.name}" + (f" ({self.about})" if self.about else "")
+        at = f"{where}.{self.name}"
         if self.unit is not None and given is not None:
             given = self._converted(given, at)
         value = _typed(self.type, given, at)
@@ -271,13 +266,12 @@ def _spec(label: str, field: dataclasses.Field[Any], kind: Any) -> SettingSpec:
     """The setting ``field`` declares, whose own mistakes are the evaluator's."""
     at = f"{label}.{field.name}"
     said = {key: value for key, value in field.metadata.items() if value is not None}
-    unit, about = said.pop("unit", None), said.pop("about", None)
+    unit = said.pop("unit", None)
     if not _is_supported(kind):
         raise EvaluationContractError(
             f"{at}: a setting cannot be {kind!r}; use bool, int, float, str or a Literal of them, "
             "each also as T | None, tuple[T, ...] or Mapping[str, T], or Path or Path | None"
         )
-    check_about(at, about)
     if unit is not None and (not isinstance(unit, str) or units.dimension(unit) is None):
         known = ", ".join(each for name in units.DIMENSIONS for each in units.units(name))
         raise EvaluationContractError(f"{at}: unit must be one of {known}, got {unit!r}")
@@ -292,7 +286,7 @@ def _spec(label: str, field: dataclasses.Field[Any], kind: Any) -> SettingSpec:
     if said.get("min", -math.inf) > most or said.get("above", -math.inf) >= most:
         raise EvaluationContractError(f"{at}: no value is within its limits")
     required = field.default is dataclasses.MISSING
-    spec = SettingSpec(field.name, kind, required, None, unit, FrozenMap(said), about)
+    spec = SettingSpec(field.name, kind, required, None, unit, FrozenMap(said))
     if required:
         return spec
     given = field.default
@@ -332,7 +326,7 @@ def given_settings(
         if name not in declared:
             raise EvaluationContractError(_unknown(cls, name, declared))
     missing = [
-        name + (f" ({spec.about})" if spec.about else "")
+        name
         for name, spec in declared.items()
         if spec.required and name not in given and name not in varied
     ]

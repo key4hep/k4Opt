@@ -44,14 +44,6 @@ from k4opt.evaluation.models import (
 )
 from k4opt.frozen import FrozenMap, Json
 
-
-def check_about(what: str, about: object) -> None:
-    """Raise :class:`EvaluationContractError` unless ``about``, what ``what`` is in words, is text
-    or not given (``None``)."""
-    if about is not None and (not isinstance(about, str) or not about.strip()):
-        raise EvaluationContractError(f"{what}: about must be a text, got {about!r}")
-
-
 _ELEMENT = r"[A-Za-z_]\w*(?:::[A-Za-z_]\w*)?"
 _TYPE = re.compile(_ELEMENT)
 # EDM4hep's associations: podio::Link<From, To> (ReconstructedParticle to MCParticle, say)
@@ -71,13 +63,11 @@ class Collection:
     (podio's ``podio::Link<edm4hep::ReconstructedParticle,edm4hep::MCParticle>``), whose
     elements relate one of each (``getFrom()``, ``getTo()``, ``getWeight()``). The problem names
     the collection under ``collections:``, unless ``default`` names it
-    (``"MCParticles"``); the problem may still name another. ``about`` says what it is, for the
-    one who has to name it: ``"Hits of the calorimeter"``.
+    (``"MCParticles"``); the problem may still name another.
     """
 
     type: str
     default: str | None = None
-    about: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.type, str) or not (
@@ -91,7 +81,6 @@ class Collection:
             raise EvaluationContractError(
                 f"Collection: default must be a collection name, got {self.default!r}"
             )
-        check_about("Collection", self.about)
 
     @property
     def podio_type(self) -> str:
@@ -117,11 +106,8 @@ class Role:
     metrics: Mapping[str, str] = field(default_factory=lambda: FrozenMap({}))
     artifacts: tuple[str, ...] = ()
     stage: str | None = None
-    # not of the contract a record holds and is checked against
-    about: str | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
-        check_about("input", self.about)
         if not isinstance(self.many, bool):
             raise EvaluationContractError(f"many must be True or False, got {self.many!r}")
         if not isinstance(self.metrics, Mapping):
@@ -168,7 +154,6 @@ class Input[R]:
     """An input of an evaluator class; on an instance, what it reads."""
 
     name = ""
-    about: str | None = None
 
     def __set_name__(self, owner: type, name: str) -> None:
         if self.name not in ("", name):  # it would read what the problem gives the last one
@@ -205,7 +190,6 @@ class Events[R](Input[R]):
         stage: str,
         *,
         many: Literal[False] = False,
-        about: str | None = None,
         **collections: str | Collection,
     ) -> None: ...
     @overload
@@ -214,7 +198,6 @@ class Events[R](Input[R]):
         stage: str,
         *,
         many: Literal[True],
-        about: str | None = None,
         **collections: str | Collection,
     ) -> None: ...
     def __init__(
@@ -222,11 +205,10 @@ class Events[R](Input[R]):
         stage: str,
         *,
         many: bool = False,
-        about: str | None = None,
         **collections: str | Collection,
     ) -> None:
-        self.role = Role(many, stage=stage, about=about)
-        self.stage, self.many, self.about = stage, many, about
+        self.role = Role(many, stage=stage)
+        self.stage, self.many = stage, many
         self.collections: Mapping[str, Collection] = FrozenMap(
             {
                 name: each if isinstance(each, Collection) else Collection(each)
@@ -277,7 +259,6 @@ class Results[R](Input[R]):
         metrics: Mapping[str, str] = ...,
         artifacts: tuple[str, ...] = ...,
         many: Literal[False] = False,
-        about: str | None = None,
     ) -> None: ...
     @overload
     def __init__(
@@ -286,7 +267,6 @@ class Results[R](Input[R]):
         metrics: Mapping[str, str] = ...,
         artifacts: tuple[str, ...] = ...,
         many: Literal[True],
-        about: str | None = None,
     ) -> None: ...
     def __init__(
         self,
@@ -294,10 +274,9 @@ class Results[R](Input[R]):
         metrics: Mapping[str, str] = FrozenMap({}),
         artifacts: tuple[str, ...] = (),
         many: bool = False,
-        about: str | None = None,
     ) -> None:
-        self.role = Role(many, metrics, artifacts, about=about)
-        self.many, self.about = many, about
+        self.role = Role(many, metrics, artifacts)
+        self.many = many
 
     def read(self, given: Given) -> R:
         found = tuple(Evaluation(i, self.role, given.running) for i in given.roles[self.name])
@@ -306,10 +285,6 @@ class Results[R](Input[R]):
 
 class Geometry(Input[Path]):
     """The candidate's compact file, as a path."""
-
-    def __init__(self, *, about: str | None = None) -> None:
-        check_about("Geometry", about)
-        self.about = about
 
     def read(self, given: Given) -> Path:
         _only_running(given.running, f"self.{self.name}")

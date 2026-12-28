@@ -1375,12 +1375,12 @@ def linked(workdir: Path) -> dict[str, Path]:
         (lambda w: {"plot": w / "a"}, None, "no file it can read"),  # w / "a" is a directory
         (
             lambda w: {"plot": written(w / "plot.txt")},
-            {"histogram": "counts"},
+            ("histogram",),
             "returned the artifact\\(s\\) plot, which it does not declare; it declares histogram",
         ),
         (
             lambda w: {},
-            {"histogram": "counts"},
+            ("histogram",),
             "returned a valid result without its declared artifact\\(s\\) histogram",
         ),
     ],
@@ -1391,7 +1391,7 @@ def test_an_artifact_must_be_a_file_of_the_evaluation_and_as_declared(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     write: Any,
-    declared: dict[str, str] | None,
+    declared: tuple[str, ...] | None,
     message: str,
 ) -> None:
     simulation.install(monkeypatch)
@@ -1417,7 +1417,7 @@ def test_an_artifact_needs_a_directory_of_the_evaluation(
     simulation.install(monkeypatch, events_with(*[[1]] * requested))
 
     class Without(Reader):
-        artifacts = {"plot": "a plot"}
+        artifacts = ("plot",)
 
         def evaluate(self) -> Returned:
             plot = written(tmp_path / "p.txt")
@@ -1450,7 +1450,7 @@ def test_a_failed_result_need_not_return_its_declared_artifacts(
     simulation.install(monkeypatch)
 
     class Failing(Reader):
-        artifacts = {"histogram": "counts"}
+        artifacts = ("histogram",)
 
         def evaluate(self) -> Returned:
             raise EvaluationFailed("nothing to count")

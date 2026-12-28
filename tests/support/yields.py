@@ -17,7 +17,7 @@ class Yields(Evaluator):
     # an event is selected if its hits deposit at least min_energy
     min_energy: float = Setting(0.0, unit="GeV")
     metrics = {SELECTED: "1", GENERATED: "1"}
-    artifacts = {"histogram": "the energy each event deposited, in GeV: JSON [energy, ...]"}
+    artifacts = ("histogram",)  # the energy each event deposited, in GeV: JSON [energy, ...]
 
     def evaluate(self):
         energies = [sum(hit.getEnergy() for hit in event.hits) for event in self.events]

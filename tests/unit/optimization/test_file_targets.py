@@ -208,8 +208,10 @@ def test_the_identity_holds_where_each_value_is_and_tells_another_apart() -> Non
 def test_what_an_evaluator_says_in_words_is_not_its_identity() -> None:
     metric = {"metric": "rms", "unit": "mm"}
     entry = {"name": "e", "version": "1", "source": {"sha256": "s"}, "metrics": [metric]}
-    told = entry | {"title": "Width", "about": "How.", "metrics": [metric | {"about": "What."}]}
-    assert implementation(told) == implementation(entry)
+    told = entry | {
+        "description": {"title": "Width", "summary": "How.", "metrics": {"rms": "What."}}
+    }
+    assert implementation(told) == implementation(entry | {"description": None})
     for other in ({"metrics": [metric | {"unit": "cm"}]}, {"files": ["table"]}):
         assert implementation(entry | other) != implementation(entry)
 

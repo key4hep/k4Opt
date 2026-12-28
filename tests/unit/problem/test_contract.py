@@ -65,7 +65,7 @@ class Echo(Evaluator):
     version = "1"
     x: float = Setting(unit="mm")
     metrics: ClassVar[Any] = {ECHO: "1"}
-    artifacts: ClassVar[Any] = {"note": "what it measured"}
+    artifacts: ClassVar[Any] = ("note",)
     returned = ("note",)  # the artifacts it returns
 
     def evaluate(self) -> Returned:
@@ -142,11 +142,11 @@ CASES: dict[str, tuple[dict[str, Any], Callable[[dict[str, Any]], None]]] = {
         _set(f"{ECHOED}/measurements", []),
     ),
     "an artifact it does not declare": (
-        {"artifacts": {"plot": "a plot"}, "returned": ("note",)},
+        {"artifacts": ("plot",), "returned": ("note",)},
         _set(f"{DECLARED}/artifacts", ["plot"]),
     ),
     "a valid result without an artifact it declares": (
-        {"artifacts": {"note": "what it measured", "plot": "a plot"}},
+        {"artifacts": ("note", "plot")},
         _set(f"{DECLARED}/artifacts", ["note", "plot"]),
     ),
 }

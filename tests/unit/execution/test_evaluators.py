@@ -1273,10 +1273,9 @@ def combined_problem(doc: dict[str, Any], *entries: dict[str, Any]) -> ProblemSp
             "evaluator 'test.combiner': its inputs are signal; unknown extra",
         ),
         (
-            {"signal": Results(), "backgrounds": Results(many=True, about="Yields to reject")},
+            {"signal": Results(), "backgrounds": Results(many=True)},
             {"signal": SIGNAL},
-            "evaluator 'test.combiner': its inputs are signal, backgrounds; missing backgrounds "
-            "(backgrounds: Yields to reject)",
+            "evaluator 'test.combiner': its inputs are signal, backgrounds; missing backgrounds",
         ),
         (
             {"signal": Results()},

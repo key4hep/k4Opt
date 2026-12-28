@@ -429,7 +429,7 @@ def inventory(hub: Hub) -> Entry:
         each["added"] = hub.added.get(each["file"])
     code = {each["key"]: (each["file"], *each["helpers"]) for each in evaluators}
     samples, files = _samples(hub)
-    files.update(*code.values())
+    files.update(*code.values(), (each["page"] for each in evaluators if each["page"]))
     problems, studies = [], []
     for path in hub.files("problems", "*.yaml"):
         entry, read = _problem(hub, path, keys, code)

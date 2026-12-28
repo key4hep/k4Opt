@@ -361,25 +361,28 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
   for (const [name, value] of Object.entries(fields(study.implementations ?? {}, "evaluators"))) {
     const held = fields(value, `the evaluator ${name}`);
     if (typeof held.class === "string") classes.set(name, held.class);
-    const about = optional(held.about, `the description of ${name}`, text);
-    if (about !== null) abouts.set(name, about);
+    const words = fields(held.description ?? {}, `the description of ${name}`);
+    const summary = optional(words.summary, `the summary of ${name}`, text);
+    if (summary !== null) abouts.set(name, summary);
+    const said = fields(words.metrics ?? {}, `the described metrics of ${name}`);
     const source = fields(held.source ?? {}, `the source of ${name}`);
     const revision = fields(source.revision ?? {}, `the revision of ${name}`);
-    const said = (value: unknown) => (typeof value === "string" ? value : null);
+    const known = (value: unknown) => (typeof value === "string" ? value : null);
     sources.set(name, {
-      sha256: said(source.sha256),
+      sha256: known(source.sha256),
       helpers: Object.values(fields(source.helpers ?? {}, `the helpers of ${name}`)).map(String),
-      commit: said(revision.commit),
+      commit: known(revision.commit),
       isChanged: revision.dirty === true,
     });
     metrics.set(
       name,
       list(held.metrics ?? [], `the metrics of ${name}`).map((entry) => {
         const metric = fields(entry, `a metric of ${name}`);
+        const called = text(metric.metric, `a metric of ${name}`);
         return {
-          metric: text(metric.metric, `a metric of ${name}`),
+          metric: called,
           unit: unitOf(metric.unit),
-          about: optional(metric.about, `the description of a metric of ${name}`, text),
+          about: optional(said[called], `the description of ${called}`, text),
         };
       }),
     );

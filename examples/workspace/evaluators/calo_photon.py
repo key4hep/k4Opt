@@ -1,33 +1,15 @@
 """Example evaluator ``calo.photon``: how well the ECAL measures a photon's direction, and how
-many cells it fires doing so.
+many cells it fires doing so. ``calo_photon.md`` beside it says how, in words.
 
 A complete, working evaluator to copy from. It is not part of the k4opt package; a problem names
 it (``implementation: evaluators/calo_photon.py:CaloPhoton``), and the quickstart runs it::
 
     k4opt optimize examples/workspace/studies/quickstart.yaml --workers 2 --output runs/quickstart
-
-``Events("simulation")``: k4opt runs the problem's stages (the gun and ``ddsim``) first and hands
-over the EDM4hep file. In each event the photon is the one generated particle (generator status
-1); a photon that converted in the tracker reaches the calorimeter as an electron pair, and its
-event is left out. A cell *fires* when it holds at least ``threshold``.
-
-- ``simulation`` / ``ecal_barrel.fired_cells`` [1]: the number of fired cells per photon;
-- ``simulation`` / ``ecal_barrel.angular_residual`` [mrad]: the angle between the photon's true
-  direction and the line from its vertex to the center of the shower, each cell at its center,
-  which is how the cell size enters.
-
-The center of the shower is an average over the fired cells of its core, weighted by the logarithm
-of their energy (Awes et al., NIM A 311 (1992) 130). The core is where, seen from the vertex, most
-energy lies within ``CORE`` of one cell. An average over all cells would hide what the cell size
-does: a few cells far from the shower move it more than the size of the cells.
-
-Both are means over the photons with the standard error of the mean, statistical only. There is
-no noise, digitization or reconstruction, which would change both.
 """
 
 import numpy as np
 
-from k4opt.evaluation import Collection, Evaluator, Events, Mean, Metric, Setting
+from k4opt.evaluation import Collection, Evaluator, Events, Mean, Setting
 
 PHOTON = 22  # PDG code
 CORE = 20.0  # mm, the radius of the core of a shower, across the photon's direction
@@ -63,12 +45,6 @@ def shower_center(positions, energies):
 class CaloPhoton(Evaluator):
     # must match the name of an entry of evaluators in the problem file
     name = "calo.photon"
-    title = "Photon direction from the calorimeter"
-    # how it measures, for those who look at a study of it
-    about = (
-        "Compares the direction from the photon's vertex to the center of its shower with the "
-        "photon's true direction. Photons that convert in the tracker are left out."
-    )
     # must match the version of that entry
     version = "1"
     # the events it reads, from the file of a stage: k4opt runs the gun and ddsim first and checks
@@ -76,21 +52,14 @@ class CaloPhoton(Evaluator):
     # the problem names the calorimeter hits; the generated particles have a default name
     events = Events(
         "simulation",
-        hits=Collection("SimCalorimeterHit", about="Hits of the calorimeter"),
+        hits="SimCalorimeterHit",
         particles=Collection("MCParticle", default="MCParticles"),
     )
     # a setting of that entry, which the problem must give as it has no default. The problem writes
     # it with any energy unit; self.threshold is in GeV, the energy unit of EDM4hep
-    threshold: float = Setting(unit="GeV", min=0, about="Energy above which a cell fires")
-    # metric -> unit and what it is
-    metrics = {
-        "ecal_barrel.angular_residual": Metric(
-            "mrad", about="Mean angle between the measured and the true direction"
-        ),
-        "ecal_barrel.fired_cells": Metric(
-            "1", about="Mean number of cells per photon with at least the threshold energy"
-        ),
-    }
+    threshold: float = Setting(unit="GeV", min=0)
+    # metric -> unit
+    metrics = {"ecal_barrel.angular_residual": "mrad", "ecal_barrel.fired_cells": "1"}
 
     def evaluate(self):
         residuals, fired_cells = [], []

@@ -177,7 +177,7 @@ def pin(hub: Hub) -> str | None:
 
 
 def paragraphs(text: str) -> list[str]:
-    """The paragraphs of a docstring, each on one line, its literals written as in Markdown."""
+    """The paragraphs of a comment, each on one line, its literals written as in Markdown."""
     text = text.replace("``", "`")
     return [" ".join(p.split()) for p in re.split(r"\n\s*\n", text.strip()) if p.strip()]
 
@@ -195,22 +195,3 @@ def note(text: str) -> str | None:
 def first_sentence(text: str | None) -> str | None:
     """The first sentence of ``text``, which stands in for a title."""
     return re.split(r"(?<=[.?!])\s", text)[0].rstrip(".") if text else None
-
-
-def without_example(paragraph: str) -> str:
-    """``paragraph`` without the words that introduce a literal block, which is not shown."""
-    return re.sub(r"(^|(?<=[.?!])\s+)[^.?!]*::$", "", paragraph).strip()
-
-
-def applicability(docstring: str) -> str | None:
-    """Which detectors an evaluator says it applies to: its section ``Applicability``, or its
-    paragraph that starts with ``**For which`` or ``Works for``. No other text is taken for it."""
-    section = re.search(
-        r"^Applicability\n-+\n(.*?)(?=^[^\n]+\n(?:-{3,}|={3,})$|\Z)", docstring, re.M | re.S
-    )
-    if section:  # without its literal blocks, which hold settings, say
-        found = paragraphs(re.sub(r"(::\n)(?:[ \t]+.*\n|\n)+", r"\1\n", section[1]))
-    else:
-        marked = (p for p in paragraphs(docstring) if p.startswith(("**For which", "Works for")))
-        found = [next(marked, "")]
-    return "\n\n".join(p for p in map(without_example, found) if p) or None

@@ -28,7 +28,7 @@ from k4opt.evaluation import (
 class Tuned(Evaluator):
     name, version = "demo.tuned", "1"
 
-    threshold: float = Setting(unit="GeV", min=0, about="Energy of a hit")
+    threshold: float = Setting(unit="GeV", min=0)
     layers: int
     scale: float = 1
     field: str = "layer"
@@ -96,9 +96,7 @@ def test_what_a_setting_does_not_take_is_refused(changes: dict[str, Any], messag
 
 
 def test_a_setting_without_a_default_must_be_given_unless_a_parameter_sets_it() -> None:
-    with pytest.raises(
-        EvaluationContractError, match=r"threshold \(Energy of a hit\), layers must be given"
-    ):
+    with pytest.raises(EvaluationContractError, match=r"threshold, layers must be given"):
         given_settings(Tuned, {})
     assert "layers" not in given_settings(Tuned, {"threshold": GIVEN["threshold"]}, ["layers"])
 
@@ -121,11 +119,11 @@ def test_a_required_text_cannot_be_blank_but_an_optional_one_can(blank: str) -> 
 @pytest.mark.parametrize(
     ("value", "message"),
     [
-        (70, r"threshold \(Energy of a hit\) needs a unit, such as {value: 70, unit: GeV}; got 70"),
+        (70, r"threshold needs a unit, such as {value: 70, unit: GeV}; got 70"),
         ({"value": 70, "unit": "keV", "extra": 1}, "needs a unit"),
         ({"value": True, "unit": "keV"}, "must be a number, got True"),
         ({"value": math.inf, "unit": "keV"}, "must be a number, got inf"),
-        ({"value": 10**320, "unit": "keV"}, r"\(Energy of a hit\): too large to express in GeV"),
+        ({"value": 10**320, "unit": "keV"}, r"threshold: too large to express in GeV"),
         ({"value": 1e308, "unit": "TeV"}, "too large to express in GeV"),
         ({"value": 1e-300, "unit": "eV"}, "too small to express in GeV"),
         ({"value": 5e-324, "unit": "GeV"}, "too small to express in GeV"),
@@ -195,7 +193,6 @@ def declaring(**attributes: Any) -> type[Evaluator]:
         ((int, Setting(unit="mm")), "Odd.x: only a float, or a tuple of them, has a unit"),
         ((str, Setting(min=1)), "Odd.x: only a number has limits"),
         ((float, Setting(min="1")), "Odd.x: min must be a number"),  # type: ignore[call-overload]
-        ((int, Setting(about=" ")), "Odd.x: about must be a text"),
     ],
 )
 def test_a_setting_that_no_problem_could_give_is_the_evaluators_mistake(
@@ -223,7 +220,7 @@ def test_a_class_whose_settings_are_not_what_they_look_like_is_refused() -> None
             def __init__(self) -> None: ...
 
     class Limited(Evaluator):
-        cut: float = Setting(1.0, unit="GeV", above=0, about="a cut")
+        cut: float = Setting(1.0, unit="GeV", above=0)
 
     dropped = (
         r"Again\.cut has a unit or limits .* cut: \.\.\. = Setting\(2\.0, unit='GeV', above=0\)"
@@ -240,10 +237,10 @@ def test_a_class_whose_settings_are_not_what_they_look_like_is_refused() -> None
 
     assert declared_settings(Wider)["cut"].default == 2.0
 
-    with pytest.raises(EvaluationContractError, match=r"about is k4opt's own and no setting"):
+    with pytest.raises(EvaluationContractError, match=r"metrics is k4opt's own and no setting"):
 
         class Described(Evaluator):
-            about: str = "what it measures"
+            metrics: str = "cells"
 
     with pytest.raises(TypeError, match="unexpected keyword argument 'minimum'"):
         Setting(minimum=0)  # type: ignore[call-overload]

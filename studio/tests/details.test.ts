@@ -177,8 +177,10 @@ describe("what an evaluator says of itself", () => {
   const grid = read("grid");
   const told = structuredClone(grid);
   const held = told.study.implementations.pi0;
-  held.about = "Uses the pions <b>that</b> decayed into two photons.";
-  held.metrics[0].about = "Share of these pions with both photons found.";
+  held.description = {
+    summary: "Uses the pions <b>that</b> decayed into two photons.",
+    metrics: { "pi0.resolved": "Share of these pions with both photons found." },
+  };
   const evaluator = "0/pi0_50gev/pi0";
   const objective = [...keysOf(told)].find((key) => key.startsWith("0/objective")) ?? "";
 

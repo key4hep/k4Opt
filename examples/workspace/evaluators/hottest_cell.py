@@ -1,25 +1,17 @@
 """calo.hottest_cell: the share of a photon's ECAL barrel energy that its most energetic cell holds.
 
-The energy is what the cells record (the silicon of CLD's ECAL), summed over all cells of all
-layers. Coarser cells collect more of the shower core in one cell, so the share grows with the
-cell size. The guide "Write a performance metric" builds this evaluator step by step.
+hottest_cell.md says what it is in words. The guide "Write a performance metric" builds this
+evaluator step by step.
 """
 
-from k4opt.evaluation import Collection, Evaluator, Events, Mean, Metric
+from k4opt.evaluation import Evaluator, Events, Mean
 
 
 class HottestCell(Evaluator):
     name = "calo.hottest_cell"
     version = "1"
-    title = "Energy of the hottest cell"
-    events = Events(
-        "simulation", hits=Collection("SimCalorimeterHit", about="Hits of the calorimeter")
-    )
-    metrics = {
-        "ecal_barrel.hottest_cell_fraction": Metric(
-            "1", about="Mean share of the calorimeter energy that is in the hottest cell"
-        )
-    }
+    events = Events("simulation", hits="SimCalorimeterHit")
+    metrics = {"ecal_barrel.hottest_cell_fraction": "1"}
 
     def evaluate(self):
         fractions = []

@@ -1,29 +1,15 @@
 """Example evaluator ``pfo.pi0``: how often the particle flow reconstructs each of the two photons
-of a neutral pion as a photon of its own, and how many photons it finds.
+of a neutral pion as a photon of its own, and how many photons it finds. ``pfo_pi0.md`` beside it
+says how, in words.
 
 A complete, working evaluator that reads a reconstruction. It is not part of the k4opt package;
 a problem names it (``implementation: evaluators/pfo_pi0.py:PfoPi0``)::
 
     k4opt optimize examples/workspace/studies/cld-pi0-grid.yaml --workers 12 \\
         --output runs/cld-pi0-grid
-
-``Events("reconstruction")``: k4opt runs the gun, ``ddsim`` and the reconstruction (``k4run``)
-first. The evaluator reads the particle-flow objects (Pandora's), the generated particles and the
-links between them, and keeps the events whose pion decayed into two photons, neither converted
-in the tracker and each of at least ``min_energy``:
-
-- ``reconstruction`` / ``pi0.resolved`` [1]: the fraction of these events in which each generated
-  photon is the main origin of a reconstructed photon (PDG 22) of at least ``min_energy`` of its
-  own. The main origin of a reconstructed photon is the generated photon that deposited most of
-  its calorimeter energy, so split showers are not rewarded;
-- ``reconstruction`` / ``pi0.photons`` [1]: the mean number of reconstructed photons of at least
-  ``min_energy`` per event.
-
-It measures the reconstruction as configured, not the cells alone: Pandora's settings were tuned
-for CLD's cells. It is a demonstration, not a validated pi0 identification.
 """
 
-from k4opt.evaluation import Collection, Efficiency, Evaluator, Events, Mean, Metric, Setting
+from k4opt.evaluation import Collection, Efficiency, Evaluator, Events, Mean, Setting
 
 PHOTON, PI0 = 22, 111  # PDG codes
 
@@ -72,30 +58,17 @@ def main_origin(shares):
 class PfoPi0(Evaluator):
     name = "pfo.pi0"
     version = "1"
-    title = "Photons resolved from neutral pions"
-    about = (
-        "Uses the pions that decayed into two photons, neither converted in the tracker and each "
-        "of at least the minimum energy."
-    )
     # the particle-flow objects the problem names; the generated particles and the links between
     # the two, which CLD's reconstruction writes under these names
     events = Events(
         "reconstruction",
-        pfos=Collection("ReconstructedParticle", about="Particle-flow objects"),
+        pfos="ReconstructedParticle",
         particles=Collection("MCParticle", default="MCParticles"),
         links=Collection("Link<ReconstructedParticle,MCParticle>", default="RecoMCTruthLink"),
     )
     # a photon below this energy, generated or reconstructed, is not one of the pair asked about
-    min_energy: float = Setting(unit="GeV", min=0, about="Photons below this energy are left out")
-    metrics = {
-        "pi0.resolved": Metric(
-            "1",
-            about="Share of these pions with a reconstructed photon for each of the two photons",
-        ),
-        "pi0.photons": Metric(
-            "1", about="Mean number of reconstructed photons of at least the minimum energy"
-        ),
-    }
+    min_energy: float = Setting(unit="GeV", min=0)
+    metrics = {"pi0.resolved": "1", "pi0.photons": "1"}
 
     def evaluate(self):
         resolved, photons_found = [], []

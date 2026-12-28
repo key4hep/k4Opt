@@ -840,7 +840,7 @@ def test_what_a_role_reads_reaches_the_evaluator_unchanged_and_k4opt_computes_no
     covariance = [[4.0, -1.5], [-1.5, 9.0]]
 
     class Signed(yields()):  # type: ignore[misc]
-        artifacts = {**yields().artifacts, "covariance": "a 2x2 covariance, JSON"}
+        artifacts = (*yields().artifacts, "covariance")
 
         def evaluate(self) -> Any:
             measured = super().evaluate()

@@ -148,8 +148,8 @@ export interface Evaluator extends Item {
   class: string;
   helpers: string[];
   summary: string | null;
-  /** How it measures, in the words of the evaluator. */
-  about: string | null;
+  /** The Markdown file that describes it. */
+  page: string | null;
   /** Which detectors its author says it applies to. */
   applies: string | null;
   /** In the smallest problem that can use it. */
@@ -159,7 +159,7 @@ export interface Evaluator extends Item {
   /** Whether a problem should mark it `required: true`. */
   required: boolean;
   stage: string | null;
-  /** `about`, here and below: what to put there, in the words of the evaluator. */
+  /** `about`, here and below: what to put there, in the words of its page. */
   collections: { name: string; type: string; default: string | null; about: string | null }[];
   roles: {
     name: string;
@@ -174,7 +174,7 @@ export interface Evaluator extends Item {
   }[];
   settings: Setting[];
   metrics: Metric[];
-  artifacts: { name: string; about: string }[];
+  artifacts: { name: string; about: string | null }[];
   /** Whether its settings add further metrics: those of a problem are in its bindings. */
   namesMetrics: boolean;
 }
@@ -394,7 +394,7 @@ function evaluator(value: unknown, where: string): Evaluator {
     class: text(held.class, `${where}'s class`),
     helpers: each(held, "helpers", where, text),
     summary: maybe("summary"),
-    about: maybe("about"),
+    page: maybe("page"),
     applies: maybe("applies"),
     map: optional(held.map, `${where}'s map`, plan),
     labels: each(held, "labels", where, (given, at) => {
@@ -443,7 +443,7 @@ function evaluator(value: unknown, where: string): Evaluator {
     metrics: each(held, "metrics", where, metric),
     artifacts: each(held, "artifacts", where, (artifact, at) => {
       const found = fields(artifact, at);
-      return { name: text(found.name, at), about: text(found.about, at) };
+      return { name: text(found.name, at), about: optional(found.about, at, text) };
     }),
     namesMetrics: flag(held.namesMetrics),
   };

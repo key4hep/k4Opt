@@ -131,7 +131,6 @@ export function indexHub(hub: Hub): Indexed[] {
     ];
     if (entry.kind === "evaluator") {
       add("Measures", [entry.summary], 3);
-      add("How it measures", [entry.about]);
       add("Class", [entry.class]);
       add("File", [entry.file], 1);
       entry.metrics.forEach(({ name }, i) => {

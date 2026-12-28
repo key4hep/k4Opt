@@ -308,7 +308,7 @@ def test_invalid_ends_the_evaluation_through_an_except_and_keeps_what_it_is_give
     spec: ProblemSpec, tmp_path: Path
 ) -> None:
     class Fitting(Toy):
-        artifacts = {"fit": "the last step of the fit"}
+        artifacts = ("fit",)
         given: ClassVar[dict[str, Any]] = {"a.cells": 50}
 
         def evaluate(self) -> Returned:

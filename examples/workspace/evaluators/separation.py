@@ -1,16 +1,6 @@
-"""Toy binned pi0 rejection at a requested photon efficiency, without systematics.
+"""calo.separation: how much background a cut rejects that keeps a given share of the signal.
 
-Signal and background are histograms of one dimensionless shower variable, low for the signal.
-Accept values through the first whole bin reaching the requested signal efficiency. Report
-rejection as the fraction of background rejected (1 - efficiency), finite even for zero passes.
-There is no interpolation within a bin and no claim of independent validation of the cut.
-
-The uncertainty of an efficiency is the standard deviation of what the true one may be after the
-counted events (``counted``), so it is not zero where all events passed or none did. For the
-rejection it also includes that the cut depends on the signal events: the signal histogram is drawn
-again from itself many times (a bootstrap), and the cut is chosen anew each time. The uncertainty of
-the cut is the spread of these cuts, zero if all are the same bin edge. A histogram that ends so
-early that some of them would lie beyond its last edge is not valid: what they reject is not known.
+separation.md says how, and what the uncertainties are.
 """
 
 import json
@@ -19,7 +9,7 @@ from itertools import pairwise
 
 import numpy as np
 
-from k4opt.evaluation import Evaluator, Metric, Results, Setting, Value
+from k4opt.evaluation import Evaluator, Results, Setting, Value
 
 REPLICAS = 400  # how often the signal is drawn again: the uncertainty is good to 4 %
 
@@ -41,19 +31,10 @@ def counted(passed, total):
 
 class Separation(Evaluator):
     name, version = "calo.separation", "1"
-    title = "Background rejection at a fixed signal efficiency"
-    about = (
-        "Accepts values of one variable up to a cut: the first bin edge at which enough of the "
-        "signal events are kept."
-    )
-    signal = Results(artifacts=("histogram",), about="The sample to keep")
-    background = Results(artifacts=("histogram",), about="The sample to reject")
-    signal_efficiency: float = Setting(above=0, max=1, about="Share of the signal to keep, 0 to 1")
-    metrics = {
-        "background_rejection": Metric("1", about="Share of the background events above the cut"),
-        "signal_efficiency": Metric("1", about="Share of the signal events below the cut"),
-        "cut": Metric("1", about="Upper edge of the accepted values"),
-    }
+    signal = Results(artifacts=("histogram",))  # counts of one variable, low for the signal
+    background = Results(artifacts=("histogram",))
+    signal_efficiency: float = Setting(above=0, max=1)
+    metrics = {"background_rejection": "1", "signal_efficiency": "1", "cut": "1"}
 
     def _histogram(self, item):
         try:

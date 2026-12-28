@@ -98,25 +98,6 @@ def test_evaluate_must_be_implemented() -> None:
         Empty().evaluate()
 
 
-class Said(Evaluator):
-    """Says what its collection is."""
-
-    name, version = "demo.said", "1"
-    events = Events(
-        "simulation", hits=Collection("SimCalorimeterHit", about="Hits of the calorimeter")
-    )
-    title = "Energy of each layer"
-    labels = {"Detector": ["ECAL"]}
-
-    def evaluate(self) -> Any:
-        return {}
-
-
-def test_an_error_says_what_a_missing_collection_is() -> None:
-    with pytest.raises(EvaluationContractError, match=r"\(hits: Hits of the calorimeter\)"):
-        collection_names(Said, {})
-
-
 # --- collections and events ---
 
 
@@ -217,16 +198,15 @@ def test_a_collection_type_is_qualified_as_podio_names_it() -> None:
     assert Collection("edm4hep::MCParticle").podio_type == "edm4hep::MCParticle"
 
 
-# --- artifacts: the files a valid result returns, each with what it holds ---
+# --- artifacts: the files a valid result returns ---
 
 
-def test_artifacts_are_declared_by_name_with_what_each_holds() -> None:
+def test_artifacts_are_declared_by_name() -> None:
     class Plotting(Evaluator):
         name, version = "plot", "1"
-        artifacts = {"histogram": "shower widths, JSON {edges, counts}"}
+        artifacts = ("histogram",)
 
-    assert declared_artifacts(Plotting) == {"histogram": "shower widths, JSON {edges, counts}"}
-    assert declared_artifacts(Plotting) is not Plotting.artifacts  # a copy
+    assert declared_artifacts(Plotting) == ("histogram",)
     assert declared_artifacts(object()) is None  # none declared: anything goes
     assert Evaluator.artifacts is None
 
@@ -234,11 +214,11 @@ def test_artifacts_are_declared_by_name_with_what_each_holds() -> None:
 @pytest.mark.parametrize(
     ("declared", "message"),
     [
-        (["histogram"], "declare a mapping of name to what the file holds"),
-        ({"a#b": "x"}, "name 'a#b' must start with a letter or digit"),
-        ({1: "x"}, "name 1 must start with a letter or digit"),
-        ({"histogram": ""}, "artifacts.histogram: say what the file holds"),
-        ({"histogram": None}, "artifacts.histogram: say what the file holds"),
+        ("histogram", "declare a tuple of names, such as ('histogram',)"),
+        ({"histogram": "x"}, "declare a tuple of names"),
+        (("a#b",), "name 'a#b' must start with a letter or digit"),
+        ((1,), "name 1 must start with a letter or digit"),
+        (("a", "a"), "name one twice"),
     ],
 )
 def test_an_unreadable_artifact_declaration_is_a_contract_error(
