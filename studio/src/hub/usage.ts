@@ -113,11 +113,12 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
           role.stage === null && !writerOf(role)
             ? `${said.replace(/\.$/, "")}. Leave it out for an evaluator that measures no sample`
             : said;
-        const which = many
-          ? samples(about, name)
-          : `sample: ${blank("roles", `${name}: sample`, `your ${name} sample`, about, "name of a sample")}`;
+        const which = () =>
+          many
+            ? samples(about, name)
+            : `sample: ${blank("roles", `${name}: sample`, `your ${name} sample`, about, "name of a sample")}`;
         return mapping(nameInYaml(name), [
-          ...(isWhole(role) ? [] : [which]),
+          ...(isWhole(role) ? [] : [which()]),
           role.stage === null ? from(role) : `stage: ${role.stage}`,
         ]);
       }),
