@@ -156,13 +156,15 @@ def read_description(path: Path) -> Description:
     body = re.sub(
         r"^(```|~~~).*?^\1", lambda code: code[0].replace("\n#", "\n\0"), body, flags=re.S | re.M
     )
-    lead, *sections = re.split(r"^##?[ \t]+", body, flags=re.M)
+    lead, *sections = (
+        part.replace("\0", "#") for part in re.split(r"^##?[ \t]+", body, flags=re.M)
+    )
     summary = next(filter(None, map(str.strip, re.split(r"\n[ \t]*\n", lead))), None)
     applicability = None
     for section in sections:
         heading, _, under = section.partition("\n")
         if heading.strip().lower() == "applicability":
-            applicability = under.replace("\0", "#").strip() or None
+            applicability = under.strip() or None
     # as many lines before it as in the file, so that a mistake is said with its line there
     yaml_text = "\n" * text.count("\n", 0, front.start(1)) + front[1] if front else ""
     title, labels, said, at = _front(path.name, yaml_text)

@@ -110,10 +110,11 @@ def test_what_an_editor_leaves_before_the_front_matter_does_not_hide_it(
 
 def test_headings_are_no_part_of_the_texts(tmp_path: Path) -> None:
     applies = "Any.\n```\n# a: 1\n```"
-    text = f"# Energy\nHalf of the events.\n\n## Applicability\n{applies}\n\n# Method\nLong.\n"
+    first = "Half of the events.\n```\n# b\n```"
+    text = f"# Energy\n{first}\n\n## Applicability\n{applies}\n\n# Method\nLong.\n"
     words = description_of(load_evaluator(write(tmp_path, text)))
     assert words is not None
-    assert (words.summary, words.applicability) == ("Half of the events.", applies)
+    assert (words.summary, words.applicability) == ("Half of the events. ``` # b ```", applies)
 
 
 def test_a_pattern_also_covers_names_the_class_lists(tmp_path: Path) -> None:
