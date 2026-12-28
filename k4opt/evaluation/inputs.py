@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import keyword
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, cast, overload
@@ -243,7 +243,13 @@ class Events[R](Input[R]):
         request = given.request
         if self.name in given.roles:
             found = tuple(
-                Sample(item, self, _named(self.collections, request.collections), given.running)
+                Sample(
+                    item,
+                    self,
+                    _named(self.collections, request.collections),
+                    given.running,
+                    events=given.events.get(self.name, {}).get(item.sample or ""),
+                )
                 for item in given.roles[self.name]
             )
             return cast(R, found if self.many else found[0])
@@ -334,8 +340,10 @@ class Sample:
         collections: Mapping[str, str],
         running: bool = True,
         path: Path | None = None,
+        events: Sequence[Event] | None = None,
     ) -> None:
         self._item, self._read, self._running, self._path = item, read, running, path
+        self._events = events
         self.collections: Mapping[str, str] = FrozenMap(dict(collections))
         """The collection the problem names for each declared one."""
 
@@ -350,6 +358,8 @@ class Sample:
         _only_running(self._running, f"the file of {self.name}")
         if self._path is not None:
             return self._path
+        if self._events is not None:
+            raise EvaluationContractError(f"{self.name} is a list of events and no file")
         try:
             return self._item.artifacts[self._read.stage].path
         except KeyError:
@@ -379,6 +389,9 @@ class Sample:
                 f"{self._read.name} declares no collections to read: name them, such as "
                 f'Events("{self._read.stage}", hits="SimCalorimeterHit"), or read its .path'
             )
+        if self._events is not None:
+            _only_running(self._running, f"the events of {self.name}")
+            return iter(self._events)
         wanted = {
             name: (self.collections[name], collection.podio_type)
             for name, collection in declared.items()
@@ -470,11 +483,15 @@ class Evaluation:
 @dataclass(frozen=True, slots=True)
 class Given:
     """What k4opt gives an instance beside its settings: the ``request`` of its evaluation, of
-    ``sample`` if it measures one, whether it is ``running`` (in ``evaluate()``) or only checked."""
+    ``sample`` if it measures one, whether it is ``running`` (in ``evaluate()``) or only checked,
+    and ``events`` that stand in for a file, by input and sample."""
 
     request: EvaluationRequest
     sample: str | None = None
     running: bool = True
+    events: Mapping[str, Mapping[str, Sequence[Event]]] = field(
+        default_factory=lambda: FrozenMap({})
+    )
 
     @property
     def roles(self) -> Mapping[str, tuple[RoleInput, ...]]:

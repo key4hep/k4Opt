@@ -1,4 +1,4 @@
-"""The example evaluator calo.photon reading fake podio events; no ddsim is involved.
+"""The example evaluator calo.photon on events made up here; no ddsim is involved.
 
 The photons fly along x from the origin and the cells sit 2000 mm away, so a center displaced
 by ``d`` mm sideways is ``atan(d / 2000)`` off the photon's direction.
@@ -7,33 +7,28 @@ by ``d`` mm sideways is ``atan(d / 2000)`` off the photon's direction.
 from __future__ import annotations
 
 import math
+import re
 import subprocess
 import sys
 from collections.abc import Sequence
-from pathlib import Path
 from typing import Any
 
 import pytest
 
 from k4opt.evaluation import (
     EvaluationContractError,
-    EvaluationFailed,
-    EvaluationInvalid,
-    EvaluationRequest,
+    EvaluationResult,
+    Event,
     Status,
     collection_names,
-    conclude,
     given_settings,
-    metric_units,
+    measure,
 )
 from k4opt.evaluation.declaration import declared_stage
-from tests.support import simulation
 from tests.support.evaluators import calo_photon
-from tests.support.given import given
-from tests.support.simulation import COLLECTION, Event, Hit, Hits, Particle, Particles
+from tests.support.simulation import COLLECTION, Hit, Hits, Particle, Particles
 
-# what the evaluator receives for the problem's threshold of 70 keV, and the collections
-SETTINGS: dict[str, Any] = {"threshold": 7e-05}
+THRESHOLD = {"value": 70, "unit": "keV"}
 COLLECTIONS = {"hits": COLLECTION, "particles": "MCParticles"}
 PHOTON = Particle(momentum=(10.0, 0.0, 0.0))
 FIRES = 1e-3  # GeV, well above the threshold of 70 keV
@@ -50,37 +45,26 @@ def cell(y: float, energy: float = FIRES, z: float = 0.0) -> Hit:
 
 
 def event(hits: Sequence[Hit], *particles: Particle) -> Event:
-    return Event(**{COLLECTION: Hits(hits), "MCParticles": Particles(list(particles or [PHOTON]))})
+    return Event(hits=Hits(hits), particles=Particles(list(particles or [PHOTON])))
 
 
-def request(tmp_path: Path, **changes: Any) -> EvaluationRequest:
-    events_file = tmp_path / "events.edm4hep.root"
-    events_file.write_bytes(b"fake")
-    fields: dict[str, Any] = {
-        "settings": SETTINGS,
-        "collections": COLLECTIONS,
-        "inputs": {"simulation": events_file},
-    }
-    return EvaluationRequest(**(fields | changes))
+def photon(events: Sequence[Event], threshold: Any = THRESHOLD) -> EvaluationResult:
+    return measure(calo_photon(), inputs={"events": events}, settings={"threshold": threshold})
 
 
-def evaluate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *events: Event) -> dict[str, Any]:
-    simulation.install_events(monkeypatch, events)
-    evaluator = calo_photon()(**SETTINGS)
-    result = conclude(given(evaluator, request(tmp_path)).evaluate(), metric_units(evaluator) or {})
+def evaluate(*events: Event) -> EvaluationResult:
+    result = photon(events)
     assert result.status is Status.VALID
-    return {m.metric: m for m in result.measurements}
+    return result
 
 
 def test_the_evaluator_asks_for_the_simulation_stage() -> None:
     assert declared_stage(calo_photon()) == "simulation"
 
 
-def test_valid_run_reports_means_and_standard_errors(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_valid_run_reports_means_and_standard_errors() -> None:
     # centers 1 mm and 0 mm off the photon's line; 2 and 1 fired cells
-    measured = evaluate(tmp_path, monkeypatch, event([cell(0), cell(2)]), event([cell(0)]))
+    measured = evaluate(event([cell(0), cell(2)]), event([cell(0)]))
     residual, cells = measured[RESIDUAL], measured[CELLS]
     assert (residual.unit, cells.unit) == ("mrad", "1")
     assert residual.value == pytest.approx(mrad(1) / 2)
@@ -88,67 +72,51 @@ def test_valid_run_reports_means_and_standard_errors(
     assert (cells.value, cells.uncertainty) == (pytest.approx(1.5), pytest.approx(0.5))
 
 
-def test_cells_count_by_the_logarithm_of_their_energy(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    measured = evaluate(tmp_path, monkeypatch, event([cell(0, 3 * FIRES), cell(4, FIRES)]))
+def test_cells_count_by_the_logarithm_of_their_energy() -> None:
+    measured = evaluate(event([cell(0, 3 * FIRES), cell(4, FIRES)]))
     near, far = 5 + math.log(3 / 4), 5 + math.log(1 / 4)
     assert measured[RESIDUAL].value == pytest.approx(mrad(4 * far / (near + far)))
 
 
-def test_a_cell_with_too_little_of_the_energy_fires_but_does_not_pull(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_cell_with_too_little_of_the_energy_fires_but_does_not_pull() -> None:
     hits = [cell(0, 0.1), cell(10, 0.0006)]  # 0.6 %, less than exp(-5)
-    measured = evaluate(tmp_path, monkeypatch, event(hits))
+    measured = evaluate(event(hits))
     assert measured[CELLS].value == 2
     assert measured[RESIDUAL].value == pytest.approx(0, abs=1e-9)
 
 
-def test_only_the_core_of_the_shower_gives_the_direction(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_only_the_core_of_the_shower_gives_the_direction() -> None:
     aside = cell(21, 0.9 * FIRES)  # 21 mm from the line through the other two
     behind = Hit(cell=0, energy=FIRES, position=(2200.0, 0.0, 0.0))  # 200 mm deeper, on it
-    measured = evaluate(tmp_path, monkeypatch, event([cell(0, FIRES), aside, behind]))
+    measured = evaluate(event([cell(0, FIRES), aside, behind]))
     assert measured[CELLS].value == 3
     assert measured[RESIDUAL].value == pytest.approx(0, abs=1e-9)
 
 
-def test_the_core_is_where_most_energy_lies_not_at_the_hottest_cell(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_core_is_where_most_energy_lies_not_at_the_hottest_cell() -> None:
     shower = [cell(-2), cell(0), cell(2)]
     opposite = Hit(cell=0, energy=FIRES, position=(-2000.0, 0.0, 0.0))  # behind the vertex
-    measured = evaluate(tmp_path, monkeypatch, event([*shower, cell(500, 2.5 * FIRES), opposite]))
+    measured = evaluate(event([*shower, cell(500, 2.5 * FIRES), opposite]))
     assert measured[RESIDUAL].value == pytest.approx(0, abs=1e-9)
 
 
-def test_cells_below_the_threshold_neither_fire_nor_pull(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_cells_below_the_threshold_neither_fire_nor_pull() -> None:
     hits = [cell(0), cell(10, 69e-6), cell(0, 70e-6)]  # the last one is exactly at threshold
-    measured = evaluate(tmp_path, monkeypatch, event(hits))
+    measured = evaluate(event(hits))
     assert measured[CELLS].value == 2
     assert measured[RESIDUAL].value == pytest.approx(0, abs=1e-9)
 
 
-def test_the_direction_starts_at_the_photon_vertex(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_direction_starts_at_the_photon_vertex() -> None:
     displaced = Particle(momentum=(10.0, 0.0, 0.0), vertex=(0.0, 0.0, 10.0))
-    measured = evaluate(tmp_path, monkeypatch, event([cell(0, z=10.0)], displaced))
+    measured = evaluate(event([cell(0, z=10.0)], displaced))
     assert measured[RESIDUAL].value == pytest.approx(0, abs=1e-9)
 
 
-def test_photons_converted_in_the_tracker_are_left_out(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_photons_converted_in_the_tracker_are_left_out() -> None:
     converted = Particle(momentum=(10.0, 0.0, 0.0), decayed_in_tracker=True)
     secondary = Particle(momentum=(1.0, 1.0, 0.0), status=0)  # ignored: not from the gun
     measured = evaluate(
-        tmp_path,
-        monkeypatch,
         event([cell(0), cell(2)], PHOTON, secondary),
         event([cell(300), cell(0), cell(1)], converted),
     )
@@ -156,10 +124,8 @@ def test_photons_converted_in_the_tracker_are_left_out(
     assert measured[RESIDUAL].value == pytest.approx(mrad(1))
 
 
-def test_a_photon_without_fired_cells_counts_zero_cells_and_no_direction(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    measured = evaluate(tmp_path, monkeypatch, event([cell(0), cell(2)]), event([cell(9, 1e-6)]))
+def test_a_photon_without_fired_cells_counts_zero_cells_and_no_direction() -> None:
+    measured = evaluate(event([cell(0), cell(2)]), event([cell(9, 1e-6)]))
     assert measured[CELLS].value == 1
     assert (measured[RESIDUAL].value, measured[RESIDUAL].uncertainty) == (
         pytest.approx(mrad(1)),
@@ -167,27 +133,16 @@ def test_a_photon_without_fired_cells_counts_zero_cells_and_no_direction(
     )
 
 
-def test_cells_without_energy_give_no_direction_at_threshold_zero(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    simulation.install_events(monkeypatch, [event([cell(0), cell(2)]), event([cell(0, 0.0)])])
-    evaluator = calo_photon()(threshold=0.0)
-    measured = {
-        m.metric: m
-        for m in conclude(
-            given(evaluator, request(tmp_path)).evaluate(), metric_units(evaluator) or {}
-        ).measurements
-    }
+def test_cells_without_energy_give_no_direction_at_threshold_zero() -> None:
+    events = [event([cell(0), cell(2)]), event([cell(0, 0.0)])]
+    measured = photon(events, {"value": 0, "unit": "keV"})
     assert measured[CELLS].value == pytest.approx(1.5)  # at the threshold, so the cell fires
     assert measured[RESIDUAL].value == pytest.approx(mrad(1))
 
 
-def test_a_shower_spread_over_too_many_cells_fails_and_is_not_left_out(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    simulation.install_events(monkeypatch, [event([cell(0)]), event([cell(0)] * 200)])
-    with pytest.raises(EvaluationFailed, match="LOG_WEIGHT is too small"):
-        given(calo_photon()(**SETTINGS), request(tmp_path)).evaluate()
+def test_a_shower_spread_over_too_many_cells_fails_and_is_not_left_out() -> None:
+    result = photon([event([cell(0)]), event([cell(0)] * 200)])
+    assert result.status is Status.FAILED and "LOG_WEIGHT is too small" in str(result.message)
 
 
 @pytest.mark.parametrize(
@@ -197,23 +152,15 @@ def test_a_shower_spread_over_too_many_cells_fails_and_is_not_left_out(
         [event([cell(0)], Particle(momentum=(10.0, 0.0, 0.0), decayed_in_tracker=True))],
     ],
 )
-def test_nothing_to_measure_is_invalid_not_a_zero(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, events: list[Event]
-) -> None:
-    simulation.install_events(monkeypatch, events)
-    with pytest.raises(EvaluationInvalid, match="no photon reached the calorimeter"):
-        given(calo_photon()(**SETTINGS), request(tmp_path)).evaluate()
+def test_nothing_to_measure_is_invalid_not_a_zero(events: list[Event]) -> None:
+    result = photon(events)
+    assert result.status is Status.INVALID
+    assert "no photon reached the calorimeter" in str(result.message)
 
 
 @pytest.mark.parametrize(
     ("events", "message"),
     [
-        ([Event(), Event()], "'ECalBarrelCollection' is missing in event 0"),
-        ([Event(**{COLLECTION: Hits([cell(0)])})], "'MCParticles' is missing in event 0"),
-        (
-            [Event(**{COLLECTION: Hits([1], "edm4hep::MCParticle")})],
-            "expected 'edm4hep::SimCalorimeterHit'",
-        ),
         ([event([cell(0)], PHOTON, PHOTON)], "one generated particle per event, found 2"),
         ([event([cell(0)], Particle((1.0, 0.0, 0.0), status=0))], "found 0"),
         ([event([cell(0)], Particle((10.0, 0.0, 0.0), pdg=11))], "expected a photon .* PDG 11"),
@@ -223,11 +170,10 @@ def test_nothing_to_measure_is_invalid_not_a_zero(
     ],
 )
 def test_an_unusable_simulation_output_fails_never_gives_a_value(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, events: list[Event], message: str
+    events: list[Event], message: str
 ) -> None:
-    simulation.install_events(monkeypatch, events)
-    with pytest.raises(EvaluationFailed, match=message):
-        given(calo_photon()(**SETTINGS), request(tmp_path)).evaluate()
+    result = photon(events)
+    assert result.status is Status.FAILED and re.search(message, str(result.message))
 
 
 @pytest.mark.parametrize(
@@ -235,8 +181,11 @@ def test_an_unusable_simulation_output_fails_never_gives_a_value(
     [
         {},  # the threshold is part of the metric definition: no default
         {"threshold": "70 keV"},
-        {**SETTINGS, "collection": COLLECTION},  # a collection is no setting
-        {**SETTINGS, "generator": {"particle": "gamma"}},  # configures the simulation stage
+        {"threshold": THRESHOLD, "collection": COLLECTION},  # a collection is no setting
+        {
+            "threshold": THRESHOLD,
+            "generator": {"particle": "gamma"},
+        },  # configures the simulation stage
     ],
 )
 def test_unsupported_settings_raise(settings: dict[str, Any]) -> None:

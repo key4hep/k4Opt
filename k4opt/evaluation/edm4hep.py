@@ -90,12 +90,13 @@ def _full_type(value_type: str) -> str:
 
 class Event:
     """One event of an EDM4hep file. Each collection read from it is an attribute named after
-    its role (``event.hits``): the list of its elements in this event."""
+    its role (``event.hits``): the list of its elements in this event. ``Event(hits=[...])`` makes
+    one for a test (:func:`~k4opt.evaluation.measure`)."""
 
     __slots__ = ("_collections",)
 
-    def __init__(self, collections: Mapping[str, list[Any]]) -> None:
-        self._collections = dict(collections)
+    def __init__(self, /, **collections: list[Any]) -> None:
+        self._collections = collections
 
     def __getattr__(self, role: str) -> list[Any]:
         if role.startswith("_"):  # not a role; also keeps copying and pickling from recursing
@@ -147,7 +148,7 @@ def read_events(path: Path, collections: Mapping[str, tuple[str, str]]) -> Itera
                     )
                 # read here, where a failing reader is reported, not where the caller uses them
                 found[role] = _Elements(elements, event)
-            yield Event(found)
+            yield Event(**found)
         # the event count checked by k4opt is the number of entries the file records; a damaged
         # file can stop earlier without raising
         if read != entries:  # as the reader stops where the filesystem fails it, too

@@ -213,3 +213,25 @@ input of another evaluator.
 
 `self.invalid` and `self.fail` also end the evaluation inside a `try` with `except Exception`, such as
 one around a fit. Never return a made-up value such as 0 instead.
+
+## `measure`
+
+Calls an evaluator in a test or a notebook, without a problem file:
+
+```python
+result = measure(HottestCell, inputs={"events": "photons.edm4hep.root"}, collections={"hits": "ECalBarrelCollection"})
+result.status, result["ecal_barrel.hottest_cell_fraction"].value
+```
+
+| Argument | Value |
+| --- | --- |
+| `inputs` | Each input by name. `Events`: a file or a list of `Event(hits=[...])`, with exactly the collections the class declares, `particles=[]` for an empty one. `Results`: what the other evaluator returns, such as `{"width": Value(4.1, 0.2)}`, or what `measure` gave for it. `Geometry`: the compact file. With `many=True`: a mapping of a name to each, `{"gamma_1gev": "low.root", "gamma_10gev": "high.root"}`; for `Results`, `"gamma_1gev/calo.photon"` names the sample and the evaluator. |
+| `collections`, `settings` | As in a problem. The path of a file is relative to the current directory. A list of events needs no `collections`. |
+| `seed`, `workdir` | `self.seed`, and an existing directory as `self.workdir`. |
+
+Settings, `check` and the result are checked as in a study. `self.invalid` and `self.fail` give a
+result with that `status` and a `message`; `self.reject` raises `CandidateRejected`. What only
+a study knows is missing: the `properties` and `seed` of a sample, its `count` if you give a
+file, and the `settings`, `count`, `seed` and `properties` of a result. An input without `many=True`
+has its own name as `name` or `evaluator`, and no `sample`. Two mistakes go unnoticed: a wrong collection name where the
+evaluator opens the file itself, and an evaluator that keeps something from one call to the next.
