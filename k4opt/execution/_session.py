@@ -799,17 +799,16 @@ class EvaluationSession:
         of each file the stages read, by where it is named (``samples.gamma.generation.file``) or
         supplied (``supplied.gamma.simulation``), a file that could not be read with its path
         only; a file that several samples read is named for each, and hashed once;
-        ``implementations``: the stage, source identity and declared metrics, artifacts
-        and roles of each implementation the problem binds, by name, in first-bound order;
-        ``geometry``: the compact file, the source root, the fingerprint of the unmodified
-        geometry and what its external references read
-        (:meth:`~k4opt.geometry.GeometrySource.external_files`); ``environment``:
-        ``KEY4HEP_STACK`` and ``K4GEO``; ``programs``: each program of the stack the stages run,
-        by name, as the executable the session runs (its path, size and SHA-256, ``None`` if it
-        cannot be read); ``software``: what it runs on, the build of the stack, the system and
-        the variables (:class:`k4opt.software.Software`); ``k4opt``: its version, the SHA-256 of
-        its code and its git checkout, as every summary records them. The environment, the
-        programs, the software, k4opt and the external files are taken when the session opened.
+        ``implementations``: the class, stage, source identity and declared metrics, artifacts and
+        roles of the implementation of each binding, by binding, in problem order; ``geometry``: the
+        compact file, the source root, the fingerprint of the unmodified geometry and what its
+        external references read (:meth:`~k4opt.geometry.GeometrySource.external_files`);
+        ``environment``: ``KEY4HEP_STACK`` and ``K4GEO``; ``programs``: each program of the stack
+        the stages run, by name, as the executable the session runs (its path, size and SHA-256,
+        ``None`` if it cannot be read); ``software``: what it runs on, the build of the stack, the
+        system and the variables (:class:`k4opt.software.Software`); ``k4opt``: its version, the
+        SHA-256 of its code and its git checkout, as every summary records them. The environment,
+        the programs, the software, k4opt and the external files are taken when the session opened.
         A fresh copy on every call.
         """
         return self._baseline.identity()
