@@ -158,7 +158,7 @@ def _bind(
     """Resolve each binding of the problem, in problem order, against what its class declares: what
     needs no candidate. A class that is no evaluator class or declares anything but plain data, and
     an entry that does not fit it, is an :class:`EvaluationContractError`. Nothing is created."""
-    found = {cls: _declared(cls) for cls in implementations.values()}
+    found = {cls: _declared(cls) for cls in dict.fromkeys(implementations.values())}
     declared = {binding: found[implementations[binding]] for binding in spec.bindings}
     check_entries(
         spec, {name: each.declaration for name, each in declared.items()}, EvaluationContractError

@@ -4,6 +4,8 @@ declared."""
 
 from __future__ import annotations
 
+import copy
+from collections import UserDict
 from pathlib import Path
 from typing import Any
 
@@ -174,7 +176,33 @@ class Quiet(Length):
             return {"length": "mm"}
 
 
-@pytest.mark.parametrize("evaluator", [Length, Quiet])
+class Copying(Quiet):
+    """As ``Quiet``, but reads a copy of the settings."""
+
+    @classmethod
+    def metrics_for(cls, settings: dict[str, Any]) -> dict[str, str]:
+        return super().metrics_for(copy.deepcopy(settings))
+
+
+class ShallowlyCopying(Quiet):
+    @classmethod
+    def metrics_for(cls, settings: dict[str, Any]) -> dict[str, str]:
+        return super().metrics_for(copy.copy(settings))
+
+
+class Lazy(Length):
+    """Returns a mapping that reads the setting only when a unit is asked of it."""
+
+    @classmethod
+    def metrics_for(cls, settings: dict[str, Any]) -> Any:
+        class Units(UserDict[str, str]):
+            def __getitem__(self, metric: str) -> str:
+                return Quiet.metrics_for(settings)[metric]
+
+        return Units(length="")
+
+
+@pytest.mark.parametrize("evaluator", [Length, Quiet, Copying, ShallowlyCopying, Lazy])
 @pytest.mark.parametrize("declared", ["mm", str])  # with a default, or for a parameter to give
 def test_metrics_that_would_change_from_candidate_to_candidate_are_refused_at_the_start(
     problem_file: Path, evaluator: type[Length], declared: Any
