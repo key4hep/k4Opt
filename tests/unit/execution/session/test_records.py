@@ -678,7 +678,7 @@ def test_a_standalone_evaluation_has_no_diagnostics(
         str(problem_file), "--param", f"{RADIUS}=450", "--output", str(tmp_path / "a")
     )
     assert code == 1 and "k4opt: evaluation failed: pion/simulation failed" in err
-    assert "diagnostic" not in out + err
+    assert "not part of the result" not in out + err
 
 
 def test_an_evaluator_marked_required_decides_the_status_on_every_sample_it_measures(

@@ -189,8 +189,10 @@ targets and records refer to this measurement. Names must differ ignoring case, 
 
 In a study with `optimization`, an evaluation decides whether a candidate is valid if it is `required`, if an objective or
 constraint reads it, or if another one that decides reads it. The others run and are recorded, but
-cannot make a candidate invalid; a level below the top of a nested study leaves them out. In a study
-without `optimization`, every evaluation must succeed.
+cannot make a candidate invalid. In a study without `optimization`, every evaluation must succeed.
+
+In a nested study, each level goes by its own objective and the constraints. The levels below the top
+run only what decides there.
 
 ## Composing files
 
