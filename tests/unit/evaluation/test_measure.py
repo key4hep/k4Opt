@@ -11,11 +11,14 @@ from k4opt.evaluation import (
     CandidateRejected,
     Efficiency,
     EvaluationContractError,
+    EvaluationResult,
     Evaluator,
     Event,
     Events,
     Geometry,
     Mean,
+    Measurement,
+    ReaderUnavailable,
     Result,
     Results,
     Setting,
@@ -137,10 +140,67 @@ def test_every_kind_of_input_can_be_given(tmp_path: Path) -> None:
     result = score()
     assert result["score"].value == 2
     assert result.artifacts["summary"].read_text() == "shape.txt"
-    with pytest.raises(EvaluationContractError, match=r"cost reads the metrics \['price'\]"):
+    with pytest.raises(EvaluationContractError, match="cost lacks the metric price"):
         score(cost={"cost": 2})
     with pytest.raises(EvaluationContractError, match=r"inputs\.points reads one or more"):
         score(points=tmp_path / "low.root")
+    settings["table"] = tmp_path / "typo.csv"
+    with pytest.raises(
+        EvaluationContractError, match=r"settings\.table: .*typo\.csv does not exist"
+    ):
+        score()
+
+
+class Ratio(Evaluator):
+    name, version = "demo.ratio", "1"
+    cells = Results(metrics={"cells": "1"}, many=True)
+    metrics = {"ratio": "1"}
+
+    def evaluate(self) -> Any:
+        found = {(each.sample, each.evaluator): each["cells"].value for each in self.cells}
+        return {"ratio": found["low", "demo.cells"] / found["high", "demo.cells"]}
+
+
+def test_a_result_of_measure_is_an_input_with_what_else_it_holds() -> None:
+    def ratio(low: Any, high: Any) -> Any:
+        return measure(Ratio, inputs={"cells": {"low/demo.cells": low, "high/demo.cells": high}})
+
+    cells = measure(Cells, inputs={"events": MADE})
+    assert set(cells) == {"cells", "above_1"} and "ratio" not in cells
+    assert ratio(cells, Result({"cells": 3}, diagnostics={"seen": Value(2, unit="1")}))[
+        "ratio"
+    ].value == (0.5)
+    empty = measure(Cells, inputs={"events": [Event(hits=[])]})
+    for high in (empty, {"cells": Mean([])}):
+        with pytest.raises(EvaluationContractError, match=r"high/demo\.cells is invalid"):
+            ratio(cells, high)
+    other = EvaluationResult.valid([Measurement("cells", 1, "mm")])
+    with pytest.raises(EvaluationContractError, match="gives cells in 'mm', but it is read in '1'"):
+        ratio(cells, other)
+
+
+@pytest.mark.parametrize("given", [MADE[0], ["a.root"], {"gamma": "a.root"}, 3])
+def test_events_are_a_file_or_a_list_of_events(given: Any) -> None:
+    with pytest.raises(EvaluationContractError, match="must be a file or a list of Event"):
+        measure(Cells, inputs={"events": given})
+
+
+def test_what_only_a_study_would_notice_is_raised() -> None:
+    class Late(Evaluator):
+        name, version = "demo.late", "1"
+        metrics = {"n": "1"}
+
+        def evaluate(self) -> Any:
+            self.reject("too late")
+
+    class Unread(Late):
+        def evaluate(self) -> Any:
+            raise ReaderUnavailable("no podio")
+
+    with pytest.raises(EvaluationContractError, match=r"\(too late\); only check\(\) can"):
+        measure(Late)
+    with pytest.raises(ReaderUnavailable, match="no podio"):
+        measure(Unread)
 
 
 def test_the_files_of_a_result_are_those_the_class_declares(tmp_path: Path) -> None:
@@ -155,10 +215,30 @@ def test_the_files_of_a_result_are_those_the_class_declares(tmp_path: Path) -> N
 
     with pytest.raises(EvaluationContractError, match=r"artifacts \['other'\], but .* \['table'\]"):
         measure(Lost, settings={"kind": "other"}, workdir=tmp_path)
-    with pytest.raises(EvaluationContractError, match=r"the artifact table: .* does not exist"):
+    with pytest.raises(EvaluationContractError, match=r"the artifact table: .* is no file"):
         measure(Lost, settings={"kind": "table"}, workdir=tmp_path)
     with pytest.raises(EvaluationContractError, match="no directory to write in"):
         measure(Lost, settings={"kind": "table"})
+
+
+@pytest.mark.parametrize("where", ["../table", "."])
+def test_the_files_of_a_result_are_in_its_directory(tmp_path: Path, where: str) -> None:
+    class Free(Evaluator):  # declares no artifacts
+        name, version = "demo.free", "1"
+        path: str
+        metrics = {"n": "1"}
+
+        def evaluate(self) -> Any:
+            return Result({"n": 1}, artifacts={"table": Path(self.path)})
+
+    (tmp_path / "table").touch()
+    (own := tmp_path / "own").mkdir()
+    (own / "table").touch()
+    assert measure(Free, settings={"path": f"{own}/table"}, workdir=own).artifacts
+    with pytest.raises(EvaluationContractError, match=r"in the directory of|is no file"):
+        measure(Free, settings={"path": f"{own}/{where}"}, workdir=own)
+    with pytest.raises(EvaluationContractError, match="in the directory of"):
+        measure(Free, settings={"path": f"{own}/table"})
 
 
 def test_the_test_shown_in_the_guide_passes(monkeypatch: pytest.MonkeyPatch) -> None:

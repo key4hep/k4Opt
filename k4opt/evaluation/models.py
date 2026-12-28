@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 import numbers
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -227,6 +227,10 @@ class EvaluationResult:
                 return measured
         why = f" ({self.status}: {self.message})" if self.message else ""
         raise KeyError(f"no measurement of {metric!r}{why}")
+
+    def __iter__(self) -> Iterator[str]:
+        """The names of what was measured, so that ``name in result`` tells whether it was."""
+        return iter([measured.metric for measured in self.measurements])
 
     @classmethod
     def valid(

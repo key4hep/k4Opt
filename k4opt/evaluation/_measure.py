@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, cast
@@ -15,16 +16,22 @@ from k4opt.evaluation.declaration import (
     declared_metrics,
 )
 from k4opt.evaluation.edm4hep import Event
-from k4opt.evaluation.errors import EvaluationContractError, EvaluationFailed, EvaluationInvalid
+from k4opt.evaluation.errors import (
+    CandidateRejected,
+    EvaluationContractError,
+    EvaluationFailed,
+    EvaluationInvalid,
+    ReaderUnavailable,
+)
 from k4opt.evaluation.inputs import Events, Geometry, Given, Results, Role, give
 from k4opt.evaluation.models import Artifact, EvaluationRequest, EvaluationResult, RoleInput
 from k4opt.evaluation.results import Result, Values, conclude
 from k4opt.evaluation.settings import declared_settings, given_settings
 from k4opt.frozen import FrozenMap, Json
 
-type Source = str | Path | Iterable[Event] | Values | Result
+type Source = str | Path | Iterable[Event] | Values | Result | EvaluationResult
 """What stands in for an input: the file of its events or geometry, a list of events, or what the
-evaluator it reads would return."""
+evaluator it reads would return or :func:`measure` gave for it."""
 
 
 def measure(
@@ -42,8 +49,9 @@ def measure(
         result["cells"].value
 
     ``inputs`` gives each input by name: for ``Events`` a file or a list of :class:`Event`, for
-    ``Results`` what the other evaluator returns, for ``Geometry`` the compact file; for one with
-    ``many=True`` a mapping of name to these. ``collections`` and ``settings`` are written as in a
+    ``Results`` what the other evaluator returns or ``measure`` gave for it, for ``Geometry`` the
+    compact file; for one with ``many=True`` a mapping of name to these, where ``sample/evaluator``
+    names both of a result. ``collections`` and ``settings`` are written as in a
     problem, but a relative path is taken from the current directory. ``workdir`` is an existing
     directory for the files it writes, if it writes any.
 
@@ -60,11 +68,13 @@ def measure(
         cls, {name: str(v) if isinstance(v, Path) else v for name, v in settings.items()}
     )
     files = {
-        name: Path(cast(str, values[name])).expanduser().absolute()
+        name: _file(values[name], f"settings.{name}")
         for name, each in declared_settings(cls).items()
         if each.is_file and values[name] is not None
     }
-    metrics = {name: each.unit for name, each in (declared_metrics(cls, values) or {}).items()}
+    metrics = {
+        name: each.unit for name, each in (declared_metrics(cls, {**values, **files}) or {}).items()
+    }
 
     roles: dict[str, tuple[RoleInput, ...]] = {}
     events: dict[str, dict[str, tuple[Event, ...]]] = {}
@@ -86,7 +96,9 @@ def measure(
                 )
                 continue
             events[name] = {
-                key: tuple(each) for key, each in items.items() if not isinstance(each, (str, Path))
+                key: _events(each, f"inputs.{name}")
+                for key, each in items.items()
+                if not isinstance(each, (str, Path))
             }
             roles[name] = tuple(
                 _sample(key, read.stage, each, events[name].get(key)) for key, each in items.items()
@@ -113,29 +125,50 @@ def measure(
         result = conclude(instance(running=True).evaluate(), metrics)
     except EvaluationInvalid as exc:
         result = conclude({} if exc.result is None else exc.result, metrics, str(exc))
+    except CandidateRejected as exc:
+        raise EvaluationContractError(
+            f"evaluate() rejected the candidate ({exc}); only check() can: end an evaluation that "
+            "found it unusable with self.invalid('...')"
+        ) from exc
+    except ReaderUnavailable:  # says nothing about the evaluator
+        raise
     except EvaluationFailed as exc:
         return EvaluationResult.failed(str(exc))
-    expected = declared_artifacts(cls) or {}
-    wrong = set(result.artifacts) - set(expected)
-    if result.status == "valid":
-        wrong |= set(expected) - set(result.artifacts)
-    if wrong:
+    expected = declared_artifacts(cls)
+    returned = set(result.artifacts)
+    # a result the evaluator itself calls invalid may lack files
+    if expected is not None and (
+        returned - set(expected) or (result.status == "valid" and returned != set(expected))
+    ):
         raise EvaluationContractError(
             f"evaluate() returned the artifacts {sorted(result.artifacts)}, but the class declares "
             f"{sorted(expected)}"
         )
     for name, path in result.artifacts.items():
-        _file(path, f"the artifact {name}")
+        if workdir is None or not path.resolve().is_relative_to(workdir.resolve()):
+            raise EvaluationContractError(
+                f"the artifact {name} ({path}) is not in the directory of the evaluation; write it "
+                "in self.workdir"
+            )
+        if not path.is_file():
+            raise EvaluationContractError(f"the artifact {name}: {path} is no file")
     return result
 
 
 def _file(given: object, what: str) -> Path:
     if not isinstance(given, (str, Path)):
         raise EvaluationContractError(f"{what} must be a path, got {given!r}")
-    path = Path(given).expanduser().absolute()
+    path = Path(os.path.expandvars(os.path.expanduser(given))).absolute()
     if not path.exists():
         raise EvaluationContractError(f"{what}: {path} does not exist")
     return path
+
+
+def _events(given: object, what: str) -> tuple[Event, ...]:
+    events = tuple(given) if isinstance(given, Iterable) else (None,)
+    if not all(isinstance(event, Event) for event in events):
+        raise EvaluationContractError(f"{what} must be a file or a list of Event, got {given!r}")
+    return cast("tuple[Event, ...]", events)
 
 
 def _artifact(ref: str, given: object, what: str) -> Artifact:
@@ -151,22 +184,40 @@ def _sample(name: str, stage: str, given: object, events: tuple[Event, ...] | No
     return RoleInput(name, stage=stage, artifacts={stage: made})
 
 
-def _evaluation(name: str, given: Values | Result, read: Role) -> RoleInput:
-    """The evaluation ``name`` that returned ``given``, of which an input reads ``read``."""
-    returned = given if isinstance(given, Result) else Result(given)
+def _evaluation(name: str, given: Values | Result | EvaluationResult, read: Role) -> RoleInput:
+    """The evaluation ``name`` (``[sample/]evaluator``) that gave ``given``, of which an input reads
+    ``read``: like in a study, what else it gave is left out."""
+    if isinstance(given, EvaluationResult):
+        result = given
+    else:
+        returned = given if isinstance(given, Result) else Result(given)
+        units = {metric: unit for metric, unit in read.metrics.items() if metric in returned.values}
+        values = {metric: returned.values[metric] for metric in units}
+        result = conclude(Result(values, artifacts=returned.artifacts), units)
+    if result.status != "valid":
+        raise EvaluationContractError(
+            f"inputs: {name} is {result.status} ({result.message}); only a valid one is read"
+        )
+    measured = {each.metric: each for each in result.measurements if each.metric in read.metrics}
     for what, wanted, there in (
-        ("metric", read.metrics, returned.values),
-        ("artifact", read.artifacts, returned.artifacts),
+        ("metric", read.metrics, measured),
+        ("artifact", read.artifacts, result.artifacts),
     ):
-        if set(wanted) != set(there):
+        if missing := [each for each in wanted if each not in there]:
+            raise EvaluationContractError(f"inputs: {name} lacks the {what} {', '.join(missing)}")
+    for metric, unit in read.metrics.items():
+        if measured[metric].unit != unit:
             raise EvaluationContractError(
-                f"inputs: {name} reads the {what}s {sorted(wanted)}, but {sorted(there)} are given"
+                f"inputs: {name} gives {metric} in {measured[metric].unit!r}, but it is read in "
+                f"{unit!r}"
             )
+    sample, _, binding = name.rpartition("/")
     return RoleInput(
-        binding=name,
-        measurements=conclude(returned, read.metrics).measurements,
+        sample=sample or None,
+        binding=binding,
+        measurements=tuple(measured.values()),
         artifacts={
-            key: _artifact(f"{name}#{key}", path, f"inputs: {name}: {key}")
-            for key, path in returned.artifacts.items()
+            key: _artifact(f"{name}#{key}", result.artifacts[key], f"inputs: {name}: {key}")
+            for key in read.artifacts
         },
     )
