@@ -84,7 +84,7 @@ from k4opt.problem.plan import (
 )
 from k4opt.problem.statistics import seeded
 from k4opt.usercode import class_name, source_of
-from k4opt.workspace import check_belongs
+from k4opt.workspace import check_belongs, check_reference
 
 type Implementations = Mapping[str, type[Evaluator]] | Sequence[type[Evaluator]]
 """Classes given for bindings that name no ``implementation``: by binding, or a sequence whose
@@ -154,19 +154,29 @@ def implementations_of(
     return loaded
 
 
-def _bind(spec: ProblemSpec, implementations: Mapping[str, type[Evaluator]]) -> tuple[_Bound, ...]:
+def _bind(
+    spec: ProblemSpec,
+    implementations: Mapping[str, type[Evaluator]],
+    root: Path | None = None,
+    is_run: bool = True,
+) -> tuple[_Bound, ...]:
     """Resolve each binding of the problem, in problem order, against what its class declares: what
     needs no candidate. A class that is no evaluator class or declares anything but plain data, and
-    an entry that does not fit it, is an :class:`EvaluationContractError`. Nothing is created."""
+    an entry that does not fit it, is an :class:`EvaluationContractError`. Nothing is created. The
+    files its settings name are taken from the workspace ``root``; to run, they must be there."""
     found = {cls: _declared(cls) for cls in dict.fromkeys(implementations.values())}
     declared = {binding: found[implementations[binding]] for binding in spec.bindings}
     check_entries(
         spec, {name: each.declaration for name, each in declared.items()}, EvaluationContractError
     )
-    return tuple(_bound(spec, entry, declared[entry.binding]) for entry in spec.evaluators)
+    return tuple(
+        _bound(spec, entry, declared[entry.binding], root, is_run) for entry in spec.evaluators
+    )
 
 
-def _bound(spec: ProblemSpec, entry: EvaluatorSpec, declared: _Declared) -> _Bound:
+def _bound(
+    spec: ProblemSpec, entry: EvaluatorSpec, declared: _Declared, root: Path | None, is_run: bool
+) -> _Bound:
     cls = declared.cls
     # a setting a parameter sets, first, so that a refusal names that parameter
     for parameter, destination in spec.destinations:
@@ -180,11 +190,15 @@ def _bound(spec: ProblemSpec, entry: EvaluatorSpec, declared: _Declared) -> _Bou
     with _named(entry.binding):
         varied = _set_by(spec, entry.binding)
         settings = given_settings(cls, entry.settings, varied)
+        files = FrozenMap(_paths(cls, entry, root))
+        if is_run:
+            _check_there(entry, files)
         return _Bound(
             entry,
             declared,
-            Declaration.of(cls, settings, varied),
+            Declaration.of(cls, {**settings, **files}, varied),
             FrozenMap(collection_names(cls, entry.collections)),
+            files,
         )
 
 
@@ -415,8 +429,8 @@ class _Binding:
     # each value in a file of a stage that runs that a parameter sets, where the session found it,
     # in problem order
     edits: tuple[Resolved, ...] = ()
-    # the files each binding's evaluator reads beyond the stages (its data), by name, resolved
-    # once, when the session opened: those it identified
+    # the files the settings of each binding's evaluator name, by setting, resolved once, when the
+    # session opened: those it identified
     data: Mapping[str, Mapping[str, Path]] = FrozenMap({})
 
     @property
@@ -459,13 +473,15 @@ def check_evaluators(
     criteria: Sequence[Criteria] = (),
     domains: Mapping[str, Domain] = FrozenMap({}),
     held: Mapping[str, Scalar] = FrozenMap({}),
+    root: Path | None = None,
 ) -> dict[str, Declaration]:
     """Check each evaluator of the problem against what its class declares, that the metrics
     ``criteria`` name are measured and that the settings take the values of a study
     (:func:`check_study_values`), as a session does before its first candidate, but without the
-    stages, the geometry and the files of the problem. Returns what each binding declares, with the
-    metrics its settings add. Raises :class:`~k4opt.evaluation.EvaluationContractError`."""
-    bound = _bind(spec, implementations)
+    stages, the geometry and the files of the problem, which may be elsewhere (a setting names one
+    from ``root``). Returns what each binding declares, with the metrics its settings add. Raises
+    :class:`~k4opt.evaluation.EvaluationContractError`."""
+    bound = _bind(spec, implementations, root, is_run=False)
     declarations = {each.entry.binding: each.declaration for each in bound}
     check_bindings(spec, declarations, EvaluationContractError, criteria)
     check_study_values(spec, bound, domains, held)
@@ -501,7 +517,7 @@ def _bind_problem(
     provided = provided or {}
     contexts = {name: StageContext.of(spec, name, root) for name in spec.samples}
     targets = {sample: read_stages(sample, spec.evaluators) for sample in spec.samples}
-    evaluators = _bind(spec, implementations)
+    evaluators = _bind(spec, implementations, root)
     of = {bound.entry.binding: bound for bound in evaluators}
     for sample, context in contexts.items():
         given = {task.name: path for task, path in provided.items() if task.sample == sample}
@@ -570,14 +586,14 @@ def _bind_problem(
             {key: rejecting(each, spec.samples, spec.parameters) for key, each in plans.items()}
         ),
         edits,
-        FrozenMap({entry.binding: _evaluator_data(entry, root) for entry in spec.evaluators}),
+        FrozenMap({bound.entry.binding: bound.files for bound in evaluators}),
     )
 
 
 def named_files(spec: ProblemSpec, root: Path) -> dict[str, Path]:
-    """Every file or directory the problem names for its stages and evaluators, whether it is there
-    or not, by where it is named, relative paths taken from the workspace ``root``. A path with an
-    environment variable that is not set is left out."""
+    """Every file or directory the problem names for its stages, whether it is there or not, by
+    where it is named, relative paths taken from the workspace ``root``. A path with an environment
+    variable that is not set is left out."""
     named: dict[str, Path] = {}
     for sample in spec.samples:
         context = StageContext.of(spec, sample, root)
@@ -586,33 +602,42 @@ def named_files(spec: ProblemSpec, root: Path) -> dict[str, Path]:
                 path = context.path(text, variables=stage.executor == "k4run")
                 if "$" not in str(path):
                     named[f"samples.{sample}.{name}: {text}"] = path
-    for entry in spec.evaluators:
-        for name, value in entry.data.items():
-            path = _data_path(value, root)
-            if "$" not in str(path):
-                named[f"evaluators.{entry.binding}.data.{name}"] = path
     return named
 
 
-def _data_path(value: str, root: Path | None) -> Path:
-    """The path ``value`` of an evaluator's ``data`` stands for now."""
-    path = Path(os.path.expandvars(os.path.expanduser(value)))
-    return Path(os.path.abspath(path if path.is_absolute() else (root or Path.cwd()) / path))
+def named_by_settings(
+    spec: ProblemSpec, implementations: Mapping[str, type[Evaluator]], root: Path
+) -> dict[str, Path]:
+    """As :func:`named_files`, the files that the settings of the evaluators name."""
+    named = {}
+    for entry in spec.evaluators:
+        for name, path in _paths(implementations[entry.binding], entry, root).items():
+            if "$" not in str(path):
+                named[f"evaluators.{entry.binding}.settings.{name}"] = path
+    return named
 
 
-def _evaluator_data(entry: EvaluatorSpec, root: Path | None) -> FrozenMap[str, Path]:
-    """The absolute path of each file or directory the ``data`` of ``entry`` names, by name: a
-    relative one from the workspace ``root``, ``~`` and ``$VARIABLE`` expanded as they are now.
-    Raises :class:`EvaluationContractError` for one that is not there."""
+def _paths(cls: type[Evaluator], entry: EvaluatorSpec, root: Path | None) -> dict[str, Path]:
+    """The absolute path that each setting of ``entry`` that is a file stands for now, its default
+    included: a relative one from the workspace ``root``, ``~`` and ``$VARIABLE`` expanded."""
     found = {}
-    for name, value in entry.data.items():
-        path = _data_path(value, root)
+    for name, spec in declared_settings(cls).items():
+        value = entry.settings.get(name, spec.default)
+        if not spec.is_file or value is None:
+            continue
+        if (why := check_reference(str(value), external=True)) is not None:
+            raise EvaluationContractError(f"evaluators.{entry.binding}.settings.{name} {why}")
+        path = Path(os.path.expandvars(os.path.expanduser(str(value))))
+        found[name] = Path(os.path.abspath((root or Path.cwd()) / path))
+    return found
+
+
+def _check_there(entry: EvaluatorSpec, files: Mapping[str, Path]) -> None:
+    for name, path in files.items():
         if not path.exists():
             raise EvaluationContractError(
-                f"evaluators.{entry.binding}.data.{name}: {path} is no file or directory"
+                f"evaluators.{entry.binding}.settings.{name}: {path} is no file or directory"
             )
-        found[name] = path
-    return FrozenMap(found)
 
 
 def _edits(

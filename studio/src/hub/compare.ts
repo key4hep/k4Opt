@@ -2,7 +2,7 @@
 // by path and checksum, never by a name or a version alone. Where anything is left open, it says so.
 
 import type { Fields } from "../results/read";
-import type { Binding, Hub, Level } from "./read";
+import type { Binding, Evaluator, Hub, Level } from "./read";
 
 /** What became of a file of the run, or that k4OptHub uses one the run did not. */
 export type Change = "modified" | "moved" | "added" | "removed" | "unknown" | "same";
@@ -90,21 +90,30 @@ function codeOf(source: Fields, reference: string | null | undefined, name: stri
   ];
 }
 
-/** Where the files are that the options of a stage or the data of an evaluator name, by their label in
- * the inputs of the run: `label.option`, `label.options[1]`, `label.data.name`. */
+/** Where the files are that the options of a stage or the settings of an evaluator name, by their label
+ * in the inputs of the run: `label.option`, `label.options[1]`, `label.settings.name`. */
 function declaredBy(label: string, held: unknown): [string, string][] {
   if (typeof held === "string") return [[label, held]];
   if (Array.isArray(held)) return held.flatMap((each, i) => declaredBy(`${label}[${i}]`, each));
   return Object.entries(part(held)).flatMap(([key, value]) => declaredBy(`${label}.${key}`, value));
 }
 
-/** The files the problem names, at the paths it gives them. */
-function inputsOf(study: Fields): Recorded[] {
-  const { samples, evaluators } = part(part(study.problem).definition);
+/** The files the problem names, at the paths it gives them; for a setting it does not give, the path
+ * that its evaluator in k4OptHub does. */
+function inputsOf(study: Fields, bindings: Binding[], evaluators: Evaluator[]): Recorded[] {
+  const definition = part(part(study.problem).definition);
+  const defaultsOf = (binding: string) => {
+    const key = bindings.find((each) => each.binding === binding)?.evaluator;
+    const settings = evaluators.find((each) => each.key === key)?.settings ?? [];
+    return Object.fromEntries(settings.map((setting) => [setting.name, setting.default]));
+  };
   const declared = new Map([
-    ...declaredBy("samples", samples),
-    ...Object.entries(part(evaluators)).flatMap(([binding, held]) =>
-      declaredBy(`evaluators.${binding}.data`, part(held).data),
+    ...declaredBy("samples", definition.samples),
+    ...Object.entries(part(definition.evaluators)).flatMap(([binding, held]) =>
+      declaredBy(`evaluators.${binding}.settings`, {
+        ...defaultsOf(binding),
+        ...part(part(held).settings),
+      }),
     ),
   ]);
   // k4OptHub lists no compiled Python file
@@ -142,8 +151,14 @@ function strategiesOf(study: Fields): { strategy: Fields; at: number }[] {
   return found;
 }
 
-/** Every file the run recorded; `bindings` and `levels` say where k4OptHub has its code now. */
-function recordedBy(study: Fields, bindings: Binding[], levels: Level[]): Recorded[] {
+/** Every file the run recorded; `bindings`, `evaluators` and `levels` say where k4OptHub has its code
+ * now. */
+function recordedBy(
+  study: Fields,
+  bindings: Binding[],
+  evaluators: Evaluator[],
+  levels: Level[],
+): Recorded[] {
   const code = Object.entries(part(study.implementations)).flatMap(([name, held]) => {
     const binding = bindings.find((each) => each.binding === name);
     return codeOf(part(part(held).source), binding?.implementation, `Code of ${name}`);
@@ -168,7 +183,7 @@ function recordedBy(study: Fields, bindings: Binding[], levels: Level[]): Record
     ...sourcesOf(study).map(({ path, sha256 }) => ({ path, name: path ?? "A file", sha256 })),
     ...code,
     ...own,
-    ...inputsOf(study),
+    ...inputsOf(study, bindings, evaluators),
   ];
 }
 
@@ -221,7 +236,8 @@ export function compare(hub: Hub, study: Fields): Comparison {
   };
   const left: Recorded[] = [];
   const at = new Map<string, Recorded[]>();
-  for (const recorded of recordedBy(study, problem.bindings, configuration.levels)) {
+  const { bindings } = problem;
+  for (const recorded of recordedBy(study, bindings, hub.evaluators, configuration.levels)) {
     const each = placed(recorded, now, checksums);
     if (each.path === null || !now.has(each.path)) left.push(each);
     else at.set(each.path, [...(at.get(each.path) ?? []), each]);

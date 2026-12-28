@@ -29,6 +29,7 @@ from k4opt.execution._binding import (
     Implementations,
     check_evaluators,
     implementations_of,
+    named_by_settings,
     named_files,
 )
 from k4opt.execution._drive import WAIT, Activity, StageCount, Wait
@@ -58,5 +59,6 @@ __all__ = [
     "check_ready",
     "implementations_of",
     "launched_with",
+    "named_by_settings",
     "named_files",
 ]

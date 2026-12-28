@@ -108,12 +108,13 @@ def _data(
 ) -> dict[str, object]:
     """What the evaluator of ``binding`` read beyond the stages (``data``, its request's), by
     name, as the session identified it when it opened (``identified``, by where each file is
-    named: ``evaluators.<binding>.data.<name>``, each file of a directory as ``.../<name>/<file>``)
-    and found it unchanged when the candidate was recorded: a file by its path, size and SHA-256;
-    a directory by its path and the size and SHA-256 of each file in it, by its path in it."""
+    named: ``evaluators.<binding>.settings.<name>``, each file of a directory as
+    ``.../<name>/<file>``) and found it unchanged when the candidate was recorded: a file by its
+    path, size and SHA-256; a directory by its path and the size and SHA-256 of each file in it, by
+    its path in it."""
     found: dict[str, object] = {}
     for name, path in data.items():
-        label = f"evaluators.{binding}.data.{name}"
+        label = f"evaluators.{binding}.settings.{name}"
         if label in identified:
             found[name] = {"path": str(path)} | _identity(identified[label])
             continue
@@ -214,7 +215,7 @@ def assemble(
     evaluations ran as diagnostics (:func:`~k4opt.problem.plan.judged_plan`). The record holds
     both (``criteria``, ``diagnosed``), so that it is read back without knowing what it was
     evaluated for. ``identified`` holds the identity of each file the evaluators read beyond the
-    stages, by where it is named (``evaluators.<binding>.data.<name>``), as the session
+    stages, by where it is named (``evaluators.<binding>.settings.<name>``), as the session
     identified it; each evaluation that was called records those of its binding. It is required:
     a record without them, of a binding with data, does not hold up.
     """

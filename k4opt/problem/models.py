@@ -284,11 +284,7 @@ class EvaluatorSpec:
     depend on each of its evaluations, as on one an objective or a constraint names; an evaluation
     that none of them needs is a diagnostic, recorded but not deciding the status. ``timeout`` is
     how many seconds each of its evaluations may take, its instance's creation included (``None``:
-    the problem's ``timeout``, if any): one that takes longer is stopped, and fails. ``data`` names
-    the files the evaluator reads beyond the stages it is given (a calibration, a reference
-    histogram, a trained model), by the name it reads each under (``self.data``): a file or a
-    directory, as the problem writes it. The session identifies them by content when it opens and
-    refuses to go on once one changed, as it does the files of the stages.
+    the problem's ``timeout``, if any): one that takes longer is stopped, and fails.
     """
 
     binding: str
@@ -301,11 +297,9 @@ class EvaluatorSpec:
     timeout: Number | None = None
     implementation: str | None = None
     version: str | None = None
-    data: Mapping[str, str] = field(default_factory=lambda: FrozenMap({}))
 
     def __post_init__(self) -> None:
         # Direct construction gets the same defensive copy as parsing does.
-        object.__setattr__(self, "data", FrozenMap(self.data))
         settings = freeze(self.settings, "settings")
         assert isinstance(settings, Mapping)
         object.__setattr__(self, "settings", settings)
@@ -342,8 +336,6 @@ class EvaluatorSpec:
             data["required"] = True
         if self.timeout is not None:
             data["timeout"] = self.timeout
-        if self.data:
-            data["data"] = dict(self.data)
         return data
 
 

@@ -116,8 +116,8 @@ class EvaluationRequest:
     files, by the task that made each (``geometry``, a stage). ``workdir`` is where it may write.
     ``events`` and ``seed`` are those of the stage it reads of the sample it measures, and
     ``properties`` those of that sample. ``roles`` holds what each input reads of an evaluator that
-    measures the candidate, by the input's name. ``data`` holds the files its entry names under
-    ``data``, by name, as absolute paths: the session identified each by content when it opened and
+    measures the candidate, by the input's name. ``data`` holds the files that ``settings`` names,
+    by the setting, as absolute paths: the session identified each by content when it opened and
     stops if one changes.
     """
 

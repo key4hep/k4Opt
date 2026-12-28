@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from k4opt.errors import K4OptError
-from k4opt.execution import named_files
+from k4opt.execution import implementations_of, named_by_settings, named_files
 from k4opt.frozen import thaw
 from k4opt.hub.checkout import (
     FORMAT,
@@ -220,7 +220,10 @@ def _problem(
         members.append(_member(sample, file if file.startswith("samples/") else None))
     bindings = [_binding(hub, composed, spec, name, keys) for name in plain["evaluators"]]
     with _naming(hub, path):
-        own = implementations(hub, spec)
+        own = implementations(hub, spec)  # says first what is wrong with a setting
+        by_settings = named_by_settings(spec, implementations_of(spec, hub.root), hub.root)
+    for what, named in by_settings.items():
+        files |= set(hub.part(named, f"{path}: {what}"))
     for binding in bindings:
         binding["metrics"] = own[binding["binding"]]["metrics"]
         files.update(code.get(binding["evaluator"], ()))

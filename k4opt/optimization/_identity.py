@@ -54,6 +54,7 @@ IMPLEMENTATION_PARTS = {
     "metrics": "declared other metrics or units than",
     "artifacts": "declared other artifacts than",
     "roles": "declared other inputs than",
+    "files": "declared other files than",
 }
 """What :func:`implementation` holds of an implementation, each as a record that differs from its
 study in it is said to (``... the study's``)."""
@@ -76,7 +77,7 @@ def implementation(entry: object) -> dict[str, Any]:
     or ``study.json`` holds of it (:func:`k4opt.execution` ``implementations``, by binding): the
     evaluator it declares (its ``name`` and ``version``), its ``stage``, the ``class`` the
     reference selects (one file may define several alike), the identity of its source
-    (``sha256``, ``helpers``) and the units, artifacts and roles it declares (an instance can
+    (``sha256``, ``helpers``) and the units, artifacts, roles and files it declares (an instance can
     declare them otherwise), but not what it says of itself and its metrics in words. The one form
     every comparison of implementations uses: a resume, a trial's record against its study, a
     published study. Absent parts are ``None``."""
@@ -93,6 +94,7 @@ def implementation(entry: object) -> dict[str, Any]:
         "metrics": _contract(held.get("metrics")),
         "artifacts": held.get("artifacts"),
         "roles": held.get("roles"),
+        "files": held.get("files"),
     }
 
 
@@ -271,6 +273,10 @@ def differences(study: Mapping[str, Any], current: Mapping[str, Any]) -> list[st
             elif _differ(old["roles"], new["roles"]):
                 found.append(
                     f"evaluator {name!r} declares other inputs: {new['roles']}, not {old['roles']}"
+                )
+            elif _differ(old["files"], new["files"]):
+                found.append(
+                    f"evaluator {name!r} declares other files: {new['files']}, not {old['files']}"
                 )
     if _differ(then["geometry"]["fingerprint"], now_["geometry"]["fingerprint"]):
         found.append("the geometry the candidates start from changed (another fingerprint)")

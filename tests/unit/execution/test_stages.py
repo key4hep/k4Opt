@@ -1715,7 +1715,7 @@ def test_a_file_that_goes_while_an_evaluation_reads_it_is_no_verdict(tmp_path: P
     missing, changed = _work.reads(spec, tmp_path / "run", Observations())
     assert missing == [
         f"its input signal/gamma/events ({role_file})",
-        f"its data calibration ({data})",
+        f"its setting calibration ({data})",
     ]
     assert changed == []
     # read by the evaluator's reader: the first item's file, the data file, and a file below

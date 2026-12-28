@@ -1863,7 +1863,7 @@ def test_evaluator_data_is_an_input_whatever_it_is_called_and_a_job_directory_is
         path.parent.mkdir()
         path.write_text(text)
     labels = {  # an evaluator's data called "directory", and a reconstruction's job directory
-        "evaluators.test.calibrated.data.directory/calibration.txt": calibration,
+        "evaluators.test.calibrated.settings.directory/calibration.txt": calibration,
         "samples.pi0.reconstruction.directory/steer.py": job,
     }
     inputs = {

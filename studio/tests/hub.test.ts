@@ -699,6 +699,7 @@ describe("what is said of an entry", () => {
       return of(catalog.evaluators[0]?.key ?? "", catalog).text;
     };
     expect(wanted("int")).toContain("s: <whole number>\n");
+    expect(wanted("Path")).toContain("s: <path of a file>\n");
     expect(wanted("float | None")).toContain("s: <number>\n");
     expect(wanted("Literal['fast', 'full']")).toContain("s: <one of 'fast', 'full'>\n");
   });

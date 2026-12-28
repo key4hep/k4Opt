@@ -183,11 +183,10 @@ targets and records refer to this measurement. Names must differ ignoring case, 
 | `stage` | Rarely needed: k4opt finds the stage in the text of the class, `Events("simulation")`, without running it. If it cannot, for example because the class inherits its `Events` from another file, it asks you to write `stage: simulation`, or `stage: null` for a class that reads no events. Without `implementation`, always write it. |
 | `samples` | List of the samples it measures, once each. May be omitted with one sample. To measure samples with different settings, add the evaluator again under another name. |
 | `collections` | Name → EDM4hep collection, for the names the class declares (`hits: ECalBarrelCollection`). |
-| `settings` | The evaluator's settings. A quantity is written `{value: 70, unit: keV}`. |
+| `settings` | The evaluator's settings. A quantity is written `{value: 70, unit: keV}`, a file as its path from the workspace root ([example](../guides/write-an-evaluator.md#files-it-reads)). |
 | `inputs` | For a [combined evaluator](../guides/combine-samples.md): input → `{sample or samples}` for its `Events`, with `evaluator: NAME` for its `Results`; an evaluator that measures the candidate is named without a sample: `{evaluator: NAME}`. Excludes `stage` and `samples`; `collections` are those its `Events` read. |
 | `required` | `true`: the candidate is invalid if this evaluation does not succeed, even though no objective reads it (a geometry check). |
 | `timeout` | Seconds each evaluation may take. |
-| `data` | Name → file or directory the evaluator reads besides its stage (a calibration, a model). Identified by content and handed over as `self.data` ([example](../guides/write-an-evaluator.md#files-it-reads)). |
 
 In a study, evaluations that no objective or constraint reads and that are not `required` are
 *diagnostics*: they run and are recorded, but cannot make a candidate invalid.

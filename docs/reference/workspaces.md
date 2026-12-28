@@ -20,8 +20,8 @@ examples/workspace/
 ```
 
 From any file in this tree, `evaluators/calo_photon.py` means the same file. Paths may not use
-`..`. Data (event files, reconstruction directories, evaluator `data`) may also be absolute, or
-start with `~` or `$VARIABLE`. A workspace can be moved: neither its location nor the marker is
+`..`. Data (event files, reconstruction directories, files in an evaluator's settings) may also be
+absolute, or start with `~` or `$VARIABLE`. A workspace can be moved: neither its location nor the marker is
 part of what is recorded.
 
 ## `!include` and `!join`

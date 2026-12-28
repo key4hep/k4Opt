@@ -112,21 +112,28 @@ A parameter can be bound to a setting, so a threshold can be optimized with the 
 
 ## Files it reads
 
-If the evaluator needs a calibration, a lookup table or a trained model, name the file in the
-problem. The path is relative to the workspace root:
+If the evaluator needs a calibration, a lookup table or a trained model, make the file a setting of
+the type `Path`:
+
+```python
+from pathlib import Path
+
+class Energy(Evaluator):
+    calibration: Path
+
+    def evaluate(self):
+        calibration = json.loads(self.calibration.read_text())
+        ...
+```
+
+The problem names the file, relative to the workspace root:
 
 ```yaml
 evaluators:
   calo.energy:
     implementation: evaluators/energy.py:Energy
     collections: {hits: ECalBarrelCollection}
-    data: {calibration: calibration/ecal.json}
-```
-
-The evaluator finds it by that name:
-
-```python
-calibration = json.loads(self.data["calibration"].read_text())
+    settings: {calibration: calibration/ecal.json}
 ```
 
 The study records the content of the file, so all its trials are measured with one calibration. A

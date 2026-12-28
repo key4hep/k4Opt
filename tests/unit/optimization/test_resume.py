@@ -1140,15 +1140,32 @@ def test_a_file_the_problem_names_that_changes_during_a_study_stops_it(
 OTHER_DATA = r"'test\.trade_off' read other data .*: calibration"
 
 
+CALIBRATED = """
+    from pathlib import Path
+
+    from k4opt.evaluation import Evaluator
+
+    class Probe(Evaluator):
+        name, version = "test.trade_off", "1"
+        x: float
+        calibration: Path
+        metrics = {"a": "mm", "b": "1/mm"}
+
+        def evaluate(self):
+            return {"a": self.x * float(self.calibration.read_text()), "b": 1 / self.x}
+"""
+
+
 def test_a_trial_record_of_other_evaluator_data_than_the_study_is_refused(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
     calibration = tmp_path / "calibration.txt"
     calibration.write_text("2.0")
-    data = {"calibration": str(calibration)}
-    problem = write_problem(evaluators=[{"name": "test.trade_off", "version": "1", "data": data}])
+    settings = {"calibration": str(calibration)}
+    problem = write_problem(evaluators=[TRADE | {"settings": settings}])
     output = tmp_path / "s"
-    run(problem, output, 1, seed=1)
+    calibrated = evaluator_from(tmp_path / "evaluators", "calibrated", CALIBRATED)
+    run(problem, output, 1, seed=1, evaluators=[calibrated])
     study, record = json.loads((output / "study.json").read_text()), summary(output, 0)
     held = record["evaluations"]["test.trade_off"]["data"]["calibration"]
     assert (held["path"], held["bytes"]) == (str(calibration), 3)
@@ -1164,17 +1181,18 @@ def test_a_trial_record_of_other_evaluator_data_than_the_study_is_refused(
 def test_the_data_of_a_binding_named_like_the_data_of_another_is_its_own(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
-    # `test.trade_off.data.other` is a binding of its own, not data `other` of `test.trade_off`
+    # `test.trade_off.settings.other` is a binding of its own, no setting of `test.trade_off`
     calibration = tmp_path / "calibration.txt"
     calibration.write_text("2.0")
-    data = {"calibration": str(calibration)}
-    problem = write_problem(evaluators=[{"name": "test.trade_off", "version": "1", "data": data}])
+    settings = {"calibration": str(calibration)}
+    problem = write_problem(evaluators=[TRADE | {"settings": settings}])
     output = tmp_path / "s"
-    run(problem, output, 1, seed=1)
+    calibrated = evaluator_from(tmp_path / "evaluators", "calibrated", CALIBRATED)
+    run(problem, output, 1, seed=1, evaluators=[calibrated])
     study, record = json.loads((output / "study.json").read_text()), summary(output, 0)
-    identity = study["inputs"]["evaluators.test.trade_off.data.calibration"]
-    for label in ("data.x", "data.x/a.txt", "data.calibration/a.data.b"):
-        study["inputs"][f"evaluators.test.trade_off.data.other.{label}"] = identity
+    identity = study["inputs"]["evaluators.test.trade_off.settings.calibration"]
+    for label in ("settings.x", "settings.x/a.txt", "settings.calibration/a.settings.b"):
+        study["inputs"][f"evaluators.test.trade_off.settings.other.{label}"] = identity
     check_record(study, record, 0, record["candidate"])
 
 

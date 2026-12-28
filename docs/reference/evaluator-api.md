@@ -101,17 +101,22 @@ layers: int = 11  # 11 unless the problem gives another
 mode: Literal["fast", "full"] = "fast"
 energies: tuple[float, ...] = Setting((10.0, 45.6), unit="GeV", above=0)
 cut: float | None = None
+calibration: Path  # a file or a directory
 ```
 
 | Part | Meaning |
 | --- | --- |
-| type | `bool`, `int`, `float`, `str`, `Literal[...]`, or, with `T` one of these, `tuple[T, ...]` for a list, `Mapping[str, T]` or `T \| None`. |
+| type | `bool`, `int`, `float`, `str`, `Literal[...]`, or, with `T` one of these, `tuple[T, ...]` for a list, `Mapping[str, T]` or `T \| None`. `Path` or `Path \| None` for a file or a directory. |
 | `unit` | The unit the evaluator gets. The problem writes `{value: 70, unit: keV}`, or `{value: [10, 45.6], unit: GeV}` for a list; a number without its unit is refused. |
 | `min`, `max`, `above` | Limits, in `unit`; of each number of a list. `above=0` refuses 0 itself. |
 | `about` | What to put there. |
 
 Units: energy `eV`, `keV`, `MeV`, `GeV`, `TeV`; length `um`, `mm`, `cm`, `m`; angle `mrad`, `rad`,
 `deg`; time `ps`, `ns`, `us`, `ms`, `s`.
+
+A `Path` is written relative to the workspace root, also as a default (`Path("calibration.json")`), or
+absolute; `self.calibration` is absolute. k4opt identifies the file by its content. No parameter can
+set it.
 
 A subclass has the settings of its base. To change one that has a unit or limits, write the whole
 `Setting(...)` again.
@@ -146,7 +151,6 @@ What `self` offers besides inputs and settings:
 | --- | --- |
 | `self.workdir` | The directory to write files in; only in `evaluate`. |
 | `self.seed` | The seed of the sample it measures; 0 if it measures the candidate, or the problem gives the file. |
-| `self.data["calibration"]` | The path of a file the problem gives under `data:`. |
 | `self.invalid("why", result)` | Ends the evaluation as `invalid`: it ran, but the candidate gives no usable measurement. `result` is optional: whatever `evaluate` could have returned, kept for you to look at. |
 | `self.fail("why")` | Ends the evaluation as `failed`: something went wrong (a bad file, an unexpected event). |
 

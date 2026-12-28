@@ -160,7 +160,7 @@ describe("a published run compared with k4OptHub", () => {
   });
 
   it("compares each file at the path the problem gives it", () => {
-    const template = (name: string) => `evaluators.calo.energy_resolution.data.${name}`;
+    const template = (name: string) => `evaluators.calo.energy_resolution.settings.${name}`;
     const labels: [string, string][] = [
       ["samples.photons.simulation.physics.pdgfile", "samples/a.txt"],
       ["samples.photons.generation.file", "samples/b.txt"],
@@ -185,7 +185,7 @@ describe("a published run compared with k4OptHub", () => {
         },
       },
       evaluators: {
-        "calo.energy_resolution": { data: { low: "./samples/e.txt", high: "samples/f.txt" } },
+        "calo.energy_resolution": { settings: { low: "./samples/e.txt", high: "samples/f.txt" } },
       },
     };
     study.inputs = Object.fromEntries(labels.map(([label], i) => [label, { sha256: `${i}` }]));
@@ -249,6 +249,24 @@ describe("a published run compared with k4OptHub", () => {
         "samples/q.txt",
       ]);
     }
+  });
+
+  it("finds a file that only the evaluator names", () => {
+    const study = sameRun();
+    study.problem.definition.evaluators = { "calo.energy_resolution": { settings: {} } };
+    study.inputs = { "evaluators.calo.energy_resolution.settings.table": { sha256: "2" } };
+    const held = (sha256: string) => {
+      const hub = hubOf({ ...SAME, "samples/table.txt": sha256 });
+      const [evaluator] = hub.evaluators;
+      const binding = hub.problems[0]?.bindings[1];
+      if (!evaluator || !binding) throw new Error("no evaluator");
+      const setting = { name: "table", type: "Path", unit: null, required: false, about: null };
+      evaluator.settings = [{ ...setting, default: "samples/table.txt" }];
+      binding.evaluator = evaluator.key;
+      return changes(hub, study);
+    };
+    expect(held("2").verdict).toBe("same");
+    expect(held("3").of("modified")).toEqual(["samples/table.txt"]);
   });
 
   it("does not go by the content where a run does not say the path", () => {

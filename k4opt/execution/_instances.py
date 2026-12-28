@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, MutableMapping, MutableSequence, MutableSet
 from dataclasses import dataclass
+from pathlib import Path
 
 from k4opt.evaluation import (
     Declaration,
@@ -88,6 +89,7 @@ class _Bound:
     # the record says
     declaration: Declaration
     collections: Mapping[str, str]  # the collection each role reads, defaults included
+    files: Mapping[str, Path]  # what each setting that is a file names, as an absolute path
 
     @property
     def implementation(self) -> type[Evaluator]:
@@ -102,7 +104,7 @@ def instance_of(
     :class:`EvaluationContractError` if its class declares otherwise than when the session bound
     it."""
     _check_unchanged(bound)
-    evaluator = bound.implementation(**request.settings)
+    evaluator = bound.implementation(**{**request.settings, **request.data})
     give(evaluator, Given(request, sample, running))
     return evaluator
 
