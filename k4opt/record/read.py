@@ -27,7 +27,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple, cast
 
 from k4opt.evaluation import (
-    ARTIFACT_NAME,
+    OUTPUT_NAME,
     Artifact,
     Declaration,
     EvaluationContractError,
@@ -45,7 +45,7 @@ from k4opt.problem.candidate import (
     validate_candidate,
 )
 from k4opt.problem.config import criteria_of
-from k4opt.problem.contract import Demands, MetricKey, check_bindings, check_entries, check_result
+from k4opt.problem.contract import Demands, check_bindings, check_entries, check_result
 from k4opt.problem.errors import CandidateError, ProblemConfigError
 from k4opt.problem.models import (
     Criteria,
@@ -257,7 +257,7 @@ class _Evaluator:
 
     status: Status
     message: str | None
-    measured: Mapping[MetricKey, Measurement]  # its own measurements
+    measured: Mapping[str, Measurement]  # its own measurements
     fragment: _Fragment  # its status, and the tasks it reads
 
 
@@ -381,7 +381,7 @@ def _files(
     files: dict[str, Artifact] = {}
     for name, entry in _mapping(value, where).items():
         at = f"{where}.{name}"
-        if not ARTIFACT_NAME.fullmatch(name):  # the reference alone would split at its last '#'
+        if not OUTPUT_NAME.fullmatch(name):  # the reference alone would split at its last '#'
             raise RecordError(f"{at}: {name!r} is no artifact name")
         item = _mapping(entry, at)
         ref = f"{task.label}#{name}"
@@ -679,14 +679,13 @@ def _evaluations(
         if fragment.status == Status.BLOCKED and workdir is not None:
             raise RecordError(f"{where}: it is blocked, so it was never called, yet has a workdir")
         _check_data(entry.get("data"), spec_entry, workdir is not None, where)
-        own: dict[MetricKey, Measurement] = {}
+        own: dict[str, Measurement] = {}
         for index, item in enumerate(_list(entry.get("measurements"), f"{where}: measurements")):
             at = f"{where}: measurements[{index}]"
             measurement = _measured(_mapping(item, at), at)
-            key = (measurement.stage, measurement.metric)
-            if key in own:
-                raise RecordError(f"{at}: {key[0]}/{key[1]} is measured twice")
-            own[key] = measurement
+            if measurement.metric in own:
+                raise RecordError(f"{at}: {measurement.metric} is measured twice")
+            own[measurement.metric] = measurement
         status = Status(fragment.status)
         if status is Status.BLOCKED:
             if own:
@@ -996,7 +995,7 @@ def _text(value: object, where: str) -> str:
 
 def _measured(item: Mapping[str, object], where: str) -> Measurement:
     fields: dict[str, Any] = {
-        key: item.get(key) for key in ("stage", "metric", "value", "unit", "uncertainty")
+        key: item.get(key) for key in ("metric", "value", "unit", "uncertainty")
     }
     try:
         return Measurement(**fields)
@@ -1004,7 +1003,7 @@ def _measured(item: Mapping[str, object], where: str) -> Measurement:
         raise RecordError(f"{where}: {exc}") from None
 
 
-_NAMED = ("evaluator", "sample", "stage", "metric", "label")
+_NAMED = ("evaluator", "sample", "metric", "label")
 
 
 def _check_metrics(criteria: Criteria | None, record: Mapping[str, object], value: _Lookup) -> None:
@@ -1017,7 +1016,7 @@ def _check_metrics(criteria: Criteria | None, record: Mapping[str, object], valu
     ]
     found = [[entry.get(key) for key in _NAMED] for entry in entries]
     references = () if criteria is None else criteria.references
-    wanted = [[ref.evaluator, ref.sample, ref.stage, ref.metric, ref.label] for ref in references]
+    wanted = [[ref.evaluator, ref.sample, ref.metric, ref.label] for ref in references]
     if found != wanted:
         raise RecordError(f"its metrics are {found}, but its criteria name {wanted}")
     for ref, entry in zip(references, entries, strict=True):

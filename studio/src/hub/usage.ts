@@ -1,7 +1,6 @@
 // How a problem names an evaluator: YAML made of what the evaluator declares, with a blank, `<...>`,
 // for each thing that only the problem can say.
 
-import { listed } from "../catalog/words";
 import type { Evaluator, Hub } from "./read";
 
 const TYPES: Record<string, string> = {
@@ -79,12 +78,9 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
     const writer = hub.evaluators.find((each) => each.key === evaluator);
     if (writer && !reads.includes(writer)) reads.push(writer);
     const quoted = (names: string[]) => names.map((name) => `“${name}”`).join(" and ");
-    const stages = [...new Set(metrics.map(({ stage }) => stage ?? "the geometry"))];
     const needs = [
       ...(artifacts.length > 0 ? [`writes ${quoted(artifacts)}`] : []),
-      ...(metrics.length > 0
-        ? [`measures ${quoted(metrics.map(({ name }) => name))} after ${listed(stages)}`]
-        : []),
+      ...(metrics.length > 0 ? [`measures ${quoted(metrics)}`] : []),
     ].join(" and ");
     const about = needs === "" ? "The evaluator to combine" : `An evaluator that ${needs}`;
     return `evaluator: ${writer ? nameInYaml(writer.key) : blank("roles", `${name}: evaluator`, "an evaluator", about, "name of an evaluator")}`;

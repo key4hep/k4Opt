@@ -81,9 +81,9 @@ optimization:
   parameters:
     ecal_cell_size: {range: [5.0, 20.0]}
   objectives:
-    - {stage: simulation, metric: cells_hit, direction: minimize}
+    - {metric: cells_hit, direction: minimize}
   constraints:
-    - {stage: simulation, metric: direction_error, max: 1.0, unit: mrad}
+    - {metric: direction_error, max: 1.0, unit: mrad}
   strategy: {name: optuna, seed: 1}
   trials: 15
 ```

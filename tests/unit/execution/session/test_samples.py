@@ -337,8 +337,8 @@ def test_each_sample_is_simulated_once_on_the_one_geometry_and_measured_on_its_o
     summary = outcome.summary
     assert list(summary["samples"]) == ["gamma", "pion"]  # type: ignore[call-overload]
     assert [m["label"] for m in summary["metrics"]] == [  # type: ignore[attr-defined]
-        "gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
-        "pion/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+        "gamma/test.cell_count/ecal_barrel.mean_hit_cells",
+        "pion/test.cell_count/ecal_barrel.mean_hit_cells",
     ]
     assert [o.label for o in outcome.assessment.objectives or ()] == [
         m["label"]
@@ -381,7 +381,7 @@ def test_a_sample_whose_simulation_fails_blocks_only_its_own_evaluations(
     doc["evaluators"]["test.parameter_echo"] = {}
     problem_file.write_text(yaml.safe_dump(doc))
     assert EACH_SAMPLE.criteria is not None
-    echoed = Objective("test.parameter_echo", *ECHO, "minimize")
+    echoed = Objective("test.parameter_echo", ECHO, "minimize")
     judging = Judging(Criteria((*EACH_SAMPLE.criteria.objectives, echoed)))
     session = EvaluationSession.open(
         problem_file, [cell_count(), parameter_echo()], judgings=[judging]
@@ -554,7 +554,7 @@ def test_a_combined_evaluator_reads_the_evaluations_of_its_samples_by_role(
     luminosity = 1e3 * 10.8
     expected = toy(200 * luminosity, 1360 * luminosity, 16400 * luminosity)
     (objective,) = outcome.assessment.objectives or ()
-    assert objective.label == "significance/analysis/expected_significance"
+    assert objective.label == "significance/expected_significance"
     assert objective.value == pytest.approx(expected)
     plan = record.plan[TaskId(Kind.EVALUATOR, "significance")]
     assert [need.label for need in plan.needs] == [  # in the order the roles name them
@@ -577,8 +577,8 @@ def test_a_combined_evaluator_reads_the_evaluations_of_its_samples_by_role(
             "many": False,
             "stage": None,
             "metrics": [
-                ["analysis", "selected.sum_weights"],
-                ["analysis", "generated.sum_weights"],
+                "selected.sum_weights",
+                "generated.sum_weights",
             ],
             "artifacts": [],
         },
@@ -586,8 +586,8 @@ def test_a_combined_evaluator_reads_the_evaluations_of_its_samples_by_role(
             "many": True,
             "stage": None,
             "metrics": [
-                ["analysis", "selected.sum_weights"],
-                ["analysis", "generated.sum_weights"],
+                "selected.sum_weights",
+                "generated.sum_weights",
             ],
             "artifacts": [],
         },
@@ -657,8 +657,8 @@ def test_a_combined_evaluator_is_blocked_by_an_input_that_did_not_succeed(
     doc = echo(combined(problem_file), "readout")
     doc["evaluators"]["readout"] = {}
     problem_file.write_text(yaml.safe_dump(doc, sort_keys=False))
-    limit = {"evaluator": "readout", "stage": ECHO[0], "metric": ECHO[1], "max": 1000}
-    significance = {"evaluator": "significance", "stage": "analysis", "metric": SIGNIFICANCE[1]}
+    limit = {"evaluator": "readout", "metric": ECHO, "max": 1000}
+    significance = {"evaluator": "significance", "metric": SIGNIFICANCE}
     judging = judged(problem_file, [significance | {"direction": "maximize"}], [limit])
     session = EvaluationSession.open(
         problem_file, combined_classes() | {"readout": parameter_echo()}, judgings=[judging]
@@ -740,10 +740,10 @@ def test_what_a_role_reads_reaches_the_evaluator_unchanged_and_k4opt_computes_no
             path = request.workdir / "covariance.json"
             path.write_text(json.dumps(covariance))
             values = [
-                Measurement(*key, -7.25 if key[1] == "generated.sum_weights" else 1.5, "1", 0.5)
-                for key in (
-                    ("analysis", "selected.sum_weights"),
-                    ("analysis", "generated.sum_weights"),
+                Measurement(name, -7.25 if name == "generated.sum_weights" else 1.5, "1", 0.5)
+                for name in (
+                    "selected.sum_weights",
+                    "generated.sum_weights",
                 )
             ]
             artifacts = dict(measured.artifacts) | {"covariance": path}
@@ -754,11 +754,11 @@ def test_what_a_role_reads_reaches_the_evaluator_unchanged_and_k4opt_computes_no
     class Echo(Evaluator):
         name, version = "test.echo", "1"
         roles = {"inputs": Role(many=True, artifacts=["covariance"])}
-        metrics = {("analysis", "seen"): "1"}
+        metrics = {"seen": "1"}
 
         def evaluate(self, request: EvaluationRequest) -> Any:
             seen.extend(request.roles["inputs"])
-            return {("analysis", "seen"): len(seen)}
+            return {"seen": len(seen)}
 
     doc = combined(problem_file)
     properties = {"process": "e+e- -> ZZ", "weights": [-1, 1], "k_factor": None}
@@ -768,14 +768,14 @@ def test_what_a_role_reads_reaches_the_evaluator_unchanged_and_k4opt_computes_no
         "roles": {"inputs": {"samples": ["zz", "ww"], "evaluator": "test.yields"}},
     }
     problem_file.write_text(yaml.safe_dump(doc, sort_keys=False))
-    seen_all = {"evaluator": "test.echo", "stage": "analysis", "metric": "seen"}
+    seen_all = {"evaluator": "test.echo", "metric": "seen"}
     judging = judged(problem_file, [seen_all | {"direction": "maximize"}])
     session = EvaluationSession.open(problem_file, [Echo, Signed], judgings=[judging])
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert outcome.candidate.status == "valid"
     zz, _ = seen
-    assert zz.measurement("analysis", "generated.sum_weights").value == -7.25
-    assert zz.measurement("analysis", "generated.sum_weights").uncertainty == 0.5
+    assert zz.measurement("generated.sum_weights").value == -7.25
+    assert zz.measurement("generated.sum_weights").uncertainty == 0.5
     assert thaw(zz.properties) == properties
     assert json.loads(zz.artifacts["covariance"].path.read_text()) == covariance
     summary = json.loads(outcome.summary_path.read_text())
@@ -803,11 +803,11 @@ def test_a_role_that_reads_a_stage_gets_its_file_hashed_once(
     class Files(Evaluator):
         name, version = "test.files", "1"
         roles = {"events": Role(many=True, stage="simulation")}
-        metrics = {("analysis", "bytes"): "1"}
+        metrics = {"bytes": "1"}
 
         def evaluate(self, request: EvaluationRequest) -> Any:
             seen.extend(request.roles["events"])
-            return {("analysis", "bytes"): sum(i.artifacts["simulation"].bytes for i in seen)}
+            return {"bytes": sum(i.artifacts["simulation"].bytes for i in seen)}
 
     doc = combined(problem_file)
     doc["evaluators"]["test.yields"]["samples"] = ["sig"]  # zz and ww are read by the role alone
@@ -816,7 +816,7 @@ def test_a_role_that_reads_a_stage_gets_its_file_hashed_once(
         "roles": {"events": {"samples": ["zz", "ww"], "stage": "simulation"}},
     }
     problem_file.write_text(yaml.safe_dump(doc, sort_keys=False))
-    size = {"evaluator": "test.files", "stage": "analysis", "metric": "bytes"}
+    size = {"evaluator": "test.files", "metric": "bytes"}
     judging = judged(problem_file, [size | {"direction": "minimize"}])
     session = EvaluationSession.open(problem_file, [Files, yields()], judgings=[judging])
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
@@ -853,13 +853,11 @@ def reads_all(problem_file: Path, hits: str) -> tuple[type[Evaluator], Judging]:
         name, version = "test.all", "1"
         roles = {"events": Role(many=True, stage="simulation")}
         collections = {"hits": Collection("SimCalorimeterHit")}
-        metrics = {("analysis", "zz"): "1", ("analysis", "ww"): "1"}
+        metrics = {"zz": "1", "ww": "1"}
 
         def evaluate(self, request: EvaluationRequest) -> Any:
             return {
-                ("analysis", str(item.sample)): sum(
-                    len(event.hits) for event in self.events(request, item)
-                )
+                item.sample: sum(len(event.hits) for event in self.events(request, item))
                 for item in request.roles["events"]
             }
 
@@ -871,7 +869,7 @@ def reads_all(problem_file: Path, hits: str) -> tuple[type[Evaluator], Judging]:
         "roles": {"events": {"samples": ["zz", "ww"], "stage": "simulation"}},
     }
     problem_file.write_text(yaml.safe_dump(doc, sort_keys=False))
-    hits_of_zz = {"evaluator": "test.all", "stage": "analysis", "metric": "zz"}
+    hits_of_zz = {"evaluator": "test.all", "metric": "zz"}
     return All, judged(problem_file, [hits_of_zz | {"direction": "minimize"}])
 
 
@@ -978,28 +976,26 @@ def test_a_record_whose_roles_disagree_with_its_problem_is_refused(
         ),
         (
             f"{roles}/signal/metrics",
-            [["analysis", "selected.sum_weights"], ["analysis", "other"]],
-            "evaluator 'significance': role 'signal' reads analysis/other of sig/test.yields, but "
+            ["selected.sum_weights", "other"],
+            "evaluator 'significance': role 'signal' reads other of sig/test.yields, but "
             "test.yields does not declare it",
         ),
         (
             f"{roles}/signal/metrics",
-            [["analysis", "selected.sum_weights"], ["analysis", "selected.sum_weights"]],
-            "implementation 'test.toy_significance': roles.signal: Role: metrics "
-            "[('analysis', 'selected.sum_weights'), ('analysis', 'selected.sum_weights')] name one "
-            "twice",
+            ["selected.sum_weights", "selected.sum_weights"],
+            "implementation 'test.toy_significance': roles.signal.metrics: "
+            "['selected.sum_weights', 'selected.sum_weights'] names one twice",
         ),
         (
             f"{roles}/signal/metrics",
-            [["analysis", " "]],
-            "implementation 'test.toy_significance': roles.signal: Role: metrics must be (stage, "
-            "metric) pairs, such as ('analysis', 'yield'); got (('analysis', ' '),)",
+            [" "],
+            "implementation 'test.toy_significance': roles.signal.metrics: ' ' must start with",
         ),
         (
             "samples/sig/evaluations/test.yields/measurements",
             [],
             "evaluator 'sig/test.yields' returned a valid result without required metric(s): "
-            "analysis/selected.sum_weights, analysis/generated.sum_weights",
+            "selected.sum_weights, generated.sum_weights",
         ),
     ]:
         tampered = copy.deepcopy(written)
@@ -1008,8 +1004,8 @@ def test_a_record_whose_roles_disagree_with_its_problem_is_refused(
             CheckedRecord.from_summary(session.spec, tampered)
 
 
-_SELECTED = ("analysis", "selected.sum_weights")
-_GENERATED = ("analysis", "generated.sum_weights")
+_SELECTED = "selected.sum_weights"
+_GENERATED = "generated.sum_weights"
 
 
 @pytest.mark.parametrize(
@@ -1017,11 +1013,11 @@ _GENERATED = ("analysis", "generated.sum_weights")
     [
         (  # a role that reads a metric its upstream evaluator does not declare
             {
-                "signal": Role(metrics=[_SELECTED, ("analysis", "other")]),
+                "signal": Role(metrics=[_SELECTED, "other"]),
                 "backgrounds": Role(many=True, metrics=[_SELECTED, _GENERATED]),
             },
             "implementations/significance/roles/signal/metrics",
-            [list(_SELECTED), ["analysis", "other"]],
+            [_SELECTED, "other"],
         ),
         (  # one item for a role the problem gives two
             {
@@ -1043,7 +1039,7 @@ _GENERATED = ("analysis", "generated.sum_weights")
                 "control": Role(metrics=[_SELECTED]),
             },
             "implementations/significance/roles/control",
-            {"many": False, "stage": None, "metrics": [list(_SELECTED)], "artifacts": []},
+            {"many": False, "stage": None, "metrics": [_SELECTED], "artifacts": []},
         ),
     ],
 )
@@ -1126,7 +1122,7 @@ def test_the_command_reports_what_each_role_of_a_combined_evaluator_read(
     assert (
         "evaluator:   significance (test.toy_significance 1): valid\n"
         "roles:       backgrounds zz/test.yields, ww/test.yields; signal sig/test.yields\n"
-        "metric:      analysis/expected_significance = "
+        "metric:      expected_significance = "
     ) in report
 
 

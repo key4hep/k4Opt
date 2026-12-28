@@ -382,7 +382,7 @@ type Criterion = Measured & { direction: string };
 function criterion(value: unknown, where: string): Criterion {
   const held = fields(value, where);
   return {
-    label: label(held, where),
+    label: labelOf(held, where),
     metric: text(held.metric, `${where}'s metric`),
     title: optional(held.title, `${where}'s title`, text),
     sample: optional(held.sample, `${where}'s sample`, text),
@@ -390,9 +390,9 @@ function criterion(value: unknown, where: string): Criterion {
   };
 }
 
-/** `[sample/]evaluator/stage/metric`, as k4opt names a metric. */
-function label(held: Fields, where: string): string {
-  const parts = [held.evaluator, held.stage, held.metric].map((part) => text(part, where));
+/** `[sample/]evaluator/metric`, as k4opt names a metric. */
+export function labelOf(held: Fields, where: string): string {
+  const parts = [held.evaluator, held.metric].map((part) => text(part, where));
   const sample = optional(held.sample, `${where}'s sample`, text);
   return (sample === null ? parts : [sample, ...parts]).join("/");
 }
@@ -432,7 +432,7 @@ function trial(
     objectives: new Map(
       objectives.map((entry) => {
         const o = fields(entry, `${at}'s objective`);
-        const name = label(o, `${at}'s objective`);
+        const name = labelOf(o, `${at}'s objective`);
         const value = finite(o.value, `${at}'s ${name}`);
         const unit = optional(o.unit, `${at}'s ${name}'s unit`, text);
         const uncertainty = optional(o.uncertainty, `${at}'s ${name}'s uncertainty`, finite);
@@ -441,7 +441,7 @@ function trial(
     ),
     limits: limits.map((entry) => {
       const l = fields(entry, `${at}'s limit`);
-      const name = label(l, `${at}'s limit`);
+      const name = labelOf(l, `${at}'s limit`);
       return {
         called: calledConstraints.get(name) ?? name,
         bound: text(l.bound, `${at}'s ${name}'s bound`),

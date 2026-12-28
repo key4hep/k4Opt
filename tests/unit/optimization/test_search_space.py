@@ -32,7 +32,7 @@ from tests.support.studies import optimize_problem, split, study_of
 from tests.unit.optimization.conftest import Log, problem_document, summary
 
 CHECK = [{"name": "test.candidate_check", "version": "1"}]
-SEEN = [("analysis", "seen", "minimize")]
+SEEN = [("seen", "minimize")]
 
 
 def grid_values(scope: StudyScope) -> dict[str, list[Any]]:
@@ -171,7 +171,6 @@ def limit(bound: str, normalized: float | None, satisfied: bool) -> Limit:
     margin = None if normalized is None else normalized * 0.5
     return Limit(
         "e",
-        "simulation",
         "x.rms",
         bound,  # type: ignore[arg-type]
         1.0,
@@ -186,18 +185,18 @@ def limit(bound: str, normalized: float | None, satisfied: bool) -> Limit:
 
 
 def objective(metric: str, value: float) -> ObjectiveValue:
-    return ObjectiveValue("e", "analysis", metric, "minimize", value)
+    return ObjectiveValue("e", metric, "minimize", value)
 
 
 def test_the_normalized_margins_are_the_constraint_values() -> None:
     # the margins in units of the scale, never the physical margins (here half of them)
     told = constraint_values(assessment(limit("min", -1.0, True), limit("max", 0.25, False)))
-    assert told == {"e/simulation/x.rms:min": -1.0, "e/simulation/x.rms:max": 0.25}
+    assert told == {"e/x.rms:min": -1.0, "e/x.rms:max": 0.25}
     assert constraint_values(assessment()) == {}
 
 
 def test_a_margin_that_fits_no_float_in_units_of_its_scale_cannot_be_told() -> None:
-    with pytest.raises(OptimizationError, match=r"e/simulation/x\.rms:max: the margin .* float"):
+    with pytest.raises(OptimizationError, match=r"e/x\.rms:max: the margin .* float"):
         constraint_values(assessment(limit("max", None, True)))
 
 
@@ -205,22 +204,22 @@ def test_objective_values_are_floats_in_the_problems_order() -> None:
     measured = (objective("b", 3), objective("a", 0.5))
     assert objective_values(assessment(objectives=measured)) == (3.0, 0.5)
     for value in (10**400, 2**53 + 1):  # too large for a float, or told as another value
-        with pytest.raises(OptimizationError, match=r"e/analysis/a: no float holds .* exactly"):
+        with pytest.raises(OptimizationError, match=r"e/a: no float holds .* exactly"):
             objective_values(assessment(objectives=(objective("a", value),)))
     assert objective_values(assessment(objectives=(objective("a", 2**53),))) == (2.0**53,)
 
 
 def test_each_bound_of_a_constraint_is_a_limit_of_its_own() -> None:
     constraints = [
-        {"stage": "analysis", "metric": "a", "min": 150, "max": 500, "unit": "mm", "scale": 50},
-        {"stage": "analysis", "metric": "b", "max": 0.01, "scale": 0.001},
+        {"metric": "a", "min": 150, "max": 500, "unit": "mm", "scale": 50},
+        {"metric": "b", "max": 0.01, "scale": 0.001},
     ]
     problem, study = split(problem_document(constraints=constraints))
     searched = study_of(parse_problem(problem), study["optimization"])
     assert limit_names(searched.criteria(0)) == [
-        "test.trade_off/analysis/a:min",
-        "test.trade_off/analysis/a:max",
-        "test.trade_off/analysis/b:max",
+        "test.trade_off/a:min",
+        "test.trade_off/a:max",
+        "test.trade_off/b:max",
     ]
 
 

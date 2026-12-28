@@ -38,8 +38,8 @@ def analysis_problem(write_problem: Callable[..., Path]) -> Path:
         ],
         parameter={"type": "continuous", "range": [1.0, 2.0], "targets": {}},
         objectives=[
-            ("test.cell_count", "simulation", "ecal_barrel.mean_hit_cells", "minimize"),
-            ("test.candidate_check", "analysis", "seen", "minimize"),
+            ("test.cell_count", "ecal_barrel.mean_hit_cells", "minimize"),
+            ("test.candidate_check", "seen", "minimize"),
         ],
     )
     document = yaml.safe_load(path.read_text())

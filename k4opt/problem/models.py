@@ -476,23 +476,17 @@ class Sample:
         return data | {name: stage.to_dict() for name, stage in self.stages.items()}
 
 
-def _escaped(part: str) -> str:
-    """A part of a label, with ``%`` and ``/`` percent-escaped."""
-    return part.replace("%", "%25").replace("/", "%2F")
-
-
 @dataclass(frozen=True, slots=True)
 class MetricRef:
     """A metric of one evaluation: the identity of every value an objective or a constraint names.
 
     ``evaluator`` is the binding that measures it (:attr:`EvaluatorSpec.binding`) and ``sample``
-    the sample it measures it on, ``None`` for a binding that measures the candidate; ``stage``
-    and ``metric`` name the measurement as the evaluator reports it. Two bindings, or one binding
-    on two samples, may report the same metric, and their references differ.
+    the sample it measures it on, ``None`` for a binding that measures the candidate; ``metric`` is
+    the name the evaluator gives it. Two bindings, or one binding on two samples, may report the
+    same metric, and their references differ.
     """
 
     evaluator: str
-    stage: str
     metric: str
     sample: str | None = None
 
@@ -504,18 +498,10 @@ class MetricRef:
 
     @property
     def label(self) -> str:
-        """``sample/evaluator/stage/metric``, such as
-        ``gamma/calo.photon/simulation/ecal_barrel.fired_cells``, or ``evaluator/stage/metric``
-        without a sample; records, exports and the optimizer name the value by it.
-
-        A stage or metric name may hold ``/``, so each part has its ``%`` and ``/``
-        percent-escaped (``analysis%2Fx/y``; ``urllib.parse.unquote`` reverses it): two
-        references never share a label, and its last two parts are always stage and metric.
-        """
-        parts = [self.evaluator, self.stage, self.metric]
-        if self.sample is not None:
-            parts.insert(0, self.sample)
-        return "/".join(_escaped(part) for part in parts)
+        """``sample/evaluator/metric``, such as ``gamma/calo.photon/ecal_barrel.fired_cells``, or
+        ``evaluator/metric`` without a sample; records, exports and the optimizer name the value
+        by it. No part of it can hold a ``/``, so two references never share a label."""
+        return f"{self.invocation}/{self.metric}"
 
 
 def _owner(sample: str | None, evaluator: str) -> dict[str, object]:
@@ -531,12 +517,11 @@ def _titled(title: str | None) -> dict[str, object]:
 @dataclass(frozen=True, slots=True)
 class Objective:
     """A metric of an evaluator to minimize or maximize, measured on ``sample`` (``None`` for an
-    evaluator that measures the candidate). ``stage`` classifies the metric. ``title`` is what a
-    reader is shown instead of the metric (``Angular residual``), if given: it names what is
-    measured, not the sample it is measured on."""
+    evaluator that measures the candidate). ``title`` is what a reader is shown instead of the
+    metric (``Angular residual``), if given: it names what is measured, not the sample it is
+    measured on."""
 
     evaluator: str
-    stage: str
     metric: str
     direction: Direction
     sample: str | None = None
@@ -544,7 +529,7 @@ class Objective:
 
     @property
     def ref(self) -> MetricRef:
-        return MetricRef(self.evaluator, self.stage, self.metric, self.sample)
+        return MetricRef(self.evaluator, self.metric, self.sample)
 
     @property
     def label(self) -> str:
@@ -554,11 +539,7 @@ class Objective:
         return (
             _owner(self.sample, self.evaluator)
             | _titled(self.title)
-            | {
-                "stage": self.stage,
-                "metric": self.metric,
-                "direction": self.direction,
-            }
+            | {"metric": self.metric, "direction": self.direction}
         )
 
 
@@ -576,7 +557,6 @@ class Constraint:
     """
 
     evaluator: str
-    stage: str
     metric: str
     min: Number | None = None
     max: Number | None = None
@@ -587,7 +567,7 @@ class Constraint:
 
     @property
     def ref(self) -> MetricRef:
-        return MetricRef(self.evaluator, self.stage, self.metric, self.sample)
+        return MetricRef(self.evaluator, self.metric, self.sample)
 
     @property
     def label(self) -> str:
@@ -595,12 +575,7 @@ class Constraint:
 
     def to_dict(self) -> dict[str, object]:
         data: dict[str, object] = (
-            _owner(self.sample, self.evaluator)
-            | _titled(self.title)
-            | {
-                "stage": self.stage,
-                "metric": self.metric,
-            }
+            _owner(self.sample, self.evaluator) | _titled(self.title) | {"metric": self.metric}
         )
         if self.min is not None:
             data["min"] = self.min

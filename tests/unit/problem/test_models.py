@@ -6,7 +6,6 @@ import copy
 import pickle
 from collections.abc import Mapping
 from typing import Any, cast
-from urllib.parse import unquote
 
 import pytest
 
@@ -305,28 +304,9 @@ def test_shared_value_within_the_depth_limit_is_fine_in_any_order() -> None:
         assert thaw(freeze(document, "p")) == {"a": shared, "b": _nested(20, shared)}
 
 
-@pytest.mark.parametrize(
-    ("first", "second"),
-    [
-        (MetricRef("cost", "analysis/x", "y"), MetricRef("cost", "analysis", "x/y")),
-        (MetricRef("cost", "analysis", "x/y"), MetricRef("cost", "analysis", "x%2Fy")),
-        # four parts with a sample, three without: the last two are always stage and metric
-        (MetricRef("calo", "s", "m", "gamma"), MetricRef("gamma", "calo", "s/m")),
-    ],
-)
-def test_two_metric_references_never_share_a_label(first: MetricRef, second: MetricRef) -> None:
-    # a stage or metric name may hold "/": each part is escaped, so the label tells them apart
-    assert first.label != second.label
-    for ref in (first, second):  # and each part reads back
-        parts = ref.label.split("/")
-        owner = [ref.evaluator] if ref.sample is None else [ref.sample, ref.evaluator]
-        assert [unquote(part) for part in parts] == [*owner, ref.stage, ref.metric]
-
-
 def test_a_label_of_plain_names_is_the_names_joined() -> None:
-    ref = MetricRef("calo.photon", "simulation", "ecal_barrel.fired_cells")
-    assert ref.label == "calo.photon/simulation/ecal_barrel.fired_cells"
-    assert MetricRef("e", "analysis", "50%").label == "e/analysis/50%25"
-    measured = MetricRef("calo.photon", "simulation", "ecal_barrel.fired_cells", "gamma_10gev")
-    assert measured.label == "gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells"
+    ref = MetricRef("calo.photon", "ecal_barrel.fired_cells")
+    assert ref.label == "calo.photon/ecal_barrel.fired_cells"
+    measured = MetricRef("calo.photon", "ecal_barrel.fired_cells", "gamma_10gev")
+    assert measured.label == "gamma_10gev/calo.photon/ecal_barrel.fired_cells"
     assert (measured.invocation, ref.invocation) == ("gamma_10gev/calo.photon", "calo.photon")

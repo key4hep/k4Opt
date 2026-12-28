@@ -14,7 +14,7 @@ class CandidateCheck(Evaluator):
     name = "test.candidate_check"
     version = "1"
     settings = {"x": float, "reject": -1.0, "refuse": -1.0}
-    metrics = {("analysis", "seen"): "1"}
+    metrics = {"seen": "1"}
 
     checked = []
 
@@ -39,4 +39,4 @@ class CandidateCheck(Evaluator):
     def evaluate(self, request):
         x = request.settings["x"]
         self.evaluated.append(x)
-        return {("analysis", "seen"): x}
+        return {"seen": x}

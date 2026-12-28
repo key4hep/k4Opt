@@ -54,8 +54,8 @@ _BASE: dict[str, object] = {
 }
 _STUDY: dict[str, object] = {
     "parameters": {"ecal_cell_size": {"range": [4.0, 8.0]}},
-    "objectives": [{"stage": "simulation", "metric": "a.rms", "direction": "minimize"}],
-    "constraints": [{"stage": "simulation", "metric": "a.cells", "max": 100}],
+    "objectives": [{"metric": "a.rms", "direction": "minimize"}],
+    "constraints": [{"metric": "a.cells", "max": 100}],
 }
 
 

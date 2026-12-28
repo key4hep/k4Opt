@@ -285,7 +285,7 @@ def measurement_of(
     form."""
     if status != Status.VALID:
         return None
-    return next((m for m in measurements if (m.stage, m.metric) == (ref.stage, ref.metric)), None)
+    return next((m for m in measurements if m.metric == ref.metric), None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -339,7 +339,6 @@ class RecordedTask:
             "reused": self.reused,
             "measurements": [
                 {
-                    "stage": m.stage,
                     "metric": m.metric,
                     "value": m.value,
                     "unit": m.unit,
@@ -360,8 +359,8 @@ def check_recorded(task: RecordedTask, error: type[K4OptError]) -> None:
     kind, status = task.id.kind, task.status
     if task.measurements and (kind is not Kind.EVALUATOR or status == Status.BLOCKED):
         raise error(f"it is a {kind} that is {status}, yet it measured")
-    counts = Counter((m.stage, m.metric) for m in task.measurements)  # linear, however many
-    twice = sorted(f"{stage}/{metric}" for (stage, metric), n in counts.items() if n > 1)
+    counts = Counter(m.metric for m in task.measurements)  # linear, however many
+    twice = sorted(metric for metric, n in counts.items() if n > 1)
     if twice:
         raise error(f"it measured {', '.join(twice)} twice")
     if status == Status.BLOCKED and (task.elapsed_seconds is not None or task.memory is not None):
@@ -386,13 +385,13 @@ def measured(tasks: Mapping[str, RecordedTask], ref: MetricRef) -> Measurement |
 
 def valid_measurements(tasks: Mapping[str, RecordedTask]) -> FrozenMap[MetricRef, Measurement]:
     """Every measurement of each ``valid`` evaluation among ``tasks``, by the reference of its
-    metric (``[sample/]evaluator/stage/metric``), in plan order: those of a ``valid``
+    metric (``[sample/]evaluator/metric``), in plan order: those of a ``valid``
     diagnostic, and of a valid evaluation of a candidate that is ``invalid`` or ``failed``
     otherwise, included; the values an ``invalid`` or ``failed`` evaluation returned are only in
     its task."""
     return FrozenMap(
         {
-            MetricRef(task.id.name, m.stage, m.metric, task.id.sample): m
+            MetricRef(task.id.name, m.metric, task.id.sample): m
             for task in tasks.values()
             if task.id.kind is Kind.EVALUATOR and task.status == Status.VALID
             for m in task.measurements

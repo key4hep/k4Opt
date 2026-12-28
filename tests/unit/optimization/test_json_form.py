@@ -299,7 +299,7 @@ REFUSED: dict[str, tuple[Callable[[dict[str, Any]], object], str]] = {
     ),
     "a metric measured twice": (
         lambda d: _evaluation(_valid(d))["measurements"].append(_measured(_valid(d))),
-        "it measured analysis/a twice",
+        "it measured a twice",
     ),
     "a unit its evaluator does not declare": (
         lambda d: _measured(_valid(d)).update(unit="m"),

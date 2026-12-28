@@ -94,8 +94,8 @@ k4opt study trial runs/quickstart 0
 ```text
 trial:      0: valid, feasible, on the Pareto front
 candidate:  ecal_cell_size = 5.1 mm
-objectives: gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual = 0.23183293429622132 ± 0.017971108081624453 mrad, minimize
-            gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells = 337.531914893617 ± 2.7332622520045384 1, minimize
+objectives: gamma_10gev/calo.photon/ecal_barrel.angular_residual = 0.23183293429622132 ± 0.017971108081624453 mrad, minimize
+            gamma_10gev/calo.photon/ecal_barrel.fired_cells = 337.531914893617 ± 2.7332622520045384 1, minimize
 ...
 ```
 

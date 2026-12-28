@@ -36,7 +36,7 @@ Typical use::
     results = load_results("runs/cld-pi0-explore")  # later, anywhere the directory is
     results.trial(12).assessment.objectives  # each with its value, unit and uncertainty
     results.trial(12).measurements  # every measurement of its valid evaluations, by MetricRef
-    trade_offs(results, 12, [Rule("gamma/calo.photon/simulation/res", "worsen", 0.05)]).matches
+    trade_offs(results, 12, [Rule("gamma/calo.photon/res", "worsen", 0.05)]).matches
 """
 
 from __future__ import annotations

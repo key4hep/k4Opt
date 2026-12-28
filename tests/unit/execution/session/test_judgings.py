@@ -23,9 +23,9 @@ from tests.support.evaluators import candidate_check, cell_count, trade_off
 from tests.support.problems import statistics
 from tests.unit.execution.session.conftest import BY_CELLS, RADIUS
 
-CELLS = "gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells"
-A = "test.trade_off/analysis/a"
-BY_A = {"evaluator": "test.trade_off", "stage": "analysis", "metric": "a", "direction": "minimize"}
+CELLS = "gamma/test.cell_count/ecal_barrel.mean_hit_cells"
+A = "test.trade_off/a"
+BY_A = {"evaluator": "test.trade_off", "metric": "a", "direction": "minimize"}
 
 
 @pytest.fixture
@@ -201,7 +201,7 @@ def test_check_and_evaluate_reject_a_candidate_for_the_judgings_that_require_its
     doc["parameters"]["x"]["targets"]["evaluators"]["test.candidate_check"] = "x"
     doc["evaluators"]["test.candidate_check"] = {"settings": {"reject": 0.3}}
     nested_file.write_text(yaml.safe_dump(doc))
-    seen = {"evaluator": "test.candidate_check", "stage": "analysis", "metric": "seen"}
+    seen = {"evaluator": "test.candidate_check", "metric": "seen"}
     checked = below(nested_file, seen | {"direction": "maximize"})
     candidate = {RADIUS: 450.0, "x": 0.3}
     implementations = [cell_count(), trade_off(), candidate_check()]

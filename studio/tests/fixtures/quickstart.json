@@ -4,7 +4,7 @@
     "schema": "k4opt.study/1",
     "id": "c0d5f75f-99ce-40cc-8321-865439728624",
     "created": "2026-12-09T00:33:53+00:00",
-    "identity": "2be9f8ff9be2cbfc8786fc4cf51bed8f2d00ae7542e7268342204b480c55012e",
+    "identity": "06ac470475a44c9048dcf1cd550aefd7d77f2e24b400753bc8ef2e31b315846e",
     "name": "quickstart-c0d5f75f",
     "problem": {
       "definition": {
@@ -85,12 +85,10 @@
         "stage": "simulation",
         "metrics": [
           {
-            "stage": "simulation",
             "metric": "ecal_barrel.angular_residual",
             "unit": "mrad"
           },
           {
-            "stage": "simulation",
             "metric": "ecal_barrel.fired_cells",
             "unit": "1"
           }
@@ -183,7 +181,6 @@
           "sample": "gamma_10gev",
           "evaluator": "calo.photon",
           "title": "Angular residual",
-          "stage": "simulation",
           "metric": "ecal_barrel.angular_residual",
           "direction": "minimize"
         },
@@ -191,7 +188,6 @@
           "sample": "gamma_10gev",
           "evaluator": "calo.photon",
           "title": "Fired cells",
-          "stage": "simulation",
           "metric": "ecal_barrel.fired_cells",
           "direction": "minimize"
         }
@@ -318,9 +314,9 @@
         "fresh": 0
       },
       {
-        "id": "0/objective:gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual",
+        "id": "0/objective:gamma_10gev/calo.photon/ecal_barrel.angular_residual",
         "kind": "objective",
-        "element": "objective:gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual",
+        "element": "objective:gamma_10gev/calo.photon/ecal_barrel.angular_residual",
         "level": 0,
         "defined": [
           "optimization",
@@ -330,9 +326,9 @@
         "sample": "gamma_10gev"
       },
       {
-        "id": "0/objective:gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells",
+        "id": "0/objective:gamma_10gev/calo.photon/ecal_barrel.fired_cells",
         "kind": "objective",
-        "element": "objective:gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells",
+        "element": "objective:gamma_10gev/calo.photon/ecal_barrel.fired_cells",
         "level": 0,
         "defined": [
           "optimization",
@@ -380,12 +376,12 @@
       {
         "kind": "measures",
         "source": "0/gamma_10gev/calo.photon",
-        "target": "0/objective:gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual"
+        "target": "0/objective:gamma_10gev/calo.photon/ecal_barrel.angular_residual"
       },
       {
         "kind": "measures",
         "source": "0/gamma_10gev/calo.photon",
-        "target": "0/objective:gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells"
+        "target": "0/objective:gamma_10gev/calo.photon/ecal_barrel.fired_cells"
       }
     ],
     "alike": []
@@ -421,7 +417,6 @@
           {
             "evaluator": "calo.photon",
             "sample": "gamma_10gev",
-            "stage": "simulation",
             "metric": "ecal_barrel.angular_residual",
             "direction": "minimize",
             "value": 0.9504594229470124,
@@ -431,7 +426,6 @@
           {
             "evaluator": "calo.photon",
             "sample": "gamma_10gev",
-            "stage": "simulation",
             "metric": "ecal_barrel.fired_cells",
             "direction": "minimize",
             "value": 333.219512195122,
@@ -492,14 +486,12 @@
           "reused": false,
           "measurements": [
             {
-              "stage": "simulation",
               "metric": "ecal_barrel.angular_residual",
               "value": 0.9504594229470124,
               "unit": "mrad",
               "uncertainty": 0.16720956598670694
             },
             {
-              "stage": "simulation",
               "metric": "ecal_barrel.fired_cells",
               "value": 333.219512195122,
               "unit": "1",
@@ -530,7 +522,6 @@
           {
             "evaluator": "calo.photon",
             "sample": "gamma_10gev",
-            "stage": "simulation",
             "metric": "ecal_barrel.angular_residual",
             "direction": "minimize",
             "value": 1.3923874445788944,
@@ -540,7 +531,6 @@
           {
             "evaluator": "calo.photon",
             "sample": "gamma_10gev",
-            "stage": "simulation",
             "metric": "ecal_barrel.fired_cells",
             "direction": "minimize",
             "value": 154.8780487804878,
@@ -601,14 +591,12 @@
           "reused": false,
           "measurements": [
             {
-              "stage": "simulation",
               "metric": "ecal_barrel.angular_residual",
               "value": 1.3923874445788944,
               "unit": "mrad",
               "uncertainty": 0.1843610874012286
             },
             {
-              "stage": "simulation",
               "metric": "ecal_barrel.fired_cells",
               "value": 154.8780487804878,
               "unit": "1",

@@ -41,9 +41,7 @@ def test_parallel_coordinates_draw_the_feasible_trials_through_every_value() -> 
     assert values["margin m0 max"] == [-4.0, -2.0]  # satisfied: zero or below
     assert list(lines.dimensions[0].range) == [100.0, 600.0]  # the parameter's range
     assert list(lines.line.color) == [1.0, 3.0] and lines.line.reversescale  # smaller is better
-    assert (
-        not parallel_figure(study, "objective:test.trade_off/analysis/m1").data[0].line.reversescale
-    )
+    assert not parallel_figure(study, "objective:test.trade_off/m1").data[0].line.reversescale
     assert "Not drawn, not feasible: 1 failed, 1 infeasible" in figure.layout.title.text
 
 
@@ -57,7 +55,7 @@ def test_a_categorical_parameter_is_an_axis_of_its_choices() -> None:
 
 def test_a_slice_shares_the_objective_across_the_parameters_and_marks_the_infeasible() -> None:
     study = study_of(("minimize", "minimize"), OUTCOMES, constraint=5)
-    figure = slice_figure(study, "objective:test.trade_off/analysis/m1")
+    figure = slice_figure(study, "objective:test.trade_off/m1")
     shown = traces(figure)
     assert numbers(shown["feasible"]) == [0, 1] and list(shown["feasible"].y) == [9.0, 4.0]
     assert list(shown["feasible"].marker.color) == [0, 1]  # by trial number
@@ -72,8 +70,8 @@ def two_parameters(trials: list[tuple[str, float, float, float]]) -> StudyResult
     ``(outcome, radius, length, m0)``; the limit ``m0 <= 5``."""
     base = study_of(("minimize",), [("feasible", [0.0])], constraint=5)
     document = problem_document(
-        objectives=[("analysis", "m0", "minimize")],
-        constraints=[{"stage": "analysis", "metric": "m0", "max": 5}],
+        objectives=[("m0", "minimize")],
+        constraints=[{"metric": "m0", "max": 5}],
     )
     document["parameters"]["length"] = {
         "targets": {"geometry": "InnerTracker_Barrel_half_length_1"},

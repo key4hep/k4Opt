@@ -51,7 +51,6 @@ class ObjectiveValue:
     evaluator that measures the candidate), with its unit and uncertainty."""
 
     evaluator: str
-    stage: str
     metric: str
     direction: Direction
     value: int | float
@@ -61,19 +60,17 @@ class ObjectiveValue:
 
     @property
     def ref(self) -> MetricRef:
-        return MetricRef(self.evaluator, self.stage, self.metric, self.sample)
+        return MetricRef(self.evaluator, self.metric, self.sample)
 
     @property
     def label(self) -> str:
-        """``[sample/]evaluator/stage/metric``, as the optimizer and the exports name the
-        objective."""
+        """``[sample/]evaluator/metric``, as the optimizer and the exports name the objective."""
         return self.ref.label
 
     def to_dict(self) -> dict[str, object]:
         return {
             "evaluator": self.evaluator,
             "sample": self.sample,
-            "stage": self.stage,
             "metric": self.metric,
             "direction": self.direction,
             "value": self.value,
@@ -86,11 +83,10 @@ class ObjectiveValue:
 class Limit:
     """One bound of a constraint, and how the candidate's measurement compares with it.
 
-    ``evaluator``, ``stage`` and ``metric`` name the metric the constraint limits, and ``sample``
-    the sample it is measured on (``None`` for an evaluator that measures the candidate).
-    ``limit`` is
-    the bound as the problem declares it, and ``unit`` the unit of the measurement (the
-    constraint's own when there is no measurement). ``margin`` is ``value - max`` or
+    ``evaluator`` and ``metric`` name the metric the constraint limits, and ``sample`` the sample it
+    is measured on (``None`` for an evaluator that measures the candidate). ``limit`` is the bound
+    as the problem declares it, and ``unit`` the unit of the measurement (the constraint's own when
+    there is no measurement). ``margin`` is ``value - max`` or
     ``min - value`` in that unit, zero or below when the limit is ``satisfied``: equality
     satisfies it, with margin 0. ``scale`` is the constraint's characteristic size of the metric
     (1 where it gives none), and ``normalized`` the margin in units of it, ``margin / scale``:
@@ -103,7 +99,6 @@ class Limit:
     """
 
     evaluator: str
-    stage: str
     metric: str
     bound: Bound
     limit: int | float
@@ -118,25 +113,23 @@ class Limit:
 
     @property
     def ref(self) -> MetricRef:
-        return MetricRef(self.evaluator, self.stage, self.metric, self.sample)
+        return MetricRef(self.evaluator, self.metric, self.sample)
 
     @property
     def label(self) -> str:
-        """``[sample/]evaluator/stage/metric`` of the metric it limits."""
+        """``[sample/]evaluator/metric`` of the metric it limits."""
         return self.ref.label
 
     @property
     def name(self) -> str:
-        """``[sample/]evaluator/stage/metric:bound``, such as
-        ``gamma/calo.photon/simulation/ecal_barrel.angular_residual:max``; unique within a
-        problem."""
+        """``[sample/]evaluator/metric:bound``, such as
+        ``gamma/calo.photon/ecal_barrel.angular_residual:max``; unique within a problem."""
         return f"{self.label}:{self.bound}"
 
     def to_dict(self) -> dict[str, object]:
         return {
             "evaluator": self.evaluator,
             "sample": self.sample,
-            "stage": self.stage,
             "metric": self.metric,
             "bound": self.bound,
             "limit": self.limit,
@@ -322,7 +315,6 @@ def _required(value: _Lookup, ref: MetricRef) -> Measurement:
 def _objective(objective: Objective, m: Measurement) -> ObjectiveValue:
     return ObjectiveValue(
         objective.evaluator,
-        objective.stage,
         objective.metric,
         objective.direction,
         m.value,
@@ -338,7 +330,7 @@ def judge_limit(constraint: Constraint, bound: Bound, measurement: Measurement |
     from the JSON form of a study (:meth:`k4opt.optimization.StudyResults.from_dict`)."""
     limit = constraint.min if bound == "min" else constraint.max
     assert limit is not None
-    ref = (constraint.evaluator, constraint.stage, constraint.metric)
+    ref = (constraint.evaluator, constraint.metric)
     scale = 1 if constraint.scale is None else constraint.scale
     if measurement is None:
         return Limit(*ref, bound, limit, constraint.unit, sample=constraint.sample, scale=scale)

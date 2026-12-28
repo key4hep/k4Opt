@@ -431,7 +431,7 @@ describe("the search", () => {
         );
         bindings
           .find((b: Any) => b.evaluator === "calo.photon")
-          .metrics.push({ stage: "simulation", name: "resolution_at_10gev", unit: "%" });
+          .metrics.push({ name: "resolution_at_10gev", unit: "%" });
       }),
     );
     for (const query of ["resolution_at_10gev", "resolution at 10 GeV"])
@@ -640,14 +640,14 @@ describe("what is said of an entry", () => {
         for (const each of catalog.evaluators)
           for (const role of each.roles) {
             role.evaluator = null;
-            role.metrics = [{ stage: "simulation", name: "shower_width" }];
+            role.metrics = ["shower_width"];
           }
       }),
     );
     const alone = of("calo.separation", without);
     expect(alone.text).toContain("evaluator: <an evaluator>");
     expect(alone.blanks.map(({ about }) => about)).toContain(
-      "An evaluator that writes “histogram” and measures “shower_width” after simulation",
+      "An evaluator that writes “histogram” and measures “shower_width”",
     );
   });
 });

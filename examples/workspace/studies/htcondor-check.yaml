@@ -22,6 +22,6 @@ events: {gamma_10gev: 50}
 optimization:
   parameters: {ecal_cell_size: {values: [5.0, 10.0, 20.0]}}
   objectives:
-    - {stage: simulation, metric: ecal_barrel.angular_residual, direction: minimize}
-    - {stage: simulation, metric: ecal_barrel.fired_cells, direction: minimize}
+    - {metric: ecal_barrel.angular_residual, direction: minimize}
+    - {metric: ecal_barrel.fired_cells, direction: minimize}
   strategy: {name: grid}

@@ -153,7 +153,7 @@ def render_outcome(outcome: RunOutcome, out: TextIO) -> None:
         for m in result.measurements:
             error = "" if m.uncertainty is None else f" ± {m.uncertainty:.6g}"
             unit = f" [{m.unit}]" if m.unit else ""
-            print(f"metric:      {m.stage}/{m.metric} = {m.value:.6g}{error}{unit}", file=out)
+            print(f"metric:      {m.metric} = {m.value:.6g}{error}{unit}", file=out)
     for sample, (read, requested) in outcome.events.items():
         print(f"events:      {sample}: {read} of {requested}", file=out)
     stages = candidate.plan.of(Kind.STAGE)

@@ -36,8 +36,8 @@ from tests.unit.optimization.test_custom_strategy import strategy_file
 GRID = {RADIUS: [150.0, 250.0, 350.0, 450.0]}
 """Two radii below ``invalid_below`` of ``test.partial`` (300), two above."""
 
-PARTIAL = MetricRef("test.partial", "analysis", "hits")
-CHECKED = MetricRef("test.trade_off", "analysis", "a")
+PARTIAL = MetricRef("test.partial", "hits")
+CHECKED = MetricRef("test.trade_off", "a")
 
 
 @pytest.fixture
@@ -50,7 +50,7 @@ def partial_problem(write_problem: Callable[..., Path]) -> Path:
             {"name": "test.partial", "version": "1", "settings": {"invalid_below": 300.0}},
             {"name": "test.trade_off", "version": "1"},
         ],
-        objectives=[("test.partial", "analysis", "a", "minimize")],
+        objectives=[("test.partial", "a", "minimize")],
     )
 
 
@@ -80,19 +80,19 @@ def test_a_valid_trial_tells_every_measurement_of_its_valid_evaluations_by_its_m
         result = feedback.result
         assert feedback.status == "valid" and feedback.values == (x,)
         assert list(result.measurements) == [
-            MetricRef("test.partial", "analysis", "a"),
-            MetricRef("test.partial", "analysis", "b"),
+            MetricRef("test.partial", "a"),
+            MetricRef("test.partial", "b"),
             PARTIAL,
             CHECKED,
-            MetricRef("test.trade_off", "analysis", "b"),
+            MetricRef("test.trade_off", "b"),
         ]
-        hits = result.measurement("test.partial/analysis/hits")  # neither objective nor limit
-        assert hits == Measurement("analysis", "hits", round(2 * x), "1")
+        hits = result.measurement("test.partial/hits")  # neither objective nor limit
+        assert hits == Measurement("hits", round(2 * x), "1")
         assert result.measurement(PARTIAL) == hits
-        a = result.measurements[MetricRef("test.partial", "analysis", "a")]
+        a = result.measurements[MetricRef("test.partial", "a")]
         assert (a.unit, a.uncertainty) == ("mm", 0.5)  # as measured
-        assert result.measurements[MetricRef("test.partial", "analysis", "b")].uncertainty is None
-        assert result.measurement("test.partial/analysis/nothing") is None  # never 0
+        assert result.measurements[MetricRef("test.partial", "b")].uncertainty is None
+        assert result.measurement("test.partial/nothing") is None  # never 0
         assert list(result.tasks) == ["geometry", "test.partial", "test.trade_off"]
         assert [t.required for t in result.tasks.values()] == [True, True, False]
         assert all(t.elapsed_seconds is not None for t in result.tasks.values())
@@ -111,7 +111,7 @@ def test_an_invalid_trial_tells_what_its_valid_evaluations_measured_and_its_part
         assert dict(feedback.constraints) == {}
         assert result.assessment is not None and result.assessment.objectives is None
         # the diagnostic was valid: what it measured is a measurement of the candidate
-        assert list(result.measurements) == [CHECKED, MetricRef("test.trade_off", "analysis", "b")]
+        assert list(result.measurements) == [CHECKED, MetricRef("test.trade_off", "b")]
         # what the invalid evaluation still returned is in its task, next to its status, only
         own = result.tasks["test.partial"]
         assert (own.status, own.message) == ("invalid", f"x = {x} is below invalid_below")
@@ -216,8 +216,8 @@ def test_what_a_checkpointing_strategy_learnt_of_the_measurements_survives_a_res
     seen = committed(whole)["seen"]
     assert [status for _, status, _, _ in seen] == ["invalid", "invalid", "valid", "valid"]
     assert seen[0][2] == {
-        "test.trade_off/analysis/a": [150.0, "mm", None],
-        "test.trade_off/analysis/b": [1 / 150.0, "1/mm", None],
+        "test.trade_off/a": [150.0, "mm", None],
+        "test.trade_off/b": [1 / 150.0, "1/mm", None],
     }
     assert seen[0][3]["test.partial"] == ["invalid", [150.0, 1 / 150.0, 300]]
 
@@ -261,12 +261,10 @@ def test_the_same_metric_on_two_samples_is_told_as_two_measurements(
         sampled_problem, tmp_path / "s", [cell_count()], told
     ).values():
         refs = list(feedback.result.measurements)
-        assert refs == [
-            MetricRef("test.cell_count", *CELLS, sample) for sample in ("gamma", "pion")
-        ]
+        assert refs == [MetricRef("test.cell_count", CELLS, sample) for sample in ("gamma", "pion")]
         assert [ref.label for ref in refs] == [
-            "gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
-            "pion/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+            "gamma/test.cell_count/ecal_barrel.mean_hit_cells",
+            "pion/test.cell_count/ecal_barrel.mean_hit_cells",
         ]
         tasks = feedback.result.tasks
         assert [label for label in tasks if tasks[label].id.kind is Kind.STAGE] == [
@@ -288,14 +286,12 @@ def test_a_combined_evaluator_and_what_it_reads_are_told_by_their_own_references
         labels = [ref.label for ref in result.measurements]
         # each sample's yields, and the significance of the candidate, which has no sample
         assert labels[-2:] == [
-            "significance/analysis/expected_significance",
-            "significance/analysis/expected_background",
+            "significance/expected_significance",
+            "significance/expected_background",
         ]
         assert {label.split("/")[0] for label in labels[:-2]} == {"sig", "bkg"}
-        significance = result.measurement("significance/analysis/expected_significance")
+        significance = result.measurement("significance/expected_significance")
         assert significance is not None and feedback.values == (significance.value,)
-        background = result.measurement(
-            MetricRef("significance", "analysis", "expected_background")
-        )
+        background = result.measurement(MetricRef("significance", "expected_background"))
         assert background is not None and background.unit == "1"  # no objective names it
         assert result.tasks["significance"].id.sample is None

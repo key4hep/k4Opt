@@ -33,7 +33,7 @@ class Good:
     version = "3"
 
     def evaluate(self, request):
-        return EvaluationResult.valid([Measurement("analysis", "answer", 42)])
+        return EvaluationResult.valid([Measurement("answer", 42)])
 
 
 class NoEvaluate:
@@ -138,7 +138,7 @@ class Good:
         import {late}  # run only when it evaluates, hashed all the same
 
         value = {helper}.value + tools.value + {late}.value
-        return EvaluationResult.valid([Measurement("analysis", "answer", value)])
+        return EvaluationResult.valid([Measurement("answer", value)])
 """
 
 
@@ -799,7 +799,7 @@ class Study:
 
     def evaluate(self, request):
         from {lazy} import offset  # imported only when the evaluator runs
-        return EvaluationResult.valid([Measurement("analysis", "res", resolution() + offset())])
+        return EvaluationResult.valid([Measurement("res", resolution() + offset())])
 """
 
 

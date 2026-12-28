@@ -1,6 +1,6 @@
 """``test.worker_probe``: whatever a test of worker processes needs an evaluator to do there,
 which no monkeypatch reaches. Reads the simulation stage (none of its collections) and measures
-``analysis/checked``: 1.
+``checked``: 1.
 
 What else it does is said by the environment variable ``PYTEST_WORKER_PROBE``, a JSON object keyed
 by the binding, by ``<sample>/<binding>`` for one sample alone, and by ``<run>.<binding>`` for one
@@ -48,7 +48,7 @@ class WorkerProbe(Evaluator):
     version = "1"
     stage = "simulation"
     settings = {"binding": ""}
-    metrics = {("analysis", "checked"): "1"}
+    metrics = {"checked": "1"}
 
     def __init__(self):
         told = json.loads(os.environ.get("PYTEST_WORKER_PROBE", "{}")).get("init", {})
@@ -115,4 +115,4 @@ class WorkerProbe(Evaluator):
             answers = int(sys.argv[2])  # the worker's end of its socket (``_worker.main``)
             os.write(answers, struct.pack("!i", 1000))
             time.sleep(600)
-        return {("analysis", "checked"): 1}
+        return {"checked": 1}

@@ -134,8 +134,8 @@ def test_the_front_follows_every_direction_as_the_optimizer_does(
     tmp_path: Path, write_problem: Callable[..., Path], directions: tuple[str, str]
 ) -> None:
     problem = write_problem(
-        objectives=[("analysis", "a", directions[0]), ("analysis", "b", directions[1])],
-        constraints=[{"stage": "analysis", "metric": "a", "max": 450, "unit": "mm"}],
+        objectives=[("a", directions[0]), ("b", directions[1])],
+        constraints=[{"metric": "a", "max": 450, "unit": "mm"}],
     )
     report = run(problem, tmp_path / "s", 10, seed=4)
     study = load_results(tmp_path / "s")
@@ -146,7 +146,7 @@ def test_the_front_follows_every_direction_as_the_optimizer_does(
 
 def test_one_objective_has_all_its_best_trials_on_the_front() -> None:
     trials = [_trial(n, [value], True) for n, value in enumerate([300, 500, 400, 500])]
-    assert pareto_front(trials, criteria_of([("analysis", "m0", "maximize")])) == (1, 3)
+    assert pareto_front(trials, criteria_of([("m0", "maximize")])) == (1, 3)
 
 
 def criteria_of(objectives: list[tuple[str, str, str]]) -> Criteria:
@@ -156,8 +156,8 @@ def criteria_of(objectives: list[tuple[str, str, str]]) -> Criteria:
 
 
 def _trial(number: int, values: list[int], feasible: bool) -> TrialResult:
-    """A valid trial with these objective values, ``analysis/m0``, ``analysis/m1``, ..."""
-    measured = tuple(Measurement("analysis", f"m{i}", v, unit="1") for i, v in enumerate(values))
+    """A valid trial with these objective values, ``m0``, ``m1``, ..."""
+    measured = tuple(Measurement(f"m{i}", v, unit="1") for i, v in enumerate(values))
     return TrialResult(number, "valid", {RADIUS: 1.0}, Assessment(measured, (), feasible))
 
 
@@ -172,7 +172,7 @@ def _trial(number: int, values: list[int], feasible: bool) -> TrialResult:
     ],
 )
 def test_the_front_is_every_feasible_trial_no_other_dominates(directions: tuple[str, ...]) -> None:
-    objectives = [("analysis", f"m{i}", d) for i, d in enumerate(directions)]
+    objectives = [(f"m{i}", d) for i, d in enumerate(directions)]
     criteria = criteria_of(objectives)
     rng = random.Random(len(directions))
     trials = [  # few distinct values, so many ties, and some infeasible trials that would win
@@ -196,7 +196,7 @@ def test_the_front_is_every_feasible_trial_no_other_dominates(directions: tuple[
 
 
 def test_a_large_front_takes_a_sort_and_one_pass_not_a_comparison_of_every_pair() -> None:
-    objectives = [("analysis", "m0", "minimize"), ("analysis", "m1", "minimize")]
+    objectives = [("m0", "minimize"), ("m1", "minimize")]
     criteria = criteria_of(objectives)
     trials = [_trial(n, [n, -n], True) for n in range(20_000)]  # none dominates another
     assert pareto_front(trials, criteria) == tuple(range(20_000))  # 2e8 pairs would take minutes
@@ -215,8 +215,8 @@ def test_values_keep_their_units_and_uncertainties_and_trials_their_recorded_tim
             {"name": "test.hit_energy", "version": "1"} | reads,
         ],
         objectives=[
-            ("test.cell_count", "simulation", "ecal_barrel.mean_hit_cells", "minimize"),
-            ("test.hit_energy", "simulation", "ecal_barrel.mean_hit_energy", "maximize"),
+            ("test.cell_count", "ecal_barrel.mean_hit_cells", "minimize"),
+            ("test.hit_energy", "ecal_barrel.mean_hit_energy", "maximize"),
         ],
     )
     document = __import__("yaml").safe_load(problem.read_text())
@@ -310,11 +310,11 @@ BROKEN = """
     class Probe(Evaluator):
         name, version = "test.trade_off", "1"
         settings = {"x": float}  # the candidate's value, which it sets
-        metrics = {("analysis", "a"): "mm", ("analysis", "b"): "1/mm"}
+        metrics = {"a": "mm", "b": "1/mm"}
 
         def evaluate(self, request):
             x = request.settings["x"]
-            return {("analysis", "a"): x}  # not b, which it owns
+            return {"a": x}  # not b, which it owns
 """
 
 

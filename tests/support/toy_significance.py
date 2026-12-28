@@ -12,8 +12,8 @@ from collections.abc import Mapping
 
 from k4opt.evaluation import Evaluator, Role
 
-SELECTED = ("analysis", "selected.sum_weights")
-GENERATED = ("analysis", "generated.sum_weights")
+SELECTED = "selected.sum_weights"
+GENERATED = "generated.sum_weights"
 
 
 class ToySignificance(Evaluator):
@@ -24,7 +24,7 @@ class ToySignificance(Evaluator):
         "backgrounds": Role(many=True, metrics=[SELECTED, GENERATED]),
     }
     settings = {"luminosity_invab": float}
-    metrics = {("analysis", "expected_significance"): "1", ("analysis", "expected_background"): "1"}
+    metrics = {"expected_significance": "1", "expected_background": "1"}
 
     def evaluate(self, request):
         luminosity = 1e3 * request.settings["luminosity_invab"]  # fb^-1
@@ -33,11 +33,11 @@ class ToySignificance(Evaluator):
             cross_section = item.properties.get("cross_section")
             if not isinstance(cross_section, Mapping) or cross_section.get("unit") != "fb":
                 self.fail(f"{item.sample}: properties.cross_section must be given in fb")
-            generated = item.measurement(*GENERATED).value
+            generated = item.measurement(GENERATED).value
             if generated <= 0:  # signed weights can sum to zero or below
                 self.invalid(f"{item.sample}: the generator weights sum to {generated}")
             return (
-                cross_section["value"] * luminosity * item.measurement(*SELECTED).value / generated
+                cross_section["value"] * luminosity * item.measurement(SELECTED).value / generated
             )
 
         (signal,) = request.roles["signal"]
@@ -46,4 +46,4 @@ class ToySignificance(Evaluator):
         if b <= 0:
             self.invalid("no expected background: the toy significance is undefined")
         z = math.sqrt(2 * ((s + b) * math.log1p(s / b) - s))
-        return {("analysis", "expected_significance"): z, ("analysis", "expected_background"): b}
+        return {"expected_significance": z, "expected_background": b}

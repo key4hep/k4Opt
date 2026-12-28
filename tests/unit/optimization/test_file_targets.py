@@ -28,7 +28,7 @@ from tests.unit.optimization.conftest import GUN, RADIUS, document, problem_docu
 SETTINGS = "PandoraSettingsCLD/Settings.xml"
 CUT = "/pandora/algorithm[@type='A']/Cut"
 XML = '<pandora>\n  <algorithm type = "A">\n    <Cut>1.5</Cut>\n  </algorithm>\n</pandora>\n'
-CELLS = {"stage": "reconstruction", "metric": "ecal_barrel.mean_hit_cells"}
+CELLS = "ecal_barrel.mean_hit_cells"
 
 
 def problem(tmp_path: Path, nested: bool = False) -> Path:
@@ -48,7 +48,7 @@ def problem(tmp_path: Path, nested: bool = False) -> Path:
                 "collections": {"hits": "ECalBarrelCollection"},
             }
         ],
-        objectives=[(*CELLS.values(), "minimize")],
+        objectives=[(CELLS, "minimize")],
     )
     doc["parameters"]["cut"] = {
         "type": "continuous",
@@ -72,7 +72,11 @@ def problem(tmp_path: Path, nested: bool = False) -> Path:
             "inner": {
                 "parameters": ["cut"],
                 "trials": 2,
-                "objective": {"evaluator": "test.reco_cells", **CELLS, "direction": "minimize"},
+                "objective": {
+                    "evaluator": "test.reco_cells",
+                    "metric": CELLS,
+                    "direction": "minimize",
+                },
             },
         }
     path = tmp_path / "problem.yaml"
@@ -161,7 +165,7 @@ def test_the_identity_holds_where_each_value_is_and_tells_another_apart() -> Non
 
 
 def test_what_an_evaluator_says_in_words_is_not_its_identity() -> None:
-    metric = {"stage": "simulation", "metric": "rms", "unit": "mm"}
+    metric = {"metric": "rms", "unit": "mm"}
     entry = {"name": "e", "version": "1", "source": {"sha256": "s"}, "metrics": [metric]}
     told = entry | {"title": "Width", "about": "How.", "metrics": [metric | {"about": "What."}]}
     assert implementation(told) == implementation(entry)

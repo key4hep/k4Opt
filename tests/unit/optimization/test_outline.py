@@ -167,7 +167,7 @@ def test_an_inner_objective_is_called_by_its_own_title(example: Any) -> None:
     top = yaml.safe_load(NESTED.read_text())["optimization"]["objectives"][0]
 
     def titled(document: dict[str, Any]) -> None:
-        keys = ("evaluator", "stage", "metric", "direction")
+        keys = ("evaluator", "metric", "direction")
         objective = {key: top[key] for key in keys} | {"title": "Tuned π⁰ photons"}
         document["inner"]["objective"] = objective
 
@@ -204,7 +204,6 @@ def test_limits_are_said(example: Any) -> None:
         document["constraints"] = [
             {
                 "evaluator": "readout",
-                "stage": "geometry",
                 "metric": "ecal_barrel.channels",
                 "title": "Channels",
                 "max": 1e8,
@@ -518,7 +517,7 @@ def test_an_inner_objective_is_said_beside_a_limit_on_its_metric(example: Any) -
 
     def limited(document: dict[str, Any]) -> None:
         document["objectives"] = [top[1]]
-        document["constraints"] = [{key: top[0][key] for key in ("evaluator", "stage", "metric")}]
+        document["constraints"] = [{key: top[0][key] for key in ("evaluator", "metric")}]
         document["constraints"][0] |= {"title": "Resolved", "min": 0.5}
         document["inner"]["objective"] = top[0]
 

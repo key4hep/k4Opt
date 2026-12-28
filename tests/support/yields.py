@@ -6,8 +6,8 @@ import json
 
 from k4opt.evaluation import Collection, EvaluationResult, Evaluator, Measurement, Quantity
 
-SELECTED = ("analysis", "selected.sum_weights")
-GENERATED = ("analysis", "generated.sum_weights")
+SELECTED = "selected.sum_weights"
+GENERATED = "generated.sum_weights"
 
 
 class Yields(Evaluator):
@@ -27,8 +27,8 @@ class Yields(Evaluator):
         histogram.write_text(json.dumps(energies))
         return EvaluationResult.valid(
             [
-                Measurement(*SELECTED, selected, "1", selected**0.5),
-                Measurement(*GENERATED, len(energies), "1"),
+                Measurement(SELECTED, selected, "1", selected**0.5),
+                Measurement(GENERATED, len(energies), "1"),
             ],
             artifacts={"histogram": histogram},
         )

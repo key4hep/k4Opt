@@ -81,7 +81,7 @@ Its metric is now available to any study of the problem:
 
 ```yaml
 objectives:
-  - {evaluator: calo.hottest_cell, stage: simulation, metric: ecal_barrel.hottest_cell_fraction, direction: maximize}
+  - {evaluator: calo.hottest_cell, metric: ecal_barrel.hottest_cell_fraction, direction: maximize}
 ```
 
 ## Settings

@@ -33,7 +33,7 @@ from typing import Any, cast
 
 from k4opt.errors import K4OptError
 from k4opt.evaluation.errors import EvaluationContractError
-from k4opt.evaluation.models import ARTIFACT_NAME
+from k4opt.evaluation.models import check_output_name
 from k4opt.frozen import FrozenMap, Json
 from k4opt.usercode import raised
 
@@ -123,15 +123,15 @@ class Role:
     """An input of a combined evaluator: what each item the problem gives it must provide.
 
     An item is the evaluation of a sample by another evaluator (``{sample: zz, evaluator:
-    zh.selection}``), whose ``metrics`` (``(stage, metric)`` pairs) and ``artifacts`` (names) this
-    role reads: that evaluator must declare them, and a ``valid`` result of it carries them. A role
-    with a ``stage`` reads instead the file of that stage of a sample (``{sample: zz, stage:
+    zh.selection}``), whose ``metrics`` and ``artifacts``, by name, this role reads: that
+    evaluator must declare them, and a ``valid`` result of it carries them. A role with a
+    ``stage`` reads instead the file of that stage of a sample (``{sample: zz, stage:
     simulation}``). A role takes one item, or with ``many`` one or more; ``request.roles`` holds a
     tuple of :class:`~k4opt.evaluation.RoleInput` either way. ``about`` says what to give it.
     """
 
     many: bool = False
-    metrics: tuple[tuple[str, str], ...] = ()
+    metrics: tuple[str, ...] = ()
     artifacts: tuple[str, ...] = ()
     stage: str | None = None
     # not of the contract a record holds and is checked against
@@ -141,27 +141,15 @@ class Role:
         check_about("Role", self.about)
         if not isinstance(self.many, bool):
             raise EvaluationContractError(f"Role: many must be True or False, got {self.many!r}")
-        if not isinstance(self.metrics, (list, tuple)) or not all(
-            isinstance(key, tuple)
-            and len(key) == 2
-            and all(isinstance(part, str) and part.strip() for part in key)
-            for key in self.metrics
-        ):
-            raise EvaluationContractError(
-                "Role: metrics must be (stage, metric) pairs, such as ('analysis', 'yield'); "
-                f"got {self.metrics!r}"
-            )
-        if len(set(self.metrics)) != len(self.metrics):
-            raise EvaluationContractError(f"Role: metrics {list(self.metrics)} name one twice")
-        if not isinstance(self.artifacts, (list, tuple)) or not all(
-            isinstance(name, str) and ARTIFACT_NAME.fullmatch(name) for name in self.artifacts
-        ):
-            raise EvaluationContractError(
-                f"Role: artifacts must be artifact names, such as 'histogram'; got "
-                f"{self.artifacts!r}"
-            )
-        if len(set(self.artifacts)) != len(self.artifacts):
-            raise EvaluationContractError(f"Role: artifacts {list(self.artifacts)} name one twice")
+        for what, names in (("metrics", self.metrics), ("artifacts", self.artifacts)):
+            if not isinstance(names, (list, tuple)):
+                raise EvaluationContractError(
+                    f"Role: {what} must be a list of names, got {names!r}"
+                )
+            for name in names:
+                check_output_name(name, f"Role: {what}:")
+            if len(set(names)) != len(names):
+                raise EvaluationContractError(f"Role: {what} {list(names)} name one twice")
         if self.stage is not None:
             if not isinstance(self.stage, str) or not self.stage.strip():
                 raise EvaluationContractError(
@@ -173,25 +161,6 @@ class Role:
                 )
         object.__setattr__(self, "metrics", tuple(self.metrics))
         object.__setattr__(self, "artifacts", tuple(self.artifacts))
-
-
-type MetricKey = str | tuple[str, str]
-
-
-def _qualified(evaluator: object, key: MetricKey) -> tuple[str, str]:
-    """``(stage, metric)`` of a metric written as ``metric`` (stage: ``stage``) or a pair."""
-    if isinstance(key, tuple) and len(key) == 2 and all(isinstance(part, str) for part in key):
-        return key
-    if not isinstance(key, str):
-        raise EvaluationContractError(
-            f"metric {key!r}: write it as 'metric' or as a pair of strings (stage, metric)"
-        )
-    stage = getattr(evaluator, "stage", None)
-    if stage is None:
-        raise EvaluationContractError(
-            f"metric {key!r}: write it as (stage, metric) or set stage = <stage>"
-        )
-    return stage, key
 
 
 def _role_name(role: object) -> bool:
@@ -213,7 +182,7 @@ def declared_roles(evaluator: object) -> dict[str, Role] | None:
     if not isinstance(declared, Mapping):
         raise EvaluationContractError(
             "roles: declare a mapping of name to Role(...), such as "
-            f"{{'signal': Role(metrics=[('analysis', 'yield')])}}; got {declared!r}"
+            f"{{'signal': Role(metrics=['yield'])}}; got {declared!r}"
         )
     if getattr(evaluator, "stage", None) is not None:
         raise EvaluationContractError(
@@ -305,8 +274,8 @@ def collection_names(evaluator: object, given: Mapping[str, Json]) -> dict[str, 
 
 def metric_units(
     evaluator: object, settings: Mapping[str, object] | None = None
-) -> dict[tuple[str, str], str] | None:
-    """The declared ``{(stage, metric): unit}`` of ``evaluator``, ``None`` if it declares none:
+) -> dict[str, str] | None:
+    """The declared ``{metric: unit}`` of ``evaluator``, ``None`` if it declares none:
     its ``metrics``, and with ``settings`` (those of a binding, defaults included) also what its
     classmethod ``metrics_for(settings)`` declares, if it has one: metrics whose names depend on
     the settings (a value at each energy a setting lists, say)."""
@@ -316,10 +285,10 @@ def metric_units(
 
 def declared_metrics(
     evaluator: object, settings: Mapping[str, object] | None = None
-) -> dict[tuple[str, str], Metric] | None:
+) -> dict[str, Metric] | None:
     """The metrics of :func:`metric_units`, each with what ``evaluator`` says it is."""
     declared = getattr(evaluator, "metrics", None)
-    units = None if declared is None else _units(evaluator, declared, "metrics")
+    units = None if declared is None else _units(declared, "metrics")
     more = getattr(evaluator, "metrics_for", None)
     if settings is None or more is None:
         return units
@@ -332,41 +301,34 @@ def declared_metrics(
         raise EvaluationContractError(
             f"{cls.__qualname__}.metrics_for() failed: {raised(exc, cls)}"
         ) from exc
-    extra = _units(evaluator, declared_more, "metrics_for")
-    clash = sorted(
-        f"{stage}/{metric}" for stage, metric in extra if (stage, metric) in (units or {})
-    )
-    if clash:
+    extra = _units(declared_more, "metrics_for")
+    if clash := sorted(extra.keys() & (units or {})):
         raise EvaluationContractError(
             f"metrics_for declares {', '.join(clash)}, which metrics declares already"
         )
     return {**(units or {}), **extra}
 
 
-def _units(evaluator: object, declared: object, what: str) -> dict[tuple[str, str], Metric]:
-    """``declared`` (``metrics``, or what ``metrics_for`` returned) as ``{(stage, metric):
-    Metric}``; raises :class:`EvaluationContractError` for what is not such a mapping."""
+def _units(declared: object, what: str) -> dict[str, Metric]:
+    """``declared`` (``metrics``, or what ``metrics_for`` returned) as ``{metric: Metric}``; raises
+    :class:`EvaluationContractError` for what is not such a mapping."""
     if not isinstance(declared, Mapping):
         raise EvaluationContractError(
             f"{what}: declare a mapping of metric to its unit, such as "
-            f"{{'ecal.cells': '1', ('analysis', 'rms'): 'mm'}}; got {declared!r}"
+            f"{{'ecal.cells': '1', 'rms': 'mm'}}; got {declared!r}"
         )
-    units: dict[tuple[str, str], Metric] = {}
-    for key, given in declared.items():
-        qualified = _qualified(evaluator, key)
+    units: dict[str, Metric] = {}
+    for name, given in declared.items():
+        check_output_name(name, "metric")
         metric = given if isinstance(given, Metric) else Metric(given)
         unit = metric.unit
         if not isinstance(unit, str) or not unit.strip():
             raise EvaluationContractError(
-                f"metric {qualified[0]}/{qualified[1]}: unit must be a nonblank string such as "
-                f"'mm' or '1' (dimensionless), got {unit!r}"
+                f"metric {name}: unit must be a nonblank string such as 'mm' or '1' "
+                f"(dimensionless), got {unit!r}"
             )
-        if qualified in units:
-            raise EvaluationContractError(
-                f"metric {qualified[0]}/{qualified[1]} is declared twice (as {key!r} too)"
-            )
-        check_about(f"metric {qualified[0]}/{qualified[1]}", metric.about)
-        units[qualified] = metric
+        check_about(f"metric {name}", metric.about)
+        units[name] = metric
     return units
 
 
@@ -383,11 +345,7 @@ def declared_artifacts(evaluator: object) -> dict[str, str] | None:
             f"{{'histogram': 'shower widths, JSON {{edges, counts}}'}}; got {declared!r}"
         )
     for name, described in declared.items():
-        if not isinstance(name, str) or not ARTIFACT_NAME.fullmatch(name):
-            raise EvaluationContractError(
-                f"artifacts: name {name!r} must start with a letter or digit and hold only "
-                "letters, digits, '.', '_' and '-'"
-            )
+        check_output_name(name, "artifacts: name")
         if not isinstance(described, str) or not described.strip():
             raise EvaluationContractError(
                 f"artifacts.{name}: say what the file holds, got {described!r}"
@@ -490,20 +448,20 @@ def check_class(cls: object) -> type:
 @dataclass(frozen=True, slots=True)
 class Declaration:
     """What an implementation declares: ``name`` and ``version``, the ``stage`` it reads
-    (``None``: none), its ``metrics`` by ``(stage, metric)`` with the unit every measurement of
+    (``None``: none), its ``metrics`` by name with the unit every measurement of
     one carries, the names of the ``artifacts`` a ``valid`` result of it returns and its
     ``roles``; ``None`` for metrics, artifacts or roles it does not declare at all."""
 
     name: str
     version: str
     stage: str | None = None
-    metrics: Mapping[tuple[str, str], str] | None = None
+    metrics: Mapping[str, str] | None = None
     artifacts: tuple[str, ...] | None = None
     roles: Mapping[str, Role] | None = field(default=None)
     # not of the contract a record holds and is checked against
     title: str | None = field(default=None, compare=False)
     about: str | None = field(default=None, compare=False)
-    said: Mapping[tuple[str, str], str] = field(default_factory=dict, compare=False)
+    said: Mapping[str, str] = field(default_factory=dict, compare=False)
     """What each metric is, of those the evaluator says it of."""
 
     def __post_init__(self) -> None:
@@ -534,8 +492,8 @@ class Declaration:
             for key, metric in (found or {}).items():
                 if metrics is not None and metrics.get(key, metric).unit != metric.unit:
                     raise EvaluationContractError(
-                        f"metric {key[0]}/{key[1]}: metrics_for declares unit {metric.unit!r} for "
-                        f"one entry and {metrics[key].unit!r} for another"
+                        f"metric {key}: metrics_for declares unit {metric.unit!r} for one entry "
+                        f"and {metrics[key].unit!r} for another"
                     )
                 before = (metrics or {}).get(key, metric)
                 if before.about != metric.about:  # what it is of one entry is wrong of another
@@ -555,14 +513,14 @@ class Declaration:
 
     def to_dict(self) -> dict[str, Json]:
         """The declaration as a record holds it, by its implementation's name: all but the
-        name, each metric as ``{stage, metric, unit}``, with its ``about`` if there is one, and
+        name, each metric as ``{metric, unit}``, with its ``about`` if there is one, and
         each role as ``{many, stage, metrics, artifacts}``."""
         metrics: tuple[Json, ...] | None = None
         if self.metrics is not None:
             metrics = tuple(
-                {"stage": s, "metric": m, "unit": u}
-                | ({"about": self.said[(s, m)]} if (s, m) in self.said else {})
-                for (s, m), u in self.metrics.items()
+                {"metric": name, "unit": unit}
+                | ({"about": self.said[name]} if name in self.said else {})
+                for name, unit in self.metrics.items()
             )
         roles: dict[str, Json] | None = None
         if self.roles is not None:
@@ -633,46 +591,45 @@ def _said(entry: Mapping[str, object], key: str, where: str, error: type[K4OptEr
     return None if value is None else _text(value, f"{where}: {key}", error)
 
 
-def _metrics_said(value: object, where: str, error: type[K4OptError]) -> dict[tuple[str, str], str]:
+def _metrics_said(value: object, where: str, error: type[K4OptError]) -> dict[str, str]:
     """What each of the metrics, which :func:`_metrics` has read, is said to be."""
     said = {}
     for each in [] if value is None else _list(value, f"{where}: metrics", error):
         metric = _mapping(each, f"{where}: a metric", error)
         about = _said(metric, "about", f"{where}: metric {metric['metric']}", error)
         if about is not None:
-            said[str(metric["stage"]), str(metric["metric"])] = about
+            said[str(metric["metric"])] = about
     return said
 
 
-def _metrics(
-    value: object, where: str, error: type[K4OptError]
-) -> dict[tuple[str, str], str] | None:
+def _metrics(value: object, where: str, error: type[K4OptError]) -> dict[str, str] | None:
     if value is None:
         return None
-    metrics: dict[tuple[str, str], str] = {}
+    metrics: dict[str, str] = {}
     for index, item in enumerate(_list(value, f"{where}: metrics", error)):
         at = f"{where}: metrics[{index}]"
         entry = _mapping(item, at, error)
-        stage, metric, unit = (_text(entry.get(key), f"{at}.{key}", error) for key in _METRIC)
-        if (stage, metric) in metrics:
-            raise error(f"{where}: {stage}/{metric} is declared twice")
-        metrics[(stage, metric)] = unit
+        metric = _output_name(entry.get("metric"), f"{at}.metric", error)
+        if metric in metrics:
+            raise error(f"{where}: {metric} is declared twice")
+        metrics[metric] = _text(entry.get("unit"), f"{at}.unit", error)
     return metrics
 
 
-_METRIC = ("stage", "metric", "unit")
+def _output_name(value: object, where: str, error: type[K4OptError]) -> str:
+    try:
+        return check_output_name(value, f"{where}:")
+    except EvaluationContractError as exc:
+        raise error(str(exc)) from None
 
 
 def _names(value: object, where: str, error: type[K4OptError]) -> tuple[str, ...] | None:
     if value is None:
         return None
-    names = _list(value, where, error)
-    for name in names:
-        if not isinstance(name, str) or not ARTIFACT_NAME.fullmatch(name):
-            raise error(f"{where}: {name!r} is no artifact name")
+    names = tuple(_output_name(name, where, error) for name in _list(value, where, error))
     if len(set(names)) != len(names):
-        raise error(f"{where}: {names} names one twice")
-    return tuple(str(name) for name in names)
+        raise error(f"{where}: {list(names)} names one twice")
+    return names
 
 
 def _roles(value: object, where: str, error: type[K4OptError]) -> dict[str, Role] | None:
@@ -687,12 +644,10 @@ def _roles(value: object, where: str, error: type[K4OptError]) -> dict[str, Role
             )
         at = f"{where}: roles.{name}"
         entry = _mapping(item, at, error)
-        metrics = _list(entry.get("metrics"), f"{at}.metrics", error)
-        pairs = [tuple(key) if isinstance(key, (list, tuple)) else key for key in metrics]
         try:
             roles[name] = Role(  # which checks each field as a declared role's
                 many=cast(bool, entry.get("many")),
-                metrics=cast(tuple[tuple[str, str], ...], tuple(pairs)),
+                metrics=_names(entry.get("metrics"), f"{at}.metrics", error) or (),
                 artifacts=_names(entry.get("artifacts"), f"{at}.artifacts", error) or (),
                 stage=cast(str | None, entry.get("stage")),
             )

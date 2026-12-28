@@ -4,7 +4,7 @@
 
 import { exact, type Scalar } from "../results/format";
 import { type Measured, measured, titled } from "../results/names";
-import { fields, list, optional, ReadError, type Results, text } from "../results/read";
+import { fields, labelOf, list, optional, ReadError, type Results, text } from "../results/read";
 import { type GeometryDefinition, geometryOf } from "./geometry";
 import { type MapData, type MapEdge, type MapNode, readMap, resolve } from "./read";
 
@@ -87,7 +87,6 @@ export interface SourceFile {
 
 /** A metric an evaluator declares. */
 export interface Declared {
-  stage: string;
   metric: string;
   unit: string;
   /** What it is, in the words of the evaluator; `null` where it does not say. */
@@ -118,11 +117,10 @@ export interface End {
   ids: string[];
   kind: "objective" | "constraint" | "choice";
   title: string;
-  /** The label of the metric, as the trials record it: `[sample/]evaluator/stage/metric`. */
+  /** The label of the metric, as the trials record it: `[sample/]evaluator/metric`. */
   label: string;
-  /** The evaluator, and the stage and metric of it that it asks for, as the study names them. */
+  /** The evaluator, and the metric of it that it asks for, as the study names them. */
   evaluator: string;
-  stage: string;
   metric: string;
   /** The sample it is measured on, if of one. */
   sample: string | null;
@@ -319,20 +317,6 @@ export function some(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
-/** `[sample/]evaluator/stage/metric`, as the map names a metric: each part with its `%` and `/`
- * escaped (`MetricRef.label`), so that a stage or metric name may hold a `/`. */
-function escapedLabelOf(held: Fields): string {
-  const escaped = (part: unknown) => String(part).replaceAll("%", "%25").replaceAll("/", "%2F");
-  const parts = [held.evaluator, held.stage, held.metric].map(escaped);
-  return (typeof held.sample === "string" ? [escaped(held.sample), ...parts] : parts).join("/");
-}
-
-/** `[sample/]evaluator/stage/metric`, as k4opt names a metric. */
-function labelOf(held: Fields): string {
-  const parts = [held.evaluator, held.stage, held.metric].map((part) => String(part));
-  return (typeof held.sample === "string" ? [held.sample, ...parts] : parts).join("/");
-}
-
 /** `titles` where they tell the samples apart, else their `names`, which always do. */
 function labelsOf(titles: string[], names: string[]): string[] {
   return new Set(titles).size === titles.length ? titles : names;
@@ -393,7 +377,6 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
       list(held.metrics ?? [], `the metrics of ${name}`).map((entry) => {
         const metric = fields(entry, `a metric of ${name}`);
         return {
-          stage: String(metric.stage),
           metric: text(metric.metric, `a metric of ${name}`),
           unit: unitOf(metric.unit),
           about: optional(metric.about, `the description of a metric of ${name}`, text),
@@ -403,9 +386,7 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
   }
   const unitOfMetric = (held: Fields) =>
     unitOf(held.unit) ||
-    (metrics.get(String(held.evaluator)) ?? []).find(
-      (m) => m.stage === held.stage && m.metric === held.metric,
-    )?.unit ||
+    (metrics.get(String(held.evaluator)) ?? []).find((m) => m.metric === held.metric)?.unit ||
     "";
 
   const isSketch = definition.name === "yours"; // as k4opt calls it (map_alone in k4opt/hub/maps.py)
@@ -525,7 +506,7 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
   const asMeasured = (value: unknown): Measured => {
     const held = fields(value, "an objective or constraint");
     return {
-      label: labelOf(held),
+      label: labelOf(held, "an objective or constraint"),
       metric: String(held.metric),
       title: typeof held.title === "string" ? held.title : null,
       sample: typeof held.sample === "string" ? held.sample : null,
@@ -553,14 +534,13 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
     const held = fields(resolve(roots, node.defined), `what ${node.id} stands for`);
     const called = node.kind === "constraint" ? calledConstraints : calledObjectives;
     const title =
-      called.get(labelOf(held)) ??
+      called.get(labelOf(held, `what ${node.id} stands for`)) ??
       (typeof held.title === "string" ? held.title : String(held.metric));
     const unit = unitOfMetric(held);
     const { sample, ...rest } = held;
     const about = {
-      label: labelOf(held),
+      label: labelOf(held, `what ${node.id} stands for`),
       evaluator: String(held.evaluator),
-      stage: String(held.stage),
       metric: String(held.metric),
       sample: typeof sample === "string" ? sample : null,
       asks: canonical([node.kind, rest]),
@@ -580,8 +560,10 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
         bound: "",
         direction: node.direction ?? "",
         within: constraints
-          .filter((c) => node.within.includes(escapedLabelOf(c)))
-          .map((c) => `${calledConstraints.get(labelOf(c)) ?? c.metric} ${boundOf(c)}`),
+          .filter((c) => node.within.includes(labelOf(c, "a constraint")))
+          .map(
+            (c) => `${calledConstraints.get(labelOf(c, "a constraint")) ?? c.metric} ${boundOf(c)}`,
+          ),
         chooses: node.chooses.flatMap((name) => byName.get(name) ?? []),
         chosen: new Map(node.chooses.map((name) => [name, chosenAt(node.level ?? 0, name)])),
       };

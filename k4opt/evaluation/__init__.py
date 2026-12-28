@@ -22,8 +22,7 @@ Typical use::
         version = "1"
 
         def evaluate(self, request):
-            # no `stage`: nothing runs first, so the metric names its stage itself
-            return {("analysis", "answer"): 42}
+            return {"answer": 42}  # no `stage`: nothing runs first
 """
 
 from k4opt.evaluation.base import Evaluator, result_from
@@ -61,7 +60,7 @@ from k4opt.evaluation.errors import (
 )
 from k4opt.evaluation.loader import load_evaluator
 from k4opt.evaluation.models import (
-    ARTIFACT_NAME,
+    OUTPUT_NAME,
     Artifact,
     CandidateKey,
     EvaluationRecord,
@@ -83,7 +82,7 @@ from k4opt.evaluation.settings import (
 )
 
 __all__ = [
-    "ARTIFACT_NAME",
+    "OUTPUT_NAME",
     "Artifact",
     "CandidateKey",
     "CandidateRejected",

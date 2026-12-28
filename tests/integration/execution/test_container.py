@@ -44,7 +44,7 @@ optimization:
     ecal_cell_size: {values: [5, 10]}
   strategy: {name: grid}
   objectives:
-    - {stage: simulation, metric: ecal_barrel.angular_residual, direction: minimize}
+    - {metric: ecal_barrel.angular_residual, direction: minimize}
 """
 
 

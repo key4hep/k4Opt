@@ -35,7 +35,7 @@ type Measure = Callable[[float], float | tuple[float, float | None] | None]
 """The first objective of a radius, or nothing (invalid); with what it measures of ``hits``,
 which no objective names (``None``: not measured)."""
 
-HITS = "test.trade_off/analysis/hits"
+HITS = "test.trade_off/hits"
 
 
 @pytest.fixture(scope="module")
@@ -58,7 +58,7 @@ def ended(number: int, radius: float, measure: Measure) -> Feedback:
     if value is None:
         return Feedback("invalid", TrialResult(number, "invalid", {RADIUS: radius}))
     value, hits = value if isinstance(value, tuple) else (value, None)
-    measured = () if hits is None else (Measurement("analysis", "hits", hits, "1"),)
+    measured = () if hits is None else (Measurement("hits", hits, "1"),)
     task = RecordedTask(evaluator_task("test.trade_off"), "valid", True, measurements=measured)
     result = TrialResult(number, "valid", {RADIUS: radius}, tasks={task.label: task})
     return Feedback("valid", result, (value, -radius), feasible=True)

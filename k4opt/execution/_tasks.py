@@ -45,7 +45,6 @@ from k4opt.execution._conditions import StageContext
 from k4opt.frozen import FrozenMap, Json
 from k4opt.geometry import Catalog, GeometrySource, Override
 from k4opt.hashing import Stat
-from k4opt.problem.contract import MetricKey
 from k4opt.problem.models import EvaluatorSpec, ProblemSpec, Stage
 from k4opt.problem.plan import Task, TaskId, attempt_directory
 from k4opt.program import Observation
@@ -83,7 +82,7 @@ class Measuring:
 
     entry: EvaluatorSpec
     declaration: Declaration
-    demanded: tuple[MetricKey, ...] = ()
+    demanded: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

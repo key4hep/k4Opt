@@ -20,12 +20,11 @@ anyway:
   one, a :class:`~k4opt.evaluation.Quantity` for a number with a unit. ``check`` rejects missing
   and unknown keys, wrong types and blank required text before anything runs; the request carries
   the defaults, and each quantity as a float in its declared unit;
-* ``metrics = {"hit_cells": "1"}`` maps each metric to its unit; its stage is ``stage``,
-  or the metric is written ``(stage, metric)``;
+* ``metrics = {"hit_cells": "1"}`` maps each metric to its unit;
 * ``artifacts = {"histogram": "shower widths, JSON {edges, counts}"}`` names the files a
   ``valid`` result returns, each with what it holds: every one, written in ``request.workdir``,
   and no other;
-* ``roles = {"signal": Role(metrics=[("analysis", "yield")])}`` makes it a combined evaluator,
+* ``roles = {"signal": Role(metrics=["yield"])}`` makes it a combined evaluator,
   which reads no stage but the results of other evaluations, by role: the problem says which
   ones, and ``request.roles["signal"]`` holds them (:class:`~k4opt.evaluation.Role`). With
   ``Role(stage="simulation", many=True)`` it reads the files of several samples itself, and its
@@ -55,9 +54,7 @@ from typing import NoReturn, cast
 from k4opt.evaluation.declaration import (
     Collection,
     Declaration,
-    MetricKey,
     Role,
-    _qualified,
     collection_names,
     collections_stage,
     declared_collections,
@@ -81,7 +78,7 @@ from k4opt.evaluation.models import (
 )
 from k4opt.evaluation.settings import check_settings
 
-type Values = Mapping[MetricKey, int | float | Iterable[int | float]]
+type Values = Mapping[str, int | float | Iterable[int | float]]
 """What ``evaluate`` may return instead of an :class:`EvaluationResult`."""
 
 
@@ -106,25 +103,24 @@ def result_from(
         )
     units = (declaration.metrics if declaration is not None else metric_units(evaluator)) or {}
     measurements = []
-    for key, value in returned.items():
-        stage, metric = _qualified(evaluator, key)
-        unit = units.get((stage, metric))
+    for metric, value in returned.items():
+        unit = units.get(metric)
         # per-event values: a list, a tuple or a numpy array, say; text is not a sequence of numbers
         if isinstance(value, Iterable) and not isinstance(value, (str, bytes, Mapping)):
             try:
                 values = list(value)
             except TypeError:  # iterable in type only, like a zero-dimensional numpy array
                 raise EvaluationContractError(
-                    f"metric {stage}/{metric}: {value!r} is neither a number nor per-event values"
+                    f"metric {metric}: {value!r} is neither a number nor per-event values"
                 ) from None
             if not values:  # may be a bug, so judging validity is left to the evaluator
                 raise EvaluationContractError(
-                    f"metric {stage}/{metric}: no per-event values to average; if nothing could "
+                    f"metric {metric}: no per-event values to average; if nothing could "
                     "be measured, end the evaluation with self.invalid('...')"
                 )
-            measurements.append(Measurement.from_values(stage, metric, values, unit))
+            measurements.append(Measurement.from_values(metric, values, unit))
         else:  # a number; Measurement rejects anything else
-            measurements.append(Measurement(stage, metric, cast(float, value), unit))
+            measurements.append(Measurement(metric, cast(float, value), unit))
     return EvaluationResult.valid(measurements)
 
 
@@ -155,7 +151,7 @@ class Evaluator:
     stage: str | None = None
     collections: Mapping[str, Collection] | None = None
     settings: Mapping[str, object] | None = None
-    metrics: Mapping[MetricKey, str] | None = None
+    metrics: Mapping[str, str] | None = None
     artifacts: Mapping[str, str] | None = None
     roles: Mapping[str, Role] | None = None
 

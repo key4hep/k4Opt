@@ -24,19 +24,16 @@ optimization:
 
   objectives:
     - sample: gamma_10gev
-      stage: simulation
       metric: ecal_barrel.angular_residual
       title: Angular residual
       direction: minimize
 
     - sample: gamma_50gev
-      stage: simulation
       metric: ecal_barrel.angular_residual
       title: Angular residual
       direction: minimize
 
     - sample: gamma_50gev
-      stage: simulation
       metric: ecal_barrel.fired_cells
       title: Fired cells
       direction: minimize

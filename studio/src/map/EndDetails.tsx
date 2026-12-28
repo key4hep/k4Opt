@@ -34,9 +34,7 @@ export function EndDetails({ model, thing, onSelect, reader }: Props) {
   if (end === undefined) return null;
   const place = reader && pass ? placeAt(reader, pass.level) : null;
   const implemented = model.classes.get(end.evaluator);
-  const about = model.metrics
-    .get(end.evaluator)
-    ?.find((each) => each.metric === end.metric && each.stage === end.stage)?.about;
+  const about = model.metrics.get(end.evaluator)?.find((each) => each.metric === end.metric)?.about;
   const rows: Row[] = [
     ["Measured by", implemented ? `${end.evaluator} · ${implemented}` : end.evaluator],
     ["Metric", end.metric],

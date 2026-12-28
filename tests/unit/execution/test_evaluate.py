@@ -33,7 +33,7 @@ CELL = "ecal_cell_size"
 class Toy:
     name = "calo.single_particle_shower"
     version = "1"
-    metrics: ClassVar[Any] = {("simulation", "a.rms"): "mm", ("simulation", "a.cells"): "1"}
+    metrics: ClassVar[Any] = {"a.rms": "mm", "a.cells": "1"}
     # the setting a parameter sets in tests of large numbers, which no geometry takes
     settings = {"collection": str, "value": 0.0}
 
@@ -42,9 +42,9 @@ class Toy:
         self.result = result or EvaluationResult(
             "valid",
             (
-                Measurement("simulation", "a.rms", 1.5, unit="mm", uncertainty=0.1),
-                Measurement("simulation", "a.cells", 50, unit="1"),
-                Measurement("analysis", "extra", 3),
+                Measurement("a.rms", 1.5, unit="mm", uncertainty=0.1),
+                Measurement("a.cells", 50, unit="1"),
+                Measurement("extra", 3),
             ),
             provenance={"who": "toy"},
         )
@@ -247,30 +247,21 @@ def test_evaluator_mismatch_fails_before_evaluation(
 
 
 def test_valid_result_missing_metric_is_a_contract_error(spec: ProblemSpec) -> None:
-    toy = Toy(EvaluationResult("valid", (Measurement("simulation", "a.rms", 1.0, "mm"),)))
-    with pytest.raises(EvaluationContractError, match=r"simulation/a\.cells"):
-        evaluate_one(spec, {CELL: 5.0}, toy)
-    # same metric name in another stage does not satisfy the requirement
-    toy = Toy(
-        EvaluationResult(
-            "valid",
-            (Measurement("simulation", "a.rms", 1.0, "mm"), Measurement("analysis", "a.cells", 1)),
-        )
-    )
-    with pytest.raises(EvaluationContractError, match=r"simulation/a\.cells"):
+    toy = Toy(EvaluationResult("valid", (Measurement("a.rms", 1.0, "mm"),)))
+    with pytest.raises(EvaluationContractError, match=r"a\.cells"):
         evaluate_one(spec, {CELL: 5.0}, toy)
 
 
 def test_a_limited_metric_is_in_the_unit_its_evaluator_declares(doc: dict[str, Any]) -> None:
-    constraints = [{"stage": "simulation", "metric": "a.cells", "max": 100, "unit": "1"}]
+    constraints = [{"metric": "a.cells", "max": 100, "unit": "1"}]
     s = make(doc)
     for unit in ("mm", None):
         toy = Toy(
             EvaluationResult(
                 "valid",
                 (
-                    Measurement("simulation", "a.rms", 1.0, "mm"),
-                    Measurement("simulation", "a.cells", 5, unit=unit),
+                    Measurement("a.rms", 1.0, "mm"),
+                    Measurement("a.cells", 5, unit=unit),
                 ),
             )
         )
@@ -283,8 +274,8 @@ def test_constraint_value_is_not_judged(spec: ProblemSpec) -> None:
     result = EvaluationResult(
         "valid",
         (
-            Measurement("simulation", "a.rms", 1.0, "mm"),
-            Measurement("simulation", "a.cells", 1e9, "1"),
+            Measurement("a.rms", 1.0, "mm"),
+            Measurement("a.cells", 1e9, "1"),
         ),
     )
     assert evaluate_one(spec, {CELL: 5.0}, Toy(result)).result == result
@@ -393,8 +384,8 @@ def returning(*measurements: Measurement, status: str = "valid") -> Toy:
     return Toy(EvaluationResult.invalid("checks failed", measurements))
 
 
-RMS_MM = Measurement("simulation", "a.rms", 1.5, unit="mm")
-CELLS = Measurement("simulation", "a.cells", 50, unit="1")
+RMS_MM = Measurement("a.rms", 1.5, unit="mm")
+CELLS = Measurement("a.cells", 50, unit="1")
 
 
 def test_a_unit_that_matches_the_declared_one_is_accepted(spec: ProblemSpec) -> None:
@@ -407,19 +398,19 @@ def test_an_objective_in_another_unit_than_declared_is_rejected(
     spec: ProblemSpec, unit: str | None
 ) -> None:
     # a.rms is only an objective here: no constraint carries a unit to compare it with
-    wrong = Measurement("simulation", "a.rms", 0.15, unit=unit)
-    with pytest.raises(EvaluationContractError, match=r"simulation/a\.rms.*declares 'mm'"):
+    wrong = Measurement("a.rms", 0.15, unit=unit)
+    with pytest.raises(EvaluationContractError, match=r"a\.rms.*declares 'mm'"):
         evaluate_one(spec, {CELL: 6}, returning(wrong, CELLS))
 
 
 def test_diagnostic_measurements_of_an_invalid_result_are_checked_too(spec: ProblemSpec) -> None:
-    wrong = Measurement("simulation", "a.cells", 50, unit="mm")
-    with pytest.raises(EvaluationContractError, match=r"simulation/a\.cells.*declares '1'"):
+    wrong = Measurement("a.cells", 50, unit="mm")
+    with pytest.raises(EvaluationContractError, match=r"a\.cells.*declares '1'"):
         evaluate_one(spec, {CELL: 6}, returning(wrong, status="invalid"))
 
 
 def test_a_metric_the_evaluator_does_not_declare_is_not_unit_checked(spec: ProblemSpec) -> None:
-    extra = Measurement("analysis", "extra", 3, unit="whatever")
+    extra = Measurement("extra", 3, unit="whatever")
     record = evaluate_one(spec, {CELL: 6}, returning(RMS_MM, CELLS, extra))
     assert len(record.result.measurements) == 3
 
@@ -428,7 +419,7 @@ def test_an_evaluator_without_declared_metrics_is_not_unit_checked(spec: Problem
     class Free(Toy):
         metrics = None
 
-    result = EvaluationResult.valid([Measurement("simulation", "a.rms", 1.0, unit="parsec"), CELLS])
+    result = EvaluationResult.valid([Measurement("a.rms", 1.0, unit="parsec"), CELLS])
     found = evaluate_candidate(spec, {CELL: 6}, implementations(Free(result)))  # judged by nothing
     assert [record.result.status for record in found.records] == ["valid"]
 

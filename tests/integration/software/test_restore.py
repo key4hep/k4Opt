@@ -148,9 +148,7 @@ def study_file(problem_file: Path) -> Path:
         "events": {"pi0": EVENTS},
         "optimization": {
             "parameters": {"ecal_cell_size": {"range": [5.0, 5.1]}},
-            "objectives": [
-                {"stage": "reconstruction", "metric": "pfo.energy", "direction": "minimize"}
-            ],
+            "objectives": [{"metric": "pfo.energy", "direction": "minimize"}],
             "strategy": {"name": "optuna", "seed": 1},
             "trials": 1,
         },

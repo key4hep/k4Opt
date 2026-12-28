@@ -1155,12 +1155,8 @@ describe("a parameter chosen two levels below", () => {
 });
 
 describe("the constraints a choice keeps within", () => {
-  it("are found by their label as the map escapes it", () => {
-    const data: Any = structuredClone(nestedStudy);
-    data.study.optimization.constraints[0].metric = "ecal/hits";
-    for (const node of data.map.nodes)
-      if (node.kind === "choice") node.within = ["gamma/test.cell_count/simulation/ecal%2Fhits"];
-    const choice = modelOf(data).passes[0]?.ends.find((e) => e.kind === "choice");
+  it("are found by their label", () => {
+    const choice = modelOf(nestedStudy).passes[0]?.ends.find((e) => e.kind === "choice");
     expect(choice?.within).toEqual(["Cells hit ≤ 60"]);
   });
 });
@@ -1263,7 +1259,7 @@ describe("the best a card says the trials reached", () => {
   it("is that of the trials that meet every constraint", () => {
     const model = modelOf(synthetic);
     const ends = model.passes[0]?.ends ?? [];
-    const b = ends.find((e) => e.label === "test.trade_off/analysis/b");
+    const b = ends.find((e) => e.label === "test.trade_off/b");
     if (!b) throw new Error("no b");
     // trial 1 is lower, and infeasible
     expect(bestOf(model, b)).toMatchObject({ number: 4, value: 0.002857142857142857 });

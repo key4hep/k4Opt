@@ -52,7 +52,7 @@ def made(
             if choices
             else {"type": "continuous", "range": [0.0, 5000.0], "unit": "mm"}
         ),
-        objectives=[("analysis", f"m{i}", way) for i, way in enumerate(directions)],
+        objectives=[(f"m{i}", way) for i, way in enumerate(directions)],
     )
     if several:
         document["parameters"]["length"] = LENGTH
@@ -65,7 +65,7 @@ def made(
             trials.append(TrialResult(number, outcome, candidate))
             continue
         objectives = tuple(
-            ObjectiveValue("test.trade_off", "analysis", f"m{i}", way, value, "mm")  # type: ignore[arg-type]
+            ObjectiveValue("test.trade_off", f"m{i}", way, value, "mm")  # type: ignore[arg-type]
             for i, (way, value) in enumerate(zip(directions, measured, strict=True))
         )
         judged = Assessment(objectives, (), outcome == "feasible")

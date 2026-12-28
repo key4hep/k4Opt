@@ -15,7 +15,7 @@ optimization:
   parameters:
     ecal_cell_size: {range: [2.5, 20.0]}
   objectives:
-    - {stage: simulation, metric: ecal_barrel.angular_residual, title: Angular residual, direction: minimize}
-    - {stage: simulation, metric: ecal_barrel.fired_cells, title: Fired cells, direction: minimize}
+    - {metric: ecal_barrel.angular_residual, title: Angular residual, direction: minimize}
+    - {metric: ecal_barrel.fired_cells, title: Fired cells, direction: minimize}
   strategy: {implementation: "strategies/random_search.py:RandomSearch", seed: 3}
   trials: 8

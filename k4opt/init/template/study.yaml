@@ -36,12 +36,12 @@ optimization:
   # What makes a cell size better. These two pull in opposite directions, so there may be no single
   # best one: k4opt reports the best compromises, the "Pareto front". Choosing one is up to you.
   objectives:
-    - {stage: simulation, metric: direction_error, direction: minimize}
-    - {stage: simulation, metric: cells_hit, direction: minimize}
+    - {metric: direction_error, direction: minimize}
+    - {metric: cells_hit, direction: minimize}
 
   # Idea 1: accept only cell sizes that measure the direction well enough.
   # constraints:
-  #   - {stage: simulation, metric: direction_error, max: 1.0, unit: mrad}
+  #   - {metric: direction_error, max: 1.0, unit: mrad}
 
   strategy: {name: grid}  # try every value above
 

@@ -41,7 +41,7 @@ for trial in study.trials:
     trial.number, trial.status, trial.candidate
     for objective in trial.assessment.objectives if trial.assessment else ():
         objective.label, objective.value, objective.uncertainty, objective.unit
-    trial.measurement("gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells")  # or None
+    trial.measurement("gamma_10gev/calo.photon/ecal_barrel.fired_cells")  # or None
 ```
 
 `load_results` checks every record against the study's ledger and needs neither the problem

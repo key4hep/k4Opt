@@ -60,7 +60,6 @@ checked against what each target accepts before anything runs.
 | Key | Required | Meaning |
 | --- | --- | --- |
 | `metric` | yes | The metric, as the evaluator names it (`ecal_barrel.angular_residual`). |
-| `stage` | yes | The stage the evaluator reports the metric under (`simulation`, `reconstruction`, `geometry`, `analysis`). |
 | `direction` | yes | `minimize` or `maximize`. |
 | `evaluator` | if ambiguous | The evaluator's name in the problem. |
 | `sample` | if ambiguous | The sample it is measured on. Omitted for evaluators that measure the whole candidate. |

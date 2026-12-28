@@ -4,7 +4,7 @@
   "schema": "k4opt.study/1",
   "id": "bde3068e-2e44-47b9-ae5c-5a947b31ff46",
   "created": "2026-12-09T00:09:53+00:00",
-  "identity": "ee5403be4462d408ac69957a8bac97f68215160b0136c4eb2dffb26c995d9a77",
+  "identity": "fe2b6d8dcdf2047096657644d88bd14579dce5178690b95f5b10f8b78160e97d",
   "name": "cld-pi0-grid-bde3068e",
   "problem": {
    "definition": {
@@ -227,12 +227,10 @@
     "stage": "reconstruction",
     "metrics": [
      {
-      "stage": "reconstruction",
       "metric": "pi0.resolved",
       "unit": "1"
      },
      {
-      "stage": "reconstruction",
       "metric": "pi0.photons",
       "unit": "1"
      }
@@ -257,7 +255,6 @@
     "stage": null,
     "metrics": [
      {
-      "stage": "geometry",
       "metric": "ecal_barrel.channels",
       "unit": "1"
      }
@@ -359,14 +356,12 @@
      "sample": "pi0_50gev",
      "evaluator": "pi0",
      "title": "π⁰ photons resolved",
-     "stage": "reconstruction",
      "metric": "pi0.resolved",
      "direction": "maximize"
     },
     {
      "evaluator": "readout",
      "title": "Readout channels",
-     "stage": "geometry",
      "metric": "ecal_barrel.channels",
      "direction": "minimize"
     }
@@ -577,9 +572,9 @@
     "fresh": 0
    },
    {
-    "id": "0/objective:pi0_50gev/pi0/reconstruction/pi0.resolved",
+    "id": "0/objective:pi0_50gev/pi0/pi0.resolved",
     "kind": "objective",
-    "element": "objective:pi0_50gev/pi0/reconstruction/pi0.resolved",
+    "element": "objective:pi0_50gev/pi0/pi0.resolved",
     "level": 0,
     "defined": [
      "optimization",
@@ -589,9 +584,9 @@
     "sample": "pi0_50gev"
    },
    {
-    "id": "0/objective:readout/geometry/ecal_barrel.channels",
+    "id": "0/objective:readout/ecal_barrel.channels",
     "kind": "objective",
-    "element": "objective:readout/geometry/ecal_barrel.channels",
+    "element": "objective:readout/ecal_barrel.channels",
     "level": 0,
     "defined": [
      "optimization",
@@ -674,12 +669,12 @@
    {
     "kind": "measures",
     "source": "0/pi0_50gev/pi0",
-    "target": "0/objective:pi0_50gev/pi0/reconstruction/pi0.resolved"
+    "target": "0/objective:pi0_50gev/pi0/pi0.resolved"
    },
    {
     "kind": "measures",
     "source": "0/readout",
-    "target": "0/objective:readout/geometry/ecal_barrel.channels"
+    "target": "0/objective:readout/ecal_barrel.channels"
    }
   ],
   "alike": []
@@ -719,7 +714,6 @@
      {
       "evaluator": "pi0",
       "sample": "pi0_50gev",
-      "stage": "reconstruction",
       "metric": "pi0.resolved",
       "direction": "maximize",
       "value": 0.10625,
@@ -729,7 +723,6 @@
      {
       "evaluator": "readout",
       "sample": null,
-      "stage": "geometry",
       "metric": "ecal_barrel.channels",
       "direction": "minimize",
       "value": 382138303.8344166,
@@ -802,14 +795,12 @@
      "reused": false,
      "measurements": [
       {
-       "stage": "reconstruction",
        "metric": "pi0.resolved",
        "value": 0.10625,
        "unit": "1",
        "uncertainty": 0.02443846559481447
       },
       {
-       "stage": "reconstruction",
        "metric": "pi0.photons",
        "value": 1.10625,
        "unit": "1",
@@ -829,7 +820,6 @@
      "reused": false,
      "measurements": [
       {
-       "stage": "geometry",
        "metric": "ecal_barrel.channels",
        "value": 382138303.8344166,
        "unit": "1",
@@ -861,7 +851,6 @@
      {
       "evaluator": "pi0",
       "sample": "pi0_50gev",
-      "stage": "reconstruction",
       "metric": "pi0.resolved",
       "direction": "maximize",
       "value": 0.13125,
@@ -871,7 +860,6 @@
      {
       "evaluator": "readout",
       "sample": null,
-      "stage": "geometry",
       "metric": "ecal_barrel.channels",
       "direction": "minimize",
       "value": 382138303.8344166,
@@ -941,14 +929,12 @@
      "reused": false,
      "measurements": [
       {
-       "stage": "reconstruction",
        "metric": "pi0.resolved",
        "value": 0.13125,
        "unit": "1",
        "uncertainty": 0.026779255735286014
       },
       {
-       "stage": "reconstruction",
        "metric": "pi0.photons",
        "value": 1.13125,
        "unit": "1",
@@ -968,7 +954,6 @@
      "reused": false,
      "measurements": [
       {
-       "stage": "geometry",
        "metric": "ecal_barrel.channels",
        "value": 382138303.8344166,
        "unit": "1",
@@ -1000,7 +985,6 @@
      {
       "evaluator": "pi0",
       "sample": "pi0_50gev",
-      "stage": "reconstruction",
       "metric": "pi0.resolved",
       "direction": "maximize",
       "value": 0.4875,
@@ -1010,7 +994,6 @@
      {
       "evaluator": "readout",
       "sample": null,
-      "stage": "geometry",
       "metric": "ecal_barrel.channels",
       "direction": "minimize",
       "value": 382138303.8344166,
@@ -1080,14 +1063,12 @@
      "reused": false,
      "measurements": [
       {
-       "stage": "reconstruction",
        "metric": "pi0.resolved",
        "value": 0.4875,
        "unit": "1",
        "uncertainty": 0.039640185918113975
       },
       {
-       "stage": "reconstruction",
        "metric": "pi0.photons",
        "value": 1.49375,
        "unit": "1",
@@ -1107,7 +1088,6 @@
      "reused": false,
      "measurements": [
       {
-       "stage": "geometry",
        "metric": "ecal_barrel.channels",
        "value": 382138303.8344166,
        "unit": "1",
@@ -1139,7 +1119,6 @@
      {
       "evaluator": "pi0",
       "sample": "pi0_50gev",
-      "stage": "reconstruction",
       "metric": "pi0.resolved",
       "direction": "maximize",
       "value": 0.5875,
@@ -1149,7 +1128,6 @@
      {
       "evaluator": "readout",
       "sample": null,
-      "stage": "geometry",
       "metric": "ecal_barrel.channels",
       "direction": "minimize",
       "value": 91824851.94021931,
@@ -1222,14 +1200,12 @@
      "reused": false,
      "measurements": [
       {
-       "stage": "reconstruction",
        "metric": "pi0.resolved",
        "value": 0.5875,
        "unit": "1",
        "uncertainty": 0.0390406778668338
       },
       {
-       "stage": "reconstruction",
        "metric": "pi0.photons",
        "value": 1.5875,
        "unit": "1",
@@ -1249,7 +1225,6 @@
      "reused": false,
      "measurements": [
       {
-       "stage": "geometry",
        "metric": "ecal_barrel.channels",
        "value": 91824851.94021931,
        "unit": "1",
@@ -1281,7 +1256,6 @@
      {
       "evaluator": "pi0",
       "sample": "pi0_50gev",
-      "stage": "reconstruction",
       "metric": "pi0.resolved",
       "direction": "maximize",
       "value": 0.53125,
@@ -1291,7 +1265,6 @@
      {
       "evaluator": "readout",
       "sample": null,
-      "stage": "geometry",
       "metric": "ecal_barrel.channels",
       "direction": "minimize",
       "value": 91824851.94021931,
@@ -1361,14 +1334,12 @@
      "reused": false,
      "measurements": [
       {
-       "stage": "reconstruction",
        "metric": "pi0.resolved",
        "value": 0.53125,
        "unit": "1",
        "uncertainty": 0.039575057062617526
       },
       {
-       "stage": "reconstruction",
        "metric": "pi0.photons",
        "value": 1.53125,
        "unit": "1",
@@ -1388,7 +1359,6 @@
      "reused": false,
      "measurements": [
       {
-       "stage": "geometry",
        "metric": "ecal_barrel.channels",
        "value": 91824851.94021931,
        "unit": "1",
@@ -1420,7 +1390,6 @@
      {
       "evaluator": "pi0",
       "sample": "pi0_50gev",
-      "stage": "reconstruction",
       "metric": "pi0.resolved",
       "direction": "maximize",
       "value": 0.40625,
@@ -1430,7 +1399,6 @@
      {
       "evaluator": "readout",
       "sample": null,
-      "stage": "geometry",
       "metric": "ecal_barrel.channels",
       "direction": "minimize",
       "value": 91824851.94021931,
@@ -1500,14 +1468,12 @@
      "reused": false,
      "measurements": [
       {
-       "stage": "reconstruction",
        "metric": "pi0.resolved",
        "value": 0.40625,
        "unit": "1",
        "uncertainty": 0.03894932504400619
       },
       {
-       "stage": "reconstruction",
        "metric": "pi0.photons",
        "value": 1.40625,
        "unit": "1",
@@ -1527,7 +1493,6 @@
      "reused": false,
      "measurements": [
       {
-       "stage": "geometry",
        "metric": "ecal_barrel.channels",
        "value": 91824851.94021931,
        "unit": "1",
@@ -1559,7 +1524,6 @@
      {
       "evaluator": "pi0",
       "sample": "pi0_50gev",
-      "stage": "reconstruction",
       "metric": "pi0.resolved",
       "direction": "maximize",
       "value": 0.06875,
@@ -1569,7 +1533,6 @@
      {
       "evaluator": "readout",
       "sample": null,
-      "stage": "geometry",
       "metric": "ecal_barrel.channels",
       "direction": "minimize",
       "value": 42459811.53715741,
@@ -1642,14 +1605,12 @@
      "reused": false,
      "measurements": [
       {
-       "stage": "reconstruction",
        "metric": "pi0.resolved",
        "value": 0.06875,
        "unit": "1",
        "uncertainty": 0.020066467774145443
       },
       {
-       "stage": "reconstruction",
        "metric": "pi0.photons",
        "value": 1.06875,
        "unit": "1",
@@ -1669,7 +1630,6 @@
      "reused": false,
      "measurements": [
       {
-       "stage": "geometry",
        "metric": "ecal_barrel.channels",
        "value": 42459811.53715741,
        "unit": "1",
@@ -1701,7 +1661,6 @@
      {
       "evaluator": "pi0",
       "sample": "pi0_50gev",
-      "stage": "reconstruction",
       "metric": "pi0.resolved",
       "direction": "maximize",
       "value": 0.0625,
@@ -1711,7 +1670,6 @@
      {
       "evaluator": "readout",
       "sample": null,
-      "stage": "geometry",
       "metric": "ecal_barrel.channels",
       "direction": "minimize",
       "value": 42459811.53715741,
@@ -1781,14 +1739,12 @@
      "reused": false,
      "measurements": [
       {
-       "stage": "reconstruction",
        "metric": "pi0.resolved",
        "value": 0.0625,
        "unit": "1",
        "uncertainty": 0.019196722401060975
       },
       {
-       "stage": "reconstruction",
        "metric": "pi0.photons",
        "value": 1.0625,
        "unit": "1",
@@ -1808,7 +1764,6 @@
      "reused": false,
      "measurements": [
       {
-       "stage": "geometry",
        "metric": "ecal_barrel.channels",
        "value": 42459811.53715741,
        "unit": "1",
@@ -1840,7 +1795,6 @@
      {
       "evaluator": "pi0",
       "sample": "pi0_50gev",
-      "stage": "reconstruction",
       "metric": "pi0.resolved",
       "direction": "maximize",
       "value": 0.025,
@@ -1850,7 +1804,6 @@
      {
       "evaluator": "readout",
       "sample": null,
-      "stage": "geometry",
       "metric": "ecal_barrel.channels",
       "direction": "minimize",
       "value": 42459811.53715741,
@@ -1920,14 +1873,12 @@
      "reused": false,
      "measurements": [
       {
-       "stage": "reconstruction",
        "metric": "pi0.resolved",
        "value": 0.025,
        "unit": "1",
        "uncertainty": 0.012381513913591215
       },
       {
-       "stage": "reconstruction",
        "metric": "pi0.photons",
        "value": 1.025,
        "unit": "1",
@@ -1947,7 +1898,6 @@
      "reused": false,
      "measurements": [
       {
-       "stage": "geometry",
        "metric": "ecal_barrel.channels",
        "value": 42459811.53715741,
        "unit": "1",
@@ -1979,7 +1929,6 @@
      {
       "evaluator": "pi0",
       "sample": "pi0_50gev",
-      "stage": "reconstruction",
       "metric": "pi0.resolved",
       "direction": "maximize",
       "value": 0.0,
@@ -1989,7 +1938,6 @@
      {
       "evaluator": "readout",
       "sample": null,
-      "stage": "geometry",
       "metric": "ecal_barrel.channels",
       "direction": "minimize",
       "value": 23883643.98965104,
@@ -2062,14 +2010,12 @@
      "reused": false,
      "measurements": [
       {
-       "stage": "reconstruction",
        "metric": "pi0.resolved",
        "value": 0.0,
        "unit": "1",
        "uncertainty": 0.0
       },
       {
-       "stage": "reconstruction",
        "metric": "pi0.photons",
        "value": 1.0,
        "unit": "1",
@@ -2089,7 +2035,6 @@
      "reused": false,
      "measurements": [
       {
-       "stage": "geometry",
        "metric": "ecal_barrel.channels",
        "value": 23883643.98965104,
        "unit": "1",
@@ -2121,7 +2066,6 @@
      {
       "evaluator": "pi0",
       "sample": "pi0_50gev",
-      "stage": "reconstruction",
       "metric": "pi0.resolved",
       "direction": "maximize",
       "value": 0.0,
@@ -2131,7 +2075,6 @@
      {
       "evaluator": "readout",
       "sample": null,
-      "stage": "geometry",
       "metric": "ecal_barrel.channels",
       "direction": "minimize",
       "value": 23883643.98965104,
@@ -2201,14 +2144,12 @@
      "reused": false,
      "measurements": [
       {
-       "stage": "reconstruction",
        "metric": "pi0.resolved",
        "value": 0.0,
        "unit": "1",
        "uncertainty": 0.0
       },
       {
-       "stage": "reconstruction",
        "metric": "pi0.photons",
        "value": 1.0,
        "unit": "1",
@@ -2228,7 +2169,6 @@
      "reused": false,
      "measurements": [
       {
-       "stage": "geometry",
        "metric": "ecal_barrel.channels",
        "value": 23883643.98965104,
        "unit": "1",
@@ -2260,7 +2200,6 @@
      {
       "evaluator": "pi0",
       "sample": "pi0_50gev",
-      "stage": "reconstruction",
       "metric": "pi0.resolved",
       "direction": "maximize",
       "value": 0.0,
@@ -2270,7 +2209,6 @@
      {
       "evaluator": "readout",
       "sample": null,
-      "stage": "geometry",
       "metric": "ecal_barrel.channels",
       "direction": "minimize",
       "value": 23883643.98965104,
@@ -2340,14 +2278,12 @@
      "reused": false,
      "measurements": [
       {
-       "stage": "reconstruction",
        "metric": "pi0.resolved",
        "value": 0.0,
        "unit": "1",
        "uncertainty": 0.0
       },
       {
-       "stage": "reconstruction",
        "metric": "pi0.photons",
        "value": 1.0,
        "unit": "1",
@@ -2367,7 +2303,6 @@
      "reused": false,
      "measurements": [
       {
-       "stage": "geometry",
        "metric": "ecal_barrel.channels",
        "value": 23883643.98965104,
        "unit": "1",

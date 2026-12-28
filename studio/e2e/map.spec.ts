@@ -638,12 +638,12 @@ test("an objective leads to its figure, at the trial selected", async ({ page })
   await expect(details(page)).toContainText("4 runs, 8 reuses");
   await expect(details(page).getByRole("combobox")).toHaveCount(0); // of the study, not of a trial
   await details(page).getByRole("button", { name: "Close" }).click(); // it covers the last cards
-  await card(page, "0/objective:readout/geometry/ecal_barrel.channels").click();
+  await card(page, "0/objective:readout/ecal_barrel.channels").click();
   await details(page).getByRole("button", { name: "View in Results" }).click();
   await expect(page.locator(".plot")).toBeVisible();
   await expect(selectedRow(page)).toHaveAttribute("data-trial", "4");
   await expect(page.getByRole("combobox", { name: "Vertical axis" })).toHaveValue(
-    "objective:readout/geometry/ecal_barrel.channels",
+    "objective:readout/ecal_barrel.channels",
   );
 });
 
@@ -651,7 +651,7 @@ test("a constraint leads to those of the trial", async ({ page }) => {
   // its metric is that of an objective, too
   await openFile(page, file("../tests/fixtures/synthetic.json").toString());
   await openAll(page);
-  await card(page, "0/constraint:test.trade_off/analysis/a").click();
+  await card(page, "0/constraint:test.trade_off/a").click();
   await details(page).getByRole("button", { name: "View in Results" }).click();
   await expect(page.getByRole("heading", { name: "Constraints" })).toBeFocused();
 });

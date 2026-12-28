@@ -92,6 +92,6 @@ class ShowerShape(Evaluator):
         path = request.workdir / "histogram.json"
         path.write_text(json.dumps(histogram), encoding="utf-8")
         return EvaluationResult.valid(
-            [Measurement.from_values("simulation", "ecal_barrel.halo_fraction", fractions, "1")],
+            [Measurement.from_values("ecal_barrel.halo_fraction", fractions, "1")],
             artifacts={"histogram": path},
         )

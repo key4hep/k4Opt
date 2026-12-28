@@ -61,7 +61,7 @@ def test_command_prints_the_result_and_exits_zero(
         "status:      valid\n"
     )
     assert "evaluator:   test.cell_count 1 on gamma: valid" in out
-    assert "simulation/ecal_barrel.mean_hit_cells = 3 ± 0.57735 [1]" in out
+    assert "ecal_barrel.mean_hit_cells = 3 ± 0.57735 [1]" in out
     assert "feasible:" not in out and "limit:" not in out  # judged by no criteria
     assert "events:      gamma: 3 of 3" in out
     assert "geometry:    " in out

@@ -17,7 +17,6 @@ import csv
 import io
 import os
 import unicodedata
-import urllib.parse
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TextIO
@@ -47,22 +46,6 @@ def _stages(results: StudyResults) -> list[str]:
     return declared + sorted(timed - set(declared))
 
 
-def _escaped(name: str) -> str:
-    """A name from the problem as a column name holds it: ``%``, ``/``, ``:`` and control
-    characters percent-escaped (``urllib.parse.unquote`` reverses it), so that neither a ``/``
-    between evaluator, stage and metric nor a ``:`` suffix can be part of it, and a terminal that
-    shows the header runs nothing."""
-    return "".join(
-        urllib.parse.quote(c, safe="") if c in "%/:" or unicodedata.category(c) == "Cc" else c
-        for c in name
-    )
-
-
-def _label(sample: str | None, *parts: str) -> str:
-    """``[sample/]evaluator/stage/metric``, each part escaped."""
-    return "/".join(map(_escaped, parts if sample is None else (sample, *parts)))
-
-
 def columns(results: StudyResults) -> list[str]:
     """The CSV header: the same for every export of a study with the same stages."""
     return _columns(results, _stages(results))
@@ -77,21 +60,21 @@ def _columns(results: StudyResults, stages: list[str]) -> list[str]:
         "feasible",
         "pareto",
         "recovered",
-        *(f"parameter:{_escaped(p.name)}" for p in spec.parameters),
+        *(f"parameter:{p.name}" for p in spec.parameters),
         *(
-            f"objective:{_label(o.sample, o.evaluator, o.stage, o.metric)}{part}"
+            f"objective:{o.label}{part}"
             for o in criteria.objectives
             for part in ("", ":unit", ":uncertainty")
         ),
         *(
-            f"limit:{_label(c.sample, c.evaluator, c.stage, c.metric)}:{bound}:{part}"
+            f"limit:{c.label}:{bound}:{part}"
             for c in criteria.constraints  # in the order of limit_names
             for bound in ("min", "max")
             if getattr(c, bound) is not None
             for part in ("value", "margin", "normalized", "satisfied")
         ),
         "elapsed_seconds",
-        *(f"stage:{_label(*stage.split('/', 1))}:elapsed_seconds" for stage in stages),
+        *(f"stage:{stage}:elapsed_seconds" for stage in stages),
         "record",
         "record_sha256",
         "record_path",

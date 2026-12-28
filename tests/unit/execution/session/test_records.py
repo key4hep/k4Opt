@@ -281,8 +281,7 @@ def test_a_blocked_evaluator_that_measured_is_refused(
         ).summary_path.read_text()
     )
     data["samples"]["gamma"]["evaluations"]["test.cell_count"]["measurements"] = [
-        {"stage": "simulation", "metric": "ecal_barrel.mean_hit_cells", "value": 3.0}
-        | {"unit": "1", "uncertainty": None}
+        {"metric": "ecal_barrel.mean_hit_cells", "value": 3.0} | {"unit": "1", "uncertainty": None}
     ]
     with pytest.raises(RecordError, match="it is blocked, so it was never called, yet it measured"):
         CheckedRecord.from_summary(session.spec, data)
@@ -510,7 +509,7 @@ OUTPUT = "samples/gamma/stages/simulation/outputs/events"
             "returned the artifact(s) histogram, which it does not declare; it declares plot",
         ),
         ("implementations/test.cell_count/artifacts", ["plot", "plot"], "names one twice"),
-        ("implementations/test.cell_count/artifacts", ["a#b"], "'a#b' is no artifact name"),
+        ("implementations/test.cell_count/artifacts", ["a#b"], "'a#b' must start with"),
     ],
 )
 def test_a_record_whose_files_are_not_as_made_is_refused(

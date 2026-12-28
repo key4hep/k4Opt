@@ -96,9 +96,7 @@ PROBLEM_CHANGES: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
         r"objectives changed \(objectives\[0\]\.direction: 'minimize' before, 'maximize' now\)",
     ),
     "limit": (
-        lambda d: d.update(
-            constraints=[{"stage": "analysis", "metric": "a", "max": 9, "unit": "mm"}]
-        ),
+        lambda d: d.update(constraints=[{"metric": "a", "max": 9, "unit": "mm"}]),
         r"the study's constraints changed \(constraints: .* before, .* now\)",
     ),
     "settings": (
@@ -146,8 +144,8 @@ def two_bindings(write_problem: Callable[..., Path]) -> Path:
     return write_problem(
         evaluators=[TRADE, strict],
         objectives=[
-            ("test.trade_off", "analysis", "a", "minimize"),
-            ("strict", "analysis", "a", "maximize"),
+            ("test.trade_off", "a", "minimize"),
+            ("strict", "a", "maximize"),
         ],
     )
 
@@ -175,8 +173,8 @@ def test_a_study_of_two_bindings_of_one_implementation_resumes(
     resumed = run(problem, output, 1, resume=True)
     assert len(resumed.trials) == 3
     assert tuple(o.label for o in resumed.study.objectives) == (
-        "test.trade_off/analysis/a",
-        "strict/analysis/a",
+        "test.trade_off/a",
+        "strict/a",
     )
     study = json.loads((output / "study.json").read_text())
     # one code, bound twice: recorded for each binding, alike
@@ -599,13 +597,13 @@ UNITS = """
         settings = {"x": float}  # the candidate's value, which it sets
         # the same code, configured where it is imported to report in another unit
         metrics = {
-            ("analysis", "a"): os.environ.get("PYTEST_K4OPT_UNIT", "mm"),
-            ("analysis", "b"): "1/mm",
+            "a": os.environ.get("PYTEST_K4OPT_UNIT", "mm"),
+            "b": "1/mm",
         }
 
         def evaluate(self, request):
             x = request.settings["x"]
-            return {("analysis", "a"): x, ("analysis", "b"): 1 / x}
+            return {"a": x, "b": 1 / x}
 """
 
 
@@ -627,7 +625,7 @@ ARTIFACTS = """
     class Probe(Evaluator):
         name, version = "test.trade_off", "1"
         settings = {"x": float}  # the candidate's value, which it sets
-        metrics = {("analysis", "a"): "mm", ("analysis", "b"): "1/mm"}
+        metrics = {"a": "mm", "b": "1/mm"}
         # the same code, configured where it is imported to name its file otherwise
         artifacts = {os.environ.get("PYTEST_K4OPT_ARTIFACT", "plot"): "a and b"}
 
@@ -636,8 +634,8 @@ ARTIFACTS = """
             (name,) = self.artifacts
             path = request.workdir / "plot.txt"
             path.write_text(f"{x} {1 / x}")
-            a = Measurement("analysis", "a", x, "mm")
-            b = Measurement("analysis", "b", 1 / x, "1/mm")
+            a = Measurement("a", x, "mm")
+            b = Measurement("b", 1 / x, "1/mm")
             return EvaluationResult.valid([a, b], artifacts={name: path})
 """
 
@@ -926,7 +924,7 @@ class Crash(BaseException):
 def test_a_trial_left_running_with_its_record_is_kept_with_it(
     tmp_path: Path, write_problem: Callable[..., Path], monkeypatch: pytest.MonkeyPatch, told: Told
 ) -> None:
-    constraints = [{"stage": "analysis", "metric": "a", "max": 350, "unit": "mm"}]
+    constraints = [{"metric": "a", "max": 350, "unit": "mm"}]
     problem, output = write_problem(constraints=constraints), tmp_path / "s"
 
     def crashing(*args: Any, **kwargs: Any) -> Any:
@@ -950,7 +948,7 @@ def test_a_trial_left_running_with_its_record_is_kept_with_it(
     (_, _, replayed) = told.opened[-1]
     (feedback,) = [feedback for kind, _, feedback in replayed if kind == "told"]
     assert feedback.values == (metrics["a"], metrics["b"])
-    assert feedback.constraints == {"test.trade_off/analysis/a:max": metrics["a"] - 350}
+    assert feedback.constraints == {"test.trade_off/a:max": metrics["a"] - 350}
     assert report.trials[0].recovered and report.trials[0].status == "valid"
 
 
@@ -1106,7 +1104,7 @@ FILE_SIZE = """
 def file_problem(tmp_path: Path, write_problem: Callable[..., Path]) -> Path:
     problem = write_problem(
         evaluators=[{"name": "test.file_size", "version": "1", "stage": "generation"}],
-        objectives=[("generation", "generation.bytes", "minimize")],
+        objectives=[("generation.bytes", "minimize")],
     )
     (tmp_path / "zh.hepmc").write_text("HepMC::Version 3\n")
     _edit(problem, lambda d: d.update(samples={"gamma": {"generation": {"file": "zh.hepmc"}}}))
@@ -1258,13 +1256,13 @@ ROLES = """
     class Probe(Evaluator):
         name, version = "test.toy_significance", "1"
         settings = {"luminosity_invab": float}
-        metrics = {("analysis", "expected_significance"): "1"}
+        metrics = {"expected_significance": "1"}
         # the same code, configured where it is imported to read another metric
         metric = os.environ.get("PYTEST_K4OPT_METRIC", "selected.sum_weights")
-        roles = {"signal": Role(metrics=[("analysis", metric)]), "backgrounds": Role(many=True)}
+        roles = {"signal": Role(metrics=[metric]), "backgrounds": Role(many=True)}
 
         def evaluate(self, request):
-            return {("analysis", "expected_significance"): 1.0}
+            return {"expected_significance": 1.0}
 """
 
 
@@ -1295,7 +1293,7 @@ def test_a_study_does_not_resume_with_other_roles_declared(
     probe = evaluator_from(tmp_path / "e", "roles", ROLES)
     run(combined_problem, output, 1, seed=1, evaluators=[probe, yields()])
     declared = summary(output, 0)["implementations"]["significance"]["roles"]
-    assert declared["signal"]["metrics"] == [["analysis", "selected.sum_weights"]]
+    assert declared["signal"]["metrics"] == ["selected.sum_weights"]
     monkeypatch.setenv("PYTEST_K4OPT_METRIC", "generated.sum_weights")
     other = evaluator_from(tmp_path / "f", "roles", ROLES)  # the same bytes, other roles
     with pytest.raises(OptimizationError, match="evaluator 'significance' declares other roles"):
@@ -1340,7 +1338,7 @@ def rejecting(write_problem: Callable[..., Path], diagnostic: str | None = None)
         },
         evaluators=[check | {"settings": {"reject": 250}}]
         + ([check | {"as": diagnostic}] if diagnostic else []),
-        objectives=[("test.candidate_check", "analysis", "seen", "minimize")],
+        objectives=[("test.candidate_check", "seen", "minimize")],
     )
 
 

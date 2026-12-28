@@ -24,6 +24,7 @@ from typing import Any, cast
 
 from k4opt import ddsim, k4run
 from k4opt.errors import ConfigError
+from k4opt.evaluation import OUTPUT_NAME
 from k4opt.geometry import (
     AmbiguousTargetError,
     Catalog,
@@ -618,19 +619,29 @@ def _objectives(
     return tuple(objectives)
 
 
+def _metric(m: Mapping[str, Any], path: str) -> str:
+    metric = _text(m["metric"], f"{path}.metric")
+    if not OUTPUT_NAME.fullmatch(metric):
+        raise _fail(
+            f"{path}.metric",
+            f"{metric!r} must start with a letter or digit and hold only letters, digits, '.', "
+            "'_' and '-'",
+        )
+    return metric
+
+
 def _objective(item: object, path: str, evaluators: tuple[EvaluatorSpec, ...]) -> Objective:
     """One objective: a metric of an evaluation of the problem, and its direction."""
     m = _mapping(
         item,
         path,
-        ("sample", "evaluator", "stage", "metric", "title", "direction"),
-        ("stage", "metric", "direction"),
+        ("sample", "evaluator", "metric", "title", "direction"),
+        ("metric", "direction"),
     )
     sample, evaluator = _owner(m, path, evaluators)
     return Objective(
         evaluator=evaluator,
-        stage=_text(m["stage"], f"{path}.stage"),
-        metric=_text(m["metric"], f"{path}.metric"),
+        metric=_metric(m, path),
         direction=cast(Direction, _choice(m["direction"], f"{path}.direction", _DIRECTIONS)),
         sample=sample,
         title=_title(m, path),
@@ -651,7 +662,7 @@ def objective_of(
         raise _fail(
             path,
             f"the study has the objectives {labels}; say which one (objective: METRIC or "
-            "LABEL), or give one of any metric (objective: {evaluator, sample, stage, metric, "
+            "LABEL), or give one of any metric (objective: {evaluator, sample, metric, "
             "direction})",
         )
     if not isinstance(raw, str):
@@ -668,7 +679,7 @@ def objective_of(
     raise _fail(
         f"{path}.objective",
         f"{raw!r} is no objective of the study ({labels}); name one by its metric or label, or "
-        "give one of any metric (objective: {evaluator, sample, stage, metric, direction})",
+        "give one of any metric (objective: {evaluator, sample, metric, direction})",
     )
 
 
@@ -692,8 +703,8 @@ def _constraints(
         m = _mapping(
             item,
             path,
-            ("sample", "evaluator", "stage", "metric", "title", "min", "max", "unit", "scale"),
-            ("stage", "metric"),
+            ("sample", "evaluator", "metric", "title", "min", "max", "unit", "scale"),
+            ("metric",),
         )
         if "min" not in m and "max" not in m:
             raise _fail(path, "needs 'min' and/or 'max'")
@@ -710,8 +721,7 @@ def _constraints(
         sample, evaluator = _owner(m, path, evaluators)
         constraint = Constraint(
             evaluator=evaluator,
-            stage=_text(m["stage"], f"{path}.stage"),
-            metric=_text(m["metric"], f"{path}.metric"),
+            metric=_metric(m, path),
             min=low,
             max=high,
             unit=_optional_text(m, "unit", path),

@@ -31,7 +31,7 @@ from tests.unit.visualization.conftest import (
 type Change = Callable[[dict[str, Any]], None] | None
 
 THRESHOLD = "MyDDMarlinPandora_10ns.Parameters[ECalMipThreshold]"
-RESOLVED = "pi0_50gev/pi0/reconstruction/pi0.resolved"
+RESOLVED = "pi0_50gev/pi0/pi0.resolved"
 CHOICE = "1/choice:ecal_mip_threshold"  # no task can be called so: no name of one holds a ":"
 CUT = "1/choice:range_cut"
 
@@ -163,7 +163,7 @@ def test_what_a_level_below_chooses_sets_the_level_above_by_its_choice() -> None
     measures = {(e.source, e.target) for e in map_.edges if e.kind == "measures"}
     assert measures == {
         ("0/pi0_50gev/pi0", f"0/objective:{RESOLVED}"),
-        ("0/readout", "0/objective:readout/geometry/ecal_barrel.channels"),
+        ("0/readout", "0/objective:readout/ecal_barrel.channels"),
         ("1/pi0_50gev/pi0", CHOICE),
     }
 
@@ -172,12 +172,11 @@ def test_a_choice_keeps_its_best_within_the_constraints_and_says_by_what() -> No
     def limited(levels: dict[str, Any]) -> None:
         levels["objectives"] = levels["objectives"][:1]
         levels["constraints"] = [
-            {"evaluator": "readout", "stage": "geometry", "metric": "ecal_barrel.channels"}
-            | {"max": 5.0e7, "unit": "1"}
+            {"evaluator": "readout", "metric": "ecal_barrel.channels"} | {"max": 5.0e7, "unit": "1"}
         ]
 
     map_ = study_map(nested(optimization=limited))
-    channels = "readout/geometry/ecal_barrel.channels"
+    channels = "readout/ecal_barrel.channels"
     assert [n.id for n in map_.nodes if n.kind in ("objective", "constraint")] == [
         f"0/objective:{RESOLVED}",
         f"0/constraint:{channels}",
@@ -262,7 +261,7 @@ def test_samples_of_which_a_level_below_chooses_by_one_are_not_alike() -> None:
     objective that choice keeps the best of is only one's: drawn as one, that would be hidden."""
 
     def inner(levels: dict[str, Any]) -> None:
-        residual = {"stage": "simulation", "metric": "ecal_barrel.angular_residual"}
+        residual = {"metric": "ecal_barrel.angular_residual"}
         levels["constraints"] = [
             {**residual, "sample": sample, "title": "Angular residual", "max": 1.0, "scale": 0.1}
             for sample in ("gamma_10gev", "gamma_50gev")
@@ -316,7 +315,7 @@ def test_a_stage_has_the_events_and_seed_its_level_s_trials_ran_with(
     from tests.support.evaluators import candidate_check, cell_count
     from tests.unit.optimization.conftest import GUN, RADIUS, problem_document
 
-    cells = {"stage": "simulation", "metric": "ecal_barrel.mean_hit_cells"}
+    cells = {"metric": "ecal_barrel.mean_hit_cells"}
     document = problem_document(
         evaluators=[
             {

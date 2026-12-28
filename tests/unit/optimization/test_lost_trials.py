@@ -40,7 +40,7 @@ class Probe(Evaluator):
     name = "test.trade_off"
     version = "1"
     settings = {"x": float, "invalid_below": 0.0, "failed_below": 0.0}
-    metrics = {("analysis", "a"): "mm", ("analysis", "b"): "1/mm"}
+    metrics = {"a": "mm", "b": "1/mm"}
 
     def evaluate(self, request):
         x = request.settings["x"]
@@ -52,7 +52,7 @@ class Probe(Evaluator):
             if told.get("unwritable"):
                 raise UnfencedLossError(f"x = {x}: Input/output error")
             raise UnexplainedLossError(f"x = {x}: killed from outside ({done + 1})")
-        return {("analysis", "a"): x, ("analysis", "b"): 1 / x}
+        return {"a": x, "b": 1 / x}
 """
 
 GRID = [200.0, 300.0, 400.0]

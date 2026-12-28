@@ -50,11 +50,11 @@ GUN = {
     "energy": {"value": 10, "unit": "GeV"},
     "direction": {"distribution": "uniform", "theta": [60, 120], "phi": [0, 360], "unit": "deg"},
 }
-CELLS = ("simulation", "ecal_barrel.mean_hit_cells")  # test.cell_count
-ENERGY = ("simulation", "ecal_barrel.mean_hit_energy")  # test.hit_energy
-ECHO = ("analysis", "candidate.first_value")  # test.parameter_echo
-TRUTH = ("analysis", "truth.particles")  # test.truth
-SIZE = ("analysis", "generation.bytes")  # test.file_size
+CELLS = "ecal_barrel.mean_hit_cells"  # test.cell_count
+ENERGY = "ecal_barrel.mean_hit_energy"  # test.hit_energy
+ECHO = "candidate.first_value"  # test.parameter_echo
+TRUTH = "truth.particles"  # test.truth
+SIZE = "generation.bytes"  # test.file_size
 # the evaluator that measures each metric of these tests
 OWNERS = {
     CELLS: "test.cell_count",
@@ -62,8 +62,8 @@ OWNERS = {
     ECHO: "test.parameter_echo",
     TRUTH: "test.truth",
     SIZE: "test.file_size",
-    ("analysis", "a.value"): "a",
-    ("analysis", "b.value"): "b",
+    "a.value": "a",
+    "b.value": "b",
 }
 COLLECTIONS = {
     name: {"hits": COLLECTION}
@@ -95,11 +95,11 @@ STAGES = {
 }
 
 
-def measured(candidate: CandidateRecord, metric: tuple[str, str]) -> Any:
+def measured(candidate: CandidateRecord, metric: str) -> Any:
     """The value of ``metric`` by the evaluator that measures it (:data:`OWNERS`), on ``gamma``
     if it reads a stage."""
     owner = OWNERS[metric]
-    return candidate.value(MetricRef(owner, *metric, "gamma" if owner in STAGES else None))
+    return candidate.value(MetricRef(owner, metric, "gamma" if owner in STAGES else None))
 
 
 def problem(doc: dict[str, Any], *names: str, generation_file: str | None = None) -> ProblemSpec:
@@ -128,25 +128,24 @@ def problem(doc: dict[str, Any], *names: str, generation_file: str | None = None
 
 def judge(
     spec: ProblemSpec,
-    objectives: tuple[tuple[str, ...], ...] = (CELLS,),
+    objectives: tuple[str | tuple[str, str], ...] = (CELLS,),
     constraints: tuple[dict[str, Any], ...] = (),
 ) -> Judging:
     """What a study of ``spec`` with these objectives (each minimized) and constraints judges by.
-    An objective ``(stage, metric)``, and a constraint without an evaluator, is on the metric of
-    the evaluator that measures it (:data:`OWNERS`), named only when the problem has several
-    evaluators; ``(evaluator, stage, metric)`` names another."""
+    An objective that is a metric's name alone, and a constraint without an evaluator, is on the
+    metric of the evaluator that measures it (:data:`OWNERS`), named only when the problem has
+    several evaluators; ``(evaluator, metric)`` names another."""
 
-    def owned(metric: tuple[str, ...]) -> dict[str, str]:
-        if len(metric) == 3:
-            return dict(zip(("evaluator", "stage", "metric"), metric, strict=True))
-        stage, name = metric
-        owner = {"evaluator": OWNERS[(stage, name)]} if len(spec.bindings) > 1 else {}
-        return owner | {"stage": stage, "metric": name}
+    def owned(metric: str | tuple[str, str]) -> dict[str, str]:
+        if isinstance(metric, tuple):
+            return dict(zip(("evaluator", "metric"), metric, strict=True))
+        owner = {"evaluator": OWNERS[metric]} if len(spec.bindings) > 1 else {}
+        return owner | {"metric": metric}
 
     return judging(
         spec,
         [owned(o) | {"direction": "minimize"} for o in objectives],
-        [c if "evaluator" in c else owned((c["stage"], c["metric"])) | c for c in constraints],
+        [c if "evaluator" in c else owned(c["metric"]) | c for c in constraints],
     )
 
 
@@ -248,14 +247,14 @@ def test_two_simulation_readers_share_one_ddsim_run(
     assert energy.evaluated[0].inputs["simulation"] == events_file
     assert candidate.status is Status.VALID
     first, second = candidate.records
-    assert [(m.stage, m.metric) for m in first.result.measurements] == [CELLS]
-    assert [(m.stage, m.metric) for m in second.result.measurements] == [ENERGY]
+    assert [m.metric for m in first.result.measurements] == [CELLS]
+    assert [m.metric for m in second.result.measurements] == [ENERGY]
     assert measured(candidate, CELLS).value == 3.0  # distinct cells per event: 3, 2, 4
     assert measured(candidate, ENERGY).value == pytest.approx(10 / 3)  # 1 GeV per hit: 4, 2, 4
     assert judged.criteria is not None
     assert [ref.label for ref in judged.criteria.references] == [
-        "gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
-        "gamma/test.hit_energy/simulation/ecal_barrel.mean_hit_energy",
+        "gamma/test.cell_count/ecal_barrel.mean_hit_cells",
+        "gamma/test.hit_energy/ecal_barrel.mean_hit_energy",
     ]
     assert stages(candidate) == ["generation", "simulation"]
     # the geometry given, its task made none, but left what its attempt ended with
@@ -390,14 +389,14 @@ class FileSize(Evaluator):
     name = "test.file_size"
     version = "1"
     stage = "generation"
-    metrics = {("analysis", "generation.bytes"): "B"}
+    metrics = {"generation.bytes": "B"}
 
     def __init__(self) -> None:
         self.seen: list[EvaluationRequest] = []
 
     def evaluate(self, request: EvaluationRequest) -> Any:
         self.seen.append(request)
-        return {("analysis", "generation.bytes"): request.inputs["generation"].stat().st_size}
+        return {"generation.bytes": request.inputs["generation"].stat().st_size}
 
 
 @pytest.fixture
@@ -572,15 +571,15 @@ def test_a_supplied_simulation_does_not_depend_on_the_generation_another_evaluat
 
 
 def toy(name: str, status: str) -> Any:
-    """An evaluator of ``analysis/<name>.value`` that ends with ``status``."""
+    """An evaluator of ``<name>.value`` that ends with ``status``."""
 
     class Toy:
         version = "1"
-        metrics = {("analysis", f"{name}.value"): "1"}
+        metrics = {f"{name}.value": "1"}
         locals()["name"] = name  # a class attribute, as every declaration is
 
         def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
-            measured = [Measurement("analysis", f"{name}.value", 1.0, unit="1")]
+            measured = [Measurement(f"{name}.value", 1.0, unit="1")]
             if status == "valid":
                 return EvaluationResult.valid(measured)
             if status == "invalid":
@@ -614,7 +613,7 @@ def test_the_candidate_status_follows_its_evaluators(
         record = candidate.record(name)
         assert record.result.status == own
         # a valid result gives the objective; an invalid one keeps its diagnostic in its record
-        ref = MetricRef(name, "analysis", f"{name}.value")
+        ref = MetricRef(name, f"{name}.value")
         assert (candidate.value(ref) is not None) == (own == "valid")
         assert len(record.result.measurements) == (0 if own == "failed" else 1)
 
@@ -628,10 +627,10 @@ class Ahead(Evaluator):
     name = "test.ahead"
     version = "1"
     stage = "reconstruction"
-    metrics = {("reconstruction", "pfo.count"): "1"}
+    metrics = {"pfo.count": "1"}
 
     def evaluate(self, request: EvaluationRequest) -> Any:
-        return {("reconstruction", "pfo.count"): 0}
+        return {"pfo.count": 0}
 
 
 @pytest.mark.parametrize(
@@ -654,21 +653,21 @@ class Ahead(Evaluator):
         (
             ("test.cell_count", "test.hit_energy"),
             (cell_count, hit_energy),
-            {"objectives": (CELLS, ("test.hit_energy", "simulation", "nothing"))},
-            r"evaluator 'test\.hit_energy' does not measure simulation/nothing; supported: "
-            r"simulation/ecal_barrel\.mean_hit_energy$",
+            {"objectives": (CELLS, ("test.hit_energy", "nothing"))},
+            r"evaluator 'test\.hit_energy' does not measure nothing; supported: "
+            r"ecal_barrel\.mean_hit_energy$",
         ),
         (
             ("test.cell_count", "test.hit_energy"),
             (cell_count, hit_energy),
-            {"objectives": (("test.hit_energy", *CELLS),)},  # the metric of the other one
-            r"evaluator 'test\.hit_energy' does not measure simulation/ecal_barrel\.mean_hit_cells",
+            {"objectives": (("test.hit_energy", CELLS),)},  # the metric of the other one
+            r"evaluator 'test\.hit_energy' does not measure ecal_barrel\.mean_hit_cells",
         ),
         (
             ("test.cell_count", "test.hit_energy"),
             (cell_count, hit_energy),
-            {"constraints": ({"stage": ENERGY[0], "metric": ENERGY[1], "max": 1, "unit": "MeV"},)},
-            r"constraint on gamma/test\.hit_energy/simulation/ecal_barrel\.mean_hit_energy "
+            {"constraints": ({"metric": ENERGY, "max": 1, "unit": "MeV"},)},
+            r"constraint on gamma/test\.hit_energy/ecal_barrel\.mean_hit_energy "
             r"declares unit 'MeV' but evaluator 'test\.hit_energy' measures it in 'GeV'",
         ),
         (
@@ -796,7 +795,7 @@ def test_a_metric_two_evaluators_report_is_two_values_each_of_its_own_evaluator(
     assert measured(candidate, CELLS).value == 3.0  # distinct cells per event: 3, 2, 4
     assert (
         candidate.value(
-            MetricRef(other.name, *CELLS, "gamma" if other.name in STAGES else None)
+            MetricRef(other.name, CELLS, "gamma" if other.name in STAGES else None)
         ).value
         == value
     )
@@ -904,18 +903,16 @@ def test_analysis_metrics_need_no_analysis_stage(
         version = "1"
         stage = "simulation"
         collections = {"hits": Collection("SimCalorimeterHit")}
-        metrics = {("analysis", "ecal.max_hits"): "1"}
+        metrics = {"ecal.max_hits": "1"}
 
         def evaluate(self, request: EvaluationRequest) -> Any:
             busiest = max(len(event.hits) for event in self.events(request))
-            return {("analysis", "ecal.max_hits"): busiest}
+            return {"ecal.max_hits": busiest}
 
     spec = problem(doc, "test.busiest")
     candidate = evaluate(spec, [Busiest()], tmp_path, geometry)
     assert stages(candidate) == ["generation", "simulation"]
-    assert (
-        candidate.value(MetricRef("test.busiest", "analysis", "ecal.max_hits", "gamma")).value == 4
-    )
+    assert candidate.value(MetricRef("test.busiest", "ecal.max_hits", "gamma")).value == 4
 
 
 # --- the collections an evaluator declares are checked in the file before it is called ---
@@ -980,10 +977,10 @@ class Truth(Evaluator):
     version = "1"
     stage = "generation"
     collections = {"particles": Collection("MCParticle", default="MCParticles")}
-    metrics = {("analysis", "truth.particles"): "1"}
+    metrics = {"truth.particles": "1"}
 
     def evaluate(self, request: EvaluationRequest) -> Any:
-        return {("analysis", "truth.particles"): [len(e.particles) for e in self.events(request)]}
+        return {"truth.particles": [len(e.particles) for e in self.events(request)]}
 
 
 def test_collections_of_a_stage_that_makes_no_file_are_refused_before_anything_runs(
@@ -1075,7 +1072,7 @@ def test_a_collection_no_evaluator_reads_cannot_fail_the_ones_that_read_the_file
 # --- one implementation, bound several times ---
 
 
-BUSY = ("simulation", "ecal_barrel.busy_events")
+BUSY = "ecal_barrel.busy_events"
 
 CREATED: list[Any] = []  # every instance of Threshold: not on the class, which stays as it is
 
@@ -1136,8 +1133,8 @@ def test_two_bindings_of_one_implementation_read_one_simulation_with_their_own_s
     assert log == ["ddsim"]  # one simulation, read by both bindings
     assert candidate.status is Status.VALID
     # events with 4, 2 and 4 hits: all have one, two have three
-    assert candidate.value(MetricRef("test.threshold", *BUSY, "gamma")).value == 3
-    assert candidate.value(MetricRef("t1", *BUSY, "gamma")).value == 2
+    assert candidate.value(MetricRef("test.threshold", BUSY, "gamma")).value == 3
+    assert candidate.value(MetricRef("t1", BUSY, "gamma")).value == 2
     assert list(candidate.evaluations) == ["gamma/test.threshold", "gamma/t1"]
     assert {r.evaluator_name for r in candidate.records} == {"test.threshold"}
     assert reads(candidate) == {
@@ -1225,11 +1222,11 @@ def test_an_objective_on_the_metric_of_a_binding_needs_its_binding_to_measure_it
     doc: dict[str, Any], tmp_path: Path, geometry: Path, log: list[str]
 ) -> None:
     spec = thresholds(doc, {"min_hits": 1}, {"min_hits": 3})
-    judged = judge(spec, (("t1", BUSY[0], "nothing"),))
+    judged = judge(spec, (("t1", "nothing"),))
     with pytest.raises(
         EvaluationContractError,
-        match=r"evaluator 't1' does not measure simulation/nothing; supported: "
-        r"simulation/ecal_barrel\.busy_events",
+        match=r"evaluator 't1' does not measure nothing; supported: "
+        r"ecal_barrel\.busy_events",
     ):
         evaluate(spec, bound(spec, Threshold), tmp_path, geometry, judging=judged)
     assert log == []
@@ -1237,9 +1234,9 @@ def test_an_objective_on_the_metric_of_a_binding_needs_its_binding_to_measure_it
 
 # --- combined evaluators: each role is given what its implementation declares ---------------
 
-SELECTED = ("analysis", "selected.sum_weights")  # test.yields
-GENERATED = ("analysis", "generated.sum_weights")
-SUM = ("analysis", "sum")  # test.combiner
+SELECTED = "selected.sum_weights"  # test.yields
+GENERATED = "generated.sum_weights"
+SUM = "sum"  # test.combiner
 SIGNAL = {"sample": "gamma", "evaluator": "test.yields"}
 BOTH = {"samples": ["gamma", "pion"], "evaluator": "test.yields"}
 
@@ -1255,7 +1252,7 @@ def combiner(**declared: Role) -> type[Evaluator]:
 
         def evaluate(self, request: EvaluationRequest) -> Any:
             items = [item for items in request.roles.values() for item in items]
-            return {SUM: sum(i.measurement(*SELECTED).value for i in items if i.binding)}
+            return {SUM: sum(i.measurement(SELECTED).value for i in items if i.binding)}
 
     return Combiner
 
@@ -1306,10 +1303,9 @@ def combined_problem(doc: dict[str, Any], *entries: dict[str, Any]) -> ProblemSp
             "gamma/test.yields, pion/test.yields",
         ),
         (
-            {"signal": Role(metrics=[SELECTED, ("analysis", "other")])},
+            {"signal": Role(metrics=[SELECTED, "other"])},
             {"signal": SIGNAL},
-            "role 'signal' reads analysis/other of gamma/test.yields, but test.yields does not "
-            "declare it",
+            "role 'signal' reads other of gamma/test.yields, but test.yields does not declare it",
         ),
         (
             {"signal": Role(artifacts=["histogram", "covariance"])},
@@ -1386,7 +1382,7 @@ def test_one_evaluation_may_fill_two_roles(
     both = combiner(signal=Role(metrics=[SELECTED]), all=Role(many=True, metrics=[SELECTED]))
     candidate = evaluate(spec, [yields(), both], tmp_path, geometry)
     assert candidate.status is Status.VALID
-    assert candidate.value(MetricRef("test.combiner", *SUM)).value == 3 + 3 + 3
+    assert candidate.value(MetricRef("test.combiner", SUM)).value == 3 + 3 + 3
     assert reads(candidate)["test.combiner"] == (
         "geometry",
         "gamma/test.yields",
@@ -1412,8 +1408,8 @@ def test_combined_evaluators_that_share_an_evaluation_read_it_made_once(
     assert candidate.status is Status.VALID
     assert log.count("ddsim") == 2 and len(made) == 2  # each sample simulated and measured once
     # the same metric of two combined evaluators: two values, each its own evaluator's
-    assert candidate.value(MetricRef("c1", *SUM)).value == 3
-    assert candidate.value(MetricRef("c2", *SUM)).value == 6
+    assert candidate.value(MetricRef("c1", SUM)).value == 3
+    assert candidate.value(MetricRef("c2", SUM)).value == 6
 
 
 def test_a_valid_evaluation_a_role_reads_must_carry_the_metrics_the_role_reads(
@@ -1422,7 +1418,7 @@ def test_a_valid_evaluation_a_role_reads_must_carry_the_metrics_the_role_reads(
     class Partial(yields()):  # type: ignore[misc]
         def evaluate(self, request: EvaluationRequest) -> Any:
             result = super().evaluate(request)
-            kept = [m for m in result.measurements if (m.stage, m.metric) != GENERATED]
+            kept = [m for m in result.measurements if m.metric != GENERATED]
             return dataclasses.replace(result, measurements=tuple(kept))
 
     spec = combined_problem(doc, {"roles": {"signal": SIGNAL}})
@@ -1431,7 +1427,7 @@ def test_a_valid_evaluation_a_role_reads_must_carry_the_metrics_the_role_reads(
         EvaluationContractError,
         match=re.escape(
             "evaluator 'gamma/test.yields' returned a valid result without required metric(s): "
-            "analysis/generated.sum_weights"
+            "generated.sum_weights"
         ),
     ):
         evaluate(spec, [Partial, reading], tmp_path, geometry)

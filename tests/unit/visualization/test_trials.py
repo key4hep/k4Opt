@@ -41,13 +41,11 @@ def study_of(
     parameter: dict[str, Any] | None = None,
     uncertainties: list[list[float | None]] | None = None,
 ) -> StudyResults:
-    """A study of objectives ``analysis/m0``, ``m1``, ... in these directions, each trial
+    """A study of objectives ``m0``, ``m1``, ... in these directions, each trial
     ``(outcome, values)``, with the ``uncertainties`` of its values, if given; with
     ``constraint``, the limit ``m0 <= constraint``."""
-    objectives = [("analysis", f"m{i}", d) for i, d in enumerate(directions)]
-    limits = (
-        [] if constraint is None else [{"stage": "analysis", "metric": "m0", "max": constraint}]
-    )
+    objectives = [(f"m{i}", d) for i, d in enumerate(directions)]
+    limits = [] if constraint is None else [{"metric": "m0", "max": constraint}]
     document = problem_document(objectives=objectives, constraints=limits, parameter=parameter)
     spec = parse_problem(split(document)[0])
     results = []
@@ -62,7 +60,6 @@ def study_of(
         measured = tuple(
             ObjectiveValue(
                 EVALUATOR,
-                "analysis",
                 f"m{i}",
                 d,
                 v,
@@ -77,7 +74,6 @@ def study_of(
             else (
                 Limit(
                     EVALUATOR,
-                    "analysis",
                     "m0",
                     "max",
                     constraint,
@@ -193,9 +189,7 @@ def test_infeasible_trials_and_those_without_a_result_are_told_apart() -> None:
 def test_the_axes_carry_their_units_and_the_hover_every_value() -> None:
     study = study_of(("minimize", "minimize"), [("feasible", [1.5, 2.0])])
     figure = trials_figure(study)
-    assert figure.layout.xaxis.title.text == (
-        "m0 [mm], minimize<br><sup>test.trade_off · analysis</sup>"
-    )
+    assert figure.layout.xaxis.title.text == ("m0 [mm], minimize<br><sup>test.trade_off</sup>")
     hover = traces(figure)["on the Pareto front"].hovertext[0]
     assert hover.startswith("<b>trial 0</b>: feasible, on the Pareto front")
     assert f"{RADIUS} = 100" in hover and "m0 = 1.5 mm" in hover
@@ -212,8 +206,8 @@ def test_values_in_two_units_are_not_drawn_on_one_axis() -> None:
 def test_an_axis_the_study_does_not_have_is_refused() -> None:
     study = study_of(("minimize", "minimize"), [("feasible", [1, 2])])
     assert axis_choices(study) == (
-        "objective:test.trade_off/analysis/m0",
-        "objective:test.trade_off/analysis/m1",
+        "objective:test.trade_off/m0",
+        "objective:test.trade_off/m1",
         f"parameter:{RADIUS}",
     )
     with pytest.raises(VisualizationError, match="has no axis 'objective:m2'"):
@@ -289,8 +283,8 @@ def test_the_feasible_trials_are_shaded_by_a_value_and_the_front_is_a_diamond() 
     )
     assert color_choices(study) == (
         TRIAL,
-        "objective:test.trade_off/analysis/m0",
-        "objective:test.trade_off/analysis/m1",
+        "objective:test.trade_off/m0",
+        "objective:test.trade_off/m1",
         "parameter:radius",
     )
     plain, shaded = trials_figure(study), trials_figure(study, color="parameter:radius")
@@ -311,7 +305,7 @@ def test_the_feasible_trials_are_shaded_by_a_value_and_the_front_is_a_diamond() 
 def test_a_categorical_parameter_or_an_unknown_value_shades_nothing() -> None:
     parameter = {"type": "categorical", "choices": [100, 200]}
     study = study_of(("minimize",), [("feasible", [1.0]), ("feasible", [2.0])], parameter=parameter)
-    assert color_choices(study) == (TRIAL, "objective:test.trade_off/analysis/m0")
+    assert color_choices(study) == (TRIAL, "objective:test.trade_off/m0")
     for key in ("parameter:radius", "objective:nothing"):
         with pytest.raises(VisualizationError, match="cannot be colored by"):
             trials_figure(study, color=key)
@@ -342,7 +336,7 @@ def test_a_study_of_a_level_below_is_drawn_by_the_objective_it_is_judged_by(
 
     inner = load_results(nested_study(tmp_path / "s", monkeypatch)).trial(0).inner
     assert inner is not None
-    seen = "objective:test.candidate_check/analysis/seen"
+    seen = "objective:test.candidate_check/seen"
     objectives = [key for key in axis_choices(inner) if key.startswith("objective:")]
     assert objectives == [seen]  # not the cells the level above compares
     # the parameter it searches first, the one the level above fixed after it

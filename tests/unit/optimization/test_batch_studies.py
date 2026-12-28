@@ -82,7 +82,7 @@ def test_a_grid_study_run_as_batch_jobs_is_the_study_its_workers_run(
     told: Told,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    constraints = [{"stage": "analysis", "metric": "a", "max": 400, "unit": "mm"}]
+    constraints = [{"metric": "a", "max": 400, "unit": "mm"}]
     problem = write_problem(constraints=constraints)
     grid = {RADIUS: GRID}
     here = optimize_problem(problem, [trade_off()], tmp_path / "here", grid=grid, workers=2)
@@ -160,7 +160,7 @@ def nested_problem(path: Path) -> Path:
     """A nested study's problem: the radius at the top, judged by the cells of a simulation of
     the fake stack (which the jobs run); below it, the setting ``x`` of ``test.candidate_check``,
     whose candidates all share the top's simulation."""
-    cells = {"stage": "simulation", "metric": "ecal_barrel.mean_hit_cells", "direction": "minimize"}
+    cells = {"metric": "ecal_barrel.mean_hit_cells", "direction": "minimize"}
     document = problem_document(
         evaluators=[
             {
@@ -182,7 +182,7 @@ def nested_problem(path: Path) -> Path:
     document["samples"] = {
         "gamma": {"generation": GUN | {"particle": "gamma"}, "simulation": {"executor": "ddsim"}}
     }
-    seen = {"evaluator": "test.candidate_check", "stage": "analysis", "metric": "seen"}
+    seen = {"evaluator": "test.candidate_check", "metric": "seen"}
     document["optimization"] = {
         "parameters": [RADIUS],
         "inner": {"parameters": ["x"], "trials": 3, "objective": seen | {"direction": "minimize"}},

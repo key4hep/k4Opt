@@ -48,7 +48,7 @@ GATED = """
     class Probe(Evaluator):
         name, version = "test.trade_off", "1"
         settings = {"x": float}  # the candidate's value, which it sets
-        metrics = {("analysis", "a"): "mm", ("analysis", "b"): "1/mm"}
+        metrics = {"a": "mm", "b": "1/mm"}
 
         def evaluate(self, request):
             told = json.loads(os.environ["PYTEST_K4OPT_GATE"])
@@ -70,7 +70,7 @@ GATED = """
             if run in told.get("fail", []):
                 self.fail(f"{run} failed")
             x = request.settings["x"]
-            return {("analysis", "a"): x, ("analysis", "b"): 1 / x}
+            return {"a": x, "b": 1 / x}
 """
 
 
@@ -264,7 +264,7 @@ def _settlement_failure(monkeypatch: pytest.MonkeyPatch, how: str) -> None:
     [
         ("check_record", "not the study's", "is an error", "error"),
         ("check_candidate_files", "other files", "is an error", "error"),
-        ("from_summary", "metric test.trade_off/analysis/a", "is an error", "error"),
+        ("from_summary", "metric test.trade_off/a", "is an error", "error"),
         # nothing is written after a write that failed: every trial is left to the resume
         ("ledger", "trials.jsonl: No space left on device", None, None),
         ("interrupt", None, None, "recorded"),  # its record kept before Ctrl-C came

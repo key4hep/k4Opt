@@ -25,13 +25,11 @@ optimization:
 
   objectives:
     - evaluator: pi0_rejection
-      stage: analysis
       metric: background_rejection
       title: π⁰ rejection
       direction: maximize
 
     - evaluator: readout
-      stage: geometry
       metric: ecal_barrel.channels
       title: Readout channels
       direction: minimize

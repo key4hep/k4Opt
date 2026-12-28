@@ -459,7 +459,7 @@ topics: [calorimetry]
 problem: problems/p.yaml
 optimization:
   parameters: {radius: {values: [100.0, 200.0]}}
-  objectives: [{stage: analysis, metric: a, direction: minimize}]
+  objectives: [{metric: a, direction: minimize}]
   strategy: {name: grid}
 """,
         "problems/p.yaml": """

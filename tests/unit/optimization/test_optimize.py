@@ -19,7 +19,6 @@ from k4opt.evaluation import EvaluationContractError
 from k4opt.execution import Evaluations, RunError
 from k4opt.optimization import STUDY_NAME, OptimizationError, load_results
 from k4opt.optimization._render import render_study, trial_line
-from k4opt.optimization._scope import limit_names
 from k4opt.optimization._show import render_results
 from k4opt.problem import load_problem
 from k4opt.record import CheckedRecord
@@ -75,33 +74,31 @@ def study(
 def test_two_objectives_are_told_in_the_problems_order_and_directions(
     tmp_path: Path, write_problem: Callable[..., Path], strategy: str, told: Told
 ) -> None:
-    problem = write_problem(
-        objectives=[("analysis", "b", "maximize"), ("analysis", "a", "minimize")]
-    )
+    problem = write_problem(objectives=[("b", "maximize"), ("a", "minimize")])
     report = study(problem, tmp_path / "s", strategy=strategy)
     for number, feedback in told.feedback().items():
         metrics = {m["metric"]: m["value"] for m in summary(tmp_path / "s", number)["metrics"]}
         assert feedback.values == (metrics["b"], metrics["a"])
         assert feedback.record == tmp_path / "s" / f"trial-{number:06d}" / "summary.json"
     assert tuple(o.label for o in report.study.objectives) == (
-        "test.trade_off/analysis/b",
-        "test.trade_off/analysis/a",
+        "test.trade_off/b",
+        "test.trade_off/a",
     )
     (first, *_) = report.trials
-    assert list(first.objectives) == ["test.trade_off/analysis/b", "test.trade_off/analysis/a"]
+    assert list(first.objectives) == ["test.trade_off/b", "test.trade_off/a"]
 
 
 def test_one_objective_takes_the_same_path(
     tmp_path: Path, write_problem: Callable[..., Path], strategy: str, told: Told
 ) -> None:
-    problem = write_problem(objectives=[("analysis", "a", "minimize")])
+    problem = write_problem(objectives=[("a", "minimize")])
     report = study(problem, tmp_path / "s", strategy=strategy)
     assert [f.values for f in told.feedback().values()] == [
-        (t.objectives["test.trade_off/analysis/a"],) for t in report.trials
+        (t.objectives["test.trade_off/a"],) for t in report.trials
     ]
     # every candidate is feasible without constraints, and the best one is the front
     assert report.pareto == (
-        min(report.trials, key=lambda t: t.objectives["test.trade_off/analysis/a"]).number,
+        min(report.trials, key=lambda t: t.objectives["test.trade_off/a"]).number,
     )
 
 
@@ -202,7 +199,7 @@ def test_failures_after_a_trial_that_worked_do_not_stop_the_study(
 def test_without_a_feasible_candidate_the_front_is_empty(
     tmp_path: Path, write_problem: Callable[..., Path], strategy: str, told: Told
 ) -> None:
-    constraints = [{"stage": "analysis", "metric": "a", "max": 50, "unit": "mm"}]
+    constraints = [{"metric": "a", "max": 50, "unit": "mm"}]
     report = study(write_problem(constraints=constraints), tmp_path / "s", 4, strategy=strategy)
     assert [(t.status, t.feasible) for t in report.trials] == [("valid", False)] * 4
     assert report.pareto == ()
@@ -211,7 +208,7 @@ def test_without_a_feasible_candidate_the_front_is_empty(
         assert feedback.status == "valid" and feedback.feasible is False
         assert feedback.values == tuple(trial.objectives.values())  # type: ignore[union-attr]
         x = trial.candidate[RADIUS]
-        assert feedback.constraints == {"test.trade_off/analysis/a:max": x - 50}
+        assert feedback.constraints == {"test.trade_off/a:max": x - 50}
 
 
 def test_limits_on_several_metrics_are_told_in_units_of_their_scales(
@@ -219,8 +216,8 @@ def test_limits_on_several_metrics_are_told_in_units_of_their_scales(
 ) -> None:
     # a in mm and b in 1/mm: the optimizer adds dimensionless violations, never mm and 1/mm
     constraints = [
-        {"stage": "analysis", "metric": "a", "max": 300, "unit": "mm", "scale": 100},
-        {"stage": "analysis", "metric": "b", "min": 0.0025, "scale": 0.001},
+        {"metric": "a", "max": 300, "unit": "mm", "scale": 100},
+        {"metric": "b", "min": 0.0025, "scale": 0.001},
     ]
     report = study(write_problem(constraints=constraints), tmp_path / "s", 4, strategy=strategy)
     for trial in report.trials:
@@ -228,12 +225,12 @@ def test_limits_on_several_metrics_are_told_in_units_of_their_scales(
         x = trial.candidate[RADIUS]
         margins = {limit.name: limit.margin for limit in trial.assessment.limits}
         assert margins == {  # the physical margins stay in the record
-            "test.trade_off/analysis/a:max": x - 300,
-            "test.trade_off/analysis/b:min": pytest.approx(0.0025 - 1 / x),
+            "test.trade_off/a:max": x - 300,
+            "test.trade_off/b:min": pytest.approx(0.0025 - 1 / x),
         }
         assert told.feedback()[trial.number].constraints == {
-            "test.trade_off/analysis/a:max": pytest.approx((x - 300) / 100),
-            "test.trade_off/analysis/b:min": pytest.approx((0.0025 - 1 / x) / 0.001),
+            "test.trade_off/a:max": pytest.approx((x - 300) / 100),
+            "test.trade_off/b:min": pytest.approx((0.0025 - 1 / x) / 0.001),
         }
         # the verdict is the physical one, whatever the scale
         assert trial.feasible is (x <= 300 and 1 / x >= 0.0025)
@@ -259,7 +256,7 @@ def test_check_and_evaluate_see_each_trials_own_candidate(
 ) -> None:
     problem = write_problem(
         evaluators=[{"name": "test.candidate_check", "version": "1"}],
-        objectives=[("analysis", "seen", "minimize")],
+        objectives=[("seen", "minimize")],
     )
     checking = candidate_check()
     checking.instances().clear()  # type: ignore[attr-defined]  # those of earlier tests
@@ -283,7 +280,7 @@ def checked_problem(write_problem: Callable[..., Path], **settings: float) -> Pa
             "choices": [150, 250],
         },
         evaluators=[{"name": "test.candidate_check", "version": "1", "settings": settings}],
-        objectives=[("analysis", "seen", "minimize")],
+        objectives=[("seen", "minimize")],
     )
 
 
@@ -334,7 +331,7 @@ def test_a_check_is_only_ever_asked_about_proposed_candidates(
     # it refuses the lower bound, which a continuous sampler does not propose: the study runs
     problem = write_problem(
         evaluators=[{"name": "test.candidate_check", "version": "1", "settings": {"reject": 100}}],
-        objectives=[("analysis", "seen", "minimize")],
+        objectives=[("seen", "minimize")],
     )
     report = study(problem, tmp_path / "s", trials=4, evaluators=[candidate_check()])
     assert [t.status for t in report.trials] == ["valid"] * 4
@@ -347,10 +344,10 @@ BROKEN = {
         class Probe(Evaluator):
             name, version = "test.trade_off", "1"
             settings = {"x": float}  # the candidate's value, which it sets
-            metrics = {("analysis", "a"): "mm", ("analysis", "b"): "1/mm"}
+            metrics = {"a": "mm", "b": "1/mm"}
 
             def evaluate(self, request):
-                return {("analysis", "a"): 1.0}
+                return {"a": 1.0}
     """,
     "unit": """
         from k4opt.evaluation import EvaluationResult, Evaluator, Measurement
@@ -358,11 +355,11 @@ BROKEN = {
         class Probe(Evaluator):
             name, version = "test.trade_off", "1"
             settings = {"x": float}  # the candidate's value, which it sets
-            metrics = {("analysis", "a"): "mm", ("analysis", "b"): "1/mm"}
+            metrics = {"a": "mm", "b": "1/mm"}
 
             def evaluate(self, request):
-                a = Measurement("analysis", "a", 1.0, "cm")
-                return EvaluationResult.valid([a, Measurement("analysis", "b", 1.0, "1/mm")])
+                a = Measurement("a", 1.0, "cm")
+                return EvaluationResult.valid([a, Measurement("b", 1.0, "1/mm")])
     """,
     "bug": """
         from k4opt.evaluation import Evaluator
@@ -370,7 +367,7 @@ BROKEN = {
         class Probe(Evaluator):
             name, version = "test.trade_off", "1"
             settings = {"x": float}  # the candidate's value, which it sets
-            metrics = {("analysis", "a"): "mm", ("analysis", "b"): "1/mm"}
+            metrics = {"a": "mm", "b": "1/mm"}
 
             def evaluate(self, request):
                 return 1 / 0
@@ -382,7 +379,7 @@ BROKEN = {
     ("kind", "error"),
     [
         ("missing", "evaluator 'test.trade_off' returned a valid result"),
-        ("unit", "measurement analysis/a has unit 'cm'"),
+        ("unit", "measurement a has unit 'cm'"),
         (
             "bug",
             "evaluator 'test.trade_off': evaluate() failed: ZeroDivisionError: division by zero (",
@@ -443,7 +440,7 @@ def test_a_record_that_does_not_hold_up_stops_the_study(
 
     _tamper(monkeypatch, tampering)
     with pytest.raises(
-        OptimizationError, match=r"trial 0 stops the study.*metric test\.trade_off/analysis/a"
+        OptimizationError, match=r"trial 0 stops the study.*metric test\.trade_off/a"
     ):
         study(write_problem(), tmp_path / "s")
     assert endings(tmp_path / "s") == ["error"]  # its record is on disk, but not kept
@@ -466,7 +463,7 @@ def test_a_record_of_other_external_geometry_files_stops_the_study(
 def test_the_strategy_is_told_what_the_record_on_disk_holds(
     tmp_path: Path, write_problem: Callable[..., Path], strategy: str, told: Told
 ) -> None:
-    constraints = [{"stage": "analysis", "metric": "a", "min": 150, "max": 450, "unit": "mm"}]
+    constraints = [{"metric": "a", "min": 150, "max": 450, "unit": "mm"}]
     problem = write_problem(constraints=constraints)
     study(problem, tmp_path / "s", trials=6, strategy=strategy)
     spec = load_problem(problem.with_name(f"{problem.stem}.problem.yaml"))
@@ -546,10 +543,10 @@ def test_an_evaluator_without_a_source_hash_cannot_make_a_study(
     class Inline:  # defined here: its file was imported before anything could hash it
         name, version = "test.trade_off", "1"
         settings = {"x": float}  # the candidate's value, which it sets
-        metrics = {("analysis", "a"): "mm", ("analysis", "b"): "1/mm"}
+        metrics = {"a": "mm", "b": "1/mm"}
 
         def evaluate(self, request: Any) -> Any:
-            return {("analysis", "a"): 1.0, ("analysis", "b"): 1.0}
+            return {"a": 1.0, "b": 1.0}
 
     with pytest.raises(OptimizationError, match=r"'test\.trade_off' has no source hash"):
         optimize_problem(write_problem(), [Inline], tmp_path / "s", trials=1)
@@ -591,8 +588,8 @@ def test_evaluators_that_read_the_simulation_share_one_ddsim_run_per_trial(
             {"name": "test.hit_energy", "version": "1"} | reads,
         ],
         objectives=[
-            ("test.cell_count", "simulation", "ecal_barrel.mean_hit_cells", "minimize"),
-            ("test.hit_energy", "simulation", "ecal_barrel.mean_hit_energy", "maximize"),
+            ("test.cell_count", "ecal_barrel.mean_hit_cells", "minimize"),
+            ("test.hit_energy", "ecal_barrel.mean_hit_energy", "maximize"),
         ],
     )
     document = __import__("yaml").safe_load(problem.read_text())
@@ -644,53 +641,11 @@ def test_a_study_whose_trials_all_have_the_same_objective_values_says_so(
     assert shown(tmp_path / "all") == [True, True]
     traded = write_problem(
         evaluators=[TRADE],
-        objectives=[("analysis", "a", "minimize"), ("analysis", "b", "minimize")],
+        objectives=[("a", "minimize"), ("b", "minimize")],
         constraints=[],
     )
     study(traded, tmp_path / "moved", trials=3, evaluators=[trade_off()])
     assert shown(tmp_path / "moved") == [False, False]
-
-
-SLASHED = """
-    from k4opt.evaluation import Evaluator
-
-    class Probe(Evaluator):
-        name, version = "test.slashed", "1"
-        settings = {"x": float}  # the candidate's value, which it sets
-        metrics = {("analysis/x", "y"): "1", ("analysis", "x/y"): "1"}
-
-        def evaluate(self, request):
-            x = request.settings["x"]
-            return {("analysis/x", "y"): x, ("analysis", "x/y"): -x}
-"""
-
-
-def test_metrics_whose_names_hold_a_slash_are_told_and_reported_apart(
-    tmp_path: Path, write_problem: Callable[..., Path]
-) -> None:
-    # joined with "/" as they are, both would be test.slashed/analysis/x/y
-    problem = write_problem(
-        evaluators=[{"name": "test.slashed", "version": "1"}],
-        objectives=[("analysis/x", "y", "minimize"), ("analysis", "x/y", "minimize")],
-        constraints=[
-            {"stage": "analysis/x", "metric": "y", "max": 1000, "unit": "1", "scale": 1},
-            {"stage": "analysis", "metric": "x/y", "max": 1000, "unit": "1", "scale": 1},
-        ],
-    )
-    slashed = evaluator_from(tmp_path / "evaluators", "slashed", SLASHED)
-    report = optimize_problem(problem, [slashed], tmp_path / "s", trials=2, seed=1)
-    assert tuple(o.label for o in report.study.objectives) == (
-        "test.slashed/analysis%2Fx/y",
-        "test.slashed/analysis/x%2Fy",
-    )
-    assert tuple(limit_names(report.scope.criteria)) == (
-        "test.slashed/analysis%2Fx/y:max",
-        "test.slashed/analysis/x%2Fy:max",
-    )
-    for trial in report.trials:
-        assert trial.objectives is not None
-        (x,) = trial.candidate.values()
-        assert list(trial.objectives.values()) == [x, -x]  # neither overwrites the other
 
 
 def test_a_trial_whose_sample_fails_is_failed_and_keeps_the_other_samples_values(
@@ -710,8 +665,8 @@ def test_a_trial_whose_sample_fails_is_failed_and_keeps_the_other_samples_values
     assert len(fake.calls) == 6  # two samples, one simulation each, every trial
     assert [t.status for t in report.trials] == ["valid", "failed", "valid"]
     assert tuple(o.label for o in report.study.objectives) == (
-        "gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
-        "pion/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+        "gamma/test.cell_count/ecal_barrel.mean_hit_cells",
+        "pion/test.cell_count/ecal_barrel.mean_hit_cells",
     )
     statuses = [entry.ending.status for entry in ledger(tmp_path / "s").entries]
     assert statuses == ["valid", "failed", "valid"]
@@ -737,7 +692,7 @@ def test_a_combined_evaluator_is_optimized_and_a_trial_without_its_background_fa
     evaluators = [toy_significance(), yields()]
     report = study(combined_problem, tmp_path / "s", trials=3, evaluators=evaluators)
     assert tuple(o.label for o in report.study.objectives) == (
-        "significance/analysis/expected_significance",
+        "significance/expected_significance",
     )
     assert [t.status for t in report.trials] == ["valid", "failed", "valid"]
     statuses = [entry.ending.status for entry in ledger(tmp_path / "s").entries]
@@ -746,7 +701,7 @@ def test_a_combined_evaluator_is_optimized_and_a_trial_without_its_background_fa
     s, b = 2000.0, 30000.0
     expected = math.sqrt(2 * ((s + b) * math.log1p(s / b) - s))
     first = report.trials[0].objectives
-    assert first == {"significance/analysis/expected_significance": pytest.approx(expected)}
+    assert first == {"significance/expected_significance": pytest.approx(expected)}
     record = summary(tmp_path / "s", 1)
     assert record["message"].startswith("bkg/simulation failed")
     assert record["message"].endswith("; blocked: bkg/test.yields, significance")
@@ -809,7 +764,7 @@ def test_a_candidate_a_reconstruction_does_not_take_is_rejected_and_read_back(
                 "collections": {"hits": COLLECTION},
             }
         ],
-        objectives=[("reconstruction", "ecal_barrel.mean_hit_cells", "minimize")],
+        objectives=[("ecal_barrel.mean_hit_cells", "minimize")],
     )
     document = yaml.safe_load(path.read_text())
     document["samples"] = {

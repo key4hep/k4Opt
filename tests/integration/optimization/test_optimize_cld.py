@@ -74,8 +74,8 @@ def study_of(workspace: Path, name: str, text: str) -> Path:
         "optimization:\n"
         f"{text}"
         "  objectives:\n"
-        "    - {stage: simulation, metric: ecal_barrel.angular_residual, direction: minimize}\n"
-        "    - {stage: simulation, metric: ecal_barrel.fired_cells, direction: minimize}\n",
+        "    - {metric: ecal_barrel.angular_residual, direction: minimize}\n"
+        "    - {metric: ecal_barrel.fired_cells, direction: minimize}\n",
         encoding="utf-8",
     )
     return path
@@ -155,8 +155,7 @@ def test_a_study_of_the_example_runs_resumes_and_keeps_its_records(
     assert main(["study", "show", str(output)], stdout=shown, stderr=io.StringIO()) == 0
     assert "trials:     3: 3 valid" in shown.getvalue()
     assert (
-        "gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual  minimize  (mrad)"
-        in shown.getvalue()
+        "gamma_10gev/calo.photon/ecal_barrel.angular_residual  minimize  (mrad)" in shown.getvalue()
     )
     command = ["study", "export", str(output), "--format", "json"]
     assert main(command, stdout=exported, stderr=io.StringIO()) == 0

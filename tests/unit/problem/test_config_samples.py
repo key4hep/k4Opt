@@ -48,7 +48,7 @@ def reject(data: object, message: str) -> None:
 
 def objective(**owner: str) -> dict[str, str]:
     """A study's objective ``a.rms`` of the simulation, of the evaluation ``owner`` names."""
-    return owner | {"stage": "simulation", "metric": "a.rms", "direction": "minimize"}
+    return owner | {"metric": "a.rms", "direction": "minimize"}
 
 
 def refused(doc: dict[str, Any], objectives: list[dict[str, str]], message: str) -> None:
@@ -296,8 +296,8 @@ def test_an_evaluator_measures_each_sample_it_lists(doc: dict[str, Any]) -> None
     # the same metric of one evaluator on two samples: two objectives, not a duplicate
     found = objectives_of(problem, [objective(sample="gamma"), objective(sample="pion")])
     assert [o.label for o in found] == [
-        "gamma/calo.single_particle_shower/simulation/a.rms",
-        "pion/calo.single_particle_shower/simulation/a.rms",
+        "gamma/calo.single_particle_shower/a.rms",
+        "pion/calo.single_particle_shower/a.rms",
     ]
     assert parse_problem(problem.to_dict()) == problem
 
@@ -526,7 +526,7 @@ def test_an_objective_may_leave_out_what_the_problem_leaves_one_choice_for(
         ("gamma", SHOWER),
         (None, "cost"),
     ]
-    assert found[2].label == "cost/simulation/a.rms"
+    assert found[2].label == "cost/a.rms"
     assert objectives_of(problem, [o.to_dict() for o in found]) == found
 
 

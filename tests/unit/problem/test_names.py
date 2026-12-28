@@ -12,7 +12,7 @@ from k4opt.problem import Names, names, parse_problem
 from k4opt.problem.config import constraints_of, objectives_of
 
 WORKSPACE = Path(__file__).resolve().parents[3] / "examples" / "workspace"
-RESIDUAL = "calo.photon/simulation/ecal_barrel.angular_residual"
+RESIDUAL = "calo.photon/ecal_barrel.angular_residual"
 
 
 def bindings() -> dict[str, Any]:
@@ -83,10 +83,9 @@ def test_a_metric_alone_of_its_title_is_called_by_its_title_alone() -> None:
 
 def test_metrics_alike_on_one_sample_are_called_by_their_labels() -> None:
     document = bindings()
-    fired = "calo.photon/simulation/ecal_barrel.fired_cells"
+    fired = "calo.photon/ecal_barrel.fired_cells"
     document["objectives"].append(
-        {"sample": "gamma_10gev", "stage": "simulation", "metric": "ecal_barrel.fired_cells"}
-        | {"direction": "minimize"}
+        {"sample": "gamma_10gev", "metric": "ecal_barrel.fired_cells"} | {"direction": "minimize"}
     )
     for objective in document["objectives"]:
         objective["title"] = "Resolution"

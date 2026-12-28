@@ -1547,9 +1547,9 @@ def _same_metrics(binding: _Binding, configuration: Configuration) -> None:
         expected = bound.declaration.metrics or {}
         if found != expected:
             changed = sorted(
-                f"{stage}/{metric}"
-                for stage, metric in {*found, *expected}
-                if found.get((stage, metric)) != expected.get((stage, metric))
+                metric
+                for metric in {*found, *expected}
+                if found.get(metric) != expected.get(metric)
             )
             raise CandidateError(
                 f"evaluator {entry.binding!r} would measure other metrics for this candidate "

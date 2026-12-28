@@ -144,13 +144,7 @@ def write_problem(
 
 
 GAMMA_CELLS = Judging(
-    Criteria(
-        (
-            Objective(
-                "test.cell_count", "simulation", "ecal_barrel.mean_hit_cells", "minimize", "gamma"
-            ),
-        )
-    )
+    Criteria((Objective("test.cell_count", "ecal_barrel.mean_hit_cells", "minimize", "gamma"),))
 )
 """What the sessions of these tests judge a candidate by: the mean hit cells of ``gamma``, so
 that a probe not ``required`` is a diagnostic."""

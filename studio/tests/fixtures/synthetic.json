@@ -4,7 +4,7 @@
     "schema": "k4opt.study/1",
     "id": "d174480d-c1af-467f-ae1c-70917b5b9262",
     "created": "2026-12-19T18:21:10+00:00",
-    "identity": "290456646347546469315d233903bfdf0fdc684c2967e4b1f364273383a8266f",
+    "identity": "c09aaa99be1381513ad33e299facf20d25fa09a81085dcf0cf00041313a1e5f8",
     "name": "trade-d174480d",
     "problem": {
       "definition": {
@@ -56,12 +56,10 @@
         "stage": null,
         "metrics": [
           {
-            "stage": "analysis",
             "metric": "a",
             "unit": "mm"
           },
           {
-            "stage": "analysis",
             "metric": "b",
             "unit": "1/mm"
           }
@@ -142,13 +140,11 @@
       "objectives": [
         {
           "evaluator": "test.trade_off",
-          "stage": "analysis",
           "metric": "a",
           "direction": "minimize"
         },
         {
           "evaluator": "test.trade_off",
-          "stage": "analysis",
           "metric": "b",
           "direction": "minimize"
         }
@@ -156,7 +152,6 @@
       "constraints": [
         {
           "evaluator": "test.trade_off",
-          "stage": "analysis",
           "metric": "a",
           "max": 400,
           "unit": "mm"
@@ -261,9 +256,9 @@
         "fresh": 0
       },
       {
-        "id": "0/objective:test.trade_off/analysis/a",
+        "id": "0/objective:test.trade_off/a",
         "kind": "objective",
-        "element": "objective:test.trade_off/analysis/a",
+        "element": "objective:test.trade_off/a",
         "level": 0,
         "defined": [
           "optimization",
@@ -272,9 +267,9 @@
         ]
       },
       {
-        "id": "0/objective:test.trade_off/analysis/b",
+        "id": "0/objective:test.trade_off/b",
         "kind": "objective",
-        "element": "objective:test.trade_off/analysis/b",
+        "element": "objective:test.trade_off/b",
         "level": 0,
         "defined": [
           "optimization",
@@ -283,9 +278,9 @@
         ]
       },
       {
-        "id": "0/constraint:test.trade_off/analysis/a",
+        "id": "0/constraint:test.trade_off/a",
         "kind": "constraint",
-        "element": "constraint:test.trade_off/analysis/a",
+        "element": "constraint:test.trade_off/a",
         "level": 0,
         "defined": [
           "optimization",
@@ -317,17 +312,17 @@
       {
         "kind": "measures",
         "source": "0/test.trade_off",
-        "target": "0/objective:test.trade_off/analysis/a"
+        "target": "0/objective:test.trade_off/a"
       },
       {
         "kind": "measures",
         "source": "0/test.trade_off",
-        "target": "0/objective:test.trade_off/analysis/b"
+        "target": "0/objective:test.trade_off/b"
       },
       {
         "kind": "measures",
         "source": "0/test.trade_off",
-        "target": "0/constraint:test.trade_off/analysis/a"
+        "target": "0/constraint:test.trade_off/a"
       }
     ],
     "alike": []
@@ -364,7 +359,6 @@
           {
             "evaluator": "test.trade_off",
             "sample": null,
-            "stage": "analysis",
             "metric": "a",
             "direction": "minimize",
             "value": 300,
@@ -374,7 +368,6 @@
           {
             "evaluator": "test.trade_off",
             "sample": null,
-            "stage": "analysis",
             "metric": "b",
             "direction": "minimize",
             "value": 0.0033333333333333335,
@@ -386,7 +379,6 @@
           {
             "evaluator": "test.trade_off",
             "sample": null,
-            "stage": "analysis",
             "metric": "a",
             "bound": "max",
             "limit": 400,
@@ -427,14 +419,12 @@
           "reused": false,
           "measurements": [
             {
-              "stage": "analysis",
               "metric": "a",
               "value": 300,
               "unit": "mm",
               "uncertainty": 12.5
             },
             {
-              "stage": "analysis",
               "metric": "b",
               "value": 0.0033333333333333335,
               "unit": "1/mm",
@@ -465,7 +455,6 @@
           {
             "evaluator": "test.trade_off",
             "sample": null,
-            "stage": "analysis",
             "metric": "a",
             "direction": "minimize",
             "value": 500,
@@ -475,7 +464,6 @@
           {
             "evaluator": "test.trade_off",
             "sample": null,
-            "stage": "analysis",
             "metric": "b",
             "direction": "minimize",
             "value": 0.002,
@@ -487,7 +475,6 @@
           {
             "evaluator": "test.trade_off",
             "sample": null,
-            "stage": "analysis",
             "metric": "a",
             "bound": "max",
             "limit": 400,
@@ -528,14 +515,12 @@
           "reused": false,
           "measurements": [
             {
-              "stage": "analysis",
               "metric": "a",
               "value": 500,
               "unit": "mm",
               "uncertainty": 0
             },
             {
-              "stage": "analysis",
               "metric": "b",
               "value": 0.002,
               "unit": "1/mm",
@@ -567,7 +552,6 @@
           {
             "evaluator": "test.trade_off",
             "sample": null,
-            "stage": "analysis",
             "metric": "a",
             "bound": "max",
             "limit": 400,
@@ -632,7 +616,6 @@
           {
             "evaluator": "test.trade_off",
             "sample": null,
-            "stage": "analysis",
             "metric": "a",
             "bound": "max",
             "limit": 400,
@@ -696,7 +679,6 @@
           {
             "evaluator": "test.trade_off",
             "sample": null,
-            "stage": "analysis",
             "metric": "a",
             "direction": "minimize",
             "value": 350,
@@ -706,7 +688,6 @@
           {
             "evaluator": "test.trade_off",
             "sample": null,
-            "stage": "analysis",
             "metric": "b",
             "direction": "minimize",
             "value": 0.002857142857142857,
@@ -718,7 +699,6 @@
           {
             "evaluator": "test.trade_off",
             "sample": null,
-            "stage": "analysis",
             "metric": "a",
             "bound": "max",
             "limit": 400,
@@ -759,14 +739,12 @@
           "reused": false,
           "measurements": [
             {
-              "stage": "analysis",
               "metric": "a",
               "value": 350,
               "unit": "mm",
               "uncertainty": null
             },
             {
-              "stage": "analysis",
               "metric": "b",
               "value": 0.002857142857142857,
               "unit": "1/mm",
@@ -797,7 +775,6 @@
           {
             "evaluator": "test.trade_off",
             "sample": null,
-            "stage": "analysis",
             "metric": "a",
             "direction": "minimize",
             "value": 450,
@@ -807,7 +784,6 @@
           {
             "evaluator": "test.trade_off",
             "sample": null,
-            "stage": "analysis",
             "metric": "b",
             "direction": "minimize",
             "value": 0.0022222222222222222,
@@ -819,7 +795,6 @@
           {
             "evaluator": "test.trade_off",
             "sample": null,
-            "stage": "analysis",
             "metric": "a",
             "bound": "max",
             "limit": 400,
@@ -860,14 +835,12 @@
           "reused": false,
           "measurements": [
             {
-              "stage": "analysis",
               "metric": "a",
               "value": 450,
               "unit": "mm",
               "uncertainty": null
             },
             {
-              "stage": "analysis",
               "metric": "b",
               "value": 0.0022222222222222222,
               "unit": "1/mm",
@@ -898,7 +871,6 @@
           {
             "evaluator": "test.trade_off",
             "sample": null,
-            "stage": "analysis",
             "metric": "a",
             "direction": "minimize",
             "value": 250,
@@ -908,7 +880,6 @@
           {
             "evaluator": "test.trade_off",
             "sample": null,
-            "stage": "analysis",
             "metric": "b",
             "direction": "minimize",
             "value": 0.004,
@@ -920,7 +891,6 @@
           {
             "evaluator": "test.trade_off",
             "sample": null,
-            "stage": "analysis",
             "metric": "a",
             "bound": "max",
             "limit": 400,
@@ -961,14 +931,12 @@
           "reused": false,
           "measurements": [
             {
-              "stage": "analysis",
               "metric": "a",
               "value": 250,
               "unit": "mm",
               "uncertainty": null
             },
             {
-              "stage": "analysis",
               "metric": "b",
               "value": 0.004,
               "unit": "1/mm",
@@ -999,7 +967,6 @@
           {
             "evaluator": "test.trade_off",
             "sample": null,
-            "stage": "analysis",
             "metric": "a",
             "direction": "minimize",
             "value": 400,
@@ -1009,7 +976,6 @@
           {
             "evaluator": "test.trade_off",
             "sample": null,
-            "stage": "analysis",
             "metric": "b",
             "direction": "minimize",
             "value": 0.0035,
@@ -1021,7 +987,6 @@
           {
             "evaluator": "test.trade_off",
             "sample": null,
-            "stage": "analysis",
             "metric": "a",
             "bound": "max",
             "limit": 400,
@@ -1062,14 +1027,12 @@
           "reused": false,
           "measurements": [
             {
-              "stage": "analysis",
               "metric": "a",
               "value": 400,
               "unit": "mm",
               "uncertainty": null
             },
             {
-              "stage": "analysis",
               "metric": "b",
               "value": 0.0035,
               "unit": "1/mm",

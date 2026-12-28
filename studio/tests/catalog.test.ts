@@ -54,7 +54,7 @@ const RECONSTRUCTED = made("Photon pairs", {
   id: `00000000${ID_END}`,
   authors: ["Chloé Müller"],
   samples: gun("pi0", "50 GeV π⁰"),
-  objectives: [measured("Pairs resolved", "pi0_50gev/pi0/reconstruction/pi0.resolved")],
+  objectives: [measured("Pairs resolved", "pi0_50gev/pi0/pi0.resolved")],
   evaluators: [{ binding: "pi0", name: "pfo.pi0", class: "PfoPi0" }],
   parameters: [
     { name: "ecal_cell_size", title: "ECAL cell size", level: 0 },
@@ -100,7 +100,7 @@ describe("a search", () => {
   it.each([
     ["ALLEGRO", ["Inclined plates"]],
     ["photon resolution", ["Inclined plates"]],
-    ["pi0 reconstruction", ["Photon pairs"]],
+    ["pi0 resolved", ["Photon pairs"]],
     ["ALLEGRO Bayesian", ["Inclined plates"]],
     ["o1_v04 idea", ["Drift cells"]],
     ["2026-04-08", ["Inclined plates"]],

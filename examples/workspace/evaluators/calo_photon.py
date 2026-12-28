@@ -83,7 +83,7 @@ class CaloPhoton(Evaluator):
     # the settings of that entry: the threshold above which a cell fires (required). The problem
     # writes it with any energy unit; the evaluator gets it in GeV, the energy unit of EDM4hep
     settings = {"threshold": Quantity("GeV", about="Energy above which a cell fires")}
-    # metric -> unit and what it is; the metrics are classified under `stage`
+    # metric -> unit and what it is
     metrics = {
         "ecal_barrel.angular_residual": Metric(
             "mrad", about="Mean angle between the measured and the true direction"

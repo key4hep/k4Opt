@@ -27,7 +27,6 @@ optimization:
 
   objectives:
     - evaluator: pi0
-      stage: reconstruction
       metric: pi0.resolved
       title: π⁰ photons resolved
       direction: maximize
