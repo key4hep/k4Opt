@@ -10,7 +10,6 @@ from typing import Any
 from k4opt.evaluation.base import Evaluator
 from k4opt.evaluation.declaration import Declaration, declared_collections, declared_inputs
 from k4opt.evaluation.description import Description
-from k4opt.evaluation.inputs import Geometry
 from k4opt.evaluation.settings import declared_settings
 from k4opt.frozen import thaw
 
@@ -31,7 +30,12 @@ def define(cls: type[Evaluator], words: Description | None = None) -> dict[str, 
         "applies": words and words.applicability,
         "required": cls.required,
         "stage": declaration.stage,
-        "geometry": any(isinstance(each, Geometry) for each in declared_inputs(cls).values()),
+        # the inputs k4opt gives by itself: the events of the sample measured, and the geometry
+        "given": [
+            {"name": name, "stage": getattr(each, "stage", None), "about": said("inputs", name)}
+            for name, each in declared_inputs(cls).items()
+            if name not in (declaration.roles or {})
+        ],
         "collections": [
             {
                 "name": name,

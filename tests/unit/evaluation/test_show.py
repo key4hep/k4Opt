@@ -16,7 +16,7 @@ from k4opt.evaluation import Collection, Evaluator, Events, Geometry, Setting
 
 class Width(Evaluator):
     required = True
-    geometry = Geometry()
+    compact = Geometry()
     events = Events("simulation", hits=Collection("SimCalorimeterHit", default="Hits"))
     window: float = Setting(2.0, unit="mm", above=0, max=1234567)
     table: Path | None = None
@@ -31,12 +31,19 @@ class Width(Evaluator):
 """
 WORDS = """---
 title: Shower width
+inputs: {events: Single photons}
 collections: {hits: Hits of the calorimeter}
 settings: {window: Largest distance from the axis}
 metrics: {width: Mean width, layer_*: Energy in this layer}
 diagnostics: {lost: Energy outside}
 ---
 The width of a shower.
+
+## Applicability
+
+Any calorimeter:
+
+- with cells
 """
 
 
@@ -65,28 +72,34 @@ The width of a shower.
 A problem should say required: true for it.
 
 Reads
-  geometry    the compact file of the candidate
-  simulation  the events of one sample
-  hits        collection of SimCalorimeterHit, Hits unless named
-              Hits of the calorimeter
+  compact    the candidate's geometry
+  events     simulation of one sample
+             Single photons
+  hits       collection of SimCalorimeterHit, Hits unless named
+             Hits of the calorimeter
 
 Settings
-  window      float in mm, at most 1234567, above 0, default 2.0
-              Largest distance from the axis
-  table       Path | None, default null
-  layers      int, required
+  window     float in mm, at most 1234567, above 0, default 2.0
+             Largest distance from the axis
+  table      Path | None, default null
+  layers     int, required
 
 Measures
-  width       [mm]
-              Mean width
-  layer_*     named by its settings
-              Energy in this layer
+  width      [mm]
+             Mean width
+  layer_*    named by its settings
+             Energy in this layer
 
 Diagnostics
-  lost        Energy outside
+  lost       Energy outside
 
 Artifacts
   histogram
+
+Applicability
+  Any calorimeter:
+
+  - with cells
 """
     )
 
@@ -94,12 +107,16 @@ Artifacts
 def test_an_evaluator_without_words_is_shown_by_its_names(show) -> None:  # type: ignore[no-untyped-def]
     out, _ = show(None)
     assert out.startswith("Width\n")
-    assert "  ...         and more, named by its settings\n" in out
+    assert "  ...        and more, named by its settings\n" in out
 
 
 def test_as_json_it_is_what_the_hub_holds(show) -> None:  # type: ignore[no-untyped-def]
     found = json.loads(show(WORDS, "--json")[0])
-    assert (found["class"], found["title"], found["geometry"]) == ("Width", "Shower width", True)
+    assert (found["class"], found["title"]) == ("Width", "Shower width")
+    assert found["given"] == [
+        {"name": "compact", "stage": None, "about": None},
+        {"name": "events", "stage": "simulation", "about": "Single photons"},
+    ]
     (window, table, layers) = found["settings"]
     assert window == {
         "name": "window",
@@ -116,4 +133,9 @@ def test_as_json_it_is_what_the_hub_holds(show) -> None:  # type: ignore[no-unty
 
 def test_a_name_the_evaluator_does_not_have_is_warned_of(show) -> None:  # type: ignore[no-untyped-def]
     _, err = show(WORDS.replace("window:", "widow:"))
-    assert "width.md, line 4: Width has no setting 'widow'; did you mean 'window'?" in err
+    assert "width.md, line 5: Width has no setting 'widow'; did you mean 'window'?" in err
+
+
+def test_an_evaluator_whose_words_cannot_be_read_is_shown_without_them(show) -> None:  # type: ignore[no-untyped-def]
+    out, err = show("---\ntitle: a: b\n---\n")
+    assert out.startswith("Width\n") and "width.md, line 2" in err

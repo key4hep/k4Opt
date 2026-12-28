@@ -16,7 +16,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any, TextIO
 
 from k4opt.evaluation.definition import define
-from k4opt.evaluation.description import Description, description_of
+from k4opt.evaluation.description import Description, DescriptionError, description_of
 from k4opt.evaluation.loader import load_evaluator
 from k4opt.evaluation.settings import LIMITS
 from k4opt.terminal import Steps, Style, color, width
@@ -49,10 +49,15 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
 
 def cmd_show(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     cls = load_evaluator(args.evaluator)
-    words = description_of(cls)
-    found = define(cls, words)
-    for mistake in [] if words is None else words.mistakes(cls):
+    words = None
+    try:
+        words = description_of(cls)
+        mistakes = [] if words is None else words.mistakes(cls)
+    except DescriptionError as exc:  # the evaluator works all the same
+        mistakes = [str(exc)]
+    for mistake in mistakes:
         Steps(err).warn(mistake)
+    found = define(cls, words)
     if args.json:
         print(json.dumps(found, indent=2, ensure_ascii=False, allow_nan=False), file=out)
     else:
@@ -92,22 +97,25 @@ def _print(
             said = textwrap.wrap(about or "", max(columns - len(indent), 30))
             lines = [what, *map(style.dim, said)] if what else said
             print(f"  {name.ljust(first)}  {f'\n{indent}'.join(lines)}".rstrip(), file=out)
+    if found["applies"]:
+        print(f"\n{style.bold('Applicability')}", file=out)
+        print(textwrap.indent(found["applies"], "  "), file=out)
 
 
 def _reads(found: Mapping[str, Any]) -> Iterable[_Row]:
-    if found["geometry"]:
-        yield "geometry", "the compact file of the candidate", None
-    if found["stage"] is not None:
-        yield found["stage"], "the events of one sample", None
+    for each in found["given"]:
+        stage = each["stage"]
+        what = "the candidate's geometry" if stage is None else f"{stage} of one sample"
+        yield each["name"], what, each["about"]
     for role in found["roles"]:
         many = role["many"]
         if role["stage"] is not None:
             what = f"{role['stage']} of {'one or more samples' if many else 'a sample'}"
         else:
             wanted = [f"{each['name']} [{each['unit']}]" for each in role["metrics"]]
-            what = f"{'other evaluations' if many else 'another evaluation'}: " + ", ".join(
-                [*wanted, *(f"file {name}" for name in role["artifacts"])]
-            )
+            wanted += [f"file {name}" for name in role["artifacts"]]
+            what = "other evaluations" if many else "another evaluation"
+            what += f": {', '.join(wanted)}" if wanted else ""
         yield role["name"], what, role["about"]
     for each in found["collections"]:
         default = f", {each['default']} unless named" if each["default"] else ""

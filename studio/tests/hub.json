@@ -2210,7 +2210,7 @@
    "applies": null,
    "required": false,
    "stage": "simulation",
-   "geometry": false,
+   "given": [{"name": "events", "stage": "simulation", "about": null}],
    "collections": [
     {
      "name": "hits",
@@ -2383,7 +2383,7 @@
    "applies": null,
    "required": false,
    "stage": null,
-   "geometry": false,
+   "given": [],
    "collections": [],
    "roles": [],
    "settings": [
@@ -2515,7 +2515,7 @@
    "applies": null,
    "required": false,
    "stage": "simulation",
-   "geometry": false,
+   "given": [{"name": "events", "stage": "simulation", "about": null}],
    "collections": [
     {
      "name": "hits",
@@ -2664,7 +2664,7 @@
    "applies": null,
    "required": false,
    "stage": "reconstruction",
-   "geometry": false,
+   "given": [{"name": "events", "stage": "reconstruction", "about": null}],
    "collections": [
     {
      "name": "pfos",
@@ -2859,7 +2859,7 @@
    "applies": null,
    "required": false,
    "stage": null,
-   "geometry": false,
+   "given": [],
    "collections": [],
    "roles": [
     {
@@ -3128,7 +3128,7 @@
    "applies": null,
    "required": false,
    "stage": "simulation",
-   "geometry": false,
+   "given": [{"name": "events", "stage": "simulation", "about": null}],
    "collections": [
     {
      "name": "hits",
