@@ -373,6 +373,35 @@ def test_a_default_of_any_base_cannot_be_changed_without_its_type() -> None:
         type("Both", (First, Second), {"n": 9.0})
 
 
+def test_bases_that_disagree_on_a_default_are_refused() -> None:
+    class Base(Evaluator):
+        cut: float = 1.0
+
+    class Same(Base):
+        window: float = 2.0
+
+    class Other(Base):
+        cut: float = 5.0
+
+    class Tight:
+        cut = 7.0
+
+    assert declared_settings(type("Fine", (Other, Same), {}))["cut"].default == 5.0
+    for bases in ((Tight, Base), (Same, Other)):
+        with pytest.raises(EvaluationContractError, match=r"cut: its bases give it different"):
+            type("Mixed", bases, {})
+
+
+@pytest.mark.parametrize("method", ["evaluate", "check", "extra_metrics"])
+@pytest.mark.parametrize("kind", [classmethod, staticmethod])
+def test_a_method_that_would_not_see_the_settings_is_refused(method: str, kind: Any) -> None:
+    its = {"name": "demo.blind", "version": "1", "evaluate": lambda self, request: {}}
+    blind = type("Blind", (Evaluator,), its | {method: kind(lambda *_: {})})
+    said = rf"Blind\.{method} would not see the settings.*remove the @{kind.__name__}"
+    with pytest.raises(EvaluationContractError, match=said):
+        check_class(blind)
+
+
 def test_a_setting_without_a_type_is_refused() -> None:
     with pytest.raises(EvaluationContractError, match=r"cut needs a type: write cut: float ="):
         type("Untyped", (Evaluator,), {"cut": Setting(unit="GeV")})

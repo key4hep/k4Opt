@@ -662,6 +662,18 @@ def test_the_commands_parse_and_write_to_directories_of_their_own(make: Make) ->
             ["problems/p.yaml", "'thing'", "unknown ['hit']"],
         ),
         (
+            {
+                "evaluators/thing.py": EVALUATOR.replace(
+                    "window: float = 2.0", "window: float = Setting(2.0, max=55)"
+                ),
+                "problems/p.yaml": PROBLEM.replace(
+                    "targets: {geometry: Angle}",
+                    "targets: {geometry: Angle, evaluators: {thing: window}}",
+                ).replace("unit: deg, default", "default"),
+            },
+            ["det/s/scan.yaml", "parameters.angle: the study tries 60", "'thing'"],
+        ),
+        (
             {"studies/det/s/scan.yaml": SCAN.replace("metric: sum", "metric: smu")},
             ["det/s/scan.yaml", "does not measure smu"],
         ),

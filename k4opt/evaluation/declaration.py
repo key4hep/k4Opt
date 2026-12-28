@@ -429,6 +429,13 @@ def check_class(cls: object) -> type:
         raise EvaluationContractError(
             f"{label} is no evaluator: write class {label}(Evaluator), of k4opt.evaluation"
         )
+    for method in ("evaluate", "check", "extra_metrics"):
+        its = inspect.getattr_static(cls, method)
+        if isinstance(its, (classmethod, staticmethod)):
+            raise EvaluationContractError(
+                f"{label}.{method} would not see the settings of the problem: remove the "
+                f"@{type(its).__name__} above it"
+            )
     missing = [
         member
         for member in ("name", "version", "evaluate")

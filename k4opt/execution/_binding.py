@@ -459,14 +459,18 @@ def check_evaluators(
     spec: ProblemSpec,
     implementations: Mapping[str, type[Evaluator]],
     criteria: Sequence[Criteria] = (),
+    domains: Mapping[str, Domain] = FrozenMap({}),
+    held: Mapping[str, Scalar] = FrozenMap({}),
 ) -> dict[str, Declaration]:
-    """Check each evaluator of the problem against what its class declares, and that the metrics
-    ``criteria`` name are measured, as a session does before its first candidate, but without the
+    """Check each evaluator of the problem against what its class declares, that the metrics
+    ``criteria`` name are measured and that the settings take the values of a study
+    (:func:`check_study_values`), as a session does before its first candidate, but without the
     stages, the geometry and the files of the problem. Returns what each binding declares, with the
     metrics its settings add. Raises :class:`~k4opt.evaluation.EvaluationContractError`."""
     bound = _bind(spec, implementations)
     declarations = {each.entry.binding: each.declaration for each in bound}
     check_bindings(spec, declarations, EvaluationContractError, criteria)
+    check_study_values(spec, bound, domains, held)
     return declarations
 
 

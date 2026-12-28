@@ -11,12 +11,13 @@ const TYPES: Record<string, string> = {
 };
 
 /** What to write for a setting of the type `type`, as Python writes it. */
-const wordsOf = (type: string) =>
-  type.startsWith("tuple")
-    ? "list"
-    : type.startsWith("Mapping")
-      ? "mapping"
-      : (TYPES[type] ?? "value");
+const wordsOf = (type: string): string => {
+  if (type.endsWith(" | None")) return wordsOf(type.slice(0, -" | None".length));
+  if (type.startsWith("Literal[")) return `one of ${type.slice("Literal[".length, -1)}`;
+  if (type.startsWith("tuple")) return "list";
+  if (type.startsWith("Mapping")) return "mapping";
+  return TYPES[type] ?? "value";
+};
 
 export interface Blank {
   /** What it is of, and its name there: two may have the same name. */

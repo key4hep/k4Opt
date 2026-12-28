@@ -32,7 +32,8 @@ from k4opt.hub.checkout import (
     paragraphs,
     without_example,
 )
-from k4opt.problem import Criteria, ProblemSpec, is_binding_name
+from k4opt.optimization import StudySpec
+from k4opt.problem import ProblemSpec, is_binding_name
 from k4opt.problem.plan import RESERVED_NAMES
 from k4opt.problem.stages import STAGE_TYPES
 from k4opt.usercode import code_of, load_class
@@ -97,11 +98,15 @@ def metrics_of(declaration: Declaration) -> list[Entry]:
 
 
 def implementations(
-    hub: Hub, problem: ProblemSpec, criteria: Sequence[Criteria] = ()
+    hub: Hub, problem: ProblemSpec, study: StudySpec | None = None
 ) -> dict[str, Entry]:
     """The class each binding of ``problem`` names, with the metrics it has with the settings the
     problem gives it, by binding. The problem's settings, collections and roles, and the metrics
-    ``criteria`` name, are checked as before a study runs."""
+    and values of ``study``, are checked as before it runs."""
+    held = {p.name: p.default for p in problem.parameters if p.default is not None}
+    criteria = [] if study is None else [j.criteria for j in study.judgings if j.criteria]
+    domains = {} if study is None else study.all_domains
+    held |= {} if study is None else study.fixed
     classes = implementations_of(problem, hub.root)
     return {
         binding: {
@@ -110,7 +115,9 @@ def implementations(
             "about": declaration.about,
             "metrics": metrics_of(declaration),
         }
-        for binding, declaration in check_evaluators(problem, classes, criteria).items()
+        for binding, declaration in check_evaluators(
+            problem, classes, criteria, domains, held
+        ).items()
     }
 
 

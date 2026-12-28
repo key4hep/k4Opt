@@ -117,6 +117,14 @@ def _make_dataclass(cls: type) -> None:
             f"{label}: a default cannot be a list or a dict: write a tuple, (1, 2), or "
             f"Setting({{...}}) ({exc})"
         ) from None
+    for field in dataclasses.fields(cls):
+        if field.default is dataclasses.MISSING:
+            continue
+        if inspect.getattr_static(cls, field.name) is not field.default:
+            raise EvaluationContractError(
+                f"{label}.{field.name}: its bases give it different defaults; write "
+                f"{field.name}: ... = ... in {label} itself"
+            )
     cls.__setattr__ = _refuse_to_set  # type: ignore[assignment,method-assign]
 
 
