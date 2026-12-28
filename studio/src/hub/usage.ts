@@ -64,8 +64,12 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
       });
     return `<${words}>`;
   };
+  type Role = Evaluator["roles"][number];
+  const writerOf = (role: Role) => hub.evaluators.find(({ key }) => key === role.evaluator);
+  /** Whether what a role reads measures the candidate, and so no sample. */
+  const isWhole = (role: Role) => writerOf(role)?.stage === null;
   // the samples of each role have a blank of their own where several roles take some
-  const isOne = roles.filter(({ many }) => many).length < 2;
+  const isOne = roles.filter((role) => role.many && !isWhole(role)).length < 2;
   const samples = (about: string | null = null, role = "") => {
     const [name, words] =
       isOne || role === ""
@@ -73,8 +77,6 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
         : [`${role}: samples`, `your ${role} samples`];
     return `samples: [${blank("samples", name, words, about ?? "The samples to measure", "names of samples")}]`;
   };
-  type Role = Evaluator["roles"][number];
-  const writerOf = (role: Role) => hub.evaluators.find(({ key }) => key === role.evaluator);
   /** The evaluator whose results a role reads. */
   const from = (role: Role) => {
     const { name, artifacts, metrics } = role;
@@ -105,19 +107,17 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
       "roles",
       roles.flatMap((role) => {
         const { name, many } = role;
-        const writer = writerOf(role);
-        const isWhole = writer?.stage === null; // it measures no sample
         const said =
           role.about ?? (many ? "The samples to measure" : `The sample to take as ${name}`);
         const about =
-          role.stage === null && !writer
+          role.stage === null && !writerOf(role)
             ? `${said.replace(/\.$/, "")}. Leave it out for an evaluator that measures no sample`
             : said;
         const which = many
           ? samples(about, name)
           : `sample: ${blank("roles", `${name}: sample`, `your ${name} sample`, about, "name of a sample")}`;
         return mapping(nameInYaml(name), [
-          ...(isWhole ? [] : [which]),
+          ...(isWhole(role) ? [] : [which]),
           role.stage === null ? from(role) : `stage: ${role.stage}`,
         ]);
       }),

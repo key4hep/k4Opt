@@ -1322,8 +1322,8 @@ def combined_problem(doc: dict[str, Any], *entries: dict[str, Any]) -> ProblemSp
         (
             {"signal": Role()},
             {"signal": {"sample": "gamma", "stage": "simulation"}},
-            "role 'signal' reads evaluations, as {sample: ..., evaluator: ...}; got the stage "
-            "gamma/simulation",
+            "role 'signal' reads evaluations, as {sample: ..., evaluator: ...}, or {evaluator: "
+            "...} of one that measures the candidate; got the stage gamma/simulation",
         ),
     ],
 )

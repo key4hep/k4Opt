@@ -93,7 +93,7 @@ Helpers of `Evaluator`:
 | `workdir` | A directory to write artifacts in. |
 | `events`, `seed` | The events and seed of the stage it reads; `seed` is `None` if it reads none, or a stage given as a file. |
 | `properties` | The sample's `properties`. |
-| `roles` | For combined evaluators: role → tuple of `RoleInput` (`sample`, `measurements`, `artifacts`, `events`, `seed`, `settings`). |
+| `roles` | For combined evaluators: role → tuple of `RoleInput` (`sample`, `measurements`, `artifacts`, `events`, `seed`, `settings`). `sample`, `events` and `seed` are `None` for an evaluator that measures the candidate. |
 | `data` | Name → path of the `data` files the problem gives it. |
 
 To read files directly: `read_events`, `read_collection`, `available_collections` and

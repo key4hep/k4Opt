@@ -124,4 +124,4 @@ performance_per_cost:
 ```
 
 This goes to any depth, as long as no evaluator ends up reading itself. In the class, such an
-input has no `sample`, `events` or `properties`.
+input has no `sample`, `events`, `seed` or `properties`.

@@ -135,8 +135,9 @@ def check_bindings(
                     continue
                 if item.evaluator is None:
                     raise error(
-                        f"{at} reads evaluations, as {{sample: ..., evaluator: ...}}; got the "
-                        f"stage {item.label}"
+                        f"{at} reads evaluations, as {{sample: ..., evaluator: ...}}, or "
+                        f"{{evaluator: ...}} of one that measures the candidate; got the stage "
+                        f"{item.label}"
                     )
                 upstream = declarations[item.evaluator]
                 undeclared = [key for key in role.metrics if key not in (upstream.metrics or {})]

@@ -276,7 +276,7 @@ def _check_roles(
                 raise _fail(
                     where,
                     f"evaluator {item.evaluator!r} measures the candidate, not a sample; remove "
-                    f"{item.sample!r}",
+                    "sample: or samples:",
                 )
             if item.sample is not None and item.sample not in measured:
                 raise _fail(

@@ -612,7 +612,7 @@ def _evaluations(
     ``plan`` gives it, and what it returned against what the problem asks of it
     (:func:`~k4opt.problem.contract.check_result`, the metrics the roles that read it ``demand``
     included). Those of each sample are in its part of the record, those of the candidate in
-    ``evaluations``, each by binding in problem order: those ``plan`` holds (a candidate of a
+    ``evaluations``, each by binding in plan order: those ``plan`` holds (a candidate of a
     level below the top runs only what its criteria read)."""
     held: dict[str | None, Mapping[str, object]] = {
         name: _mapping(part.get("evaluations"), f"samples.{name}.evaluations")

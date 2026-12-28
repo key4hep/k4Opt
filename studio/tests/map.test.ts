@@ -1422,6 +1422,60 @@ describe("an evaluator that combines others", () => {
   });
 });
 
+describe("evaluators that combine others in turn", () => {
+  const data: Any = structuredClone(nestedStudy);
+  const combined = (name: string, reads: string[]) => {
+    data.map.nodes.push({
+      id: `0/${name}`,
+      kind: "evaluator",
+      element: `evaluator:${name}`,
+      level: 0,
+      defined: ["problem", "evaluators", "test.trade_off"],
+      name,
+      fresh: 0,
+    });
+    for (const source of reads)
+      data.map.edges.push({
+        kind: "reads",
+        source: `0/${source}`,
+        target: `0/${name}`,
+        role: "in",
+      });
+  };
+  // written in another order than they are read in
+  combined("score", ["merit", "gamma/test.cell_count"]);
+  combined("merit", ["first", "second"]);
+  combined("first", ["gamma/test.cell_count"]);
+  combined("second", ["gamma/test.cell_count"]);
+  const deck = layDeck(modelOf(data), NO_FOLDS);
+  const box = (name: string) => {
+    const found = deck.boxes.find((b) => b.key === `0/${name}`);
+    if (!found) throw new Error(`no ${name}`);
+    return found;
+  };
+
+  it("stand from left to right, each right of all it reads", () => {
+    expect(box("first").x).toBe(box("second").x);
+    expect(box("merit").x).toBeGreaterThan(box("first").x + box("first").w);
+    expect(box("score").x).toBeGreaterThan(box("merit").x + box("merit").w);
+    for (const end of deck.boxes.filter((b) => b.kind === "end" || b.kind === "ends"))
+      expect(end.x).toBeGreaterThan(box("score").x + box("score").w);
+  });
+
+  it("have wires that go to the right, and past the cards between", () => {
+    const wires = deck.wires.filter((w) => w.kind === "reads" || w.kind === "measures");
+    for (const { start, end } of wires) expect(start[0]).toBeLessThan(end[0]);
+    const past = wires.find((w) =>
+      w.pairs.some(([from, to]) => from === "0/gamma/test.cell_count" && to === "0/score"),
+    );
+    const level = Number(past?.d.match(/ (\S+)H/)?.[1]);
+    for (const name of ["first", "second", "merit"]) {
+      const { y, h } = box(name);
+      expect(level < y || level > y + h, name).toBe(true);
+    }
+  });
+});
+
 describe("a range of values close together", () => {
   it("places the values tried along it by its exact ends, however it reads", () => {
     const data: Any = structuredClone(quickstart);

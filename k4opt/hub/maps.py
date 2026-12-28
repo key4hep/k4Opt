@@ -77,8 +77,13 @@ def map_alone(entry: Entry, evaluators: Iterable[Entry]) -> Entry | None:
     samples: Entry = {}
     bound: Entry = {}
 
-    def sample(name: str, title: str, stage: str) -> str:
-        """A sample simulated, and processed up to ``stage``."""
+    def sample(role: str, title: str, stage: str) -> str:
+        """A sample for ``role`` (of another evaluator, one may have the same name), simulated, and
+        processed up to ``stage``."""
+        name, n = role, 1
+        while name in samples or name == _SPARE:
+            n += 1
+            name = f"{role}_{n}"
         samples[name] = {"title": title, "generation": {"file": "yours"}, "simulation": {}}
         if stage != "simulation":
             samples[name][stage] = {"options": "yours"}
@@ -110,8 +115,7 @@ def map_alone(entry: Entry, evaluators: Iterable[Entry]) -> Entry | None:
                     roles[name] = source
                     continue
             title = "Your samples" if role["many"] else f"Your {name} sample"
-            # a role of another evaluator may have the same name
-            made = sample(name if name not in samples else f"{name}_{len(samples)}", title, stage)
+            made = sample(name, title, stage)
             if writer is not None:
                 read = bound.get(writer["key"], {}).get("samples", [])
                 bind(writer, stage=stage, samples=[*read, made])
@@ -126,8 +130,8 @@ def map_alone(entry: Entry, evaluators: Iterable[Entry]) -> Entry | None:
         return None
     if not samples:
         # a problem measures a sample, which this evaluator does not need: taken out again below
-        made = sample(_SPARE, "Spare", "simulation")
-        spare = {"implementation": "spare.py:Spare", "stage": "simulation", "samples": [made]}
+        samples[_SPARE] = {"generation": {"file": "yours"}, "simulation": {}}
+        spare = {"implementation": "spare.py:Spare", "stage": "simulation", "samples": [_SPARE]}
         bound[_SPARE] = spare
     problem = {
         "schema_version": "k4opt.problem/v1alpha1",

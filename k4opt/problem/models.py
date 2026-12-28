@@ -361,7 +361,7 @@ class Reference:
     def __post_init__(self) -> None:
         if (self.evaluator is None) == (self.stage is None):
             raise ProblemConfigError(
-                f"a reference to {self.sample} names an evaluator or a stage, exactly one of them"
+                "a reference names an evaluator or a stage, exactly one of them"
             )
         if self.stage is not None and self.sample is None:
             raise ProblemConfigError(f"a reference to the stage {self.stage} names its sample")

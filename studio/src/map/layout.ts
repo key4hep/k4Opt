@@ -411,6 +411,34 @@ function settle(items: { h: number; want: number }[], gap: number): number[] {
   return tops;
 }
 
+/** The evaluators of `pass` that combine others, in the columns they stand in: each right of those
+ * it reads. */
+function combinedOf(model: Model, pass: Pass): Evaluator[][] {
+  const combined = pass.evaluators.filter((e) => e.gathers > 0);
+  const columns: Evaluator[][] = [];
+  const known = new Map<Evaluator, number>();
+  const columnOf = (evaluator: Evaluator): number => {
+    const found = known.get(evaluator);
+    if (found !== undefined) return found;
+    known.set(evaluator, 0); // should they read each other, which k4opt refuses
+    const before = combined.filter((other) =>
+      model.map.edges.some(
+        (e) =>
+          e.kind === "reads" && evaluator.ids.includes(e.target) && other.ids.includes(e.source),
+      ),
+    );
+    const column = Math.max(-1, ...before.map(columnOf)) + 1;
+    known.set(evaluator, column);
+    return column;
+  };
+  for (const evaluator of combined) {
+    const column = columnOf(evaluator);
+    while (columns.length <= column) columns.push([]);
+    columns[column]?.push(evaluator);
+  }
+  return columns;
+}
+
 /** Where every card stands with `folds`, and the wires between them. */
 export function layDeck(model: Model, folds: Folds): Deck {
   const { pad } = SIZE;
@@ -436,13 +464,15 @@ export function layDeck(model: Model, folds: Folds): Deck {
   // without parameters beside the geometry, the map starts at it
   const xBuild = beside.length > 0 ? SIZE.param + 48 : 0;
   const xRun = xBuild + SIZE.geometry + 54 + inset + rim;
-  const gathers = model.passes.some((pass) => pass.evaluators.some((e) => e.gathers > 0));
-  const xCombine = xRun + pipeW + 52;
-  const xDecide = gathers ? xCombine + SIZE.gather + 52 : xCombine;
+  const combined = new Map(model.passes.map((pass) => [pass, combinedOf(model, pass)]));
+  const columns = Math.max(0, ...[...combined.values()].map((each) => each.length));
+  // where each column of evaluators that combine others stands, and what comes after the last
+  const xCombine = (column: number) => xRun + pipeW + 52 + column * (SIZE.gather + 52);
+  const xDecide = xCombine(columns);
   const passX = xRun - inset;
   const decides = model.passes.some((pass) => pass.ends.length > 0);
   // where nothing is decided, the map ends at what is measured
-  const xEnd = decides ? xDecide + SIZE.end : gathers ? xCombine + SIZE.gather : xRun + pipeW;
+  const xEnd = decides ? xDecide + SIZE.end : xDecide - 52;
   const passW = xEnd + inset - passX;
 
   const put = <B extends Box>(box: B): B => {
@@ -595,7 +625,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
       g: pipeOf(model, strip, names, folds, pipeW),
     }));
     const loose = pass.evaluators.filter((e) => e.gathers === 0);
-    const combined = pass.evaluators.filter((e) => e.gathers > 0);
+    const combines = combined.get(pass) ?? [];
     const runH =
       pipes.reduce((h, { g }) => h + g.h + 14, -14) +
       loose.reduce((h, e) => h + looseH(model, pass, e) + 16, 0);
@@ -605,7 +635,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
         : { item, h: heightOf.end(model, item, folds.ends.has(item.key)) },
     );
     const endsH = deciders.reduce((h, d) => h + d.h + 14, -14);
-    const besideH = Math.max(endsH, combined.length * 102 - 14) - lead;
+    const besideH = Math.max(endsH, ...combines.map((each) => each.length * 102 - 14)) - lead;
     const bodyH = Math.max(runH, besideH);
     open.set(level, { runs: runH, beside: besideH });
     let ry = top + (bodyH - runH) / 2;
@@ -700,26 +730,29 @@ export function layDeck(model: Model, folds: Folds): Deck {
       return tops.map((t) => t + shift);
     };
 
-    const gathering = combined
-      .map((evaluator) => ({ evaluator, want: want(evaluator.key, ["reads"]) }))
-      .sort((a, b) => a.want - b.want);
-    const gatherTops = keep(
-      settle(
-        gathering.map((g) => ({ h: 88, want: g.want })),
-        14,
-      ),
-      gathering.map(() => 88),
-    );
-    gathering.forEach(({ evaluator }, i) => {
-      const box = {
-        key: evaluator.key,
-        x: xCombine,
-        y: gatherTops[i] ?? top,
-        w: SIZE.gather,
-        h: 88,
-      };
-      const b = put({ ...box, kind: "evaluator", level, evaluator });
-      for (const id of evaluator.ids) spots.set(id, side(b));
+    // column by column: each beside what it reads, which stands by then
+    combines.forEach((evaluators, column) => {
+      const gathering = evaluators
+        .map((evaluator) => ({ evaluator, want: want(evaluator.key, ["reads"]) }))
+        .sort((a, b) => a.want - b.want);
+      const gatherTops = keep(
+        settle(
+          gathering.map((g) => ({ h: 88, want: g.want })),
+          14,
+        ),
+        gathering.map(() => 88),
+      );
+      gathering.forEach(({ evaluator }, i) => {
+        const box = {
+          key: evaluator.key,
+          x: xCombine(column),
+          y: gatherTops[i] ?? top,
+          w: SIZE.gather,
+          h: 88,
+        };
+        const b = put({ ...box, kind: "evaluator", level, evaluator });
+        for (const id of evaluator.ids) spots.set(id, side(b));
+      });
     });
 
     const deciding = deciders
@@ -895,6 +928,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
       end: end ?? [b.left[0], b.left[1], 0],
     });
   };
+  const places = Array.from({ length: columns }, (_, column) => xCombine(column));
   for (const edge of edges) {
     if (edge.implied) continue;
     const a = spots.get(edge.source);
@@ -928,19 +962,25 @@ export function layDeck(model: Model, folds: Folds): Deck {
         const into: [number, number, number] = [first.left[0], low, 0];
         wire("sets", a, { ...first, left: [first.left[0], low] }, pair, tone, path, into);
       }
-    } else if (edge.kind === "reads" && edge.source.endsWith("/geometry")) {
+      continue;
+    }
+    if (edge.kind === "reads" && edge.source.endsWith("/geometry")) {
       const x = passX - 22;
       const path =
         b.left[0] > xRun + 10
           ? `${bend(a.right, [x + 22, b.left[1]])}H${b.left[0] - 3}`
           : undefined;
       wire("reads", a, b, pair, "plain", path);
-    } else if (gathers && b.left[0] >= xDecide - 1 && a.right[0] < xCombine) {
-      // past the column of evaluators that combine others, between them
+      continue;
+    }
+    // past the columns of evaluators that combine others, between them
+    const past = places.filter((x) => x > a.right[0] && x + SIZE.gather < b.left[0]);
+    const [first, last] = [past[0], past.at(-1)];
+    if (first !== undefined && last !== undefined) {
       const near = boxes.filter(
         (o) =>
           o.kind === "evaluator" &&
-          o.x === xCombine &&
+          past.includes(o.x) &&
           o.y < Math.max(a.right[1], b.left[1]) + 200 &&
           o.y + o.h > Math.min(a.right[1], b.left[1]) - 200,
       );
@@ -950,8 +990,8 @@ export function layDeck(model: Model, folds: Folds): Deck {
         [a.right[1], b.left[1], ...near.flatMap((o) => [o.y - 7, o.y + o.h + 7])]
           .filter(isFree)
           .sort((p, q) => cost(p) - cost(q))[0] ?? a.right[1];
-      const out = bend([xCombine + SIZE.gather + 4, way], [b.left[0] - 3, b.left[1]]);
-      const path = `${bend(a.right, [xCombine - 4, way])}H${xCombine + SIZE.gather + 4}${out.replace(/^M\S+ \S+?(?=C)/, "")}`;
+      const out = bend([last + SIZE.gather + 4, way], [b.left[0] - 3, b.left[1]]);
+      const path = `${bend(a.right, [first - 4, way])}H${last + SIZE.gather + 4}${out.replace(/^M\S+ \S+?(?=C)/, "")}`;
       wire(edge.kind, a, b, pair, "plain", path);
     } else wire(edge.kind, a, b, pair, "plain");
   }
@@ -1032,7 +1072,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
       { text: "Build", x: xBuild },
       ...(names.length > 0 ? [{ text: "Run", x: xRun + pad }] : []),
       ...(evaluates(model) ? [{ text: "Evaluate", x: xRun + pipeW - pad - SIZE.evaluator }] : []),
-      ...(gathers ? [{ text: "Combine", x: xCombine }] : []),
+      ...(columns > 0 ? [{ text: "Combine", x: xCombine(0) }] : []),
       ...(decides ? [{ text: "Decide", x: xDecide }] : []),
     ],
   };

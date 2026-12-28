@@ -195,7 +195,7 @@ def test_a_sample_only_a_role_reads_is_used(doc: dict[str, Any]) -> None:
             {"signal": {"sample": "gamma", "evaluator": "sep"}},
             {},
             "evaluators.sep.roles.signal: evaluator 'sep' measures the candidate, not a sample; "
-            "remove 'gamma'",
+            "remove sample: or samples:",
         ),
         (
             {"signal": {"evaluator": "sep"}},
@@ -263,6 +263,12 @@ def test_a_role_reads_evaluations_of_the_candidate_to_any_depth(doc: dict[str, A
     reach = varied(problem.samples, problem.evaluators, problem.parameters)
     assert all("efficiency" in reach[evaluator_task(name)] for name in planned)
     assert "efficiency" not in reach[evaluator_task(SHOWER, "gamma")]
+
+
+def test_a_reference_to_a_stage_names_its_sample() -> None:
+    assert Reference(evaluator="sep").label == "sep"
+    with pytest.raises(ProblemConfigError, match="the stage simulation names its sample"):
+        Reference(stage="simulation")
 
 
 def test_evaluators_that_read_each_other_are_refused_with_the_circle(doc: dict[str, Any]) -> None:

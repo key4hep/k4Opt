@@ -704,6 +704,46 @@ def test_what_reads_a_blocked_evaluation_of_the_candidate_is_blocked(
     }
 
 
+def test_only_what_reads_an_invalid_evaluation_of_the_candidate_is_blocked(
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    classes = merits(problem_file)
+
+    class Unusable(classes["half"]):  # type: ignore[misc,name-defined]
+        def evaluate(self, request: EvaluationRequest) -> Any:
+            self.invalid("no merit")
+
+    session = EvaluationSession.open(problem_file, classes | {"half": Unusable})
+    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    results = outcome.candidate.evaluations
+    assert {name: str(results[name].result.status) for name in ("half", "double", "total")} == {
+        "half": "invalid",
+        "double": "valid",
+        "total": "blocked",
+    }
+
+
+def test_evaluators_that_read_no_stage_are_combined(
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    class Cost(Evaluator):
+        name, version = "test.cost", "1"
+        metrics = {"merit": "1"}
+
+        def evaluate(self, request: EvaluationRequest) -> Any:
+            return {"merit": 3.0}
+
+    classes = merits(problem_file) | {"cost": Cost}
+    doc = yaml.safe_load(problem_file.read_text())
+    doc["evaluators"]["cost"] = {}
+    doc["evaluators"]["total"]["roles"]["merits"] = {"evaluator": "cost"}
+    problem_file.write_text(yaml.safe_dump(doc, sort_keys=False))
+    session = EvaluationSession.open(problem_file, classes)
+    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    (total,) = outcome.candidate.evaluations["total"].result.measurements
+    assert total.value == 3.0
+
+
 def test_a_combined_evaluator_is_blocked_by_an_input_that_did_not_succeed(
     tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
