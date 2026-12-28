@@ -252,7 +252,7 @@ def test_every_trial_names_the_modules_its_evaluator_imports_whoever_imported_th
     files[0].write_text(f"from {inner} import SCALE\n")
     files[1].write_text("SCALE = 1.0\n")
     code = IMPORTING.format(module=module, beside=beside, at_import="", inside=f"import {module}")
-    code += f"\n    @classmethod\n    def check(cls, request):\n        import {module}\n"
+    code += f"\n    def check(self, request):\n        import {module}\n"
     probe = evaluator_from(tmp_path / "evaluators", "checking", code)
     problem, output = write_problem(), tmp_path / "s"
     study(problem, output, probe, workers=workers, trials=2)
