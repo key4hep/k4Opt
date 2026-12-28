@@ -95,7 +95,9 @@ class Description:
         found = []
         for section, names in declared.items():
             for name in self.said.get(section, {}):
-                if name in names or (section == "metrics" and has_more and name.endswith("*")):
+                if any(name == each or _fits(each, name) for each in names):
+                    continue
+                if section == "metrics" and has_more and name.endswith("*"):
                     continue
                 where = f"{self.path.name}, line {self.at[section, name]}"
                 said = f"{cls.__qualname__} has no {SECTIONS[section]} {name!r}"
@@ -112,9 +114,9 @@ def _fits(name: str, pattern: str) -> bool:
 
 
 def description_of(cls: type[Evaluator]) -> Description | None:
-    """The words of ``cls``, if there is a Markdown file beside its Python file and it is the only
-    evaluator there (but for classes whose name starts with ``_``); :class:`DescriptionError` for
-    a file that cannot be read."""
+    """The words of ``cls``, if there is a Markdown file beside its Python file;
+    :class:`DescriptionError` for one that cannot be read, or that could be of several evaluators
+    of that Python file (those whose name starts with ``_`` do not count)."""
     module: Any = sys.modules.get(cls.__module__)
     file = getattr(module, "__file__", None)
     if file is None or not (path := Path(file).with_suffix(".md")).is_file():
@@ -127,27 +129,38 @@ def description_of(cls: type[Evaluator]) -> Description | None:
         and each.__module__ == cls.__module__
         and not name.startswith("_")
     ]
+    if len(evaluators) > 1:
+        names = ", ".join(each.__name__ for each in evaluators)
+        raise DescriptionError(
+            f"{path.name} is not used: {path.stem}.py holds several evaluators ({names}); give "
+            "each a file of its own, or begin the names of those that are only a base with _"
+        )
     return read_description(path) if evaluators == [cls] else None
 
 
 def read_description(path: Path) -> Description:
     """The words in the Markdown file ``path``."""
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError) as exc:
         raise DescriptionError(f"{path.name} cannot be read: {exc}") from exc
-    front = re.match(r"---[ \t]*\n(.*?)^---[ \t]*(?:\n|\Z)", text, re.S | re.M)
-    if front is None and re.match(r"---[ \t]*\n", text):
-        raise DescriptionError(f"{path.name}, line 1: a second line --- must end what this starts")
-    lead, *sections = re.split(r"^##[ \t]+", text[front.end() :] if front else text, flags=re.M)
-    paragraphs = [each.strip() for each in re.split(r"\n[ \t]*\n", lead)]
-    summary = next((each for each in paragraphs if each and not each.startswith("#")), None)
+    front = re.match(r"\s*---[ \t]*\n(.*?)^---[ \t]*(?:\n|\Z)", text, re.S | re.M)
+    if front is None and (start := re.match(r"\s*---[ \t]*\n", text)):
+        line = start[0].count("\n")
+        raise DescriptionError(
+            f"{path.name}, line {line}: a second line --- must end what this starts"
+        )
+    body = re.sub(r"\A\s*#[ \t].*", "", text[front.end() :] if front else text)  # a title there
+    lead, *sections = re.split(r"^##?[ \t]+", body, flags=re.M)
+    summary = next(filter(None, map(str.strip, re.split(r"\n[ \t]*\n", lead))), None)
     applicability = None
     for section in sections:
-        heading, _, body = section.partition("\n")
+        heading, _, under = section.partition("\n")
         if heading.strip().lower() == "applicability":
-            applicability = body.strip() or None
-    title, labels, said, at = _front(path.name, front[1] if front else "")
+            applicability = under.strip() or None
+    # as many lines before it as in the file, so that a mistake is said with its line there
+    yaml_text = "\n" * text.count("\n", 0, front.start(1)) + front[1] if front else ""
+    title, labels, said, at = _front(path.name, yaml_text)
     return Description(
         path, title, labels, said, summary and " ".join(summary.split()), applicability, at
     )
@@ -162,15 +175,15 @@ type _Front = tuple[
 
 
 def _front(file: str, text: str) -> _Front:
-    """The title, labels and lines in the YAML ``text``, which starts in the second line of
-    ``file``, and the line each name is in."""
+    """The title, labels and lines in the YAML ``text`` of ``file``, and the line each name is
+    in."""
     title: str | None = None
     labels: dict[str, tuple[str, ...]] = {}
     said: dict[str, dict[str, str]] = {}
     at: dict[tuple[str, str], int] = {}
 
     def fail(node: yaml.Node, message: str) -> DescriptionError:
-        return DescriptionError(f"{file}, line {node.start_mark.line + 2}: {message}")
+        return DescriptionError(f"{file}, line {node.start_mark.line + 1}: {message}")
 
     def entries(node: yaml.Node, what: str) -> dict[str, tuple[yaml.Node, yaml.Node]]:
         if isinstance(node, yaml.ScalarNode) and not node.value:
@@ -194,8 +207,11 @@ def _front(file: str, text: str) -> _Front:
     try:
         root = yaml.compose(text, yaml.SafeLoader)
     except yaml.MarkedYAMLError as exc:
-        where = f", line {exc.problem_mark.line + 2}" if exc.problem_mark else ""
-        raise DescriptionError(f"{file}{where}: {exc.problem or exc}") from exc
+        where = f", line {exc.problem_mark.line + 1}" if exc.problem_mark else ""
+        raise DescriptionError(
+            f"{file}{where}: {exc.problem or exc}; put a text that holds ': ' or starts with a "
+            "special character in quotes"
+        ) from exc
     except yaml.YAMLError as exc:
         raise DescriptionError(f"{file}: {exc}") from exc
     for section, (key, value) in entries(root, "the front matter").items() if root else ():
@@ -210,7 +226,7 @@ def _front(file: str, text: str) -> _Front:
             said[section] = {}
             for name, (written, words) in entries(value, section).items():
                 said[section][name] = line(words, f"{section}.{name}")
-                at[section, name] = written.start_mark.line + 2
+                at[section, name] = written.start_mark.line + 1
         else:
             known = ", ".join(("title", "labels", *SECTIONS))
             raise fail(key, f"{section!r} is none of {known}")

@@ -264,5 +264,7 @@ of the metrics are recorded when a study starts. Changing the file changes no re
 `version` and does not keep a study from resuming. A mistake in it, such as a name the class does not
 have, is a warning when a study starts and an error in k4OptHub.
 
-If a file holds several evaluators, its description is not used. Classes whose name starts with `_`, such
-as a shared base, do not count.
+Put a text in quotes if it holds `: ` or ` #`, or starts with a special character such as `%` or `*`.
+
+If a file holds several evaluators, its description is not used, which is a warning too. Classes whose
+name starts with `_`, such as a shared base, do not count.

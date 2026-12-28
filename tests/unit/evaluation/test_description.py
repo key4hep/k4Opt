@@ -97,9 +97,34 @@ def test_every_part_may_be_left_out(tmp_path: Path, words: str) -> None:
     assert (found.title, found.summary, found.applicability) == (None, None, None)
 
 
+@pytest.mark.parametrize("before", ["\ufeff", "\n \n"])
+def test_what_an_editor_leaves_before_the_front_matter_does_not_hide_it(
+    tmp_path: Path, before: str
+) -> None:
+    cls = load_evaluator(write(tmp_path, before + WORDS.replace("  hits:", "  x:")))
+    words = description_of(cls)
+    assert words is not None and words.title == "Energy resolution"
+    (mistake,) = words.mistakes(cls)
+    assert f"line {6 + before.count(chr(10))}: Resolution has no collection 'x'" in mistake
+
+
+def test_headings_are_no_part_of_the_texts(tmp_path: Path) -> None:
+    text = "# Energy\nHalf of the events.\n\n## Applicability\nAny.\n\n# Method\nLong.\n"
+    words = description_of(load_evaluator(write(tmp_path, text)))
+    assert words is not None
+    assert (words.summary, words.applicability) == ("Half of the events.", "Any.")
+
+
+def test_a_pattern_also_covers_names_the_class_lists(tmp_path: Path) -> None:
+    cls = load_evaluator(write(tmp_path, "---\ncollections: {hi*: Hits}\n---\n"))
+    words = description_of(cls)
+    assert words is not None and words.mistakes(cls) == []
+
+
 def test_a_file_describes_the_only_evaluator_beside_it(tmp_path: Path) -> None:
     other = CLASS + "\n\nclass Other(Resolution):\n    pass\n"
-    assert description_of(load_evaluator(write(tmp_path, WORDS, other))) is None
+    with pytest.raises(DescriptionError, match=r"not used: .* evaluators \(Resolution, Other\)"):
+        description_of(load_evaluator(write(tmp_path, WORDS, other)))
     alone = write(tmp_path, WORDS)
     Path(alone.partition(":")[0]).with_suffix(".md").unlink()
     assert description_of(load_evaluator(alone)) is None
@@ -114,7 +139,7 @@ def test_a_file_describes_the_only_evaluator_beside_it(tmp_path: Path) -> None:
             "line 8: Resolution has no setting 'n_bootstrap'; did",
         ),
         ("  constant_term:", "  x:", "line 11: Resolution has no metric 'x'; end a name that"),
-        ("  hits:", "  h*:", "line 6: Resolution has no collection 'h*'"),
+        ("  hits:", "  x*:", "line 6: Resolution has no collection 'x*'"),
         ("energies:", "energy:", "line 4: Resolution has no input 'energy'; did you mean"),
     ],
 )
@@ -137,7 +162,7 @@ def test_a_name_the_class_does_not_have_is_a_mistake(
         ("  hits: Hits", "  hits:", "line 6: collections.hits must be a text"),
         ("  hits: Hits", "  - hits", "line 6: collections must be a mapping"),
         ("  resolution_at_*:", "  constant_term:", "line 12: 'constant_term' is there twice"),
-        ("title: Energy", "title: Energy: ", "line 2: mapping values are not allowed"),
+        ("title: Energy", "title: Energy: ", "line 2: mapping values are not .* in quotes"),
         ("---\n#", "#", "line 1: a second line --- must end what this starts"),
     ],
 )
