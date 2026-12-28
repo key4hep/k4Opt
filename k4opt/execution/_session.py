@@ -54,7 +54,7 @@ from k4opt.execution._binding import (
     _context,
     _edits,
     _evaluator_data,
-    check_searched,
+    check_study_values,
     implementations_of,
 )
 from k4opt.execution._conditions import StageContext
@@ -593,8 +593,9 @@ class EvaluationSession:
         ``expect`` is the problem the caller read from the file before (a study's): the file must
         still say it, to the letter (:func:`~k4opt.problem.models.same_problem`), which is checked
         once it is read again, before any of its code is imported or anything runs.
-        ``domains`` and ``fixed`` are the search domains and held values of a study, at whose
-        edges the reconstructions are dry-run when the session opens (with the parameters'
+        ``domains`` and ``fixed`` are the search domains and held values of a study, which the
+        settings of the evaluators must take (:func:`check_study_values`) and at whose edges the
+        reconstructions are dry-run when the session opens (with the parameters'
         defaults for the rest); without ``domains``, the candidates are anyone's, and a
         reconstruction a parameter reaches is dry-run with each candidate's values instead.
         ``inputs`` maps a stage of a sample,
@@ -654,7 +655,9 @@ class EvaluationSession:
             catalog=problem.catalog,
             judgings=judgings,
         )
-        check_searched(spec, binding.evaluators, domains or {})
+        if domains is not None:  # a study: without, each candidate is checked as it comes
+            held = {**problem.defaults, **(fixed or {})}
+            check_study_values(spec, binding.evaluators, domains, held)
         for sample in binding.contexts:
             given = {task.name for task in supplied if task.sample == sample}
             targets = binding.targets[sample]

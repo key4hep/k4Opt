@@ -276,3 +276,25 @@ def test_an_integer_range_must_hold_only_what_a_literal_lists(problem_file: Path
         EvaluationSession.open(path, classes, domains={"layers": Domain(range=(1, 4))})
     for domain in (Domain(range=(1, 2)), Domain(values=(1, 4))):
         EvaluationSession.open(path, classes, domains={"layers": domain}).close()
+
+
+def test_a_value_a_study_does_not_search_must_be_one_the_setting_takes(problem_file: Path) -> None:
+    class Layered(AtEnergies):
+        layers: int = Setting(1, min=1)
+
+    path = with_binding(problem_file)
+    doc = yaml.safe_load(path.read_text())
+    doc["parameters"]["layers"] = {
+        "type": "integer",
+        "default": 0,
+        "targets": {"evaluators": {"test.at_energies": "layers"}},
+    }
+    path.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    classes = [cell_count(), Layered]
+    domains = {RADIUS: Domain(range=(400.0, 500.0))}
+    said = r"parameters\.layers: the study keeps it at 0, but .* must be at least 1, got 0"
+    for fixed in ({}, {"layers": 0}):  # by its default, or as the study says
+        with pytest.raises(EvaluationContractError, match=said):
+            EvaluationSession.open(path, classes, domains=domains, fixed=fixed)
+    EvaluationSession.open(path, classes, domains=domains, fixed={"layers": 2}).close()
+    EvaluationSession.open(path, classes).close()  # no study: the candidate gives the value

@@ -331,3 +331,19 @@ def test_a_literal_lists_no_float() -> None:
 
     with pytest.raises(EvaluationContractError, match="a setting cannot be"):
         declared_settings(Halves)
+
+
+def test_a_declaration_that_is_incomplete_or_wrong_is_named() -> None:
+    class Bare(Evaluator):
+        windows: Mapping  # type: ignore[type-arg]
+
+    with pytest.raises(EvaluationContractError, match=r"Bare\.windows: a setting cannot be"):
+        declared_settings(Bare)
+
+    for wrong in ([1], "1", True, math.inf):
+
+        class Limited(Evaluator):
+            cut: float = Setting(min=wrong)  # type: ignore[arg-type]
+
+        with pytest.raises(EvaluationContractError, match=r"Limited\.cut: min must be a number"):
+            declared_settings(Limited)

@@ -79,7 +79,8 @@ A subclass has the settings of its base. To change one that has a unit or limits
 `Setting(...)` again.
 
 k4opt checks the settings before anything runs. A study whose parameter would go beyond a limit does
-not start.
+not start. Limits are compared after the conversion to `unit`, so a value exactly at a limit may be
+refused if it was given in another unit: π/6 rad is 29.999999999999996 deg.
 
 ## Methods
 

@@ -118,7 +118,7 @@ def test_a_malformed_proposal_is_not_a_rejected_candidate(
     report = run(problem, tmp_path / "s", 3, evaluators=[candidate_check()])
     assert [t.status for t in report.trials] == ["rejected", "malformed", "valid"]
     rejected, malformed, _ = report.trials
-    assert rejected.message == "test.candidate_check: this evaluator cannot measure 250.0"
+    assert rejected.message == "test.candidate_check: this evaluator cannot measure 250"
     assert rejected.candidate == {RADIUS: 250.0}  # a candidate of the study, which it refused
     assert malformed.candidate == {} and "is not one of" in (malformed.message or "")
 

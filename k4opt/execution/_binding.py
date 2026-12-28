@@ -36,6 +36,7 @@ from k4opt.evaluation import (
     EvaluationContractError,
     Evaluator,
     EvaluatorLoadError,
+    Scalar,
     check_bound,
     collection_names,
     collections_stage,
@@ -279,29 +280,37 @@ def _values(parameter: Parameter) -> type:
     return int if all(isinstance(choice, int) for choice in choices) else float
 
 
-def check_searched(
-    spec: ProblemSpec, evaluators: Sequence[_Bound], domains: Mapping[str, Domain]
+def check_study_values(
+    spec: ProblemSpec,
+    evaluators: Sequence[_Bound],
+    domains: Mapping[str, Domain],
+    held: Mapping[str, Scalar],
 ) -> None:
-    """Raise :class:`EvaluationContractError` if a study would search values, those of
-    ``domains`` by parameter, that a setting they are given to does not take, such as one beyond
-    its limits: found before anything runs, not at the first candidate that gets there."""
+    """Raise :class:`EvaluationContractError` if a study gives a setting a value it does not take,
+    such as one beyond its limits: one of the ``domains`` it searches, or the value of a parameter
+    it does not search, in ``held`` (by parameter). Found before anything runs, not at the first
+    candidate that gets there."""
     of = {bound.entry.binding: bound for bound in evaluators}
     for parameter, destination in spec.destinations:
-        if parameter.name not in domains or not isinstance(destination, SettingDestination):
+        if not isinstance(destination, SettingDestination):
             continue
+        name, unit = parameter.name, parameter.unit
         setting = declared_settings(of[destination.evaluator].implementation)[destination.setting]
-        domain = domains[parameter.name]
-        tried: Iterable[Json] = domain.edges
-        if setting.choices and domain.range is not None:  # integers: each one between them, too
+        tried: Iterable[Json]
+        if (domain := domains.get(name)) is None:
+            tried = [held[name]] if name in held else []
+        elif setting.choices and domain.range is not None:  # integers: each one between them, too
             low, high = domain.range
             tried = range(int(low), int(high) + 1)  # ends at the first that is no choice
+        else:
+            tried = domain.edges
         for value in tried:
-            unit = parameter.unit
             try:
                 setting.read(value if unit is None else {"value": value, "unit": unit}, "settings")
             except EvaluationContractError as exc:
+                does = "keeps it at" if domain is None else "tries"
                 raise EvaluationContractError(
-                    f"parameters.{parameter.name}: the study tries {value}"
+                    f"parameters.{name}: the study {does} {value}"
                     f"{'' if unit is None else f' {unit}'}, but of evaluator "
                     f"{destination.evaluator!r} {exc}"
                 ) from None

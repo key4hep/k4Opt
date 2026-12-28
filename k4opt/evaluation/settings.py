@@ -198,7 +198,7 @@ def _is_supported(kind: Any) -> bool:
     if origin is tuple:
         return len(args) == 2 and args[1] is Ellipsis and _is_scalar(args[0])
     if origin is Mapping:
-        return args[0] is str and _is_scalar(args[1])
+        return len(args) == 2 and args[0] is str and _is_scalar(args[1])
     return _is_scalar(kind)
 
 
@@ -262,7 +262,7 @@ def _spec(label: str, field: dataclasses.Field[Any], kind: Any) -> SettingSpec:
     if unit is not None and (not _number_type(kind) or typing.get_origin(kind) is Mapping):
         raise EvaluationContractError(f"{at}: only a float, or a tuple of them, has a unit")
     for name, limit in said.items():
-        if not _holds_numbers(limit) or not math.isfinite(limit):
+        if type(limit) not in (int, float) or not math.isfinite(limit):
             raise EvaluationContractError(f"{at}: {name} must be a number, got {limit!r}")
     if said and not (_number_type(kind) or kind is int or int in typing.get_args(kind)):
         raise EvaluationContractError(f"{at}: only a number has limits")
