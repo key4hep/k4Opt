@@ -10,8 +10,9 @@ k4opt optimize --help
 ```
 
 Before running a study, `k4opt explain` says what it will do and how many simulations it runs at
-most. For a single candidate, `k4opt evaluate STUDY --dry-run` shows what each stage would be run
-with, without running anything.
+most. `k4opt optimize STUDY --dry-run` then checks that it can start here: its geometry, evaluators,
+settings and software. For a single candidate, `k4opt evaluate STUDY --dry-run` shows what each
+stage would be run with. Neither runs anything.
 
 ## When something fails
 
