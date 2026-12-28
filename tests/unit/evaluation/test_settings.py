@@ -476,7 +476,7 @@ def test_a_base_that_keeps_k4opt_from_its_subclasses_is_refused() -> None:
         def __init_subclass__(cls) -> None:
             pass
 
-    its = {"name": "demo.x", "version": "1", "evaluate": lambda self, request: {}}
+    its = {"name": "demo.x", "version": "1", "evaluate": lambda self: {}}
     with pytest.raises(EvaluationContractError, match=r"must call super\(\)\.__init_subclass__"):
         check_class(type("Listed", (Registry,), its))
 

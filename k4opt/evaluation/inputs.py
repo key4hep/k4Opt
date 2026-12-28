@@ -171,6 +171,11 @@ class Input[R]:
     about: str | None = None
 
     def __set_name__(self, owner: type, name: str) -> None:
+        if self.name not in ("", name):  # it would read what the problem gives the last one
+            raise EvaluationContractError(
+                f"{owner.__qualname__}.{name} is the same object as the input {self.name}: write "
+                f"{type(self).__name__}(...) again for each input"
+            )
         self.name = name
 
     @overload

@@ -271,8 +271,8 @@ def test_stage_errors(
         ),
         (
             lambda d: d["evaluators"][SHOWER].pop("stage"),
-            "samples.gamma: is measured by no evaluator; list it in the samples of one, have a "
-            "role read one of its stages, or remove it",
+            "samples.gamma: is measured by no evaluator; list it in the samples of one, have an "
+            "input read one of its stages, or remove it",
         ),
     ],
 )

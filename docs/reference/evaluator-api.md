@@ -146,7 +146,7 @@ What `self` offers besides inputs and settings:
 | --- | --- |
 | `self.workdir` | The directory to write files in; only in `evaluate`. |
 | `self.seed` | The seed of the sample it measures; 0 if it measures the candidate, or the problem gives the file. |
-| `self.data["calibration"]` | The path of a file the problem gives under `data:`; only in `evaluate`. |
+| `self.data["calibration"]` | The path of a file the problem gives under `data:`. |
 | `self.invalid("why", result)` | Ends the evaluation as `invalid`: it ran, but the candidate gives no usable measurement. `result` is optional: whatever `evaluate` could have returned, kept for you to look at. |
 | `self.fail("why")` | Ends the evaluation as `failed`: something went wrong (a bad file, an unexpected event). |
 

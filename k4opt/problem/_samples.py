@@ -423,7 +423,7 @@ def _check_sample(
     if not evaluators and not read:
         raise _fail(
             where,
-            "is measured by no evaluator; list it in the samples of one, have a role read one of "
+            "is measured by no evaluator; list it in the samples of one, have an input read one of "
             "its stages, or remove it",
         )
     used: set[str] = set()

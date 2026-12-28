@@ -7,7 +7,9 @@ the session refused the evaluator, so a record holds up only where a live evalua
 
 from __future__ import annotations
 
+import dataclasses
 import json
+import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -17,16 +19,26 @@ import pytest
 import yaml
 
 from k4opt.evaluation import (
+    Declaration,
     EvaluationContractError,
     Evaluator,
     Events,
     Result,
+    Results,
     Returned,
     Setting,
     load_evaluator,
 )
 from k4opt.execution import EvaluationSession
-from k4opt.problem import Constraint, Criteria, Objective
+from k4opt.problem import (
+    Constraint,
+    Criteria,
+    EvaluatorSpec,
+    Objective,
+    Reference,
+    parse_problem,
+)
+from k4opt.problem.contract import check_entries
 from k4opt.problem.plan import Judging
 from k4opt.record import CheckedRecord, RecordError
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
@@ -219,3 +231,29 @@ def test_a_metric_without_a_unit_is_refused_when_a_study_opens_and_the_message_s
         EvaluationSession.open(problem_file, [Free], judgings=[judging])
     assert f"add metrics = {{{ECHO!r}: '<unit>'}} to its class" in str(refused.value)
     EvaluationSession.open(problem_file, [Free]).close()
+
+
+@pytest.mark.parametrize(
+    ("inputs", "entry", "message"),
+    [
+        (
+            {"events": Events("simulation")},
+            {"roles": {"events": (Reference("gamma", stage="simulation"),)}},
+            "it measures each sample on its own: replace inputs: by stage: simulation and samples:",
+        ),
+        ({}, {"roles": {"a": (Reference(evaluator="b"),)}}, "remove inputs: from its entry"),
+        (
+            {"events": Events("simulation"), "size": Results()},
+            {"stage": "simulation", "samples": ("gamma",)},
+            "say what each reads under inputs: in its entry, instead of stage: and samples:",
+        ),
+    ],
+)
+def test_inputs_the_problem_names_otherwise_than_the_class_reads_them(
+    doc: dict[str, Any], inputs: dict[str, Any], entry: dict[str, Any], message: str
+) -> None:
+    its = {"name": "demo.it", "version": "1", "evaluate": lambda self: {}} | inputs
+    declared = {"it": Declaration.of(type("It", (Evaluator,), its))}
+    spec = dataclasses.replace(parse_problem(doc), evaluators=(EvaluatorSpec("it", **entry),))
+    with pytest.raises(EvaluationContractError, match=re.escape(message)):
+        check_entries(spec, declared, EvaluationContractError)

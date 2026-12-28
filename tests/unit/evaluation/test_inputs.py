@@ -150,6 +150,16 @@ def test_nothing_is_read_before_there_is_a_candidate() -> None:
             getattr(Hit(), name)
 
 
+def test_an_input_is_of_one_name() -> None:
+    shared = Results(metrics={YIELD: "1"})
+    type("First", (Evaluator,), {"signal": shared})
+    type("Second", (Evaluator,), {"signal": shared})
+    with pytest.raises(EvaluationContractError, match=r"background is the same object as the inp"):
+        type("Third", (Evaluator,), {"background": shared})
+    with pytest.raises(EvaluationContractError, match=r"_a: the name of an input cannot begin"):
+        type("Hidden", (Evaluator,), {"_a": Results()})
+
+
 def test_an_input_cannot_be_changed() -> None:
     with pytest.raises(AttributeError):
         Hit().events = 3  # type: ignore[assignment]

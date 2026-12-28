@@ -39,6 +39,18 @@ def check_entries(
                 f"evaluator {name!r}: the problem expects version {entry.version!r} of "
                 f"{declaration.name}, but its class declares {version!r}"
             )
+        if entry.roles and not declaration.roles:
+            fix = "remove inputs: from its entry"
+            if stage is not None:
+                fix = f"it measures each sample on its own: replace inputs: by stage: {stage} and "
+                fix += "samples:"
+            raise error(f"evaluator {name!r} has no inputs the problem names; {fix}")
+        if declaration.roles and not entry.roles:
+            instead = "" if entry.stage is None else ", instead of stage: and samples:"
+            raise error(
+                f"evaluator {name!r} has the inputs {', '.join(declaration.roles)}; say what each "
+                f"reads under inputs: in its entry{instead}"
+            )
         if stage != entry.stage:
             if entry.stage is None:
                 fix = f"add stage: {stage} to its entry in the problem"
@@ -47,15 +59,6 @@ def check_entries(
             else:
                 fix = f"it reads {stage!r}, not {entry.stage!r}"
             raise error(f"evaluator {name!r} does not read the stage the problem says: {fix}")
-        if entry.roles and not declaration.roles:
-            raise error(
-                f"evaluator {name!r} has no inputs the problem names; remove inputs: from its entry"
-            )
-        if declaration.roles and not entry.roles:
-            raise error(
-                f"evaluator {name!r} has the inputs {', '.join(declaration.roles)}; say what each "
-                "reads under inputs: in its entry"
-            )
 
 
 def check_bindings(

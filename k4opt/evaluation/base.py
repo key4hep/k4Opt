@@ -51,7 +51,7 @@ from k4opt.evaluation.errors import (
     EvaluationFailed,
     EvaluationInvalid,
 )
-from k4opt.evaluation.inputs import Events, given
+from k4opt.evaluation.inputs import Events, given, is_name
 from k4opt.evaluation.results import Returned
 
 
@@ -148,6 +148,10 @@ def _check_inputs(cls: type, own: Mapping[str, object]) -> None:
             raise EvaluationContractError(
                 f"{label}.{name}: {name} is k4opt's own; give the input another name"
             )
+        if not is_name(name):
+            raise EvaluationContractError(
+                f"{label}.{name}: the name of an input cannot begin with an underscore"
+            )
         if name in own:
             raise EvaluationContractError(
                 f"{label}.{name} is an input and no setting: leave out its type"
@@ -220,8 +224,8 @@ class Evaluator:
         The type, unit and limits of each setting are checked already: this is for rules beyond
         them, such as one setting that must be below another. It is called in the session's own
         process and without a time limit, so keep it to inexpensive checks of the settings and of
-        what the inputs are: their number, names, events, seeds and sample properties. Files and
-        values exist only in ``evaluate()``."""
+        what the inputs are: their number, names, events, seeds and sample properties. Their files
+        and values exist only in ``evaluate()``."""
 
     def extra_metrics(self) -> Mapping[str, str | Metric]:
         """More ``{metric: unit}``, for metrics whose names depend on the settings, such as a
