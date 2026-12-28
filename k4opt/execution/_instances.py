@@ -86,14 +86,15 @@ def _identity(declared: _Declared) -> dict[str, object]:
 
 @dataclass(frozen=True, slots=True)
 class _Bound:
-    """A binding of the problem: its entry and what the class given for it declared when the
-    session bound them."""
+    """A binding of the problem, resolved once, when the session bound it: its entry, what the
+    class given for it declared, and what follows from both for every candidate."""
 
     entry: EvaluatorSpec
     declared: _Declared
     # the class's declaration, with the metrics the settings of the entry add (metrics_for): what
-    # the record says, and the same for every candidate
+    # the record says
     declaration: Declaration
+    collections: Mapping[str, str]  # the collection each role reads, defaults included
 
     @property
     def implementation(self) -> type[EvaluatorProtocol]:

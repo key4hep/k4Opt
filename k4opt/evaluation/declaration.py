@@ -27,7 +27,8 @@ from __future__ import annotations
 import inspect
 import keyword
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -283,25 +284,70 @@ def metric_units(
     return None if declared is None else {key: metric.unit for key, metric in declared.items()}
 
 
+class _Watched(Mapping[str, object]):
+    """The settings of a binding as ``metrics_for`` gets them: ``varied`` are those a parameter
+    sets, each with its parameter. Reading one is noted (``read``), also where the evaluator
+    catches the error or reads a copy, and refused. The values are copies: changing one changes no
+    default of the evaluator."""
+
+    def __init__(
+        self,
+        settings: Mapping[str, object],
+        varied: Mapping[str, str],
+        read: dict[str, None] | None = None,
+    ) -> None:
+        self._settings, self._varied = deepcopy({**settings, **varied}), varied
+        self.read = {} if read is None else read
+
+    def __getitem__(self, key: str) -> object:
+        if key in self._varied:
+            self.read[key] = None
+            raise EvaluationContractError(f"{key} has no value before a candidate")
+        return self._settings[key]
+
+    def __deepcopy__(self, memo: object) -> _Watched:
+        return _Watched(self._settings, self._varied, self.read)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._settings)
+
+    def __len__(self) -> int:
+        return len(self._settings)
+
+
 def declared_metrics(
-    evaluator: object, settings: Mapping[str, object] | None = None
+    evaluator: object,
+    settings: Mapping[str, object] | None = None,
+    varied: Mapping[str, str] | None = None,
 ) -> dict[str, Metric] | None:
-    """The metrics of :func:`metric_units`, each with what ``evaluator`` says it is."""
+    """The metrics of :func:`metric_units`, each with what ``evaluator`` says it is. ``varied``
+    holds the settings that parameters set, each with its parameter: ``metrics_for`` may not read
+    one, since what a binding measures must be the same for every candidate."""
     declared = getattr(evaluator, "metrics", None)
     units = None if declared is None else _units(declared, "metrics")
     more = getattr(evaluator, "metrics_for", None)
     if settings is None or more is None:
         return units
+    watched = _Watched(settings, varied or {})
+    extra: dict[str, Metric] = {}
+    failed = None
     try:
-        declared_more = more(settings)
-    except K4OptError:
-        raise
+        extra = _units(more(watched), "metrics_for")  # which reads it: it may be a lazy mapping
     except Exception as exc:
+        failed = exc
+    if watched.read:
+        read = ", ".join(f"{key!r}, which {(varied or {})[key]} sets" for key in watched.read)
+        raise EvaluationContractError(
+            f"metrics_for reads the setting {read}: every candidate must be measured by the same "
+            "metrics. Give the setting one value in the problem, or do not read it there"
+        )
+    if isinstance(failed, K4OptError):
+        raise failed
+    if failed is not None:
         cls = evaluator if isinstance(evaluator, type) else type(evaluator)
         raise EvaluationContractError(
-            f"{cls.__qualname__}.metrics_for() failed: {raised(exc, cls)}"
-        ) from exc
-    extra = _units(declared_more, "metrics_for")
+            f"{cls.__qualname__}.metrics_for() failed: {raised(failed, cls)}"
+        ) from failed
     if clash := sorted(extra.keys() & (units or {})):
         raise EvaluationContractError(
             f"metrics_for declares {', '.join(clash)}, which metrics declares already"
@@ -475,16 +521,20 @@ class Declaration:
 
     @classmethod
     def of(
-        cls, implementation: object, settings: Mapping[str, object] | None = None
+        cls,
+        implementation: object,
+        settings: Mapping[str, object] | None = None,
+        varied: Mapping[str, str] | None = None,
     ) -> Declaration:
         """What the evaluator class ``implementation`` declares, read without running its code
         (:func:`check_class`), but for ``metrics_for``, which declares the metrics that depend on
-        ``settings`` (those of a binding, defaults included), if given; raises
+        ``settings`` (those of a binding, defaults included), if given, and may read none that a
+        parameter sets (``varied``: :func:`declared_metrics`); raises
         :class:`EvaluationContractError` for a class that is no evaluator or a declaration that
         cannot be read."""
         evaluator: Any = check_class(implementation)
         artifacts = declared_artifacts(evaluator)
-        metrics = declared_metrics(evaluator, settings)
+        metrics = declared_metrics(evaluator, settings, varied)
         return cls(
             evaluator.name,
             evaluator.version,

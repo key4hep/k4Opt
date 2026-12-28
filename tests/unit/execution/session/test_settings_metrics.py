@@ -4,15 +4,16 @@ declared."""
 
 from __future__ import annotations
 
+import copy
+from collections import UserDict
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 
-from k4opt.evaluation import EvaluationContractError
+from k4opt.evaluation import EvaluationContractError, Setting
 from k4opt.execution import EvaluationSession
-from k4opt.problem import CandidateError
 from k4opt.record import CheckedRecord
 from tests.support import simulation
 from tests.support.evaluators import cell_count
@@ -164,32 +165,116 @@ class Length:
         return {"length": 10.0 if request.settings["unit"] == "mm" else 1.0}
 
 
-def test_a_candidate_that_would_change_the_metrics_is_refused(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
+class Quiet(Length):
+    """As ``Length``, but does without the setting where it cannot read it."""
+
+    @classmethod
+    def metrics_for(cls, settings: dict[str, Any]) -> dict[str, str]:
+        try:
+            return super().metrics_for(settings)
+        except Exception:
+            return {"length": "mm"}
+
+
+class Copying(Quiet):
+    """As ``Quiet``, but reads a copy of the settings."""
+
+    @classmethod
+    def metrics_for(cls, settings: dict[str, Any]) -> dict[str, str]:
+        return super().metrics_for(copy.deepcopy(settings))
+
+
+class ShallowlyCopying(Quiet):
+    @classmethod
+    def metrics_for(cls, settings: dict[str, Any]) -> dict[str, str]:
+        return super().metrics_for(copy.copy(settings))
+
+
+class Lazy(Length):
+    """Returns a mapping that reads the setting only when a unit is asked of it."""
+
+    @classmethod
+    def metrics_for(cls, settings: dict[str, Any]) -> Any:
+        class Units(UserDict[str, str]):
+            def __getitem__(self, metric: str) -> str:
+                return Quiet.metrics_for(settings)[metric]
+
+        return Units(length="")
+
+
+@pytest.mark.parametrize("evaluator", [Length, Quiet, Copying, ShallowlyCopying, Lazy])
+@pytest.mark.parametrize("declared", ["mm", str])  # with a default, or for a parameter to give
+def test_metrics_that_would_change_from_candidate_to_candidate_are_refused_at_the_start(
+    problem_file: Path, evaluator: type[Length], declared: Any
 ) -> None:
-    # a parameter sets the setting metrics_for reads: the metric would be recorded in the unit
-    # declared when the session opened, whatever the candidate measures it in
     doc = yaml.safe_load(problem_file.read_text())
     doc["evaluators"]["test.length"] = {}
-    doc["parameters"]["unit"] = {
+    doc["parameters"]["length_unit"] = {
         "type": "categorical",
         "choices": ["mm", "cm"],
-        "default": "mm",
         "targets": {"evaluators": {"test.length": "unit"}},
     }
     problem_file.write_text(yaml.safe_dump(doc), encoding="utf-8")
-    with EvaluationSession.open(problem_file, [cell_count(), Length]) as session:
-        kept = session.evaluate(
-            {RADIUS: 450.0, "unit": "mm"}, tmp_path / "a", statistics(session.spec)
+    varied = type("Varied", (evaluator,), {"settings": {"unit": declared}})
+    said = (
+        "evaluator 'test.length': metrics_for reads the setting 'unit', which "
+        "parameters.length_unit sets: every candidate must be measured by the same metrics"
+    )
+    with pytest.raises(EvaluationContractError, match=said):
+        EvaluationSession.open(problem_file, [cell_count(), varied])
+
+
+def test_a_parameter_may_set_what_metrics_for_does_not_read(
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    class Scaled(AtEnergies):
+        settings = {"energies": [10.0], "scale": float}
+
+    path = with_binding(problem_file)
+    doc = yaml.safe_load(path.read_text())
+    doc["parameters"]["scale"] = {
+        "type": "continuous",
+        "targets": {"evaluators": {"test.at_energies": "scale"}},
+    }
+    path.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    with EvaluationSession.open(path, [cell_count(), Scaled]) as session:
+        outcome = session.evaluate(
+            {RADIUS: 450.0, "scale": 2.0}, tmp_path / "a", statistics(session.spec)
         )
-        assert kept.summary["status"] == "valid"
-        with pytest.raises(
-            CandidateError, match=r"'test.length' would measure other metrics .*length"
-        ):
-            session.evaluate(
-                {RADIUS: 450.0, "unit": "cm"}, tmp_path / "b", statistics(session.spec)
-            )
-    assert not (tmp_path / "b").exists()  # refused before anything of it was made
+    assert outcome.summary["status"] == "valid"
+
+
+@pytest.mark.parametrize("copied", [copy.deepcopy, copy.copy, lambda settings: settings])
+def test_metrics_for_may_change_the_values_it_gets(
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, copied: Any
+) -> None:
+    class Sorting(AtEnergies):
+        settings = {"energies": [20, 10]}
+
+        @classmethod
+        def metrics_for(cls, settings: dict[str, Any]) -> dict[str, str]:
+            energies = copied(settings)["energies"]
+            energies.sort()
+            return {label(e): "%" for e in energies}
+
+    doc = yaml.safe_load(problem_file.read_text())
+    doc["evaluators"]["test.at_energies"] = {}
+    problem_file.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    with EvaluationSession.open(problem_file, [cell_count(), Sorting]) as session:
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    assert outcome.summary["status"] == "valid"
+    assert Sorting.settings == {"energies": [20, 10]}
+
+
+def test_a_missing_setting_is_said_before_metrics_for_misses_it(problem_file: Path) -> None:
+    class Needed(AtEnergies):
+        settings = {"energies": Setting(list, about="Energies to report at"), "cut": 1.0}
+
+    doc = yaml.safe_load(problem_file.read_text())
+    doc["evaluators"]["test.at_energies"] = {}
+    problem_file.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    with pytest.raises(EvaluationContractError, match=r"missing .*energies.*Energies to report"):
+        EvaluationSession.open(problem_file, [cell_count(), Needed])
 
 
 class Optional:

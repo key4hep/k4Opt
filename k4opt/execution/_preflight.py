@@ -29,12 +29,11 @@ from k4opt.evaluation import (
     EvaluationInvalid,
     EvaluationRequest,
     check_settings,
-    collection_names,
     with_defaults,
 )
 from k4opt.execution._binding import _Binding
 from k4opt.execution._conditions import StageContext
-from k4opt.execution._instances import _check_unchanged
+from k4opt.execution._instances import _Bound, _check_unchanged
 from k4opt.execution._reconstruction import DryRuns, try_candidate
 from k4opt.execution._stages import check_stages
 from k4opt.execution.errors import InfrastructureLossError, as_loss
@@ -100,8 +99,8 @@ def _preflight(
 
     Checks that each evaluator class declares what it did when the session bound it, the stages
     of each sample that its level runs with what the candidate sets in them, complete (a stage
-    the problem defines is checked as a whole when the session opens), the settings of each
-    evaluation, with what the candidate sets in them, and its collections; then calls
+    the problem defines is checked as a whole when the session opens), and the settings of each
+    evaluation, with what the candidate sets in them; then calls
     each evaluator class's ``check`` once with the request its evaluation would get for this
     candidate (its settings and collections resolved, the events, seed and properties of its
     sample; no roles, since nothing exists yet for them to read), in plan order, up to the first
@@ -141,7 +140,6 @@ def _preflight(
         _check_unchanged(bound)  # the requests are made from what the class declares
         entry, cls = entries[task], bound.implementation
         check_settings(cls, with_defaults(cls, entry.settings))
-        collection_names(cls, entry.collections)
     requests = {}
     for task, bound in planned:
         context = None if task.sample is None else contexts[task.sample]
@@ -149,7 +147,7 @@ def _preflight(
         requests[task] = _request(
             context,
             entries[task],
-            bound.implementation,
+            bound,
             properties,
             binding.data.get(task.name, FrozenMap({})),
         )
@@ -229,9 +227,9 @@ def _supplied(binding: _Binding, sample: str) -> set[str]:
 def _request(
     context: StageContext | None,
     entry: EvaluatorSpec,
-    evaluator: object = None,
-    properties: Mapping[str, Json] | None = None,
-    data: Mapping[str, Path] | None = None,
+    bound: _Bound,
+    properties: Mapping[str, Json],
+    data: Mapping[str, Path],
 ) -> EvaluationRequest:
     """The request an evaluator receives, for ``check`` and ``evaluate`` alike.
 
@@ -244,10 +242,10 @@ def _request(
     """
     events, seed = (None, None) if context is None else context.conditions(entry.stage)
     return EvaluationRequest(
-        settings=with_defaults(evaluator, entry.settings),
-        collections=collection_names(evaluator, entry.collections),
+        settings=with_defaults(bound.implementation, entry.settings),
+        collections=bound.collections,
         events=events,
         seed=seed,
-        properties=properties or {},
-        data=data or {},
+        properties=properties,
+        data=data,
     )
