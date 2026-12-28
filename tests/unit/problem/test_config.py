@@ -569,7 +569,7 @@ def test_required_takes_true_alone(doc: dict[str, Any], value: object) -> None:
     reject(
         doc,
         f"evaluators.calo.single_particle_shower.required: must be true, got {value!r}; an "
-        "evaluator that no objective, constraint or required evaluator reads is a diagnostic "
+        "evaluator that no objective, constraint or required evaluator reads decides nothing "
         "without it",
     )
 

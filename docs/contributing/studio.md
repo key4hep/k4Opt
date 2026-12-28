@@ -45,7 +45,7 @@ Without `study`, the address is that of the list, and says what is searched, fil
 ## The Hub
 
 `?hub` opens the map of what k4OptHub offers. Its list has a tab for each kind (`?hub&kind=evaluator`) and one search
-for all (`?hub&q=photon`). `?hub=KEY` opens an entry, by the name of an evaluator, the file of a problem or of
+for all (`?hub&q=photon`). `?hub=KEY` opens an entry, by the file and class of an evaluator, the file of a problem or of
 samples, or the directory of a study.
 
 - **Everything comes from `hub.json`**, which [k4OptHub publishes](documentation.md#k4opthub-as-one-file) with each
@@ -70,8 +70,8 @@ samples, or the directory of a study.
   scheme, name it there and give it its colors for the light and the dark theme in `src/styles/schemes.css`.
 - The map of an entry is the map of a study without results, drawn by the same code (`mapOfPlan` in
   `src/map/model.ts`).
-- The links between the two compare names alone: of the evaluator, or of the problem. The code may have changed
-  since. For a published study `src/hub/compare.ts` says whether it has: it compares the path and the checksum of every
+- A published study finds its problem in the Hub by its name alone, so the problem may have changed since, and its
+  evaluators by their code alone. For a published study `src/hub/compare.ts` says whether it has: it compares the path and the checksum of every
   file the run recorded with those the same study file uses in k4OptHub now. The recorded problem says where each input
   was; the content alone never makes a file "the same". A file from outside k4OptHub, such as a steering file of the
   reconstruction, leaves it open. While a file of the run may be any file of k4OptHub, none of them is called added.

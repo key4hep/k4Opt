@@ -25,6 +25,13 @@ What depends on the detector, such as the name of a collection, is given in the 
 from the simulated file, never a constant in the evaluator. So the same evaluator serves another
 detector.
 
+What an evaluator reads and which settings it has, with units, limits and defaults, is on its page in
+Studio, or in the terminal:
+
+```bash
+k4opt evaluator show evaluators/calorimetry/energy_resolution.py:EnergyResolution
+```
+
 ## Check that it applies
 
 An evaluator's documentation states what it assumes of the detector: `calo.energy_resolution`, for

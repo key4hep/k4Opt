@@ -7,7 +7,7 @@ errors, command group and tests. Imports go one way, which a unit test enforces:
 
 ```text
 geometry, ddsim, k4run, software, evaluation      the tools: geometry copies, programs, the evaluator contract
-        └─ problem ─ record ─ execution ─ optimization ─┬─ publication
+        └─ problem ─ record ─ execution ─ optimization ─┬─ publication ─ hub
                                                         └─ visualization
 ```
 
@@ -18,13 +18,14 @@ geometry, ddsim, k4run, software, evaluation      the tools: geometry copies, pr
 | `geometry` | Find the addressable values of a DD4hep compact geometry and write a candidate's copy. |
 | `ddsim`, `k4run` | Run one simulation or reconstruction, with protected options and logs. |
 | `software` | Identify the software a stage runs on, and observe the files it reads. |
-| `evaluation` | The evaluator contract: requests, results, measurements, reading EDM4hep. |
+| `evaluation` | What an evaluator is: its inputs, settings, metrics, description and results; reading EDM4hep. |
 | `problem` | Read and validate problem files; plan a candidate's tasks. |
 | `record` | A candidate's `summary.json`: written, read back and checked. |
 | `execution` | Evaluate candidates: schedule tasks on workers, reuse stages, write records. |
 | `optimization` | Studies: strategies, the ledger, resume, nested levels, reading results back. |
 | `publication` | Portable snapshots of studies, and reading them back. |
 | `visualization` | Plotly figures of studies. |
+| `hub` | What Studio shows of k4OptHub, as one file. |
 
 Shared modules at the top level (`errors`, `fields`, `frozen`, `yamlio`, `xmlio`, `jsonio`,
 `hashing`, `revision`, `workspace`, `usercode`, `credentials`, `program`, `terminal`) serve all
@@ -38,8 +39,9 @@ it shows what they export.
 from what is searched, on which events and by which criteria (the study). One problem serves many
 studies, and their results compare.
 
-**Evaluators are plain classes, and none is built in.** There is no registry and no base class
-requirement. What to measure is a physics decision, and its code lives with the physics: in a
+**Evaluators are small classes, and none is built in.** A class holds what the measurement needs, and
+its words are in a Markdown file beside it, so that editing them changes no result. There is no
+registry. What to measure is a physics decision, and its code lives with the physics: in a
 workspace or in k4OptHub. `k4opt init` writes a small one into a new workspace, as the user's
 own file.
 

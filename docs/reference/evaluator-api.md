@@ -42,14 +42,14 @@ An input is an attribute that says what the evaluator reads. In `evaluate`, it i
 
 ```python
 events = Events("simulation", hits="SimCalorimeterHit")  # self.events: the events of a sample
-energies = Events("simulation", many=True, hits="SimCalorimeterHit")  # several samples
+energies = Events("simulation", many=True, showers="SimCalorimeterHit")  # several samples
 signal = Results(metrics={"efficiency": "1"}, artifacts=("histogram",))  # another evaluator
 geometry = Geometry()  # self.geometry: the path of the candidate's compact file
 ```
 
 | Input | Meaning |
 | --- | --- |
-| `Events(stage, many=False, **collections)` | The events of a stage (`"generation"`, `"simulation"`, `"reconstruction"`). Each collection gets a name and its EDM4hep type without `edm4hep::` (`"SimCalorimeterHit"`), or a link (`"Link<ReconstructedParticle,MCParticle>"`). The problem says what the collection is called in its detector. `Collection(type, default="MCParticles")` makes that optional. |
+| `Events(stage, many=False, **collections)` | The events of a stage (`"generation"`, `"simulation"`, `"reconstruction"`). Each collection gets a name, used once in the class, and its EDM4hep type without `edm4hep::` (`"SimCalorimeterHit"`), or a link (`"Link<ReconstructedParticle,MCParticle>"`). The problem says what the collection is called in its detector. `Collection(type, default="MCParticles")` makes that optional. |
 | `Results(metrics={}, artifacts=(), many=False)` | What another evaluator measured. `metrics` gives the unit you expect of each; another unit is refused before anything runs. |
 | `Geometry()` | The candidate's compact file. |
 

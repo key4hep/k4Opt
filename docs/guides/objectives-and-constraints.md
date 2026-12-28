@@ -52,5 +52,4 @@ constraints:
 
 An evaluator may return metrics that no objective or constraint names. They are recorded with
 every trial and shown by `k4opt study trial`, and a custom strategy can use them, but they never
-decide a candidate's status. The same holds for evaluators that no objective reads: they are
-*diagnostics*. Mark an evaluator `required: true` when its failure must make a candidate invalid.
+decide a candidate's status. The same holds for evaluators that no objective or constraint reads. Mark an evaluator `required: true` when its failure must make a candidate invalid.

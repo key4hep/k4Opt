@@ -9,8 +9,8 @@
 | `failed` | The candidate's own work went wrong: ddsim exited with an error or crashed, a stage wrote no output, a time limit was reached. |
 | `blocked` | An evaluation was not run because something it reads did not succeed. |
 
-Evaluations that no objective or constraint reads, and that are not `required`, are diagnostics:
-their status is recorded but does not decide the candidate's.
+The status of an evaluation that no objective or constraint reads, and that is not `required`, is
+recorded but does not decide the candidate's.
 
 ## Trials
 

@@ -38,7 +38,7 @@ evaluators:
 ```
 
 `inputs` says what each input of the combined evaluator reads: here, the evaluation of a sample.
-The combined evaluator has no `stage`: it runs once per candidate, after its inputs succeeded. If an input
+It runs once per candidate, after its inputs succeeded. If an input
 fails, it is not run (`blocked`).
 
 The study optimizes the rejection against the number of readout channels:
