@@ -16,20 +16,18 @@ from k4opt.evaluation import (
     EvaluationFailed,
     EvaluationInvalid,
     EvaluationRequest,
-    EvaluationResult,
     Evaluator,
+    Mean,
     Quantity,
     Role,
     RoleInput,
     Setting,
-    Status,
     check_settings,
     collection_names,
     declared_artifacts,
     declared_collections,
     declared_roles,
     metric_units,
-    result_from,
     units,
     with_defaults,
 )
@@ -53,7 +51,7 @@ class Counter(Evaluator):
     metrics = {"cells": "1", "rms": "mm"}
 
     def evaluate(self, request: EvaluationRequest) -> Any:
-        return {"cells": [1, 2, 3], "rms": 0.5}
+        return {"cells": Mean([1, 2, 3]), "rms": 0.5}
 
 
 GOOD: dict[str, Any] = {"collection": "C", "n": 3, "scale": 2, "flag": False}
@@ -150,77 +148,6 @@ def test_a_declared_unit_must_be_a_nonblank_string(unit: Any) -> None:
         metric_units(Unitless())
 
 
-def test_returned_values_become_measurements_with_the_declared_units() -> None:
-    evaluator = Counter()
-    result = result_from(evaluator, evaluator.evaluate(EvaluationRequest()))
-    assert result.status is Status.VALID
-    cells, rms = result.measurements
-    assert (cells.metric, cells.unit, cells.value) == ("cells", "1", 2)
-    assert cells.uncertainty == pytest.approx(1 / 3**0.5)  # a list: mean and standard error
-    assert (rms.metric, rms.unit, rms.value) == ("rms", "mm", 0.5)
-    assert rms.uncertainty is None  # a number: just the value
-
-
-def test_an_evaluator_may_read_no_stage() -> None:
-    # the package documentation's example: nothing runs first, so there is no `stage`
-    class Constant(Evaluator):
-        name, version = "demo.constant", "1"
-
-        def evaluate(self, request: EvaluationRequest) -> Any:
-            return {"answer": 42}
-
-    evaluator = Constant()
-    (m,) = result_from(evaluator, evaluator.evaluate(EvaluationRequest())).measurements
-    assert (m.metric, m.value, m.unit) == ("answer", 42, None)
-
-
-def test_an_evaluation_result_is_passed_through() -> None:
-    result = EvaluationResult.invalid("no")
-    assert result_from(Counter(), result) is result
-
-
-@pytest.mark.parametrize("returned", [None, 3, [1, 2], "x"])
-def test_anything_else_is_a_contract_error(returned: Any) -> None:
-    with pytest.raises(EvaluationContractError, match="EvaluationResult or a mapping"):
-        result_from(Counter(), returned)
-
-
-@pytest.mark.parametrize("value", ["a", b"12", {"a": 1}, None, float("nan"), [], [1, float("inf")]])
-def test_unusable_values_are_contract_errors(value: Any) -> None:
-    with pytest.raises(EvaluationContractError):
-        result_from(Counter(), {"cells": value})
-
-
-@pytest.mark.parametrize("cells", [range(1, 4), (n for n in (1, 2, 3)), {1, 2, 3}])
-def test_per_event_values_may_be_any_collection_of_numbers(cells: Any) -> None:
-    measurement = result_from(Counter(), {"cells": cells}).measurements[0]
-    assert (measurement.value, measurement.unit) == (2, "1")
-    assert measurement.uncertainty == pytest.approx(1 / 3**0.5)
-
-
-def test_per_event_values_may_be_a_numpy_array() -> None:
-    np = pytest.importorskip("numpy")
-    measurement = result_from(Counter(), {"cells": np.array([1, 2, 3])}).measurements[0]
-    assert measurement.value == 2 and type(measurement.value) is float
-    passed = result_from(Counter(), {"cells": np.array([1, 2, 3]) > 1}).measurements[0]
-    assert passed.value == 2 / 3 and passed.uncertainty == pytest.approx(0.2)  # an efficiency
-
-
-def test_a_value_that_cannot_be_iterated_after_all_is_a_contract_error() -> None:
-    class Unrollable:  # iterable in type only, like a zero-dimensional numpy array
-        def __iter__(self) -> Any:
-            raise TypeError("iteration over a 0-d array")
-
-    with pytest.raises(EvaluationContractError, match="neither a number nor per-event"):
-        result_from(Counter(), {"cells": Unrollable()})
-
-
-def test_a_zero_dimensional_numpy_array_is_a_contract_error() -> None:
-    np = pytest.importorskip("numpy")
-    with pytest.raises(EvaluationContractError, match="neither a number nor per-event"):
-        result_from(Counter(), {"cells": np.array(3.0)})
-
-
 @pytest.mark.parametrize("key", ["", "a/b", ("simulation", "a"), 5])
 def test_a_metric_has_a_plain_name(key: Any) -> None:
     class Odd(Evaluator):
@@ -229,15 +156,20 @@ def test_a_metric_has_a_plain_name(key: Any) -> None:
 
     with pytest.raises(EvaluationContractError, match="must start with a letter or digit"):
         metric_units(Odd())
-    with pytest.raises(EvaluationContractError, match="must start with a letter or digit"):
-        result_from(Counter(), {key: 1})
 
 
-def test_invalid_and_fail_end_the_evaluation() -> None:
+def test_invalid_and_fail_end_the_evaluation_whatever_the_evaluator_catches() -> None:
+    def fitted(end: Any) -> str:
+        try:
+            end("why")
+        except Exception:  # of a fit, say
+            return "went on"
+        return "never"
+
     with pytest.raises(EvaluationInvalid, match="why"):
-        Counter().invalid("why")
-    with pytest.raises(EvaluationFailed, match="how"):
-        Counter().fail("how")
+        fitted(Counter().invalid)
+    with pytest.raises(EvaluationFailed, match="why"):
+        fitted(Counter().fail)
 
 
 def test_evaluate_must_be_implemented() -> None:
@@ -616,14 +548,6 @@ def test_events_of_an_item_are_those_a_role_reads_from_a_stage(
     request = EvaluationRequest(collections={"hits": COLLECTION})
     with pytest.raises(EvaluationContractError, match=message):
         evaluator().events(request, item)
-
-
-def test_an_empty_per_event_list_points_to_invalid() -> None:
-    class Empty(Evaluator):
-        name, version, stage = "demo.empty", "1", "simulation"
-
-    with pytest.raises(EvaluationContractError, match=r"no per-event values .* self\.invalid"):
-        result_from(Empty(), {"cells": []})
 
 
 # --- artifacts: the files a valid result returns, each with what it holds ---

@@ -20,12 +20,13 @@ from k4opt.evaluation import (
     Collection,
     EvaluationContractError,
     EvaluationRequest,
-    EvaluationResult,
     Evaluator,
-    Measurement,
     Quantity,
+    Result,
+    Returned,
     Role,
     RoleInput,
+    Value,
     edm4hep,
     load_evaluator,
 )
@@ -844,15 +845,10 @@ def test_what_a_role_reads_reaches_the_evaluator_unchanged_and_k4opt_computes_no
             assert request.workdir is not None
             path = request.workdir / "covariance.json"
             path.write_text(json.dumps(covariance))
-            values = [
-                Measurement(name, -7.25 if name == "generated.sum_weights" else 1.5, "1", 0.5)
-                for name in (
-                    "selected.sum_weights",
-                    "generated.sum_weights",
-                )
-            ]
-            artifacts = dict(measured.artifacts) | {"covariance": path}
-            return EvaluationResult.valid(values, artifacts=artifacts)
+            return Result(
+                {"selected.sum_weights": 1.5, "generated.sum_weights": Value(-7.25, 0.5)},
+                artifacts={**measured.artifacts, "covariance": path},
+            )
 
     seen: list[RoleInput] = []
 
@@ -1100,7 +1096,7 @@ def test_a_record_whose_roles_disagree_with_its_problem_is_refused(
         (
             "samples/sig/evaluations/test.yields/measurements",
             [],
-            "evaluator 'sig/test.yields' returned a valid result without required metric(s): "
+            "evaluator 'sig/test.yields' returned a valid result without its declared metric(s) "
             "selected.sum_weights, generated.sum_weights",
         ),
     ]:
@@ -1187,8 +1183,8 @@ def test_a_record_without_what_a_role_reads_is_refused_as_a_live_session_refuses
     sums = yields()
 
     class Empty(yields()):  # type: ignore[misc]
-        def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
-            return EvaluationResult.valid([])
+        def evaluate(self, request: EvaluationRequest) -> Returned:
+            return {}
 
     with pytest.raises(EvaluationContractError) as live:
         EvaluationSession.open(

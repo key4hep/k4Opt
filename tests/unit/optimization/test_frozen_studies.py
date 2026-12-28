@@ -219,7 +219,7 @@ def test_a_study_of_copies_is_one_of_its_workspace(tmp_path: Path, slurm: FakeSl
     measure = scan.workspace / "evaluators" / "versions.py"
     code = measure.read_text().replace('{"a": "mm"}', '{"a": "mm"}; stage = "simulation"')
     given = 'return {"a": request.settings["x"]}'
-    write(measure, code.replace(given, 'return {"a": [request.settings["x"]] * 2}'))
+    write(measure, code.replace(given, 'return {"a": 1.0 * request.settings["x"]}'))
     write(scan.workspace / ".gitignore", "data/\nchecks/\n")
     git(scan.workspace, "init", "-q")
     git(scan.workspace, "add", ".")
@@ -462,7 +462,7 @@ def test_a_study_elsewhere_reuses_a_stage_unless_a_file_it_read_changed(
     evaluator = scan.workspace / "evaluators" / "versions.py"
     code = evaluator.read_text().replace('{"a": "mm"}', '{"a": "mm"}; stage = "reconstruction"')
     given = 'return {"a": request.settings["x"]}'
-    write(evaluator, code.replace(given, 'return {"a": [request.settings["x"]] * 2}'))
+    write(evaluator, code.replace(given, 'return {"a": 1.0 * request.settings["x"]}'))
     job = """
         import sys
         from pathlib import Path

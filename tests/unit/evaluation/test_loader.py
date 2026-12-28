@@ -25,7 +25,6 @@ from tests.support.common import git_checkout, requires_git
 from tests.support.imports import FromFile
 
 GOOD = """
-from k4opt.evaluation import EvaluationResult, Measurement
 
 
 class Good:
@@ -33,7 +32,7 @@ class Good:
     version = "3"
 
     def evaluate(self, request):
-        return EvaluationResult.valid([Measurement("answer", 42)])
+        return {"answer": 42}
 
 
 class NoEvaluate:
@@ -79,8 +78,7 @@ def test_a_file_and_class_give_the_evaluator_class(evaluator_file: Path) -> None
     assert isinstance(cls, type)
     evaluator = cls()
     assert (evaluator.name, evaluator.version) == ("demo.good", "3")
-    result = evaluator.evaluate(None)  # type: ignore[arg-type]
-    assert result.measurements[0].value == 42
+    assert evaluator.evaluate(None) == {"answer": 42}  # type: ignore[arg-type]
 
 
 def test_a_class_is_loaded_without_being_created(evaluator_file: Path) -> None:
@@ -118,7 +116,7 @@ def test_a_loaded_class_keeps_the_identity_of_the_executed_bytes(evaluator_file:
 
 def test_a_file_edited_since_it_was_executed_is_not_loaded_again(evaluator_file: Path) -> None:
     load_evaluator(f"{evaluator_file}:Good")
-    evaluator_file.write_text(GOOD.replace('"answer", 42', '"answer", 99'))
+    evaluator_file.write_text(GOOD.replace('"answer": 42', '"answer": 99'))
     with pytest.raises(EvaluatorLoadError, match=r"its bytes changed.*load it in a new process"):
         load_evaluator(f"{evaluator_file}:Good")
 
@@ -127,7 +125,6 @@ IMPORTS = """
 import {helper}
 from {package} import tools
 
-from k4opt.evaluation import EvaluationResult, Measurement
 
 
 class Good:
@@ -138,7 +135,7 @@ class Good:
         import {late}  # run only when it evaluates, hashed all the same
 
         value = {helper}.value + tools.value + {late}.value
-        return EvaluationResult.valid([Measurement("answer", value)])
+        return {{"answer": value}}
 """
 
 
@@ -164,7 +161,7 @@ def with_helpers(tmp_path: Path, request: pytest.FixtureRequest) -> Iterator[Pat
 
 def test_the_modules_a_file_imports_beside_it_are_hashed(with_helpers: Path) -> None:
     cls = load_evaluator(f"{with_helpers}:Good")
-    assert cls().evaluate(None).measurements[0].value == 111  # type: ignore[arg-type]
+    assert cls().evaluate(None) == {"answer": 111}  # type: ignore[arg-type]
     root = with_helpers.parent
     expected = {
         path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
@@ -234,16 +231,16 @@ def test_a_reloaded_module_does_not_keep_the_identity_of_the_code_it_replaced(
     monkeypatch.syspath_prepend(str(evaluator_file.parent))
     try:
         first = load_evaluator("my_evaluator:Good")
-        evaluator_file.write_text(GOOD.replace('"answer", 42', '"answer", 12345'))
+        evaluator_file.write_text(GOOD.replace('"answer": 42', '"answer": 12345'))
         importlib.reload(sys.modules["my_evaluator"])
         second = load_evaluator("my_evaluator:Good")
-        assert second().evaluate(None).measurements[0].value == 12345  # type: ignore[arg-type]
+        assert second().evaluate(None) == {"answer": 12345}  # type: ignore[arg-type]
         assert source_of(second) == {
             "path": str(evaluator_file),
             "reference": "my_evaluator:Good",
         }
         # the class loaded before the reload still runs, and names, the original code
-        assert first().evaluate(None).measurements[0].value == 42  # type: ignore[arg-type]
+        assert first().evaluate(None) == {"answer": 42}  # type: ignore[arg-type]
         assert source_of(first)["sha256"] == hashlib.sha256(GOOD.encode()).hexdigest()
     finally:
         sys.modules.pop("my_evaluator", None)
@@ -439,12 +436,12 @@ def test_a_module_imported_before_does_not_claim_an_unverified_source_hash(
 def test_a_stale_bytecode_cache_cannot_disagree_with_the_source_hash(evaluator_file: Path) -> None:
     py_compile.compile(str(evaluator_file), doraise=True)
     original = evaluator_file.stat()
-    data = GOOD.replace('"answer", 42', '"answer", 99').encode()
+    data = GOOD.replace('"answer": 42', '"answer": 99').encode()
     evaluator_file.write_bytes(data)
     os.utime(evaluator_file, ns=(original.st_atime_ns, original.st_mtime_ns))
     assert evaluator_file.stat().st_size == original.st_size
     cls = load_evaluator(f"{evaluator_file}:Good")
-    assert cls().evaluate(None).measurements[0].value == 99  # type: ignore[arg-type]
+    assert cls().evaluate(None) == {"answer": 99}  # type: ignore[arg-type]
     assert source_of(cls)["sha256"] == hashlib.sha256(data).hexdigest()
 
 
@@ -462,10 +459,10 @@ def test_a_stale_bytecode_cache_of_a_helper_cannot_disagree_with_its_hash(
     assert path.stat().st_size == original.st_size
     evaluator = tmp_path / "uses_cached.py"
     evaluator.write_text(
-        f"import {helper}\n" + GOOD.replace('"answer", 42', f'"answer", {helper}.value')
+        f"import {helper}\n" + GOOD.replace('"answer": 42', f'"answer": {helper}.value')
     )
     cls = load_evaluator(f"{evaluator}:Good")
-    assert cls().evaluate(None).measurements[0].value == 22  # type: ignore[arg-type]
+    assert cls().evaluate(None) == {"answer": 22}  # type: ignore[arg-type]
     assert source_of(cls)["helpers"] == {
         f"{helper}.py": hashlib.sha256(b"value = 22\n").hexdigest()
     }
@@ -494,13 +491,13 @@ def test_a_stale_bytecode_cache_of_a_module_cannot_disagree_with_its_hash(
 ) -> None:
     py_compile.compile(str(evaluator_file), doraise=True)
     original = evaluator_file.stat()
-    data = GOOD.replace('"answer", 42', '"answer", 99').encode()
+    data = GOOD.replace('"answer": 42', '"answer": 99').encode()
     evaluator_file.write_bytes(data)  # Python's own import would run the .pyc of 42
     os.utime(evaluator_file, ns=(original.st_atime_ns, original.st_mtime_ns))
     monkeypatch.syspath_prepend(str(evaluator_file.parent))
     try:
         cls = load_evaluator("my_evaluator:Good")
-        assert cls().evaluate(None).measurements[0].value == 99  # type: ignore[arg-type]
+        assert cls().evaluate(None) == {"answer": 99}  # type: ignore[arg-type]
         source = source_of(cls)
         assert (source["sha256"], source["executed"]) == (hashlib.sha256(data).hexdigest(), True)
     finally:
@@ -553,10 +550,10 @@ def test_a_package_beside_a_module_of_its_name_is_imported_as_python_does(
     (tmp_path / helper / "__init__.py").write_text("value = 1\n")  # Python takes the package
     evaluator = tmp_path / "uses_both.py"
     evaluator.write_text(
-        f"import {helper}\n" + GOOD.replace('"answer", 42', f'"answer", {helper}.value')
+        f"import {helper}\n" + GOOD.replace('"answer": 42', f'"answer": {helper}.value')
     )
     cls = load_evaluator(f"{evaluator}:Good")
-    assert cls().evaluate(None).measurements[0].value == 1  # type: ignore[arg-type]
+    assert cls().evaluate(None) == {"answer": 1}  # type: ignore[arg-type]
     assert list(source_of(cls)["helpers"]) == [f"{helper}/__init__.py"]  # type: ignore[arg-type]
 
 
@@ -611,12 +608,12 @@ def test_a_module_of_a_namespace_package_is_imported_from_its_source(
     path.write_text(GOOD)
     py_compile.compile(str(path), doraise=True)
     original = path.stat()
-    data = GOOD.replace('"answer", 42', '"answer", 99').encode()
+    data = GOOD.replace('"answer": 42', '"answer": 99').encode()
     path.write_bytes(data)  # Python's own import would run the .pyc of 42
     os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
     monkeypatch.syspath_prepend(str(tmp_path))
     cls = load_evaluator(f"{package}.evaluator:Good")
-    assert cls().evaluate(None).measurements[0].value == 99  # type: ignore[arg-type]
+    assert cls().evaluate(None) == {"answer": 99}  # type: ignore[arg-type]
     source = source_of(cls)
     assert (source["sha256"], source["executed"]) == (hashlib.sha256(data).hexdigest(), True)
 
@@ -671,7 +668,7 @@ def test_a_module_in_a_zip_archive_is_imported_by_python_and_not_identified(
         zipped.writestr(f"{module}.py", GOOD)
     monkeypatch.syspath_prepend(str(archive))
     cls = load_evaluator(f"{module}:Good")  # as Python imports it
-    assert cls().evaluate(None).measurements[0].value == 42  # type: ignore[arg-type]
+    assert cls().evaluate(None) == {"answer": 42}  # type: ignore[arg-type]
     # no file on disk to read: which bytes ran is not established, so no hash is claimed
     assert source_of(cls) == {
         "path": f"{archive}/{module}.py",
@@ -692,13 +689,13 @@ def test_a_lazy_helper_another_import_hook_runs_is_reported(
     os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
     lazy = GOOD.replace(
         "def evaluate(self, request):", f"def evaluate(self, request):\n        import {helper}"
-    ).replace('"answer", 42', f'"answer", {helper}.value')
+    ).replace('"answer": 42', f'"answer": {helper}.value')
     (tmp_path / "lazy.py").write_text(lazy)
     cls = load_evaluator(f"{tmp_path / 'lazy.py'}:Good")  # identified with value = 22
     assert source_of(cls)["executed"] is True
     hook = FromFile(helper, path)  # comes first, and imports as Python's own loader does
     monkeypatch.setattr(sys, "meta_path", [hook, *sys.meta_path])
-    assert cls().evaluate(None).measurements[0].value == 11  # type: ignore[arg-type]
+    assert cls().evaluate(None) == {"answer": 11}  # type: ignore[arg-type]
     assert changed_code(cls) == [
         f"{helper}.py (imported by another import hook, perhaps from a cached .pyc)"
     ]
@@ -710,14 +707,14 @@ def test_a_reloaded_module_is_reported_for_the_class_loaded_before(
     module = "reloaded_" + hashlib.sha256(request.node.name.encode()).hexdigest()[:8]
     request.addfinalizer(lambda: sys.modules.pop(module, None))
     path = tmp_path / f"{module}.py"
-    path.write_text("SCALE = 2\n" + GOOD.replace('"answer", 42', '"answer", SCALE'))
+    path.write_text("SCALE = 2\n" + GOOD.replace('"answer": 42', '"answer": SCALE'))
     monkeypatch.syspath_prepend(str(tmp_path))
     first = load_evaluator(f"{module}:Good")
     assert changed_code(first) == []
     path.write_text(path.read_text().replace("SCALE = 2", "SCALE = 31"))
     importlib.reload(sys.modules[module])
     # the class loaded before still runs, and reads the module's new globals
-    assert first().evaluate(None).measurements[0].value == 31  # type: ignore[arg-type]
+    assert first().evaluate(None) == {"answer": 31}  # type: ignore[arg-type]
     assert changed_code(first) == [f"{module}.py (reloaded)"]
 
 
@@ -790,7 +787,6 @@ def test_a_file_that_fails_to_import_is_a_load_error_and_can_be_fixed(tmp_path: 
 
 SIBLING_EVALUATOR = """
 from {helper} import resolution
-from k4opt.evaluation import EvaluationResult, Measurement
 
 
 class Study:
@@ -799,7 +795,7 @@ class Study:
 
     def evaluate(self, request):
         from {lazy} import offset  # imported only when the evaluator runs
-        return EvaluationResult.valid([Measurement("res", resolution() + offset())])
+        return {{"res": resolution() + offset()}}
 """
 
 
@@ -815,7 +811,7 @@ def test_a_file_can_import_modules_next_to_it(tmp_path: Path) -> None:
     try:
         evaluator = load_evaluator(f"{study / 'evaluator.py'}:Study")()  # a top-level import
         result = evaluator.evaluate(None)  # type: ignore[arg-type]  # and one inside the method
-        assert result.measurements[0].value == 4.0
+        assert result == {"res": 4.0}
         assert sys.path[0] == str(study)
     finally:
         sys.path[:] = before

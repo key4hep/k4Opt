@@ -152,7 +152,7 @@ def render_outcome(outcome: RunOutcome, out: TextIO) -> None:
             print(f"roles:       {reads}", file=out)
         for m in result.measurements:
             error = "" if m.uncertainty is None else f" ± {m.uncertainty:.6g}"
-            unit = f" [{m.unit}]" if m.unit else ""
+            unit = f" [{m.unit}]"
             print(f"metric:      {m.metric} = {m.value:.6g}{error}{unit}", file=out)
     for sample, (read, requested) in outcome.events.items():
         print(f"events:      {sample}: {read} of {requested}", file=out)

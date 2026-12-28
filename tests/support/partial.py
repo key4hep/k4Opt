@@ -3,7 +3,7 @@ rounded, of its setting ``x``, which a parameter of the problem sets; it reads n
 ``invalid_below`` its result is ``invalid``, but keeps what it measured, as an evaluator may: the
 values of a result it says is unusable."""
 
-from k4opt.evaluation import EvaluationResult, Evaluator, Measurement
+from k4opt.evaluation import Evaluator, Value
 
 
 class Partial(Evaluator):
@@ -14,11 +14,7 @@ class Partial(Evaluator):
 
     def evaluate(self, request):
         x = request.settings["x"]
-        measured = [
-            Measurement("a", x, "mm", 0.5),
-            Measurement("b", 1 / x, "1/mm"),
-            Measurement("hits", round(2 * x), "1"),
-        ]
+        measured = {"a": Value(x, 0.5), "b": 1 / x, "hits": round(2 * x)}
         if x < request.settings["invalid_below"]:
-            return EvaluationResult.invalid(f"x = {x} is below invalid_below", measured)
-        return EvaluationResult.valid(measured)
+            self.invalid(f"x = {x} is below invalid_below", measured)
+        return measured

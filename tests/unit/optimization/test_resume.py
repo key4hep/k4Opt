@@ -620,7 +620,7 @@ def test_a_study_does_not_resume_with_metrics_in_other_units(
 
 ARTIFACTS = """
     import os
-    from k4opt.evaluation import EvaluationResult, Evaluator, Measurement
+    from k4opt.evaluation import Evaluator, Result
 
     class Probe(Evaluator):
         name, version = "test.trade_off", "1"
@@ -634,9 +634,7 @@ ARTIFACTS = """
             (name,) = self.artifacts
             path = request.workdir / "plot.txt"
             path.write_text(f"{x} {1 / x}")
-            a = Measurement("a", x, "mm")
-            b = Measurement("b", 1 / x, "1/mm")
-            return EvaluationResult.valid([a, b], artifacts={name: path})
+            return Result({"a": x, "b": 1 / x}, artifacts={name: path})
 """
 
 

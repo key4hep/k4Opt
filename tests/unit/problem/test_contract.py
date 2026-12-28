@@ -19,9 +19,9 @@ import yaml
 from k4opt.evaluation import (
     EvaluationContractError,
     EvaluationRequest,
-    EvaluationResult,
-    Measurement,
     Quantity,
+    Result,
+    Returned,
     load_evaluator,
 )
 from k4opt.execution import EvaluationSession
@@ -53,22 +53,21 @@ class Echo:
     settings = {"x": Quantity("mm")}  # the candidate's radius, which it sets
     metrics: dict[str, str] | None = {ECHO: "1"}
     artifacts: dict[str, str] | None = {"note": "what it measured"}
-    unit = "1"  # what it measures in
     returned = ("note",)  # the artifacts it returns
 
-    def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
+    def evaluate(self, request: EvaluationRequest) -> Returned:
         value = request.settings["x"]
         assert request.workdir is not None
         files = {}
         for name in self.returned:
             files[name] = request.workdir / f"{name}.txt"
             files[name].write_text(str(value))
-        return EvaluationResult.valid([Measurement(ECHO, value, self.unit)], artifacts=files)
+        return Result({ECHO: value}, artifacts=files)
 
 
 class Silent(Echo):
-    def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
-        return EvaluationResult.valid([])
+    def evaluate(self, request: EvaluationRequest) -> Returned:
+        return {}
 
 
 @pytest.fixture(autouse=True)
@@ -112,10 +111,6 @@ def _set(path: str, value: Any) -> Callable[[dict[str, Any]], None]:
     return change
 
 
-def _measured_in(unit: str) -> Callable[[dict[str, Any]], None]:
-    return _set(f"{ECHOED}/measurements/0/unit", unit)
-
-
 # (what the live implementation declares or does, how the record is edited to say the same)
 CASES: dict[str, tuple[dict[str, Any], Callable[[dict[str, Any]], None]]] = {
     "another version": ({"version": "2"}, _set(f"{DECLARED}/version", "2")),
@@ -128,7 +123,6 @@ CASES: dict[str, tuple[dict[str, Any], Callable[[dict[str, Any]], None]]] = {
         {"metrics": {ECHO: "mm"}},
         _set(f"{DECLARED}/metrics/0/unit", "mm"),
     ),
-    "a measurement in another unit than declared": ({"unit": "mm"}, _measured_in("mm")),
     "an objective metric without a unit": ({"metrics": None}, _set(f"{DECLARED}/metrics", None)),
     "a valid result without the metric the problem names": (
         {"evaluate": Silent.evaluate},
@@ -167,6 +161,17 @@ def test_a_record_is_refused_with_the_words_a_live_session_refuses_it_with(
     assert str(recorded.value) == str(live.value)
 
 
+def test_a_record_of_a_measurement_in_another_unit_than_declared_is_refused(
+    tmp_path: Path, problem_file: Path
+) -> None:
+    with EvaluationSession.open(problem_file, [Echo], judgings=[JUDGING]) as session:
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    summary = json.loads(outcome.summary_path.read_text())
+    _set(f"{ECHOED}/measurements/0/unit", "mm")(summary)
+    with pytest.raises(RecordError, match=r"has unit 'mm' but evaluator .* declares '1'"):
+        CheckedRecord.from_summary(session.spec, summary)
+
+
 def test_a_record_is_read_back_without_its_implementation(
     tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -175,7 +180,7 @@ def test_a_record_is_read_back_without_its_implementation(
     monkeypatch.setattr(sys, "path", list(sys.path))  # load_evaluator puts tmp_path first
     source = tmp_path / "echo_gone.py"
     source.write_text(
-        "from k4opt.evaluation import EvaluationResult, Measurement, Quantity\n"
+        "from k4opt.evaluation import Quantity\n"
         "class Echo:\n"
         "    name = 'test.echo'\n"
         "    version = '1'\n"
@@ -183,7 +188,7 @@ def test_a_record_is_read_back_without_its_implementation(
         f"    metrics = {{{ECHO!r}: '1'}}\n"
         "    def evaluate(self, request):\n"
         "        value = request.settings['x']\n"
-        f"        return EvaluationResult.valid([Measurement({ECHO!r}, value, '1')])\n"
+        f"        return {{{ECHO!r}: value}}\n"
     )
     loaded = load_evaluator(f"{source}:Echo")
     with EvaluationSession.open(problem_file, [loaded], judgings=[JUDGING]) as session:

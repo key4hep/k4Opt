@@ -1,4 +1,4 @@
-"""The base class for evaluators and the shorthands it enables.
+"""The base class for evaluators.
 
 Subclassing :class:`Evaluator` is optional: any class with ``name``, ``version`` and
 ``evaluate`` is accepted (see :class:`~k4opt.evaluation.protocol.EvaluatorProtocol`). Whatever an
@@ -29,10 +29,9 @@ anyway:
   ones, and ``request.roles["signal"]`` holds them (:class:`~k4opt.evaluation.Role`). With
   ``Role(stage="simulation", many=True)`` it reads the files of several samples itself, and its
   ``collections`` are of these: ``self.events(request, item)`` yields the events of one;
-* ``evaluate`` may return ``{"hit_cells": 3.2}`` or ``{"hit_cells": [3, 4, 2]}`` (a number, or
-  per-event values, a list or a numpy array, that become their unweighted mean with its
-  standard error; ``[True, False, True]`` the fraction that passed, with the uncertainty of an
-  efficiency) instead of an :class:`EvaluationResult`;
+* ``evaluate`` returns ``{"hit_cells": Mean(cells)}``, a value for each metric, or a
+  :class:`~k4opt.evaluation.Result` with diagnostics and files as well
+  (:mod:`k4opt.evaluation.results`);
 * ``cls.reject(...)`` in ``check`` rejects the candidate before anything of it runs;
   ``self.invalid(...)`` and ``self.fail(...)`` end an evaluation with that status.
 
@@ -48,17 +47,15 @@ evaluation runs (a worker process, or that same process), one new instance is cr
 from __future__ import annotations
 
 from abc import abstractmethod
-from collections.abc import Iterable, Iterator, Mapping, Sequence
-from typing import NoReturn, cast
+from collections.abc import Iterator, Mapping, Sequence
+from typing import NoReturn
 
 from k4opt.evaluation.declaration import (
     Collection,
-    Declaration,
     Role,
     collection_names,
     collections_stage,
     declared_collections,
-    metric_units,
 )
 from k4opt.evaluation.edm4hep import Event, read_events
 from k4opt.evaluation.errors import (
@@ -69,59 +66,9 @@ from k4opt.evaluation.errors import (
     FileUnread,
     ReaderUnavailable,
 )
-from k4opt.evaluation.models import (
-    EvaluationRequest,
-    EvaluationResult,
-    Measurement,
-    RoleInput,
-    Status,
-)
+from k4opt.evaluation.models import EvaluationRequest, RoleInput
+from k4opt.evaluation.results import Returned
 from k4opt.evaluation.settings import check_settings
-
-type Values = Mapping[str, int | float | Iterable[int | float]]
-"""What ``evaluate`` may return instead of an :class:`EvaluationResult`."""
-
-
-def result_from(
-    evaluator: object, returned: EvaluationResult | Values, declaration: Declaration | None = None
-) -> EvaluationResult:
-    """The result that ``evaluate`` returned, or the ``valid`` one its metric values stand for,
-    each with the unit ``declaration`` (the binding's, with the metrics its settings add) or the
-    evaluator declares for it."""
-    if isinstance(returned, EvaluationResult):
-        if returned.status is Status.BLOCKED:
-            raise EvaluationContractError(
-                "an evaluator never returns a blocked result: k4opt alone marks an evaluator "
-                "blocked, without calling it, when something it reads did not succeed; return "
-                "failed or invalid"
-            )
-        return returned
-    if not isinstance(returned, Mapping):
-        raise EvaluationContractError(
-            "evaluator must return an EvaluationResult or a mapping of metric to value, "
-            f"got {type(returned).__name__}"
-        )
-    units = (declaration.metrics if declaration is not None else metric_units(evaluator)) or {}
-    measurements = []
-    for metric, value in returned.items():
-        unit = units.get(metric)
-        # per-event values: a list, a tuple or a numpy array, say; text is not a sequence of numbers
-        if isinstance(value, Iterable) and not isinstance(value, (str, bytes, Mapping)):
-            try:
-                values = list(value)
-            except TypeError:  # iterable in type only, like a zero-dimensional numpy array
-                raise EvaluationContractError(
-                    f"metric {metric}: {value!r} is neither a number nor per-event values"
-                ) from None
-            if not values:  # may be a bug, so judging validity is left to the evaluator
-                raise EvaluationContractError(
-                    f"metric {metric}: no per-event values to average; if nothing could "
-                    "be measured, end the evaluation with self.invalid('...')"
-                )
-            measurements.append(Measurement.from_values(metric, values, unit))
-        else:  # a number; Measurement rejects anything else
-            measurements.append(Measurement(metric, cast(float, value), unit))
-    return EvaluationResult.valid(measurements)
 
 
 def _named(events: Iterator[Event], label: str) -> Iterator[Event]:
@@ -156,7 +103,7 @@ class Evaluator:
     roles: Mapping[str, Role] | None = None
 
     @abstractmethod
-    def evaluate(self, request: EvaluationRequest) -> EvaluationResult | Values:
+    def evaluate(self, request: EvaluationRequest) -> Returned:
         """Measure the candidate of ``request``; every evaluator implements it."""
         raise NotImplementedError
 
@@ -208,9 +155,10 @@ class Evaluator:
         events = read_events(path, wanted)
         return events if item is None else _named(events, item.label)
 
-    def invalid(self, message: str) -> NoReturn:
-        """End the evaluation: it ran, but its result is not usable."""
-        raise EvaluationInvalid(message)
+    def invalid(self, message: str, result: Returned | None = None) -> NoReturn:
+        """End the evaluation: it ran, but its result is not usable. ``result``, anything
+        ``evaluate`` may return, keeps what was found out all the same."""
+        raise EvaluationInvalid(message, result)
 
     def fail(self, message: str) -> NoReturn:
         """End the evaluation: the execution failed."""

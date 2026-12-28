@@ -383,8 +383,6 @@ class _Binding:
     plans: Mapping[Judging, Plan]  # the tasks of a candidate, by judging; ``provided`` given
     # collections the simulation is not expected to write, what is measured or simulated twice
     warnings: tuple[str, ...] = ()
-    # the metrics a valid evaluation must carry, by the evaluation that measures them
-    demands: Mapping[TaskId, tuple[str, ...]] = FrozenMap({})
     properties: Mapping[str, Mapping[str, Json]] = FrozenMap({})  # by sample
     # seconds a stage that runs or an evaluation may take unless it sets its own: the problem's
     timeout: float | None = None
@@ -492,7 +490,7 @@ def _bind_problem(
                 )
     judged = list(dict.fromkeys(judgings or [Judging()]))
     criteria = [j.criteria for j in judged if j.criteria is not None]
-    demands = check_bindings(
+    check_bindings(
         spec,
         {name: bound.declaration for name, bound in of.items()},
         EvaluationContractError,
@@ -536,7 +534,6 @@ def _bind_problem(
         FrozenMap(targets),
         FrozenMap(plans),
         warnings,
-        FrozenMap(demands),
         FrozenMap({name: sample.properties for name, sample in spec.samples.items()}),
         None if spec.timeout is None else float(spec.timeout),
         FrozenMap(
@@ -630,14 +627,7 @@ def _context(
         spec,
         FrozenMap({name: c.configured(FrozenMap({})) for name, c in binding.contexts.items()}),
         FrozenMap(
-            {
-                task: Measuring(
-                    bound.entry,
-                    bound.declaration,
-                    binding.demands.get(task, ()),
-                )
-                for task, bound in binding.evaluations
-            }
+            {task: Measuring(bound.entry, bound.declaration) for task, bound in binding.evaluations}
         ),
         FrozenMap(externals or {}),
         source,

@@ -45,7 +45,7 @@ from k4opt.problem.candidate import (
     validate_candidate,
 )
 from k4opt.problem.config import criteria_of
-from k4opt.problem.contract import Demands, check_bindings, check_entries, check_result
+from k4opt.problem.contract import check_bindings, check_entries, check_result
 from k4opt.problem.errors import CandidateError, ProblemConfigError
 from k4opt.problem.models import (
     Criteria,
@@ -603,17 +603,16 @@ def _evaluations(
     record: Mapping[str, object],
     samples: Mapping[str, Mapping[str, object]],
     declared: Mapping[str, Declaration],
-    demands: Demands,
     plan: Plan,
 ) -> dict[TaskId, _Evaluator]:
     """Each evaluation of the record, in plan order, checked as a live result is: of the
     implementation the problem binds it to, with the settings the problem and its candidate give it
     (``configuration``) and the collections the problem gives it, its artifacts in the directory
-    ``plan`` gives it, and what it returned against what the problem asks of it
-    (:func:`~k4opt.problem.contract.check_result`, the metrics the roles that read it ``demand``
-    included). Those of each sample are in its part of the record, those of the candidate in
-    ``evaluations``, each by binding in plan order: those ``plan`` holds (a candidate of a
-    level below the top runs only what its criteria read)."""
+    ``plan`` gives it, and what it returned against what its implementation declares
+    (:func:`~k4opt.problem.contract.check_result`). Those of each sample are in
+    its part of the record, those of the candidate in ``evaluations``, each by binding in plan
+    order: those ``plan`` holds (a candidate of a level below the top runs only what its criteria
+    read)."""
     held: dict[str | None, Mapping[str, object]] = {
         name: _mapping(part.get("evaluations"), f"samples.{name}.evaluations")
         for name, part in samples.items()
@@ -694,10 +693,8 @@ def _evaluations(
                 )
         else:  # what a live evaluation accepts of what it returned
             check_result(
-                spec,
                 task,
                 declared[spec_entry.binding],
-                demands.get(task, ()),
                 status,
                 list(own.values()),
                 list(files),
@@ -717,7 +714,7 @@ def _check_declined(entry: Mapping[str, object], fragment: _Fragment, where: str
             f"{where}: it is invalid without a workdir, which only a diagnostic whose check() "
             f"rejected the candidate is, but its message is {message!r}"
         )
-    ran = [key for key in ("measurements", "artifacts", "provenance", "data") if entry.get(key)]
+    ran = [key for key in ("measurements", "artifacts", "data") if entry.get(key)]
     ran += [
         key for key in ("log", "elapsed_seconds", "peak_memory_bytes") if entry.get(key) is not None
     ]
@@ -1138,10 +1135,10 @@ def check_summary(spec: ProblemSpec, summary: Mapping[str, object]) -> Recorded:
     _text(record.get("run_dir"), "run_dir")  # where it was made: provenance only
     declared = _implementations(spec, record)
     judged = () if criteria is None else (criteria,)
-    demands = check_bindings(spec, declared, RecordError, judged)
+    check_bindings(spec, declared, RecordError, judged)
     samples = _samples(spec, record)
     plan = judged_plan(spec, Judging(criteria, diagnosed), supplied)
-    evaluators = _evaluations(spec, configuration, record, samples, declared, demands, plan)
+    evaluators = _evaluations(spec, configuration, record, samples, declared, plan)
     results = _results(spec, configuration, record, samples, supplied, evaluators, plan)
     _check_signatures(configuration, record, plan)
     required = [task.id.label for task in plan.tasks if task.required]

@@ -23,7 +23,7 @@ It measures the reconstruction as configured, not the cells alone: Pandora's set
 for CLD's cells. It is a demonstration, not a validated pi0 identification.
 """
 
-from k4opt.evaluation import Collection, Evaluator, Metric, Quantity
+from k4opt.evaluation import Collection, Efficiency, Evaluator, Mean, Metric, Quantity
 
 PHOTON, PI0 = 22, 111  # PDG codes
 
@@ -134,6 +134,4 @@ class PfoPi0(Evaluator):
             photons_found.append(len(found))
         if not resolved:
             self.invalid("no neutral pion decayed into two photons that reached the calorimeter")
-        # a list of True and False becomes an efficiency, one of numbers their mean, each with its
-        # uncertainty
-        return {"pi0.resolved": resolved, "pi0.photons": photons_found}
+        return {"pi0.resolved": Efficiency(resolved), "pi0.photons": Mean(photons_found)}

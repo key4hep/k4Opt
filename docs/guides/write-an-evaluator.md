@@ -23,9 +23,12 @@ the readout.
   that needs no words, write the unit alone.
 - `self.events(request)` yields one event at a time, with each declared collection as an
   attribute.
-- Returning a **list** of per-event values makes k4opt report their mean with the standard error
-  of the mean. A list of `True` and `False` (did this event pass?) becomes an efficiency. Return a
-  number for a quantity that is not an average.
+- `Mean(...)` reports the mean of one number per event, with the standard error of the mean.
+  `Efficiency(...)` does the same for a list of `True` and `False` (did this event pass?). Return a
+  plain number for a quantity without an uncertainty, and `Value(number, uncertainty)` for one with
+  an uncertainty of your own.
+- A valid result holds every declared metric. Return anything else that is worth recording as a
+  [diagnostic](../reference/evaluator-api.md#diagnostics).
 - `self.invalid("...")` says the candidate gives no usable measurement; `self.fail("...")` says
   something went wrong. Never return a made-up value such as 0.
 

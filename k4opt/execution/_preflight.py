@@ -25,9 +25,8 @@ from k4opt.errors import K4OptError, is_io_failure
 from k4opt.evaluation import (
     CandidateRejected,
     EvaluationContractError,
-    EvaluationFailed,
-    EvaluationInvalid,
     EvaluationRequest,
+    Verdict,
     check_settings,
     with_defaults,
 )
@@ -162,7 +161,7 @@ def _preflight(
             if plan[task].required:
                 return Rejected(task.label, str(exc))
             declined[task] = str(exc)  # a diagnostic decides nothing of the candidate
-        except (EvaluationFailed, EvaluationInvalid) as exc:
+        except Verdict as exc:
             raise EvaluationContractError(
                 f"evaluator {entries[task].binding!r}: check() ended with "
                 f"{type(exc).__name__} ({exc}), but nothing has run that could fail or be "

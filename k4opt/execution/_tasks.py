@@ -76,13 +76,11 @@ class Workspace:
 @dataclass(frozen=True, slots=True)
 class Measuring:
     """What the work of an evaluation needs besides its request: the ``entry`` that binds it,
-    what its implementation declared when bound (``declaration``: its results are checked
-    against that, which the record holds, not against what it declares now) and the metrics the
-    criteria of the session's judgings and the roles of combined evaluators ``demanded`` of it."""
+    and what its implementation declared when bound (``declaration``: its results are checked
+    against that, which the record holds, not against what it declares now)."""
 
     entry: EvaluatorSpec
     declaration: Declaration
-    demanded: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

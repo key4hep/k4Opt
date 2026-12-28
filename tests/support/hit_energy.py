@@ -1,7 +1,7 @@
 """``test.hit_energy``: the energy deposited per event, a second reader of the simulation for the
 framework's tests. Loaded from its file, as ``k4opt evaluate --evaluator`` loads one."""
 
-from k4opt.evaluation import Collection, Evaluator
+from k4opt.evaluation import Collection, Evaluator, Mean
 
 
 class HitEnergy(Evaluator):
@@ -13,7 +13,7 @@ class HitEnergy(Evaluator):
 
     def evaluate(self, request):
         return {
-            "ecal_barrel.mean_hit_energy": [
+            "ecal_barrel.mean_hit_energy": Mean(
                 sum(hit.getEnergy() for hit in event.hits) for event in self.events(request)
-            ]
+            )
         }

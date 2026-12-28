@@ -20,13 +20,15 @@ from k4opt.evaluation import (
     EvaluationResult,
     EvaluatorProtocol,
     Measurement,
+    Result,
+    Returned,
     RoleInput,
     Status,
-    result_from,
+    Value,
+    conclude,
 )
-from k4opt.evaluation.models import _efficiency
 
-M = Measurement("m", 1)  # any measurement, for results that only need to be valid
+M = Measurement("m", 1, "1")  # any measurement, for results that only need to be valid
 
 # --- two evaluators behind the same protocol, run by hand, no Key4hep, no problem.yaml ---
 
@@ -37,13 +39,13 @@ class FakeSimulation:
     name = "fake.simulation"
     version = "1"
 
-    def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
+    def evaluate(self, request: EvaluationRequest) -> Returned:
         if request.workdir is None or "geometry" not in request.inputs:
             raise ValueError("needs a workdir and a 'geometry' input")
         out = request.workdir / "events.txt"
         geometry = request.inputs["geometry"].read_text()
         out.write_text(f"{request.events} events, seed {request.seed}, {geometry}")
-        return EvaluationResult.valid(artifacts={"events": out})
+        return Result(artifacts={"events": out})
 
 
 @dataclass(frozen=True)
@@ -53,18 +55,15 @@ class FakeAnalysis:
     name: str = "fake.analysis"
     version: str = "2"
 
-    def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
+    def evaluate(self, request: EvaluationRequest) -> Returned:
         text = request.inputs["events"].read_text()
         n = int(text.split()[0])
-        return EvaluationResult.valid(
-            [Measurement("n_events", n, unit="1", uncertainty=math.sqrt(n))],
-            provenance={"counted": n},
-        )
+        return {"n_events": Value(n, math.sqrt(n))}
 
 
 def run(evaluator: EvaluatorProtocol, request: EvaluationRequest) -> EvaluationResult:
     """Typed usage: mypy checks that the fakes, plain classes, satisfy the protocol."""
-    return result_from(evaluator, evaluator.evaluate(request))
+    return conclude(evaluator.evaluate(request), {"n_events": "1"})
 
 
 def test_artifacts_pass_between_stages_by_hand(tmp_path: Path) -> None:
@@ -89,7 +88,6 @@ def test_artifacts_pass_between_stages_by_hand(tmp_path: Path) -> None:
     measured = run(FakeAnalysis(), EvaluationRequest(inputs=dict(produced.artifacts)))
     (m,) = measured.measurements
     assert (m.metric, m.value, m.unit, m.uncertainty) == ("n_events", 25, "1", 5.0)
-    assert measured.provenance == {"counted": 25}
     assert not measured.artifacts
 
 
@@ -102,29 +100,29 @@ def test_evaluator_identity_is_plain_attributes() -> None:
 
 
 def test_measurement_minimal_and_optional_fields() -> None:
-    m = Measurement("ecal.rms", 1.5)
-    assert m.unit is None and m.uncertainty is None  # not provided, which is not zero
-    assert Measurement("m", 3, uncertainty=0).uncertainty == 0
-    assert Measurement("m", 10**400).value == 10**400  # huge but finite
+    m = Measurement("ecal.rms", 1.5, "mm")
+    assert m.uncertainty is None  # not provided, which is not zero
+    assert Measurement("m", 3, "1", uncertainty=0).uncertainty == 0
+    assert Measurement("m", 10**400, "1").value == 10**400  # huge but finite
 
 
 @pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf, True, False, "1", None, 1j])
 def test_measurement_rejects_non_finite_and_non_numbers(value: Any) -> None:
     with pytest.raises(EvaluationContractError, match="value"):
-        Measurement("m", value)
+        Measurement("m", value, "1")
 
 
 @pytest.mark.parametrize("uncertainty", [-0.1, -1, math.nan, math.inf, True, "0.1"])
 def test_measurement_rejects_bad_uncertainty(uncertainty: Any) -> None:
     with pytest.raises(EvaluationContractError, match="uncertainty"):
-        Measurement("m", 1.0, uncertainty=uncertainty)
+        Measurement("m", 1.0, "1", uncertainty=uncertainty)
 
 
 @pytest.mark.parametrize("bad", ["", "  ", None, 3, "a/b", "a:b", "50%", ".a", "a\n", ("s", "m")])
 def test_a_metric_name_is_letters_digits_and_a_few_signs(bad: Any) -> None:
     with pytest.raises(EvaluationContractError, match="must start with a letter or digit"):
-        Measurement(bad, 1)
-    assert Measurement("Ecal_barrel.rms-90", 1).metric == "Ecal_barrel.rms-90"
+        Measurement(bad, 1, "1")
+    assert Measurement("Ecal_barrel.rms-90", 1, "1").metric == "Ecal_barrel.rms-90"
 
 
 @pytest.mark.parametrize("bad", ["", "  ", 3])
@@ -133,113 +131,47 @@ def test_a_unit_is_not_blank(bad: Any) -> None:
         Measurement("m", 1, unit=bad)
 
 
-def test_from_values_gives_the_mean_and_its_standard_error() -> None:
-    m = Measurement.from_values("m", [2, 4, 4, 4, 5, 5, 7, 9], unit="1")
-    assert (m.metric, m.unit, m.value) == ("m", "1", 5)
-    assert m.uncertainty == pytest.approx(math.sqrt(32 / 7) / math.sqrt(8))  # s with ddof=1
-
-
-def test_from_values_of_one_value_has_no_uncertainty_not_a_zero_one() -> None:
-    m = Measurement.from_values("m", [12])
-    assert (m.value, m.uncertainty) == (12, None)
-
-
-def test_from_values_of_identical_values_has_a_zero_uncertainty() -> None:
-    assert Measurement.from_values("m", [5, 5, 5]).uncertainty == 0
-
-
-def test_from_values_of_true_and_false_is_an_efficiency_with_an_uncertainty() -> None:
-    half = Measurement.from_values("m", [True, False] * 500, unit="1")
-    assert (half.value, half.unit) == (0.5, "1")
-    assert half.uncertainty == pytest.approx(math.sqrt(0.25 / 1000), rel=0.01)
-    for passed in (True, False):  # every event or none: never known for certain
-        m = Measurement.from_values("m", [passed] * 50)
-        assert (m.value, m.uncertainty) == (float(passed), pytest.approx(0.0189, abs=1e-4))
-    assert Measurement.from_values("m", [True]).uncertainty == pytest.approx(math.sqrt(1 / 18))
-    with pytest.raises(EvaluationContractError, match="must be a number, got True"):
-        Measurement.from_values("m", [True, 0.5])  # one or the other
-
-
-@pytest.mark.parametrize("total", [10**3, 10**8, 10**9, 10**15])
-def test_the_uncertainty_of_an_efficiency_holds_for_any_number_of_entries(total: int) -> None:
-    for passed in (0, 1, total - 1, total):  # 1 / total and sqrt(2) / total
-        _, uncertainty = _efficiency(passed, total)
-        expected = math.sqrt(2 if passed in (1, total - 1) else 1) / total
-        assert uncertainty == pytest.approx(expected, rel=0.01)
-
-
-@pytest.mark.parametrize("true", [0.003, 0.01, 0.5, 0.95, 0.997])
-def test_the_uncertainty_of_an_efficiency_covers_the_truth_as_often_as_it_says(
-    true: float,
-) -> None:
-    covered = 0.0
-    for passed in range(143):
-        m = Measurement.from_values("m", [True] * passed + [False] * (142 - passed))
-        assert m.uncertainty is not None
-        if abs(m.value - true) <= m.uncertainty:
-            covered += math.comb(142, passed) * true**passed * (1 - true) ** (142 - passed)
-    assert covered > 0.63  # of 0.68; s / sqrt(N) covers 0.28 of the outermost two
-
-
-def test_from_values_needs_values_and_finite_ones() -> None:
-    with pytest.raises(EvaluationContractError, match="no values"):
-        Measurement.from_values("m", [])
-    with pytest.raises(EvaluationContractError, match="finite"):
-        Measurement.from_values("m", [1.0, math.inf])
-
-
-def test_from_values_too_large_to_average_is_a_contract_error() -> None:
-    with pytest.raises(EvaluationContractError, match="too large to average"):
-        Measurement.from_values("m", [10**400, 1])
-
-
 def test_other_real_numbers_are_stored_as_python_numbers() -> None:
     # Fraction is a numbers.Real like numpy.float32, so this needs no numpy
-    m = Measurement("m", Fraction(1, 4), uncertainty=Fraction(1, 8))
+    m = Measurement("m", Fraction(1, 4), "1", uncertainty=Fraction(1, 8))
     assert (m.value, m.uncertainty) == (0.25, 0.125)
     assert type(m.value) is float and type(m.uncertainty) is float
-    assert Measurement.from_values("m", [Fraction(1), Fraction(3)]).value == 2
-    result = EvaluationResult.valid(provenance={"x": Fraction(1, 2)})
-    assert result.provenance["x"] == 0.5 and type(result.provenance["x"]) is float
     with pytest.raises(EvaluationContractError, match="value"):
-        Measurement("m", Decimal("1.5"))  # not a numbers.Real
+        Measurement("m", Decimal("1.5"), "1")  # not a numbers.Real
 
 
 def test_numpy_numbers_are_stored_as_python_numbers() -> None:
     np = pytest.importorskip("numpy")
-    m = Measurement("m", np.int64(3), uncertainty=np.float32(0.5))
+    m = Measurement("m", np.int64(3), "1", uncertainty=np.float32(0.5))
     assert (m.value, m.uncertainty) == (3, 0.5)
     assert type(m.value) is int and type(m.uncertainty) is float
     with pytest.raises(EvaluationContractError, match="value"):
-        Measurement("m", np.bool_(True))  # a boolean is not a number
+        Measurement("m", np.bool_(True), "1")  # a boolean is not a number
     with pytest.raises(EvaluationContractError, match="finite"):
-        Measurement("m", np.float32("nan"))
-    result = EvaluationResult.valid(provenance={"n": np.int64(7), "x": np.float32(0.5)})
-    assert result.provenance == {"n": 7, "x": 0.5}
-    assert type(result.provenance["n"]) is int and type(result.provenance["x"]) is float
+        Measurement("m", np.float32("nan"), "1")
 
 
 def test_measurement_is_frozen() -> None:
     with pytest.raises(FrozenInstanceError):
-        Measurement("m", 1).value = 2  # type: ignore[misc]
+        Measurement("m", 1, "1").value = 2  # type: ignore[misc]
 
 
 # --- EvaluationResult ---
 
 
 def test_result_defaults_and_statuses() -> None:
-    valid = EvaluationResult.valid([Measurement("m", 1)])
+    valid = EvaluationResult.valid([Measurement("m", 1, "1")])
     assert valid.status is Status.VALID and valid.status == "valid"
-    assert not valid.artifacts and not valid.provenance and valid.message is None
+    assert not valid.artifacts and valid.message is None
     for result, status in (
         (EvaluationResult.invalid("too leaky"), Status.INVALID),
         (EvaluationResult.failed("ddsim exited with 1"), Status.FAILED),
     ):
         assert result.status is status
-        assert result.measurements == () and not result.artifacts and not result.provenance
+        assert result.measurements == () and not result.artifacts
     with pytest.raises(EvaluationContractError, match="status"):
         EvaluationResult("ok")  # type: ignore[arg-type]
-    assert EvaluationResult("valid", (Measurement("m", 1),)).status is Status.VALID
+    assert EvaluationResult("valid", (Measurement("m", 1, "1"),)).status is Status.VALID
 
 
 def test_a_valid_result_may_only_produce_artifacts() -> None:
@@ -262,28 +194,28 @@ def test_failed_result_carries_no_invented_numbers() -> None:
 
 @pytest.mark.parametrize("make", [EvaluationResult.invalid, EvaluationResult.failed])
 def test_invalid_and_failed_results_may_keep_diagnostic_measurements(make: Any) -> None:
-    result = make("too leaky", [Measurement("containment", 0.4)])
-    assert result.measurements == (Measurement("containment", 0.4),)
+    result = make("too leaky", [Measurement("containment", 0.4, "1")])
+    assert result.measurements == (Measurement("containment", 0.4, "1"),)
     assert result.message == "too leaky"
 
 
 def test_measurements_given_as_a_list_are_stored_as_a_tuple() -> None:
-    given: list[Measurement] = [Measurement("m", 1)]
+    given: list[Measurement] = [Measurement("m", 1, "1")]
     result = EvaluationResult.valid(given)
-    given.append(Measurement("other", 2))
-    assert result.measurements == (Measurement("m", 1),)
+    given.append(Measurement("other", 2, "1"))
+    assert result.measurements == (Measurement("m", 1, "1"),)
 
 
 def test_a_metric_measured_twice_is_rejected() -> None:
     with pytest.raises(EvaluationContractError, match="metric 'a' is measured twice"):
-        EvaluationResult.valid([Measurement("a", 1), Measurement("a", 2)])
+        EvaluationResult.valid([Measurement("a", 1, "1"), Measurement("a", 2, "1")])
 
 
 def test_measurements_must_be_measurements() -> None:
     with pytest.raises(EvaluationContractError, match=r"measurements\[0\]"):
         EvaluationResult("valid", [("s", "m", 1)])  # type: ignore[arg-type]
     with pytest.raises(EvaluationContractError, match="list or tuple"):
-        EvaluationResult("valid", Measurement("m", 1))  # type: ignore[arg-type]
+        EvaluationResult("valid", Measurement("m", 1, "1"))  # type: ignore[arg-type]
 
 
 def test_artifact_paths_are_preserved_and_not_checked(tmp_path: Path) -> None:
@@ -336,23 +268,9 @@ def test_an_artifact_that_claims_what_it_cannot_be_is_refused(
         Artifact(ref, path, size, sha256)
 
 
-def test_provenance_is_copied_and_read_only() -> None:
-    nested: dict[str, Any] = {"versions": {"dd4hep": "1.30"}, "argv": ["ddsim", "-N", "1"]}
-    result = EvaluationResult.valid([M], provenance=nested)
-    nested["versions"]["dd4hep"] = "changed"
-    nested["argv"].append("x")
-    assert result.provenance == {"versions": {"dd4hep": "1.30"}, "argv": ("ddsim", "-N", "1")}
-    with pytest.raises(TypeError):
-        result.provenance["new"] = 1  # type: ignore[index]
-    with pytest.raises(EvaluationContractError, match=r"provenance\.when"):
-        EvaluationResult.valid([M], provenance={"when": cast(Any, object())})
-    with pytest.raises(EvaluationContractError, match="non-finite"):
-        EvaluationResult.valid([M], provenance={"x": math.nan})
-
-
 def test_result_equality() -> None:
-    a = EvaluationResult.valid([Measurement("m", 1.0)], provenance={"k": (1,)})
-    b = EvaluationResult.valid([Measurement("m", 1.0)], provenance={"k": (1,)})
+    a = EvaluationResult.valid([Measurement("m", 1.0, "1")])
+    b = EvaluationResult.valid([Measurement("m", 1.0, "1")])
     assert a == b
     assert a != EvaluationResult.failed("boom")
 
@@ -449,10 +367,9 @@ def test_request_mappings_must_be_mappings(field: str) -> None:
         EvaluationRequest(**{field: [("a", 1)]})  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("field", ["artifacts", "provenance"])
-def test_result_mappings_must_be_mappings(field: str) -> None:
-    with pytest.raises(EvaluationContractError, match=field):
-        EvaluationResult.valid([M], **{field: [("a", 1)]})  # type: ignore[arg-type]
+def test_result_artifacts_must_be_a_mapping() -> None:
+    with pytest.raises(EvaluationContractError, match="artifacts"):
+        EvaluationResult.valid([M], artifacts=[("a", 1)])  # type: ignore[arg-type]
 
 
 def test_message_must_be_text() -> None:
@@ -460,7 +377,7 @@ def test_message_must_be_text() -> None:
         EvaluationResult.failed(cast(Any, ValueError("boom")))
 
 
-@pytest.mark.parametrize("measurements", [{Measurement("m", 1)}, iter([]), {"a": 1}])
+@pytest.mark.parametrize("measurements", [{Measurement("m", 1, "1")}, iter([]), {"a": 1}])
 def test_measurements_must_be_ordered_sequences(measurements: Any) -> None:
     with pytest.raises(EvaluationContractError, match="list or tuple"):
         EvaluationResult("valid", measurements)

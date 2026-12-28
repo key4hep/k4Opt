@@ -9,7 +9,7 @@ import hashlib
 import re
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -23,8 +23,11 @@ from k4opt.evaluation import (
     EvaluationRequest,
     EvaluationResult,
     Evaluator,
-    Measurement,
+    Mean,
+    Result,
+    Returned,
     Status,
+    Verdict,
     edm4hep,
 )
 from k4opt.execution import _stages as stages_module
@@ -154,25 +157,19 @@ class Reader:
     name = "calo.single_particle_shower"
     version = "1"
     stage = "simulation"
+    metrics: ClassVar[Any] = {"a.rms": "mm", "a.cells": "1"}
 
     def __init__(self) -> None:
         self.calls: list[EvaluationRequest] = []
 
-    def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
+    def evaluate(self, request: EvaluationRequest) -> Returned:
         self.calls.append(request)
         read = request.inputs["simulation"].name
         artifacts = {}
         if request.workdir is not None:
             artifacts["mine"] = request.workdir / "read.txt"
             artifacts["mine"].write_text(read)
-        return EvaluationResult.valid(
-            [
-                Measurement("a.rms", 1.0, unit="mm"),
-                Measurement("a.cells", 5),
-            ],
-            artifacts=artifacts,
-            provenance={"read": read},
-        )
+        return Result({"a.rms": 1.0, "a.cells": 5}, artifacts=artifacts)
 
 
 def test_the_simulation_stage_runs_ddsim_from_the_problem(
@@ -714,7 +711,7 @@ def test_the_bridge_runs_the_stage_and_gives_the_evaluator_its_file(
     # the result is the evaluator's own; the stage's files and record are the candidate's
     own = accepted(tmp_path / "run", "samples/gamma/evaluators/calo.single_particle_shower")
     assert result.artifacts == {"mine": own / "read.txt"}
-    assert result.provenance == {"read": events_file.name}
+    assert (own / "read.txt").read_text() == events_file.name
     simulated = stage(candidate, "simulation")
     assert set(simulated.artifacts) == {"stdout", "stderr", "command"}  # its logs
     (events,) = simulated.made.values()
@@ -913,16 +910,18 @@ def test_an_unreadable_simulation_output_fails_before_the_evaluator(
     )
 
 
-def test_an_evaluator_never_returns_blocked(
+def test_an_evaluator_returns_values_and_never_a_status(
     spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     simulation.install(monkeypatch)
 
     class Claiming(Reader):
-        def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
-            return EvaluationResult(Status.BLOCKED, message="not my fault")
+        def evaluate(self, request: EvaluationRequest) -> Returned:
+            return EvaluationResult(Status.BLOCKED, message="not my fault")  # type: ignore[return-value]
 
-    with pytest.raises(EvaluationContractError, match="never returns a blocked result"):
+    with pytest.raises(
+        EvaluationContractError, match=r"must return \{metric: value\} or a Result, got"
+    ):
         evaluate(spec, {CELL: 6}, Claiming(), inputs={"geometry": geometry}, workdir=tmp_path)
 
 
@@ -938,13 +937,13 @@ def test_an_evaluator_that_raises_an_outcome_gets_that_result(
     geometry: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    error: Exception,
+    error: Verdict,
     status: Status,
 ) -> None:
     simulation.install(monkeypatch)
 
     class Raising(Reader):
-        def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
+        def evaluate(self, request: EvaluationRequest) -> Returned:
             raise error
 
     candidate = evaluate(
@@ -970,7 +969,7 @@ def test_an_evaluator_may_return_plain_values(
         metrics = {"a.rms": "mm", "a.cells": "1"}
 
         def evaluate(self, request: EvaluationRequest) -> Any:
-            return {"a.rms": 1.5, "a.cells": [4, 6]}
+            return {"a.rms": 1.5, "a.cells": Mean([4, 6])}
 
     record = evaluate_one(
         spec, {CELL: 6}, Plain(), inputs={"geometry": geometry}, workdir=tmp_path / "run"
@@ -1052,7 +1051,7 @@ def test_other_exceptions_of_the_evaluator_are_errors_not_verdicts(
     simulation.install(monkeypatch)
 
     class Buggy(Reader):
-        def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
+        def evaluate(self, request: EvaluationRequest) -> Returned:
             raise ZeroDivisionError
 
     with pytest.raises(EvaluationContractError, match="failed: ZeroDivisionError") as info:
@@ -1229,18 +1228,14 @@ class OwnWorkflow:
 
     name = "calo.single_particle_shower"
     version = "1"
+    metrics: ClassVar[Any] = {"a.rms": "mm", "a.cells": "1"}
 
     def __init__(self) -> None:
         self.seen: EvaluationRequest | None = None
 
-    def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
+    def evaluate(self, request: EvaluationRequest) -> Returned:
         self.seen = request
-        return EvaluationResult.valid(
-            [
-                Measurement("a.rms", 1.0, unit="mm"),
-                Measurement("a.cells", 5),
-            ]
-        )
+        return {"a.rms": 1.0, "a.cells": 5}
 
 
 def test_an_evaluator_without_a_stage_runs_none(
@@ -1308,42 +1303,33 @@ def test_check_and_evaluate_receive_the_same_request_fields(
 class Colliding(Reader):
     """A reader that writes the files ``artifacts`` names in its directory, and returns them."""
 
-    def __init__(self, artifacts: dict[str, str], provenance: dict[str, Any]) -> None:
+    def __init__(self, artifacts: dict[str, str]) -> None:
         super().__init__()
-        self.own_artifacts, self.own_provenance = artifacts, provenance
+        self.own_artifacts = artifacts
 
-    def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
+    def evaluate(self, request: EvaluationRequest) -> Returned:
         assert request.workdir is not None
         made = {name: request.workdir / file for name, file in self.own_artifacts.items()}
         for path in made.values():
             path.write_text("its own")
-        return EvaluationResult.valid(
-            [
-                Measurement("a.rms", 1.0, unit="mm"),
-                Measurement("a.cells", 5),
-            ],
-            artifacts=made,
-            provenance=self.own_provenance,
-        )
+        return Result({"a.rms": 1.0, "a.cells": 5}, artifacts=made)
 
 
-def test_an_evaluator_keeps_its_own_artifacts_and_provenance_whatever_their_names(
+def test_an_evaluator_keeps_its_own_artifacts_whatever_their_names(
     spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # stages are recorded apart from the results, so no name of an evaluator can clash with them
     simulation.install(monkeypatch)
-    claimed = {"stages": {"simulation": {"returncode": 0}}}
     candidate = evaluate(
         spec,
         {CELL: 6},
-        Colliding({"simulation.edm4hep": "other.root"}, claimed),
+        Colliding({"simulation.edm4hep": "other.root"}),
         inputs={"geometry": geometry},
         workdir=tmp_path / "run",
     )
     (record,) = candidate.records
     own = accepted(tmp_path / "run", "samples/gamma/evaluators/calo.single_particle_shower")
     assert record.result.artifacts == {"simulation.edm4hep": own / "other.root"}
-    assert thaw(record.result.provenance) == claimed
     events_file = accepted(tmp_path / "run", "samples/gamma/simulation") / "events.edm4hep.root"
     simulated = stage(candidate, "simulation")
     assert simulated.made["events"].path == events_file
@@ -1357,7 +1343,7 @@ class Returning(Reader):
     write: Any = None
     artifacts: Any = None
 
-    def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
+    def evaluate(self, request: EvaluationRequest) -> Returned:
         result = super().evaluate(request)
         assert request.workdir is not None
         return dataclasses.replace(result, artifacts=self.write(request.workdir))
@@ -1435,7 +1421,7 @@ def test_an_artifact_needs_a_directory_of_the_evaluation(
     simulation.install(monkeypatch, events_with(*[[1]] * requested))
 
     class Without(Reader):
-        def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
+        def evaluate(self, request: EvaluationRequest) -> Returned:
             result = super().evaluate(request)
             return dataclasses.replace(result, artifacts={"plot": written(tmp_path / "p.txt")})
 
@@ -1455,7 +1441,7 @@ def test_artifacts_are_checked_against_what_the_evaluator_declared_when_bound(
         return {"histogram": written(workdir / "histogram.txt")}
 
     class Redeclaring(returning(redeclaring, {"plot": "a plot"})):  # type: ignore[misc]
-        def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
+        def evaluate(self, request: EvaluationRequest) -> Returned:
             self.artifacts = {"histogram": "counts"}
             return super().evaluate(request)
 
@@ -1465,7 +1451,7 @@ def test_artifacts_are_checked_against_what_the_evaluator_declared_when_bound(
         )
 
 
-def test_units_are_checked_against_what_the_evaluator_declared_when_bound(
+def test_units_are_those_the_evaluator_declared_when_bound(
     spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # the record holds the declaration of the binding, so a later one cannot pass for it
@@ -1474,19 +1460,14 @@ def test_units_are_checked_against_what_the_evaluator_declared_when_bound(
     class Redeclaring(Reader):
         metrics = {"a.rms": "mm", "a.cells": "1"}
 
-        def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
+        def evaluate(self, request: EvaluationRequest) -> Returned:
             self.metrics = {"a.rms": "cm", "a.cells": "1"}
-            return EvaluationResult.valid(
-                [
-                    Measurement("a.rms", 0.1, unit="cm"),
-                    Measurement("a.cells", 5),
-                ]
-            )
+            return {"a.rms": 0.1, "a.cells": 5}
 
-    with pytest.raises(EvaluationContractError, match=r"has unit 'cm' but (.*) declares 'mm'"):
-        evaluate(
-            spec, {CELL: 6}, Redeclaring, inputs={"geometry": geometry}, workdir=tmp_path / "run"
-        )
+    candidate = evaluate(
+        spec, {CELL: 6}, Redeclaring, inputs={"geometry": geometry}, workdir=tmp_path / "run"
+    )
+    assert candidate.records[0].result.measurements[0].unit == "mm"
 
 
 def test_a_failed_result_need_not_return_its_declared_artifacts(
@@ -1497,8 +1478,8 @@ def test_a_failed_result_need_not_return_its_declared_artifacts(
     class Failing(Reader):
         artifacts = {"histogram": "counts"}
 
-        def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
-            return EvaluationResult.failed("nothing to count")
+        def evaluate(self, request: EvaluationRequest) -> Returned:
+            raise EvaluationFailed("nothing to count")
 
     candidate = evaluate(
         spec, {CELL: 6}, Failing, inputs={"geometry": geometry}, workdir=tmp_path / "run"
@@ -1516,7 +1497,7 @@ def test_a_file_that_changes_fails_the_tasks_that_read_it(
     class Appending(Reader):
         """Changes the file it reads, the first time it is called."""
 
-        def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
+        def evaluate(self, request: EvaluationRequest) -> Returned:
             result = super().evaluate(request)
             calls.append("called")
             if len(calls) == 1:
@@ -1545,12 +1526,10 @@ def test_a_file_that_changes_fails_the_tasks_that_read_it(
     assert calls == ["called"] and later.elapsed_seconds is None
 
 
-def test_an_evaluator_without_stages_keeps_its_own_provenance_and_artifacts(
-    doc: dict[str, Any], tmp_path: Path
-) -> None:
+def test_an_evaluator_without_stages_records_none(doc: dict[str, Any], tmp_path: Path) -> None:
     evaluator = OwnWorkflow()
     candidate = evaluate(without_stages(doc), {CELL: 6}, evaluator, workdir=tmp_path)
-    assert candidate.records[0].result.provenance == {} and provenance(candidate) == {}
+    assert candidate.records[0].result.status is Status.VALID and provenance(candidate) == {}
 
 
 def test_a_particle_gun_generation_needs_nothing_either(doc: dict[str, Any]) -> None:
@@ -1600,7 +1579,7 @@ def test_a_file_that_is_not_there_where_a_task_runs_is_no_verdict(
     class Removing(Reader):
         """The file it reads is gone once it was called the first time."""
 
-        def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
+        def evaluate(self, request: EvaluationRequest) -> Returned:
             result = super().evaluate(request)
             calls.append("called")
             if len(calls) == 1:

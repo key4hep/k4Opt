@@ -2,12 +2,10 @@
 
 An evaluator (a subclass of :class:`Evaluator`, or anything with ``name``, ``version`` and
 ``evaluate``) receives an :class:`EvaluationRequest` (candidate values, settings, the
-collections it reads, prepared input files) and returns an :class:`EvaluationResult` (a
-status, zero or more :class:`Measurement` objects, named artifacts), or just
-``{metric: value}``. The contract does
-not depend on a problem file, a geometry or the Key4hep stack, and does not prescribe stages.
-Running evaluators, looking them up by the name in ``problem.yaml`` and persisting results are
-not part of it;
+collections it reads, prepared input files) and returns ``{metric: value}``, or a
+:class:`Result` with diagnostics and artifacts as well. The contract does not depend on a
+problem file, a geometry or the Key4hep stack, and does not prescribe stages. Running evaluators,
+looking them up by the name in ``problem.yaml`` and persisting results are not part of it;
 :func:`load_evaluator` only turns ``FILE.py:Class`` into an evaluator class, of which k4opt
 creates an instance for each candidate.
 An :class:`EvaluationRecord` pairs one request and result with what the framework observed.
@@ -20,12 +18,13 @@ Typical use::
     class Constant(Evaluator):
         name = "demo.constant"
         version = "1"
+        metrics = {"answer": "1"}
 
         def evaluate(self, request):
             return {"answer": 42}  # no `stage`: nothing runs first
 """
 
-from k4opt.evaluation.base import Evaluator, result_from
+from k4opt.evaluation.base import Evaluator
 from k4opt.evaluation.declaration import (
     Collection,
     Declaration,
@@ -57,6 +56,7 @@ from k4opt.evaluation.errors import (
     EvaluatorLoadError,
     FileUnread,
     ReaderUnavailable,
+    Verdict,
 )
 from k4opt.evaluation.loader import load_evaluator
 from k4opt.evaluation.models import (
@@ -72,6 +72,14 @@ from k4opt.evaluation.models import (
     Status,
 )
 from k4opt.evaluation.protocol import EvaluatorProtocol
+from k4opt.evaluation.results import (
+    Efficiency,
+    Mean,
+    Result,
+    Returned,
+    Value,
+    conclude,
+)
 from k4opt.evaluation.settings import (
     Quantity,
     Setting,
@@ -88,6 +96,7 @@ __all__ = [
     "CandidateRejected",
     "Collection",
     "Declaration",
+    "Efficiency",
     "EvaluationContractError",
     "EvaluationFailed",
     "EvaluationInvalid",
@@ -99,15 +108,20 @@ __all__ = [
     "EvaluatorProtocol",
     "Event",
     "FileUnread",
+    "Mean",
     "Measurement",
     "Metric",
     "Quantity",
     "ReaderUnavailable",
+    "Result",
+    "Returned",
     "Role",
     "RoleInput",
     "Scalar",
     "Setting",
     "Status",
+    "Value",
+    "Verdict",
     "available_collections",
     "check_bound",
     "check_class",
@@ -115,6 +129,7 @@ __all__ = [
     "collection_names",
     "collection_types",
     "collections_stage",
+    "conclude",
     "count_events",
     "declared_artifacts",
     "declared_collections",
@@ -126,6 +141,5 @@ __all__ = [
     "metric_units",
     "read_collection",
     "read_events",
-    "result_from",
     "with_defaults",
 ]

@@ -17,10 +17,17 @@ import pytest
 from k4opt.errors import K4OptError
 from k4opt.evaluation import (
     EvaluationContractError,
+    EvaluationFailed,
+    EvaluationInvalid,
     EvaluationRecord,
     EvaluationRequest,
     EvaluationResult,
+    Mean,
     Measurement,
+    Result,
+    Returned,
+    Value,
+    Verdict,
 )
 from k4opt.problem import CandidateError, ProblemSpec, parse_problem
 from tests.support.evaluate import evaluate_candidate
@@ -37,21 +44,17 @@ class Toy:
     # the setting a parameter sets in tests of large numbers, which no geometry takes
     settings = {"collection": str, "value": 0.0}
 
-    def __init__(self, result: EvaluationResult | None = None) -> None:
+    def __init__(self, returned: Returned | Verdict | None = None) -> None:
         self.calls: list[EvaluationRequest] = []
-        self.result = result or EvaluationResult(
-            "valid",
-            (
-                Measurement("a.rms", 1.5, unit="mm", uncertainty=0.1),
-                Measurement("a.cells", 50, unit="1"),
-                Measurement("extra", 3),
-            ),
-            provenance={"who": "toy"},
+        self.returned = returned or Result(
+            {"a.rms": Value(1.5, 0.1), "a.cells": 50}, diagnostics={"extra": Value(3, unit="1")}
         )
 
-    def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
+    def evaluate(self, request: EvaluationRequest) -> Returned:
         self.calls.append(request)
-        return self.result
+        if isinstance(self.returned, Verdict):
+            raise self.returned
+        return self.returned
 
 
 def evaluate_one(
@@ -114,7 +117,13 @@ def test_success_builds_request_and_record(spec: ProblemSpec, tmp_path: Path) ->
     # its own directory: that of the attempt it ran as, in its binding's
     assert request.workdir.parent == tmp_path / "evaluators" / Toy.name / "attempts"
     assert request.workdir.is_dir()
-    assert record.result == toy.result
+    assert record.result == EvaluationResult.valid(
+        [
+            Measurement("a.rms", 1.5, "mm", 0.1),
+            Measurement("a.cells", 50, "1"),
+            Measurement("extra", 3, "1"),
+        ]
+    )
     assert (record.evaluator_name, record.evaluator_version) == (Toy.name, Toy.version)
     assert record.elapsed_seconds is not None and record.elapsed_seconds >= 0
     assert record.candidate_key == ((CELL, "continuous", "num", "6e0"),)
@@ -247,7 +256,7 @@ def test_evaluator_mismatch_fails_before_evaluation(
 
 
 def test_valid_result_missing_metric_is_a_contract_error(spec: ProblemSpec) -> None:
-    toy = Toy(EvaluationResult("valid", (Measurement("a.rms", 1.0, "mm"),)))
+    toy = Toy({"a.rms": 1.0})
     with pytest.raises(EvaluationContractError, match=r"a\.cells"):
         evaluate_one(spec, {CELL: 5.0}, toy)
 
@@ -255,43 +264,50 @@ def test_valid_result_missing_metric_is_a_contract_error(spec: ProblemSpec) -> N
 def test_a_limited_metric_is_in_the_unit_its_evaluator_declares(doc: dict[str, Any]) -> None:
     constraints = [{"metric": "a.cells", "max": 100, "unit": "1"}]
     s = make(doc)
-    for unit in ("mm", None):
-        toy = Toy(
-            EvaluationResult(
-                "valid",
-                (
-                    Measurement("a.rms", 1.0, "mm"),
-                    Measurement("a.cells", 5, unit=unit),
-                ),
-            )
-        )
-        with pytest.raises(EvaluationContractError, match="unit"):
-            evaluate_one(s, {CELL: 5.0}, toy, constraints)
+    with pytest.raises(EvaluationContractError, match=r"'a\.cells' is a metric.*leave out unit="):
+        evaluate_one(s, {CELL: 5.0}, Toy({"a.rms": 1, "a.cells": Value(5, unit="mm")}), constraints)
     evaluate_one(s, {CELL: 5.0}, Toy(), constraints)
 
 
 def test_constraint_value_is_not_judged(spec: ProblemSpec) -> None:
-    result = EvaluationResult(
-        "valid",
+    record = evaluate_one(spec, {CELL: 5.0}, Toy({"a.rms": 1.0, "a.cells": 1e9}))
+    assert record.result.status == "valid"
+
+
+@pytest.mark.parametrize(
+    ("verdict", "result"),
+    [
+        (EvaluationFailed("boom"), EvaluationResult.failed("boom")),
+        (EvaluationInvalid("boom"), EvaluationResult.invalid("boom")),
         (
-            Measurement("a.rms", 1.0, "mm"),
-            Measurement("a.cells", 1e9, "1"),
+            EvaluationInvalid(
+                "boom", Result({"a.cells": 50}, diagnostics={"chi2": Value(9.5, unit="1")})
+            ),
+            EvaluationResult.invalid(
+                "boom", [Measurement("a.cells", 50, "1"), Measurement("chi2", 9.5, "1")]
+            ),
         ),
+    ],
+    ids=["failed", "invalid", "invalid with what it found"],
+)
+def test_a_verdict_is_the_result_and_keeps_what_the_evaluator_gives_with_it(
+    spec: ProblemSpec, verdict: Verdict, result: EvaluationResult
+) -> None:
+    assert evaluate_one(spec, {CELL: 5.0}, Toy(verdict)).result == result
+
+
+def test_the_mean_of_no_events_makes_the_result_invalid_and_does_not_stop_a_study(
+    spec: ProblemSpec,
+) -> None:
+    record = evaluate_one(spec, {CELL: 5.0}, Toy({"a.rms": Mean([]), "a.cells": 50}))
+    assert record.result == EvaluationResult.invalid(
+        "a.rms: no events to average", [Measurement("a.cells", 50, "1")]
     )
-    assert evaluate_one(spec, {CELL: 5.0}, Toy(result)).result == result
-
-
-@pytest.mark.parametrize("status", ["invalid", "failed"])
-def test_non_valid_results_are_preserved(spec: ProblemSpec, status: Any) -> None:
-    result = EvaluationResult(status, message="boom", provenance={"k": 1})
-    record = evaluate_one(spec, {CELL: 5.0}, Toy(result))
-    assert record.result == result
-    assert record.result.status == status and record.result.measurements == ()
 
 
 def test_an_exception_of_the_evaluator_is_the_cause_of_what_is_raised(spec: ProblemSpec) -> None:
     class Broken(Toy):
-        def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
+        def evaluate(self, request: EvaluationRequest) -> Returned:
             raise RuntimeError("bug")
 
     with pytest.raises(EvaluationContractError, match="failed: RuntimeError: bug") as info:
@@ -301,10 +317,10 @@ def test_an_exception_of_the_evaluator_is_the_cause_of_what_is_raised(spec: Prob
 
 def test_non_result_return_is_rejected(spec: ProblemSpec) -> None:
     class Wrong(Toy):
-        def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
+        def evaluate(self, request: EvaluationRequest) -> Returned:
             return None  # type: ignore[return-value]
 
-    with pytest.raises(EvaluationContractError, match="EvaluationResult"):
+    with pytest.raises(EvaluationContractError, match="or a Result, got NoneType"):
         evaluate_one(spec, {CELL: 5.0}, Wrong())
 
 
@@ -367,7 +383,7 @@ def test_float_and_int_with_different_values_have_different_keys(doc: dict[str, 
 
 def test_record_keeps_the_identity_that_was_validated(spec: ProblemSpec) -> None:
     class Shifty(Toy):
-        def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
+        def evaluate(self, request: EvaluationRequest) -> Returned:
             self.name, self.version = "changed", "9"
             return super().evaluate(request)
 
@@ -375,53 +391,12 @@ def test_record_keeps_the_identity_that_was_validated(spec: ProblemSpec) -> None
     assert (record.evaluator_name, record.evaluator_version) == (Toy.name, Toy.version)
 
 
-# --- units are those the evaluator declares for its metrics (review) ---
-
-
-def returning(*measurements: Measurement, status: str = "valid") -> Toy:
-    if status == "valid":
-        return Toy(EvaluationResult.valid(measurements))
-    return Toy(EvaluationResult.invalid("checks failed", measurements))
-
-
-RMS_MM = Measurement("a.rms", 1.5, unit="mm")
-CELLS = Measurement("a.cells", 50, unit="1")
-
-
-def test_a_unit_that_matches_the_declared_one_is_accepted(spec: ProblemSpec) -> None:
-    record = evaluate_one(spec, {CELL: 6}, returning(RMS_MM, CELLS))
-    assert record.result.status == "valid"
-
-
-@pytest.mark.parametrize("unit", ["cm", None])
-def test_an_objective_in_another_unit_than_declared_is_rejected(
-    spec: ProblemSpec, unit: str | None
-) -> None:
-    # a.rms is only an objective here: no constraint carries a unit to compare it with
-    wrong = Measurement("a.rms", 0.15, unit=unit)
-    with pytest.raises(EvaluationContractError, match=r"a\.rms.*declares 'mm'"):
-        evaluate_one(spec, {CELL: 6}, returning(wrong, CELLS))
-
-
-def test_diagnostic_measurements_of_an_invalid_result_are_checked_too(spec: ProblemSpec) -> None:
-    wrong = Measurement("a.cells", 50, unit="mm")
-    with pytest.raises(EvaluationContractError, match=r"a\.cells.*declares '1'"):
-        evaluate_one(spec, {CELL: 6}, returning(wrong, status="invalid"))
-
-
-def test_a_metric_the_evaluator_does_not_declare_is_not_unit_checked(spec: ProblemSpec) -> None:
-    extra = Measurement("extra", 3, unit="whatever")
-    record = evaluate_one(spec, {CELL: 6}, returning(RMS_MM, CELLS, extra))
-    assert len(record.result.measurements) == 3
-
-
-def test_an_evaluator_without_declared_metrics_is_not_unit_checked(spec: ProblemSpec) -> None:
-    class Free(Toy):
-        metrics = None
-
-    result = EvaluationResult.valid([Measurement("a.rms", 1.0, unit="parsec"), CELLS])
-    found = evaluate_candidate(spec, {CELL: 6}, implementations(Free(result)))  # judged by nothing
-    assert [record.result.status for record in found.records] == ["valid"]
+def test_what_is_no_metric_is_refused_unless_it_is_a_diagnostic(spec: ProblemSpec) -> None:
+    refused = r"evaluator 'calo\.single_particle_shower': evaluate\(\) returned 'extra', which"
+    with pytest.raises(EvaluationContractError, match=refused):
+        evaluate_one(spec, {CELL: 6}, Toy({"a.rms": 1.5, "a.cells": 50, "extra": 3}))
+    record = evaluate_one(spec, {CELL: 6}, Toy())
+    assert record.result.measurements[-1] == Measurement("extra", 3, "1")
 
 
 @pytest.mark.parametrize("workdir", [None, "run"])

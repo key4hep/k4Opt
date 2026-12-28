@@ -307,7 +307,7 @@ REFUSED: dict[str, tuple[Callable[[dict[str, Any]], object], str]] = {
     ),
     "a valid evaluation without its objective's metric": (
         lambda d: _evaluation(_valid(d))["measurements"].pop(0),
-        "without required metric",
+        "without its declared metric",
     ),
     "an evaluation the status of which its trial does not take": (
         lambda d: _evaluation(_valid(d)).update(status="invalid", message="no"),

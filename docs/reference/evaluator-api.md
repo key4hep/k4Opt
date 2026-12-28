@@ -5,7 +5,7 @@ An evaluator is a Python class that measures a candidate. For a walk-through, se
 `k4opt.evaluation`.
 
 ```python
-from k4opt.evaluation import Collection, Evaluator, Quantity
+from k4opt.evaluation import Collection, Evaluator, Mean, Quantity
 
 
 class CellCount(Evaluator):
@@ -22,7 +22,7 @@ class CellCount(Evaluator):
             len({hit.getCellID() for hit in event.hits if hit.getEnergy() >= threshold})
             for event in self.events(request)
         ]
-        return {"ecal.cells": cells}  # per-event values: mean ± standard error
+        return {"ecal.cells": Mean(cells)}  # the mean over the events ± its standard error
 ```
 
 ## Class attributes
@@ -78,7 +78,7 @@ Helpers of `Evaluator`:
 | Helper | Meaning |
 | --- | --- |
 | `self.events(request)` | Iterates over the events of the stage's file; each event has the declared collections as attributes (`event.hits`), all from that event. In a combined evaluator, `self.events(request, item)` for an item of a role that reads a stage. |
-| `self.invalid("why")` | Ends the evaluation as `invalid`: it ran, but the candidate gives no usable measurement. |
+| `self.invalid("why", result)` | Ends the evaluation as `invalid`: it ran, but the candidate gives no usable measurement. `result` is optional: whatever `evaluate` could have returned, kept for you to look at. |
 | `self.fail("why")` | Ends the evaluation as `failed`: something went wrong (a bad file, an unexpected event). |
 
 ## The request
@@ -101,38 +101,52 @@ To read files directly: `read_events`, `read_collection`, `available_collections
 
 ## The result
 
-Return either a mapping or an `EvaluationResult`:
+Return a value for each declared metric:
 
 ```python
 return {
-    "ecal.cells": [212, 198, 220],         # a list: mean ± standard error
-    "ecal.found": [True, False, True],     # True or False: the fraction ± its uncertainty
-    "ecal.channels": 91_500_000,           # a number: itself
+    "ecal.cells": Mean(cells),             # one number per event
+    "ecal.found": Efficiency(found),       # True or False per event
+    "ecal.response": Value(0.95, 0.01),    # a number with your own uncertainty
+    "ecal.channels": 91_500_000,           # a number without an uncertainty
 }
 ```
 
-For a value with an uncertainty of your own, return a `Measurement`. A pair `(0.95, 0.01)` would be
-averaged as the values of two events:
+| Value | Meaning |
+| --- | --- |
+| `Mean(values)` | The unweighted mean, with its standard error `s/√N`. A single value has no uncertainty. Weighted events need a `Value` with your own estimate. |
+| `Efficiency(passed)` | The fraction that is `True`, with the standard deviation of the efficiencies these counts allow ([Ullrich and Xu](https://arxiv.org/abs/physics/0701199)). It is close to `√(p(1−p)/N)`, but not zero when every event passes, or none. |
+| `Value(value, uncertainty)` | Your own estimate. |
+| a number | No uncertainty is stated, which does not mean that it is zero. |
+
+A plain list is refused, because k4opt cannot know how to combine it. If a `Mean` or `Efficiency` has
+no events, the result is `invalid`. A `valid` result needs every declared metric, and a name that is
+not declared is refused. The unit always comes from `metrics`.
+
+### Diagnostics
+
+Return a `Result` to record more than the metrics, or to return files:
 
 ```python
-from k4opt.evaluation import EvaluationResult, Measurement
-
-return EvaluationResult.valid(
-    [Measurement("ecal.response", 0.95, unit="1", uncertainty=0.01)],
+return Result(
+    {"ecal.cells": Mean(cells)},
+    diagnostics={"energy_layer_1": Mean(energies, unit="GeV")},
     artifacts={"histogram": request.workdir / "histogram.json"},
 )
 ```
 
+A diagnostic is any other value, with its own unit (`"1"` for a plain number; an `Efficiency` needs
+none). It may differ from candidate to candidate, such as one value for each layer. It is saved in the
+record of the trial, but it cannot be an objective, a limit or the input of another evaluator.
+
+### Status
+
 | Status | Meaning |
 | --- | --- |
 | `valid` | The measurement is usable. |
-| `invalid` | It ran, but the candidate gives no usable measurement (`EvaluationResult.invalid("why")`, `self.invalid`). |
-| `failed` | Something went wrong (`EvaluationResult.failed("why")`, `self.fail`). |
+| `invalid` | It ran, but the candidate gives no usable measurement (`self.invalid`). |
+| `failed` | Something went wrong (`self.fail`). |
 | `blocked` | Set by k4opt when something the evaluator reads did not succeed. |
 
-A list of per-event values becomes its unweighted mean with the standard error of the mean
-(`s/√N`); weighted events need the evaluator's own estimate. A list of `True` and `False` becomes
-an efficiency: the fraction that is `True`, with the standard deviation of the efficiencies these
-counts allow ([Ullrich and Xu](https://arxiv.org/abs/physics/0701199)). It is close to
-`√(p(1−p)/N)`, but not zero when every event passes, or none. An uncertainty left out means *not
-provided*, not zero. A missing measurement is absent, never replaced by 0 or infinity.
+`self.invalid` and `self.fail` also end the evaluation inside a `try` with `except Exception`, such as
+one around a fit. Never return a made-up value such as 0 instead.

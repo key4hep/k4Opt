@@ -12,12 +12,13 @@ import pytest
 
 from k4opt.evaluation import (
     Artifact,
+    Efficiency,
     EvaluationInvalid,
     EvaluationRequest,
     RoleInput,
+    conclude,
     load_evaluator,
 )
-from k4opt.evaluation.models import _efficiency
 from tests.support import simulation
 
 EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "workspace" / "evaluators"
@@ -25,6 +26,12 @@ EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "workspace" / "eva
 
 def example(file: str, name: str) -> Any:
     return load_evaluator(f"{EXAMPLES / file}:{name}")()
+
+
+def all_passed(events: int) -> float | None:
+    """The uncertainty k4opt gives the efficiency of a cut that ``events`` of ``events`` pass."""
+    (measurement,) = conclude({"passed": Efficiency([True] * events)}, {"passed": "1"}).measurements
+    return measurement.uncertainty
 
 
 def histogram(tmp_path: Path, name: str, counts: list[int], overflow: int = 0) -> RoleInput:
@@ -58,7 +65,7 @@ def test_separation_uses_whole_bins_and_includes_background_overflow(tmp_path: P
         },
     )
     evaluator.check(request)
-    measured = {m.metric: m for m in evaluator.evaluate(request).measurements}
+    measured = evaluator.evaluate(request)
     assert {name: m.value for name, m in measured.items()} == {
         "background_rejection": pytest.approx(0.7),
         "signal_efficiency": 1.0,
@@ -83,7 +90,7 @@ def test_the_uncertainty_of_the_separation_is_the_spread_of_repeated_measurement
             settings={"signal_efficiency": 0.85},
             roles={"signal": items["gamma"], "background": items["pi0"]},
         )
-        rejections.append(evaluator.evaluate(request).measurements[0])
+        rejections.append(evaluator.evaluate(request)["background_rejection"])
     spread = np.std([m.value for m in rejections])
     said = np.mean([m.uncertainty for m in rejections])
     assert said == pytest.approx(spread, rel=0.25)
@@ -106,7 +113,7 @@ def test_the_uncertainty_of_the_signal_efficiency_is_that_of_the_cut_on_other_ev
             settings={"signal_efficiency": 0.8},
             roles={"signal": (signal,), "background": background},
         )
-        _, kept, cut = evaluator.evaluate(request).measurements
+        _, kept, cut = evaluator.evaluate(request).values()
         off.append(kept.value - sum(shares[: int(cut.value)]))
         said.append(kept.uncertainty)
     assert np.mean(said) == pytest.approx(np.sqrt(np.mean(np.square(off))), rel=0.15)
@@ -131,10 +138,10 @@ def test_a_perfect_separation_of_few_events_is_not_certain(
             "background": (histogram(tmp_path, "pi0", background),),
         },
     )
-    rejection, kept, _ = example("separation.py", "Separation").evaluate(request).measurements
+    rejection, kept, _ = example("separation.py", "Separation").evaluate(request).values()
     for measured, events in ((rejection, sum(background)), (kept, sum(signal))):
         assert measured.value == 1  # and as uncertain as k4opt says of any efficiency
-        assert measured.uncertainty == pytest.approx(_efficiency(events, events)[1])
+        assert measured.uncertainty == pytest.approx(all_passed(events))
 
 
 @pytest.mark.parametrize(
@@ -170,7 +177,7 @@ def test_an_overflow_that_no_cut_could_need_changes_nothing(tmp_path: Path) -> N
                 "background": (histogram(tmp_path, "pi0", [5, 20, 75], 900),),
             },
         )
-        return example("separation.py", "Separation").evaluate(request).measurements[0]
+        return example("separation.py", "Separation").evaluate(request)["background_rejection"]
 
     some, none = rejection([300, 400, 250], 50), rejection([300, 400, 300], 0)
     assert some.value == none.value == pytest.approx(0.9)
@@ -199,7 +206,7 @@ def test_halo_fraction_is_the_energy_beyond_the_radius_transverse_to_the_axis(
     )
     evaluator = example("shower_shape.py", "ShowerShape")
     evaluator.check(request)
-    result = evaluator.evaluate(request)
+    result = conclude(evaluator.evaluate(request), {"ecal_barrel.halo_fraction": "1"})
     assert result.measurements[0].value == pytest.approx(2 / 8)
     assert json.loads(result.artifacts["histogram"].read_text()) == {
         "edges": [0, 0.25, 0.5, 0.75, 1],

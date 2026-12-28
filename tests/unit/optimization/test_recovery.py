@@ -205,7 +205,7 @@ def test_what_a_trial_that_ended_as_an_error_finished_serves_a_study_with_the_ev
 ) -> None:
     fake = simulation.install(monkeypatch)
     broken = evaluator_from(tmp_path / "evaluators", "broken", BROKEN)
-    with pytest.raises(Exception, match="without required metric"):
+    with pytest.raises(Exception, match="which the class does not declare"):
         grid(problem, tmp_path / "s", broken)
     assert endings(tmp_path / "s") == ["error"] and len(fake.calls) == 1
     grid(problem, tmp_path / "mended", reuse=[tmp_path / "s"])
