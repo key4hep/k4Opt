@@ -104,7 +104,7 @@ def _roles(spec: ProblemSpec, out: TextIO, style: Style) -> None:
         if entry.roles
     ]
     if lines:
-        _print(out, style, "roles", lines)
+        _print(out, style, "inputs", lines)
 
 
 def _inner_line(trial: TrialResult, style: Style) -> str:

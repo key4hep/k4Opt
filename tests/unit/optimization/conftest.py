@@ -147,7 +147,7 @@ def combined_problem(write_problem: Callable[..., Path]) -> Path:
                 "name": "test.toy_significance",
                 "as": "significance",
                 "version": "1",
-                "roles": {
+                "inputs": {
                     "signal": {"sample": "sig", "evaluator": "test.yields"},
                     "backgrounds": {"sample": "bkg", "evaluator": "test.yields"},
                 },
@@ -456,9 +456,9 @@ PROBE = """
         x: float  # the candidate's value, which it sets
         metrics = {"a": "mm", "b": "1/mm"}
 
-        def evaluate(self, request):
+        def evaluate(self):
             told = json.loads(os.environ["PYTEST_K4OPT_PROBE"])
-            run = request.workdir.parents[3].name  # <trial>/evaluators/test.trade_off/attempts/<a>
+            run = self.workdir.parents[3].name  # <trial>/evaluators/test.trade_off/attempts/<a>
             marks = Path(told["marks"])
             (marks / f"{run}.started").write_text(str(os.getpid()))
             waiting = told.get("await", {}).get(run)

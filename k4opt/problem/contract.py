@@ -49,13 +49,12 @@ def check_entries(
             raise error(f"evaluator {name!r} does not read the stage the problem says: {fix}")
         if entry.roles and not declaration.roles:
             raise error(
-                f"evaluator {name!r} declares no roles, so it is no combined evaluator; remove "
-                "roles: from its entry"
+                f"evaluator {name!r} has no inputs the problem names; remove inputs: from its entry"
             )
         if declaration.roles and not entry.roles:
             raise error(
-                f"evaluator {name!r} is a combined evaluator with the roles "
-                f"{', '.join(declaration.roles)}; say what each reads under roles: in its entry"
+                f"evaluator {name!r} has the inputs {', '.join(declaration.roles)}; say what each "
+                "reads under inputs: in its entry"
             )
 
 
@@ -104,13 +103,13 @@ def check_bindings(
         if unknown or missing:
             what = "; ".join(f"{r}: {declared[r].about}" for r in missing if declared[r].about)
             raise error(
-                f"{where}: its roles are {', '.join(declared)}"
+                f"{where}: its inputs are {', '.join(declared)}"
                 + (f"; unknown {', '.join(unknown)}" if unknown else "")
                 + (f"; missing {', '.join(missing)}" if missing else "")
                 + (f" ({what})" if what else "")
             )
         for name, role in declared.items():
-            items, at = entry.roles[name], f"{where}: role {name!r}"
+            items, at = entry.roles[name], f"{where}: input {name!r}"
             if not role.many and len(items) > 1:
                 raise error(
                     f"{at} reads one item, but the problem gives {len(items)}: "
@@ -137,6 +136,12 @@ def check_bindings(
                         f"{at} reads {', '.join(undeclared)} of {item.label}, but {upstream.name} "
                         f"does not declare {'it' if len(undeclared) == 1 else 'them'}"
                     )
+                for key, unit in role.metrics.items():
+                    if (measured_in := (upstream.metrics or {})[key]) != unit:
+                        raise error(
+                            f"{at} reads {key} of {item.label} in {unit!r}, but {upstream.name} "
+                            f"measures it in {measured_in!r}"
+                        )
                 absent = [name for name in role.artifacts if name not in (upstream.artifacts or ())]
                 if absent:
                     raise error(

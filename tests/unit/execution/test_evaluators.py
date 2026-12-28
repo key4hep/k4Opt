@@ -19,16 +19,18 @@ from k4opt.evaluation import (
     EvaluationContractError,
     EvaluationFailed,
     EvaluationInvalid,
-    EvaluationRequest,
     Evaluator,
+    Events,
     Mean,
     Result,
+    Results,
     Returned,
     Role,
     Setting,
     Status,
     Value,
 )
+from k4opt.evaluation.inputs import Input
 from k4opt.execution import _drive, _work
 from k4opt.problem import MetricRef, ProblemSpec, parse_problem
 from k4opt.problem.plan import Judging, Kind, stage_task
@@ -46,6 +48,7 @@ from tests.support.evaluators import (
     toy_significance,
     yields,
 )
+from tests.support.given import request_of
 from tests.support.problems import add_targets, judging
 from tests.support.simulation import COLLECTION, Event, Hits, Particle, Particles, events_with
 
@@ -183,14 +186,14 @@ def Spy(inner: type[Any], log: list[str]) -> Any:  # noqa: N802 - stands for the
     class Spy(inner):  # type: ignore[misc, valid-type]
         evaluated = Log()
 
-        def check(self, request: EvaluationRequest) -> None:
+        def check(self) -> None:
             log.append(f"check {self.name}")
-            super().check(request)
+            super().check()
 
-        def evaluate(self, request: EvaluationRequest) -> Any:
+        def evaluate(self) -> Any:
             log.append(f"evaluate {self.name}")
-            self.evaluated.append(request)
-            return super().evaluate(request)
+            self.evaluated.append(request_of(self))
+            return super().evaluate()
 
     return Spy
 
@@ -301,12 +304,12 @@ def test_an_evaluator_that_keeps_values_on_its_class_is_refused(
         values: ClassVar[dict[str, list[float]]] = {"x": []}
 
     class Pooling(Base):
-        def evaluate(self, request: EvaluationRequest) -> Any:
+        def evaluate(self) -> Any:
             self.values["x"].append(self.x)
             return {ECHO: Mean(self.values["x"])}
 
     class Own(Base):
-        def evaluate(self, request: EvaluationRequest) -> Any:
+        def evaluate(self) -> Any:
             return {ECHO: Mean([self.x])}
 
     spec = problem(doc, "test.parameter_echo")
@@ -326,7 +329,7 @@ def test_an_evaluator_that_keeps_values_of_a_candidate_it_gives_up_is_refused(
         metrics = {ECHO: "1"}
         values: ClassVar[list[object]] = []
 
-        def evaluate(self, request: EvaluationRequest) -> Any:
+        def evaluate(self) -> Any:
             self.values.append(self.x)
             if verdict == "invalid":
                 self.invalid("too few events")
@@ -346,7 +349,7 @@ def test_an_evaluator_that_changes_its_class_in_any_way_is_refused(
         metrics = {ECHO: "1"}
         values = [1.0]
 
-        def evaluate(self, request: EvaluationRequest) -> Any:
+        def evaluate(self) -> Any:
             if way == "removed":
                 del type(self).values
             elif way == "replaced":
@@ -367,7 +370,7 @@ def test_an_evaluator_named_as_its_base_that_changes_its_class_is_refused(
         metrics = {ECHO: "1"}
         values: ClassVar[list[object]] = []
 
-    def evaluated(self: Any, request: EvaluationRequest) -> Any:
+    def evaluated(self: Any) -> Any:
         self.values.append(self.x)
         return {ECHO: 1.0}
 
@@ -382,14 +385,14 @@ class FileSize(Evaluator):
 
     name = "test.file_size"
     version = "1"
-    stage = "generation"
+    events = Events("generation")
     metrics = {"generation.bytes": "B"}
 
     seen = Log()
 
-    def evaluate(self, request: EvaluationRequest) -> Any:
-        self.seen.append(request)
-        return {"generation.bytes": request.inputs["generation"].stat().st_size}
+    def evaluate(self) -> Any:
+        self.seen.append(request_of(self))
+        return {"generation.bytes": self.events.path.stat().st_size}
 
 
 @pytest.fixture
@@ -571,7 +574,7 @@ def toy(name: str, status: str) -> Any:
         metrics = {f"{name}.value": "1"}
         locals()["name"] = name  # a class attribute, as every declaration is
 
-        def evaluate(self, request: EvaluationRequest) -> Returned:
+        def evaluate(self) -> Returned:
             measured = {f"{name}.value": 1.0}
             if status == "invalid":
                 raise EvaluationInvalid("unusable", measured)  # keeps what it measured
@@ -617,10 +620,10 @@ class Ahead(Evaluator):
 
     name = "test.ahead"
     version = "1"
-    stage = "reconstruction"
+    events = Events("reconstruction")
     metrics = {"pfo.count": "1"}
 
-    def evaluate(self, request: EvaluationRequest) -> Any:
+    def evaluate(self) -> Any:
         return {"pfo.count": 0}
 
 
@@ -748,11 +751,10 @@ class Rival(Evaluator):
 
     name = "test.rival"
     version = "1"
-    stage = "simulation"
-    collections = {"hits": Collection("SimCalorimeterHit")}
+    events = Events("simulation", hits="SimCalorimeterHit")
     metrics = {"ecal_barrel.mean_hit_cells": "1"}
 
-    def evaluate(self, request: EvaluationRequest) -> Any:
+    def evaluate(self) -> Any:
         return {"ecal_barrel.mean_hit_cells": 99}
 
 
@@ -762,7 +764,7 @@ class Aside(Evaluator):
     name = "test.aside"
     version = "1"
 
-    def evaluate(self, request: EvaluationRequest) -> Any:
+    def evaluate(self) -> Any:
         return Result(diagnostics={CELLS: Value(7, unit="1")})
 
 
@@ -803,9 +805,9 @@ def plotter(name: str) -> Any:
         metrics: ClassVar[dict[str, str]] = {}
         locals()["name"] = name  # a class attribute, as every declaration is
 
-        def evaluate(self, request: EvaluationRequest) -> Returned:
-            assert request.workdir is not None
-            plot = request.workdir / "plot.txt"
+        def evaluate(self) -> Returned:
+            assert self.workdir is not None
+            plot = self.workdir / "plot.txt"
             plot.write_text(name)
             return Result(artifacts={"plot": plot})
 
@@ -859,12 +861,12 @@ def test_every_second_is_counted_once(
 
     def slow(inner: type[Any]) -> type[Any]:
         class Slow(inner):  # type: ignore[misc, valid-type]
-            def check(self, request: EvaluationRequest) -> None:
+            def check(self) -> None:
                 clock.now += 0.5
 
-            def evaluate(self, request: EvaluationRequest) -> Any:
+            def evaluate(self) -> Any:
                 clock.now += 1.0
-                return super().evaluate(request)
+                return super().evaluate()
 
         return Slow
 
@@ -890,12 +892,11 @@ def test_analysis_metrics_need_no_analysis_stage(
     class Busiest(Evaluator):
         name = "test.busiest"
         version = "1"
-        stage = "simulation"
-        collections = {"hits": Collection("SimCalorimeterHit")}
+        events = Events("simulation", hits="SimCalorimeterHit")
         metrics = {"ecal.max_hits": "1"}
 
-        def evaluate(self, request: EvaluationRequest) -> Any:
-            busiest = max(len(event.hits) for event in self.events(request))
+        def evaluate(self) -> Any:
+            busiest = max(len(event.hits) for event in self.events)
             return {"ecal.max_hits": busiest}
 
     spec = problem(doc, "test.busiest")
@@ -964,12 +965,11 @@ class Truth(Evaluator):
 
     name = "test.truth"
     version = "1"
-    stage = "generation"
-    collections = {"particles": Collection("MCParticle", default="MCParticles")}
+    events = Events("generation", particles=Collection("MCParticle", default="MCParticles"))
     metrics = {"truth.particles": "1"}
 
-    def evaluate(self, request: EvaluationRequest) -> Any:
-        return {"truth.particles": Mean(len(e.particles) for e in self.events(request))}
+    def evaluate(self) -> Any:
+        return {"truth.particles": Mean(len(e.particles) for e in self.events)}
 
 
 def test_collections_of_a_stage_that_makes_no_file_are_refused_before_anything_runs(
@@ -1073,15 +1073,14 @@ class Threshold(Evaluator):
 
     name = "test.threshold"
     version = "1"
-    stage = "simulation"
-    collections = {"hits": Collection("SimCalorimeterHit")}
+    events = Events("simulation", hits="SimCalorimeterHit")
     min_hits: int = 1
     metrics = {BUSY: "1"}
 
-    def evaluate(self, request: EvaluationRequest) -> Any:
+    def evaluate(self) -> Any:
         CREATED.append(self)
         least = self.min_hits
-        return {BUSY: sum(len(event.hits) >= least for event in self.events(request))}
+        return {BUSY: sum(len(event.hits) >= least for event in self.events)}
 
 
 def thresholds(doc: dict[str, Any], *settings: dict[str, Any], **extra: Any) -> ProblemSpec:
@@ -1228,20 +1227,16 @@ SIGNAL = {"sample": "gamma", "evaluator": "test.yields"}
 BOTH = {"samples": ["gamma", "pion"], "evaluator": "test.yields"}
 
 
-def combiner(**declared: Role) -> type[Evaluator]:
-    """``test.combiner``, a combined evaluator with the roles ``declared``: the sum of the
-    selected weights of every evaluation its roles read."""
+def combiner(**declared: Input[Any]) -> type[Evaluator]:
+    """``test.combiner``, a combined evaluator with the inputs ``declared``: the sum of the
+    selected weights of every evaluation they read."""
 
-    class Combiner(Evaluator):
-        name, version = "test.combiner", "1"
-        roles = declared or None
-        metrics = {SUM: "1"}
+    def evaluate(self: Any) -> Any:
+        items = [item for items in request_of(self).roles.values() for item in items]
+        return {SUM: sum(i.measurement(SELECTED).value for i in items if i.binding)}
 
-        def evaluate(self, request: EvaluationRequest) -> Any:
-            items = [item for items in request.roles.values() for item in items]
-            return {SUM: sum(i.measurement(SELECTED).value for i in items if i.binding)}
-
-    return Combiner
+    its = {"name": "test.combiner", "version": "1", "metrics": {SUM: "1"}, "evaluate": evaluate}
+    return type("Combiner", (Evaluator,), its | declared)
 
 
 def combined_problem(doc: dict[str, Any], *entries: dict[str, Any]) -> ProblemSpec:
@@ -1273,43 +1268,43 @@ def combined_problem(doc: dict[str, Any], *entries: dict[str, Any]) -> ProblemSp
     ("declared", "roles", "message"),
     [
         (
-            {"signal": Role(metrics=[SELECTED])},
+            {"signal": Results(metrics={SELECTED: "1"})},
             {"signal": SIGNAL, "extra": SIGNAL},
-            "evaluator 'test.combiner': its roles are signal; unknown extra",
+            "evaluator 'test.combiner': its inputs are signal; unknown extra",
         ),
         (
-            {"signal": Role(), "backgrounds": Role(many=True, about="Yields to reject")},
+            {"signal": Results(), "backgrounds": Results(many=True, about="Yields to reject")},
             {"signal": SIGNAL},
-            "evaluator 'test.combiner': its roles are signal, backgrounds; missing backgrounds "
+            "evaluator 'test.combiner': its inputs are signal, backgrounds; missing backgrounds "
             "(backgrounds: Yields to reject)",
         ),
         (
-            {"signal": Role()},
+            {"signal": Results()},
             {"signal": BOTH},
-            "evaluator 'test.combiner': role 'signal' reads one item, but the problem gives 2: "
+            "evaluator 'test.combiner': input 'signal' reads one item, but the problem gives 2: "
             "gamma/test.yields, pion/test.yields",
         ),
         (
-            {"signal": Role(metrics=[SELECTED, "other"])},
+            {"signal": Results(metrics={SELECTED: "1", "other": "1"})},
             {"signal": SIGNAL},
-            "role 'signal' reads other of gamma/test.yields, but test.yields does not declare it",
+            "input 'signal' reads other of gamma/test.yields, but test.yields does not declare it",
         ),
         (
-            {"signal": Role(artifacts=["histogram", "covariance"])},
+            {"signal": Results(artifacts=["histogram", "covariance"])},
             {"signal": SIGNAL},
-            "role 'signal' reads the artifact(s) covariance of gamma/test.yields, but "
+            "input 'signal' reads the artifact(s) covariance of gamma/test.yields, but "
             "test.yields does not declare it",
         ),
         (
-            {"signal": Role(stage="simulation")},
+            {"signal": Events("simulation", many=True)},
             {"signal": SIGNAL},
-            "role 'signal' reads the simulation file of a sample, as {sample: ..., stage: "
+            "input 'signal' reads the simulation file of a sample, as {sample: ..., stage: "
             "simulation}; got gamma/test.yields",
         ),
         (
-            {"signal": Role()},
+            {"signal": Results()},
             {"signal": {"sample": "gamma", "stage": "simulation"}},
-            "role 'signal' reads evaluations, as {sample: ..., evaluator: ...}, or {evaluator: "
+            "input 'signal' reads evaluations, as {sample: ..., evaluator: ...}, or {evaluator: "
             "...} of one that measures the candidate; got the stage gamma/simulation",
         ),
     ],
@@ -1317,7 +1312,7 @@ def combined_problem(doc: dict[str, Any], *entries: dict[str, Any]) -> ProblemSp
 def test_roles_that_do_not_fit_their_implementation_are_refused_before_anything_runs(
     doc: dict[str, Any], log: list[str], declared: dict[str, Role], roles: Any, message: str
 ) -> None:
-    spec = combined_problem(doc, {"roles": roles})
+    spec = combined_problem(doc, {"inputs": roles})
     with pytest.raises(EvaluationContractError, match=re.escape(message)):
         evaluate_candidate(spec, {CELL: 6}, [yields(), combiner(**declared)])
     assert log == []
@@ -1326,12 +1321,12 @@ def test_roles_that_do_not_fit_their_implementation_are_refused_before_anything_
 def test_a_combined_evaluator_and_its_entry_must_agree_that_it_is_one(
     doc: dict[str, Any], log: list[str]
 ) -> None:
-    spec = combined_problem(doc, {"roles": {"signal": SIGNAL}})
+    spec = combined_problem(doc, {"inputs": {"signal": SIGNAL}})
     with pytest.raises(
         EvaluationContractError,
         match=re.escape(
-            "evaluator 'test.combiner' declares no roles, so it is no combined evaluator; remove "
-            "roles: from its entry"
+            "evaluator 'test.combiner' has no inputs the problem names; remove inputs: from its "
+            "entry"
         ),
     ):
         evaluate_candidate(spec, {CELL: 6}, [yields(), combiner()])
@@ -1339,11 +1334,13 @@ def test_a_combined_evaluator_and_its_entry_must_agree_that_it_is_one(
     with pytest.raises(
         EvaluationContractError,
         match=re.escape(
-            "evaluator 'test.combiner' is a combined evaluator with the roles signal; say what "
-            "each reads under roles: in its entry"
+            "evaluator 'test.combiner' has the inputs signal; say what each reads under inputs: in "
+            "its entry"
         ),
     ):
-        evaluate_candidate(spec, {CELL: 6}, [yields(), combiner(signal=Role(metrics=[SELECTED]))])
+        evaluate_candidate(
+            spec, {CELL: 6}, [yields(), combiner(signal=Results(metrics={SELECTED: "1"}))]
+        )
     assert log == []
 
 
@@ -1351,7 +1348,7 @@ def test_malformed_settings_of_a_combined_evaluator_are_refused_before_anything_
     doc: dict[str, Any], log: list[str]
 ) -> None:
     roles = {"signal": SIGNAL, "backgrounds": {"sample": "pion", "evaluator": "test.yields"}}
-    entry = {"as": "test.toy_significance", "roles": roles}
+    entry = {"as": "test.toy_significance", "inputs": roles}
     spec = combined_problem(doc, entry | {"settings": {"luminosity_invab": "much"}})
     with pytest.raises(
         EvaluationContractError, match=re.escape("settings.luminosity_invab must be a number")
@@ -1363,8 +1360,10 @@ def test_malformed_settings_of_a_combined_evaluator_are_refused_before_anything_
 def test_one_evaluation_may_fill_two_roles(
     doc: dict[str, Any], tmp_path: Path, geometry: Path, log: list[str]
 ) -> None:
-    spec = combined_problem(doc, {"roles": {"signal": SIGNAL, "all": BOTH}})
-    both = combiner(signal=Role(metrics=[SELECTED]), all=Role(many=True, metrics=[SELECTED]))
+    spec = combined_problem(doc, {"inputs": {"signal": SIGNAL, "all": BOTH}})
+    both = combiner(
+        signal=Results(metrics={SELECTED: "1"}), all=Results(many=True, metrics={SELECTED: "1"})
+    )
     candidate = evaluate(spec, [yields(), both], tmp_path, geometry)
     assert candidate.status is Status.VALID
     assert candidate.value(MetricRef("test.combiner", SUM)).value == 3 + 3 + 3
@@ -1381,14 +1380,14 @@ def test_combined_evaluators_that_share_an_evaluation_read_it_made_once(
     made: list[str] = []
 
     class Counted(yields()):  # type: ignore[misc]
-        def evaluate(self, request: EvaluationRequest) -> Any:
-            made.append(str(request.workdir))
-            return super().evaluate(request)
+        def evaluate(self) -> Any:
+            made.append(str(self.workdir))
+            return super().evaluate()
 
     spec = combined_problem(
-        doc, {"as": "c1", "roles": {"signal": SIGNAL}}, {"as": "c2", "roles": {"signal": BOTH}}
+        doc, {"as": "c1", "inputs": {"signal": SIGNAL}}, {"as": "c2", "inputs": {"signal": BOTH}}
     )
-    many = combiner(signal=Role(many=True, metrics=[SELECTED]))
+    many = combiner(signal=Results(many=True, metrics={SELECTED: "1"}))
     candidate = evaluate(spec, {"test.yields": Counted, "c1": many, "c2": many}, tmp_path, geometry)
     assert candidate.status is Status.VALID
     assert log.count("ddsim") == 2 and len(made) == 2  # each sample simulated and measured once
@@ -1401,25 +1400,25 @@ def test_a_role_reads_the_metrics_of_an_evaluation_and_not_its_diagnostics(
     doc: dict[str, Any], tmp_path: Path, geometry: Path, log: list[str]
 ) -> None:
     class Diagnosing(yields()):  # type: ignore[misc]
-        def evaluate(self, request: EvaluationRequest) -> Any:
+        def evaluate(self) -> Any:
             aside = {"aside": Value(7, unit="GeV")}
-            return dataclasses.replace(super().evaluate(request), diagnostics=aside)
+            return dataclasses.replace(super().evaluate(), diagnostics=aside)
 
     seen: list[str] = []
 
-    class Reading(combiner(signal=Role(metrics=[SELECTED]))):  # type: ignore[misc]
-        def evaluate(self, request: EvaluationRequest) -> Any:
-            (item,) = request.roles["signal"]
+    class Reading(combiner(signal=Results(metrics={SELECTED: "1"}))):  # type: ignore[misc]
+        def evaluate(self) -> Any:
+            (item,) = request_of(self).roles["signal"]
             seen.extend(m.metric for m in item.measurements)
-            return super().evaluate(request)
+            return super().evaluate()
 
-    spec = combined_problem(doc, {"roles": {"signal": SIGNAL}})
+    spec = combined_problem(doc, {"inputs": {"signal": SIGNAL}})
     candidate = evaluate(spec, [Diagnosing, Reading], tmp_path, geometry)
     assert candidate.status is Status.VALID and seen == [SELECTED, GENERATED]
     recorded = [m.metric for m in candidate.records[0].result.measurements]
     assert recorded == [SELECTED, GENERATED, "aside"]
 
-    unread = combiner(signal=Role(metrics=["aside"]))
+    unread = combiner(signal=Results(metrics={"aside": "1"}))
     with pytest.raises(EvaluationContractError, match=r"reads aside of .* does not declare it"):
         evaluate(spec, [Diagnosing, unread], tmp_path / "b", geometry)
 
@@ -1428,12 +1427,12 @@ def test_a_valid_evaluation_carries_every_metric_it_declares(
     doc: dict[str, Any], tmp_path: Path, geometry: Path, log: list[str]
 ) -> None:
     class Partial(yields()):  # type: ignore[misc]
-        def evaluate(self, request: EvaluationRequest) -> Any:
-            result = super().evaluate(request)
+        def evaluate(self) -> Any:
+            result = super().evaluate()
             return dataclasses.replace(result, values={SELECTED: result.values[SELECTED]})
 
-    spec = combined_problem(doc, {"roles": {"signal": SIGNAL}})
-    reading = combiner(signal=Role(metrics=[SELECTED, GENERATED]))
+    spec = combined_problem(doc, {"inputs": {"signal": SIGNAL}})
+    reading = combiner(signal=Results(metrics={SELECTED: "1", GENERATED: "1"}))
     with pytest.raises(
         EvaluationContractError,
         match=re.escape(

@@ -1,14 +1,12 @@
 """Evaluation component: the contract between k4opt and whatever measures a candidate.
 
-An evaluator, a subclass of :class:`Evaluator`, has its settings as attributes, receives an
-:class:`EvaluationRequest` (the collections it reads, prepared input files) and returns
-``{metric: value}``, or a :class:`Result` with diagnostics and artifacts as well. The contract
-does not depend on a problem file, a geometry or the Key4hep stack, and does not prescribe stages.
-Running evaluators and persisting results are not part of it;
-:func:`load_evaluator` only turns ``FILE.py:Class`` into an evaluator class, of which k4opt
-creates an instance for each candidate.
-An :class:`EvaluationRecord` pairs one request and result with what the framework observed.
-See https://key4hep.github.io/k4Opt/reference/evaluator-api/.
+An evaluator, a subclass of :class:`Evaluator`, has its inputs and settings as attributes and
+returns ``{metric: value}``, or a :class:`Result` with diagnostics and artifacts as well. The
+contract does not depend on a problem file, a geometry or the Key4hep stack. Running evaluators and
+persisting results are not part of it; :func:`load_evaluator` only turns ``FILE.py:Class`` into an
+evaluator class, of which k4opt creates an instance for each evaluation, with its inputs and
+settings. An :class:`EvaluationRecord` pairs one request and result with what the framework
+observed. See https://key4hep.github.io/k4Opt/reference/evaluator-api/.
 
 Typical use::
 
@@ -19,23 +17,22 @@ Typical use::
         version = "1"
         metrics = {"answer": "1"}
 
-        def evaluate(self, request):
-            return {"answer": 42}  # no `stage`: nothing runs first
+        def evaluate(self):
+            return {"answer": 42}  # no inputs: nothing runs first
 """
 
 from k4opt.evaluation.base import Evaluator
 from k4opt.evaluation.declaration import (
-    Collection,
     Declaration,
     Metric,
-    Role,
     check_class,
     collection_names,
-    collections_stage,
     declared_artifacts,
     declared_collections,
+    declared_inputs,
     declared_labels,
     declared_roles,
+    declared_stage,
     metric_units,
 )
 from k4opt.evaluation.edm4hep import (
@@ -56,6 +53,17 @@ from k4opt.evaluation.errors import (
     FileUnread,
     ReaderUnavailable,
     Verdict,
+)
+from k4opt.evaluation.inputs import (
+    Collection,
+    Evaluation,
+    Events,
+    Geometry,
+    Given,
+    Results,
+    Role,
+    Sample,
+    give,
 )
 from k4opt.evaluation.loader import load_evaluator
 from k4opt.evaluation.models import (
@@ -94,6 +102,7 @@ __all__ = [
     "Collection",
     "Declaration",
     "Efficiency",
+    "Evaluation",
     "EvaluationContractError",
     "EvaluationFailed",
     "EvaluationInvalid",
@@ -103,15 +112,20 @@ __all__ = [
     "Evaluator",
     "EvaluatorLoadError",
     "Event",
+    "Events",
     "FileUnread",
+    "Geometry",
+    "Given",
     "Mean",
     "Measurement",
     "Metric",
     "ReaderUnavailable",
     "Result",
+    "Results",
     "Returned",
     "Role",
     "RoleInput",
+    "Sample",
     "Scalar",
     "Setting",
     "SettingSpec",
@@ -123,15 +137,17 @@ __all__ = [
     "check_class",
     "collection_names",
     "collection_types",
-    "collections_stage",
     "conclude",
     "count_events",
     "declared_artifacts",
     "declared_collections",
+    "declared_inputs",
     "declared_labels",
     "declared_roles",
     "declared_settings",
+    "declared_stage",
     "ends_empty",
+    "give",
     "given_settings",
     "load_evaluator",
     "metric_units",

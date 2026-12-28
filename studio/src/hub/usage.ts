@@ -110,7 +110,7 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
         }),
     ),
     ...mapping(
-      "roles",
+      "inputs",
       roles.flatMap((role) => {
         const { name, many } = role;
         const said =

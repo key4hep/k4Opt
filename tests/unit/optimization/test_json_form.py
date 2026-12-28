@@ -129,7 +129,7 @@ def test_diagnostics_that_differ_between_trials_read_back(
             x: float
             metrics = {"a": "mm", "b": "1/mm"}
 
-            def evaluate(self, request):
+            def evaluate(self):
                 x = self.x
                 name, unit = ("low", "GeV") if x < 500 else ("high", "MeV")
                 return Result({"a": x, "b": 1 / x}, diagnostics={name: Value(x, 1, unit=unit)})

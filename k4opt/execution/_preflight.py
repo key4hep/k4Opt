@@ -17,7 +17,7 @@ inexpensive check of its request, not part of the evaluation.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from k4opt.errors import K4OptError, is_io_failure
@@ -25,6 +25,7 @@ from k4opt.evaluation import (
     CandidateRejected,
     EvaluationContractError,
     EvaluationRequest,
+    RoleInput,
     Verdict,
     given_settings,
 )
@@ -36,7 +37,7 @@ from k4opt.execution._stages import check_stages
 from k4opt.execution.errors import InfrastructureLossError, as_loss
 from k4opt.frozen import FrozenMap, Json
 from k4opt.problem.candidate import Configuration
-from k4opt.problem.models import EvaluatorSpec
+from k4opt.problem.models import EvaluatorSpec, Reference
 from k4opt.problem.plan import Judging, Kind, Plan, TaskId, evaluations
 from k4opt.usercode import raised
 
@@ -100,7 +101,7 @@ def _preflight(
     evaluation, with what the candidate sets in them; then calls
     each evaluator's ``check`` once with the request its evaluation would get for this
     candidate (its settings and collections resolved, the events, seed and properties of its
-    sample; no roles, since nothing exists yet for them to read), in plan order, up to the first
+    sample, or what its inputs will read, without files or values), in plan order, up to the first
     required evaluation whose ``check`` rejects it (:class:`~k4opt.evaluation.CandidateRejected`);
     a diagnostic's rejection only keeps that diagnostic from running (``declined``). Then, with
     ``dry_runs``, each required reconstruction whose arguments the candidate sets is dry-run
@@ -147,7 +148,8 @@ def _preflight(
     declined: dict[TaskId, str] = {}
     for task, bound in planned:
         try:
-            instance_of(bound, requests[task]).check(requests[task])
+            asked = replace(requests[task], roles=_planned_roles(entries[task], binding, contexts))
+            instance_of(bound, asked, task.sample, running=False).check()
         except CandidateRejected as exc:
             if plan[task].required:
                 return Rejected(task.label, str(exc))
@@ -220,6 +222,28 @@ def _settings(bound: _Bound, entry: EvaluatorSpec) -> Mapping[str, Json]:
         return given_settings(bound.implementation, entry.settings)
     except EvaluationContractError as exc:
         raise EvaluationContractError(f"evaluator {entry.binding!r}: {exc}") from None
+
+
+def _planned_roles(
+    entry: EvaluatorSpec, binding: _Binding, contexts: Mapping[str, StageContext]
+) -> dict[str, tuple[RoleInput, ...]]:
+    """What the inputs of ``entry`` will read, as far as it is known before anything runs: the
+    sample of each item, and the events, seed and properties of that sample."""
+    stages = {each.entry.binding: each.entry.stage for each in binding.evaluators}
+
+    def planned(item: Reference) -> RoleInput:
+        events: int | None = None
+        seed: int | None = None
+        properties: Mapping[str, Json] = {}
+        if item.sample is not None:
+            stage = item.stage if item.evaluator is None else stages[item.evaluator]
+            events, seed = contexts[item.sample].conditions(stage)
+            properties = binding.properties[item.sample]
+        return RoleInput(
+            item.sample, item.evaluator, item.stage, events=events, seed=seed, properties=properties
+        )
+
+    return {name: tuple(map(planned, items)) for name, items in entry.roles.items()}
 
 
 def _request(

@@ -13,8 +13,8 @@ import numpy as np
 
 from k4opt.evaluation import (
     Collection,
-    EvaluationContractError,
     Evaluator,
+    Events,
     Mean,
     Metric,
     Result,
@@ -23,9 +23,11 @@ from k4opt.evaluation import (
 
 
 class ShowerShape(Evaluator):
-    name, version, stage = "calo.shower_shape", "1", "simulation"
+    name, version = "calo.shower_shape", "1"
     title = "Shower width"
-    collections = {"hits": Collection("SimCalorimeterHit", about="Hits of the calorimeter")}
+    events = Events(
+        "simulation", hits=Collection("SimCalorimeterHit", about="Hits of the calorimeter")
+    )
     threshold: float = Setting(unit="GeV", min=0, about="Energy above which a cell fires")
     radius: float = Setting(
         unit="mm", above=0, about="Distance from the shower axis where the halo starts"
@@ -40,13 +42,13 @@ class ShowerShape(Evaluator):
     }
     artifacts = {"histogram": "halo fractions: JSON edges, counts, underflow, overflow"}
 
-    def check(self, request):
+    def check(self):
         if self.low >= self.high:
-            raise EvaluationContractError("low must be below high")
+            self.reject("low must be below high")
 
-    def evaluate(self, request):
+    def evaluate(self):
         fractions = []
-        for event in self.events(request):
+        for event in self.events:
             hits = [h for h in event.hits if h.getEnergy() > self.threshold]
             if not hits:
                 self.invalid("an event has no energy above threshold; no halo fraction")
@@ -73,6 +75,6 @@ class ShowerShape(Evaluator):
             "underflow": sum(f < float(edges[0]) for f in fractions),
             "overflow": sum(f > float(edges[-1]) for f in fractions),
         }
-        path = request.workdir / "histogram.json"
+        path = self.workdir / "histogram.json"
         path.write_text(json.dumps(histogram), encoding="utf-8")
         return Result({"ecal_barrel.halo_fraction": Mean(fractions)}, artifacts={"histogram": path})

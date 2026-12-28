@@ -32,14 +32,14 @@ evaluators:
       bins: 1000
   pi0_rejection:
     implementation: evaluators/separation.py:Separation
-    roles:
+    inputs:
       signal: {sample: gamma_50gev, evaluator: calo.shower_shape}
       background: {sample: pi0_50gev, evaluator: calo.shower_shape}
     settings: {signal_efficiency: 0.9}
 ```
 
-`roles` wires each input of the combined evaluator to an evaluation of a sample. The combined
-evaluator has no `stage`: it runs once per candidate, after its inputs succeeded. If an input
+`inputs` says what each input of the combined evaluator reads: here, the evaluation of a sample.
+The combined evaluator has no `stage`: it runs once per candidate, after its inputs succeeded. If an input
 fails, it is not run (`blocked`).
 
 The study optimizes the rejection against the number of readout channels:
@@ -50,30 +50,31 @@ The study optimizes the rejection against the number of readout channels:
 
 ## Writing one
 
-A combined evaluator declares `roles` instead of a `stage`, and finds its inputs in
-`request.roles`:
+`Results` declares an input that reads another evaluator:
 
 ```python
-from k4opt.evaluation import Evaluator, Role, Setting
+import json
+
+from k4opt.evaluation import Evaluator, Results, Setting
 
 
 class Separation(Evaluator):
     name, version = "calo.separation", "1"
-    roles = {"signal": Role(artifacts=("histogram",)), "background": Role(artifacts=("histogram",))}
+    signal = Results(artifacts=("histogram",))
+    background = Results(artifacts=("histogram",))
     metrics = {"background_rejection": "1"}
 
     signal_efficiency: float = Setting(above=0, max=1)
 
-    def evaluate(self, request):
-        (signal,) = request.roles["signal"]
-        (background,) = request.roles["background"]
-        signal_histogram = signal.artifacts["histogram"].path
+    def evaluate(self):
+        signal_histogram = json.loads(self.signal.artifacts["histogram"].read_text())
         ...
 ```
 
-Each input also carries its sample's `measurements`, `events`, `seed`, `settings` and the
-sample's `properties` (for example a cross section). `Role(many=True)` accepts any number of
-inputs, such as one per energy of a resolution fit. The complete code is in
+To read metrics, declare them with the unit you expect, `Results(metrics={"yield": "1"})`, and use
+`self.signal["yield"].value`. An input also has the `properties` of its sample, such as a cross
+section. `Results(many=True)` reads any number of evaluations, such as one per energy of a
+resolution fit. The complete code is in
 [`evaluators/separation.py`](https://github.com/key4hep/k4Opt/blob/main/examples/workspace/evaluators/separation.py).
 
 ## Reading the samples itself
@@ -84,13 +85,12 @@ in between. Its problem then needs one entry only:
 ```python
 class Resolution(Evaluator):
     name, version = "calo.resolution", "1"
-    roles = {"energies": Role(many=True, stage="simulation")}
-    collections = {"hits": Collection("SimCalorimeterHit", about="Hits of the calorimeter")}
+    energies = Events("simulation", many=True, hits="SimCalorimeterHit")
     metrics = {"resolution": "%"}
 
-    def evaluate(self, request):
-        for item in request.roles["energies"]:  # one per sample
-            for event in self.events(request, item):
+    def evaluate(self):
+        for sample in self.energies:
+            for event in sample:
                 energy = sum(hit.getEnergy() for hit in event.hits)
         ...
 ```
@@ -99,7 +99,7 @@ class Resolution(Evaluator):
 calo.resolution:
   implementation: evaluators/resolution.py:Resolution
   collections: {hits: ECalBarrelCollection}
-  roles:
+  inputs:
     energies: {samples: [gamma_1gev, gamma_10gev, gamma_100gev], stage: simulation}
 ```
 
@@ -121,10 +121,10 @@ combined evaluator, or a cost. Such an input names no sample:
 ```yaml
 performance_per_cost:
   implementation: evaluators/merit.py:PerformancePerCost
-  roles:
+  inputs:
     performance: {evaluator: pi0_rejection}
     cost: {evaluator: construction_cost}
 ```
 
 This goes to any depth, as long as no evaluator ends up reading itself. In the class, such an
-input has no `sample`, `events`, `seed` or `properties`.
+input has no sample, so no number of events, seed or properties.

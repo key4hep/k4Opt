@@ -2,27 +2,27 @@
 significance it reads times its ``weight``; and ``test.total``, the sum of the merits it reads. For
 the framework's tests."""
 
-from k4opt.evaluation import Evaluator, Role
+from k4opt.evaluation import Evaluator, Results
 
 
 class Merit(Evaluator):
     name = "test.merit"
     version = "1"
-    roles = {"significance": Role(metrics=["expected_significance"])}
+    significance = Results(metrics={"expected_significance": "1"})
     weight: float
     metrics = {"merit": "1"}
 
-    def evaluate(self, request):
-        (item,) = request.roles["significance"]
-        assert (item.sample, item.events, dict(item.properties)) == (None, None, {})
-        return {"merit": self.weight * item.measurement("expected_significance").value}
+    def evaluate(self):
+        read = self.significance
+        assert (read.sample, read.count, dict(read.properties)) == (None, None, {})
+        return {"merit": self.weight * read["expected_significance"].value}
 
 
 class Total(Evaluator):
     name = "test.total"
     version = "1"
-    roles = {"merits": Role(many=True, metrics=["merit"])}
+    merits = Results(many=True, metrics={"merit": "1"})
     metrics = {"total": "1"}
 
-    def evaluate(self, request):
-        return {"total": sum(item.measurement("merit").value for item in request.roles["merits"])}
+    def evaluate(self):
+        return {"total": sum(each["merit"].value for each in self.merits)}

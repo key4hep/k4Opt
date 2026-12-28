@@ -32,7 +32,7 @@ class Good(Evaluator):
     name = "demo.good"
     version = "3"
 
-    def evaluate(self, request):
+    def evaluate(self):
         return {"answer": 42}
 
 
@@ -68,7 +68,7 @@ def test_a_file_and_class_give_the_evaluator_class(evaluator_file: Path) -> None
     assert isinstance(cls, type)
     evaluator = cls()
     assert (evaluator.name, evaluator.version) == ("demo.good", "3")
-    assert evaluator.evaluate(None) == {"answer": 42}  # type: ignore[arg-type]
+    assert evaluator.evaluate() == {"answer": 42}
 
 
 def test_loading_a_file_twice_shares_the_module(evaluator_file: Path) -> None:
@@ -115,7 +115,7 @@ class Good(Evaluator):
     name = "demo.good"
     version = "3"
 
-    def evaluate(self, request):
+    def evaluate(self):
         import {late}  # run only when it evaluates, hashed all the same
 
         value = {helper}.value + tools.value + {late}.value
@@ -145,7 +145,7 @@ def with_helpers(tmp_path: Path, request: pytest.FixtureRequest) -> Iterator[Pat
 
 def test_the_modules_a_file_imports_beside_it_are_hashed(with_helpers: Path) -> None:
     cls = load_evaluator(f"{with_helpers}:Good")
-    assert cls().evaluate(None) == {"answer": 111}  # type: ignore[arg-type]
+    assert cls().evaluate() == {"answer": 111}
     root = with_helpers.parent
     expected = {
         path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
@@ -218,13 +218,13 @@ def test_a_reloaded_module_does_not_keep_the_identity_of_the_code_it_replaced(
         evaluator_file.write_text(GOOD.replace('"answer": 42', '"answer": 12345'))
         importlib.reload(sys.modules["my_evaluator"])
         second = load_evaluator("my_evaluator:Good")
-        assert second().evaluate(None) == {"answer": 12345}  # type: ignore[arg-type]
+        assert second().evaluate() == {"answer": 12345}
         assert source_of(second) == {
             "path": str(evaluator_file),
             "reference": "my_evaluator:Good",
         }
         # the class loaded before the reload still runs, and names, the original code
-        assert first().evaluate(None) == {"answer": 42}  # type: ignore[arg-type]
+        assert first().evaluate() == {"answer": 42}
         assert source_of(first)["sha256"] == hashlib.sha256(GOOD.encode()).hexdigest()
     finally:
         sys.modules.pop("my_evaluator", None)
@@ -425,7 +425,7 @@ def test_a_stale_bytecode_cache_cannot_disagree_with_the_source_hash(evaluator_f
     os.utime(evaluator_file, ns=(original.st_atime_ns, original.st_mtime_ns))
     assert evaluator_file.stat().st_size == original.st_size
     cls = load_evaluator(f"{evaluator_file}:Good")
-    assert cls().evaluate(None) == {"answer": 99}  # type: ignore[arg-type]
+    assert cls().evaluate() == {"answer": 99}
     assert source_of(cls)["sha256"] == hashlib.sha256(data).hexdigest()
 
 
@@ -446,7 +446,7 @@ def test_a_stale_bytecode_cache_of_a_helper_cannot_disagree_with_its_hash(
         f"import {helper}\n" + GOOD.replace('"answer": 42', f'"answer": {helper}.value')
     )
     cls = load_evaluator(f"{evaluator}:Good")
-    assert cls().evaluate(None) == {"answer": 22}  # type: ignore[arg-type]
+    assert cls().evaluate() == {"answer": 22}
     assert source_of(cls)["helpers"] == {
         f"{helper}.py": hashlib.sha256(b"value = 22\n").hexdigest()
     }
@@ -460,9 +460,7 @@ def test_a_helper_another_file_imports_only_when_it_evaluates_is_not_shared(
     for directory in ("a", "b"):
         (tmp_path / directory).mkdir()
         (tmp_path / directory / f"{helper}.py").write_text(f"where = {directory!r}\n")
-    lazy = GOOD.replace(
-        "def evaluate(self, request):", f"def evaluate(self, request):\n        import {helper}"
-    )
+    lazy = GOOD.replace("def evaluate(self):", f"def evaluate(self):\n        import {helper}")
     (tmp_path / "a" / "evaluator.py").write_text(lazy)
     (tmp_path / "b" / "evaluator.py").write_text(f"import {helper}\n" + GOOD)
     load_evaluator(f"{tmp_path / 'a' / 'evaluator.py'}:Good")  # imports nothing yet
@@ -481,7 +479,7 @@ def test_a_stale_bytecode_cache_of_a_module_cannot_disagree_with_its_hash(
     monkeypatch.syspath_prepend(str(evaluator_file.parent))
     try:
         cls = load_evaluator("my_evaluator:Good")
-        assert cls().evaluate(None) == {"answer": 99}  # type: ignore[arg-type]
+        assert cls().evaluate() == {"answer": 99}
         source = source_of(cls)
         assert (source["sha256"], source["executed"]) == (hashlib.sha256(data).hexdigest(), True)
     finally:
@@ -537,7 +535,7 @@ def test_a_package_beside_a_module_of_its_name_is_imported_as_python_does(
         f"import {helper}\n" + GOOD.replace('"answer": 42', f'"answer": {helper}.value')
     )
     cls = load_evaluator(f"{evaluator}:Good")
-    assert cls().evaluate(None) == {"answer": 1}  # type: ignore[arg-type]
+    assert cls().evaluate() == {"answer": 1}
     assert list(source_of(cls)["helpers"]) == [f"{helper}/__init__.py"]  # type: ignore[arg-type]
 
 
@@ -567,9 +565,7 @@ def test_an_import_python_resolves_elsewhere_later_is_not_redirected(
     for directory, value in (("evaluators", 29), ("other", 17)):
         (tmp_path / directory).mkdir()
         (tmp_path / directory / f"{helper}.py").write_text(f"value = {value}\n")
-    lazy = GOOD.replace(
-        "def evaluate(self, request):", f"def evaluate(self, request):\n        import {helper}"
-    )
+    lazy = GOOD.replace("def evaluate(self):", f"def evaluate(self):\n        import {helper}")
     (tmp_path / "evaluators" / "evaluator.py").write_text(lazy)
     cls = load_evaluator(f"{tmp_path / 'evaluators' / 'evaluator.py'}:Good")  # imports nothing yet
     monkeypatch.syspath_prepend(str(tmp_path / "other"))
@@ -597,7 +593,7 @@ def test_a_module_of_a_namespace_package_is_imported_from_its_source(
     os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
     monkeypatch.syspath_prepend(str(tmp_path))
     cls = load_evaluator(f"{package}.evaluator:Good")
-    assert cls().evaluate(None) == {"answer": 99}  # type: ignore[arg-type]
+    assert cls().evaluate() == {"answer": 99}
     source = source_of(cls)
     assert (source["sha256"], source["executed"]) == (hashlib.sha256(data).hexdigest(), True)
 
@@ -621,9 +617,7 @@ def test_an_import_hook_before_pythons_path_finder_keeps_its_place(
     helper = "hooked_" + hashlib.sha256(request.node.name.encode()).hexdigest()[:8]
     request.addfinalizer(lambda: sys.modules.pop(helper, None))
     (tmp_path / f"{helper}.py").write_text("value = 29\n")
-    lazy = GOOD.replace(
-        "def evaluate(self, request):", f"def evaluate(self, request):\n        import {helper}"
-    )
+    lazy = GOOD.replace("def evaluate(self):", f"def evaluate(self):\n        import {helper}")
     (tmp_path / "lazy.py").write_text(lazy)
     (tmp_path / "eager.py").write_text(f"import {helper}\n" + GOOD)
     hook = _Seventeen(helper)
@@ -652,7 +646,7 @@ def test_a_module_in_a_zip_archive_is_imported_by_python_and_not_identified(
         zipped.writestr(f"{module}.py", GOOD)
     monkeypatch.syspath_prepend(str(archive))
     cls = load_evaluator(f"{module}:Good")  # as Python imports it
-    assert cls().evaluate(None) == {"answer": 42}  # type: ignore[arg-type]
+    assert cls().evaluate() == {"answer": 42}
     # no file on disk to read: which bytes ran is not established, so no hash is claimed
     assert source_of(cls) == {
         "path": f"{archive}/{module}.py",
@@ -672,14 +666,14 @@ def test_a_lazy_helper_another_import_hook_runs_is_reported(
     path.write_text("value = 22\n")  # Python's own loader would run the .pyc of 11
     os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
     lazy = GOOD.replace(
-        "def evaluate(self, request):", f"def evaluate(self, request):\n        import {helper}"
+        "def evaluate(self):", f"def evaluate(self):\n        import {helper}"
     ).replace('"answer": 42', f'"answer": {helper}.value')
     (tmp_path / "lazy.py").write_text(lazy)
     cls = load_evaluator(f"{tmp_path / 'lazy.py'}:Good")  # identified with value = 22
     assert source_of(cls)["executed"] is True
     hook = FromFile(helper, path)  # comes first, and imports as Python's own loader does
     monkeypatch.setattr(sys, "meta_path", [hook, *sys.meta_path])
-    assert cls().evaluate(None) == {"answer": 11}  # type: ignore[arg-type]
+    assert cls().evaluate() == {"answer": 11}
     assert changed_code(cls) == [
         f"{helper}.py (imported by another import hook, perhaps from a cached .pyc)"
     ]
@@ -698,7 +692,7 @@ def test_a_reloaded_module_is_reported_for_the_class_loaded_before(
     path.write_text(path.read_text().replace("SCALE = 2", "SCALE = 31"))
     importlib.reload(sys.modules[module])
     # the class loaded before still runs, and reads the module's new globals
-    assert first().evaluate(None) == {"answer": 31}  # type: ignore[arg-type]
+    assert first().evaluate() == {"answer": 31}
     assert changed_code(first) == [f"{module}.py (reloaded)"]
 
 
@@ -782,7 +776,7 @@ class Study:
     name = "demo.study"
     version = "1"
 
-    def evaluate(self, request):
+    def evaluate(self):
         from {lazy} import offset  # imported only when the evaluator runs
         return {{"res": resolution() + offset()}}
 """
@@ -799,7 +793,7 @@ def test_a_file_can_import_modules_next_to_it(tmp_path: Path) -> None:
     before = list(sys.path)
     try:
         evaluator = load_evaluator(f"{study / 'evaluator.py'}:Study")()  # a top-level import
-        result = evaluator.evaluate(None)  # type: ignore[arg-type]  # and one inside the method
+        result = evaluator.evaluate()  # and one inside the method
         assert result == {"res": 4.0}
         assert sys.path[0] == str(study)
     finally:

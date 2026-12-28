@@ -28,8 +28,8 @@ from dataclasses import dataclass
 from typing import Any, Literal, overload
 
 from k4opt.evaluation import units
-from k4opt.evaluation.declaration import check_about
 from k4opt.evaluation.errors import EvaluationContractError
+from k4opt.evaluation.inputs import check_about
 from k4opt.frozen import FrozenMap, Json
 
 _LIMITS: Mapping[str, tuple[str, Any]] = {

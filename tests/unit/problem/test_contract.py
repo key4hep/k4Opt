@@ -18,8 +18,8 @@ import yaml
 
 from k4opt.evaluation import (
     EvaluationContractError,
-    EvaluationRequest,
     Evaluator,
+    Events,
     Result,
     Returned,
     Setting,
@@ -56,18 +56,18 @@ class Echo(Evaluator):
     artifacts: ClassVar[Any] = {"note": "what it measured"}
     returned = ("note",)  # the artifacts it returns
 
-    def evaluate(self, request: EvaluationRequest) -> Returned:
+    def evaluate(self) -> Returned:
         value = self.x
-        assert request.workdir is not None
+        assert self.workdir is not None
         files = {}
         for name in self.returned:
-            files[name] = request.workdir / f"{name}.txt"
+            files[name] = self.workdir / f"{name}.txt"
             files[name].write_text(str(value))
         return Result({ECHO: value}, artifacts=files)
 
 
 class Silent(Echo):
-    def evaluate(self, request: EvaluationRequest) -> Returned:
+    def evaluate(self) -> Returned:
         return {}
 
 
@@ -115,7 +115,7 @@ def _set(path: str, value: Any) -> Callable[[dict[str, Any]], None]:
 # (what the live implementation declares or does, how the record is edited to say the same)
 CASES: dict[str, tuple[dict[str, Any], Callable[[dict[str, Any]], None]]] = {
     "another version": ({"version": "2"}, _set(f"{DECLARED}/version", "2")),
-    "another stage": ({"stage": "simulation"}, _set(f"{DECLARED}/stage", "simulation")),
+    "another stage": ({"events": Events("simulation")}, _set(f"{DECLARED}/stage", "simulation")),
     "an objective metric it does not declare": (
         {"metrics": {"other": "1"}},
         _set(f"{DECLARED}/metrics", [{"metric": "other", "unit": "1"}]),
@@ -187,7 +187,7 @@ def test_a_record_is_read_back_without_its_implementation(
         "    version = '1'\n"
         "    x: float = Setting(unit='mm')\n"
         f"    metrics = {{{ECHO!r}: '1'}}\n"
-        "    def evaluate(self, request):\n"
+        "    def evaluate(self):\n"
         "        value = self.x\n"
         f"        return {{{ECHO!r}: value}}\n"
     )

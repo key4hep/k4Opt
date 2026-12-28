@@ -24,7 +24,7 @@ BOTH = """
     class Measure(Evaluator):
         name, version = "demo.measure", "1"
 
-        def evaluate(self, request):
+        def evaluate(self):
             return {"x": 1.0}
 
     class Search:

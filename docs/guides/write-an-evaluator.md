@@ -13,16 +13,15 @@ the readout.
 
 - `name` and `version` identify the measurement. Change the version when the definition of a
   metric changes, so that results of the two definitions are never mixed up.
-- `stage = "simulation"`: k4opt runs the simulation of each sample first and hands over its
-  output. The evaluator never starts ddsim itself.
-- `collections` declares the EDM4hep collections it reads, by role and type. Which collection
-  fills a role is the problem's choice, so the same code serves other detectors.
+- `events = Events("simulation", hits=...)` is what it reads: the simulated events of a sample, and
+  of each event the hits. k4opt runs the simulation first; the evaluator never starts ddsim itself.
+  The problem says what the collection of hits is called, so the same code serves other detectors.
 - `metrics` declares each metric with its unit (`"1"` for a ratio). A study can only optimize
   or limit declared metrics, and every value is recorded with this unit. `Metric(unit, about=...)`
   also says what the metric is, which Studio shows to those who look at your study. For a metric
   that needs no words, write the unit alone.
-- `self.events(request)` yields one event at a time, with each declared collection as an
-  attribute.
+- `for event in self.events` gives one event at a time, with each declared collection as an
+  attribute (`event.hits`).
 - `Mean(...)` reports the mean of one number per event, with the standard error of the mean.
   `Efficiency(...)` does the same for a list of `True` and `False` (did this event pass?). Return a
   plain number for a quantity without an uncertainty, and `Value(number, uncertainty)` for one with
@@ -102,7 +101,7 @@ class CellCount(Evaluator):
     threshold: float = Setting(unit="GeV", min=0, about="Energy above which a cell fires")
     layers: int = 40  # 40 unless the problem gives another
 
-    def evaluate(self, request):
+    def evaluate(self):
         ...  # self.threshold is 7e-05
 ```
 
@@ -129,7 +128,7 @@ evaluators:
 The evaluator finds it by that name:
 
 ```python
-calibration = json.loads(request.data["calibration"].read_text())
+calibration = json.loads(self.data["calibration"].read_text())
 ```
 
 The study records the content of the file, so all its trials are measured with one calibration. A
@@ -141,7 +140,7 @@ without naming them, and treats them the same way, and the Python modules you im
 wherever they are, compiled ones (`.so`) too. It cannot see a file that a C++ library (ROOT,
 ONNX Runtime) or a program you start opens itself.
 
-Write everything the evaluator makes to `request.workdir`, also the output of programs it starts.
+Write everything the evaluator makes to `self.workdir`, also the output of programs it starts.
 Do not update a file that the evaluator also reads, such as a table beside its code: the result of a
 trial would depend on the trials before it, so k4opt stops the study. If you need a cache that
 outlives a trial, keep it below `~/.cache`, which k4opt does not watch.

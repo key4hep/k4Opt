@@ -11,5 +11,5 @@ class ParameterEcho(Evaluator):
     x: float = Setting(unit="mm")
     metrics = {"candidate.first_value": "1"}
 
-    def evaluate(self, request):
+    def evaluate(self):
         return {"candidate.first_value": self.x}

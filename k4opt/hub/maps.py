@@ -120,7 +120,7 @@ def map_alone(entry: Entry, evaluators: Iterable[Entry]) -> Entry | None:
                 read = bound.get(writer["key"], {}).get("samples", [])
                 bind(writer, stage=stage, samples=[*read, made])
             roles[name] = {**({"samples": [made]} if role["many"] else {"sample": made}), **source}
-        bind(each, **({"roles": roles} if roles else {}))
+        bind(each, **({"inputs": roles} if roles else {}))
         return True
 
     if entry["stage"] is not None:

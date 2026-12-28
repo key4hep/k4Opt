@@ -287,7 +287,7 @@ class EvaluatorSpec:
     may take, its instance's creation included (``None``: the problem's ``timeout``, if any): one
     that takes longer is stopped, and fails. ``data`` names the files the evaluator reads beyond
     the stages it is given (a calibration, a reference histogram, a trained model), by the name it
-    reads each under (``request.data``): a file or a directory, as the problem writes it. The
+    reads each under (``self.data``): a file or a directory, as the problem writes it. The
     session identifies them by content when it opens and refuses to go on once one changed, as it
     does the files of the stages.
     """
@@ -334,7 +334,7 @@ class EvaluatorSpec:
         if self.collections:
             data["collections"] = dict(self.collections)
         if self.roles:
-            data["roles"] = {
+            data["inputs"] = {
                 role: [item.to_dict() for item in items] for role, items in self.roles.items()
             }
         if self.settings:

@@ -25,7 +25,7 @@ import sys
 import time
 from pathlib import Path
 
-from k4opt.evaluation import EvaluationContractError, Evaluator
+from k4opt.evaluation import EvaluationContractError, Evaluator, Events
 from k4opt.geometry import GeometrySource
 
 
@@ -45,13 +45,13 @@ if "k4opt.execution._worker" in sys.modules and sys.argv[0] == "-c":  # a worker
 class WorkerProbe(Evaluator):
     name = "test.worker_probe"
     version = "1"
-    stage = "simulation"
+    events = Events("simulation")
     binding: str = ""
     metrics = {"checked": "1"}
 
-    def evaluate(self, request):
+    def evaluate(self):
         binding = self.binding
-        workdir = request.workdir  # <run>/samples/<sample>/evaluators/<binding>/attempts/<id>
+        workdir = self.workdir  # <run>/samples/<sample>/evaluators/<binding>/attempts/<id>
         if workdir.parent.name == "attempts":
             workdir = workdir.parents[1]  # <run>/samples/<sample>/evaluators/<binding>
         run, sample = workdir.parents[3].name, workdir.parents[1].name

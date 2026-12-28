@@ -36,9 +36,9 @@ BLOCKING = """
         x: float  # the candidate's value, which it sets
         metrics = {"a": "mm", "b": "1/mm"}
 
-        def evaluate(self, request):
+        def evaluate(self):
             if os.environ.get("PYTEST_K4OPT_BLOCK"):  # the process that is to be stopped
-                (request.workdir / "started").write_text("")
+                (self.workdir / "started").write_text("")
                 deadline = time.monotonic() + 60
                 while time.monotonic() < deadline:
                     time.sleep(0.05)
@@ -58,7 +58,7 @@ INTERRUPTING = """
         x: float
         how: str = "sigterm"
 
-        def evaluate(self, request):
+        def evaluate(self):
             if self.how == "sigterm":
                 os.kill(os.getpid(), signal.SIGTERM)  # as a batch system ends a job
             if self.how == "sighup":

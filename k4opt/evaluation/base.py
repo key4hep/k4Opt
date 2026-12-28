@@ -5,34 +5,26 @@ method. What it declares is on its class, read without creating it
 (:mod:`k4opt.evaluation.declaration`):
 
 * ``title`` names the measurement in words, and ``labels = {"Detector": ["ECAL"]}`` says what it is
-  for; a :func:`~k4opt.evaluation.Setting`, a ``Collection`` and a ``Role`` take ``about``, what
+  for; a :func:`~k4opt.evaluation.Setting`, a ``Collection`` and an input take ``about``, what
   each is: for those who look for an evaluator and have to fill these in;
 * ``required = True`` says that a problem should mark it ``required: true``, as for a check whose
   failure makes a candidate useless; the problem decides, and k4OptHub shows it with the mark;
-* ``collections = {"hits": Collection("SimCalorimeterHit")}`` declares the EDM4hep collections
-  the evaluator reads from the file of its stage, by role: the problem names each one (or a
-  ``default`` does), and ``self.events(request)`` yields every event with them as attributes
-  (``event.hits``), all read from that one event;
+* ``events = Events("simulation", hits="SimCalorimeterHit")`` is an input
+  (:mod:`k4opt.evaluation.inputs`): ``for event in self.events`` reads the events of a sample, each
+  with its collections as attributes (``event.hits``). ``Results`` reads what other evaluators
+  measured, ``Geometry`` is the candidate's compact file;
 * an attribute with a type is a setting (:mod:`k4opt.evaluation.settings`): ``cut: float = 0.5``,
   or ``threshold: float = Setting(unit="GeV", above=0)``, which the problem must give.
   ``self.threshold`` is its value, checked before anything runs, and cannot be changed;
 * ``metrics = {"hit_cells": "1"}`` maps each metric to its unit;
 * ``artifacts = {"histogram": "shower widths, JSON {edges, counts}"}`` names the files a
-  ``valid`` result returns, each with what it holds: every one, written in ``request.workdir``,
+  ``valid`` result returns, each with what it holds: every one, written in ``self.workdir``,
   and no other;
-* ``roles = {"signal": Role(metrics=["yield"])}`` makes it a combined evaluator,
-  which reads no stage but the results of other evaluations, by role: the problem says which
-  ones, and ``request.roles["signal"]`` holds them (:class:`~k4opt.evaluation.Role`). With
-  ``Role(stage="simulation", many=True)`` it reads the files of several samples itself, and its
-  ``collections`` are of these: ``self.events(request, item)`` yields the events of one;
 * ``evaluate`` returns ``{"hit_cells": Mean(cells)}``, a value for each metric, or a
   :class:`~k4opt.evaluation.Result` with diagnostics and files as well
   (:mod:`k4opt.evaluation.results`);
 * ``self.reject(...)`` in ``check`` rejects the candidate before anything of it runs;
   ``self.invalid(...)`` and ``self.fail(...)`` end an evaluation with that status.
-
-``request.read(stage, collection, type)`` reads one collection of any stage's file; collections
-read that way are not matched up event by event.
 
 An instance is created with the settings of a candidate, and its ``check`` called, in the
 session's own process, before anything of the candidate is created. Another one is created where the
@@ -44,42 +36,23 @@ from __future__ import annotations
 import dataclasses
 import inspect
 from abc import abstractmethod
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any, ClassVar, NoReturn
 
 from k4opt.evaluation.declaration import (
     DECLARED,
-    Collection,
     Metric,
-    Role,
-    collection_names,
-    collections_stage,
-    declared_collections,
+    declared_inputs,
 )
-from k4opt.evaluation.edm4hep import Event, read_events
 from k4opt.evaluation.errors import (
     CandidateRejected,
     EvaluationContractError,
     EvaluationFailed,
     EvaluationInvalid,
-    FileUnread,
-    ReaderUnavailable,
 )
-from k4opt.evaluation.models import EvaluationRequest, RoleInput
+from k4opt.evaluation.inputs import Events, given
 from k4opt.evaluation.results import Returned
-
-
-def _named(events: Iterator[Event], label: str) -> Iterator[Event]:
-    """``events`` of the input ``label``, which an error of reading them names: the files of all
-    samples have the same name."""
-    try:
-        yield from events
-    except ReaderUnavailable:  # says nothing about this file
-        raise
-    except FileUnread as exc:
-        raise FileUnread(f"{label}: {exc}", exc.path) from exc
-    except EvaluationFailed as exc:
-        raise EvaluationFailed(f"{label}: {exc}") from exc
 
 
 def _make_dataclass(cls: type) -> None:
@@ -97,6 +70,7 @@ def _make_dataclass(cls: type) -> None:
         if (name in DECLARED or name in vars(Evaluator)) and not _is_class_var(own[name]):
             fix = "leave out its type" if name in DECLARED else "give the setting another name"
             raise EvaluationContractError(f"{label}.{name} is k4opt's own and no setting: {fix}")
+    _check_inputs(cls, own)
     inherited: dict[str, dataclasses.Field[Any]] = {}  # as dataclass() takes them from the bases
     for base in reversed(cls.__mro__[1:]):
         _check_base(cls, base)
@@ -159,6 +133,34 @@ def _check_base(cls: type, base: type) -> None:
         )
 
 
+def _check_inputs(cls: type, own: Mapping[str, object]) -> None:
+    """Raise :class:`EvaluationContractError` for an input, or another attribute, of ``cls`` that
+    would hide what k4opt puts on an instance, or collections that two inputs call the same."""
+    label = cls.__qualname__
+    for name in vars(cls):
+        if isinstance(getattr(Evaluator, name, None), property):
+            raise EvaluationContractError(
+                f"{label}.{name}: self.{name} is k4opt's own; rename the attribute"
+            )
+    read: dict[str, str] = {}
+    for name, each in declared_inputs(cls).items():
+        if hasattr(Evaluator, name) or name in DECLARED:
+            raise EvaluationContractError(
+                f"{label}.{name}: {name} is k4opt's own; give the input another name"
+            )
+        if name in own:
+            raise EvaluationContractError(
+                f"{label}.{name} is an input and no setting: leave out its type"
+            )
+        for collection in each.collections if isinstance(each, Events) else ():
+            if collection in read:
+                raise EvaluationContractError(
+                    f"{label}: the inputs {read[collection]} and {name} both read a collection "
+                    f"{collection!r}; rename one, since the problem names each once"
+                )
+            read[collection] = name
+
+
 def _is_class_var(annotation: object) -> bool:
     return "ClassVar" in str(annotation)
 
@@ -190,9 +192,8 @@ def _check_overridden(cls: type, field: dataclasses.Field[Any], own: Mapping[str
 
 class Evaluator:
     """Base class of evaluators; see the module documentation. ``name`` and ``version`` are
-    required; ``stage`` (the pipeline stage it reads), ``collections``, ``metrics``, ``artifacts``
-    and ``roles`` (a combined evaluator's inputs) are optional, each plain data on the class. Every
-    other attribute with a type is a setting."""
+    required; ``metrics`` and ``artifacts`` are optional, plain data on the class. What it reads are
+    its inputs, and every other attribute with a type is a setting."""
 
     name: ClassVar[str]
     version: ClassVar[str]
@@ -200,30 +201,27 @@ class Evaluator:
     about: ClassVar[str | None] = None
     labels: ClassVar[Mapping[str, Sequence[str]] | None] = None
     required: ClassVar[bool] = False
-    stage: ClassVar[str | None] = None
-    collections: ClassVar[Mapping[str, Collection] | None] = None
     metrics: ClassVar[Mapping[str, str | Metric] | None] = None
     artifacts: ClassVar[Mapping[str, str] | None] = None
-    roles: ClassVar[Mapping[str, Role] | None] = None
 
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
         _make_dataclass(cls)
 
     @abstractmethod
-    def evaluate(self, request: EvaluationRequest) -> Returned:
-        """Measure the candidate of ``request``; every evaluator implements it."""
+    def evaluate(self) -> Returned:
+        """Measure what the inputs read; every evaluator implements it."""
         raise NotImplementedError
 
-    def check(self, request: EvaluationRequest) -> None:
+    def check(self) -> None:
         """Check what a candidate gives this evaluator, before anything of the candidate is
         created; ``self.reject("...")`` rejects the candidate.
 
         The type, unit and limits of each setting are checked already: this is for rules beyond
         them, such as one setting that must be below another. It is called in the session's own
-        process and without a time limit, so keep it to inexpensive checks of the settings and the
-        request (its collections, events, seed and sample properties): no files, geometry or
-        physics, which belong in ``evaluate()``."""
+        process and without a time limit, so keep it to inexpensive checks of the settings and of
+        what the inputs are: their number, names, events, seeds and sample properties. Files and
+        values exist only in ``evaluate()``."""
 
     def extra_metrics(self) -> Mapping[str, str | Metric]:
         """More ``{metric: unit}``, for metrics whose names depend on the settings, such as a
@@ -236,34 +234,23 @@ class Evaluator:
         and an optimizer goes on with the next."""
         raise CandidateRejected(message)
 
-    def events(self, request: EvaluationRequest, item: RoleInput | None = None) -> Iterator[Event]:
-        """Each event of the file of ``stage``, or of ``item``, a stage a role of a combined
-        evaluator reads, with the declared ``collections`` as attributes (``event.hits``), all
-        read from that one event; see :func:`~k4opt.evaluation.edm4hep.read_events`."""
-        declared, stage = declared_collections(self), collections_stage(self)
-        if stage is None or not declared:
-            raise EvaluationContractError(
-                "events() needs stage = <stage> and collections = {role: Collection(type)}"
-            )
-        if self.stage is None:
-            if item is None or item.stage is None:
-                raise EvaluationContractError(
-                    "events() of a combined evaluator needs an item of a role that reads a stage: "
-                    "self.events(request, item)"
-                )
-            if item.stage not in item.artifacts:
-                raise EvaluationContractError(f"{item.label}: its {item.stage} file is missing")
-            path = item.artifacts[item.stage].path
-        elif item is not None:
-            raise EvaluationContractError("events(): only a combined evaluator reads items")
-        elif stage not in request.inputs:
-            raise EvaluationContractError(f"inputs[{stage!r}] is missing")
-        else:
-            path = request.inputs[stage]
-        names = collection_names(self, request.collections)
-        wanted = {role: (names[role], declared[role].podio_type) for role in declared}
-        events = read_events(path, wanted)
-        return events if item is None else _named(events, item.label)
+    @property
+    def workdir(self) -> Path:
+        """The directory to write files in, which exists; only in ``evaluate()``."""
+        workdir = given(self, "workdir", running=True).request.workdir
+        if workdir is None:
+            raise EvaluationContractError("this evaluation has no directory to write in")
+        return workdir
+
+    @property
+    def seed(self) -> int:
+        """The seed for random numbers: that of the sample it measures, else 0."""
+        return given(self, "seed").request.seed or 0
+
+    @property
+    def data(self) -> Mapping[str, Path]:
+        """The files the problem gives the evaluator under ``data:``, by name."""
+        return given(self, "data").request.data
 
     def invalid(self, message: str, result: Returned | None = None) -> NoReturn:
         """End the evaluation: it ran, but its result is not usable. ``result``, anything

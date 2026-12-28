@@ -12,13 +12,11 @@ from __future__ import annotations
 import math
 import numbers
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
 
-from k4opt.evaluation.edm4hep import read_collection
 from k4opt.evaluation.errors import EvaluationContractError
 from k4opt.frozen import FrozenMap, Json, freeze
 
@@ -108,26 +106,19 @@ def _json_mapping(value: Mapping[str, Json], what: str) -> FrozenMap[str, Json]:
 
 @dataclass(frozen=True, slots=True)
 class EvaluationRequest:
-    """Everything an evaluator is given for one candidate.
+    """Everything an evaluation of one candidate is given, as k4opt sends and records it. An
+    evaluator sees it as the attributes of its instance (:mod:`k4opt.evaluation.inputs`).
 
-    ``settings`` is the evaluator-defined content of its entry in ``evaluators``, with what the
-    candidate's parameters set in it (a parameter can set a setting the evaluator declares),
-    defaults filled in and each quantity in its declared unit. An evaluator reads a candidate only
-    through its settings, so what it measures depends on no parameter's name. ``collections`` maps
-    each role the evaluator reads to the collection the problem names for it (or the declared
-    default). ``inputs`` names already prepared local files (an EDM4hep file, by the stage that made
-    it); which names an evaluator accepts is part of its documentation. ``workdir`` is where the
-    evaluator may write; it is neither created nor checked here. ``events`` (positive) and ``seed``
-    are those of the stage the evaluator reads, where that stage has them (a ddsim simulation).
-    ``properties`` are those the problem gives the sample it measures (a cross section, say): facts
-    k4opt records but never reads. ``roles`` holds what each role of a combined evaluator reads, a
-    tuple of :class:`RoleInput` by role, and nothing for ``check()``, which runs before anything
-    exists to read. ``data`` holds the files the problem names for the evaluator to read beyond the
-    stages (its entry's ``data``: a calibration, a reference, a model), by name, as absolute paths:
-    the session identified each by content when it opened and stops if one changes, so an
-    evaluator reads such a file here, never at a path of its own.
-
-    Every field is optional so that a toy evaluator needs little setup.
+    ``settings`` are those of its entry in ``evaluators``, with what the candidate's parameters set
+    in it, defaults filled in and each quantity in its declared unit: an evaluator reads a candidate
+    only through its settings, so what it measures depends on no parameter's name. ``collections``
+    maps each collection it declares to the one the problem names for it. ``inputs`` are prepared
+    files, by the task that made each (``geometry``, a stage). ``workdir`` is where it may write.
+    ``events`` and ``seed`` are those of the stage it reads of the sample it measures, and
+    ``properties`` those of that sample. ``roles`` holds what each input reads of an evaluator that
+    measures the candidate, by the input's name. ``data`` holds the files its entry names under
+    ``data``, by name, as absolute paths: the session identified each by content when it opened and
+    stops if one changes.
     """
 
     settings: Mapping[str, Json] = field(default_factory=lambda: FrozenMap({}))
@@ -139,15 +130,6 @@ class EvaluationRequest:
     properties: Mapping[str, Json] = field(default_factory=lambda: FrozenMap({}))
     roles: Mapping[str, tuple[RoleInput, ...]] = field(default_factory=lambda: FrozenMap({}))
     data: Mapping[str, Path] = field(default_factory=lambda: FrozenMap({}))
-
-    def read(self, stage: str, collection: str, value_type: str) -> Iterator[Any]:
-        """The collection ``collection`` of each event of the file that ``stage`` produced.
-
-        See :func:`~k4opt.evaluation.edm4hep.read_collection`.
-        """
-        if stage not in self.inputs:
-            raise EvaluationContractError(f"inputs[{stage!r}] is missing")
-        return read_collection(self.inputs[stage], collection, value_type)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "settings", _json_mapping(self.settings, "settings"))

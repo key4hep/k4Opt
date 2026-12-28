@@ -6,7 +6,7 @@ it (``implementation: evaluators/calo_photon.py:CaloPhoton``), and the quickstar
 
     k4opt optimize examples/workspace/studies/quickstart.yaml --workers 2 --output runs/quickstart
 
-``stage = "simulation"``: k4opt runs the problem's stages (the gun and ``ddsim``) first and hands
+``Events("simulation")``: k4opt runs the problem's stages (the gun and ``ddsim``) first and hands
 over the EDM4hep file. In each event the photon is the one generated particle (generator status
 1); a photon that converted in the tracker reaches the calorimeter as an electron pair, and its
 event is left out. A cell *fires* when it holds at least ``threshold``.
@@ -27,7 +27,7 @@ no noise, digitization or reconstruction, which would change both.
 
 import numpy as np
 
-from k4opt.evaluation import Collection, Evaluator, Mean, Metric, Setting
+from k4opt.evaluation import Collection, Evaluator, Events, Mean, Metric, Setting
 
 PHOTON = 22  # PDG code
 CORE = 20.0  # mm, the radius of the core of a shower, across the photon's direction
@@ -71,15 +71,15 @@ class CaloPhoton(Evaluator):
     )
     # must match the version of that entry
     version = "1"
-    # the stage it reads: k4opt runs the gun and ddsim first and checks the event count; the
-    # problem's entry says the same, stage: simulation
-    stage = "simulation"
-    # the collections it reads from that stage's file, by role, with the type of their elements:
-    # the problem names the calorimeter hits; the generated particles have a default name
-    collections = {
-        "hits": Collection("SimCalorimeterHit", about="Hits of the calorimeter"),
-        "particles": Collection("MCParticle", default="MCParticles"),
-    }
+    # the events it reads, from the file of a stage: k4opt runs the gun and ddsim first and checks
+    # the event count; the problem's entry says the same, stage: simulation. Of each event it reads
+    # these collections, with the type of their elements: the problem names the calorimeter hits;
+    # the generated particles have a default name
+    events = Events(
+        "simulation",
+        hits=Collection("SimCalorimeterHit", about="Hits of the calorimeter"),
+        particles=Collection("MCParticle", default="MCParticles"),
+    )
     # a setting of that entry, which the problem must give as it has no default. The problem writes
     # it with any energy unit; self.threshold is in GeV, the energy unit of EDM4hep
     threshold: float = Setting(unit="GeV", min=0, about="Energy above which a cell fires")
@@ -93,10 +93,10 @@ class CaloPhoton(Evaluator):
         ),
     }
 
-    def evaluate(self, request):
+    def evaluate(self):
         residuals, fired_cells = [], []
         # one event at a time, its hits and particles read from that same event
-        for event in self.events(request):
+        for event in self.events:
             # the particle of the gun, one per event
             primaries = [p for p in event.particles if p.getGeneratorStatus() == 1]
             if len(primaries) != 1:

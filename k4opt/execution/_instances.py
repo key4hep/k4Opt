@@ -19,19 +19,15 @@ from k4opt.evaluation import (
     EvaluationContractError,
     EvaluationRequest,
     Evaluator,
+    Given,
     SettingSpec,
     declared_artifacts,
     declared_collections,
     declared_settings,
+    give,
 )
 from k4opt.evaluation.declaration import DECLARED
 from k4opt.problem.models import EvaluatorSpec
-
-
-def _stage(evaluator: object) -> str | None:
-    """The pipeline stage an evaluator class reads, ``None`` if it reads none."""
-    stage: str | None = getattr(evaluator, "stage", None)
-    return stage
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,12 +94,17 @@ class _Bound:
         return self.declared.cls
 
 
-def instance_of(bound: _Bound, request: EvaluationRequest) -> Evaluator:
-    """A new instance of the evaluator of ``bound``, with the settings of ``request``; raises
+def instance_of(
+    bound: _Bound, request: EvaluationRequest, sample: str | None, *, running: bool
+) -> Evaluator:
+    """A new instance of the evaluator of ``bound`` with what ``request`` gives it, to measure
+    ``sample`` (``None``: the candidate); not ``running``, for its ``check``. Raises
     :class:`EvaluationContractError` if its class declares otherwise than when the session bound
     it."""
     _check_unchanged(bound)
-    return bound.implementation(**request.settings)
+    evaluator = bound.implementation(**request.settings)
+    give(evaluator, Given(request, sample, running))
+    return evaluator
 
 
 def _check_unchanged(bound: _Bound) -> None:

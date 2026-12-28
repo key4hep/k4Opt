@@ -29,6 +29,7 @@ from k4opt.evaluation import (
     load_evaluator,
     metric_units,
 )
+from k4opt.evaluation.declaration import declared_stage
 from k4opt.execution import EvaluationSession, Rejected, RunError, RunOutcome
 from k4opt.geometry import GeometrySource, Override
 from k4opt.problem import CandidateError, ProblemConfigError, load_problem, parse_problem
@@ -652,7 +653,7 @@ def test_the_example_problem_is_valid_and_matches_the_example_evaluator() -> Non
     study = yaml.safe_load((STUDIES / "cld-ecal-granularity.yaml").read_text())
     evaluator = calo_photon()
     (entry,) = problem.evaluators
-    assert (entry.binding, entry.stage) == (evaluator.name, evaluator.stage)
+    assert (entry.binding, entry.stage) == (evaluator.name, declared_stage(evaluator))
     assert entry.implementation == "evaluators/calo_photon.py:CaloPhoton"
     # the study's objectives leave the one evaluator out, and name it once read
     objectives = objectives_of(problem, study["optimization"]["objectives"])
@@ -706,7 +707,7 @@ def test_a_check_that_rejects_one_candidate_rejects_only_that_one(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, guard: list[str]
 ) -> None:
     class Picky(Spy):
-        def check(self, request: Any) -> None:
+        def check(self) -> None:
             if self.radius == 500.0:
                 self.reject("this evaluator cannot measure a radius of 500 mm")
 
@@ -729,7 +730,7 @@ def test_only_a_required_evaluation_s_check_rejects_its_candidate(
     class Veto(Spy):
         name = "test.veto"
 
-        def check(self, request: Any) -> None:
+        def check(self) -> None:
             self.reject("the readout cannot be built")
 
     doc = yaml.safe_load(problem_file.read_text())
@@ -776,7 +777,7 @@ def test_a_check_that_ends_otherwise_than_rejecting_stops_the_session_s_evaluati
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, ending: type[Exception]
 ) -> None:
     class Broken(Spy):
-        def check(self, request: Any) -> None:
+        def check(self) -> None:
             raise ending("cannot tell")
 
     session = EvaluationSession.open(problem_file, [Broken])
@@ -827,9 +828,9 @@ def test_every_evaluation_gets_a_new_instance_with_its_settings(
     class Counted(Spy):
         instances = Log()
 
-        def evaluate(self, request: Any) -> Any:
+        def evaluate(self) -> Any:
             self.instances.append(self)
-            return super().evaluate(request)
+            return super().evaluate()
 
     session = EvaluationSession.open(spied(problem_file), [Counted])
     session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
@@ -852,9 +853,9 @@ def test_a_declaration_an_evaluator_changes_stops_the_next_candidate(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, guard: list[str]
 ) -> None:
     class Mutating(Spy):
-        def evaluate(self, request: Any) -> Any:
+        def evaluate(self) -> Any:
             type(self).metrics = {**self.metrics, "other": "1"}
-            return super().evaluate(request)
+            return super().evaluate()
 
     session = EvaluationSession.open(problem_file, [Mutating])
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))

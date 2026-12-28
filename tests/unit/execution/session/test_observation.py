@@ -140,9 +140,9 @@ def test_an_input_that_changes_while_a_reusing_candidate_runs_leaves_it_unrecord
     tmp_path: Path, problem_file: Path, calibration: Path
 ) -> None:
     class Changing(cell_count()):  # type: ignore[misc]
-        def evaluate(self, request: Any) -> Any:
+        def evaluate(self) -> Any:
             calibration.write_text('{"scale": 1.10}\n')
-            return super().evaluate(request)
+            return super().evaluate()
 
     evaluated(problem_file, tmp_path / "a")
     with EvaluationSession.open(problem_file, [Changing]) as session:
@@ -219,9 +219,9 @@ def test_a_file_that_appears_while_its_candidate_runs_leaves_it_unrecorded(
     override = tmp_path / "override.json"
 
     class Appearing(cell_count()):  # type: ignore[misc]
-        def evaluate(self, request: Any) -> Any:
+        def evaluate(self) -> Any:
             override.write_text("{}")
-            return super().evaluate(request)
+            return super().evaluate()
 
     stack.install(monkeypatch, **{"*": {"read": [str(override)]}})
     with (

@@ -10,7 +10,7 @@ which k4opt delivers and never reads; normalizing is this evaluator's own work.
 import math
 from collections.abc import Mapping
 
-from k4opt.evaluation import Evaluator, Role
+from k4opt.evaluation import Evaluator, Results
 
 SELECTED = "selected.sum_weights"
 GENERATED = "generated.sum_weights"
@@ -19,30 +19,25 @@ GENERATED = "generated.sum_weights"
 class ToySignificance(Evaluator):
     name = "test.toy_significance"
     version = "1"
-    roles = {
-        "signal": Role(metrics=[SELECTED, GENERATED]),
-        "backgrounds": Role(many=True, metrics=[SELECTED, GENERATED]),
-    }
+    signal = Results(metrics={SELECTED: "1", GENERATED: "1"})
+    backgrounds = Results(many=True, metrics={SELECTED: "1", GENERATED: "1"})
     luminosity_invab: float
     metrics = {"expected_significance": "1", "expected_background": "1"}
 
-    def evaluate(self, request):
+    def evaluate(self):
         luminosity = 1e3 * self.luminosity_invab  # fb^-1
 
         def expected(item):
             cross_section = item.properties.get("cross_section")
             if not isinstance(cross_section, Mapping) or cross_section.get("unit") != "fb":
                 self.fail(f"{item.sample}: properties.cross_section must be given in fb")
-            generated = item.measurement(GENERATED).value
+            generated = item[GENERATED].value
             if generated <= 0:  # signed weights can sum to zero or below
                 self.invalid(f"{item.sample}: the generator weights sum to {generated}")
-            return (
-                cross_section["value"] * luminosity * item.measurement(SELECTED).value / generated
-            )
+            return cross_section["value"] * luminosity * item[SELECTED].value / generated
 
-        (signal,) = request.roles["signal"]
-        s = expected(signal)
-        b = sum(expected(item) for item in request.roles["backgrounds"])
+        s = expected(self.signal)
+        b = sum(expected(item) for item in self.backgrounds)
         if b <= 0:
             self.invalid("no expected background: the toy significance is undefined")
         z = math.sqrt(2 * ((s + b) * math.log1p(s / b) - s))

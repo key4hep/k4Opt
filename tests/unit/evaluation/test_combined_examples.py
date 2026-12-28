@@ -20,6 +20,7 @@ from k4opt.evaluation import (
     load_evaluator,
 )
 from tests.support import simulation
+from tests.support.given import given
 
 EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "workspace" / "evaluators"
 
@@ -63,8 +64,8 @@ def test_separation_uses_whole_bins_and_includes_background_overflow(tmp_path: P
             "background": (histogram(tmp_path, "pi0", [1, 2, 2], overflow=5),),
         },
     )
-    evaluator.check(request)
-    measured = evaluator.evaluate(request)
+    given(evaluator, request, running=False).check()
+    measured = given(evaluator, request).evaluate()
     assert {name: m.value for name, m in measured.items()} == {
         "background_rejection": pytest.approx(0.7),
         "signal_efficiency": 1.0,
@@ -91,7 +92,7 @@ def test_the_uncertainty_of_the_separation_is_the_spread_of_repeated_measurement
         request = EvaluationRequest(
             roles={"signal": items["gamma"], "background": items["pi0"]},
         )
-        rejections.append(evaluator.evaluate(request)["background_rejection"])
+        rejections.append(given(evaluator, request).evaluate()["background_rejection"])
     spread = np.std([m.value for m in rejections])
     said = np.mean([m.uncertainty for m in rejections])
     assert said == pytest.approx(spread, rel=0.25)
@@ -116,7 +117,7 @@ def test_the_uncertainty_of_the_signal_efficiency_is_that_of_the_cut_on_other_ev
         request = EvaluationRequest(
             roles={"signal": (signal,), "background": background},
         )
-        _, kept, cut = evaluator.evaluate(request).values()
+        _, kept, cut = given(evaluator, request).evaluate().values()
         off.append(kept.value - sum(shares[: int(cut.value)]))
         said.append(kept.uncertainty)
     assert np.mean(said) == pytest.approx(np.sqrt(np.mean(np.square(off))), rel=0.15)
@@ -141,7 +142,9 @@ def test_a_perfect_separation_of_few_events_is_not_certain(
         },
     )
     rejection, kept, _ = (
-        example("separation.py", "Separation", signal_efficiency=0.9).evaluate(request).values()
+        given(example("separation.py", "Separation", signal_efficiency=0.9), request)
+        .evaluate()
+        .values()
     )
     for measured, events in ((rejection, sum(background)), (kept, sum(signal))):
         assert measured.value == 1  # and as uncertain as k4opt says of any efficiency
@@ -168,7 +171,7 @@ def test_separation_refuses_empty_or_unresolved_signal(
         },
     )
     with pytest.raises(EvaluationInvalid, match=message):
-        example("separation.py", "Separation", signal_efficiency=0.9).evaluate(request)
+        given(example("separation.py", "Separation", signal_efficiency=0.9), request).evaluate()
 
 
 def test_an_overflow_that_no_cut_could_need_changes_nothing(tmp_path: Path) -> None:
@@ -179,9 +182,9 @@ def test_an_overflow_that_no_cut_could_need_changes_nothing(tmp_path: Path) -> N
                 "background": (histogram(tmp_path, "pi0", [5, 20, 75], 900),),
             },
         )
-        return example("separation.py", "Separation", signal_efficiency=0.9).evaluate(request)[
-            "background_rejection"
-        ]
+        return given(
+            example("separation.py", "Separation", signal_efficiency=0.9), request
+        ).evaluate()["background_rejection"]
 
     some, none = rejection([300, 400, 250], 50), rejection([300, 400, 300], 0)
     assert some.value == none.value == pytest.approx(0.9)
@@ -210,8 +213,8 @@ def test_halo_fraction_is_the_energy_beyond_the_radius_transverse_to_the_axis(
     evaluator = example(
         "shower_shape.py", "ShowerShape", threshold=0.0, radius=10.0, low=0.0, high=1.0, bins=4
     )
-    evaluator.check(request)
-    result = conclude(evaluator.evaluate(request), {"ecal_barrel.halo_fraction": "1"})
+    given(evaluator, request, running=False).check()
+    result = conclude(given(evaluator, request).evaluate(), {"ecal_barrel.halo_fraction": "1"})
     assert result.measurements[0].value == pytest.approx(2 / 8)
     assert json.loads(result.artifacts["histogram"].read_text()) == {
         "edges": [0, 0.25, 0.5, 0.75, 1],
@@ -227,6 +230,6 @@ def test_channel_cost_scales_with_inverse_cell_area() -> None:
         evaluator = example(
             "ecal_channels.py", "EcalChannels", layers=40, radius=2150, length=4420, cell_size=cell
         )
-        values.append(evaluator.evaluate(EvaluationRequest())["ecal_barrel.channels"])
+        values.append(given(evaluator).evaluate()["ecal_barrel.channels"])
     assert values[0] == pytest.approx(2 * math.pi * 2150 * 4420 * 40 / 25)
     assert values[0] == pytest.approx(4 * values[1])

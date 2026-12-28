@@ -39,7 +39,7 @@ class EnergyResolution(Evaluator):
     title = "Calorimeter energy resolution"
     about = "Half of the events calibrate the calorimeter, the other half are measured."
     labels = {"Detector": ["ECAL"], "Measures": ["Energy resolution"]}
-    collections = {"hits": Collection("SimCalorimeterHit", about="The simulated hits of the calorimeter")}
+    events = Events("simulation", hits=Collection("SimCalorimeterHit", about="The simulated hits"))
     layers: int = Setting(min=1, about="Number of longitudinal layers")
     threshold: float = Setting(unit="GeV", min=0, about="Energy above which a cell counts")
     metrics = {"resolution": Metric("%", about="Width of the response over its mean")}
@@ -51,7 +51,7 @@ class EnergyResolution(Evaluator):
 - `about` of the evaluator: how it measures, in one or two sentences, and what it leaves out. Studio shows it with
   the results, too.
 - `about` of every metric: what the number is, in a few words.
-- `about` of every setting, collection and role: what to put there, in a few words.
+- `about` of every setting, collection and input: what to put there, in a few words.
 
 ## Let it work on its own
 

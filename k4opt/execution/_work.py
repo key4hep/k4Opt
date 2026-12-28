@@ -30,17 +30,17 @@ from k4opt.evaluation import (
     EvaluationRequest,
     EvaluationResult,
     Evaluator,
+    Events,
     Returned,
     RoleInput,
     Status,
     Verdict,
     available_collections,
     collection_types,
-    collections_stage,
     conclude,
-    declared_collections,
+    declared_inputs,
 )
-from k4opt.evaluation.declaration import Collection as Declared
+from k4opt.evaluation.inputs import Collection as Declared
 from k4opt.execution._conditions import StageOutcome
 from k4opt.execution._files import (
     Made,
@@ -635,10 +635,10 @@ def _evaluation(
     try:
         with surrounding, reading() as opened:
             held = held_by_class(bound.implementation)
-            evaluator = instance_of(bound, request)
+            evaluator = instance_of(bound, request, task.sample, running=True)
             started = time.perf_counter()
             logged = None if output is None or workdir is None else portable(workdir, root)
-            answer = _called(bound, evaluator, request, logged)
+            answer = _called(bound, evaluator, logged)
             result = concluded(answer)
     except Verdict as exc:
         # k4opt's EDM4hep reader, which the evaluator read with, cannot be loaded here or was
@@ -689,15 +689,13 @@ def _evaluation(
     ), Observations(made={file.artifact.ref: file.stat for file in made.values()})
 
 
-def _called(
-    bound: _Bound, evaluator: Evaluator, request: EvaluationRequest, logged: Path | None
-) -> Returned:
-    """What ``evaluator`` returns for ``request``. An exception that is a mistake in it (none of
+def _called(bound: _Bound, evaluator: Evaluator, logged: Path | None) -> Returned:
+    """What ``evaluator`` returns. An exception that is a mistake in it (none of
     those that are a verdict, nor k4opt's own or the filesystem's) is an
     :class:`EvaluationContractError` that says the line of its code it came through; its traceback
     goes where the evaluator prints: its log in ``logged``, the terminal if that is ``None``."""
     try:
-        return evaluator.evaluate(request)
+        return evaluator.evaluate()
     except Exception as exc:
         if isinstance(exc, OSError) and is_io_failure(exc):
             raise
@@ -755,7 +753,7 @@ def _read_besides(
     if changed:
         raise InfrastructureLossError(
             f"{label}: {_changed_during(changed)} (what the evaluator "
-            "makes belongs in request.workdir, and a cache it keeps for later in ~/.cache)"
+            "makes belongs in self.workdir, and a cache it keeps for later in ~/.cache)"
         )
     other = [path for path, then in imported.items() if now[path] != then]
     if other:
@@ -829,8 +827,9 @@ def collection_error(
     listed: dict[tuple[Path, Stat], tuple[str, ...] | str],
     made_as: Mapping[Path, str | None] | None = None,
 ) -> str | None:
-    """Why the file of the evaluator's stage, or one that a role of a combined evaluator reads,
-    lacks a collection it declares, or holds it with another type; ``None`` if every one is there.
+    """Why a file that an input of ``evaluator`` reads lacks a collection it declares,
+    or holds it with another type; ``None`` if every one is there.
+
     Only the declared collections are read, so one the evaluator does not read cannot fail it.
     ``listed`` keeps the collection names of each file (or why they cannot be listed), so a file
     read by several evaluators is listed once.
@@ -840,19 +839,18 @@ def collection_error(
     SHA-256 of each file a task made, by its path), raises an
     :class:`~k4opt.execution.errors.InfrastructureLossError` and is never a reason
     (:func:`~k4opt.execution._files.inspected`)."""
-    declared, stage = declared_collections(evaluator), collections_stage(evaluator)
-    if not declared or stage is None:
-        return None
-    paths = {request.inputs[stage]: ""} if stage in request.inputs else {}
-    for items in request.roles.values():
-        paths |= {
-            item.artifacts[stage].path: f"{item.label}: " for item in items if item.stage == stage
-        }
-    names = {role: request.collections[role] for role in declared}
-    for path, whose in paths.items():
-        error = _file_error(path, declared, names, listed, made_as)
-        if error is not None:
-            return f"{whose}{error}"
+    for name, each in declared_inputs(evaluator).items():
+        if not isinstance(each, Events) or not each.collections:
+            continue
+        if name in request.roles:
+            paths = {i.artifacts[each.stage].path: f"{i.label}: " for i in request.roles[name]}
+        else:
+            paths = {request.inputs[each.stage]: ""}
+        names = {role: request.collections[role] for role in each.collections}
+        for path, whose in paths.items():
+            error = _file_error(path, each.collections, names, listed, made_as)
+            if error is not None:
+                return f"{whose}{error}"
     return None
 
 

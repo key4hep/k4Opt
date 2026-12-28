@@ -35,7 +35,7 @@ class AtEnergies(Evaluator):
     def extra_metrics(self) -> dict[str, str]:
         return {label(e): "%" for e in self.energies}
 
-    def evaluate(self, request: Any) -> dict[str, float]:
+    def evaluate(self) -> dict[str, float]:
         return {"total": 1.0} | {label(e): e / 10 for e in self.energies}
 
 
@@ -134,7 +134,7 @@ def test_a_mistake_in_extra_metrics_or_check_says_where_it_is(
             raise EvaluationFailed("no table")
 
     class Unchecked(AtEnergies):
-        def check(self, request: Any) -> None:
+        def check(self) -> None:
             self.energy  # type: ignore[attr-defined]  # noqa: B018
 
     path = with_binding(problem_file)
@@ -162,7 +162,7 @@ class Length(Evaluator):
     def extra_metrics(self) -> Any:
         return {"length": self.unit}
 
-    def evaluate(self, request: Any) -> dict[str, float]:
+    def evaluate(self) -> dict[str, float]:
         return {"length": 10.0 if self.unit == "mm" else 1.0}
 
 

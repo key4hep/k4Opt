@@ -261,7 +261,7 @@ PROBE = """
         calibration: str
         metrics = {"a": "mm", "b": "1/mm"}
 
-        def evaluate(self, request):
+        def evaluate(self):
             x = self.x
             if x < 200:
                 self.invalid(f"x = {x}: see /home/me/logs/ddsim.log, set up by /cvmfs/sw/setup.sh")
@@ -345,7 +345,7 @@ LEAKY = """
         x: float
         metrics = {"a": "mm", "b": "1/mm"}
 
-        def evaluate(self, request):
+        def evaluate(self):
             x = self.x
             if x < 200:
                 self.invalid("login failed with pass" + 'word = "' + "hunter2" * 2 + '"')

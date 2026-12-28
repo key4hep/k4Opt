@@ -17,19 +17,20 @@ import yaml
 from k4opt import program
 from k4opt.cli import main
 from k4opt.evaluation import (
-    Collection,
     EvaluationContractError,
     EvaluationRequest,
     Evaluator,
+    Events,
     Result,
+    Results,
     Returned,
-    Role,
     RoleInput,
     Setting,
     Value,
     edm4hep,
     load_evaluator,
 )
+from k4opt.evaluation.inputs import Input
 from k4opt.execution import EvaluationSession, RunError, RunOutcome
 from k4opt.frozen import thaw
 from k4opt.problem import Criteria, Objective, load_problem
@@ -51,6 +52,7 @@ from tests.support.evaluators import (
     yields,
 )
 from tests.support.geometry import MINI_COMPACT
+from tests.support.given import request_of
 from tests.support.problems import EVENTS, SEED, statistics
 from tests.support.simulation import COLLECTION, events_with
 from tests.support.studies import evaluation_study
@@ -581,19 +583,13 @@ def test_a_combined_evaluator_reads_the_evaluations_of_its_samples_by_role(
         "signal": {
             "many": False,
             "stage": None,
-            "metrics": [
-                "selected.sum_weights",
-                "generated.sum_weights",
-            ],
+            "metrics": {"selected.sum_weights": "1", "generated.sum_weights": "1"},
             "artifacts": [],
         },
         "backgrounds": {
             "many": True,
             "stage": None,
-            "metrics": [
-                "selected.sum_weights",
-                "generated.sum_weights",
-            ],
+            "metrics": {"selected.sum_weights": "1", "generated.sum_weights": "1"},
             "artifacts": [],
         },
     }
@@ -611,18 +607,23 @@ def test_each_item_of_a_role_holds_what_its_task_made_and_the_sample_it_is_of(
     seen: dict[str, EvaluationRequest] = {}
 
     class Watched(toy_significance()):  # type: ignore[misc]
-        def check(self, request: EvaluationRequest) -> None:
-            seen["check"] = request
+        def check(self) -> None:
+            seen["check"] = request_of(self)
 
-        def evaluate(self, request: EvaluationRequest) -> Any:
-            seen["evaluate"] = request
-            return super().evaluate(request)
+        def evaluate(self) -> Any:
+            seen["evaluate"] = request_of(self)
+            return super().evaluate()
 
     session = EvaluationSession.open(
         problem_file, {"test.yields": yields(), "significance": Watched}, judgings=[SIGNIFICANT]
     )
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
-    assert seen["check"].roles == {}  # nothing exists to read before the candidate runs
+    # nothing exists to read before the candidate runs: what is known of each item, no more
+    assert all(
+        not item.measurements and not item.artifacts
+        for items in seen["check"].roles.values()
+        for item in items
+    )
     request = seen["evaluate"]
     run_dir = tmp_path / "a"
     assert dict(request.inputs) == {"geometry": accepted(run_dir, "geometry") / MINI_COMPACT}
@@ -652,10 +653,10 @@ def merits(problem_file: Path) -> dict[str, type[Any]]:
     ``significance``; the classes of its bindings."""
     doc = combined(problem_file)
     doc["evaluators"] |= {
-        "total": {"roles": {"merits": [{"evaluator": "half"}, {"evaluator": "double"}]}},
+        "total": {"inputs": {"merits": [{"evaluator": "half"}, {"evaluator": "double"}]}},
         **{
             name: {
-                "roles": {"significance": {"evaluator": "significance"}},
+                "inputs": {"significance": {"evaluator": "significance"}},
                 "settings": {"weight": weight},
             }
             for name, weight in (("half", 0.5), ("double", 2.0))
@@ -712,7 +713,7 @@ def test_only_what_reads_an_invalid_evaluation_of_the_candidate_is_blocked(
     classes = merits(problem_file)
 
     class Unusable(classes["half"]):  # type: ignore[misc,name-defined]
-        def evaluate(self, request: EvaluationRequest) -> Any:
+        def evaluate(self) -> Any:
             self.invalid("no merit")
 
     session = EvaluationSession.open(problem_file, classes | {"half": Unusable})
@@ -732,13 +733,13 @@ def test_evaluators_that_read_no_stage_are_combined(
         name, version = "test.cost", "1"
         metrics = {"merit": "1"}
 
-        def evaluate(self, request: EvaluationRequest) -> Any:
+        def evaluate(self) -> Any:
             return {"merit": 3.0}
 
     classes = merits(problem_file) | {"cost": Cost}
     doc = yaml.safe_load(problem_file.read_text())
     doc["evaluators"]["cost"] = {}
-    doc["evaluators"]["total"]["roles"]["merits"] = {"evaluator": "cost"}
+    doc["evaluators"]["total"]["inputs"]["merits"] = {"evaluator": "cost"}
     problem_file.write_text(yaml.safe_dump(doc, sort_keys=False))
     session = EvaluationSession.open(problem_file, classes)
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
@@ -799,7 +800,7 @@ def test_an_invalid_input_blocks_a_combined_evaluator_and_an_empty_background_is
     tight = {"samples": ["zz", "ww"], "settings": {"min_energy": {"value": 1e3, "unit": "GeV"}}}
     doc["evaluators"]["tight"] = signal | tight
     signal["samples"] = ["sig"]
-    doc["evaluators"]["significance"]["roles"]["backgrounds"]["evaluator"] = "tight"
+    doc["evaluators"]["significance"]["inputs"]["backgrounds"]["evaluator"] = "tight"
     problem_file.write_text(yaml.safe_dump(doc, sort_keys=False))
     session = EvaluationSession.open(
         problem_file, combined_classes() | {"tight": yields()}, judgings=[SIGNIFICANT]
@@ -811,10 +812,10 @@ def test_an_invalid_input_blocks_a_combined_evaluator_and_an_empty_background_is
     assert outcome.candidate.status == "invalid"
 
     class Invalid(yields()):  # type: ignore[misc]
-        def evaluate(self, request: EvaluationRequest) -> Any:
-            if request.seed == stage_seed(SEED, "ww", "simulation"):  # ww
+        def evaluate(self) -> Any:
+            if self.seed == stage_seed(SEED, "ww", "simulation"):  # ww
                 self.invalid("too few events selected")
-            return super().evaluate(request)
+            return super().evaluate()
 
     problem_file.write_text(yaml.safe_dump(plain, sort_keys=False))
     session = EvaluationSession.open(
@@ -841,10 +842,10 @@ def test_what_a_role_reads_reaches_the_evaluator_unchanged_and_k4opt_computes_no
     class Signed(yields()):  # type: ignore[misc]
         artifacts = {**yields().artifacts, "covariance": "a 2x2 covariance, JSON"}
 
-        def evaluate(self, request: EvaluationRequest) -> Any:
-            measured = super().evaluate(request)
-            assert request.workdir is not None
-            path = request.workdir / "covariance.json"
+        def evaluate(self) -> Any:
+            measured = super().evaluate()
+            assert self.workdir is not None
+            path = self.workdir / "covariance.json"
             path.write_text(json.dumps(covariance))
             return Result(
                 {"selected.sum_weights": 1.5, "generated.sum_weights": Value(-7.25, 0.5)},
@@ -855,11 +856,11 @@ def test_what_a_role_reads_reaches_the_evaluator_unchanged_and_k4opt_computes_no
 
     class Echo(Evaluator):
         name, version = "test.echo", "1"
-        roles = {"inputs": Role(many=True, artifacts=["covariance"])}
+        inputs = Results(many=True, artifacts=["covariance"])
         metrics = {"seen": "1"}
 
-        def evaluate(self, request: EvaluationRequest) -> Any:
-            seen.extend(request.roles["inputs"])
+        def evaluate(self) -> Any:
+            seen.extend(request_of(self).roles["inputs"])
             return {"seen": len(seen)}
 
     doc = combined(problem_file)
@@ -867,7 +868,7 @@ def test_what_a_role_reads_reaches_the_evaluator_unchanged_and_k4opt_computes_no
     doc["samples"]["zz"]["properties"] = properties
     del doc["evaluators"]["significance"]
     doc["evaluators"]["test.echo"] = {
-        "roles": {"inputs": {"samples": ["zz", "ww"], "evaluator": "test.yields"}},
+        "inputs": {"inputs": {"samples": ["zz", "ww"], "evaluator": "test.yields"}},
     }
     problem_file.write_text(yaml.safe_dump(doc, sort_keys=False))
     seen_all = {"evaluator": "test.echo", "metric": "seen"}
@@ -904,18 +905,18 @@ def test_a_role_that_reads_a_stage_gets_its_file_hashed_once(
 
     class Files(Evaluator):
         name, version = "test.files", "1"
-        roles = {"events": Role(many=True, stage="simulation")}
+        events = Events("simulation", many=True)
         metrics = {"bytes": "1"}
 
-        def evaluate(self, request: EvaluationRequest) -> Any:
-            seen.extend(request.roles["events"])
+        def evaluate(self) -> Any:
+            seen.extend(request_of(self).roles["events"])
             return {"bytes": sum(i.artifacts["simulation"].bytes for i in seen)}
 
     doc = combined(problem_file)
     doc["evaluators"]["test.yields"]["samples"] = ["sig"]  # zz and ww are read by the role alone
     del doc["evaluators"]["significance"]
     doc["evaluators"]["test.files"] = {
-        "roles": {"events": {"samples": ["zz", "ww"], "stage": "simulation"}},
+        "inputs": {"events": {"samples": ["zz", "ww"], "stage": "simulation"}},
     }
     problem_file.write_text(yaml.safe_dump(doc, sort_keys=False))
     size = {"evaluator": "test.files", "metric": "bytes"}
@@ -953,22 +954,18 @@ def reads_all(problem_file: Path, hits: str) -> tuple[type[Evaluator], Judging]:
 
     class All(Evaluator):
         name, version = "test.all", "1"
-        roles = {"events": Role(many=True, stage="simulation")}
-        collections = {"hits": Collection("SimCalorimeterHit")}
+        events = Events("simulation", many=True, hits="SimCalorimeterHit")
         metrics = {"zz": "1", "ww": "1"}
 
-        def evaluate(self, request: EvaluationRequest) -> Any:
-            return {
-                item.sample: sum(len(event.hits) for event in self.events(request, item))
-                for item in request.roles["events"]
-            }
+        def evaluate(self) -> Any:
+            return {sample.name: sum(len(event.hits) for event in sample) for sample in self.events}
 
     doc = combined(problem_file)
     doc["evaluators"]["test.yields"]["samples"] = ["sig"]
     del doc["evaluators"]["significance"]
     doc["evaluators"]["test.all"] = {
         "collections": {"hits": hits},
-        "roles": {"events": {"samples": ["zz", "ww"], "stage": "simulation"}},
+        "inputs": {"events": {"samples": ["zz", "ww"], "stage": "simulation"}},
     }
     problem_file.write_text(yaml.safe_dump(doc, sort_keys=False))
     hits_of_zz = {"evaluator": "test.all", "metric": "zz"}
@@ -1061,38 +1058,37 @@ def test_a_record_whose_roles_disagree_with_its_problem_is_refused(
         (
             f"{roles}/signal/many",
             "no",
-            "implementation 'test.toy_significance': roles.signal: Role: many must be True or "
+            "implementation 'test.toy_significance': roles.signal: many must be True or "
             "False, got 'no'",
         ),
         (
             f"{roles}/backgrounds/many",
             False,
-            "evaluator 'significance': role 'backgrounds' reads one item, but the problem gives 2: "
-            "zz/test.yields, ww/test.yields",
+            "evaluator 'significance': input 'backgrounds' reads one item, but the problem gives "
+            "2: zz/test.yields, ww/test.yields",
         ),
         (
             roles,
             None,
-            "evaluator 'significance' declares no roles, so it is no combined evaluator; remove "
-            "roles: from its entry",
+            "evaluator 'significance' has no inputs the problem names; remove inputs: from its "
+            "entry",
         ),
         (
             f"{roles}/signal/metrics",
-            ["selected.sum_weights", "other"],
-            "evaluator 'significance': role 'signal' reads other of sig/test.yields, but "
+            {"selected.sum_weights": "1", "other": "1"},
+            "evaluator 'significance': input 'signal' reads other of sig/test.yields, but "
             "test.yields does not declare it",
         ),
         (
             f"{roles}/signal/metrics",
-            ["selected.sum_weights", "selected.sum_weights"],
-            "implementation 'test.toy_significance': roles.signal: Role: metrics "
-            "['selected.sum_weights', 'selected.sum_weights'] name one twice",
+            {"selected.sum_weights": "GeV"},
+            "evaluator 'significance': input 'signal' reads selected.sum_weights of "
+            "sig/test.yields in 'GeV'",
         ),
         (
             f"{roles}/signal/metrics",
-            [" "],
-            "implementation 'test.toy_significance': roles.signal: Role: metrics: ' ' must start "
-            "with",
+            {" ": "1"},
+            "implementation 'test.toy_significance': roles.signal: metrics: ' ' must start with",
         ),
         (
             "samples/sig/evaluations/test.yields/measurements",
@@ -1116,33 +1112,33 @@ _GENERATED = "generated.sum_weights"
     [
         (  # a role that reads a metric its upstream evaluator does not declare
             {
-                "signal": Role(metrics=[_SELECTED, "other"]),
-                "backgrounds": Role(many=True, metrics=[_SELECTED, _GENERATED]),
+                "signal": Results(metrics={_SELECTED: "1", "other": "1"}),
+                "backgrounds": Results(many=True, metrics={_SELECTED: "1", _GENERATED: "1"}),
             },
             "implementations/significance/roles/signal/metrics",
-            [_SELECTED, "other"],
+            {_SELECTED: "1", "other": "1"},
         ),
         (  # one item for a role the problem gives two
             {
-                "signal": Role(metrics=[_SELECTED, _GENERATED]),
-                "backgrounds": Role(metrics=[_SELECTED, _GENERATED]),
+                "signal": Results(metrics={_SELECTED: "1", _GENERATED: "1"}),
+                "backgrounds": Results(metrics={_SELECTED: "1", _GENERATED: "1"}),
             },
             "implementations/significance/roles/backgrounds/many",
             False,
         ),
         (  # roles the problem gives to an evaluator that declares none
-            None,
+            {},
             "implementations/significance/roles",
             None,
         ),
         (  # a role the problem does not give
             {
-                "signal": Role(metrics=[_SELECTED, _GENERATED]),
-                "backgrounds": Role(many=True, metrics=[_SELECTED, _GENERATED]),
-                "control": Role(metrics=[_SELECTED]),
+                "signal": Results(metrics={_SELECTED: "1", _GENERATED: "1"}),
+                "backgrounds": Results(many=True, metrics={_SELECTED: "1", _GENERATED: "1"}),
+                "control": Results(metrics={_SELECTED: "1"}),
             },
             "implementations/significance/roles/control",
-            {"many": False, "stage": None, "metrics": [_SELECTED], "artifacts": []},
+            {"many": False, "stage": None, "metrics": {_SELECTED: "1"}, "artifacts": []},
         ),
     ],
 )
@@ -1150,7 +1146,7 @@ def test_a_record_of_roles_is_refused_as_a_live_session_refuses_them(
     tmp_path: Path,
     problem_file: Path,
     fake: simulation.FakeDdsim,
-    roles: dict[str, Role] | None,
+    roles: dict[str, Input[Any]],
     path: str,
     value: Any,
 ) -> None:
@@ -1158,7 +1154,9 @@ def test_a_record_of_roles_is_refused_as_a_live_session_refuses_them(
     # or a record says it declared them
     combined(problem_file)
     significance = toy_significance()
-    declaring = type("Declaring", (significance,), {"roles": roles})
+    kept = {name: vars(significance)[name] for name in ("name", "version", "metrics", "evaluate")}
+    settings = {"luminosity_invab": 1.0, "__annotations__": {"luminosity_invab": float}}
+    declaring = type("Declaring", (Evaluator,), kept | settings | roles)
     with pytest.raises(EvaluationContractError) as live:
         EvaluationSession.open(
             problem_file,
@@ -1184,7 +1182,7 @@ def test_a_record_without_what_a_role_reads_is_refused_as_a_live_session_refuses
     sums = yields()
 
     class Empty(yields()):  # type: ignore[misc]
-        def evaluate(self, request: EvaluationRequest) -> Returned:
+        def evaluate(self) -> Returned:
             return {}
 
     with pytest.raises(EvaluationContractError) as live:
@@ -1224,7 +1222,7 @@ def test_the_command_reports_what_each_role_of_a_combined_evaluator_read(
     assert "evaluator:   test.yields 1 on ww: valid\n" in report
     assert (
         "evaluator:   significance (test.toy_significance 1): valid\n"
-        "roles:       backgrounds zz/test.yields, ww/test.yields; signal sig/test.yields\n"
+        "inputs:      backgrounds zz/test.yields, ww/test.yields; signal sig/test.yields\n"
         "metric:      expected_significance = "
     ) in report
 
@@ -1252,9 +1250,9 @@ def test_a_threshold_alone_is_evaluated_on_a_fixed_simulation_file(
     class Thresholded(cell_count()):  # type: ignore[misc]
         threshold: float = Setting(unit="GeV")
 
-        def evaluate(self, request: Any) -> Any:
+        def evaluate(self) -> Any:
             seen.append(self.threshold)
-            return super().evaluate(request)
+            return super().evaluate()
 
     with EvaluationSession.open(problem_file, [Thresholded]) as session:
         first = session.evaluate({"threshold": 70.0}, tmp_path / "a", statistics(session.spec))

@@ -18,7 +18,6 @@ import yaml
 from k4opt.evaluation import (
     EvaluationFailed,
     EvaluationInvalid,
-    EvaluationRequest,
     Evaluator,
     Measurement,
     Returned,
@@ -95,7 +94,7 @@ class Fixed(Evaluator):
 
     returned: ClassVar[Returned | Verdict]
 
-    def evaluate(self, request: EvaluationRequest) -> Returned:
+    def evaluate(self) -> Returned:
         if isinstance(self.returned, Verdict):
             raise self.returned
         return self.returned
@@ -345,7 +344,7 @@ class Echo(Evaluator):
     radius: float = Setting(unit="mm")
     metrics = {ECHO: "1"}
 
-    def evaluate(self, request: EvaluationRequest) -> Returned:
+    def evaluate(self) -> Returned:
         value = self.radius
         if value >= 590:
             raise EvaluationInvalid("too far out", {ECHO: value})
@@ -359,7 +358,7 @@ class Cost(Evaluator):
     version = "1"
     metrics = {COST: "1"}
 
-    def evaluate(self, request: EvaluationRequest) -> Returned:
+    def evaluate(self) -> Returned:
         return {COST: 7.0}
 
 

@@ -40,12 +40,12 @@ class Probe(Evaluator):
     failed_below: float = 0.0
     metrics = {"a": "mm", "b": "1/mm"}
 
-    def evaluate(self, request):
+    def evaluate(self):
         with open(HERE / "opened.json", "rb") as handle:
             scale = TOP * json.load(handle)["scale"]
         scale *= json.loads((HERE / "inside.json").read_text())["scale"]
-        Path(request.workdir, "own.txt").write_text("own")  # its own: no input
-        Path(request.workdir, "own.txt").read_text()
+        Path(self.workdir, "own.txt").write_text("own")  # its own: no input
+        Path(self.workdir, "own.txt").read_text()
         x = scale * self.x
         return {"a": x, "b": 1 / x}
 """
@@ -143,7 +143,7 @@ class Probe(Evaluator):
     failed_below: float = 0.0
     metrics = {{"a": "mm", "b": "1/mm"}}
 
-    def evaluate(self, request):
+    def evaluate(self):
         {inside}
         x = {module}.SCALE * self.x
         return {{"a": x, "b": 1 / x}}
@@ -252,7 +252,7 @@ def test_every_trial_names_the_modules_its_evaluator_imports_whoever_imported_th
     files[0].write_text(f"from {inner} import SCALE\n")
     files[1].write_text("SCALE = 1.0\n")
     code = IMPORTING.format(module=module, beside=beside, at_import="", inside=f"import {module}")
-    code += f"\n    def check(self, request):\n        import {module}\n"
+    code += f"\n    def check(self):\n        import {module}\n"
     probe = evaluator_from(tmp_path / "evaluators", "checking", code)
     problem, output = write_problem(), tmp_path / "s"
     study(problem, output, probe, workers=workers, trials=2)
@@ -283,7 +283,7 @@ class Probe(Evaluator):
     failed_below: float = 0.0
     metrics = {{"a": "mm", "b": "1/mm"}}
 
-    def evaluate(self, request):
+    def evaluate(self):
         {evaluate}
         return {{"a": scale, "b": scale}}
 """

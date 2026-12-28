@@ -14,6 +14,7 @@ import pytest
 from k4opt.evaluation import EvaluationRequest, Status, conclude, load_evaluator, metric_units
 from tests.support import simulation
 from tests.support.evaluators import EXAMPLES
+from tests.support.given import given
 
 PFO_PI0 = f"{EXAMPLES / 'workspace' / 'evaluators' / 'pfo_pi0.py'}:PfoPi0"
 COLLECTIONS = {"pfos": "PandoraPFOs", "particles": "MCParticles", "links": "RecoMCTruthLink"}
@@ -112,7 +113,7 @@ def resolved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *events: simulatio
         inputs={"reconstruction": reconstruction},
     )
     evaluator = load_evaluator(PFO_PI0)(min_energy=1.0)
-    result = conclude(evaluator.evaluate(request), metric_units(evaluator) or {})
+    result = conclude(given(evaluator, request).evaluate(), metric_units(evaluator) or {})
     assert result.status is Status.VALID
     (measured,) = [m for m in result.measurements if m.metric == "pi0.resolved"]
     return measured.value

@@ -173,17 +173,16 @@ def test_a_study_with_nothing_to_find_again_says_nothing(
 PROBE = """
 import os
 from pathlib import Path
-from k4opt.evaluation import Collection, Evaluator
+from k4opt.evaluation import Evaluator, Events
 from k4opt.execution.errors import UnexplainedLossError
 
 class Probe(Evaluator):
     name = "test.cell_count"
     version = "1"
-    stage = "simulation"
-    collections = {"hits": Collection("SimCalorimeterHit")}
+    events = Events("simulation", hits="SimCalorimeterHit")
     metrics = {"ecal_barrel.mean_hit_cells": "1"}
 
-    def evaluate(self, request):
+    def evaluate(self):
 """
 
 BROKEN = f"""{PROBE}

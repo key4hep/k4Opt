@@ -19,6 +19,8 @@ from k4opt.evaluation import (
     EvaluationRequest,
     EvaluationResult,
     Evaluator,
+    Events,
+    Geometry,
     Measurement,
     Result,
     Returned,
@@ -27,6 +29,7 @@ from k4opt.evaluation import (
     Value,
     conclude,
 )
+from tests.support.given import given
 
 M = Measurement("m", 1, "1")  # any measurement, for results that only need to be valid
 
@@ -39,12 +42,11 @@ class FakeSimulation(Evaluator):
     name = "fake.simulation"
     version = "1"
 
-    def evaluate(self, request: EvaluationRequest) -> Returned:
-        if request.workdir is None or "geometry" not in request.inputs:
-            raise ValueError("needs a workdir and a 'geometry' input")
-        out = request.workdir / "events.txt"
-        geometry = request.inputs["geometry"].read_text()
-        out.write_text(f"{request.events} events, seed {request.seed}, {geometry}")
+    geometry = Geometry()
+
+    def evaluate(self) -> Returned:
+        out = self.workdir / "events.txt"
+        out.write_text(f"25 events, seed {self.seed}, {self.geometry.read_text()}")
         return Result(artifacts={"events": out})
 
 
@@ -54,14 +56,16 @@ class FakeAnalysis(Evaluator):
     name = "fake.analysis"
     version = "2"
 
-    def evaluate(self, request: EvaluationRequest) -> Returned:
-        text = request.inputs["events"].read_text()
+    events = Events("simulation")
+
+    def evaluate(self) -> Returned:
+        text = self.events.path.read_text()
         n = int(text.split()[0])
         return {"n_events": Value(n, math.sqrt(n))}
 
 
 def run(evaluator: Evaluator, request: EvaluationRequest) -> EvaluationResult:
-    return conclude(evaluator.evaluate(request), {"n_events": "1"})
+    return conclude(given(evaluator, request).evaluate(), {"n_events": "1"})
 
 
 def test_artifacts_pass_between_stages_by_hand(tmp_path: Path) -> None:
@@ -83,7 +87,9 @@ def test_artifacts_pass_between_stages_by_hand(tmp_path: Path) -> None:
     assert produced.measurements == ()
     assert produced.artifacts["events"] == work / "events.txt"
 
-    measured = run(FakeAnalysis(), EvaluationRequest(inputs=dict(produced.artifacts)))
+    measured = run(
+        FakeAnalysis(), EvaluationRequest(inputs={"simulation": produced.artifacts["events"]})
+    )
     (m,) = measured.measurements
     assert (m.metric, m.value, m.unit, m.uncertainty) == ("n_events", 25, "1", 5.0)
     assert not measured.artifacts

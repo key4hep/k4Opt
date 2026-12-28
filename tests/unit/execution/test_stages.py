@@ -20,9 +20,9 @@ from k4opt.evaluation import (
     EvaluationFailed,
     EvaluationInvalid,
     EvaluationRecord,
-    EvaluationRequest,
     EvaluationResult,
     Evaluator,
+    Events,
     Mean,
     Result,
     Returned,
@@ -52,6 +52,7 @@ from tests.support import simulation
 from tests.support.common import accepted
 from tests.support.evaluate import evaluate_candidate
 from tests.support.evaluators import Log, fresh
+from tests.support.given import request_of
 from tests.support.problems import EVENTS, SEED, run_in_order, statistics
 from tests.support.simulation import events_with
 
@@ -156,18 +157,18 @@ class Reader(Evaluator):
 
     name = "calo.single_particle_shower"
     version = "1"
-    stage = "simulation"
+    events = Events("simulation")
     metrics: ClassVar[Any] = {"a.rms": "mm", "a.cells": "1"}
     collection: str = ""  # which the tests' problem sets
 
     calls = Log()
 
-    def evaluate(self, request: EvaluationRequest) -> Returned:
-        self.calls.append(request)
-        read = request.inputs["simulation"].name
+    def evaluate(self) -> Returned:
+        self.calls.append(request_of(self))
+        read = self.events.path.name
         artifacts = {}
-        if request.workdir is not None:
-            artifacts["mine"] = request.workdir / "read.txt"
+        if request_of(self).workdir is not None:
+            artifacts["mine"] = self.workdir / "read.txt"
             artifacts["mine"].write_text(read)
         return Result({"a.rms": 1.0, "a.cells": 5}, artifacts=artifacts)
 
@@ -916,7 +917,7 @@ def test_an_evaluator_returns_values_and_never_a_status(
     simulation.install(monkeypatch)
 
     class Claiming(Reader):
-        def evaluate(self, request: EvaluationRequest) -> Returned:
+        def evaluate(self) -> Returned:
             return EvaluationResult(Status.BLOCKED, message="not my fault")  # type: ignore[return-value]
 
     with pytest.raises(
@@ -943,7 +944,7 @@ def test_an_evaluator_that_raises_an_outcome_gets_that_result(
     simulation.install(monkeypatch)
 
     class Raising(Reader):
-        def evaluate(self, request: EvaluationRequest) -> Returned:
+        def evaluate(self) -> Returned:
             raise error
 
     candidate = evaluate(
@@ -965,11 +966,11 @@ def test_an_evaluator_may_return_plain_values(
     class Plain(Evaluator):
         name = "calo.single_particle_shower"
         version = "1"
-        stage = "simulation"
+        events = Events("simulation")
         metrics = {"a.rms": "mm", "a.cells": "1"}
         collection: str
 
-        def evaluate(self, request: EvaluationRequest) -> Any:
+        def evaluate(self) -> Any:
             return {"a.rms": 1.5, "a.cells": Mean([4, 6])}
 
     record = evaluate_one(
@@ -991,16 +992,16 @@ def test_the_declared_defaults_reach_check_and_evaluate(
     class Tuned(Evaluator):
         name = "calo.single_particle_shower"
         version = "1"
-        stage = "simulation"
+        events = Events("simulation")
         collection: str
         threshold: float = 0.5
         metrics = {"a.rms": "mm", "a.cells": "1"}
 
-        def check(self, request: EvaluationRequest) -> None:
-            seen.append(request.settings)
+        def check(self) -> None:
+            seen.append(request_of(self).settings)
 
-        def evaluate(self, request: EvaluationRequest) -> Any:
-            seen.append(request.settings)
+        def evaluate(self) -> Any:
+            seen.append(request_of(self).settings)
             return {"a.rms": 1.0, "a.cells": 5}
 
     record = evaluate_one(
@@ -1018,7 +1019,7 @@ def test_the_bridge_runs_check_before_any_stage(
     fake = simulation.install(monkeypatch)
 
     class Picky(Reader):
-        def check(self, request: EvaluationRequest) -> None:
+        def check(self) -> None:
             raise EvaluationContractError("unsupported settings")
 
     reader = fresh(Picky)
@@ -1050,7 +1051,7 @@ def test_other_exceptions_of_the_evaluator_are_errors_not_verdicts(
     simulation.install(monkeypatch)
 
     class Buggy(Reader):
-        def evaluate(self, request: EvaluationRequest) -> Returned:
+        def evaluate(self) -> Returned:
             raise ZeroDivisionError
 
     with pytest.raises(EvaluationContractError, match="failed: ZeroDivisionError") as info:
@@ -1233,8 +1234,8 @@ class OwnWorkflow(Evaluator):
 
     seen = Log()
 
-    def evaluate(self, request: EvaluationRequest) -> Returned:
-        self.seen.append(request)
+    def evaluate(self) -> Returned:
+        self.seen.append(request_of(self))
         return {"a.rms": 1.0, "a.cells": 5}
 
 
@@ -1259,7 +1260,7 @@ def test_an_evaluator_may_read_only_generation(
     file_spec = without_stages(doc, reads="generation")
 
     class NeedsGeneration(OwnWorkflow):
-        stage = "generation"
+        events = Events("generation")
 
     own = fresh(NeedsGeneration)
     # a file only has to be found and hashed: no geometry and no workdir are needed
@@ -1278,8 +1279,8 @@ class Checking(Reader):
 
     checked = Log()
 
-    def check(self, request: EvaluationRequest) -> None:
-        self.checked.append(request)
+    def check(self) -> None:
+        self.checked.append(request_of(self))
 
 
 def test_check_and_evaluate_receive_the_same_request_fields(
@@ -1302,9 +1303,9 @@ class Colliding(Reader):
 
     own_artifacts: ClassVar[dict[str, str]] = {}
 
-    def evaluate(self, request: EvaluationRequest) -> Returned:
-        assert request.workdir is not None
-        made = {name: request.workdir / file for name, file in self.own_artifacts.items()}
+    def evaluate(self) -> Returned:
+        assert self.workdir is not None
+        made = {name: self.workdir / file for name, file in self.own_artifacts.items()}
         for path in made.values():
             path.write_text("its own")
         return Result({"a.rms": 1.0, "a.cells": 5}, artifacts=made)
@@ -1338,10 +1339,10 @@ class Returning(Reader):
     write: ClassVar[Any] = None
     artifacts: ClassVar[Any] = None
 
-    def evaluate(self, request: EvaluationRequest) -> Returned:
-        result = super().evaluate(request)
-        assert request.workdir is not None
-        return dataclasses.replace(result, artifacts=self.write(request.workdir))
+    def evaluate(self) -> Returned:
+        result = super().evaluate()
+        assert self.workdir is not None
+        return dataclasses.replace(result, artifacts=self.write(self.workdir))
 
 
 def returning(write: Any, declared: dict[str, str] | None = None) -> type[Returning]:
@@ -1416,9 +1417,11 @@ def test_an_artifact_needs_a_directory_of_the_evaluation(
     simulation.install(monkeypatch, events_with(*[[1]] * requested))
 
     class Without(Reader):
-        def evaluate(self, request: EvaluationRequest) -> Returned:
-            result = super().evaluate(request)
-            return dataclasses.replace(result, artifacts={"plot": written(tmp_path / "p.txt")})
+        artifacts = {"plot": "a plot"}
+
+        def evaluate(self) -> Returned:
+            plot = written(tmp_path / "p.txt")
+            return Result({"a.rms": 1.0, "a.cells": 5}, artifacts={"plot": plot})
 
     events = tmp_path / "events.root"
     events.write_bytes(b"x")
@@ -1433,7 +1436,7 @@ def test_an_evaluator_cannot_declare_or_keep_anything_on_an_instance(
     simulation.install(monkeypatch)
 
     class Storing(Reader):
-        def evaluate(self, request: EvaluationRequest) -> Returned:
+        def evaluate(self) -> Returned:
             setattr(self, name, {"a.rms": "cm"})
             return {"a.rms": 0.1, "a.cells": 5}
 
@@ -1449,7 +1452,7 @@ def test_a_failed_result_need_not_return_its_declared_artifacts(
     class Failing(Reader):
         artifacts = {"histogram": "counts"}
 
-        def evaluate(self, request: EvaluationRequest) -> Returned:
+        def evaluate(self) -> Returned:
             raise EvaluationFailed("nothing to count")
 
     candidate = evaluate(
@@ -1468,11 +1471,11 @@ def test_a_file_that_changes_fails_the_tasks_that_read_it(
     class Appending(Reader):
         """Changes the file it reads, the first time it is called."""
 
-        def evaluate(self, request: EvaluationRequest) -> Returned:
-            result = super().evaluate(request)
+        def evaluate(self) -> Returned:
+            result = super().evaluate()
             calls.append("called")
             if len(calls) == 1:
-                with request.inputs["simulation"].open("ab") as handle:
+                with self.events.path.open("ab") as handle:
                     handle.write(b"more")
             return result
 
@@ -1505,7 +1508,7 @@ def test_an_evaluator_without_stages_records_none(doc: dict[str, Any], tmp_path:
 
 def test_a_particle_gun_generation_needs_nothing_either(doc: dict[str, Any]) -> None:
     class NeedsGeneration(OwnWorkflow):
-        stage = "generation"
+        events = Events("generation")
 
     own = fresh(NeedsGeneration)
     candidate = evaluate(without_stages(doc, reads="generation"), {CELL: 6}, own)
@@ -1550,11 +1553,11 @@ def test_a_file_that_is_not_there_where_a_task_runs_is_no_verdict(
     class Removing(Reader):
         """The file it reads is gone once it was called the first time."""
 
-        def evaluate(self, request: EvaluationRequest) -> Returned:
-            result = super().evaluate(request)
+        def evaluate(self) -> Returned:
+            result = super().evaluate()
             calls.append("called")
             if len(calls) == 1:
-                request.inputs["simulation"].unlink()
+                self.events.path.unlink()
             return result
 
     with pytest.raises(InfrastructureLossError, match="not there where the task ran"):
@@ -1639,9 +1642,8 @@ def test_a_file_that_goes_while_an_evaluation_reads_it_is_no_verdict(tmp_path: P
     supplied = tmp_path / "supplied.root"
     supplied.write_bytes(b"events")
 
-    class Reading:
-        stage = "simulation"
-        collections = {"hits": object()}
+    class Reading(Evaluator):
+        events = Events("simulation", hits="SimCalorimeterHit")
 
     def vanishing(path: Path, read: Any, sha256: str | None = None, given: bool = False) -> Any:
         supplied.unlink()
@@ -1653,11 +1655,10 @@ def test_a_file_that_goes_while_an_evaluation_reads_it_is_no_verdict(tmp_path: P
     object.__setattr__(request, "roles", {})
     patched = pytest.MonkeyPatch()
     patched.setattr(_work, "inspected", vanishing)
-    patched.setattr(_work, "declared_collections", lambda evaluator: {"hits": object()})
     try:
         listed: dict[Any, Any] = {}
         with pytest.raises(InfrastructureLossError, match="not there where it is read"):
-            _work.collection_error(Reading(), request, listed, {})
+            _work.collection_error(Reading, request, listed, {})
         assert listed == {}  # nothing kept of a look that says nothing
     finally:
         patched.undo()

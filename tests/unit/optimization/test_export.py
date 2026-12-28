@@ -225,7 +225,7 @@ ODD = """
         x: float  # the candidate's value, which it sets
         metrics = {"a": "mm", "b": "1/mm"}
 
-        def evaluate(self, request):
+        def evaluate(self):
             self.invalid('cells, "quoted"\\nnext line, \\u00e9, \\x1b[31mred\\x1b[0m')
 """
 
@@ -309,7 +309,7 @@ def test_combined_bindings_keep_distinct_columns_roles_and_relocatable_records(
     ):
         out = io.StringIO()
         render(out)
-        assert "roles:" in out.getvalue()
+        assert "inputs:" in out.getvalue()
         for name in ("significance", "second"):
             assert f"{name}:" in out.getvalue()
         assert "signal sig/test.yields" in out.getvalue()
