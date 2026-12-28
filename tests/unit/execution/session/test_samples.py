@@ -988,13 +988,14 @@ def test_a_record_whose_roles_disagree_with_its_problem_is_refused(
         (
             f"{roles}/signal/metrics",
             ["selected.sum_weights", "selected.sum_weights"],
-            "implementation 'test.toy_significance': roles.signal.metrics: "
-            "['selected.sum_weights', 'selected.sum_weights'] names one twice",
+            "implementation 'test.toy_significance': roles.signal: Role: metrics "
+            "['selected.sum_weights', 'selected.sum_weights'] name one twice",
         ),
         (
             f"{roles}/signal/metrics",
             [" "],
-            "implementation 'test.toy_significance': roles.signal.metrics: ' ' must start with",
+            "implementation 'test.toy_significance': roles.signal: Role: metrics: ' ' must start "
+            "with",
         ),
         (
             "samples/sig/evaluations/test.yields/measurements",
