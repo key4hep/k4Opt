@@ -64,19 +64,27 @@ def reads_of(reference: str, root: Path) -> dict[str, Read]:
             if isinstance(node, ast.ClassDef) and node.name == name:
                 raise StageUnknownError(f"{file} defines {name} only inside another block")
         raise ClassUnusableError(text)
-    imported = {
-        alias.asname or name: name
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("k4opt.evaluation")
-        for alias in node.names
-        for name in (("Evaluator", "Events", "Results") if alias.name == "*" else (alias.name,))
-    }
-    found, elsewhere = _inputs(name, classes, imported)
+    found, elsewhere = _inputs(name, classes, _imported(tree))
     if elsewhere and not found:
         raise StageUnknownError(
             f"{name} may inherit it from {elsewhere[0]}, which is in another file"
         )
     return found
+
+
+def _imported(tree: ast.Module) -> dict[str, str]:
+    """The names that ``tree`` imports, each with the dotted name of what it stands for."""
+    names: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):  # import a.b makes a; import a.b as c makes c
+            for alias in node.names:
+                top = alias.name.partition(".")[0]
+                names[alias.asname or top] = alias.name if alias.asname else top
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            for alias in node.names:
+                every = ("Evaluator", "Events", "Results") if alias.name == "*" else (alias.name,)
+                names |= {alias.asname or name: f"{node.module}.{name}" for name in every}
+    return names
 
 
 def _inputs(
@@ -126,6 +134,11 @@ def _input(name: str, value: ast.expr | None, imported: Mapping[str, str]) -> Re
 
 def _called(node: ast.expr, imported: Mapping[str, str]) -> str | None:
     """What ``node`` is called in :mod:`k4opt.evaluation`, if it is of it."""
-    if isinstance(node, ast.Attribute):  # evaluation.Events
-        return node.attr
-    return imported.get(node.id) if isinstance(node, ast.Name) else None
+    parts: list[str] = []
+    while isinstance(node, ast.Attribute):  # evaluation.Events
+        parts.insert(0, node.attr)
+        node = node.value
+    if not isinstance(node, ast.Name) or node.id not in imported:
+        return None
+    module, _, called = ".".join([imported[node.id], *parts]).rpartition(".")
+    return called if f"{module}.".startswith("k4opt.evaluation.") else None

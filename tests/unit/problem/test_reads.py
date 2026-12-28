@@ -67,6 +67,14 @@ def of(tmp_path: Path) -> Of:
         'class It(Base):\n    events = Events("simulation")',
         'class It(Elsewhere):\n    events = Events("simulation")',
         'from k4opt.evaluation import *\nclass It(Evaluator):\n    events = Events("simulation")',
+        "import k4opt.evaluation\nclass It(k4opt.evaluation.Evaluator):\n"
+        '    events = k4opt.evaluation.Events("simulation")',
+        "from k4opt import evaluation\nclass It(evaluation.Evaluator):\n"
+        '    events = evaluation.Events("simulation")',
+        # another library's names, and a class of the file
+        "import other\nclass Mine:\n    Results = dict\nclass It(Evaluator):\n"
+        "    baseline = Mine.Results()\n    results = other.Results()\n"
+        '    events = Events("simulation")',
     ],
 )
 def test_the_stage_is_that_of_the_events_the_class_reads(of: Of, code: str) -> None:
