@@ -778,9 +778,14 @@ def test_bad_references_are_load_errors(
 
 def test_a_file_that_fails_to_import_is_a_load_error_and_can_be_fixed(tmp_path: Path) -> None:
     broken = tmp_path / "broken.py"
-    broken.write_text("raise RuntimeError('boom')\n", encoding="utf-8")
-    with pytest.raises(EvaluatorLoadError, match="RuntimeError: boom"):
-        load_evaluator(f"{broken}:Good")
+    unread = "from k4opt.evaluation import FileUnread\nraise FileUnread('boom')\n"
+    for source, message in (
+        ("raise RuntimeError('boom')\n", "RuntimeError: boom"),
+        (unread, "FileUnread: boom"),  # no Exception, but no less a file that fails
+    ):
+        broken.write_text(source, encoding="utf-8")
+        with pytest.raises(EvaluatorLoadError, match=message):
+            load_evaluator(f"{broken}:Good")
     broken.write_text(GOOD, encoding="utf-8")  # a failed import is not remembered
     assert load_evaluator(f"{broken}:Good").name == "demo.good"
 

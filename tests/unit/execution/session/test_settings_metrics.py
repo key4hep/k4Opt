@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt.evaluation import EvaluationContractError, Setting
+from k4opt.evaluation import EvaluationContractError, EvaluationFailed, Setting
 from k4opt.execution import EvaluationSession
 from k4opt.record import CheckedRecord
 from tests.support import simulation
@@ -133,6 +133,11 @@ def test_a_mistake_in_metrics_for_or_check_says_where_it_is(
         def metrics_for(cls, settings: dict[str, Any]) -> dict[str, str]:
             return {label(e): "%" for e in settings["energy"]}
 
+    class GivingUp(AtEnergies):
+        @classmethod
+        def metrics_for(cls, settings: dict[str, Any]) -> dict[str, str]:
+            raise EvaluationFailed("no table")
+
     class Unchecked(AtEnergies):
         @classmethod
         def check(cls, request: Any) -> None:
@@ -142,6 +147,9 @@ def test_a_mistake_in_metrics_for_or_check_says_where_it_is(
     said = rf"Misspelt\.metrics_for\(\) failed: KeyError: 'energy' {here}"
     with pytest.raises(EvaluationContractError, match=said):
         EvaluationSession.open(path, [cell_count(), Misspelt])
+    said = rf"GivingUp\.metrics_for\(\) failed: EvaluationFailed: no table {here}"
+    with pytest.raises(EvaluationContractError, match=said):
+        EvaluationSession.open(path, [cell_count(), GivingUp])
     said = rf"evaluator 'test\.at_energies': check\(\) failed: KeyError: 'energy' {here}"
     with (
         EvaluationSession.open(path, [cell_count(), Unchecked]) as session,

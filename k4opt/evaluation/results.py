@@ -133,6 +133,11 @@ def _measured(name: str, given: object, declared: str | None) -> Measurement | N
             raise EvaluationContractError(
                 f"{name!r} is a metric, whose unit metrics declares ({declared}); leave out unit="
             )
+        if isinstance(given, Efficiency) and declared != "1":
+            raise EvaluationContractError(
+                f"{name!r} is an Efficiency, a fraction from 0 to 1, but metrics declares its unit "
+                f"as {declared!r}; declare '1', or return a Value in {declared!r}"
+            )
         unit = declared
     if isinstance(given, Mean):
         combined = _mean(name, tuple(given.values))
@@ -170,12 +175,12 @@ def _mean(name: str, values: Sequence[object]) -> Value | None:
 
 
 def _efficiency(name: str, passed: Sequence[object]) -> Value | None:
-    other = next((value for value in passed if not _is_boolean(value)), None)
-    if other is not None:
-        raise EvaluationContractError(
-            f"{name!r} is an Efficiency, which counts True and False, got {other!r}; for the "
-            "average of numbers, return Mean(values)"
-        )
+    for value in passed:
+        if not _is_boolean(value):
+            raise EvaluationContractError(
+                f"{name!r} is an Efficiency, which counts True and False, got {value!r}; for the "
+                "average of numbers, return Mean(values)"
+            )
     if not passed:
         return None
     n, k = len(passed), sum(map(bool, passed))
@@ -183,8 +188,11 @@ def _efficiency(name: str, passed: Sequence[object]) -> Value | None:
 
 
 def _is_boolean(value: object) -> bool:
-    """Whether ``value`` is a boolean of Python or of numpy, which is not imported for it."""
-    return isinstance(value, bool) or getattr(getattr(value, "dtype", None), "kind", None) == "b"
+    """Whether ``value`` is one boolean, of Python or of numpy, which is not imported for it."""
+    if isinstance(value, bool):
+        return True
+    kind = getattr(getattr(value, "dtype", None), "kind", None)
+    return kind == "b" and getattr(value, "ndim", None) == 0  # not a row of an array
 
 
 def _entries(given: object, what: str) -> tuple[object, ...]:
