@@ -144,37 +144,28 @@ export function FigurePanel(props: Props) {
     <section className="figure" aria-label="Figure" ref={panel}>
       <div className="key">
         {isChoice && <Tabs views={views} view={view} onView={(view) => onChange({ view })} />}
-        {view === "effects" ? (
-          goal && (
-            <>
-              <Axis
-                label="Objective"
-                quantities={goals}
-                trials={results.trials}
-                value={goal.key}
-                onChange={(effectOn) => onChange({ effectOn })}
-              />
-              {panels && (
-                <>
-                  <Inputs
-                    inputs={panels.asked.inputs}
-                    shown={panels.shown}
-                    onChange={(inputs) => onChange({ inputs })}
-                  />
-                  <EffectsStatus {...panels.asked} />
-                </>
-              )}
-            </>
-          )
-        ) : view === "scatter" ? (
-          <Axis
-            label="Vertical axis"
-            quantities={quantities}
-            trials={results.trials}
-            value={y}
-            onChange={(y) => onChange({ y })}
-          />
-        ) : (
+        {view === "effects" && goal && (
+          <>
+            <Axis
+              label="Objective"
+              quantities={goals}
+              trials={results.trials}
+              value={goal.key}
+              onChange={(effectOn) => onChange({ effectOn })}
+            />
+            {panels && (
+              <>
+                <Inputs
+                  inputs={panels.asked.inputs}
+                  shown={panels.shown}
+                  onChange={(inputs) => onChange({ inputs })}
+                />
+                <EffectsStatus {...panels.asked} />
+              </>
+            )}
+          </>
+        )}
+        {view === "parallel" && (
           <Axes quantities={quantities} axes={axes} onChange={(axes) => onChange({ axes })} />
         )}
         {view === "scatter" && results.scope.isNested && (
@@ -279,8 +270,19 @@ export function FigurePanel(props: Props) {
       />
       <div
         className="view"
+        data-view={view}
         {...(isChoice && { role: "tabpanel", id: "view", "aria-label": VIEWS[view] })}
       >
+        {view === "scatter" && (
+          <Axis
+            label="Vertical axis"
+            isUpright
+            quantities={quantities}
+            trials={results.trials}
+            value={y}
+            onChange={(y) => onChange({ y })}
+          />
+        )}
         {refused && (
           <p className="plot notice" role="status">
             {refused.message}
@@ -423,12 +425,15 @@ const KINDS = { objective: "Objectives", parameter: "Parameters", trial: "Order"
 /** The title of an axis, which is also the choice of what it shows. */
 function Axis(props: {
   label: string;
+  /** Whether it is written upwards, beside the axis. */
+  isUpright?: boolean;
   quantities: Quantity[];
   trials: Trial[];
   value: string;
   onChange: (key: string) => void;
 }) {
   const { label, quantities, trials, value, onChange } = props;
+  const chosen = quantities.find(({ key }) => key === value);
   const options = (kind: Quantity["kind"]) =>
     quantities
       .filter((quantity) => quantity.kind === kind)
@@ -438,8 +443,13 @@ function Axis(props: {
         </option>
       ));
   return (
-    <span className="pick axis">
-      <select aria-label={label} value={value} onChange={(event) => onChange(event.target.value)}>
+    <span className={`pick axis${props.isUpright ? " upright" : ""}`}>
+      <select
+        aria-label={label}
+        title={chosen && headingOf(chosen, trials)} // in full, where there is no room for all of it
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      >
         {(["objective", "parameter", "trial"] as const).map((kind) => {
           const found = options(kind);
           return (

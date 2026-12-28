@@ -201,6 +201,84 @@ test("the zoom outlives a selection, a sort and the theme, not another view", as
   await expect.poll(ticks).toEqual(whole);
 });
 
+test("the titles of the axes are beside them, in the middle", async ({ page }) => {
+  const middle = async (what: Locator) => {
+    const box = await what.boundingBox();
+    if (!box) throw new Error("not drawn");
+    return { ...box, up: box.y + box.height / 2 };
+  };
+  for (const size of [
+    { width: 1440, height: 900 },
+    { width: 420, height: 850 },
+  ]) {
+    await page.setViewportSize(size);
+    const title = page.getByLabel("Vertical axis");
+    await expect
+      .poll(async () => {
+        const [at, area] = [await middle(title), await middle(page.locator(".plot .nsewdrag"))];
+        return at.x + at.width <= area.x && Math.abs(at.up - area.up) < 10;
+      })
+      .toBe(true);
+    const upright = await middle(title);
+    const below = await middle(page.getByLabel("Horizontal axis"));
+    expect(upright.height).toBeGreaterThan(upright.width);
+    expect(below.y).toBeGreaterThan(upright.y + upright.height);
+  }
+});
+
+for (const size of [
+  { width: 420, height: 850 },
+  { width: 850, height: 420 },
+])
+  test(`the plot fits a narrow screen of ${size.width} by ${size.height}`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await page.getByRole("button", { name: "Full screen" }).click();
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement !== null)).toBe(true);
+    // the plot, what is under it, and nothing left over or on top of each other
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const of = (name: string) =>
+            document.querySelector(`.figure ${name}`)?.getBoundingClientRect() ?? new DOMRect();
+          const [view, plot, under] = [of(".view"), of(".plot"), of(".under")];
+          const drawn = of(".plot .main-svg");
+          return [
+            Math.abs(plot.bottom - under.top) < 1,
+            Math.abs(under.bottom - view.bottom) < 1,
+            Math.abs(drawn.height - plot.height) < 1,
+            view.bottom <= window.innerHeight,
+          ];
+        }),
+      )
+      .toEqual([true, true, true, true]);
+  });
+
+test("a title longer than its axis is cut, and still chooses what the axis shows", async ({
+  page,
+}) => {
+  const title = page.getByLabel("Vertical axis");
+  for (const size of [
+    { width: 1440, height: 620 },
+    { width: 420, height: 850 },
+  ]) {
+    await page.setViewportSize(size);
+    const plot = page.locator(".plot");
+    const before = await plot.boundingBox();
+    await title.evaluate((select: HTMLSelectElement) => {
+      const option = select.selectedOptions[0];
+      if (option) option.textContent = "a very long name ".repeat(12);
+    });
+    await expect.poll(async () => (await title.boundingBox())?.height).toBeGreaterThan(150);
+    const [at, now] = [await title.boundingBox(), await plot.boundingBox()];
+    expect(now?.height).toBe(before?.height);
+    expect(at?.height).toBeLessThan(now?.height ?? 0);
+  }
+  await title.selectOption("trial");
+  await expect(title).toHaveValue("trial");
+  await expect(title).toHaveAttribute("title", "Trial");
+  await expect(page.locator(".plot")).toHaveAttribute("aria-label", /^Trial against /);
+});
+
 test("the figure fills the screen, and is downloaded as an image", async ({ page }) => {
   const width = async () => (await page.locator(".plot").boundingBox())?.width ?? 0;
   const before = await width();
@@ -227,7 +305,13 @@ test("a narrow window shows everything without scrolling sideways", async ({ pag
   await expect(inspector(page)).not.toContainText("Objectives");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(400);
   const plot = page.locator(".plot .main-svg").first();
-  await expect.poll(async () => (await plot.boundingBox())?.width).toBe(400);
+  // beside the title of its axis, up to the edge of the window
+  await expect
+    .poll(async () => {
+      const box = await plot.boundingBox();
+      return box && box.width > 350 && Math.round(box.x + box.width);
+    })
+    .toBe(400);
   await row(page, 1).click();
   await page.getByRole("button", { name: "Trial details" }).click();
   await shows(page, EXAMPLE, 1);

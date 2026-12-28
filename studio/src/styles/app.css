@@ -548,6 +548,25 @@ dt {
   font-size: 13.5px;
   font-weight: 500;
 }
+/* beside the plot, in the middle of its height without the margins (layoutOf in figure/figure.ts) */
+.axis.upright {
+  place-self: center;
+  max-height: calc(100% - 38px);
+  margin: 10px 0 28px 8px;
+  rotate: 180deg;
+  writing-mode: vertical-rl;
+}
+.axis.upright select {
+  max-width: none;
+  max-height: 100%;
+  min-height: 0;
+  padding: 8px 4px 24px;
+  writing-mode: inherit;
+}
+.axis.upright .icon {
+  inset: auto auto 6px calc(50% - 6.5px);
+  rotate: 90deg;
+}
 .under {
   padding: 0 16px 10px;
   text-align: center;
@@ -603,6 +622,13 @@ dt {
   flex: 1;
   flex-direction: column;
   min-height: 0;
+}
+.view[data-view="scatter"] {
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / auto minmax(0, 1fr);
+}
+.view[data-view="scatter"] > :is(.plot, .under) {
+  grid-column: 2;
 }
 .choose-axes {
   margin-right: 0;
@@ -1776,6 +1802,13 @@ button.recipe .icon {
   }
   .figure:fullscreen .plot {
     flex: 1;
+  }
+  /* the row has the height, not the plot: the title beside it has to fit in, too */
+  .figure:not(:fullscreen) .view[data-view="scatter"] {
+    grid-template-rows: max(340px, 52dvh) auto;
+  }
+  .view[data-view="scatter"] > .plot {
+    height: auto;
   }
 }
 
