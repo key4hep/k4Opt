@@ -190,7 +190,7 @@ def test_a_result_of_measure_is_an_input_with_what_else_it_holds() -> None:
         ratio(cells, other)
 
 
-@pytest.mark.parametrize("given", [MADE[0], ["a.root"], {"gamma": "a.root"}, 3])
+@pytest.mark.parametrize("given", [MADE[0], ["a.root"], {"gamma": "a.root"}, {}, b"", 3])
 def test_events_are_a_file_or_a_list_of_events(given: Any) -> None:
     with pytest.raises(EvaluationContractError, match="must be a file or a list of Event"):
         measure(Cells, inputs={"events": given})
@@ -220,6 +220,22 @@ def test_what_only_a_study_would_notice_is_raised() -> None:
         measure(Unread)
 
 
+def test_a_result_without_a_declared_metric_is_refused() -> None:
+    class Half(Evaluator):
+        name, version = "demo.half", "1"
+        usable: bool = True
+        metrics = {"n": "1", "mean": "GeV"}
+
+        def evaluate(self) -> Any:
+            if not self.usable:
+                self.invalid("no fit", {"n": 1})
+            return {"n": 1}
+
+    with pytest.raises(EvaluationContractError, match="did not return mean, which the class"):
+        measure(Half)
+    assert measure(Half, settings={"usable": False}).status == "invalid"
+
+
 def test_the_files_of_a_result_are_those_the_class_declares(tmp_path: Path) -> None:
     class Lost(Evaluator):
         name, version = "demo.lost", "1"
@@ -236,6 +252,11 @@ def test_the_files_of_a_result_are_those_the_class_declares(tmp_path: Path) -> N
         measure(Lost, settings={"kind": "table"}, workdir=tmp_path)
     with pytest.raises(EvaluationContractError, match="no directory to write in"):
         measure(Lost, settings={"kind": "table"})
+    with pytest.raises(EvaluationContractError, match=r"workdir: .*/none does not exist"):
+        measure(Lost, settings={"kind": "table"}, workdir=str(tmp_path / "none"))
+    (tmp_path / "file").touch()
+    with pytest.raises(EvaluationContractError, match=r"workdir: .*/file is no directory"):
+        measure(Lost, settings={"kind": "table"}, workdir=tmp_path / "file")
 
 
 @pytest.mark.parametrize("where", ["../table", "."])

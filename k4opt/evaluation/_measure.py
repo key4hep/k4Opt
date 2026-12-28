@@ -42,7 +42,7 @@ def measure(
     collections: Mapping[str, str] = FrozenMap({}),
     settings: Mapping[str, Json | Path] = FrozenMap({}),
     seed: int | None = None,
-    workdir: Path | None = None,
+    workdir: str | Path | None = None,
 ) -> EvaluationResult:
     """What ``evaluator`` measures, without a problem or a study, in a test or a notebook::
 
@@ -73,6 +73,10 @@ def measure(
         for name, each in declared_settings(cls).items()
         if each.is_file and values[name] is not None
     }
+    if workdir is not None:
+        workdir = _file(workdir, "workdir")
+        if not workdir.is_dir():
+            raise EvaluationContractError(f"workdir: {workdir} is no directory")
     metrics = {
         name: each.unit for name, each in (declared_metrics(cls, {**values, **files}) or {}).items()
     }
@@ -141,6 +145,12 @@ def measure(
         raise
     except EvaluationFailed as exc:
         return EvaluationResult.failed(str(exc))
+    measured = {each.metric for each in result.measurements}
+    if result.status == "valid" and (absent := [name for name in metrics if name not in measured]):
+        raise EvaluationContractError(
+            f"evaluate() did not return {', '.join(absent)}, which the class declares; return "
+            "every metric, or end the evaluation with self.invalid('...')"
+        )
     expected = declared_artifacts(cls)
     returned = set(result.artifacts)
     # a result the evaluator itself calls invalid may lack files
@@ -172,7 +182,9 @@ def _file(given: object, what: str) -> Path:
 
 
 def _events(given: object, what: str, declared: Collection[str]) -> tuple[Event, ...]:
-    events = tuple(given) if isinstance(given, Iterable) else (None,)
+    # an empty mapping or text is no list without events
+    listed = isinstance(given, Iterable) and not isinstance(given, (str, bytes, Mapping))
+    events = tuple(given) if listed else (None,)  # type: ignore[arg-type]
     if not all(isinstance(event, Event) for event in events):
         raise EvaluationContractError(f"{what} must be a file or a list of Event, got {given!r}")
     made = cast("tuple[Event, ...]", events)
