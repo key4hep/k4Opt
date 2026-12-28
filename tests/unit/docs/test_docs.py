@@ -1,5 +1,6 @@
 """The documentation against the code: every YAML block parses, every k4opt command line parses,
-every included file exists, every example problem and study loads and judges by metrics its
+every included file exists, the examples
+of evaluators work, every example problem and study loads and judges by metrics its
 evaluators declare, the reference tables list exactly the keys the code accepts, and the
 generated command-line reference is current. Needs no Key4hep stack."""
 
@@ -9,13 +10,18 @@ import re
 import shlex
 import subprocess
 import sys
+import textwrap
+import types
+import typing
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 import yaml
 
+from k4opt import evaluation
 from k4opt.cli import build_parser
-from k4opt.evaluation import load_evaluator
+from k4opt.evaluation import Evaluator, define, load_evaluator
 from k4opt.execution import check_evaluators
 from k4opt.optimization import _config as study_config
 from k4opt.optimization import load_study
@@ -57,6 +63,42 @@ def test_every_yaml_block_parses(page: Path, body: str) -> None:
     loader = type("Loader", (yaml.SafeLoader,), {})
     loader.add_multi_constructor("!", lambda loader, suffix, node: None)
     yaml.load(body, Loader=loader)  # a SafeLoader that ignores k4opt's tags
+
+
+ATTRIBUTES = re.compile(r"\w+(: \w+| = (Events|Results))")  # of an evaluator, without its class
+
+
+@pytest.mark.parametrize(
+    ("page", "body"),
+    [
+        (page, body)
+        for page, body in blocks("python")
+        if "(Evaluator)" in body or "load_evaluator(" in body or ATTRIBUTES.match(body)
+    ],
+    ids=lambda v: ids(v) if isinstance(v, Path) else v.splitlines()[0],
+)
+def test_every_evaluator_in_the_docs_works(
+    page: Path, body: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if ATTRIBUTES.match(body):
+        body = (
+            f"class Shown(Evaluator):\n{textwrap.indent(body, '    ')}    def evaluate(self): ...\n"
+        )
+    monkeypatch.chdir(WORKSPACE)  # an excerpt leaves out imports, never its classes
+    module = types.ModuleType("example")
+    monkeypatch.setitem(sys.modules, "example", module)
+    names = vars(module)
+    names |= {name: getattr(evaluation, name) for name in evaluation.__all__}
+    names |= {"Literal": typing.Literal, "Mapping": Mapping, "Path": Path}
+    exec(compile(body, ids(page), "exec"), names)
+    made = [x for x in names.values() if isinstance(x, type) and x.__module__ == "example"]
+    for cls in made:
+        assert issubclass(cls, Evaluator)
+        define(cls)
+    tests = [each for name, each in names.items() if name.startswith("test_")]
+    for test in tests:
+        test()
+    assert made or tests
 
 
 def command_lines() -> list[tuple[Path, str]]:

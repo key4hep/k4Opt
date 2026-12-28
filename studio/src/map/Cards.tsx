@@ -519,7 +519,7 @@ export function evaluatorSays(model: Model, evaluator: Evaluator): string {
     if (model.isSketch) return `reads ${evaluator.roles.join(", ") || "results"}`;
     return `reads ${inputs}${evaluator.roles.length ? ` as ${evaluator.roles.join(", ")}` : ""}`;
   }
-  if (evaluator.role === "diagnostic") return "diagnostic only";
+  if (evaluator.role === "diagnostic") return "decides nothing";
   if (
     !model.isSketch &&
     evaluator.role === "required" &&

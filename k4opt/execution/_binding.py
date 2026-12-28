@@ -447,7 +447,7 @@ def _label(judging: Judging) -> str:
     if judging.criteria is None:
         return "no criteria (a standalone evaluation)"
     labels = [o.label for o in judging.criteria.objectives]
-    return f"{', '.join(labels)}{'' if judging.diagnostics else ' (no diagnostics)'}"
+    return f"{', '.join(labels)}{'' if judging.diagnostics else ' (without the others)'}"
 
 
 @contextmanager

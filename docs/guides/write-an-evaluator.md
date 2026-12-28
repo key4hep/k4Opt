@@ -170,7 +170,8 @@ Test an evaluator on inputs with a known answer, including the cases where it mu
 `invalid` or `failed`. For an evaluator that returns uncertainties, check on many toy samples that
 they cover the true value as often as they should.
 
-`measure` calls an evaluator without a problem or a simulation. Make up the events:
+`measure` calls an evaluator without a problem or a simulation. Make up the events, here in a test to
+run in the workspace root:
 
 ```python
 from types import SimpleNamespace

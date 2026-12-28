@@ -659,7 +659,8 @@ def cmd_evaluate(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     candidate = outcome.candidate
     for result in candidate.diagnostics:  # the candidate's status leaves them out
         print(
-            f"k4opt: warning: diagnostic {result.id.label} {result.status}: {result.message}",
+            f"k4opt: warning: {result.id.label} {result.status}, which decides nothing: "
+            f"{result.message}",
             file=err,
         )
     if candidate.status is not Status.VALID:

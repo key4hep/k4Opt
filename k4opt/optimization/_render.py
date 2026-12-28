@@ -78,7 +78,7 @@ def trial_line(trial: TrialResult, *, color: bool = False) -> str:
         where = f"{name}/{SUMMARY_NAME}" if trial.record else name
         line = f"{head}{gist(trial.message or '')}  {style.dim(printable(where))}"
     if diagnostics := len(trial.diagnostics):
-        noun = "diagnostic" if diagnostics == 1 else "diagnostics"
+        noun = "other evaluation" if diagnostics == 1 else "other evaluations"
         line = f"{line}  {style.dim(f'({diagnostics} {noun} did not succeed)')}"
     return f"{line}  {style.dim('(recovered)')}" if trial.recovered else line
 

@@ -2,8 +2,8 @@
 
 An **evaluator** turns events into numbers: the angular residual of photons, the fraction of π⁰s
 whose photons are reconstructed, the stochastic term of an energy resolution. It is a small
-Python class that reads the output of one stage (or nothing, for a cost model computed from the
-parameters) and returns **metrics**, each with a unit and, where it can, a statistical
+Python class that reads the output of a stage, the geometry or what other evaluators measured (or
+nothing, for a cost model computed from the parameters) and returns **metrics**, each with a unit and, where it can, a statistical
 uncertainty.
 
 k4Opt has no built-in evaluators: what to measure is the physicist's decision. The one in a new
@@ -14,8 +14,8 @@ workspace (`k4opt init`), the examples in `examples/workspace/evaluators/` and t
 
 An evaluator never runs ddsim or the reconstruction, never chooses its events, and never sees the
 parameter values. k4opt runs the stages, once per sample, and hands the evaluator their output.
-Everything that depends on the candidate reaches the evaluator through its declared **settings**,
-which a parameter can be bound to. So an evaluator measures what it is given, the same way for
+Everything else that depends on the candidate reaches the evaluator through its declared
+**settings**, which a parameter can be bound to. So an evaluator measures what it is given, the same way for
 every candidate, and the same evaluator serves any problem that provides the collections it
 reads.
 
@@ -38,11 +38,17 @@ A **combined evaluator** reads several samples, or what other evaluators measure
 measures the candidate as a whole: a background rejection from signal and background samples, a resolution
 fitted over several energies. It can read other combined evaluators too. See [Combine samples](../guides/combine-samples.md).
 
-## Required evaluations and diagnostics
+## What decides whether a candidate is valid
 
-In a study, the evaluations that an objective or constraint reads decide whether a candidate is
-valid. Others are **diagnostics**: they run and are recorded, but cannot invalidate a candidate.
-Mark an evaluation `required: true` to make it decide without being an objective, as a
-geometry-overlap check should.
+In a study with `optimization`, the evaluations that an objective or constraint needs decide whether a
+candidate is valid: those it reads, and those that these read. The others run and are recorded, but
+cannot invalidate a candidate. In a study without it, every evaluation must succeed. Mark an evaluation `required: true` to make it decide without being an
+objective, as a geometry-overlap check should.
+
+## Metrics and diagnostics
+
+Every candidate has the same metrics, so a study can compare candidates by them. What only helps to
+understand a result, such as the energy in each layer, is a **diagnostic**: it is recorded and shown
+in Studio, may differ from candidate to candidate, and cannot be an objective or a constraint.
 
 How to write one: [Write a performance metric](../guides/write-an-evaluator.md).

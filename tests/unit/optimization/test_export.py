@@ -339,11 +339,11 @@ def test_the_exports_and_the_trial_view_list_what_the_diagnostics_left_out(
         assert row["diagnostics"] == str(len(trial.diagnostics))
         out = io.StringIO()
         render_trial(study, trial, out)
-        shown = [line for line in out.getvalue().splitlines() if line.startswith("diagnostics:")]
+        shown = [line for line in out.getvalue().splitlines() if line.startswith("others:")]
         if trial.diagnostics:
             (entry,) = trial.diagnostics
             assert entry.label == "check" and entry.status == "failed"
-            assert shown == [f"diagnostics: check failed: {entry.message}"]
+            assert shown == [f"others:     check failed: {entry.message}"]
         else:
             assert shown == []
     assert {row["diagnostics"] for row in rows} == {"0", "1"}  # both ways, to mean much

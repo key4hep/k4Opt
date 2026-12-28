@@ -216,7 +216,7 @@ def _required(value: object, path: str) -> bool:
         raise _fail(
             path,
             f"must be true, got {_show(value)}; an evaluator that no objective, constraint or "
-            "required evaluator reads is a diagnostic without it",
+            "required evaluator reads decides nothing without it",
         )
     return True
 

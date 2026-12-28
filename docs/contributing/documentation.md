@@ -84,10 +84,10 @@ and only files that git tracks are read. The file (`k4opt.hub/1`) holds:
   code of its own strategies. Being in such a list does not mean that an entry is used directly.
 - What uses an entry is not said twice: it follows from `problem` of a configuration, and from `sampleFiles`,
   `bindings` and `includes`.
-- `namesMetrics` says that an evaluator has further metrics, which its settings name. Those of a
-  problem are in the problem's `bindings`.
+- `namesMetrics` says that an evaluator has further metrics, which its settings name; `metricPatterns` has
+  the words for them, such as `resolution_at_*`. Those of a problem are in the problem's `bindings`.
 - `required` says that a problem should mark the evaluator `required: true`.
-- These fail the export: a file that k4opt cannot read or load, two evaluators of one name,
+- These fail the export: a file that k4opt cannot read or load,
   settings, collections or metrics that an evaluator does not declare, and a file that is used but
   not there or not tracked by git.
 
@@ -100,6 +100,7 @@ Studio. Remove one in the reverse order.
 
 - every YAML block in the docs parses, and every `k4opt` command line parses;
 - every example problem and study loads, and its objectives name declared metrics;
+- k4opt accepts every evaluator in the Python examples, and the example of a test passes;
 - every included file exists;
 - the reference tables of the problem and study files list exactly the keys the code accepts;
 - `cli.md` is current.

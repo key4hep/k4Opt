@@ -6,9 +6,9 @@ this page says what makes one reusable and trustworthy.
 
 ## Keep the detector in the problem
 
-Collection names, cell ID encodings, numbers of layers and similar specifics are **settings**,
-written in the problem, never constants in the code. The same evaluator then serves another
-detector by its settings.
+Nothing specific to a detector is a constant in the code. The class declares the collections it
+reads, and the problem gives their names under `collections:`. Cell ID encodings, numbers of layers
+and similar specifics are **settings**. The same evaluator then serves another detector.
 
 ## Say what it is
 
@@ -28,6 +28,8 @@ settings:
   layer_field: Field of the cell ID that counts the layers
 metrics:
   stochastic_term: a in σ/E = √(a²/E + c²)
+diagnostics:
+  response_*: Mean reconstructed over true energy
 ---
 Half of the events calibrate the calorimeter, the other half are measured.
 
@@ -41,21 +43,30 @@ Sampling calorimeters whose readout records the energy in the passive material.
 - `title`: words that make sense without knowing the code.
 - `labels`: from the lists in `labels.yaml`, in the root of k4OptHub. Leave a group out if the
   evaluator is not restricted in it. If a label is missing, add it there in the same pull request.
-- A line for every input, collection, setting and metric: what to put there, or what the number is.
+- A line for every input, collection, setting, metric and diagnostic: what to put there, or what the
+  number is.
 - The first paragraph: how it measures, in one or two sentences, and what it leaves out. Studio shows it
   with the results, too.
 - `## Applicability`: which detectors it applies to and what it assumes of them.
 - The rest: the method in full, with selection, estimator, calibration and uncertainties. Equations,
   references and figures are welcome.
 
-[The Hub in k4Opt Studio](https://k4opt-dashboard.app.cern.ch/?hub&kind=evaluator) shows these texts and
+Give each evaluator a file of its own, since the Markdown file describes one. See how yours reads, and
+whether a name in it is wrong:
+
+```bash
+k4opt evaluator show evaluators/calorimetry/energy_resolution.py:EnergyResolution
+```
+
+[The Hub in k4Opt Studio](https://k4opt-dashboard.app.cern.ch/?hub&kind=evaluator) shows the same, and
 links to the file.
 
 ## Let it work on its own
 
 An evaluator in k4OptHub needs no other evaluator in the problem. If it combines several samples, it
 [reads them itself](../../guides/combine-samples.md#reading-the-samples-itself). Code that two
-evaluators share goes into a file beside them that both import.
+evaluators share goes into a file beside them that both import. A class there that only serves as a
+base has a name that starts with `_`.
 
 ## Report what it could not measure
 
