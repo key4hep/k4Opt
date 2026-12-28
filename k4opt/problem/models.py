@@ -490,6 +490,11 @@ class MetricRef:
     metric: str
     sample: str | None = None
 
+    def __post_init__(self) -> None:
+        for part in (self.evaluator, self.metric, self.sample or ""):
+            if "/" in part:  # two references would share a label
+                raise ProblemConfigError(f"a metric reference: {part!r} must not contain '/'")
+
     @property
     def invocation(self) -> str:
         """``sample/evaluator``, or ``evaluator`` without a sample: the evaluation that measures
@@ -500,7 +505,7 @@ class MetricRef:
     def label(self) -> str:
         """``sample/evaluator/metric``, such as ``gamma/calo.photon/ecal_barrel.fired_cells``, or
         ``evaluator/metric`` without a sample; records, exports and the optimizer name the value
-        by it. No part of it can hold a ``/``, so two references never share a label."""
+        by it. No part holds a ``/``, so two references never share a label."""
         return f"{self.invocation}/{self.metric}"
 
 

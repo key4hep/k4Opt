@@ -647,8 +647,8 @@ def _roles(value: object, where: str, error: type[K4OptError]) -> dict[str, Role
         try:
             roles[name] = Role(  # which checks each field as a declared role's
                 many=cast(bool, entry.get("many")),
-                metrics=_names(entry.get("metrics"), f"{at}.metrics", error) or (),
-                artifacts=_names(entry.get("artifacts"), f"{at}.artifacts", error) or (),
+                metrics=cast(tuple[str, ...], entry.get("metrics")),
+                artifacts=cast(tuple[str, ...], entry.get("artifacts")),
                 stage=cast(str | None, entry.get("stage")),
             )
         except EvaluationContractError as exc:

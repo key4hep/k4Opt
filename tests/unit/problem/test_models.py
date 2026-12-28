@@ -310,3 +310,11 @@ def test_a_label_of_plain_names_is_the_names_joined() -> None:
     measured = MetricRef("calo.photon", "ecal_barrel.fired_cells", "gamma_10gev")
     assert measured.label == "gamma_10gev/calo.photon/ecal_barrel.fired_cells"
     assert (measured.invocation, ref.invocation) == ("gamma_10gev/calo.photon", "calo.photon")
+
+
+@pytest.mark.parametrize(
+    "parts", [("gamma", "calo/res"), ("gamma/calo", "res"), ("calo", "res", "a/gamma")]
+)
+def test_a_name_with_a_slash_makes_no_reference(parts: tuple[str, ...]) -> None:
+    with pytest.raises(ProblemConfigError, match="must not contain '/'"):  # labels would clash
+        MetricRef(*parts)

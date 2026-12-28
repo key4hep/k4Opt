@@ -187,6 +187,18 @@ def test_a_metric_that_is_another_for_each_entry_is_not_said_to_be_one(
     assert alike.said["efficiency"] == "Share above 5 GeV"
 
 
+@pytest.mark.parametrize("key", ["metrics", "artifacts"])
+@pytest.mark.parametrize("is_left_out", [True, False])
+def test_a_recorded_role_says_what_it_reads(key: str, is_left_out: bool) -> None:
+    held: Any = thaw(Declaration.of(Combined).to_dict())
+    if is_left_out:
+        del held["roles"]["signal"][key]
+    else:
+        held["roles"]["signal"][key] = None
+    with pytest.raises(K4OptError, match=f"roles.signal: Role: {key} must be a list of names"):
+        Declaration.from_dict("test.combined", held, K4OptError)
+
+
 @pytest.mark.parametrize("about", ["", "  ", 3])
 def test_a_description_is_a_text(about: Any) -> None:
     said_of_itself = type("Bad", (Reader,), {"about": about})
