@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -76,7 +78,7 @@ Reads
   compact    the candidate's geometry
   events     simulation of one sample
              Single photons
-  hits       collection of SimCalorimeterHit, Hits unless named
+  hits       collection of SimCalorimeterHit in events, Hits unless named
              Hits of the calorimeter
 
 Settings
@@ -118,6 +120,7 @@ def test_as_json_it_is_what_the_hub_holds(show) -> None:  # type: ignore[no-unty
         {"name": "compact", "stage": None, "about": None},
         {"name": "events", "stage": "simulation", "about": "Single photons"},
     ]
+    assert [(each["name"], each["input"]) for each in found["collections"]] == [("hits", "events")]
     (window, table, layers) = found["settings"]
     assert window == {
         "name": "window",
@@ -144,6 +147,16 @@ def test_a_line_for_several_declared_metrics_is_no_further_one() -> None:
     found = define(Widths, Description(Path("widths.md"), said=lines))
     assert [each["about"] for each in found["metrics"]] == ["Width of the shower"] * 2
     assert found["metricPatterns"] == []
+
+
+def test_what_a_file_prints_as_it_is_loaded_is_not_in_the_output(tmp_path: Path) -> None:
+    noise = "import ctypes, os\nprint('python')\nos.system('echo program')\n"
+    noise += "ctypes.CDLL(None).printf(b'library\\n')\n"
+    (tmp_path / "width.py").write_text(noise + EVALUATOR)
+    command = [sys.executable, "-m", "k4opt", "evaluator", "show", f"{tmp_path}/width.py:Width"]
+    shown = subprocess.run([*command, "--json"], capture_output=True, text=True, check=True)
+    assert json.loads(shown.stdout)["class"] == "Width"
+    assert sorted(shown.stderr.split()) == ["library", "program", "python"]
 
 
 def test_a_name_the_evaluator_does_not_have_is_warned_of(show) -> None:  # type: ignore[no-untyped-def]

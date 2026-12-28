@@ -2214,12 +2214,14 @@
    "collections": [
     {
      "name": "hits",
+     "input": "events",
      "type": "SimCalorimeterHit",
      "default": null,
      "about": "Hits of the calorimeter"
     },
     {
      "name": "particles",
+     "input": "events",
      "type": "MCParticle",
      "default": "MCParticles",
      "about": "Generated particles"
@@ -2523,6 +2525,7 @@
    "collections": [
     {
      "name": "hits",
+     "input": "events",
      "type": "SimCalorimeterHit",
      "default": null,
      "about": "Hits of the calorimeter"
@@ -2674,18 +2677,21 @@
    "collections": [
     {
      "name": "pfos",
+     "input": "events",
      "type": "ReconstructedParticle",
      "default": null,
      "about": "Particle-flow objects"
     },
     {
      "name": "particles",
+     "input": "events",
      "type": "MCParticle",
      "default": "MCParticles",
      "about": "Generated particles"
     },
     {
      "name": "links",
+     "input": "events",
      "type": "Link<ReconstructedParticle,MCParticle>",
      "default": "RecoMCTruthLink",
      "about": "Links from the particle-flow objects to the generated particles"
@@ -3142,6 +3148,7 @@
    "collections": [
     {
      "name": "hits",
+     "input": "events",
      "type": "SimCalorimeterHit",
      "default": null,
      "about": "Hits of the calorimeter"

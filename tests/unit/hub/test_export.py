@@ -287,7 +287,13 @@ def test_an_evaluator_is_listed_with_what_it_declares(make: Make) -> None:
     assert thing["name"] == "thing" and thing["stage"] == "simulation"
     assert thing["helpers"] == ["evaluators/far.py", "evaluators/near.py"]
     assert thing["collections"] == [
-        {"name": "hits", "type": "SimCalorimeterHit", "default": "Hits", "about": None}
+        {
+            "name": "hits",
+            "input": "events",
+            "type": "SimCalorimeterHit",
+            "default": "Hits",
+            "about": None,
+        }
     ]
     assert thing["settings"][0] == {
         "name": "layers",

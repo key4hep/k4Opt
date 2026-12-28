@@ -10,16 +10,18 @@ that imports, but measures nothing. Exits 0 once it has printed it, 1 for one th
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
+import os
 import textwrap
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from typing import Any, TextIO
 
 from k4opt.evaluation.definition import define
 from k4opt.evaluation.description import DescriptionError, description_of
 from k4opt.evaluation.loader import load_evaluator
 from k4opt.evaluation.settings import LIMITS
-from k4opt.terminal import Steps, Style, color, width
+from k4opt.terminal import Steps, Style, color, flush_output, width
 
 
 def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -48,7 +50,8 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
 
 
 def cmd_show(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    cls = load_evaluator(args.evaluator)
+    with _aside(err):
+        cls = load_evaluator(args.evaluator)
     words = None
     try:
         words = description_of(cls)
@@ -63,6 +66,22 @@ def cmd_show(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     else:
         _print(found, Style(color(out)), min(width(out) or 100, 100), out)
     return 0
+
+
+@contextlib.contextmanager
+def _aside(err: TextIO) -> Iterator[None]:
+    """What an evaluator's file prints as it is loaded, and what a library like ROOT does, goes to
+    ``err``: standard output holds only what was asked for."""
+    flush_output()
+    saved = os.dup(1)
+    try:
+        os.dup2(2, 1)
+        with contextlib.redirect_stdout(err):
+            yield
+    finally:
+        flush_output()
+        os.dup2(saved, 1)
+        os.close(saved)
 
 
 type _Row = tuple[str, str, str | None]
@@ -116,7 +135,8 @@ def _reads(found: Mapping[str, Any]) -> Iterable[_Row]:
         yield role["name"], what, role["about"]
     for each in found["collections"]:
         default = f", {each['default']} unless named" if each["default"] else ""
-        yield each["name"], f"collection of {each['type']}{default}", each["about"]
+        what = f"collection of {each['type']} in {each['input']}{default}"
+        yield each["name"], what, each["about"]
 
 
 def _setting(each: Mapping[str, Any]) -> str:

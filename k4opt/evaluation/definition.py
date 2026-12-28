@@ -8,8 +8,9 @@ from __future__ import annotations
 from typing import Any
 
 from k4opt.evaluation.base import Evaluator
-from k4opt.evaluation.declaration import Declaration, declared_collections, declared_inputs
+from k4opt.evaluation.declaration import Declaration, declared_inputs
 from k4opt.evaluation.description import Description
+from k4opt.evaluation.inputs import Events
 from k4opt.evaluation.settings import declared_settings
 from k4opt.frozen import thaw
 
@@ -41,11 +42,14 @@ def define(cls: type[Evaluator], words: Description | None = None) -> dict[str, 
         "collections": [
             {
                 "name": name,
+                "input": of,
                 "type": each.type,
                 "default": each.default,
                 "about": said("collections", name),
             }
-            for name, each in declared_collections(cls).items()
+            for of, read in declared_inputs(cls).items()
+            if isinstance(read, Events)
+            for name, each in read.collections.items()
         ],
         "roles": [
             {
