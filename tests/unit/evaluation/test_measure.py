@@ -91,7 +91,6 @@ def test_a_made_up_event_holds_what_one_of_a_file_would() -> None:
 
 def test_a_made_up_event_leaves_a_collection_the_name_it_has_by_default() -> None:
     class Named(Evaluator):
-        name, version = "demo.named", "1"
         events = Events(
             "simulation", hits="CalorimeterHit", particles=Collection("MCParticle", "P")
         )
@@ -203,7 +202,6 @@ def test_a_result_of_measure_is_an_input_with_what_else_it_holds() -> None:
         ratio(cells, other)
 
     class Aside(Evaluator):
-        name, version = "demo.aside", "1"
         metrics = {"n": "1"}
 
         def evaluate(self) -> Any:
@@ -244,7 +242,6 @@ def test_what_only_a_study_would_notice_is_raised() -> None:
 
 def test_a_result_without_a_declared_metric_is_refused() -> None:
     class Half(Evaluator):
-        name, version = "demo.half", "1"
         usable: bool = True
         metrics = {"n": "1", "mean": "GeV"}
 
