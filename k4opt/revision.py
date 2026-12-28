@@ -390,6 +390,16 @@ def source_digest(directory: Path) -> str:
     digest, read as files that changed (:meth:`pathlib.Path.rglob` leaves a directory out so).
     A directory or a file that went while it is walked is one that changed, as ever.
     """
+    return _digest(_sources(directory))
+
+
+def _digest(files: Mapping[str, str]) -> str:
+    canonical = json.dumps(dict(sorted(files.items())), separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(canonical.encode("ascii")).hexdigest()
+
+
+def _sources(directory: Path) -> dict[str, str]:
+    """The SHA-256 of every ``.py`` file below ``directory``, by its relative path."""
 
     def refuse(error: OSError) -> None:
         if is_io_failure(error):
@@ -409,11 +419,16 @@ def source_digest(directory: Path) -> str:
                     raise
                 continue  # went as it was found
             files[path.relative_to(directory).as_posix()] = hashlib.sha256(data).hexdigest()
-    canonical = json.dumps(dict(sorted(files.items())), separators=(",", ":"), ensure_ascii=True)
-    return hashlib.sha256(canonical.encode("ascii")).hexdigest()
+    return files
 
 
 @functools.cache
+def _own_sources() -> Mapping[str, str]:
+    """The files of the k4opt package, read once, so that all that is said of them is of one
+    moment."""
+    return _sources(Path(__file__).parent)
+
+
 def code_fingerprint() -> str:
     """The :func:`source_digest` of the k4opt package, taken once per process.
 
@@ -424,7 +439,20 @@ def code_fingerprint() -> str:
     only narrows the gap to the files' state at that moment, and :func:`code_unchanged` tells
     when the files have moved on.
     """
-    return source_digest(Path(__file__).parent)
+    return _digest(_own_sources())
+
+
+NO_STAGE_CODE = ("hub", "init", "optimization", "publication", "visualization")
+"""The components that nothing which runs a stage imports: they say which candidates are evaluated
+and what is made of the results. A new component counts as code of the stages until it is here."""
+
+
+def stage_fingerprint() -> str:
+    """As :func:`code_fingerprint`, and of the same files as it read, for the part of k4opt that can
+    change what a stage makes: a change of the rest (a plot, an export, a strategy) leaves a
+    simulation what it was, to be reused."""
+    files = _own_sources().items()
+    return _digest({name: sha for name, sha in files if name.split("/")[0] not in NO_STAGE_CODE})
 
 
 def code_unchanged() -> bool:

@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt.execution import EvaluationSession, RunRequest, _where
+from k4opt.execution import EvaluationSession, RunRequest, _baseline, _where
 from k4opt.execution.errors import UnexplainedLossError
 from k4opt.problem import load_problem
 from k4opt.problem.plan import GEOMETRY
@@ -270,6 +270,31 @@ def test_a_stage_of_the_same_path_with_another_build_is_not_reused(
         session.reuse([tmp_path / "a"])
         session.evaluate({RADIUS: 450.0}, tmp_path / "c", statistics(session.spec))
     assert len(fake.calls) == 2  # the same path, not the same build
+
+
+def test_a_stage_outlives_a_change_of_k4opt_that_no_stage_runs(
+    tmp_path: Path,
+    problem_file: Path,
+    fake: simulation.FakeDdsim,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def evaluate(name: str) -> str | None:
+        with EvaluationSession.open(problem_file, {"test.cell_count": cell_count()}) as session:
+            if name != "a":
+                session.reuse([tmp_path / "a"])
+            why = session._useless(tmp_path / "a", [tmp_path / "a"]) if name != "a" else None
+            session.evaluate({RADIUS: 450.0}, tmp_path / name, statistics(session.spec))
+        return why
+
+    evaluate("a")
+    monkeypatch.setattr(_baseline, "code_identity", lambda: {"sha256": "newer", "git": None})
+    assert evaluate("b") is None
+    assert len(fake.calls) == 1
+    CheckedRecord.from_summary(load_problem(problem_file), summary(tmp_path / "b"))
+    monkeypatch.setattr(_baseline, "stage_fingerprint", lambda: "newer")
+    why = evaluate("c")
+    assert why is not None and "that runs simulations and reconstructions changed" in why
+    assert len(fake.calls) == 2
 
 
 def test_a_stage_run_with_another_variable_is_not_reused(

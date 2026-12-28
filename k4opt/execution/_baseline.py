@@ -42,7 +42,7 @@ from k4opt.problem.candidate import Configuration
 from k4opt.problem.models import ProblemSpec, ResolvedProblem
 from k4opt.program import identify
 from k4opt.record.results import TaskResult
-from k4opt.revision import code_identity, code_unchanged
+from k4opt.revision import code_identity, code_unchanged, stage_fingerprint
 from k4opt.software import Build, Footprint, Software, SoftwareError, System, compared_variables
 from k4opt.software.observe import changed_inputs, changes, load
 from k4opt.usercode import changed_code, source_of
@@ -168,7 +168,7 @@ class Baseline:
                 )
         process = freeze(
             {
-                "k4opt": code_identity(),
+                "k4opt": {**code_identity(), "stages": stage_fingerprint()},
                 "environment": environment,
                 "programs": programs,
                 "software": Software.now().to_dict(),

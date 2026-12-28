@@ -42,7 +42,7 @@ from k4opt.problem import (
 from k4opt.problem.candidate import configure, parse_candidate
 from k4opt.problem.config import objectives_of
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
-from k4opt.revision import code_fingerprint, code_identity
+from k4opt.revision import code_fingerprint, code_identity, stage_fingerprint
 from k4opt.software import Software
 from tests.support import simulation
 from tests.support.common import accepted, tree_digest
@@ -257,7 +257,10 @@ def test_summary_is_written_and_truthful(
     assert on_disk["environment"]["observed"]["software"] == Software.now().to_dict(variables=False)
     assert on_disk["environment"]["observed"]["k4opt"] == __version__
     # what the version only labels: the content of the code that ran
-    assert on_disk["environment"]["observed"]["k4opt_source"] == code_identity()
+    assert on_disk["environment"]["observed"]["k4opt_source"] == {
+        **code_identity(),
+        "stages": stage_fingerprint(),
+    }
     assert on_disk["problem"]["path"] == str(problem_file.absolute())
     assert on_disk["candidate_key"] == [[RADIUS, "continuous", "num", "45e1"]]
     # the record's own identity, made for no study, and the candidate judged
@@ -1009,7 +1012,7 @@ def test_the_code_that_ran_is_identified_before_it_runs(
     for name in ("a", "b"):
         outcome = session.evaluate({RADIUS: 450.0}, tmp_path / name, statistics(session.spec))
         observed = outcome.summary["environment"]["observed"]  # type: ignore[index]
-        assert observed["k4opt_source"] == {"sha256": "opened", "git": None}
+        assert observed["k4opt_source"]["sha256"] == "opened"
     assert session.identity()["k4opt"]["sha256"] == "opened"  # type: ignore[index]
     monkeypatch.setenv("KEY4HEP_STACK", "/another/stack")  # the process changes, the session not
     assert session.identity()["environment"]["KEY4HEP_STACK"] != "/another/stack"  # type: ignore[index]

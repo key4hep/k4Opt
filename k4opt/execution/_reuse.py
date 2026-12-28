@@ -223,7 +223,8 @@ class Source:
     unverified: tuple[str, ...] = ()
     ran: Json = None  # where its stage ran, as its record says (its host)
     attempt: str | None = None
-    # what its stage's signature says it ran on: the software's id, the SHA-256 of k4opt's code
+    # what its stage's signature says it ran on: the software's id, the SHA-256 of the
+    # code of k4opt that runs stages
     software: Json = None
     k4opt: Json = None
 

@@ -5,9 +5,9 @@ stage has already run.
 
 A stage is identified by its **signature**: everything it is made from. That covers its
 definition (options, events, seed), its inputs (the candidate's geometry, the stages it reads),
-the files it reads, the programs and software it runs, and k4opt's own code. The sample's name and
-the candidate play no part: two stages with the same signature give the same output, so one output
-serves both.
+the files it reads, the programs and software it runs, and the part of k4opt that runs it. The
+sample's name and the candidate play no part: two stages with the same signature give the same
+output, so one output serves both.
 
 What this means in practice:
 
@@ -50,7 +50,9 @@ A stage is kept as soon as it has ended and k4opt has accepted its output. If th
 The record of a trial that reused such a stage names the attempt that made it
 (`reused.attempt`), and counts no run time for it.
 
-Both need the software the stage ran on: after a change of the environment, nothing is reused. If
+Both need the software the stage ran on: after a change of the environment, nothing is reused.
+A newer k4opt can reuse stages with `--reuse` if only other parts of it changed, such as plots,
+exports or search strategies. `--resume` needs the same k4opt. If
 nothing in a directory given with `--reuse` can be used, k4opt says so and why before it starts.
 
 k4opt can only notice a changed file if it recorded that the stage read it. With
