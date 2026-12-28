@@ -15,7 +15,7 @@ import yaml
 
 from k4opt.execution import EvaluationSession, RunOutcome, RunRequest
 from tests.support import stack
-from tests.support.evaluators import cell_count, lifecycle
+from tests.support.evaluators import by_name, cell_count, lifecycle
 from tests.support.geometry import MINI_COMPACT
 from tests.support.problems import add_targets, statistics
 from tests.unit.execution.test_parallel import mini_k4geo  # noqa: F401 - a fixture
@@ -58,7 +58,7 @@ def test_each_candidate_is_checked_here_and_evaluated_once_where_it_runs(
     requests = [
         RunRequest({RADIUS: x}, tmp_path / f"c{i}", statistics(path)) for i, x in enumerate(values)
     ]
-    evaluators = [lifecycle(), cell_count()]
+    evaluators = by_name(lifecycle(), cell_count())
     with EvaluationSession.open(path, evaluators, workers=workers) as session:  # type: ignore[arg-type]
         assert not log.exists()  # binding the class created nothing and ran none of its code
         with session.evaluate_each(requests) as evaluations:

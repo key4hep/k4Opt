@@ -206,7 +206,7 @@ test("the same studies are shown as a table, cards and a list", async ({ page })
   expect(await titles()).toEqual(all);
   await as("List").click();
   await expect(page.locator(".study-row")).toHaveCount(10);
-  await expect(page.locator(".study-row").first()).toContainText("Evaluatorscalo.photon");
+  await expect(page.locator(".study-row").first()).toContainText("EvaluatorsCaloPhoton");
   expect(await titles()).toEqual(all);
   expect(new URL(page.url()).search).toBe("?detector=IDEA&sort=name&as=list");
   await as("Table").click();

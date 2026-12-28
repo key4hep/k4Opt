@@ -94,12 +94,20 @@ def test_the_record_does_not_depend_on_the_order_the_tasks_ran_in(
             seen.append(request_of(self).inputs["geometry"].is_file())
             return super().evaluate()
 
-    session = EvaluationSession.open(problem_file, [cell_count(), Echo], judgings=[judging])
+    session = EvaluationSession.open(
+        problem_file,
+        {"test.cell_count": cell_count(), "test.parameter_echo": Echo},
+        judgings=[judging],
+    )
     first = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     order: list[str] = []
     latest_ready(monkeypatch, order)
     # a session of its own: in the same one, the second would reuse the first one's simulation
-    opened = EvaluationSession.open(problem_file, [cell_count(), Echo], judgings=[judging])
+    opened = EvaluationSession.open(
+        problem_file,
+        {"test.cell_count": cell_count(), "test.parameter_echo": Echo},
+        judgings=[judging],
+    )
     second = opened.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(opened.spec))
     planned = [task.id.label for task in second.candidate.plan.tasks]
     assert order != planned and sorted(order) == sorted(planned)
@@ -112,7 +120,7 @@ def test_the_record_does_not_depend_on_the_order_the_tasks_ran_in(
 def test_the_record_is_assembled_from_the_task_results_alone(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    session = EvaluationSession.open(problem_file, [cell_count()])
+    session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
     outcome = session.evaluate(
         {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec), run={"label": "golden"}
     )
@@ -256,7 +264,9 @@ def test_a_record_whose_tasks_disagree_with_its_plan_is_refused(
     simulation.install(monkeypatch, returncode=2, stderr="G4Exception: bad volume")
     judging = declare(problem_file, ["test.cell_count", "test.parameter_echo"], [CELLS, ECHO])
     session = EvaluationSession.open(
-        problem_file, [cell_count(), parameter_echo()], judgings=[judging]
+        problem_file,
+        {"test.cell_count": cell_count(), "test.parameter_echo": parameter_echo()},
+        judgings=[judging],
     )
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     data = json.loads(outcome.summary_path.read_text())
@@ -273,7 +283,7 @@ def test_a_blocked_evaluator_that_measured_is_refused(
     tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     simulation.install(monkeypatch, returncode=2)
-    session = EvaluationSession.open(problem_file, [cell_count()])
+    session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
     data = json.loads(
         session.evaluate(
             {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec)
@@ -318,7 +328,7 @@ def paths_in(value: Any, at: str = "") -> list[tuple[str, str]]:
 def test_a_record_stays_true_wherever_its_run_directory_is_moved(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    session = EvaluationSession.open(problem_file, [plotting()])
+    session = EvaluationSession.open(problem_file, {"test.cell_count": plotting()})
     made = tmp_path / "a"
     session.evaluate({RADIUS: 450.0}, made, statistics(session.spec))
     summary = json.loads((made / SUMMARY_NAME).read_text())
@@ -353,7 +363,9 @@ def test_an_artifact_of_a_run_below_a_symlinked_directory_is_recorded_in_its_att
     (tmp_path / "real").mkdir()
     (tmp_path / "alias").symlink_to(tmp_path / "real")
     run_dir = tmp_path / "alias" / "a"
-    outcome = run_candidate(problem_file, [f"{RADIUS}=450"], run_dir, evaluators=[plotting()])
+    outcome = run_candidate(
+        problem_file, [f"{RADIUS}=450"], run_dir, evaluators={"test.cell_count": plotting()}
+    )
     assert outcome.candidate.status == "valid", outcome.candidate.message
     summary = json.loads(outcome.summary_path.read_text())
     (evaluation,) = summary["samples"]["gamma"]["evaluations"].values()
@@ -367,7 +379,7 @@ def test_an_artifact_is_recorded_by_reference_path_size_and_hash(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     outcome = run_candidate(
-        problem_file, [f"{RADIUS}=450"], tmp_path / "a", evaluators=[plotting()]
+        problem_file, [f"{RADIUS}=450"], tmp_path / "a", evaluators={"test.cell_count": plotting()}
     )
     summary = json.loads(outcome.summary_path.read_text())
     (evaluation,) = summary["samples"]["gamma"]["evaluations"].values()
@@ -400,7 +412,9 @@ def test_an_artifact_and_an_edm4hep_output_are_each_hashed_once(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     hashed = counted_hashes(monkeypatch, tmp_path)  # uncached: every hash is counted
-    run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a", evaluators=[plotting()])
+    run_candidate(
+        problem_file, [f"{RADIUS}=450"], tmp_path / "a", evaluators={"test.cell_count": plotting()}
+    )
     artifact = accepted(tmp_path / "a", "samples/gamma/evaluators/test.cell_count")
     events = accepted(tmp_path / "a", "samples/gamma/simulation") / "events.edm4hep.root"
     # a gun reads no file; the simulation's output is hashed when it ends, the artifact when the
@@ -444,7 +458,9 @@ def test_a_file_that_changes_after_it_was_made_leaves_no_summary(
                 handle.write(b"more")
             return super().evaluate()
 
-    session = EvaluationSession.open(problem_file, [plotting(), Meddling])
+    session = EvaluationSession.open(
+        problem_file, {"test.cell_count": plotting(), "test.parameter_echo": Meddling}
+    )
     with pytest.raises(RunError, match=re.escape(message)):
         session.evaluate({RADIUS: 450.0}, run_dir, statistics(session.spec))
     assert not (run_dir / SUMMARY_NAME).exists()
@@ -463,9 +479,9 @@ def test_a_hashed_file_whose_stat_changed_but_not_its_bytes_is_unchanged(
             histogram.write_bytes(histogram.read_bytes())  # rewritten as it was: hashed again
             return super().evaluate()
 
-    outcome = EvaluationSession.open(problem_file, [plotting(), Touching]).evaluate(
-        {RADIUS: 450.0}, run_dir, statistics(problem_file)
-    )
+    outcome = EvaluationSession.open(
+        problem_file, {"test.cell_count": plotting(), "test.parameter_echo": Touching}
+    ).evaluate({RADIUS: 450.0}, run_dir, statistics(problem_file))
     assert outcome.candidate.status == "valid" and outcome.summary_path.is_file()
 
 
@@ -516,7 +532,7 @@ def test_a_record_whose_files_are_not_as_made_is_refused(
     value: Any,
     message: str,
 ) -> None:
-    session = EvaluationSession.open(problem_file, [plotting()])
+    session = EvaluationSession.open(problem_file, {"test.cell_count": plotting()})
     data = json.loads(
         session.evaluate(
             {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec)
@@ -532,7 +548,7 @@ def test_a_record_with_an_artifact_name_its_reference_would_split_is_refused(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     # declaring none, the evaluator's names are checked by the record alone
-    session = EvaluationSession.open(problem_file, [cell_count()])
+    session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
     data = json.loads(
         session.evaluate(
             {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec)
@@ -554,7 +570,7 @@ def test_a_blocked_evaluation_has_no_directory_and_no_artifacts(
     tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     simulation.install(monkeypatch, returncode=2)
-    session = EvaluationSession.open(problem_file, [plotting()])
+    session = EvaluationSession.open(problem_file, {"test.cell_count": plotting()})
     data = json.loads(
         session.evaluate(
             {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec)
@@ -581,7 +597,7 @@ def test_a_geometry_changed_between_two_samples_simulates_no_further_and_leaves_
                 copied.write_text(copied.read_text().replace("450.0*mm", "500.0*mm"))
             return super().evaluate()
 
-    session = EvaluationSession.open(problem_file, [Editing])
+    session = EvaluationSession.open(problem_file, {"test.cell_count": Editing})
     message = "geometry/compact/det_v1/tracker.xml changed after it was made"
     with pytest.raises(RunError, match=re.escape(message)):
         session.evaluate({RADIUS: 450.0}, run_dir, statistics(session.spec))
@@ -618,7 +634,9 @@ def test_a_diagnostic_that_does_not_succeed_is_recorded_and_leaves_the_candidate
 ) -> None:
     crash_pions(monkeypatch)
     diagnosed(problem_file)
-    session = EvaluationSession.open(problem_file, [cell_count()], judgings=[BY_CELLS])
+    session = EvaluationSession.open(
+        problem_file, {"test.cell_count": cell_count()}, judgings=[BY_CELLS]
+    )
     assert session.diagnostics() == ("pion/test.cell_count",)
     assert session.notice() == (
         "diagnostics (recorded, do not affect the result): pion/test.cell_count; mark an "
@@ -654,7 +672,7 @@ def test_a_standalone_evaluation_has_no_diagnostics(
     # judged by nothing but its workflow, every evaluation counts: pion's crash fails it
     crash_pions(monkeypatch)
     diagnosed(problem_file)
-    session = EvaluationSession.open(problem_file, [cell_count()])
+    session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
     assert (session.diagnostics(), session.notice()) == ((), None)
     code, out, err = evaluate(
         str(problem_file), "--param", f"{RADIUS}=450", "--output", str(tmp_path / "a")
@@ -668,7 +686,9 @@ def test_an_evaluator_marked_required_decides_the_status_on_every_sample_it_meas
 ) -> None:
     crash_pions(monkeypatch)
     diagnosed(problem_file, required=True)
-    session = EvaluationSession.open(problem_file, [cell_count()], judgings=[BY_CELLS])
+    session = EvaluationSession.open(
+        problem_file, {"test.cell_count": cell_count()}, judgings=[BY_CELLS]
+    )
     assert (session.diagnostics(), session.notice()) == ((), None)
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     record = outcome.candidate
@@ -694,7 +714,7 @@ def test_a_stage_supplied_for_a_diagnostic_alone_leaves_the_record_representativ
 
     def evaluated(output: Path) -> Any:
         with EvaluationSession.open(
-            problem_file, [cell_count()], judgings=[BY_CELLS], inputs=supplied
+            problem_file, {"test.cell_count": cell_count()}, judgings=[BY_CELLS], inputs=supplied
         ) as session:
             return session.evaluate({RADIUS: 450.0}, output, statistics(session.spec))
 
@@ -719,7 +739,7 @@ def test_a_done_stage_that_read_other_events_than_its_study_asked_for_is_refused
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, read: int, says: str
 ) -> None:
     # a live session fails a simulation of fewer events: its record may not say it was done
-    with EvaluationSession.open(problem_file, [cell_count()]) as session:
+    with EvaluationSession.open(problem_file, {"test.cell_count": cell_count()}) as session:
         outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         data = json.loads(outcome.summary_path.read_text())
         CheckedRecord.from_summary(session.spec, data)
@@ -734,7 +754,7 @@ def test_a_failed_stage_records_the_events_it_found(
     tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     simulation.install(monkeypatch, events_with([1], [2]))  # 2 of the 3 asked for
-    with EvaluationSession.open(problem_file, [cell_count()]) as session:
+    with EvaluationSession.open(problem_file, {"test.cell_count": cell_count()}) as session:
         outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         data = json.loads(outcome.summary_path.read_text())
         stage = data["samples"]["gamma"]["stages"]["simulation"]

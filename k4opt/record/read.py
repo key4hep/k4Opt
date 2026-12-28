@@ -319,13 +319,10 @@ def _implementations(spec: ProblemSpec, record: Mapping[str, object]) -> dict[st
     declared = {}
     for binding, entry in implementations.items():
         held = _mapping(entry, f"implementation of {binding!r}")
-        name = held.get("name")
-        if not isinstance(name, str) or not name:
-            raise RecordError(f"implementation of {binding!r} names no evaluator: {name!r}")
         named = held.get("class")
         if not isinstance(named, str) or not named:
             raise RecordError(f"implementation of {binding!r} names no class: {named!r}")
-        declared[binding] = Declaration.from_dict(name, entry, RecordError)
+        declared[binding] = Declaration.from_dict(binding, entry, RecordError)
     check_entries(spec, declared, RecordError)
     return declared
 

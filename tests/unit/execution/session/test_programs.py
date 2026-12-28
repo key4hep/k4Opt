@@ -49,7 +49,7 @@ def test_a_session_runs_and_records_the_ddsim_it_found_when_it_opened(
     tmp_path: Path, problem_file: Path, builds: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     first, second = builds
-    with EvaluationSession.open(problem_file, [cell_count()]) as session:
+    with EvaluationSession.open(problem_file, {"test.cell_count": cell_count()}) as session:
         programs = session.identity()["programs"]
         ddsim = dict(programs["ddsim"])
         interpreter = ddsim.pop("interpreter")
@@ -77,7 +77,7 @@ def test_a_ddsim_that_changes_after_the_session_opened_stops_the_next_candidate(
     tmp_path: Path, problem_file: Path, builds: tuple[Path, Path]
 ) -> None:
     first, _ = builds
-    with EvaluationSession.open(problem_file, [cell_count()]) as session:
+    with EvaluationSession.open(problem_file, {"test.cell_count": cell_count()}) as session:
         session.evaluate({RADIUS: 450.0}, tmp_path / "one", statistics(session.spec))
         first.write_text(first.read_text() + "# rebuilt\n")
         with pytest.raises(ProvenanceError, match=r"ddsim: .* changed after the session opened"):
@@ -93,7 +93,7 @@ def test_a_program_not_found_when_the_session_opened_is_not_looked_for_later(
     found = os.environ["PATH"].split(os.pathsep)
     without = [entry for entry in found if not (Path(entry) / "ddsim").exists()]
     monkeypatch.setenv("PATH", os.pathsep.join(without))
-    with EvaluationSession.open(problem_file, [cell_count()]) as session:
+    with EvaluationSession.open(problem_file, {"test.cell_count": cell_count()}) as session:
         assert session.identity()["programs"] == {"ddsim": None}
         session.evaluate({RADIUS: 450.0}, tmp_path / "run", statistics(session.spec))
         # a ddsim on PATH now: the session did not identify it, so no record could name it
@@ -126,7 +126,7 @@ def test_a_program_found_but_not_identified_is_refused_when_the_session_opens(
     if os.access(first, os.R_OK) and first.stat().st_mode & 0o444 == 0:
         pytest.skip("this user reads files without read permission (root)")
     with pytest.raises(ProvenanceError, match="no record could say which program ran"):
-        EvaluationSession.open(problem_file, [cell_count()])
+        EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
 
 
 def test_a_program_is_needed_to_be_ready_only_for_a_stage_that_runs(

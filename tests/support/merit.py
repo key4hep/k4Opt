@@ -7,7 +7,6 @@ from k4opt.evaluation import Evaluator, Results
 
 class Merit(Evaluator):
     name = "test.merit"
-    version = "1"
     significance = Results(metrics={"expected_significance": "1"})
     weight: float
     metrics = {"merit": "1"}
@@ -20,7 +19,6 @@ class Merit(Evaluator):
 
 class Total(Evaluator):
     name = "test.total"
-    version = "1"
     merits = Results(many=True, metrics={"merit": "1"})
     metrics = {"total": "1"}
 

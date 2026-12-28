@@ -280,7 +280,7 @@ def opening(
     opened: list[EvaluationSession] = []
 
     def open_() -> EvaluationSession:
-        session = EvaluationSession.open(problem, [reco_cells()], observe="none")
+        session = EvaluationSession.open(problem, {"test.reco_cells": reco_cells()}, observe="none")
         opened.append(session)
         return session
 

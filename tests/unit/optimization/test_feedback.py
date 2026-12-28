@@ -47,8 +47,8 @@ def partial_problem(write_problem: Callable[..., Path]) -> Path:
     constraint reads, is a diagnostic: valid, whatever ``test.partial`` says."""
     return write_problem(
         evaluators=[
-            {"name": "test.partial", "version": "1", "settings": {"invalid_below": 300.0}},
-            {"name": "test.trade_off", "version": "1"},
+            {"name": "test.partial", "settings": {"invalid_below": 300.0}},
+            {"name": "test.trade_off"},
         ],
         objectives=[("test.partial", "a", "minimize")],
     )

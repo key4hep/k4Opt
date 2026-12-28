@@ -48,7 +48,6 @@ import near
 
 
 class Thing(Evaluator):
-    name, version = "calo.thing", "1"
     events = Events("simulation", hits=Collection("SimCalorimeterHit", default="Hits"))
     layers: int
     cut: float = Setting(0.5, unit="GeV")
@@ -97,7 +96,6 @@ UNITS = {"sum": "GeV", "mean": "GeV", f"{PREFIX}_x": "1"}
 
 
 class Base(Evaluator):
-    version = "2"
     window: float = 2.0
 
     def evaluate(self):
@@ -105,7 +103,6 @@ class Base(Evaluator):
 
 
 class Sum(Base):
-    name = "calo.sum"
     points = Results(many=True, artifacts=("table",))
     metrics = UNITS
 
@@ -114,7 +111,6 @@ class Sum(Base):
 
 
 class Other(Base):
-    name = "calo.other"
     metrics = {"cells": "1"}
 """
 
@@ -287,8 +283,8 @@ def test_the_same_checkout_gives_the_same_bytes(make: Make) -> None:
 
 
 def test_an_evaluator_is_listed_with_what_it_declares(make: Make) -> None:
-    thing = make().entry("evaluators", "calo.thing")
-    assert thing["version"] == "1" and thing["stage"] == "simulation"
+    thing = make().entry("evaluators", "evaluators/thing.py:Thing")
+    assert thing["name"] == "thing" and thing["stage"] == "simulation"
     assert thing["helpers"] == ["evaluators/far.py", "evaluators/near.py"]
     assert thing["collections"] == [
         {"name": "hits", "type": "SimCalorimeterHit", "default": "Hits", "about": None}
@@ -306,8 +302,8 @@ def test_an_evaluator_is_listed_with_what_it_declares(make: Make) -> None:
 
 def test_two_evaluators_of_one_file_that_inherit_from_a_third(make: Make) -> None:
     made = make()
-    found = made.entry("evaluators", "calo.sum")
-    assert (found["version"], found["class"]) == ("2", "Sum")
+    found = made.entry("evaluators", "evaluators/combined.py:Sum")
+    assert (found["name"], found["class"]) == ("Sum", "Sum")  # its file has two
     assert found["roles"][0]["many"] and found["roles"][0]["artifacts"] == ["table"]
     assert [m["name"] for m in found["metrics"]] == ["sum", "mean", "analysis_x"]
     assert found["namesMetrics"] is True  # those of a problem's settings are with its binding
@@ -327,7 +323,7 @@ LABELS = "Detector: [ECAL, Tracker]\nEvents: [Photons]\n"
 
 def test_the_words_of_an_evaluator_come_from_the_file_beside_it(make: Make) -> None:
     made = make({"labels.yaml": LABELS, "evaluators/thing.md": WORDS})
-    thing = made.entry("evaluators", "calo.thing")
+    thing = made.entry("evaluators", "evaluators/thing.py:Thing")
     assert (thing["title"], thing["page"]) == ("A thing", "evaluators/thing.md")
     assert thing["summary"] == "Adds up the energy of all cells."
     assert thing["applies"] == "Any calorimeter,\nat any energy."
@@ -351,7 +347,7 @@ def test_the_words_of_an_evaluator_come_from_the_file_beside_it(make: Make) -> N
 
 
 def test_an_evaluator_without_words_is_listed_by_its_class(make: Make) -> None:
-    thing = make().entry("evaluators", "calo.thing")
+    thing = make().entry("evaluators", "evaluators/thing.py:Thing")
     assert (thing["title"], thing["page"], thing["summary"]) == ("Thing", None, None)
     assert thing["labels"] == [] and thing["required"] is False
 
@@ -399,7 +395,7 @@ def test_a_problem_says_what_it_is_made_of(make: Make) -> None:
     assert [m["file"] for m in problem["samples"]] == ["samples/s.yaml"] * 2
     assert problem["includes"] == []
     thing, combined = problem["bindings"]
-    assert thing["evaluator"] == "calo.thing" and combined["upstream"] == ["thing"]
+    assert thing["evaluator"] == "evaluators/thing.py:Thing" and combined["upstream"] == ["thing"]
     assert combined["samples"] == ["low", "high"]
 
 
@@ -528,7 +524,7 @@ def test_an_entry_says_since_when_it_is_there(make: Make, tmp_path: Path) -> Non
     made = Made(hub)
     assert made.entry("problems", "problems/copy.yaml")["added"] == "2026-12-10"
     assert made.entry("problems", "problems/named.yaml")["added"] == "2026-12-05"
-    assert made.entry("evaluators", "calo.sum")["added"] == "2026-12-05"
+    assert made.entry("evaluators", "evaluators/combined.py:Sum")["added"] == "2026-12-05"
     assert made.entry("studies", "studies/det/s")["added"] == "2026-12-05"  # its first study file
     assert made.entry("samples", "samples/new.yaml")["added"] is None  # not committed yet
     shallow = tmp_path / "shallow"
@@ -604,7 +600,6 @@ def test_the_commands_parse_and_write_to_directories_of_their_own(make: Make) ->
 @pytest.mark.parametrize(
     ("changes", "said"),
     [
-        ({"evaluators/again.py": EVALUATOR}, ["evaluators/again.py", "evaluators/thing.py"]),
         (
             {"problems/p.yaml": PROBLEM.replace("thing.py:Thing", "gone.py:Thing")},
             ["problems/p.yaml", "evaluators/gone.py does not exist"],
@@ -616,10 +611,6 @@ def test_the_commands_parse_and_write_to_directories_of_their_own(make: Make) ->
         (
             {"studies/det/s/scan.yaml": SCAN.replace("problems/p.yaml", "problems/q.yaml")},
             ["studies/det/s/scan.yaml", "problems/q.yaml"],
-        ),
-        (
-            {"evaluators/thing.py": EVALUATOR.replace('"calo.thing", "1"', '"calo/thing", "1"')},
-            ["evaluators/thing.py", "cannot use the name 'calo/thing'"],
         ),
         ({"studies/top.yaml": SCAN}, ["studies/top.yaml", "a directory of its own"]),
         (
@@ -739,7 +730,7 @@ def test_only_what_git_tracks_is_read(make: Make, capsys: pytest.CaptureFixture[
         ("samples/late.yaml", SAMPLES, ("problems/p.yaml", "samples/s.yaml", "samples/late.yaml")),
         ("data/late.txt", "1",
          ("problems/p.yaml", "{layers: 3}", "{layers: 3, table: data/late.txt}")),
-        ("evaluators/late.py", EVALUATOR.replace("calo.thing", "calo.late"),
+        ("evaluators/late.py", EVALUATOR,
          ("problems/p.yaml", "evaluators/thing.py", "evaluators/late.py")),
         ("strategies/late.py", STRATEGY,
          ("studies/det/s/scan.yaml", "{name: grid}", "{implementation: strategies/late.py:Mine}")),
@@ -886,13 +877,15 @@ def test_a_problem_joined_from_fragments_that_names_its_bindings_itself(cld: Mad
     assert problem["includes"] == ["parameters/cld/geometry.yaml", "parameters/cld/pandora.yaml"]
     assert all("text" in cld.json["files"][path] for path in problem["includes"])
     assert [(b["binding"], b["evaluator"]) for b in problem["bindings"]] == [
-        ("pi0", "pfo.pi0"),
-        ("readout", "ecal.channels"),
+        ("pi0", "evaluators/pfo_pi0.py:PfoPi0"),
+        ("readout", "evaluators/ecal_channels.py:EcalChannels"),
     ]
     cell_size, threshold = problem["parameters"]
     assert cell_size["default"] == {"from": "geometry"}  # never a number that was guessed
     assert threshold["default"] == 0.5
-    assert cld.entry("evaluators", "pfo.pi0")["applies"] is None  # its page does not say
+    assert (
+        cld.entry("evaluators", "evaluators/pfo_pi0.py:PfoPi0")["applies"] is None
+    )  # its page does not say
 
 
 def test_each_problem_run_and_evaluator_has_its_map(make: Make) -> None:
@@ -909,20 +902,22 @@ def test_each_problem_run_and_evaluator_has_its_map(make: Make) -> None:
     assert scan["study"]["optimization"]["fixed"] == {}
     assert check["study"]["optimization"]["fixed"] == {"angle": 50}
     # an evaluator stands alone: with samples of the reader's, and only what it reads from
-    thing = made.entry("evaluators", "calo.thing")["map"]["study"]
-    assert list(thing["problem"]["definition"]["evaluators"]) == ["calo.thing"]
-    total = made.entry("evaluators", "calo.sum")["map"]["study"]["problem"]["definition"]
-    assert sorted(total["evaluators"]) == ["calo.sum", "calo.thing"]
+    thing = made.entry("evaluators", "evaluators/thing.py:Thing")["map"]["study"]
+    assert list(thing["problem"]["definition"]["evaluators"]) == ["thing"]
+    total = made.entry("evaluators", "evaluators/combined.py:Sum")["map"]["study"]["problem"][
+        "definition"
+    ]
+    assert sorted(total["evaluators"]) == ["Sum", "thing"]
     assert [s["title"] for s in total["samples"].values()] == ["Your samples"]
 
 
 @pytest.mark.parametrize(
     ("role", "writer"),
     [
-        ('metrics={"energy": "GeV"}', "calo.thing"),
+        ('metrics={"energy": "GeV"}', "evaluators/thing.py:Thing"),
         ('metrics={"energy": "MeV"}', None),
-        ('metrics={"depth": "mm"}', "calo.zz"),
-        ('metrics={"depth": "mm"}, artifacts=("table",)', "calo.zz"),
+        ('metrics={"depth": "mm"}', "evaluators/zz.py:Thing"),
+        ('metrics={"depth": "mm"}, artifacts=("table",)', "evaluators/zz.py:Thing"),
         ('metrics={"nothing": "1"}, artifacts=("table",)', None),
     ],
 )
@@ -930,7 +925,7 @@ def test_an_evaluator_is_shown_with_one_that_has_what_it_reads(
     make: Make, role: str, writer: str | None
 ) -> None:
     energy = '"energy": "GeV"'
-    other = EVALUATOR.replace("calo.thing", "calo.zz").replace(energy, '"depth": "mm"')
+    other = EVALUATOR.replace(energy, '"depth": "mm"')
     combined = COMBINED.replace('artifacts=("table",)', role)
     problem = PROBLEM.split("  sum:\n")[0]
     study = SCAN.replace(
@@ -945,14 +940,14 @@ def test_an_evaluator_is_shown_with_one_that_has_what_it_reads(
             "studies/det/s/scan.yaml": study,
         }
     )
-    found = made.entry("evaluators", "calo.sum")
+    found = made.entry("evaluators", "evaluators/combined.py:Sum")
     assert [each["evaluator"] for each in found["roles"]] == [writer]
     drawn = found["map"]
     if writer is None:
         assert drawn is None
     else:
         shown = drawn["study"]["problem"]["definition"]["evaluators"]
-        assert sorted(shown) == sorted(["calo.sum", writer])
+        assert sorted(shown) == sorted(["Sum", Path(writer).stem])
 
 
 MERIT = '''"""A merit."""
@@ -961,7 +956,6 @@ from k4opt.evaluation import Evaluator, Events, Results
 
 
 class Merit(Evaluator):
-    name, version = "calo.merit", "1"
     points = Events("simulation")
     of = Results(metrics={"sum": "GeV"})
     metrics = {"sum": "1"}
@@ -973,12 +967,12 @@ class Merit(Evaluator):
 
 def test_an_evaluator_is_shown_with_all_that_one_of_the_candidate_reads(make: Make) -> None:
     made = make({"evaluators/merit.py": MERIT})
-    found = made.entry("evaluators", "calo.merit")
+    found = made.entry("evaluators", "evaluators/merit.py:Merit")
     # it measures a sum too, and is not what it reads
-    assert [each["evaluator"] for each in found["roles"]] == [None, "calo.sum"]
+    assert [each["evaluator"] for each in found["roles"]] == [None, "evaluators/combined.py:Sum"]
     drawn = found["map"]["study"]["problem"]["definition"]
-    assert sorted(drawn["evaluators"]) == ["calo.merit", "calo.sum", "calo.thing"]
-    assert drawn["evaluators"]["calo.merit"]["inputs"]["of"] == [{"evaluator": "calo.sum"}]
+    assert sorted(drawn["evaluators"]) == ["Sum", "merit", "thing"]
+    assert drawn["evaluators"]["merit"]["inputs"]["of"] == [{"evaluator": "Sum"}]
     # each role called points has samples of its own
     assert len(drawn["samples"]) == 2
 
@@ -986,17 +980,19 @@ def test_an_evaluator_is_shown_with_all_that_one_of_the_candidate_reads(make: Ma
 def test_a_map_of_what_reads_no_sample_shows_none(make: Make) -> None:
     merit = MERIT.replace('    points = Events("simulation")\n', "").replace("sum", "cells")
     merit = merit.replace("GeV", "1")
-    made = make({"evaluators/merit.py": merit})  # calo.other counts cells, and reads nothing
-    drawn = made.entry("evaluators", "calo.merit")["map"]
+    made = make({"evaluators/merit.py": merit})  # Other counts cells, and reads nothing
+    drawn = made.entry("evaluators", "evaluators/merit.py:Merit")["map"]
     definition = drawn["study"]["problem"]["definition"]
-    assert sorted(definition["evaluators"]) == ["calo.merit", "calo.other"]
+    assert sorted(definition["evaluators"]) == ["Other", "merit"]
     assert definition["samples"] == {}
     assert not [node for node in drawn["map"]["nodes"] if node.get("sample")]
 
 
 def test_a_role_may_be_called_as_the_sample_that_is_taken_out(make: Make) -> None:
     made = make({"evaluators/merit.py": MERIT.replace("points =", "spare =")})
-    drawn = made.entry("evaluators", "calo.merit")["map"]["study"]["problem"]["definition"]
+    drawn = made.entry("evaluators", "evaluators/merit.py:Merit")["map"]["study"]["problem"][
+        "definition"
+    ]
     assert sorted(s["title"] for s in drawn["samples"].values()) == [
         "Your samples",
         "Your spare sample",
@@ -1004,39 +1000,29 @@ def test_a_role_may_be_called_as_the_sample_that_is_taken_out(make: Make) -> Non
 
 
 def test_evaluators_that_would_read_each_other_have_no_map(make: Make) -> None:
-    other = MERIT.replace("calo.merit", "calo.back").replace(
-        'metrics={"sum": "GeV"}', 'metrics={"x": "1"}'
-    )
+    other = MERIT.replace('metrics={"sum": "GeV"}', 'metrics={"x": "1"}')
     merit = MERIT.replace('metrics = {"sum": "1"}', 'metrics = {"x": "1"}').replace(
         'metrics={"sum": "GeV"}', 'metrics={"y": "1"}'
     )
     other = other.replace('metrics = {"sum": "1"}', 'metrics = {"y": "1"}')
     made = make({"evaluators/merit.py": merit, "evaluators/back.py": other})
-    assert made.entry("evaluators", "calo.merit")["roles"][1]["evaluator"] == "calo.back"
-    assert made.entry("evaluators", "calo.merit")["map"] is None
+    assert (
+        made.entry("evaluators", "evaluators/merit.py:Merit")["roles"][1]["evaluator"]
+        == "evaluators/back.py:Merit"
+    )
+    assert made.entry("evaluators", "evaluators/merit.py:Merit")["map"] is None
 
 
 def test_which_of_two_evaluators_is_meant_is_not_guessed(make: Make) -> None:
-    made = make({"evaluators/zz.py": EVALUATOR.replace("calo.thing", "calo.zz")})
-    (role,) = made.entry("evaluators", "calo.sum")["roles"]
+    made = make({"evaluators/zz.py": EVALUATOR})
+    (role,) = made.entry("evaluators", "evaluators/combined.py:Sum")["roles"]
     assert role["evaluator"] is None
-
-
-@pytest.mark.parametrize("name", ["Photon resolution", "_x", "a/b", "simulation"])
-def test_an_evaluator_whose_name_no_problem_can_use_is_refused(
-    make: Make, name: str, capsys: pytest.CaptureFixture[str]
-) -> None:
-    made = make({"evaluators/zz.py": EVALUATOR.replace("calo.thing", name)})
-    assert made.status == 1
-    assert f"evaluators/zz.py: a problem cannot use the name {name!r}" in capsys.readouterr().err
 
 
 def test_an_evaluator_of_a_stage_no_problem_has_is_refused(
     make: Make, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    changed = EVALUATOR.replace('"calo.thing", "1"', '"calo.zz", "1"').replace(
-        '"simulation"', '"geometry"'
-    )
+    changed = EVALUATOR.replace('"simulation"', '"geometry"')
     assert make({"evaluators/zz.py": changed}).status == 1
     assert "reads the stage 'geometry', which no problem has" in capsys.readouterr().err
 
@@ -1047,7 +1033,6 @@ def test_a_role_of_a_stage_no_problem_has_is_refused(
     combined = (
         "from k4opt.evaluation import Evaluator, Events, Results\n\n\n"
         "class Both(Evaluator):\n"
-        '    name, version = "calo.both", "1"\n'
         '    signal = Events("geometry")\n    of = Results()\n\n'
         "    def evaluate(self):\n"
         "        return {}\n"

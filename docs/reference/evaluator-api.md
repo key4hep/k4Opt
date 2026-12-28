@@ -9,8 +9,6 @@ from k4opt.evaluation import Evaluator, Events, Mean, Setting
 
 
 class CellCount(Evaluator):
-    name = "demo.cell_count"
-    version = "1"
     events = Events("simulation", hits="SimCalorimeterHit")
     metrics = {"ecal.cells": "1"}
 
@@ -26,14 +24,12 @@ class CellCount(Evaluator):
 
 ## Class attributes
 
-An evaluator is a subclass of `Evaluator`. Only `name`, `version` and `evaluate` are required. These
+An evaluator is a subclass of `Evaluator`. Only `evaluate` is required. These
 attributes are plain data on the class. What it reads are its [inputs](#inputs), and every other
 attribute with a type is a [setting](#settings).
 
 | Attribute | Meaning |
 | --- | --- |
-| `name` | The measurement's name, such as `calo.photon`. Recorded with every result. |
-| `version` | The version of what the metrics mean. Change it when their definition changes. |
 | `required` | `True` for a check that should decide whether a candidate is valid, such as one for overlaps. k4OptHub then shows it with `required: true`; k4opt itself goes by the problem file. |
 | `metrics` | Metric → unit (`"1"` for dimensionless). A name holds letters, digits, `.`, `_` and `-`. Every valid result returns all of them, so that all candidates are compared by the same metrics in the same units. |
 | `artifacts` | The names of the files a valid result returns, such as `("histogram",)`. |
@@ -260,8 +256,8 @@ Sampling calorimeters whose readout also records the passive material.
 | the rest | Free: the method, equations, references. |
 
 Types, units, limits and defaults stand in the class alone. The title, the first paragraph and the lines
-of the metrics are recorded when a study starts. Changing the file changes no result, needs no new
-`version` and does not keep a study from resuming. A mistake in it, such as a name the class does not
+of the metrics are recorded when a study starts. Changing the file changes no result
+and does not keep a study from resuming. A mistake in it, such as a name the class does not
 have, is a warning when a study starts and an error in k4OptHub.
 
 Put a text in quotes if it holds `: ` or ` #`, or starts with a special character such as `%` or `*`.

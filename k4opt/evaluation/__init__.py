@@ -13,8 +13,6 @@ Typical use::
     from k4opt.evaluation import Evaluator
 
     class Constant(Evaluator):
-        name = "demo.constant"
-        version = "1"
         metrics = {"answer": "1"}
 
         def evaluate(self):

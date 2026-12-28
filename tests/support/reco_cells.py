@@ -7,7 +7,6 @@ from k4opt.evaluation import Evaluator, Events, Mean
 
 class RecoCells(Evaluator):
     name = "test.reco_cells"
-    version = "1"
     events = Events("reconstruction", hits="SimCalorimeterHit")
     metrics = {"ecal_barrel.mean_hit_cells": "1"}
 

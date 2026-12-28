@@ -94,8 +94,8 @@ export function Prose(props: {
   isInline?: boolean;
   /** Whether it is in a link, which can hold no other. */
   isInLink?: boolean;
-  /** The entries whose names in it lead to them. */
-  names?: ReadonlySet<string>;
+  /** The keys of the entries whose names in it lead to them. */
+  names?: ReadonlyMap<string, string>;
 }) {
   const { text, isInline = false, isInLink = false, names } = props;
   if (isInline) return <Inline text={text} names={names} isInLink={isInLink} />;
@@ -106,7 +106,7 @@ export function Prose(props: {
   ));
 }
 
-function Inline(props: { text: string; names?: ReadonlySet<string>; isInLink?: boolean }) {
+function Inline(props: { text: string; names?: ReadonlyMap<string, string>; isInLink?: boolean }) {
   const { text, names, isInLink } = props;
   const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\(https:\/\/[^)\s]+\))/);
   let at = 0;
@@ -123,9 +123,10 @@ function Inline(props: { text: string; names?: ReadonlySet<string>; isInLink?: b
     if (part.startsWith("`")) {
       const name = part.slice(1, -1);
       const code = <code key={at}>{name}</code>;
-      if (!names?.has(name)) return code;
+      const key = names?.get(name);
+      if (key === undefined) return code;
       return (
-        <a key={at} href={linkToHub({ key: name })} data-key={name}>
+        <a key={at} href={linkToHub({ key })} data-key={key}>
           {code}
         </a>
       );

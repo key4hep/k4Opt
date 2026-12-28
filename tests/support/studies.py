@@ -20,6 +20,7 @@ import pytest
 import yaml
 
 from k4opt.problem import ProblemConfigError
+from tests.support.evaluators import by_name
 from tests.support.geometry import MINI_GEO
 from tests.support.problems import ABOUT, SEED, statistics, study_statistics
 from tests.support.software import VIEW
@@ -241,7 +242,7 @@ def bindings_of(document: Mapping[str, Any], implementations: Any) -> Any:
         return implementations
     evaluators = document.get("evaluators")
     if not isinstance(evaluators, list):
-        return list(implementations)
+        return by_name(*implementations)
     found: dict[str, Any] = {}
     for cls in implementations:
         named = [
@@ -340,7 +341,7 @@ MIXED = {
     250: "feasible",
     400: "feasible",
 }
-TRADE = {"name": "test.trade_off", "version": "1"}
+TRADE = {"name": "test.trade_off"}
 
 
 def mini_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -418,11 +419,10 @@ def nested_study(directory: Path, monkeypatch: pytest.MonkeyPatch, trials: int =
         evaluators=[
             {
                 "name": "test.cell_count",
-                "version": "1",
                 "stage": "simulation",
                 "collections": {"hits": "ECalBarrelCollection"},
             },
-            {"name": "test.candidate_check", "version": "1"},
+            {"name": "test.candidate_check"},
         ],
         objectives=[("test.cell_count", *cells.values())],
     )

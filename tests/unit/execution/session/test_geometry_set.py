@@ -42,7 +42,7 @@ def test_the_record_says_what_set_wrote_apart_from_the_parameters(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     path = with_set(problem_file, SET)
-    with EvaluationSession.open(path, [cell_count()]) as session:
+    with EvaluationSession.open(path, {"test.cell_count": cell_count()}) as session:
         outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         CheckedRecord.from_summary(session.spec, dict(outcome.summary))  # the record holds up
     geometry = summary(tmp_path / "a")["geometry"]
@@ -67,7 +67,7 @@ def test_the_record_says_what_set_wrote_apart_from_the_parameters(
 def test_a_problem_without_set_records_none(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    with EvaluationSession.open(problem_file, [cell_count()]) as session:
+    with EvaluationSession.open(problem_file, {"test.cell_count": cell_count()}) as session:
         session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert "set" not in summary(tmp_path / "a")["geometry"]
 
@@ -89,10 +89,10 @@ def test_a_simulation_is_reused_only_for_the_same_set(
     simulations: int,
 ) -> None:
     first = with_set(problem_file, SET)
-    with EvaluationSession.open(first, [cell_count()]) as session:
+    with EvaluationSession.open(first, {"test.cell_count": cell_count()}) as session:
         session.evaluate({RADIUS: 450.0}, tmp_path / "runs" / "a", statistics(session.spec))
     second = with_set(problem_file, other, title)
-    with EvaluationSession.open(second, [cell_count()]) as session:
+    with EvaluationSession.open(second, {"test.cell_count": cell_count()}) as session:
         session.reuse([tmp_path / "runs"])
         session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
     assert len(fake.calls) == simulations
@@ -118,7 +118,7 @@ def test_a_record_whose_set_is_not_the_problem_s_is_refused(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, tamper: Any, message: str
 ) -> None:
     path = with_set(problem_file, SET)
-    with EvaluationSession.open(path, [cell_count()]) as session:
+    with EvaluationSession.open(path, {"test.cell_count": cell_count()}) as session:
         outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         record = json.loads(json.dumps(outcome.summary))
         tamper(record["geometry"])
@@ -129,7 +129,7 @@ def test_a_record_whose_set_is_not_the_problem_s_is_refused(
 def test_a_record_of_a_problem_without_set_may_not_claim_one(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    with EvaluationSession.open(problem_file, [cell_count()]) as session:
+    with EvaluationSession.open(problem_file, {"test.cell_count": cell_count()}) as session:
         outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         record = json.loads(json.dumps(outcome.summary))
         record["geometry"]["set"] = []
@@ -150,7 +150,9 @@ def test_a_dry_run_shows_what_is_written(
 
     study = load_study(evaluation_study(with_set(problem_file, SET, title)))
     out = io.StringIO()
-    render_preview(preview(study, {RADIUS: 450.0}, implementations=[cell_count()]), out)
+    render_preview(
+        preview(study, {RADIUS: 450.0}, implementations={"test.cell_count": cell_count()}), out
+    )
     text = out.getvalue()
     assert "\x1b" not in text
     assert (
@@ -184,7 +186,7 @@ def test_a_dry_run_shows_each_value_below_its_change(
     shown = preview(
         load_study(evaluation_study(path)),
         {RADIUS: 450.0},
-        implementations=[cell_count()],
+        implementations={"test.cell_count": cell_count()},
     )
     render_preview(shown, out)
     lines = out.getvalue().splitlines()
@@ -194,7 +196,7 @@ def test_a_dry_run_shows_each_value_below_its_change(
     assert lines[world + 2] == f"    6100*mm -> {SET['world_side']}"
     assert lines[idle + 1].startswith("  constants.ExtraConstant (")
     assert lines[idle + 2].endswith(" -> 3*mm")
-    with EvaluationSession.open(path, [cell_count()]) as session:
+    with EvaluationSession.open(path, {"test.cell_count": cell_count()}) as session:
         warnings = "\n".join(session.warnings)
     assert "geometry.changes[1].set sets constants.ExtraConstant, which no XML file" in warnings
 
@@ -213,7 +215,7 @@ def test_a_constant_that_nothing_uses_is_warned_about(
     path.write_text(yaml.safe_dump(doc), encoding="utf-8")
 
     def warned(problem: Path) -> list[str]:
-        with EvaluationSession.open(problem, [cell_count()]) as session:
+        with EvaluationSession.open(problem, {"test.cell_count": cell_count()}) as session:
             return [w for w in session.warnings if "no XML file of the geometry uses" in w]
 
     (warning,) = warned(path)

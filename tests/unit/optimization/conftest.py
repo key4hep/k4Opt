@@ -55,7 +55,7 @@ def problem_document(
     """A problem measured by ``test.trade_off`` unless it says otherwise. An objective is
     ``(metric, direction)``, or ``(evaluator, metric, direction)`` for a problem
     of several evaluators."""
-    evaluators = evaluators or [{"name": "test.trade_off", "version": "1"}]
+    evaluators = evaluators or [{"name": "test.trade_off"}]
     parameter = copy.deepcopy(parameter) or {
         "targets": {"geometry": "Study_radius"},
         "type": "continuous",
@@ -111,7 +111,6 @@ def sampled_problem(write_problem: Callable[..., Path]) -> Path:
         evaluators=[
             {
                 "name": "test.cell_count",
-                "version": "1",
                 "stage": "simulation",
                 "samples": ["gamma", "pion"],
                 "collections": {"hits": "ECalBarrelCollection"},
@@ -139,14 +138,13 @@ def combined_problem(write_problem: Callable[..., Path]) -> Path:
     """``test.yields`` on a signal sample, ``sig`` (photons), and a background, ``bkg`` (pions),
     of 2 events each, combined by ``test.toy_significance`` as ``significance``, whose expected
     significance is the objective; a test installs the fake ddsim."""
-    yields = {"name": "test.yields", "version": "1", "stage": "simulation"}
+    yields = {"name": "test.yields", "stage": "simulation"}
     path = write_problem(
         evaluators=[
             yields | {"samples": ["sig", "bkg"], "collections": {"hits": "ECalBarrelCollection"}},
             {
                 "name": "test.toy_significance",
                 "as": "significance",
-                "version": "1",
                 "inputs": {
                     "signal": {"sample": "sig", "evaluator": "test.yields"},
                     "backgrounds": {"sample": "bkg", "evaluator": "test.yields"},
@@ -169,7 +167,7 @@ def combined_problem(write_problem: Callable[..., Path]) -> Path:
     return path
 
 
-TRADE = {"name": "test.trade_off", "version": "1"}
+TRADE = {"name": "test.trade_off"}
 # what each radius gives, with invalid_below 200, failed_below 150 and the limit a <= 400
 _ENDS = ("feasible", "infeasible", "invalid", "failed")
 OUTCOME = {
@@ -452,7 +450,7 @@ PROBE = """
     from k4opt.evaluation import Evaluator
 
     class Probe(Evaluator):
-        name, version = "test.trade_off", "1"
+        name = "test.trade_off"
         x: float  # the candidate's value, which it sets
         metrics = {"a": "mm", "b": "1/mm"}
 

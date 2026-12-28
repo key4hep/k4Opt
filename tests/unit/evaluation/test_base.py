@@ -34,8 +34,6 @@ from tests.support.simulation import (
 
 
 class Counter(Evaluator):
-    name = "demo.counter"
-    version = "1"
     events = Events("simulation")
     metrics = {"cells": "1", "rms": "mm"}
 
@@ -49,7 +47,7 @@ def test_metrics_are_declared_by_name_with_their_unit() -> None:
 
 def test_no_declared_metrics_is_not_an_empty_declaration() -> None:
     class Free(Evaluator):
-        name, version = "demo.free", "1"
+        pass
 
     assert metric_units(Free) is None
 
@@ -57,7 +55,6 @@ def test_no_declared_metrics_is_not_an_empty_declaration() -> None:
 @pytest.mark.parametrize("unit", [None, "", "  ", 123])
 def test_a_declared_unit_must_be_a_nonblank_string(unit: Any) -> None:
     class Unitless(Evaluator):
-        name, version = "demo.unitless", "1"
         events = Events("simulation")
         metrics = {"energy": unit}
 
@@ -68,7 +65,6 @@ def test_a_declared_unit_must_be_a_nonblank_string(unit: Any) -> None:
 @pytest.mark.parametrize("key", ["", "a/b", ("simulation", "a"), 5])
 def test_a_metric_has_a_plain_name(key: Any) -> None:
     class Odd(Evaluator):
-        name, version = "demo.odd", "1"
         events = Events("simulation")
         metrics = {key: "1"}
 
@@ -92,7 +88,7 @@ def test_invalid_and_fail_end_the_evaluation_whatever_the_evaluator_catches() ->
 
 def test_evaluate_must_be_implemented() -> None:
     class Empty(Evaluator):
-        name, version = "demo.empty", "1"
+        pass
 
     with pytest.raises(NotImplementedError):
         Empty().evaluate()
@@ -102,7 +98,6 @@ def test_evaluate_must_be_implemented() -> None:
 
 
 class Pairing(Evaluator):
-    name, version = "demo.pairing", "1"
     events = Events(
         "simulation",
         hits="SimCalorimeterHit",
@@ -203,7 +198,6 @@ def test_a_collection_type_is_qualified_as_podio_names_it() -> None:
 
 def test_artifacts_are_declared_by_name() -> None:
     class Plotting(Evaluator):
-        name, version = "plot", "1"
         artifacts = ("histogram",)
 
     assert declared_artifacts(Plotting) == ("histogram",)

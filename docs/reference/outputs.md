@@ -53,7 +53,7 @@ The record of one candidate (`"schema": "k4opt.run/1"`). The fields most often n
 | `criteria`, `assessment` | The objectives and constraints it was judged by, and the verdict: values, margins, feasibility. |
 | `samples` | Each stage and evaluation of each sample: status, timing, peak memory, outputs with SHA-256, and the stage's signature (what it was made from). |
 | `geometry` | The geometry's fingerprint and what was changed in it. |
-| `implementations` | Each evaluator: name, version, class and source hash. |
+| `implementations` | Each evaluator: class, source hash and what it declares. |
 | `environment` | The software it ran on, the programs, and the files each stage was observed to read. |
 | `diagnostics`, `warnings` | Evaluations that did not succeed but do not decide the status, and warnings. |
 

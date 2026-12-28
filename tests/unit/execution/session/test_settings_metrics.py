@@ -16,7 +16,7 @@ from k4opt.execution import EvaluationSession
 from k4opt.problem.models import Domain
 from k4opt.record import CheckedRecord
 from tests.support import simulation
-from tests.support.evaluators import cell_count
+from tests.support.evaluators import by_name, cell_count
 from tests.support.problems import statistics
 from tests.unit.execution.session.conftest import RADIUS, judged
 
@@ -28,7 +28,7 @@ def label(energy: float) -> str:
 class AtEnergies(Evaluator):
     """A value at each energy its setting lists, as a resolution at reference energies is."""
 
-    name, version = "test.at_energies", "1"
+    name = "test.at_energies"
     energies: tuple[float, ...] = (10.0,)
     metrics = {"total": "1"}
 
@@ -59,7 +59,9 @@ def test_a_metric_the_settings_declare_can_be_an_objective(
 ) -> None:
     path = with_binding(problem_file)
     judging = judged(path, [objective("at_45p6gev")])
-    with EvaluationSession.open(path, [cell_count(), AtEnergies], judgings=[judging]) as session:
+    with EvaluationSession.open(
+        path, {"test.cell_count": cell_count(), "test.at_energies": AtEnergies}, judgings=[judging]
+    ) as session:
         outcome = session.evaluate(
             {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec), judging=judging
         )
@@ -105,7 +107,11 @@ def test_a_metric_the_settings_do_not_declare_is_refused(
     path = with_binding(problem_file)
     judging = judged(path, [objective("at_99gev")])
     with pytest.raises(EvaluationContractError, match=r"does not measure at_99gev"):
-        EvaluationSession.open(path, [cell_count(), AtEnergies], judgings=[judging])
+        EvaluationSession.open(
+            path,
+            {"test.cell_count": cell_count(), "test.at_energies": AtEnergies},
+            judgings=[judging],
+        )
 
 
 def test_extra_metrics_may_not_declare_a_metric_again(
@@ -117,7 +123,7 @@ def test_extra_metrics_may_not_declare_a_metric_again(
 
     path = with_binding(problem_file)
     with pytest.raises(EvaluationContractError, match=r"total, which metrics has already"):
-        EvaluationSession.open(path, [cell_count(), Twice])
+        EvaluationSession.open(path, {"test.cell_count": cell_count(), "test.at_energies": Twice})
 
 
 def test_a_mistake_in_extra_metrics_or_check_says_where_it_is(
@@ -140,13 +146,19 @@ def test_a_mistake_in_extra_metrics_or_check_says_where_it_is(
     path = with_binding(problem_file)
     said = rf"Misspelt\.extra_metrics\(\) failed: AttributeError: .* 'energy' {here}"
     with pytest.raises(EvaluationContractError, match=said):
-        EvaluationSession.open(path, [cell_count(), Misspelt])
+        EvaluationSession.open(
+            path, {"test.cell_count": cell_count(), "test.at_energies": Misspelt}
+        )
     said = rf"GivingUp\.extra_metrics\(\) failed: EvaluationFailed: no table {here}"
     with pytest.raises(EvaluationContractError, match=said):
-        EvaluationSession.open(path, [cell_count(), GivingUp])
+        EvaluationSession.open(
+            path, {"test.cell_count": cell_count(), "test.at_energies": GivingUp}
+        )
     said = rf"evaluator 'test\.at_energies': check\(\) failed: AttributeError: .* 'energy' {here}"
     with (
-        EvaluationSession.open(path, [cell_count(), Unchecked]) as session,
+        EvaluationSession.open(
+            path, {"test.cell_count": cell_count(), "test.at_energies": Unchecked}
+        ) as session,
         pytest.raises(EvaluationContractError, match=said),
     ):
         session.evaluate({RADIUS: 450.0}, tmp_path / "run", statistics(session.spec))
@@ -156,7 +168,7 @@ class Length(Evaluator):
     """A length of 10 mm, reported in the unit its setting asks for: a unit that extra_metrics
     reads."""
 
-    name, version = "test.length", "1"
+    name = "test.length"
     unit: str = "mm"
 
     def extra_metrics(self) -> Any:
@@ -213,7 +225,9 @@ def test_metrics_that_would_change_from_candidate_to_candidate_are_refused_at_th
         "parameters.length_unit sets: every candidate must be measured by the same metrics"
     )
     with pytest.raises(EvaluationContractError, match=said):
-        EvaluationSession.open(problem_file, [cell_count(), evaluator])
+        EvaluationSession.open(
+            problem_file, {"test.cell_count": cell_count(), "test.length": evaluator}
+        )
 
 
 def test_a_parameter_may_set_what_extra_metrics_does_not_read(
@@ -229,7 +243,9 @@ def test_a_parameter_may_set_what_extra_metrics_does_not_read(
         "targets": {"evaluators": {"test.at_energies": "scale"}},
     }
     path.write_text(yaml.safe_dump(doc), encoding="utf-8")
-    with EvaluationSession.open(path, [cell_count(), Scaled]) as session:
+    with EvaluationSession.open(
+        path, {"test.cell_count": cell_count(), "test.at_energies": Scaled}
+    ) as session:
         outcome = session.evaluate(
             {RADIUS: 450.0, "scale": 2.0}, tmp_path / "a", statistics(session.spec)
         )
@@ -250,7 +266,7 @@ def test_a_study_that_would_go_beyond_a_limit_does_not_start(
         "targets": {"evaluators": {"test.at_energies": "scale"}},
     }
     path.write_text(yaml.safe_dump(doc), encoding="utf-8")
-    classes = [cell_count(), Limited]
+    classes = by_name(cell_count(), Limited)
     said = (
         r"parameters\.scale: the study tries 0\.0 cm, but of evaluator 'test\.at_energies' "
         r"settings\.scale must be above 0 mm, got 0\.0"
@@ -271,7 +287,7 @@ def test_an_integer_range_must_hold_only_what_a_literal_lists(problem_file: Path
         "targets": {"evaluators": {"test.at_energies": "layers"}},
     }
     path.write_text(yaml.safe_dump(doc), encoding="utf-8")
-    classes = [cell_count(), Listed]
+    classes = by_name(cell_count(), Listed)
     with pytest.raises(EvaluationContractError, match=r"tries 3, but .* must be one of 1, 2, 4"):
         EvaluationSession.open(path, classes, domains={"layers": Domain(range=(1, 4))})
     for domain in (Domain(range=(1, 2)), Domain(values=(1, 4))):
@@ -290,7 +306,7 @@ def test_a_value_a_study_does_not_search_must_be_one_the_setting_takes(problem_f
         "targets": {"evaluators": {"test.at_energies": "layers"}},
     }
     path.write_text(yaml.safe_dump(doc), encoding="utf-8")
-    classes = [cell_count(), Layered]
+    classes = by_name(cell_count(), Layered)
     domains = {RADIUS: Domain(range=(400.0, 500.0))}
     said = r"parameters\.layers: the study keeps it at 0, but .* must be at least 1, got 0"
     for fixed in ({}, {"layers": 0}):  # by its default, or as the study says

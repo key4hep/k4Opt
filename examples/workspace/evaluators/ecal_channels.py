@@ -10,7 +10,6 @@ from k4opt.evaluation import Evaluator, Setting
 
 
 class EcalChannels(Evaluator):
-    name, version = "ecal.channels", "1"
     layers: int = Setting(min=1)
     radius: float = Setting(unit="mm", above=0)
     length: float = Setting(unit="mm", above=0)

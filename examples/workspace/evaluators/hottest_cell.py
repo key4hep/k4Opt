@@ -8,8 +8,6 @@ from k4opt.evaluation import Evaluator, Events, Mean
 
 
 class HottestCell(Evaluator):
-    name = "calo.hottest_cell"
-    version = "1"
     events = Events("simulation", hits="SimCalorimeterHit")
     metrics = {"ecal_barrel.hottest_cell_fraction": "1"}
 

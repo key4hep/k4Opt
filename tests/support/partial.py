@@ -8,7 +8,6 @@ from k4opt.evaluation import Evaluator, Value
 
 class Partial(Evaluator):
     name = "test.partial"
-    version = "1"
     x: float
     invalid_below: float = 0.0
     metrics = {"a": "mm", "b": "1/mm", "hits": "1"}

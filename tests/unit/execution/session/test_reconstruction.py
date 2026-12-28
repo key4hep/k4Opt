@@ -62,7 +62,9 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> simulation.FakeDdsim:
 
 
 def evaluate(problem: Path, output: Path, **changes: Any) -> Any:
-    return run_candidate(problem, [f"{RADIUS}=450"], output, evaluators=[reco_cells()], **changes)
+    return run_candidate(
+        problem, [f"{RADIUS}=450"], output, evaluators={"test.reco_cells": reco_cells()}, **changes
+    )
 
 
 def test_the_reconstruction_runs_on_the_candidate_s_geometry_and_simulation(
@@ -116,7 +118,7 @@ def test_a_reconstruction_draws_new_random_numbers_for_a_replicate(
     tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     # every reconstruction is seeded, from the study's seed: the job's own random numbers too
-    with EvaluationSession.open(reco_file, [reco_cells()]) as session:
+    with EvaluationSession.open(reco_file, {"test.reco_cells": reco_cells()}) as session:
         for name, replicate in (("a", 0), ("b", 1)):
             outcome = session.evaluate(
                 {RADIUS: 450.0}, tmp_path / name, statistics(session.spec), replicate=replicate
@@ -135,7 +137,7 @@ def test_a_reconstruction_draws_new_random_numbers_for_a_replicate(
 def test_the_session_identifies_every_file_of_the_job_s_directory(
     reco_file: Path, fake: simulation.FakeDdsim, job: Path
 ) -> None:
-    with EvaluationSession.open(reco_file, [reco_cells()]) as session:
+    with EvaluationSession.open(reco_file, {"test.reco_cells": reco_cells()}) as session:
         inputs = session.identity()["inputs"]
         label = "samples.gamma.reconstruction.directory/PandoraSettingsCLD/Likelihood.xml"
         assert inputs[label]["bytes"] == len("<data/>\n")
@@ -404,7 +406,7 @@ def test_the_variable_that_names_a_job_s_directory_stops_a_session_when_it_chang
     doc = yaml.safe_load(reco_file.read_text())
     doc["samples"]["gamma"]["reconstruction"]["directory"] = "$K4OPT_TEST_CONFIG/CLDConfig"
     reco_file.write_text(yaml.safe_dump(doc))
-    with EvaluationSession.open(reco_file, [reco_cells()]) as session:
+    with EvaluationSession.open(reco_file, {"test.reco_cells": reco_cells()}) as session:
         outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "run", statistics(session.spec))
         assert outcome.candidate.status == "valid"
         # the variable points elsewhere now: no candidate runs in another environment
@@ -431,7 +433,7 @@ def test_a_candidate_whose_value_the_job_does_not_take_is_rejected_before_anythi
     }
     reco_file.write_text(yaml.safe_dump(doc))
     install_k4run(monkeypatch, refuse_args={"--cms=250": "argument --cms: invalid choice: '250'"})
-    with EvaluationSession.open(reco_file, [reco_cells()]) as session:
+    with EvaluationSession.open(reco_file, {"test.reco_cells": reco_cells()}) as session:
         rejected = session.evaluate(
             {RADIUS: 450.0, "cms": 250}, tmp_path / "a", statistics(session.spec)
         )
@@ -464,7 +466,7 @@ def test_a_standalone_session_tries_the_job_with_each_candidate_s_values_not_the
     }
     reco_file.write_text(yaml.safe_dump(doc))
     install_k4run(monkeypatch, refuse_args={"--cms=250": "argument --cms: invalid choice: '250'"})
-    with EvaluationSession.open(reco_file, [reco_cells()]) as session:
+    with EvaluationSession.open(reco_file, {"test.reco_cells": reco_cells()}) as session:
         outcome = session.evaluate({"cms": 240}, tmp_path / "a", statistics(session.spec))
         assert not isinstance(outcome, Rejected) and outcome.candidate.status == "valid"
         rejected = session.evaluate({}, tmp_path / "b", statistics(session.spec))
@@ -483,7 +485,7 @@ def test_a_parameter_reaches_a_key_of_a_map_and_the_record_says_what_it_varied(
     }
     reco_file.write_text(yaml.safe_dump(doc))
     install_k4run(monkeypatch)
-    with EvaluationSession.open(reco_file, [reco_cells()]) as session:
+    with EvaluationSession.open(reco_file, {"test.reco_cells": reco_cells()}) as session:
         for name, cut in (("a", 0.5), ("b", 2.0)):
             outcome = session.evaluate(
                 {RADIUS: 450.0, "cut": cut}, tmp_path / name, statistics(session.spec)
@@ -510,7 +512,7 @@ def test_a_reconstruction_of_a_simulation_made_again_otherwise_is_not_reused(
     """Two simulations of one signature need not be one file (a program that is not deterministic,
     an output made again after the first went): a reconstruction is made from the file it reads,
     so that of another file runs again, however alike the simulations were made."""
-    with EvaluationSession.open(reco_file, [reco_cells()]) as session:
+    with EvaluationSession.open(reco_file, {"test.reco_cells": reco_cells()}) as session:
         session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         a = json.loads((tmp_path / "a" / SUMMARY_NAME).read_text())["samples"]["gamma"]["stages"]
         (tmp_path / "a" / a["simulation"]["outputs"]["events"]["path"]).unlink()
@@ -533,7 +535,7 @@ def test_a_reconstruction_of_a_simulation_made_again_otherwise_is_not_reused(
 def test_a_reconstruction_of_a_reused_simulation_is_reused_too(
     tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    with EvaluationSession.open(reco_file, [reco_cells()]) as session:
+    with EvaluationSession.open(reco_file, {"test.reco_cells": reco_cells()}) as session:
         session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         second = session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
         CheckedRecord.from_summary(session.spec, dict(second.summary))
@@ -552,7 +554,7 @@ def test_the_data_a_job_reads_is_passed_and_identified_and_a_change_is_caught(
     doc = yaml.safe_load(reco_file.read_text())
     doc["samples"]["gamma"]["reconstruction"]["data"] = {"dataFolder": f"{calibration}/"}
     reco_file.write_text(yaml.safe_dump(doc))
-    with EvaluationSession.open(reco_file, [reco_cells()]) as session:
+    with EvaluationSession.open(reco_file, {"test.reco_cells": reco_cells()}) as session:
         label = "samples.gamma.reconstruction.data.dataFolder/noise.root"
         assert session.identity()["inputs"][label]["bytes"] == len("noise")
         outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "run", statistics(session.spec))
@@ -575,12 +577,12 @@ def test_missing_data_and_a_job_s_link_loop_are_refused_when_the_session_opens(
     with pytest.raises(
         EvaluationContractError, match=r"reconstruction\.data\.dataFolder: .* is no"
     ):
-        EvaluationSession.open(reco_file, [reco_cells()])
+        EvaluationSession.open(reco_file, {"test.reco_cells": reco_cells()})
     del doc["samples"]["gamma"]["reconstruction"]["data"]
     reco_file.write_text(yaml.safe_dump(doc))
     (job / "loop").symlink_to(".")
     with pytest.raises(EvaluationContractError, match="is a link to a directory it lies in"):
-        EvaluationSession.open(reco_file, [reco_cells()])
+        EvaluationSession.open(reco_file, {"test.reco_cells": reco_cells()})
 
 
 @pytest.mark.parametrize("where", ["data", "job"])
@@ -592,7 +594,7 @@ def test_a_file_added_to_a_directory_the_job_reads_stops_the_next_candidate(
     doc = yaml.safe_load(reco_file.read_text())
     doc["samples"]["gamma"]["reconstruction"]["data"] = {"dataFolder": f"{calibration}/"}
     reco_file.write_text(yaml.safe_dump(doc))
-    with EvaluationSession.open(reco_file, [reco_cells()]) as session:
+    with EvaluationSession.open(reco_file, {"test.reco_cells": reco_cells()}) as session:
         assert (
             session.evaluate(
                 {RADIUS: 450.0}, tmp_path / "run", statistics(session.spec)
@@ -619,7 +621,7 @@ def test_a_link_in_the_job_s_directory_that_leads_nowhere_is_refused_when_the_se
 ) -> None:
     (job / "PandoraSettingsCLD" / "old.xml").symlink_to(tmp_path / "removed.xml")
     with pytest.raises(EvaluationContractError, match=r"old\.xml is a link to .*which does not"):
-        EvaluationSession.open(reco_file, [reco_cells()])
+        EvaluationSession.open(reco_file, {"test.reco_cells": reco_cells()})
 
 
 def test_the_same_job_in_another_directory_makes_the_same_reconstruction(
@@ -627,7 +629,7 @@ def test_the_same_job_in_another_directory_makes_the_same_reconstruction(
 ) -> None:
     # it runs from a copy: where its files were never reaches it, so it is signed by them
     def signature(output: Path) -> str:
-        with EvaluationSession.open(reco_file, [reco_cells()]) as session:
+        with EvaluationSession.open(reco_file, {"test.reco_cells": reco_cells()}) as session:
             outcome = session.evaluate({RADIUS: 450.0}, output, statistics(session.spec))
         assert outcome.candidate.status == "valid"
         reco = outcome.summary["samples"]["gamma"]["stages"]["reconstruction"]  # type: ignore[index]

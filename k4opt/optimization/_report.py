@@ -143,9 +143,7 @@ def render_outcome(outcome: RunOutcome, out: TextIO) -> None:
         record = candidate.results[task.id].record
         assert record is not None  # every evaluation has one, a blocked one too
         result = record.result
-        name = f"{record.evaluator_name} {record.evaluator_version}"
-        if task.id.name != record.evaluator_name:
-            name = f"{task.id.name} ({name})"
+        name = task.id.name
         if task.id.sample is not None:
             name = f"{name} on {task.id.sample}"
         print(f"evaluator:   {name}: {result.status}", file=out)

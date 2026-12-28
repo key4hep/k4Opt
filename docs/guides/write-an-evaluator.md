@@ -11,8 +11,6 @@ the readout.
 --8<-- "examples/workspace/evaluators/hottest_cell.py:7:"
 ```
 
-- `name` and `version` identify the measurement. Change the version when the definition of a
-  metric changes, so that results of the two definitions are never mixed up.
 - `events = Events("simulation", hits=...)` is what it reads: the simulated events of a sample, and
   of each event the hits. k4opt runs the simulation first; the evaluator never starts ddsim itself.
   The problem says what the collection of hits is called, so the same code serves other detectors.

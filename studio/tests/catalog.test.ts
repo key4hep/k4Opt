@@ -55,7 +55,7 @@ const RECONSTRUCTED = made("Photon pairs", {
   authors: ["Chloé Müller"],
   samples: gun("pi0", "50 GeV π⁰"),
   objectives: [measured("Pairs resolved", "pi0_50gev/pi0/pi0.resolved")],
-  evaluators: [{ binding: "pi0", name: "pfo.pi0", class: "PfoPi0" }],
+  evaluators: [{ binding: "pi0", class: "PfoPi0" }],
   parameters: [
     { name: "ecal_cell_size", title: "ECAL cell size", level: 0 },
     { name: "mip_threshold", title: "Hit threshold", level: 1 },
@@ -82,7 +82,7 @@ const MUONS = made("Drift cells", {
   problem: "drift",
   parameters: [{ name: "radius", title: "Tube radius", level: 0 }],
   objectives: [measured("Position resolution")],
-  evaluators: [{ binding: "hits", name: "HitCount", class: "HitCount" }],
+  evaluators: [{ binding: "hits", class: "HitCount" }],
   trials: 24,
 });
 const ELECTRONS = made("Two beams", { samples: gun("e-", "10 GeV e⁻"), trials: 3 });
@@ -106,7 +106,6 @@ describe("a search", () => {
     ["2026-04-08", ["Inclined plates"]],
     ["mip_threshold", ["Photon pairs"]], // of a level below
     ["muller", ["Photon pairs"]],
-    ["pfo.pi0", ["Photon pairs"]],
     ["PfoPi0", ["Photon pairs"]],
     ["hit count", ["Drift cells"]],
     ["compass", ["Drift cells"]],
@@ -163,7 +162,7 @@ describe("a search", () => {
   it("says which building block it found, where the card does not", () => {
     const [pairs] = ALL;
     if (!pairs) throw new Error("no study");
-    expect(reasons(pairs, "pfo.pi0")).toEqual([{ kind: "Evaluator", called: "pfo.pi0" }]);
+    expect(reasons(pairs, "PfoPi0")).toEqual([{ kind: "Evaluator", called: "PfoPi0" }]);
     expect(reasons(pairs, "threshold")).toEqual([]); // the card says it
     expect(reasons(pairs, "")).toEqual([]);
     const said = indexed(made("Cells", { topics: ["tracking"] }));
@@ -212,8 +211,8 @@ describe("the suggestions", () => {
   });
 
   it("offer every value of what is named itself", () => {
-    expect(offered("evaluator")).toContain("evaluator pfo.pi0 1");
-    expect(offered("evaluator pfo")).toEqual(["evaluator pfo.pi0 1"]);
+    expect(offered("evaluator")).toContain("evaluator PfoPi0 1");
+    expect(offered("evaluator pfo")).toEqual(["evaluator PfoPi0 1"]);
     expect(offered("evaluators")).toEqual(offered("evaluator"));
     expect(offered("sample e+")).toEqual(["sample e+ 1"]);
     // whichever words name them, those of a facet stand together

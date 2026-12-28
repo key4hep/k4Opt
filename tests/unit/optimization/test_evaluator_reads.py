@@ -34,7 +34,6 @@ TOP = json.loads((HERE / "top.json").read_text())["scale"]
 
 class Probe(Evaluator):
     name = "test.trade_off"
-    version = "1"
     x: float
     invalid_below: float = 0.0
     failed_below: float = 0.0
@@ -137,7 +136,6 @@ sys.path.append(str(Path(__file__).parents[1] / "common"))
 
 class Probe(Evaluator):
     name = "test.trade_off"
-    version = "1"
     x: float
     invalid_below: float = 0.0
     failed_below: float = 0.0
@@ -277,7 +275,6 @@ def change(new):  # as someone else would
 
 class Probe(Evaluator):
     name = "test.trade_off"
-    version = "1"
     x: float
     invalid_below: float = 0.0
     failed_below: float = 0.0

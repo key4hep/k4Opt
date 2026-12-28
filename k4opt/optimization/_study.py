@@ -113,8 +113,6 @@ PORTABLE: Mapping[str, _Kept] = {
     "inputs": {"*": {"bytes": True, "sha256": True}},
     "implementations": {
         "*": {
-            "name": True,
-            "version": True,
             "class": True,
             "description": True,
             "stage": True,

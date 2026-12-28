@@ -218,9 +218,12 @@ export function search(entries: Indexed[], query: string): Found[] {
   const words = wordsOf(query);
   if (query.trim() === "") return entries.map((each) => ({ ...each, why: null }));
   if (words.length === 0) return [];
+  const wanted = query.trim().toLowerCase();
   const found: { score: number; found: Found }[] = [];
   for (const each of entries) {
-    let score = each.entry.key.toLowerCase() === query.trim().toLowerCase() ? 1000 : 0;
+    const { entry } = each;
+    const names = entry.kind === "evaluator" ? [entry.key, entry.name, entry.class] : [entry.key];
+    let score = names.some((name) => name.toLowerCase() === wanted) ? 1000 : 0;
     let why: string | null = null;
     let isFound = true;
     for (const word of words) {

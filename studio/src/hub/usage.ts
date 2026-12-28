@@ -49,7 +49,7 @@ export const nameInYaml = (name: string) =>
 
 /** `evaluator` among the `evaluators` of a problem. */
 export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
-  const { key, file, stage, collections, roles, settings } = evaluator;
+  const { key, name, stage, collections, roles, settings } = evaluator;
   const blanks: Blank[] = [];
   const reads: Evaluator[] = [];
   const blank = (
@@ -100,10 +100,10 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
         : []),
     ].join(" and ");
     const about = needs === "" ? "The evaluator to combine" : `An evaluator that ${needs}`;
-    return `evaluator: ${writer ? nameInYaml(writer.key) : blank("roles", `${name}: evaluator`, "an evaluator", about, "name of an evaluator")}`;
+    return `evaluator: ${writer ? nameInYaml(writer.name) : blank("roles", `${name}: evaluator`, "an evaluator", about, "name of an evaluator")}`;
   };
   const lines = [
-    `implementation: ${file}:${evaluator.class}`,
+    `implementation: ${key}`,
     ...(evaluator.required ? ["required: true"] : []),
     ...(stage === null ? [] : [samples()]),
     ...mapping(
@@ -153,7 +153,7 @@ export function usageOf(hub: Hub, evaluator: Evaluator): Usage {
     ),
   ];
   return {
-    text: `${mapping(nameInYaml(key), lines)
+    text: `${mapping(nameInYaml(name), lines)
       .map((line) => `  ${line}`)
       .join("\n")}\n`,
     blanks,

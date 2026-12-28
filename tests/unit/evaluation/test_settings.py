@@ -26,8 +26,6 @@ from k4opt.evaluation import (
 
 
 class Tuned(Evaluator):
-    name, version = "demo.tuned", "1"
-
     threshold: float = Setting(unit="GeV", min=0)
     layers: int
     scale: float = 1
@@ -104,7 +102,6 @@ def test_a_setting_without_a_default_must_be_given_unless_a_parameter_sets_it() 
 @pytest.mark.parametrize("blank", ["", "  "])
 def test_a_required_text_cannot_be_blank_but_an_optional_one_can(blank: str) -> None:
     class Named(Evaluator):
-        name, version = "demo.named", "1"
         tree: str
         label: str = "x"
 
@@ -168,7 +165,7 @@ def test_an_angle_may_be_given_in_degrees_and_a_time_in_any_unit() -> None:
 
 def declaring(**attributes: Any) -> type[Evaluator]:
     """A class with these settings, each ``(type, default)`` or a type."""
-    body: dict[str, Any] = {"name": "demo.odd", "version": "1", "__annotations__": {}}
+    body: dict[str, Any] = {"name": "demo.odd", "__annotations__": {}}
     for name, each in attributes.items():
         kind, *default = each if isinstance(each, tuple) else (each,)
         body["__annotations__"][name] = kind
@@ -257,7 +254,7 @@ def test_types_written_as_text_are_read_too(tmp_path: Path) -> None:
         "from __future__ import annotations\n"
         "from k4opt.evaluation import Evaluator, Setting\n\n\n"
         "class Postponed(Evaluator):\n"
-        '    name, version = "demo.postponed", "1"\n'
+        '    name = "demo.postponed"\n'
         '    x: float = Setting(unit="mm")\n\n'
         "    def evaluate(self):\n"
         "        return {}\n"
@@ -440,7 +437,7 @@ def test_the_class_has_no_value_of_a_setting() -> None:
 
 
 def test_check_must_be_a_method() -> None:
-    its = {"name": "demo.x", "version": "1", "evaluate": lambda self: {}, "check": True}
+    its = {"name": "demo.x", "evaluate": lambda self: {}, "check": True}
     with pytest.raises(EvaluationContractError, match=r"Odd\.check must be a method"):
         check_class(type("Odd", (Evaluator,), its))
 
@@ -448,7 +445,7 @@ def test_check_must_be_a_method() -> None:
 @pytest.mark.parametrize("method", ["evaluate", "check", "extra_metrics"])
 @pytest.mark.parametrize("kind", [classmethod, staticmethod])
 def test_a_method_that_would_not_see_the_settings_is_refused(method: str, kind: Any) -> None:
-    its = {"name": "demo.blind", "version": "1", "evaluate": lambda self: {}}
+    its = {"name": "demo.blind", "evaluate": lambda self: {}}
     blind = type("Blind", (Evaluator,), its | {method: kind(lambda *_: {})})
     said = rf"Blind\.{method} would not see the settings.*remove the @{kind.__name__}"
     with pytest.raises(EvaluationContractError, match=said):
@@ -476,7 +473,7 @@ def test_a_base_that_keeps_k4opt_from_its_subclasses_is_refused() -> None:
         def __init_subclass__(cls) -> None:
             pass
 
-    its = {"name": "demo.x", "version": "1", "evaluate": lambda self: {}}
+    its = {"name": "demo.x", "evaluate": lambda self: {}}
     with pytest.raises(EvaluationContractError, match=r"must call super\(\)\.__init_subclass__"):
         check_class(type("Listed", (Registry,), its))
 
@@ -484,7 +481,6 @@ def test_a_base_that_keeps_k4opt_from_its_subclasses_is_refused() -> None:
 def test_an_evaluator_is_no_dataclass_of_its_own() -> None:
     @dataclasses.dataclass
     class Again(Evaluator):
-        name, version = "demo.again", "1"
         cut: float = Setting(unit="GeV", above=0)
 
         def evaluate(self) -> Any:

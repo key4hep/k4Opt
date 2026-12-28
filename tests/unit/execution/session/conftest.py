@@ -26,6 +26,7 @@ from tests.support import simulation
 from tests.support.evaluators import (
     CELL_COUNT,
     Log,
+    by_name,
     cell_count,
     toy_significance,
     yields,
@@ -56,7 +57,7 @@ def run_candidate(
     evaluator unless the test passes ``evaluators`` of its own (classes, or instances to watch);
     ``inputs`` as ``SAMPLE/STAGE=FILE`` strings. The other ``changes`` are those of
     :func:`k4opt.optimization.evaluate`."""
-    changes["implementations"] = changes.pop("evaluators", [cell_count()])
+    changes["implementations"] = changes.pop("evaluators", by_name(cell_count()))
     study = load_study(evaluation_study(problem, changes.pop("events", None)))
     values = parse_candidate(study.problem, assignments)
     inputs = parse_inputs(changes.pop("inputs", [])) or None  # as k4opt evaluate reads them

@@ -56,8 +56,6 @@ def main_origin(shares):
 
 
 class PfoPi0(Evaluator):
-    name = "pfo.pi0"
-    version = "1"
     # the particle-flow objects the problem names; the generated particles and the links between
     # the two, which CLD's reconstruction writes under these names
     events = Events(

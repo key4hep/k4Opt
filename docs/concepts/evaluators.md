@@ -19,11 +19,12 @@ which a parameter can be bound to. So an evaluator measures what it is given, th
 every candidate, and the same evaluator serves any problem that provides the collections it
 reads.
 
-## Its name and version
+## Which code measured it
 
-`name` and `version` identify what the metrics mean. The record of every result keeps them with a
-hash of the code, so a result can always be traced to the definition that produced it. Change the
-version when the meaning of a metric changes.
+A problem gives each evaluator a name and says which class it is. The record of every result keeps
+both with a hash of the code, so a result can always be traced to the definition that produced it.
+A metric keeps its name when its method improves. Give it another name if it becomes another quantity,
+such as an effective RMS instead of the width of a Gaussian core.
 
 ## Outcomes
 

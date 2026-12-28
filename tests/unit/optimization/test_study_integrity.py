@@ -88,7 +88,7 @@ def run(study: Path | Any, output: Path, **options: Any) -> StudyResults:
 # --- the implementation of a binding ----------------------------------------------------------
 
 
-def test_a_published_study_keeps_the_name_each_binding_s_implementation_declares(
+def test_a_published_study_keeps_what_each_implementation_declares(
     tmp_path: Path,
 ) -> None:
     run(traded(tmp_path), tmp_path / "s")
@@ -96,10 +96,10 @@ def test_a_published_study_keeps_the_name_each_binding_s_implementation_declares
     data = json.loads(study.to_json())
     (entry,) = data["study"]["implementations"].values()
     assert list(data["study"]["implementations"]) == ["trade"]  # by binding ...
-    assert (entry["name"], entry["version"]) == ("test.trade_off", "1")  # ... of what it declares
+    assert entry["class"] == "TradeOff"  # ... of what it declares
     back = StudyResults.from_dict(copy.deepcopy(data))
-    assert back.to_json() == study.to_json()  # the name read back as it was
-    del data["study"]["implementations"]["trade"]["name"]  # part of the study's identity
+    assert back.to_json() == study.to_json()
+    del data["study"]["implementations"]["trade"]["class"]  # part of the study's identity
     with pytest.raises(OptimizationError, match="identity digest is not that of its parts"):
         StudyResults.from_dict(data)
 
@@ -107,12 +107,6 @@ def test_a_published_study_keeps_the_name_each_binding_s_implementation_declares
 @pytest.mark.parametrize(
     ("part", "value", "message"),
     [
-        (
-            "name",
-            "test.other",
-            "evaluator 'trade' declares another evaluator name than the study's",
-        ),
-        ("version", "2", "evaluator 'trade' declares another version than the study's"),
         ("stage", "simulation", "evaluator 'trade' declares another stage than the study's"),
     ],
 )

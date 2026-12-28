@@ -37,7 +37,7 @@ export interface Hub {
 }
 
 interface Item {
-  /** What it is found by: the name an evaluator declares, the path of anything else. */
+  /** What it is found by: the file and class of an evaluator, the path of anything else. */
   key: string;
   title: string;
   /** The day it was added, `YYYY-MM-DD`; `null` if the history does not say. */
@@ -144,6 +144,8 @@ export interface SampleFile extends Item {
 
 export interface Evaluator extends Item {
   kind: "evaluator";
+  /** What a problem may call it. */
+  name: string;
   file: string;
   class: string;
   helpers: string[];
@@ -390,6 +392,7 @@ function evaluator(value: unknown, where: string): Evaluator {
   return {
     kind: "evaluator",
     ...item(held, where),
+    name: text(held.name, `${where}'s name`),
     file: text(held.file, `${where}'s file`),
     class: text(held.class, `${where}'s class`),
     helpers: each(held, "helpers", where, text),

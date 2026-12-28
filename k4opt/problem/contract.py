@@ -28,17 +28,11 @@ def check_entries(
     spec: ProblemSpec, declarations: Mapping[str, Declaration], error: type[K4OptError]
 ) -> None:
     """Each binding of the problem (``declarations``: what its class declares, by binding)
-    declares the version its entry expects, if it expects one, reads the stage it reads, and is
-    given roles exactly if it is a combined evaluator (one that declares roles). Raises
-    ``error``."""
+    reads the stage its entry reads, and is given roles exactly if it is a combined evaluator (one
+    that declares roles). Raises ``error``."""
     for entry in spec.evaluators:
         declaration = declarations[entry.binding]
-        name, version, stage = entry.binding, declaration.version, declaration.stage
-        if entry.version is not None and version != entry.version:
-            raise error(
-                f"evaluator {name!r}: the problem expects version {entry.version!r} of "
-                f"{declaration.name}, but its class declares {version!r}"
-            )
+        name, stage = entry.binding, declaration.stage
         if entry.roles and not declaration.roles:
             fix = "remove inputs: from its entry"
             if stage is not None:
@@ -134,20 +128,20 @@ def check_bindings(
                 undeclared = [key for key in role.metrics if key not in (upstream.metrics or {})]
                 if undeclared:
                     raise error(
-                        f"{at} reads {', '.join(undeclared)} of {item.label}, but {upstream.name} "
+                        f"{at} reads {', '.join(undeclared)} of {item.label}, but {item.evaluator} "
                         f"does not declare {'it' if len(undeclared) == 1 else 'them'}"
                     )
                 for key, unit in role.metrics.items():
                     if (measured_in := (upstream.metrics or {})[key]) != unit:
                         raise error(
-                            f"{at} reads {key} of {item.label} in {unit!r}, but {upstream.name} "
+                            f"{at} reads {key} of {item.label} in {unit!r}, but {item.evaluator} "
                             f"measures it in {measured_in!r}"
                         )
                 absent = [name for name in role.artifacts if name not in (upstream.artifacts or ())]
                 if absent:
                     raise error(
                         f"{at} reads the artifact(s) {', '.join(absent)} of {item.label}, but "
-                        f"{upstream.name} does not declare {'it' if len(absent) == 1 else 'them'}"
+                        f"{item.evaluator} does not declare {'it' if len(absent) == 1 else 'them'}"
                     )
 
 
@@ -184,7 +178,7 @@ def check_measurements(
         if m.unit != unit:
             raise error(
                 f"measurement {m.metric} has unit {m.unit!r} but evaluator "
-                f"{declaration.name!r} declares {unit!r}"
+                f"{task.name!r} declares {unit!r}"
             )
     if status is not Status.VALID:
         return

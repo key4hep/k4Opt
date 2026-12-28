@@ -211,8 +211,8 @@ def test_values_keep_their_units_and_uncertainties_and_trials_their_recorded_tim
     reads = {"stage": "simulation", "collections": {"hits": COLLECTION}}
     problem = write_problem(
         evaluators=[
-            {"name": "test.cell_count", "version": "1"} | reads,
-            {"name": "test.hit_energy", "version": "1"} | reads,
+            {"name": "test.cell_count"} | reads,
+            {"name": "test.hit_energy"} | reads,
         ],
         objectives=[
             ("test.cell_count", "ecal_barrel.mean_hit_cells", "minimize"),
@@ -308,7 +308,7 @@ BROKEN = """
     from k4opt.evaluation import Evaluator
 
     class Probe(Evaluator):
-        name, version = "test.trade_off", "1"
+        name = "test.trade_off"
         x: float  # the candidate's value, which it sets
         metrics = {"a": "mm", "b": "1/mm"}
 
@@ -537,7 +537,7 @@ def test_a_replicate_of_the_trials_candidate_does_not_stand_in_for_its_record(
     replicated = tmp_path / "replicate"
     study = load_study(sampled_problem.with_name(f"{sampled_problem.stem}.study.yaml"))
     with EvaluationSession.open(
-        study.problem_path, [cell_count()], judgings=study.judgings
+        study.problem_path, {"test.cell_count": cell_count()}, judgings=study.judgings
     ) as session:
         outcome = session.evaluate(
             params,

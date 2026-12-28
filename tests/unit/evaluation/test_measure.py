@@ -30,7 +30,6 @@ from tests.support import simulation
 
 
 class Cells(Evaluator):
-    name, version = "demo.cells", "1"
     events = Events("simulation", hits="SimCalorimeterHit")
     cut: float = Setting(1.0, unit="MeV", min=0)
     metrics = {"cells": "1"}
@@ -130,7 +129,6 @@ def test_what_is_given_is_checked_as_in_a_study(given: dict[str, Any], message: 
 
 
 class Score(Evaluator):
-    name, version = "demo.score", "1"
     points = Events("simulation", many=True)
     widths = Results(metrics={"width": "mm"}, artifacts=("shape",), many=True)
     cost = Results(metrics={"price": "1"})
@@ -179,7 +177,6 @@ def test_every_kind_of_input_can_be_given(tmp_path: Path) -> None:
 
 
 class Ratio(Evaluator):
-    name, version = "demo.ratio", "1"
     cells = Results(metrics={"cells": "1"}, many=True)
     metrics = {"ratio": "1"}
 
@@ -224,7 +221,6 @@ def test_events_are_a_file_or_a_list_of_events(given: Any) -> None:
 
 def test_what_only_a_study_would_notice_is_raised() -> None:
     class Late(Evaluator):
-        name, version = "demo.late", "1"
         metrics = {"n": "1"}
 
         def evaluate(self) -> Any:
@@ -264,7 +260,6 @@ def test_a_result_without_a_declared_metric_is_refused() -> None:
 
 def test_the_files_of_a_result_are_those_the_class_declares(tmp_path: Path) -> None:
     class Lost(Evaluator):
-        name, version = "demo.lost", "1"
         kind: str
         metrics = {"n": "1"}
         artifacts = ("table",)
@@ -288,7 +283,6 @@ def test_the_files_of_a_result_are_those_the_class_declares(tmp_path: Path) -> N
 @pytest.mark.parametrize("where", ["../table", "."])
 def test_the_files_of_a_result_are_in_its_directory(tmp_path: Path, where: str) -> None:
     class Free(Evaluator):  # declares no artifacts
-        name, version = "demo.free", "1"
         path: str
         metrics = {"n": "1"}
 

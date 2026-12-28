@@ -30,11 +30,10 @@ def analysis_problem(write_problem: Callable[..., Path]) -> Path:
         evaluators=[
             {
                 "name": "test.cell_count",
-                "version": "1",
                 "stage": "simulation",
                 "collections": {"hits": "ECalBarrelCollection"},
             },
-            {"name": "test.candidate_check", "version": "1"},
+            {"name": "test.candidate_check"},
         ],
         parameter={"type": "continuous", "range": [1.0, 2.0], "targets": {}},
         objectives=[

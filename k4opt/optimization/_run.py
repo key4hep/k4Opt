@@ -190,7 +190,7 @@ def optimize(
     status: Callable[[str], None] | None = None,
     reuse: Sequence[str | os.PathLike[str]] = (),
     observe: Observation = "files",
-    implementations: Implementations = (),
+    implementations: Implementations | None = None,
 ) -> StudyResults:
     directory = Path(os.path.abspath(Path(output).expanduser()))
     with _opened(
@@ -212,7 +212,7 @@ def check(
     study: StudySpec,
     *,
     trials: int | None = None,
-    implementations: Implementations = (),
+    implementations: Implementations | None = None,
     reuse: Sequence[str | os.PathLike[str]] = (),
     observe: Observation = "files",
     warn: Warn,
@@ -240,7 +240,7 @@ class _Opened:
 def _opened(
     study: StudySpec,
     trials: int | None,
-    implementations: Implementations,
+    implementations: Implementations | None,
     *,
     workers: int | Literal["auto", "inline"] | Batch,
     observe: Observation,

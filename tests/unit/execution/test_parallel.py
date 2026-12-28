@@ -1167,7 +1167,7 @@ def test_a_worker_runs_with_what_the_session_identified_not_what_a_library_set_b
     # ROOT's interpreter sets CLING_PREBUILT_MODULE_PATH so, once the coordinator used it; a
     # session starts one worker when it opens, which refuses another environment than its own
     with set_beneath_python("CLING_PREBUILT_MODULE_PATH", "/cvmfs/root/lib:"):
-        EvaluationSession.open(problem, [cell_count()], workers=2).close()
+        EvaluationSession.open(problem, {"test.cell_count": cell_count()}, workers=2).close()
 
 
 def test_a_worker_whose_evaluator_sets_a_variable_when_imported_refuses_to_start(
@@ -1181,7 +1181,7 @@ def test_a_worker_whose_evaluator_sets_a_variable_when_imported_refuses_to_start
     implementation = load_evaluator(f"{module}:CellCount")  # here, with this process's id
     message = "once it loaded the evaluators: its software differs: .* differs in IMPORTED_IN"
     with pytest.raises(RunError, match=message):
-        EvaluationSession.open(problem, [implementation], workers=2)
+        EvaluationSession.open(problem, {"test.cell_count": implementation}, workers=2)
     assert stack.workers() == []
 
 
@@ -1189,7 +1189,7 @@ def test_a_worker_rebuilds_the_session_from_plain_data(
     problem: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(sys, "path", list(sys.path))  # which a worker takes the session's of
-    with EvaluationSession.open(problem, [cell_count()]) as session:
+    with EvaluationSession.open(problem, {"test.cell_count": cell_count()}) as session:
         environment = session.identity()["environment"]
         assert isinstance(environment, dict)
         described = _worker.session_spec(
@@ -1253,7 +1253,7 @@ def test_a_worker_that_crashes_while_it_sets_up_loses_its_attempt_and_fails_noth
     source = (REPO / "tests" / "support" / "cell_count.py").read_text()
     crashing.write_text(CRASHING.format(parent=os.getpid(), marker=str(marker)) + source)
     implementation = load_evaluator(f"{crashing}:CellCount")
-    with EvaluationSession.open(problem, [implementation], workers=2) as session:
+    with EvaluationSession.open(problem, {"test.cell_count": implementation}, workers=2) as session:
         marker.touch()  # the second worker starts once both simulations are ready, and crashes
         outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         assert outcome.candidate.status == "valid", outcome.candidate.message
@@ -1279,10 +1279,10 @@ def test_a_worker_that_hangs_while_it_sets_up_is_stopped(
         marker.touch()
         monkeypatch.setattr(_process, "_SETUP", 2.0)
         with pytest.raises(RunError, match=message):
-            EvaluationSession.open(problem, [implementation], workers=2)
+            EvaluationSession.open(problem, {"test.cell_count": implementation}, workers=2)
         assert stack.workers() == []
         return
-    with EvaluationSession.open(problem, [implementation], workers=2) as session:
+    with EvaluationSession.open(problem, {"test.cell_count": implementation}, workers=2) as session:
         marker.touch()  # the second worker starts once both simulations are ready
         monkeypatch.setattr(_process, "_SETUP", 2.0)
         # a worker that never sets up says nothing about the candidate: it is stopped, the
@@ -1378,7 +1378,7 @@ def test_an_evaluator_a_worker_cannot_load_again_is_refused_when_the_session_ope
 ) -> None:
     # never evaluated inline instead: the session runs where it was asked to, or not at all
     with pytest.raises(RunError, match=r"was not loaded that way by k4opt\.evaluation.*inline"):
-        EvaluationSession.open(problem, [fresh(cell_count())], workers=workers)  # type: ignore[arg-type]
+        EvaluationSession.open(problem, {"test.cell_count": fresh(cell_count())}, workers=workers)  # type: ignore[arg-type]
     assert stack.workers() == []
 
 
@@ -1386,7 +1386,7 @@ def test_a_class_that_was_not_loaded_from_its_file_evaluates_inline(
     tmp_path: Path, problem: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stack.install(monkeypatch)
-    with EvaluationSession.open(problem, [fresh(cell_count())]) as session:
+    with EvaluationSession.open(problem, {"test.cell_count": fresh(cell_count())}) as session:
         outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert outcome.candidate.status == "valid", outcome.candidate.message
     assert outcome.summary["environment"]["observed"]["execution"] == {
@@ -1446,7 +1446,7 @@ def test_a_worker_that_would_not_run_what_the_session_runs_refuses_to_start(
         )
         message = "does not run as the session: KEY4HEP_STACK is .*, not '/other/stack'"
     with pytest.raises(RunError, match=message):
-        EvaluationSession.open(problem, [implementation], workers=2)
+        EvaluationSession.open(problem, {"test.cell_count": implementation}, workers=2)
     assert stack.workers() == []
 
 
@@ -1463,7 +1463,7 @@ def test_workers_refuse_an_evaluator_whose_code_here_is_not_known(
     monkeypatch.setattr(sys, "meta_path", [FromFile(module, file), *sys.meta_path])
     implementation = load_evaluator(f"{module}:CellCount")
     with pytest.raises(RunError, match="the code it runs here is not known to be the source"):
-        EvaluationSession.open(problem, [implementation], workers=2)
+        EvaluationSession.open(problem, {"test.cell_count": implementation}, workers=2)
     assert stack.workers() == []
 
 
@@ -1553,7 +1553,9 @@ def test_concurrent_candidates_each_run_with_their_own_stage_options(
     radii = {"a": 300.0, "b": 400.0, "c": 500.0, "d": 350.0}
     requests = [RunRequest({RADIUS: r}, tmp_path / n, BOTH, {"name": n}) for n, r in radii.items()]
     with (  # unobserved: the fake ddsim waits for the other by listing a directory it changes
-        EvaluationSession.open(path, [cell_count()], workers=2, observe="none") as session,
+        EvaluationSession.open(
+            path, {"test.cell_count": cell_count()}, workers=2, observe="none"
+        ) as session,
         session.evaluate_each(requests) as evaluations,
     ):
         ended = list(evaluations)

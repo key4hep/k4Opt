@@ -568,7 +568,7 @@ class EvaluationSession:
     def open(
         cls,
         problem_path: str | os.PathLike[str],
-        implementations: Implementations = (),
+        implementations: Implementations | None = None,
         *,
         root: str | os.PathLike[str] | None = None,
         expect: ProblemSpec | None = None,
@@ -582,54 +582,51 @@ class EvaluationSession:
         """Load the problem file ``problem_path`` to evaluate its candidates.
 
         Each binding of the problem's ``evaluators`` is measured by the class its entry names
-        (``implementation:``), or by the one ``implementations`` gives for it (evaluator classes,
-        as :func:`~k4opt.evaluation.load_evaluator` returns them: by binding, or each for the
-        binding named as the evaluator it declares); each is bound without creating it, and
-        every evaluation of every candidate creates one new instance where it runs. ``judgings``
-        are what the candidates are evaluated for (a study's levels: the first is the default of a
-        request); without them each is a standalone evaluation, every evaluation required.
-        ``expect`` is the problem the caller read from the file before (a study's): the file must
-        still say it, to the letter (:func:`~k4opt.problem.models.same_problem`), which is checked
-        once it is read again, before any of its code is imported or anything runs.
-        ``domains`` and ``fixed`` are the search domains and held values of a study, which the
-        settings of the evaluators must take (:func:`check_study_values`) and at whose edges the
-        reconstructions are dry-run when the session opens (with the parameters'
-        defaults for the rest); without ``domains``, the candidates are anyone's, and a
-        reconstruction a parameter reaches is dry-run with each candidate's values instead.
-        ``inputs`` maps a stage of a sample,
-        ``SAMPLE/STAGE``, to a file that stands in for it (``k4opt evaluate --input``): that stage
-        does not run, nor do the stages of the sample only it needs, and a supplied stage that the
-        parameters change was not made from the candidate, which every outcome says
-        (``represents_candidate``). A stage or an evaluation that runs longer than the problem's
-        ``timeout`` for it is stopped and fails, its candidate with it, and its logs are kept.
-        ``workers`` says where the tasks (geometries, simulations, evaluations) run: ``"inline"``,
-        in this process, one after another, with the implementations as given (classes defined in a
-        script or a notebook included); or a number of worker processes, each running one task at a
-        time, of one candidate and of several (:meth:`evaluate_each`), so that a crash or an OOM
-        kill of an evaluator fails its task, not the session. Workers load the implementations again
-        by their references, so they must be loaded by :func:`~k4opt.evaluation.load_evaluator` (a
-        :class:`~k4opt.execution.RunError` otherwise, never a fallback to ``"inline"``); one worker
-        is started and checked now. A :class:`~k4opt.execution.batch.Batch` runs each task that
-        writes files as a job of a batch system, in the environment its recipe makes, checked here
-        first; jobs are submitted only while the session is :meth:`owned`. ``"auto"`` is as many
-        workers as the processors this process may
-        use (its affinity, at most its cgroup's quota). A simulation on several threads
+        (``implementation:``), or by the one ``implementations`` gives for it (evaluator classes
+        by binding, as :func:`~k4opt.evaluation.load_evaluator` returns them); each is bound
+        without creating it, and every evaluation of every candidate creates one new instance
+        where it runs. ``judgings`` are what the candidates are evaluated for (a study's levels: the
+        first is the default of a request); without them each is a standalone evaluation, every
+        evaluation required. ``expect`` is the problem the caller read from the file before (a
+        study's): the file must still say it, to the letter
+        (:func:`~k4opt.problem.models.same_problem`), which is checked once it is read again, before
+        any of its code is imported or anything runs. ``domains`` and ``fixed`` are the search
+        domains and held values of a study, which the settings of the evaluators must take
+        (:func:`check_study_values`) and at whose edges the reconstructions are dry-run when the
+        session opens (with the parameters' defaults for the rest); without ``domains``, the
+        candidates are anyone's, and a reconstruction a parameter reaches is dry-run with each
+        candidate's values instead. ``inputs`` maps a stage of a sample, ``SAMPLE/STAGE``, to a file
+        that stands in for it (``k4opt evaluate --input``): that stage does not run, nor do the
+        stages of the sample only it needs, and a supplied stage that the parameters change was not
+        made from the candidate, which every outcome says (``represents_candidate``). A stage or an
+        evaluation that runs longer than the problem's ``timeout`` for it is stopped and fails, its
+        candidate with it, and its logs are kept. ``workers`` says where the tasks (geometries,
+        simulations, evaluations) run: ``"inline"``, in this process, one after another, with the
+        implementations as given (classes defined in a script or a notebook included); or a number
+        of worker processes, each running one task at a time, of one candidate and of several
+        (:meth:`evaluate_each`), so that a crash or an OOM kill of an evaluator fails its task, not
+        the session. Workers load the implementations again by their references, so they must be
+        loaded by :func:`~k4opt.evaluation.load_evaluator` (a :class:`~k4opt.execution.RunError`
+        otherwise, never a fallback to ``"inline"``); one worker is started and checked now. A
+        :class:`~k4opt.execution.batch.Batch` runs each task that writes files as a job of a batch
+        system, in the environment its recipe makes, checked here first; jobs are submitted only
+        while the session is :meth:`owned`. ``"auto"`` is as many workers as the processors this
+        process may use (its affinity, at most its cgroup's quota). A simulation on several threads
         (``numberOfThreads``) holds as many workers while it runs. Each evaluator class's ``check``
         is still called in this process, without a time limit, before anything of its candidate is
         created. Inline, nothing stops the Python of a task, so a problem that limits its
-        evaluations (its ``timeout``) needs workers to evaluate candidates, though not to check
-        them (:meth:`check_limits`); a stage's limit stops the program the stage runs. Close a
-        session (:meth:`close`, or ``with``) to stop its workers.
-        ``observe`` says how closely the program of each stage is observed while it runs
-        (:data:`k4opt.program.Observation`): ``files``, under ``strace``, records each file it read
-        (its footprint, :mod:`k4opt.software.observe`), which a later study needs to reuse its
-        output; ``libraries`` only the libraries it loaded; ``none`` nothing. Where programs cannot
-        be observed as asked (no ``strace``, or tracing forbidden), the session observes them at
-        the next level that works, and says so in :attr:`warnings`. Observation never changes
-        what a stage makes, nor which stages of the session share an output.
-        Raises a :class:`~k4opt.errors.K4OptError` for an invalid problem, evaluator,
-        stage or input (an :class:`~k4opt.evaluation.EvaluationContractError` for an evaluator
-        class that declares anything but plain data, too), and
+        evaluations (its ``timeout``) needs workers to evaluate candidates, though not to check them
+        (:meth:`check_limits`); a stage's limit stops the program the stage runs. Close a session
+        (:meth:`close`, or ``with``) to stop its workers. ``observe`` says how closely the program
+        of each stage is observed while it runs (:data:`k4opt.program.Observation`): ``files``,
+        under ``strace``, records each file it read (its footprint, :mod:`k4opt.software.observe`),
+        which a later study needs to reuse its output; ``libraries`` only the libraries it loaded;
+        ``none`` nothing. Where programs cannot be observed as asked (no ``strace``, or tracing
+        forbidden), the session observes them at the next level that works, and says so in
+        :attr:`warnings`. Observation never changes what a stage makes, nor which stages of the
+        session share an output. Raises a :class:`~k4opt.errors.K4OptError` for an invalid problem,
+        evaluator, stage or input (an :class:`~k4opt.evaluation.EvaluationContractError` for an
+        evaluator class that declares anything but plain data, too), and
         :class:`~k4opt.execution.ProvenanceError` if k4opt's own files changed since this process
         first identified them (:func:`k4opt.revision.code_unchanged`).
         """
@@ -802,7 +799,7 @@ class EvaluationSession:
         of each file the stages read, by where it is named (``samples.gamma.generation.file``) or
         supplied (``supplied.gamma.simulation``), a file that could not be read with its path
         only; a file that several samples read is named for each, and hashed once;
-        ``implementations``: the version, stage, source identity and declared metrics, artifacts
+        ``implementations``: the stage, source identity and declared metrics, artifacts
         and roles of each implementation the problem binds, by name, in first-bound order;
         ``geometry``: the compact file, the source root, the fingerprint of the unmodified
         geometry and what its external references read

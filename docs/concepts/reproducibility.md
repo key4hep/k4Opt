@@ -10,7 +10,7 @@ Each candidate's `summary.json` holds:
 
 - the parameter values, and where each was written;
 - the events and seed of every stage, and the exact command each stage ran;
-- the evaluators' names, versions and a hash of their code;
+- the evaluators' classes and a hash of their code;
 - the geometry's fingerprint and every change made to it;
 - the software: the Key4hep build, the system, and a hash of every environment variable that can
   change a result;

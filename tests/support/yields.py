@@ -12,7 +12,6 @@ GENERATED = "generated.sum_weights"
 
 class Yields(Evaluator):
     name = "test.yields"
-    version = "1"
     events = Events("simulation", hits="SimCalorimeterHit")
     # an event is selected if its hits deposit at least min_energy
     min_energy: float = Setting(0.0, unit="GeV")

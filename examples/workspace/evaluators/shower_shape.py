@@ -8,7 +8,6 @@ from k4opt.evaluation import Evaluator, Events, Mean, Result, Setting
 
 
 class ShowerShape(Evaluator):
-    name, version = "calo.shower_shape", "1"
     events = Events("simulation", hits="SimCalorimeterHit")
     threshold: float = Setting(unit="GeV", min=0)
     radius: float = Setting(unit="mm", above=0)

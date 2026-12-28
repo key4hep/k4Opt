@@ -202,7 +202,7 @@ def test_a_record_reads_back_without_any_optimizer(
 def test_candidates_are_evaluated_one_after_another_each_given_back_before_the_next_is_taken(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    session = EvaluationSession.open(problem_file, [cell_count()])
+    session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
     taken: list[str] = []
 
     def requests() -> Iterator[RunRequest]:
@@ -229,7 +229,7 @@ def test_candidates_are_evaluated_one_after_another_each_given_back_before_the_n
 def test_evaluations_stopped_early_are_closed_and_the_session_evaluates_again(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    session = EvaluationSession.open(problem_file, [cell_count()])
+    session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
     requests = (
         RunRequest({RADIUS: 300.0 + i}, tmp_path / f"r{i}", statistics(session.spec))
         for i in range(5)
@@ -253,7 +253,7 @@ def test_evaluations_stopped_early_are_closed_and_the_session_evaluates_again(
 def test_evaluations_closed_before_their_first_candidate_give_the_session_back(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, how: str
 ) -> None:
-    session = EvaluationSession.open(problem_file, [cell_count()])
+    session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
     requests = [RunRequest({RADIUS: 300.0}, tmp_path / "never", statistics(session.spec))]
     if how == "with":
         with session.evaluate_each(requests):
@@ -273,7 +273,7 @@ def test_evaluations_closed_before_their_first_candidate_give_the_session_back(
 def test_evaluations_that_ran_out_give_the_session_back(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    session = EvaluationSession.open(problem_file, [cell_count()])
+    session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
     evaluations = session.evaluate_each(
         [RunRequest({RADIUS: 300.0}, tmp_path / "a", statistics(session.spec))]
     )
@@ -287,7 +287,7 @@ def test_evaluations_that_ran_out_give_the_session_back(
 def test_an_item_that_is_no_request_is_refused_and_ends_nothing_silently(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, item: Any
 ) -> None:
-    session = EvaluationSession.open(problem_file, [cell_count()])
+    session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
     first = RunRequest({RADIUS: 300.0}, tmp_path / "a", statistics(session.spec))
     after = RunRequest({RADIUS: 300.0}, tmp_path / "b", statistics(session.spec))
     given = []
@@ -311,7 +311,7 @@ def test_the_collections_of_earlier_candidates_files_are_not_kept_for_ever(
     from k4opt.execution import _work
 
     monkeypatch.setattr(_work, "_LISTED", 2)
-    session = EvaluationSession.open(problem_file, [cell_count()])
+    session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
     for name, radius in zip("abcd", (300.0, 310.0, 320.0, 330.0), strict=True):
         # each another geometry: another simulation, whose file is listed
         assert (

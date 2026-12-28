@@ -43,7 +43,6 @@ def problem(write_problem: Callable[..., Path]) -> Path:
         evaluators=[
             {
                 "name": "test.cell_count",
-                "version": "1",
                 "stage": "simulation",
                 "collections": {"hits": "ECalBarrelCollection"},
             }
@@ -178,7 +177,6 @@ from k4opt.execution.errors import UnexplainedLossError
 
 class Probe(Evaluator):
     name = "test.cell_count"
-    version = "1"
     events = Events("simulation", hits="SimCalorimeterHit")
     metrics = {"ecal_barrel.mean_hit_cells": "1"}
 

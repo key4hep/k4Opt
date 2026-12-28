@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 import shlex
+from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
@@ -35,8 +36,8 @@ from k4opt.optimization.studymap import study_map
 from k4opt.problem import ProblemSpec, Sample, parse_samples, read_problem
 from k4opt.yamlio import Composed, compose
 
-type Names = Mapping[str, str]
-"""The name of each evaluator of k4OptHub, by the ``FILE.py:Class`` a problem gives."""
+type Code = Mapping[str, Iterable[str]]
+"""The files of each evaluator of k4OptHub, by its key: the ``FILE.py:Class`` a problem gives."""
 
 
 # ------------------------------------------------------------------------------------------ samples
@@ -148,14 +149,14 @@ def _no_evaluator(hub: Hub, implementation: str | None) -> str:
         return f"git does not track {file}; 'git add' it" if there else f"{file} is no file"
     if not file.startswith("evaluators/"):
         return f"{file}: the evaluators of k4OptHub are in evaluators/"
-    return f"{file} has no evaluator {cls}, a class with a name and an evaluate() method"
+    return f"{file} has no evaluator {cls}, a public class(Evaluator) with an evaluate() method"
 
 
-def _binding(hub: Hub, composed: Composed, spec: ProblemSpec, name: str, keys: Names) -> Entry:
+def _binding(hub: Hub, composed: Composed, spec: ProblemSpec, name: str, code: Code) -> Entry:
     entry = next(entry for entry in spec.evaluators if entry.binding == name)
     where = composed.origin(f"evaluators.{name}") or (composed.sources[0].name, 1)
     implementation = entry.implementation
-    evaluator = keys.get(implementation or "")
+    evaluator = implementation if implementation in code else None
     if evaluator is None and (implementation is None or ".py:" in implementation):
         wrong = _no_evaluator(hub, implementation)
         raise HubError(f"{where[0]}, line {where[1]}: {name}: {wrong}")
@@ -191,11 +192,8 @@ def _compact_file(geometry: Any) -> str | None:
     return file if isinstance(file, str) else None
 
 
-def _problem(
-    hub: Hub, path: str, keys: Names, code: Mapping[str, Iterable[str]]
-) -> tuple[Entry, set[str]]:
-    """The entry of the problem ``path``, and every file it is made of; ``code`` holds the files of
-    each evaluator, by its key."""
+def _problem(hub: Hub, path: str, code: Code) -> tuple[Entry, set[str]]:
+    """The entry of the problem ``path``, and every file it is made of."""
     said = note(hub.text(path))
     entry: Entry = {
         "key": path, "name": None, "title": hub.titles.get(path) or first_sentence(said) or path,
@@ -218,7 +216,7 @@ def _problem(
     for name, sample in spec.samples.items():
         file, _ = composed.origin(f"samples.{name}") or (path, 1)
         members.append(_member(sample, file if file.startswith("samples/") else None))
-    bindings = [_binding(hub, composed, spec, name, keys) for name in plain["evaluators"]]
+    bindings = [_binding(hub, composed, spec, name, code) for name in plain["evaluators"]]
     with _naming(hub, path):
         own = implementations(hub, spec)  # says first what is wrong with a setting
         by_settings = named_by_settings(spec, implementations_of(spec, hub.root), hub.root)
@@ -414,14 +412,12 @@ def _check_json(entry: Entry) -> None:
 
 def inventory(hub: Hub) -> Entry:
     """Everything the checkout ``hub`` holds. Raises :class:`HubError` for what no catalog can be
-    made from: two evaluators of one name, a reference that leads nowhere."""
-    classes = load_evaluators(hub)
-    entries = {
-        reference: evaluator_entry(hub, reference, cls) for reference, cls in classes.items()
-    }
-    keys = {reference: entry["key"] for reference, entry in entries.items()}
-    evaluators = sorted(entries.values(), key=lambda entry: entry["key"])
+    made from, such as a reference that leads nowhere."""
+    evaluators = [evaluator_entry(hub, *each) for each in sorted(load_evaluators(hub).items())]
+    stems = Counter(Path(each["file"]).stem for each in evaluators)
     for each in evaluators:
+        stem = Path(each["file"]).stem
+        each["name"] = stem if stems[stem] == 1 else each["class"]  # what a problem may call it
         for role in each["roles"]:
             role["evaluator"] = source_of(role, [e for e in evaluators if e is not each])
     for each in evaluators:  # once every role is known: a map shows what an evaluator reads in turn
@@ -432,7 +428,7 @@ def inventory(hub: Hub) -> Entry:
     files.update(*code.values(), (each["page"] for each in evaluators if each["page"]))
     problems, studies = [], []
     for path in hub.files("problems", "*.yaml"):
-        entry, read = _problem(hub, path, keys, code)
+        entry, read = _problem(hub, path, code)
         problems.append(entry)
         files |= read
     kept = {str(Path(path).parent) for path in hub.files("studies", "*.yaml")}

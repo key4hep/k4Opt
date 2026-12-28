@@ -44,7 +44,6 @@ if "k4opt.execution._worker" in sys.modules and sys.argv[0] == "-c":  # a worker
 
 class WorkerProbe(Evaluator):
     name = "test.worker_probe"
-    version = "1"
     events = Events("simulation")
     binding: str = ""
     metrics = {"checked": "1"}

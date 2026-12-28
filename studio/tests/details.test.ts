@@ -198,7 +198,10 @@ describe("what an evaluator says of itself", () => {
 
   it("leads to k4OptHub only for the same code", () => {
     const { sha256 } = held.source;
-    const shelf = (code: string) => ({ evaluators: new Map([[code, "pfo.pi0"]]), onGo: () => {} });
+    const shelf = (code: string) => ({
+      evaluators: new Map([[code, "evaluators/pfo_pi0.py:PfoPi0"]]),
+      onGo: () => {},
+    });
     const link = "View in k4OptHub";
     expect(pageOf(grid, evaluator, [], shelf(codeOf(sha256, "PfoPi0"))).text).toContain(link);
     expect(pageOf(grid, evaluator, [], shelf(codeOf("0".repeat(64), "PfoPi0"))).text).not.toContain(

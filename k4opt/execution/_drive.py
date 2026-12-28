@@ -40,7 +40,6 @@ from pathlib import Path
 
 from k4opt.evaluation import (
     CandidateKey,
-    Declaration,
     EvaluationRecord,
     EvaluationResult,
     Scalar,
@@ -170,24 +169,12 @@ def _result(run: _Run, task: Task, outcome: TaskOutcome, observed: Observations)
     result = replace(result, provenance=FrozenMap(provenance))
     if task.id.kind is not Kind.EVALUATOR:
         return result
-    declaration = _declaration(run.prepared, task.id)
     returned, workdir = local_result(outcome, root)
     request = asked(run.specs[task.id], root)
     if workdir is not None:  # it was called, in its own directory
         request = replace(request, workdir=workdir)
-    record = EvaluationRecord(
-        request, returned, declaration.name, declaration.version, run.key, outcome.call_seconds
-    )
+    record = EvaluationRecord(request, returned, run.key, outcome.call_seconds)
     return replace(result, record=record)
-
-
-def _declaration(prepared: _Prepared, task: TaskId) -> Declaration:
-    """What the class of the binding of the evaluation ``task`` declares: its name and version
-    are the evaluator's own, never the problem's."""
-    for each, bound in prepared.binding.evaluations:
-        if each == task:
-            return bound.declaration
-    raise AssertionError(f"{task.label} is no evaluation of the session")  # pragma: no cover
 
 
 @dataclass(frozen=True, slots=True)
@@ -918,13 +905,10 @@ def _finish_plan(run: _Run) -> CandidateRecord:
     for task in plan.of(Kind.EVALUATOR):
         held = results[task.id]
         if held.status == Status.BLOCKED:
-            declaration = _declaration(prepared, task.id)
             assert held.message is not None
             outcome = EvaluationResult(Status.BLOCKED, message=held.message)
             request = prepared.requests[task.id]
-            record = EvaluationRecord(
-                request, outcome, declaration.name, declaration.version, run.key, None
-            )
+            record = EvaluationRecord(request, outcome, run.key, None)
             results[task.id] = replace(held, record=record)
     return CandidateRecord(
         run.key,

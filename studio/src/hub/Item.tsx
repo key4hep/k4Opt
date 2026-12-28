@@ -191,8 +191,8 @@ function Lead(props: { hub: Hub; entry: Entry; onGo: (search: string) => void })
             </p>
           )}
           <Facts>
-            <Named name="Name">
-              <CodeToCopy text={entry.key} name="the name" />
+            <Named name="Implementation">
+              <CodeToCopy text={entry.key} name="the implementation" />
             </Named>
             <Named name="Source">
               <Source hub={hub} file={entry.file} />
@@ -372,9 +372,8 @@ function EvaluatorPage(props: {
   onGo: (search: string) => void;
 }) {
   const { hub, evaluator, theme, onGo } = props;
-  const names = new Set(
-    hub.evaluators.map(({ key }) => key).filter((key) => key !== evaluator.key),
-  );
+  const others = hub.evaluators.filter((each) => each !== evaluator);
+  const names = new Map(others.map(({ name, key }) => [name, key]));
   return (
     <>
       <Labels hub={hub} evaluator={evaluator} onList={(to) => onGo(linkToHub(to))} />
@@ -427,7 +426,7 @@ function EvaluatorPage(props: {
           </Section>
           <Results
             facet="evaluator"
-            name={evaluator.key}
+            name={evaluator.class}
             isUnused={usesOf(hub, evaluator.key).problems.length === 0}
             onGo={onGo}
           />

@@ -45,8 +45,6 @@ def _contents(externals: object) -> object:
 
 
 IMPLEMENTATION_PARTS = {
-    "name": "declares another evaluator name than",
-    "version": "declares another version than",
     "stage": "declares another stage than",
     "class": "was measured by another class than",
     "sha256": "ran other code than",
@@ -62,8 +60,8 @@ study in it is said to (``... the study's``)."""
 
 def implementation(entry: object) -> dict[str, Any]:
     """What identifies the implementation of a binding, from what a record, a session's identity
-    or ``study.json`` holds of it (:func:`k4opt.execution` ``implementations``, by binding): the
-    evaluator it declares (its ``name`` and ``version``), its ``stage``, the ``class`` the
+    or ``study.json`` holds of it (:func:`k4opt.execution` ``implementations``, by binding): its
+    ``stage``, the ``class`` the
     reference selects (one file may define several alike), the identity of its source
     (``sha256``, ``helpers``) and the units, artifacts, roles and files it declares (an instance can
     declare them otherwise), but not what it is in words (``description``). The one form
@@ -73,8 +71,6 @@ def implementation(entry: object) -> dict[str, Any]:
     source = held.get("source")
     source = source if isinstance(source, Mapping) else {}
     return {
-        "name": held.get("name"),
-        "version": held.get("version"),
         "stage": held.get("stage"),
         "class": held.get("class"),
         "sha256": source.get("sha256"),
@@ -221,12 +217,7 @@ def differences(study: Mapping[str, Any], current: Mapping[str, Any]) -> list[st
     else:
         for name, old in old_implementations.items():
             new, entry = new_implementations[name], current["implementations"][name]
-            if _differ([old["name"], old["version"]], [new["name"], new["version"]]):
-                found.append(
-                    f"evaluator {name!r} is implemented by {new['name']} {new['version']}, not "
-                    f"{old['name']} {old['version']}"
-                )
-            elif _differ(old["stage"], new["stage"]):
+            if _differ(old["stage"], new["stage"]):
                 found.append(
                     f"evaluator {name!r} declares the stage {new['stage']!r}, not {old['stage']!r}"
                 )

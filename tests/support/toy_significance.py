@@ -18,7 +18,6 @@ GENERATED = "generated.sum_weights"
 
 class ToySignificance(Evaluator):
     name = "test.toy_significance"
-    version = "1"
     signal = Results(metrics={SELECTED: "1", GENERATED: "1"})
     backgrounds = Results(many=True, metrics={SELECTED: "1", GENERATED: "1"})
     luminosity_invab: float

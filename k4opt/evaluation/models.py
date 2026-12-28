@@ -175,7 +175,7 @@ class Measurement:
     label (``1`` for a plain number) and is never converted. ``uncertainty`` is a symmetric,
     nonnegative uncertainty of ``value``; ``None`` means that none was provided, not that it is
     zero. What a metric means, and how value and uncertainty are estimated, is defined by the
-    evaluator's documentation for its version.
+    evaluator's description.
     """
 
     metric: str
@@ -408,8 +408,7 @@ class EvaluationRecord:
     lacks a collection it declares, ``blocked`` when a stage it reads could not be made. It
     holds only the evaluator's own work: the stages it read, which other evaluators may share,
     are recorded once by the caller, and ``request.inputs`` names their files.
-    ``evaluator_name`` and ``evaluator_version`` are those of the evaluator object that ran (the
-    caller verified that they match the problem). ``candidate_key`` identifies the candidate
+    ``candidate_key`` identifies the candidate
     within the problem that defined it: it is scoped to that problem definition and is neither a
     cross-problem hash nor a complete cache key. ``elapsed_seconds`` is the wall-clock duration
     of the ``evaluate()`` call alone, measured with ``time.perf_counter()``, and ``None`` if the
@@ -421,8 +420,6 @@ class EvaluationRecord:
 
     request: EvaluationRequest
     result: EvaluationResult
-    evaluator_name: str
-    evaluator_version: str
     candidate_key: CandidateKey
     elapsed_seconds: float | None
 
@@ -431,8 +428,6 @@ class EvaluationRecord:
             raise EvaluationContractError("request must be an EvaluationRequest")
         if not isinstance(self.result, EvaluationResult):
             raise EvaluationContractError("result must be an EvaluationResult")
-        _name(self.evaluator_name, "evaluator_name")
-        _name(self.evaluator_version, "evaluator_version")
         if not isinstance(self.candidate_key, tuple) or not all(
             isinstance(part, tuple) and len(part) == 4 and all(isinstance(x, str) for x in part)
             for part in self.candidate_key

@@ -7,7 +7,6 @@ from k4opt.evaluation import Evaluator, Setting
 
 class ParameterEcho(Evaluator):
     name = "test.parameter_echo"
-    version = "1"
     x: float = Setting(unit="mm")
     metrics = {"candidate.first_value": "1"}
 

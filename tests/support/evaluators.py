@@ -123,3 +123,9 @@ def fresh(cls: Any, **given: Any) -> Any:
     logs = {name: Log() for name in dir(cls) if isinstance(getattr(cls, name), Log)}
     body = {**logs, **given, "__module__": cls.__module__, "__qualname__": cls.__qualname__}
     return type(cls.__name__, (cls,), body)
+
+
+def by_name(*classes: Any) -> dict[str, Any]:
+    """Test evaluators by binding: each has as ``name`` what the tests' problems call it, which
+    means nothing to k4opt."""
+    return {cls.name: cls for cls in classes}

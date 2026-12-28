@@ -4,7 +4,7 @@
     "schema": "k4opt.study/1",
     "id": "d174480d-c1af-467f-ae1c-70917b5b9262",
     "created": "2026-12-19T18:21:10+00:00",
-    "identity": "ac6ae5800f7641ee3676c4393ac5b632b049fae2b0c5b4781cdba805472ad0e8",
+    "identity": "ab0e185b791887377527f75f9ee97c88ca336758d724e2bd5554e89b83c7cdd5",
     "name": "trade-d174480d",
     "problem": {
       "definition": {
@@ -34,7 +34,6 @@
         },
         "evaluators": {
           "test.trade_off": {
-            "version": "1",
             "settings": {
               "failed_below": 150,
               "invalid_below": 200
@@ -50,8 +49,6 @@
     "inputs": {},
     "implementations": {
       "test.trade_off": {
-        "name": "test.trade_off",
-        "version": "1",
         "class": "TradeOff",
         "stage": null,
         "metrics": [

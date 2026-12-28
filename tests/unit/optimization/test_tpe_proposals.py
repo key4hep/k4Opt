@@ -100,7 +100,7 @@ def test_tpe_proposes_as_its_ledger_drives_it_one_trial_after_another(
 ) -> None:
     settings = {"invalid_below": 250.0}  # some trials without values
     problem = write_problem(
-        evaluators=[{"name": "test.trade_off", "version": "1", "settings": settings}],
+        evaluators=[{"name": "test.trade_off", "settings": settings}],
         constraints=[A_MAX],
     )
     output, seed = tmp_path / "s", 17

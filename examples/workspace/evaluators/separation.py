@@ -30,7 +30,6 @@ def counted(passed, total):
 
 
 class Separation(Evaluator):
-    name, version = "calo.separation", "1"
     signal = Results(artifacts=("histogram",))  # counts of one variable, low for the signal
     background = Results(artifacts=("histogram",))
     signal_efficiency: float = Setting(above=0, max=1)

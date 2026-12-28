@@ -153,7 +153,7 @@ def test_the_replicates_of_a_generation_file_read_events_of_their_own(
 def test_a_replicate_runs_records_and_reads_back_with_its_own_seeds(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    with EvaluationSession.open(problem_file, [cell_count()]) as session:
+    with EvaluationSession.open(problem_file, {"test.cell_count": cell_count()}) as session:
         first = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         other = session.evaluate(
             {RADIUS: 450.0}, tmp_path / "b", statistics(session.spec), replicate=1
@@ -175,7 +175,7 @@ def test_a_replicate_runs_records_and_reads_back_with_its_own_seeds(
 def test_a_record_whose_replicate_is_not_its_seeds_is_refused(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, replicate: object
 ) -> None:
-    with EvaluationSession.open(problem_file, [cell_count()]) as session:
+    with EvaluationSession.open(problem_file, {"test.cell_count": cell_count()}) as session:
         outcome = session.evaluate(
             {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec), replicate=1
         )
@@ -188,7 +188,7 @@ def test_a_record_whose_replicate_is_not_its_seeds_is_refused(
 def test_a_record_whose_seed_is_resigned_to_another_replicate_is_refused(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    with EvaluationSession.open(problem_file, [cell_count()]) as session:
+    with EvaluationSession.open(problem_file, {"test.cell_count": cell_count()}) as session:
         outcome = session.evaluate(
             {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec), replicate=1
         )
@@ -208,7 +208,9 @@ def test_a_replicate_with_a_supplied_stage_is_refused_before_anything_is_created
     events.write_bytes(b"fake")
     inputs = {"gamma/simulation": events}
     with (
-        EvaluationSession.open(problem_file, [cell_count()], inputs=inputs) as session,
+        EvaluationSession.open(
+            problem_file, {"test.cell_count": cell_count()}, inputs=inputs
+        ) as session,
         pytest.raises(CandidateError, match="gamma/simulation are supplied"),
     ):
         session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec), replicate=1)
@@ -223,7 +225,9 @@ def test_a_record_of_a_supplied_stage_that_claims_a_replicate_is_refused(
     events = tmp_path / "earlier.edm4hep.root"
     events.write_bytes(b"fake")
     inputs = {"gamma/simulation": events}
-    with EvaluationSession.open(problem_file, [cell_count()], inputs=inputs) as session:
+    with EvaluationSession.open(
+        problem_file, {"test.cell_count": cell_count()}, inputs=inputs
+    ) as session:
         outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         data = summary(outcome.run_dir)
         CheckedRecord.from_summary(session.spec, data)  # as made, it holds up
@@ -270,7 +274,7 @@ def test_a_source_that_waits_with_nothing_under_way_is_an_error(
         yield WAIT
 
     with (
-        EvaluationSession.open(problem_file, [cell_count()]) as session,
+        EvaluationSession.open(problem_file, {"test.cell_count": cell_count()}) as session,
         pytest.raises(RunError, match=re.escape("waits for a candidate to end, but none")),
         session.evaluate_each(source()) as evaluations,
     ):
@@ -282,7 +286,7 @@ def test_a_replicate_of_a_generation_file_runs_records_and_reads_back(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     from_file(tmp_path, problem_file)
-    with EvaluationSession.open(problem_file, [cell_count()]) as session:
+    with EvaluationSession.open(problem_file, {"test.cell_count": cell_count()}) as session:
         given = statistics(session.spec)
         for name, replicate in (("a", 0), ("b", 1)):
             session.evaluate({RADIUS: 450.0}, tmp_path / name, given, replicate=replicate)

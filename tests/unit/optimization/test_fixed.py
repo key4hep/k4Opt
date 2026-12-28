@@ -31,11 +31,10 @@ def two_parameters(write_problem: Callable[..., Path]) -> Path:
         evaluators=[
             {
                 "name": "test.cell_count",
-                "version": "1",
                 "stage": "simulation",
                 "collections": {"hits": "ECalBarrelCollection"},
             },
-            {"name": "test.candidate_check", "version": "1"},
+            {"name": "test.candidate_check"},
         ],
         objectives=[
             ("test.cell_count", "ecal_barrel.mean_hit_cells", "minimize"),

@@ -44,9 +44,7 @@ def shower_center(positions, energies):
 
 class CaloPhoton(Evaluator):
     # must match the name of an entry of evaluators in the problem file
-    name = "calo.photon"
     # must match the version of that entry
-    version = "1"
     # the events it reads, from the file of a stage: k4opt runs the gun and ddsim first and checks
     # the event count. Of each event it reads these collections, with the type of their elements:
     # the problem names the calorimeter hits; the generated particles have a default name

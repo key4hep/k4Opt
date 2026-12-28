@@ -76,7 +76,6 @@
    "evaluators": [
     {
      "binding": "calo.photon",
-     "name": "calo.photon",
      "class": "CaloPhoton"
     }
    ],
@@ -117,8 +116,8 @@
     "outside": 0
    },
    "snapshot": {
-    "sha256": "78fa943aecf8434e45e21ed874d1e0fb43fb99d2141028767a8f1ba6526ba703",
-    "bytes": 16406
+    "sha256": "e201291eb2b58505567a15488a29e3dea8b77c913c334f3aa9a400dce993dc7c",
+    "bytes": 16351
    },
    "software": null,
    "effects": null,
@@ -202,7 +201,6 @@
    "evaluators": [
     {
      "binding": "test.trade_off",
-     "name": "test.trade_off",
      "class": "TradeOff"
     }
    ],
@@ -243,8 +241,8 @@
     "outside": 2
    },
    "snapshot": {
-    "sha256": "8d4554751007aaa085d2de9d6150c0103fff0549b764cb7993e5281a14a56716",
-    "bytes": 26354
+    "sha256": "89efc041c3dbf82bc94659dec8ddddac32bd3b65e3116b5989b8529cf2a21e4e",
+    "bytes": 26268
    },
    "software": null,
    "effects": null,

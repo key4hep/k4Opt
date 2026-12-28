@@ -89,13 +89,12 @@ from k4opt.problem.statistics import seeded
 from k4opt.usercode import class_name, source_of
 from k4opt.workspace import check_belongs, check_reference
 
-type Implementations = Mapping[str, type[Evaluator]] | Sequence[type[Evaluator]]
-"""Classes given for bindings that name no ``implementation``: by binding, or a sequence whose
-each class is given for the binding named as the evaluator it declares (``name``)."""
+type Implementations = Mapping[str, type[Evaluator]]
+"""Classes given for bindings that name no ``implementation``, by binding."""
 
 
 def implementations_of(
-    spec: ProblemSpec, root: Path, given: Implementations = ()
+    spec: ProblemSpec, root: Path, given: Implementations | None = None
 ) -> dict[str, type[Evaluator]]:
     """The class of each binding of the problem, by binding in problem order: the one its entry
     names (``implementation:``), loaded by :func:`~k4opt.evaluation.load_evaluator` (a ``FILE.py``
@@ -103,21 +102,13 @@ def implementations_of(
     ``given`` for it. A class given for a binding that names its own, or for none of the
     problem's, is refused: nothing is substituted for what the problem says measures it. Raises
     :class:`EvaluationContractError`."""
+    given = given or {}
     named: dict[str, str] = {}
     for entry in spec.evaluators:
         if entry.implementation is not None:
             named[entry.binding] = entry.implementation
     bindings = spec.bindings
-    if isinstance(given, Mapping):
-        by_binding = dict(given)
-    else:
-        by_binding = {}
-        for cls in given:
-            name = _declared(cls).declaration.name
-            if name in by_binding:
-                raise EvaluationContractError(f"evaluator {name!r} is given twice")
-            by_binding[name] = cls
-    for binding in by_binding:
+    for binding in given:
         if binding not in bindings:
             raise EvaluationContractError(
                 f"a class is given for {binding!r}, but the problem binds no evaluator so; its "
@@ -128,9 +119,7 @@ def implementations_of(
                 f"evaluator {binding!r}: the problem names its implementation, {named[binding]}; "
                 "give a class only for a binding whose entry names none"
             )
-    missing = [
-        binding for binding in bindings if binding not in named and binding not in by_binding
-    ]
+    missing = [binding for binding in bindings if binding not in named and binding not in given]
     if missing:
         raise EvaluationContractError(
             f"no evaluator given for {', '.join(map(repr, missing))}: its entry names no "
@@ -138,8 +127,8 @@ def implementations_of(
         )
     loaded: dict[str, type[Evaluator]] = {}
     for binding in bindings:
-        if binding in by_binding:
-            loaded[binding] = by_binding[binding]
+        if binding in given:
+            loaded[binding] = given[binding]
             continue
         reference = named[binding]
         where, _, attribute = reference.rpartition(":")
@@ -229,7 +218,7 @@ def _identical(spec: ProblemSpec, evaluators: Sequence[_Bound]) -> tuple[str, ..
         for bound in evaluators
         for varied in [_set_by(spec, bound.entry.binding)]
     }
-    names = {bound.entry.binding: bound.declaration.name for bound in evaluators}
+    names = {bound.entry.binding: class_name(bound.implementation) for bound in evaluators}
     seen: dict[tuple[str | None, tuple[object, str, str, str]], str] = {}
     warnings: dict[str, None] = {}
     for task, entry in evaluations(spec.samples, spec.evaluators):
@@ -721,17 +710,15 @@ def _misdescribed(evaluators: Iterable[_Bound]) -> tuple[str, ...]:
 
 def _implementations(binding: _Binding) -> dict[str, Mapping[str, Json]]:
     """What a record says of the implementation of each binding, by binding in problem order:
-    the evaluator its class declares (its ``name``, version and contract:
-    :meth:`~k4opt.evaluation.Declaration.to_dict`), what it is in words (``description``), which
-    class (``class``) and the identity of its source. Two bindings of one class say the same; two
-    classes that declare the same name and version are told apart by their class and source."""
+    what its class declares (:meth:`~k4opt.evaluation.Declaration.to_dict`), what it is in words
+    (``description``), which class (``class``) and the identity of its source. Two bindings of one
+    class say the same."""
     taken: dict[str, Mapping[str, Json]] = {}
     for bound in binding.evaluators:
         declaration = bound.declaration
         words = _described(bound.implementation)[0]
         metrics = declaration.metrics or {}
         data = {
-            "name": declaration.name,
             **declaration.to_dict(),
             "description": None
             if words is None
