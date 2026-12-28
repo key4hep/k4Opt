@@ -1,7 +1,7 @@
 """The trials of a study in the plane of two of its objectives or parameters.
 
 An axis is named as the columns of ``k4opt study export --format csv`` name the values:
-``objective:<label>`` (``objective:gamma/calo.photon/simulation/ecal_barrel.angular_residual``)
+``objective:<label>`` (``objective:gamma/calo.photon/ecal_barrel.angular_residual``)
 or ``parameter:<name>``. A trial is drawn when it has a value on both axes, as one of
 
 * **on the Pareto front**: the study's own front (:attr:`StudyResults.pareto`), of every
@@ -136,7 +136,7 @@ class _Axis:
             return f"{called}{shown}<br><sup>parameter{name}</sup>"
         objective = self.objective
         assert objective is not None
-        where = [objective.sample, objective.evaluator, objective.stage]
+        where = [objective.sample, objective.evaluator]
         where += [] if objective.title is None else [objective.metric]
         source = " · ".join(html.escape(part) for part in where if part is not None)
         return f"{called}{shown}, {objective.direction}<br><sup>{source}</sup>"

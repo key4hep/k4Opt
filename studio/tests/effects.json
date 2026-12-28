@@ -31,7 +31,7 @@
    "level": 0,
    "objectives": [
     {
-     "label": "pi0_50gev/pi0/reconstruction/pi0.resolved",
+     "label": "pi0_50gev/pi0/pi0.resolved",
      "direction": "maximize",
      "left_out": {},
      "status": "exact",
@@ -133,7 +133,7 @@
      ]
     },
     {
-     "label": "readout/geometry/ecal_barrel.channels",
+     "label": "readout/ecal_barrel.channels",
      "direction": "minimize",
      "left_out": {},
      "status": "exact",

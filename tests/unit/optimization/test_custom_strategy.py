@@ -207,10 +207,9 @@ def test_it_is_told_what_was_measured_and_never_a_value_no_evaluation_produced(
                 "required": True,  # its check rejects a candidate
             },
         ],
-        objectives=[("test.trade_off", "analysis", "a", "minimize")],
+        objectives=[("test.trade_off", "a", "minimize")],
         constraints=[
             {
-                "stage": "analysis",
                 "metric": "a",
                 "max": 400,
                 "unit": "mm",
@@ -595,7 +594,7 @@ def test_a_strategy_of_ones_own_searches_its_level_and_a_grid_the_level_below(
     from tests.support import simulation
 
     simulation.install(monkeypatch)
-    cells = ("test.cell_count", "simulation", "ecal_barrel.mean_hit_cells", "minimize")
+    cells = ("test.cell_count", "ecal_barrel.mean_hit_cells", "minimize")
     path = write_problem(
         evaluators=[
             {
@@ -618,7 +617,7 @@ def test_a_strategy_of_ones_own_searches_its_level_and_a_grid_the_level_below(
     simulation = {"executor": "ddsim"}
     gamma = {"generation": GUN | {"particle": "gamma"}, "simulation": simulation}
     document["samples"] = {"gamma": gamma}
-    a = {"evaluator": "test.trade_off", "stage": "analysis", "metric": "a", "direction": "minimize"}
+    a = {"evaluator": "test.trade_off", "metric": "a", "direction": "minimize"}
     document["optimization"] = {
         "parameters": [RADIUS],
         "inner": {"parameters": ["x"], "objective": a, "strategy": {"name": "grid"}},
@@ -909,12 +908,12 @@ EDITING = """
 
         name, version = "test.trade_off", "1"
         settings = {"x": float}
-        metrics = {("analysis", "a"): "mm", ("analysis", "b"): "1/mm"}
+        metrics = {"a": "mm", "b": "1/mm"}
 
         def evaluate(self, request):
             Path(os.environ["PYTEST_EDITED"]).write_text("go on, then stop")
             x = request.settings["x"]
-            return {("analysis", "a"): x, ("analysis", "b"): 1 / x}
+            return {"a": x, "b": 1 / x}
 """
 
 

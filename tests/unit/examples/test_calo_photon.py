@@ -79,7 +79,7 @@ def test_valid_run_reports_means_and_standard_errors(
     # centers 1 mm and 0 mm off the photon's line; 2 and 1 fired cells
     measured = evaluate(tmp_path, monkeypatch, event([cell(0), cell(2)]), event([cell(0)]))
     residual, cells = measured[RESIDUAL], measured[CELLS]
-    assert (residual.stage, residual.unit, cells.unit) == ("simulation", "mrad", "1")
+    assert (residual.unit, cells.unit) == ("mrad", "1")
     assert residual.value == pytest.approx(mrad(1) / 2)
     assert residual.uncertainty == pytest.approx(mrad(1) / 2)  # s / sqrt(N) with ddof=1
     assert (cells.value, cells.uncertainty) == (pytest.approx(1.5), pytest.approx(0.5))

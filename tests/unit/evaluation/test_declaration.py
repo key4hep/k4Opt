@@ -26,8 +26,8 @@ from k4opt.evaluation import (
 )
 from k4opt.frozen import thaw
 
-SELECTED = ("analysis", "selected.sum_weights")
-GENERATED = ("analysis", "generated.sum_weights")
+SELECTED = "selected.sum_weights"
+GENERATED = "generated.sum_weights"
 
 
 class Plain(Evaluator):
@@ -46,7 +46,7 @@ class Reader(Evaluator):
     name = "test.reader"
     version = "3"
     stage = "simulation"
-    metrics = {"ecal.rms": "mm", ("analysis", "cells"): "1"}
+    metrics = {"ecal.rms": "mm", "cells": "1"}
     artifacts = {"histogram": "the widths, JSON", "plot": "a PNG"}
     settings = {"threshold": Quantity("GeV", default=0.1)}
     collections = {"hits": Collection("SimCalorimeterHit")}
@@ -60,7 +60,7 @@ class Combined(Evaluator):
 
     name = "test.combined"
     version = "2"
-    metrics = {("analysis", "significance"): "1"}
+    metrics = {"significance": "1"}
     roles = {
         "signal": Role(metrics=[SELECTED, GENERATED]),
         "backgrounds": Role(many=True, metrics=[SELECTED]),
@@ -100,7 +100,7 @@ def test_a_declaration_holds_what_the_record_needs_and_nothing_python() -> None:
         "test.reader",
         "3",
         "simulation",
-        {("simulation", "ecal.rms"): "mm", ("analysis", "cells"): "1"},
+        {"ecal.rms": "mm", "cells": "1"},
         ("histogram", "plot"),
         None,
     )
@@ -110,8 +110,8 @@ def test_a_declaration_holds_what_the_record_needs_and_nothing_python() -> None:
         "about": None,
         "stage": "simulation",
         "metrics": [
-            {"stage": "simulation", "metric": "ecal.rms", "unit": "mm"},
-            {"stage": "analysis", "metric": "cells", "unit": "1"},
+            {"metric": "ecal.rms", "unit": "mm"},
+            {"metric": "cells", "unit": "1"},
         ],
         "artifacts": ["histogram", "plot"],
         "roles": None,
@@ -125,7 +125,7 @@ class Told(Reader):
     about = "Leaves out photons that convert in the tracker."
     metrics = {
         "ecal.rms": Metric("mm", about="Mean distance of the cells from the shower axis"),
-        ("analysis", "cells"): "1",
+        "cells": "1",
     }
 
 
@@ -137,12 +137,11 @@ def test_what_an_evaluator_says_is_recorded_and_changes_nothing_else() -> None:
     assert (held["title"], held["about"]) == (Told.title, Told.about)
     assert held["metrics"] == [
         {
-            "stage": "simulation",
             "metric": "ecal.rms",
             "unit": "mm",
             "about": "Mean distance of the cells from the shower axis",
         },
-        {"stage": "analysis", "metric": "cells", "unit": "1"},
+        {"metric": "cells", "unit": "1"},
     ]
     restored = Declaration.from_dict(told.name, held, K4OptError)
     assert restored == plain
@@ -180,12 +179,24 @@ def test_a_metric_that_is_another_for_each_entry_is_not_said_to_be_one(
 ) -> None:
     declared = Declaration.of(Above, [{"cut": cut} for cut in cuts])
     assert declared.said == {
-        ("simulation", "cells"): "Cells per event",
-        ("simulation", "rms_1"): "Width above 1 GeV",
-        ("simulation", "rms_5"): "Width above 5 GeV",
+        "cells": "Cells per event",
+        "rms_1": "Width above 1 GeV",
+        "rms_5": "Width above 5 GeV",
     }
     alike = Declaration.of(Above, [{"cut": 5}, {"cut": 5}])
-    assert alike.said["simulation", "efficiency"] == "Share above 5 GeV"
+    assert alike.said["efficiency"] == "Share above 5 GeV"
+
+
+@pytest.mark.parametrize("key", ["metrics", "artifacts"])
+@pytest.mark.parametrize("is_left_out", [True, False])
+def test_a_recorded_role_says_what_it_reads(key: str, is_left_out: bool) -> None:
+    held: Any = thaw(Declaration.of(Combined).to_dict())
+    if is_left_out:
+        del held["roles"]["signal"][key]
+    else:
+        held["roles"]["signal"][key] = None
+    with pytest.raises(K4OptError, match=f"roles.signal: Role: {key} must be a list of names"):
+        Declaration.from_dict("test.combined", held, K4OptError)
 
 
 @pytest.mark.parametrize("about", ["", "  ", 3])
@@ -269,10 +280,10 @@ def _written() -> dict[str, Any]:
         (lambda d: d.update(metrics={}), "metrics must be a list"),
         (lambda d: d["metrics"].append(dict(d["metrics"][0])), "is declared twice"),
         (lambda d: d["metrics"][0].update(unit=" "), "metrics[0].unit must be a nonblank"),
-        (lambda d: d.update(artifacts=["a#b"]), "'a#b' is no artifact name"),
+        (lambda d: d.update(artifacts=["a#b"]), "artifacts: 'a#b' must start with"),
         (lambda d: d["roles"]["signal"].update(many="no"), "many must be True or False"),
-        (lambda d: d["roles"]["signal"].update(metrics=[["analysis"]]), "(stage, metric) pairs"),
-        (lambda d: d["roles"]["events"].update(metrics=[list(SELECTED)]), "reads no metrics"),
+        (lambda d: d["roles"]["signal"].update(metrics=["a/b"]), "metrics: 'a/b' must start with"),
+        (lambda d: d["roles"]["events"].update(metrics=[SELECTED]), "reads no metrics"),
         (lambda d: d.update(roles=[]), "roles must be a mapping"),
         # the names a live evaluator may give its roles, no other
         (lambda d: d["roles"].update({"bad-role": d["roles"]["signal"]}), "'bad-role' must be"),

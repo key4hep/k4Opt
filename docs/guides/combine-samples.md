@@ -59,7 +59,7 @@ class Separation(Evaluator):
     name, version = "calo.separation", "1"
     roles = {"signal": Role(artifacts=("histogram",)), "background": Role(artifacts=("histogram",))}
     settings = {"signal_efficiency": float}
-    metrics = {("analysis", "background_rejection"): "1"}
+    metrics = {"background_rejection": "1"}
 
     def evaluate(self, request):
         (signal,) = request.roles["signal"]
@@ -83,7 +83,7 @@ class Resolution(Evaluator):
     name, version = "calo.resolution", "1"
     roles = {"energies": Role(many=True, stage="simulation")}
     collections = {"hits": Collection("SimCalorimeterHit", about="Hits of the calorimeter")}
-    metrics = {("analysis", "resolution"): "%"}
+    metrics = {"resolution": "%"}
 
     def evaluate(self, request):
         for item in request.roles["energies"]:  # one per sample

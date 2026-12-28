@@ -47,15 +47,14 @@ def document(evaluators: list[str]) -> dict[str, Any]:
 def criteria(
     spec: ProblemSpec, constraints: list[dict[str, Any]], objectives: list[tuple[str, ...]]
 ) -> Criteria:
-    """What a study of ``spec`` judges by: an objective is ``(stage, metric)``, or ``(evaluator,
-    stage, metric)`` when the problem has several evaluators, each minimized; a constraint is of
-    an ``analysis`` metric, in ``mrad`` unless it says otherwise."""
+    """What a study of ``spec`` judges by: an objective is ``(metric,)``, or ``(evaluator,
+    metric)`` when the problem has several evaluators, each minimized; a constraint is in ``mrad``
+    unless it says otherwise."""
     raw = [
-        dict(zip(("evaluator", "stage", "metric")[-len(o) :], o, strict=True))
-        | {"direction": "minimize"}
+        dict(zip(("evaluator", "metric")[-len(o) :], o, strict=True)) | {"direction": "minimize"}
         for o in objectives
     ]
-    limits = [{"stage": "analysis", "unit": "mrad"} | c for c in constraints]
+    limits = [{"unit": "mrad"} | c for c in constraints]
     return Criteria(objectives_of(spec, raw), constraints_of(spec, limits) if limits else ())
 
 
@@ -68,11 +67,11 @@ class Judged(NamedTuple):
 
 def problem(
     *constraints: dict[str, Any],
-    objectives: tuple[tuple[str, ...], ...] = (("analysis", "a"),),
+    objectives: tuple[tuple[str, ...], ...] = (("a",),),
     evaluators: tuple[str, ...] = ("test.fixed",),
 ) -> Judged:
-    """A problem measured by evaluators that read no stage, judged with these constraints on
-    ``analysis`` metrics (in ``mrad`` unless they say otherwise) and ``objectives``."""
+    """A problem measured by evaluators that read no stage, judged with these constraints
+    (in ``mrad`` unless they say otherwise) and ``objectives``."""
     spec = parse_problem(document(list(evaluators)))
     return Judged(spec, criteria(spec, list(constraints), list(objectives)))
 
@@ -82,7 +81,7 @@ class Fixed:
 
     name = "test.fixed"
     version = "1"
-    metrics: ClassVar = {("analysis", "a"): "mrad", ("analysis", "b"): "mrad"}
+    metrics: ClassVar = {"a": "mrad", "b": "mrad"}
 
     def __init__(self, result: EvaluationResult) -> None:
         self.result = result
@@ -92,12 +91,12 @@ class Fixed:
 
 
 def a(value: float, uncertainty: float | None = None) -> Measurement:
-    return Measurement("analysis", "a", value, "mrad", uncertainty)
+    return Measurement("a", value, "mrad", uncertainty)
 
 
 def objective(m: Measurement, evaluator: str = "test.fixed") -> ObjectiveValue:
     """The value of an objective to minimize that ``m`` measures."""
-    return ObjectiveValue(evaluator, m.stage, m.metric, "minimize", m.value, m.unit, m.uncertainty)
+    return ObjectiveValue(evaluator, m.metric, "minimize", m.value, m.unit, m.uncertainty)
 
 
 def evaluated(case: Judged, *evaluators: Any) -> Any:
@@ -125,7 +124,7 @@ def test_a_satisfied_maximum_has_a_margin_of_zero_or_below() -> None:
     assessment = judged(problem({"metric": "a", "max": 1.0}), a(0.9))
     (limit,) = assessment.limits
     assert (limit.name, limit.bound, limit.limit, limit.unit) == (
-        "test.fixed/analysis/a:max",
+        "test.fixed/a:max",
         "max",
         1.0,
         "mrad",
@@ -137,7 +136,7 @@ def test_a_satisfied_maximum_has_a_margin_of_zero_or_below() -> None:
 def test_a_violated_minimum_makes_the_candidate_infeasible() -> None:
     assessment = judged(problem({"metric": "a", "min": 7}), a(5))
     (limit,) = assessment.limits
-    assert (limit.name, limit.margin, limit.satisfied) == ("test.fixed/analysis/a:min", 2.0, False)
+    assert (limit.name, limit.margin, limit.satisfied) == ("test.fixed/a:min", 2.0, False)
     assert assessment.feasible is False
     assert assessment.objectives == (objective(a(5)),)  # an infeasible one keeps its objectives
 
@@ -145,8 +144,8 @@ def test_a_violated_minimum_makes_the_candidate_infeasible() -> None:
 def test_both_bounds_of_a_constraint_are_two_limits_minimum_first() -> None:
     assessment = judged(problem({"metric": "a", "min": 0, "max": 2}), a(3))
     assert [(limit.name, limit.margin, limit.satisfied) for limit in assessment.limits] == [
-        ("test.fixed/analysis/a:min", -3.0, True),
-        ("test.fixed/analysis/a:max", 1.0, False),
+        ("test.fixed/a:min", -3.0, True),
+        ("test.fixed/a:max", 1.0, False),
     ]
     assert assessment.feasible is False
 
@@ -198,12 +197,12 @@ def test_without_constraints_a_valid_evaluation_is_feasible() -> None:
 
 
 def test_the_objectives_are_in_the_order_of_the_problem() -> None:
-    case = problem(objectives=(("analysis", "b"), ("analysis", "a")))
-    assessment = judged(case, a(1.0), Measurement("analysis", "b", 2.0, "mrad"))
+    case = problem(objectives=(("b",), ("a",)))
+    assessment = judged(case, a(1.0), Measurement("b", 2.0, "mrad"))
     assert assessment.objectives is not None
     assert [o.label for o in assessment.objectives] == [
-        "test.fixed/analysis/b",
-        "test.fixed/analysis/a",
+        "test.fixed/b",
+        "test.fixed/a",
     ]
 
 
@@ -213,7 +212,7 @@ def test_an_evaluation_that_is_not_valid_is_not_assessed(status: str) -> None:
     assessment = judged(problem({"metric": "a", "max": 1.0}), a(0.5), status=status)
     assert (assessment.objectives, assessment.feasible) == (None, None)
     (limit,) = assessment.limits  # still listed, with what the problem declares
-    assert (limit.name, limit.limit, limit.unit) == ("test.fixed/analysis/a:max", 1.0, "mrad")
+    assert (limit.name, limit.limit, limit.unit) == ("test.fixed/a:max", 1.0, "mrad")
     assert (limit.value, limit.uncertainty, limit.margin, limit.satisfied) == (None,) * 4
 
 
@@ -227,12 +226,12 @@ def test_a_record_that_does_not_represent_the_candidate_is_measured_but_not_judg
 
 class _Owner(Fixed):
     name = "test.owner"
-    metrics = {("analysis", "a"): "mrad"}
+    metrics = {"a": "mrad"}
 
 
 class _Check(Fixed):
     name = "test.check"
-    metrics = {("analysis", "check.ok"): "1"}
+    metrics = {"check.ok": "1"}
 
 
 def _checked(*, required: bool) -> Judged:
@@ -243,7 +242,7 @@ def _checked(*, required: bool) -> Judged:
         data["evaluators"]["test.check"]["required"] = True
     spec = parse_problem(data)
     limits = [{"evaluator": "test.owner", "metric": "a", "max": 1.0}]
-    return Judged(spec, criteria(spec, limits, [("test.owner", "analysis", "a")]))
+    return Judged(spec, criteria(spec, limits, [("test.owner", "a")]))
 
 
 def test_a_valid_owner_does_not_make_a_candidate_a_required_check_finds_invalid_assessable() -> (
@@ -293,7 +292,7 @@ def test_the_assessment_is_plain_json() -> None:
     data = assessment.to_dict()
     assert json.loads(json.dumps(data, allow_nan=False)) == data
     measured = {"value": 1.0, "unit": "mrad", "uncertainty": 0.1}
-    metric = {"evaluator": "test.fixed", "sample": None, "stage": "analysis", "metric": "a"}
+    metric = {"evaluator": "test.fixed", "sample": None, "metric": "a"}
     assert data == {
         "feasible": True,
         "objectives": [metric | {"direction": "minimize"} | measured],
@@ -318,9 +317,9 @@ def test_the_assessment_is_plain_json() -> None:
 # --- records ---------------------------------------------------------------------------------
 
 RADIUS = "radius"
-ECHO = ("analysis", "candidate.first_value")
+ECHO = "candidate.first_value"
 ECHOED = "evaluations/test.echo"  # where the record holds the work of the test.echo binding
-COST = ("analysis", "readout.cost")
+COST = "readout.cost"
 
 
 class Echo:
@@ -334,7 +333,7 @@ class Echo:
 
     def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
         value = request.settings[RADIUS]
-        measured = [Measurement(*ECHO, value, "1")]
+        measured = [Measurement(ECHO, value, "1")]
         if value >= 590:
             return EvaluationResult.invalid("too far out", measured)
         return EvaluationResult.valid(measured)
@@ -348,16 +347,16 @@ class Cost:
     metrics = {COST: "1"}
 
     def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
-        return EvaluationResult.valid([Measurement(*COST, 7.0, "1")])
+        return EvaluationResult.valid([Measurement(COST, 7.0, "1")])
 
 
 def open_session(tmp_path: Path, *evaluators: Any, judged: bool = True) -> EvaluationSession:
     """A session on the mini geometry whose evaluators read no stage, so nothing simulates; as a
     study judges it (each evaluator's metric an objective, the first one's constrained), or,
     not ``judged``, standalone."""
-    objectives = [(e.name, *next(iter(e.metrics))) for e in evaluators]
+    objectives = [(e.name, next(iter(e.metrics))) for e in evaluators]
     names = [evaluator.name for evaluator in evaluators]
-    limit = {"evaluator": names[0], "metric": ECHO[1], "max": 500, "unit": "1"}
+    limit = {"evaluator": names[0], "metric": ECHO, "max": 500, "unit": "1"}
     by = ([limit], objectives) if judged else None
     return open_problem(tmp_path, document(names), by, *evaluators)
 
@@ -564,14 +563,14 @@ def _failed_with_reason(data: dict[str, Any]) -> None:
         ),
         (_set(f"{ECHOED}/measurements/0/value", "450"), "must be a number"),
         (_set(f"{ECHOED}/measurements/0/value", 400.0), "recorded"),
-        (_set("metrics/0/value", 1.0), f"metric test.echo/{ECHO[0]}/{ECHO[1]}: recorded"),
+        (_set("metrics/0/value", 1.0), f"metric test.echo/{ECHO}: recorded"),
         (_set("metrics/0/evaluator", "nobody"), "its metrics are [['nobody'"),
-        (_set("metrics/0/label", "analysis/candidate.first_value"), "its metrics are"),
+        (_set("metrics/0/label", "candidate.first_value"), "its metrics are"),
         (_set("metrics", []), "its metrics are"),
         (_consistent_lie, "its assessment is not the one its measurements give"),
         (
             _other_unit,
-            "measurement analysis/candidate.first_value has unit 'mm' but evaluator 'test.echo' "
+            "measurement candidate.first_value has unit 'mm' but evaluator 'test.echo' "
             "declares '1'",
         ),
         (
@@ -580,11 +579,11 @@ def _failed_with_reason(data: dict[str, Any]) -> None:
         ),
         (
             _set("implementations/test.echo/metrics", None),
-            "evaluator 'test.echo' does not say in which unit it measures analysis/candidate",
+            "evaluator 'test.echo' does not say in which unit it measures candidate",
         ),
         (
             _set("implementations/test.echo/metrics", []),
-            "evaluator 'test.echo' does not measure analysis/candidate.first_value",
+            "evaluator 'test.echo' does not measure candidate.first_value",
         ),
         (
             _set("implementations/test.echo/metrics/0/unit", ""),
@@ -623,7 +622,7 @@ def _failed_with_reason(data: dict[str, Any]) -> None:
         (_set("criteria/constraints/0/max", 600), "its assessment is not the one"),
         (
             _set("criteria/objectives/0/metric", "other"),
-            "'test.echo' does not measure analysis/other",
+            "'test.echo' does not measure other",
         ),
         (_set("criteria", None), "but its criteria name []"),
         (_set("diagnosed", "yes"), "diagnosed is 'yes', not true or false"),
@@ -679,16 +678,14 @@ def _moved(data: dict[str, Any]) -> None:
     """The first evaluator's value moved to the second, which declares it too."""
     moved = data["evaluations"]["test.echo"]["measurements"].pop()
     data["evaluations"]["test.cost"]["measurements"].append(moved)
-    data["implementations"]["test.cost"]["metrics"].append(
-        {"stage": ECHO[0], "metric": ECHO[1], "unit": "1"}
-    )
+    data["implementations"]["test.cost"]["metrics"].append({"metric": ECHO, "unit": "1"})
 
 
 def _owner_changed(data: dict[str, Any]) -> None:
     """The first metric said to be the second evaluator's, everywhere the record names it."""
     entry = data["metrics"][0]
     entry["evaluator"] = "test.cost"
-    entry["label"] = f"test.cost/{ECHO[0]}/{ECHO[1]}"
+    entry["label"] = f"test.cost/{ECHO}"
 
 
 @pytest.mark.parametrize(
@@ -697,15 +694,15 @@ def _owner_changed(data: dict[str, Any]) -> None:
         (
             _moved,
             "evaluator 'test.echo' returned a valid result without required metric(s): "
-            "analysis/candidate.first",
+            "candidate.first",
         ),
         (
             _owner_changed,
-            "its metrics are [['test.cost', None, 'analysis', 'candidate.first_value'",
+            "its metrics are [['test.cost', None, 'candidate.first_value'",
         ),
         (
             _set("implementations/test.cost/metrics", []),
-            "evaluator 'test.cost' does not measure analysis/readout.cost",
+            "evaluator 'test.cost' does not measure readout.cost",
         ),
     ],
 )
@@ -715,12 +712,12 @@ def test_each_value_of_a_record_is_that_of_the_evaluator_its_metric_names(
     pair = open_session(tmp_path, Echo(), Cost())
     data = summary_of(pair, 450.0, tmp_path / "run")
     assert [m["label"] for m in data["metrics"]] == [
-        "test.echo/analysis/candidate.first_value",
-        "test.cost/analysis/readout.cost",
+        "test.echo/candidate.first_value",
+        "test.cost/readout.cost",
     ]
     assert {name: e["metrics"] for name, e in data["implementations"].items()} == {
-        "test.echo": [{"stage": ECHO[0], "metric": ECHO[1], "unit": "1"}],
-        "test.cost": [{"stage": COST[0], "metric": COST[1], "unit": "1"}],
+        "test.echo": [{"metric": ECHO, "unit": "1"}],
+        "test.cost": [{"metric": COST, "unit": "1"}],
     }
     change(data)
     with pytest.raises(RecordError, match=re.escape(message)):
@@ -731,8 +728,8 @@ def _twice(tmp_path: Path) -> EvaluationSession:
     """A session that binds test.echo twice, the second time as ``again``, with an objective on
     each binding's value and a limit on the second's."""
     by = (
-        [{"evaluator": "again", "metric": ECHO[1], "max": 500, "unit": "1"}],
-        [("test.echo", *ECHO), ("again", *ECHO)],
+        [{"evaluator": "again", "metric": ECHO, "max": 500, "unit": "1"}],
+        [("test.echo", ECHO), ("again", ECHO)],
     )
     return open_problem(tmp_path, document(["test.echo", "again"]), by, Echo())
 
@@ -745,7 +742,7 @@ def _other_binding_changed(data: dict[str, Any]) -> None:
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        (_other_binding_changed, "metric again/analysis/candidate.first_value: recorded"),
+        (_other_binding_changed, "metric again/candidate.first_value: recorded"),
         (_set("implementations/again/version", "2"), "the problem expects version '1' of"),
         (_set("implementations/again", {}), "implementation of 'again' names no evaluator"),
     ],
@@ -760,8 +757,8 @@ def test_two_bindings_of_one_implementation_are_two_owners_in_a_record(
     assert data["implementations"]["again"]["name"] == "test.echo"
     assert list(data["evaluations"]) == ["test.echo", "again"]
     assert [m["label"] for m in data["metrics"]] == [
-        "test.echo/analysis/candidate.first_value",
-        "again/analysis/candidate.first_value",
+        "test.echo/candidate.first_value",
+        "again/candidate.first_value",
     ]
     assert [o["evaluator"] for o in data["assessment"]["objectives"]] == ["test.echo", "again"]
     assert data["assessment"]["limits"][0]["evaluator"] == "again"
@@ -774,12 +771,12 @@ def test_two_bindings_of_one_implementation_are_two_owners_in_a_record(
 
 
 def limit_of(bound: str, value: float, unit: str = "mrad", **constraint: Any) -> Any:
-    """The limit ``bound`` of a constraint on ``analysis/a`` judged on ``value``."""
+    """The limit ``bound`` of a constraint on ``a`` judged on ``value``."""
     from k4opt.problem.models import Constraint
     from k4opt.record.assess import judge_limit
 
-    measured = Measurement("analysis", "a", value, unit)
-    spec = Constraint("test.fixed", "analysis", "a", unit=unit, **constraint)
+    measured = Measurement("a", value, unit)
+    spec = Constraint("test.fixed", "a", unit=unit, **constraint)
     return judge_limit(spec, bound, measured)  # type: ignore[arg-type]
 
 

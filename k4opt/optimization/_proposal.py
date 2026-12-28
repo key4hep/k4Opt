@@ -100,7 +100,7 @@ class Feedback:
     task of its record (``result.tasks``: how it ended, its time and peak memory, an evaluation's
     own measurements whatever its status), of which ``result.measurements`` are those of its valid
     evaluations, by :class:`~k4opt.problem.MetricRef`, objectives, constraints and every other
-    metric alike (``result.measurement("gamma/calo.photon/simulation/x")``; ``None`` when there is
+    metric alike (``result.measurement("gamma/calo.photon/x")``; ``None`` when there is
     none, never 0). A trial without a record has no tasks and no measurements. A valid trial has
     its objective ``values``, in the problem's order, as floats, the normalized margin of each
     limit by name (``constraints``: zero or below when satisfied) and whether every limit is

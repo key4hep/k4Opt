@@ -400,7 +400,7 @@ def mixed_study(directory: Path, trials: int = 8) -> Path:
             "choices": list(MIXED),
         },
         evaluators=[TRADE | {"settings": {"invalid_below": 200, "failed_below": 150}}],
-        constraints=[{"stage": "analysis", "metric": "a", "max": 400, "unit": "mm"}],
+        constraints=[{"metric": "a", "max": 400, "unit": "mm"}],
     )
 
 
@@ -408,12 +408,12 @@ def nested_study(directory: Path, monkeypatch: pytest.MonkeyPatch, trials: int =
     """A nested grid study of ``trials`` trials in ``directory``: the radius of the geometry at
     the top, compared by the cells of a simulation (fake ddsim, in this process); for each radius,
     a study of 3 trials of the setting ``x`` of ``test.candidate_check`` (1.5, 1.0 and 2.0), tuned
-    by its metric ``analysis/seen`` (minimized), which no objective of the problem names."""
+    by its metric ``seen`` (minimized), which no objective of the problem names."""
     from tests.support import simulation
     from tests.support.evaluators import candidate_check, cell_count
     from tests.unit.optimization.conftest import GUN, RADIUS, problem_document
 
-    cells = {"stage": "simulation", "metric": "ecal_barrel.mean_hit_cells", "direction": "minimize"}
+    cells = {"metric": "ecal_barrel.mean_hit_cells", "direction": "minimize"}
     document = problem_document(
         evaluators=[
             {
@@ -438,7 +438,7 @@ def nested_study(directory: Path, monkeypatch: pytest.MonkeyPatch, trials: int =
             "simulation": {"executor": "ddsim"},
         }
     }
-    seen = {"evaluator": "test.candidate_check", "stage": "analysis", "metric": "seen"}
+    seen = {"evaluator": "test.candidate_check", "metric": "seen"}
     document["optimization"] = {
         "parameters": [RADIUS],
         "inner": {"parameters": ["x"], "trials": 3, "objective": seen | {"direction": "minimize"}},

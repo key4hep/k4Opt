@@ -50,10 +50,10 @@ class Counter(Evaluator):
     version = "1"
     stage = "simulation"
     settings = {"collection": str, "n": int, "scale": float, "flag": bool}
-    metrics = {"cells": "1", ("analysis", "rms"): "mm"}
+    metrics = {"cells": "1", "rms": "mm"}
 
     def evaluate(self, request: EvaluationRequest) -> Any:
-        return {"cells": [1, 2, 3], ("analysis", "rms"): 0.5}
+        return {"cells": [1, 2, 3], "rms": 0.5}
 
 
 GOOD: dict[str, Any] = {"collection": "C", "n": 3, "scale": 2, "flag": False}
@@ -129,8 +129,8 @@ def test_without_a_settings_declaration_nothing_is_checked() -> None:
     Free().check(EvaluationRequest(settings={"anything": [1, 2]}))
 
 
-def test_metrics_default_to_the_required_stage_or_name_their_own() -> None:
-    assert metric_units(Counter()) == {("simulation", "cells"): "1", ("analysis", "rms"): "mm"}
+def test_metrics_are_declared_by_name_with_their_unit() -> None:
+    assert metric_units(Counter()) == {"cells": "1", "rms": "mm"}
 
 
 def test_no_declared_metrics_is_not_an_empty_declaration() -> None:
@@ -140,32 +140,14 @@ def test_no_declared_metrics_is_not_an_empty_declaration() -> None:
     assert metric_units(Free()) is None
 
 
-def test_a_metric_declared_twice_is_a_contract_error_not_overwritten() -> None:
-    class Twice(Evaluator):
-        name, version, stage = "demo.twice", "1", "simulation"
-        metrics = {"energy": "GeV", ("simulation", "energy"): "MeV"}
-
-    with pytest.raises(EvaluationContractError, match="simulation/energy is declared twice"):
-        metric_units(Twice())
-
-
 @pytest.mark.parametrize("unit", [None, "", "  ", 123])
 def test_a_declared_unit_must_be_a_nonblank_string(unit: Any) -> None:
     class Unitless(Evaluator):
         name, version, stage = "demo.unitless", "1", "simulation"
         metrics = {"energy": unit}
 
-    with pytest.raises(EvaluationContractError, match="simulation/energy: unit must be"):
+    with pytest.raises(EvaluationContractError, match="metric energy: unit must be"):
         metric_units(Unitless())
-
-
-def test_a_bare_metric_needs_a_stage() -> None:
-    class Stageless(Evaluator):
-        name, version = "demo.stageless", "1"
-        metrics = {"cells": "1"}
-
-    with pytest.raises(EvaluationContractError, match=r"set stage = <stage>"):
-        metric_units(Stageless())
 
 
 def test_returned_values_become_measurements_with_the_declared_units() -> None:
@@ -173,23 +155,23 @@ def test_returned_values_become_measurements_with_the_declared_units() -> None:
     result = result_from(evaluator, evaluator.evaluate(EvaluationRequest()))
     assert result.status is Status.VALID
     cells, rms = result.measurements
-    assert (cells.stage, cells.metric, cells.unit, cells.value) == ("simulation", "cells", "1", 2)
+    assert (cells.metric, cells.unit, cells.value) == ("cells", "1", 2)
     assert cells.uncertainty == pytest.approx(1 / 3**0.5)  # a list: mean and standard error
-    assert (rms.stage, rms.metric, rms.unit, rms.value) == ("analysis", "rms", "mm", 0.5)
+    assert (rms.metric, rms.unit, rms.value) == ("rms", "mm", 0.5)
     assert rms.uncertainty is None  # a number: just the value
 
 
-def test_an_evaluator_without_a_stage_names_the_stage_of_its_metrics() -> None:
+def test_an_evaluator_may_read_no_stage() -> None:
     # the package documentation's example: nothing runs first, so there is no `stage`
     class Constant(Evaluator):
         name, version = "demo.constant", "1"
 
         def evaluate(self, request: EvaluationRequest) -> Any:
-            return {("analysis", "answer"): 42}
+            return {"answer": 42}
 
     evaluator = Constant()
     (m,) = result_from(evaluator, evaluator.evaluate(EvaluationRequest())).measurements
-    assert (m.stage, m.metric, m.value, m.unit) == ("analysis", "answer", 42, None)
+    assert (m.metric, m.value, m.unit) == ("answer", 42, None)
 
 
 def test_an_evaluation_result_is_passed_through() -> None:
@@ -239,15 +221,15 @@ def test_a_zero_dimensional_numpy_array_is_a_contract_error() -> None:
         result_from(Counter(), {"cells": np.array(3.0)})
 
 
-@pytest.mark.parametrize("key", [("simulation", "a", "b"), ("simulation",), ("s", 5), 5])
-def test_a_metric_is_a_name_or_a_pair_of_names(key: Any) -> None:
+@pytest.mark.parametrize("key", ["", "a/b", ("simulation", "a"), 5])
+def test_a_metric_has_a_plain_name(key: Any) -> None:
     class Odd(Evaluator):
         name, version, stage = "demo.odd", "1", "simulation"
         metrics = {key: "1"}
 
-    with pytest.raises(EvaluationContractError, match="pair of strings"):
+    with pytest.raises(EvaluationContractError, match="must start with a letter or digit"):
         metric_units(Odd())
-    with pytest.raises(EvaluationContractError, match="pair of strings"):
+    with pytest.raises(EvaluationContractError, match="must start with a letter or digit"):
         result_from(Counter(), {key: 1})
 
 
@@ -680,7 +662,7 @@ def test_an_unreadable_artifact_declaration_is_a_contract_error(
 
 # --- roles: what a combined evaluator reads ---------------------------------------------------
 
-YIELD = ("analysis", "selected.sum_weights")
+YIELD = "selected.sum_weights"
 
 
 def test_a_combined_evaluator_declares_its_roles() -> None:
@@ -710,11 +692,11 @@ def test_a_combined_evaluator_declares_its_roles() -> None:
     ("arguments", "message"),
     [
         ({"many": 1}, "Role: many must be True or False, got 1"),
-        ({"metrics": ["selected"]}, "Role: metrics must be (stage, metric) pairs"),
-        ({"metrics": [("analysis", "")]}, "Role: metrics must be (stage, metric) pairs"),
+        ({"metrics": "selected"}, "Role: metrics must be a list of names, got 'selected'"),
+        ({"metrics": ["a/b"]}, "Role: metrics: 'a/b' must start with a letter or digit"),
         ({"metrics": [YIELD, YIELD]}, "name one twice"),
-        ({"artifacts": ["a#b"]}, "Role: artifacts must be artifact names"),
-        ({"artifacts": "histogram"}, "Role: artifacts must be artifact names"),
+        ({"artifacts": ["a#b"]}, "Role: artifacts: 'a#b' must start with a letter or digit"),
+        ({"artifacts": "histogram"}, "Role: artifacts must be a list of names"),
         ({"artifacts": ["h", "h"]}, "Role: artifacts ['h', 'h'] name one twice"),
         ({"stage": ""}, "Role: stage must name a pipeline stage"),
         (

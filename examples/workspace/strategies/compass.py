@@ -19,7 +19,7 @@ a cell size whose angular residual is as good to 0.05 mrad, but that fires fewer
 better one::
 
     resolution: 0.05
-    prefer: gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells
+    prefer: gamma_10gev/calo.photon/ecal_barrel.fired_cells
 
 It decides in ``propose`` and remembers in ``proposed`` and ``tell``, so that a study made again
 from its ledger (a resume) tells it everything it was told before, in the same order, and it goes

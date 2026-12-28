@@ -41,9 +41,9 @@ from tests.support.studies import (
 )
 from tests.unit.optimization.conftest import GUN, RADIUS, document, endings, summary
 
-CELLS = ("test.cell_count", "simulation", "ecal_barrel.mean_hit_cells", "minimize")
+CELLS = ("test.cell_count", "ecal_barrel.mean_hit_cells", "minimize")
 GRID = {RADIUS: [300.0]}
-KEYS = ("evaluator", "stage", "metric", "direction")
+KEYS = ("evaluator", "metric", "direction")
 
 
 @pytest.fixture

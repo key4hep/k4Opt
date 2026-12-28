@@ -89,13 +89,7 @@ def problem_file(tmp_path: Path, doc: dict[str, Any]) -> Path:
 
 
 BY_CELLS = Judging(
-    Criteria(
-        (
-            Objective(
-                "test.cell_count", "simulation", "ecal_barrel.mean_hit_cells", "minimize", "gamma"
-            ),
-        )
-    )
+    Criteria((Objective("test.cell_count", "ecal_barrel.mean_hit_cells", "minimize", "gamma"),))
 )
 """How a study judges a candidate of :func:`problem_file`: by its mean hit cells, minimized."""
 
@@ -185,22 +179,22 @@ def spied(problem_file: Path) -> Path:
     return problem_file
 
 
-CELLS = ("simulation", "ecal_barrel.mean_hit_cells")
+CELLS = "ecal_barrel.mean_hit_cells"
 
 
-ENERGY = ("simulation", "ecal_barrel.mean_hit_energy")
+ENERGY = "ecal_barrel.mean_hit_energy"
 
 
-ECHO = ("analysis", "candidate.first_value")
+ECHO = "candidate.first_value"
 
 
 OWNERS = {CELLS: "test.cell_count", ENERGY: "test.hit_energy", ECHO: "test.parameter_echo"}
 
 
-def declare(problem_file: Path, names: list[str], objectives: list[tuple[str, str]]) -> Judging:
+def declare(problem_file: Path, names: list[str], metrics: list[str]) -> Judging:
     """Make the problem bind the test evaluators ``names``, each as its name; what a study
-    judges by that minimizes these objectives, each on the metric of the evaluator that measures
-    it (:data:`OWNERS`)."""
+    judges by that minimizes these ``metrics``, each of the evaluator that measures it
+    (:data:`OWNERS`)."""
     doc = yaml.safe_load(problem_file.read_text())
     reads = {"stage": "simulation", "collections": {"hits": COLLECTION}}
     doc["evaluators"] = {
@@ -212,8 +206,8 @@ def declare(problem_file: Path, names: list[str], objectives: list[tuple[str, st
     return judged(
         problem_file,
         [
-            {"evaluator": OWNERS[(s, m)], "stage": s, "metric": m, "direction": "minimize"}
-            for s, m in objectives
+            {"evaluator": OWNERS[metric], "metric": metric, "direction": "minimize"}
+            for metric in metrics
         ],
     )
 
@@ -252,7 +246,7 @@ def two_samples(problem_file: Path, **pion: Any) -> dict[str, Any]:
 EACH_SAMPLE = Judging(
     Criteria(
         tuple(
-            Objective("test.cell_count", *CELLS, "minimize", sample) for sample in ("gamma", "pion")
+            Objective("test.cell_count", CELLS, "minimize", sample) for sample in ("gamma", "pion")
         )
     )
 )
@@ -264,7 +258,7 @@ def particle(argv: list[str]) -> str:
     return next(a for a in argv if a.startswith("--gun.particle=")).partition("=")[2]
 
 
-SIGNIFICANCE = ("analysis", "expected_significance")
+SIGNIFICANCE = "expected_significance"
 
 
 def combined(problem_file: Path, **changes: Any) -> dict[str, Any]:
@@ -303,7 +297,7 @@ def combined(problem_file: Path, **changes: Any) -> dict[str, Any]:
     return doc
 
 
-SIGNIFICANT = Judging(Criteria((Objective("significance", *SIGNIFICANCE, "maximize"),)))
+SIGNIFICANT = Judging(Criteria((Objective("significance", SIGNIFICANCE, "maximize"),)))
 """How a study of :func:`combined` judges: by the significance, maximized."""
 
 

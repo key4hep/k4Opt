@@ -46,7 +46,7 @@ def test_the_command_prints_each_trial_and_the_study(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
     pytest.importorskip("optuna")
-    constraints = [{"stage": "analysis", "metric": "a", "max": 400, "unit": "mm"}]
+    constraints = [{"metric": "a", "max": 400, "unit": "mm"}]
     problem, output = seeded(write_problem(constraints=constraints)), tmp_path / "s"
     code, out, err = optimize(problem, "--trials", "3", "--output", str(output))
     assert code == 0
@@ -59,10 +59,7 @@ def test_the_command_prints_each_trial_and_the_study(
         ["trial", "2:"],
     ]
     assert all("radius=" in line for line in lines[:3])
-    assert all(
-        "test.trade_off/analysis/a=" in line and "test.trade_off/analysis/b=" in line
-        for line in lines[:3]
-    )
+    assert all("test.trade_off/a=" in line and "test.trade_off/b=" in line for line in lines[:3])
     assert lines[3].startswith("study:    trade-") and lines[3].endswith(f"{output}/study.json")
     assert "2 objective(s), 1 limit(s)" in lines[3]
     assert lines[4].startswith("trials:   3: 3 valid (")
@@ -276,20 +273,20 @@ ODD = """
     class Probe(Evaluator):
         name, version = "test.trade_off", "1"
         settings = {"x": float}  # the candidate's value, which it sets
-        metrics = {("analysis", "a"): "mm", ("analysis", "b"): "1/mm"}
+        metrics = {"a": "mm", "b": "1/mm"}
 
         def evaluate(self, request):
             x = request.settings["x"]
             if x < 300:
                 self.invalid("\\x1b[31mred\\x1b[0m from a log")
-            return {("analysis", "a"): x, ("analysis", "b"): 1 / x}
+            return {"a": x, "b": 1 / x}
 """
 
 
 def test_study_show_trial_and_export_read_a_study_and_change_nothing(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
-    constraints = [{"stage": "analysis", "metric": "a", "max": 400, "unit": "mm"}]
+    constraints = [{"metric": "a", "max": 400, "unit": "mm"}]
     problem, output = write_problem(constraints=constraints), tmp_path / "s"
     odd = evaluator_from(tmp_path / "evaluators", "odd", ODD)
     optimize_problem(
@@ -316,10 +313,10 @@ def test_study_show_trial_and_export_read_a_study_and_change_nothing(
         "(geometry constants.Study_radius, evaluator test.trade_off: x)"
     )
     assert lines[5:7] == [
-        "objectives: test.trade_off/analysis/a  minimize  (mm)",
-        "            test.trade_off/analysis/b  minimize  (1/mm)",
+        "objectives: test.trade_off/a  minimize  (mm)",
+        "            test.trade_off/b  minimize  (1/mm)",
     ]
-    assert lines[7] == "limits:     test.trade_off/analysis/a:max  <= 400 mm"
+    assert lines[7] == "limits:     test.trade_off/a:max  <= 400 mm"
     assert lines[8].startswith("trials:     6: ") and "invalid" in lines[8]
     assert lines[9].startswith("pareto:     ")
     rerun = next(i for i, line in enumerate(lines) if line.startswith("rerun:"))

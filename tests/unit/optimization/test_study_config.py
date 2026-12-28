@@ -219,13 +219,12 @@ def test_an_inner_objective_may_be_any_metric_and_stays_out_of_the_top_criteria(
     parse: Any, nested: dict[str, Any]
 ) -> None:
     nested["optimization"]["inner"]["objective"] = {
-        "stage": "simulation",
         "metric": "a.efficiency",
         "direction": "maximize",
     }
     study = parse(nested)
     shower = "calo.single_particle_shower"
-    inner = Objective(shower, "simulation", "a.efficiency", "maximize", sample="gamma")
+    inner = Objective(shower, "a.efficiency", "maximize", sample="gamma")
     assert study.criteria(1).objectives == (inner,)
     assert inner not in study.criteria(0).objectives  # the top level is judged without it
     assert study.inner_objectives == (inner,)
@@ -233,10 +232,8 @@ def test_an_inner_objective_may_be_any_metric_and_stays_out_of_the_top_criteria(
 
 
 def test_an_inner_objective_is_named_by_metric_or_label(parse: Any, nested: dict[str, Any]) -> None:
-    nested["optimization"]["objectives"].append(
-        {"stage": "simulation", "metric": "a.mean", "direction": "maximize"}
-    )
-    for name in ("a.mean", "gamma/calo.single_particle_shower/simulation/a.mean"):
+    nested["optimization"]["objectives"].append({"metric": "a.mean", "direction": "maximize"})
+    for name in ("a.mean", "gamma/calo.single_particle_shower/a.mean"):
         nested["optimization"]["inner"]["objective"] = name
         study = parse(nested)
         assert study.criteria(1).objectives == (study.objectives[1],)
@@ -364,8 +361,7 @@ REFUSED: dict[str, tuple[Callable[[dict[str, Any]], object], str]] = {
     "no trial": (_inner(trials=0), "optimization.inner.trials"),
     "an unknown objective": (
         _inner(objective="a.mean"),
-        "'a.mean' is no objective of the study "
-        "(gamma/calo.single_particle_shower/simulation/a.rms)",
+        "'a.mean' is no objective of the study (gamma/calo.single_particle_shower/a.rms)",
     ),
     "an unknown key": (_inner(sampler="tpe"), "optimization.inner"),
     "a grid of an interval below": (
@@ -448,9 +444,7 @@ def test_levels_may_read_a_generation_file(
 
 
 def test_several_objectives_need_an_inner_objective(parse: Any, nested: dict[str, Any]) -> None:
-    nested["optimization"]["objectives"].append(
-        {"stage": "simulation", "metric": "a.mean", "direction": "maximize"}
-    )
+    nested["optimization"]["objectives"].append({"metric": "a.mean", "direction": "maximize"})
     reject(parse, nested, "the study has the objectives")
 
 
@@ -461,15 +455,13 @@ def test_a_metric_of_several_objectives_is_named_by_label(
     problem["evaluators"]["calo.single_particle_shower"]["samples"] = ["gamma", "pion"]
     nested["events"] = {"gamma": EVENTS, "pion": EVENTS}
     nested["optimization"]["objectives"] = [
-        {"sample": "gamma", "stage": "simulation", "metric": "a.rms", "direction": "minimize"},
-        {"sample": "pion", "stage": "simulation", "metric": "a.rms", "direction": "minimize"},
+        {"sample": "gamma", "metric": "a.rms", "direction": "minimize"},
+        {"sample": "pion", "metric": "a.rms", "direction": "minimize"},
     ]
     nested["optimization"]["constraints"][0]["sample"] = "gamma"
     nested["optimization"]["inner"]["objective"] = "a.rms"
     reject(parse, nested, "'a.rms' is the metric of the objectives gamma/")
-    nested["optimization"]["inner"]["objective"] = (
-        "pion/calo.single_particle_shower/simulation/a.rms"
-    )
+    nested["optimization"]["inner"]["objective"] = "pion/calo.single_particle_shower/a.rms"
     assert parse(nested).criteria(1).objectives[0].sample == "pion"
 
 

@@ -219,7 +219,7 @@ def test_an_inner_level_that_tunes_values_in_files_does_not_simulate_again(
 ) -> None:
     optimization = {
         "parameters": {"ecal_cell_size": {"range": [4.0, 8.0]}},
-        "objectives": [{"stage": "reconstruction", "metric": "a.rms", "direction": "minimize"}],
+        "objectives": [{"metric": "a.rms", "direction": "minimize"}],
         "inner": {"parameters": {"cone": {"range": [100.0, 500.0]}}, "trials": 5},
     }
     study = study_beside(tmp_path, reco, optimization)

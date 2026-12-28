@@ -166,8 +166,8 @@ class Reader:
             artifacts["mine"].write_text(read)
         return EvaluationResult.valid(
             [
-                Measurement("simulation", "a.rms", 1.0, unit="mm"),
-                Measurement("simulation", "a.cells", 5),
+                Measurement("a.rms", 1.0, unit="mm"),
+                Measurement("a.cells", 5),
             ],
             artifacts=artifacts,
             provenance={"read": read},
@@ -976,7 +976,7 @@ def test_an_evaluator_may_return_plain_values(
     )
     assert record.result.status is Status.VALID
     rms, cells = record.result.measurements
-    assert (rms.stage, rms.metric, rms.value, rms.unit) == ("simulation", "a.rms", 1.5, "mm")
+    assert (rms.metric, rms.value, rms.unit) == ("a.rms", 1.5, "mm")
     assert (cells.value, cells.uncertainty) == (5, 1)
     assert record.result.artifacts == {}  # the stage's files are the candidate's, not its own
 
@@ -1036,7 +1036,7 @@ def test_a_bad_metrics_declaration_fails_before_any_stage(
     fake = simulation.install(monkeypatch)
 
     class Unitless(Reader):
-        metrics = {("simulation", "a.rms"): None}
+        metrics = {"a.rms": None}
 
     with pytest.raises(EvaluationContractError, match="unit must be"):
         evaluate_one(
@@ -1236,8 +1236,8 @@ class OwnWorkflow:
         self.seen = request
         return EvaluationResult.valid(
             [
-                Measurement("simulation", "a.rms", 1.0, unit="mm"),
-                Measurement("simulation", "a.cells", 5),
+                Measurement("a.rms", 1.0, unit="mm"),
+                Measurement("a.cells", 5),
             ]
         )
 
@@ -1317,8 +1317,8 @@ class Colliding(Reader):
             path.write_text("its own")
         return EvaluationResult.valid(
             [
-                Measurement("simulation", "a.rms", 1.0, unit="mm"),
-                Measurement("simulation", "a.cells", 5),
+                Measurement("a.rms", 1.0, unit="mm"),
+                Measurement("a.cells", 5),
             ],
             artifacts=made,
             provenance=self.own_provenance,
@@ -1476,8 +1476,8 @@ def test_units_are_checked_against_what_the_evaluator_declared_when_bound(
             self.metrics = {"a.rms": "cm", "a.cells": "1"}
             return EvaluationResult.valid(
                 [
-                    Measurement("simulation", "a.rms", 0.1, unit="cm"),
-                    Measurement("simulation", "a.cells", 5),
+                    Measurement("a.rms", 0.1, unit="cm"),
+                    Measurement("a.cells", 5),
                 ]
             )
 

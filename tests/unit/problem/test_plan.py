@@ -207,12 +207,12 @@ def needed(plan: Plan) -> list[str]:
 
 def test_the_tasks_required_are_those_an_objective_or_constraint_names_and_what_they_read() -> None:
     evaluators = [ev("calo", "simulation"), ev("occupancy", "simulation"), ev("cost")]
-    calo = MetricRef("calo", "simulation", "x", "gamma")
+    calo = MetricRef("calo", "x", "gamma")
     plan = plan_tasks(GAMMA, evaluators, references=[calo])
     assert needed(plan) == ["geometry", "gamma/generation", "gamma/simulation", "gamma/calo"]
     assert [task.id.label for task in plan.diagnostics] == ["gamma/occupancy", "cost"]
     # several metrics of one evaluation, or of the candidate: each task once
-    cost = MetricRef("cost", "geometry", "channels")
+    cost = MetricRef("cost", "channels")
     plan = plan_tasks(GAMMA, evaluators, references=[calo, replace(calo, metric="y"), cost])
     assert [task.id.label for task in plan.diagnostics] == ["gamma/occupancy"]
 
@@ -220,7 +220,7 @@ def test_the_tasks_required_are_those_an_objective_or_constraint_names_and_what_
 def test_without_diagnostics_a_plan_holds_what_is_required_alone() -> None:
     # a level below the top: the cost of the candidate alone, so no stage of the sample runs
     evaluators = [ev("calo", "simulation"), ev("cost")]
-    cost = MetricRef("cost", "geometry", "channels")
+    cost = MetricRef("cost", "channels")
     assert [t.id.label for t in plan_tasks(GAMMA, evaluators, references=[cost]).tasks] == [
         "geometry",
         "gamma/generation",
@@ -241,7 +241,7 @@ def test_without_diagnostics_a_plan_holds_what_is_required_alone() -> None:
 def test_an_evaluator_marked_required_is_required_with_what_it_reads_on_every_sample() -> None:
     samples = GAMMA | {"pion": Sample("pion", {"generation": GUN, "simulation": DDSIM})}
     check = replace(ev("check", "simulation", "gamma", "pion"), required=True)
-    plan = plan_tasks(samples, [ev("cost"), check], references=[MetricRef("cost", "g", "c")])
+    plan = plan_tasks(samples, [ev("cost"), check], references=[MetricRef("cost", "c")])
     assert needed(plan) == [
         "geometry",
         "gamma/generation",
@@ -263,7 +263,7 @@ def test_what_a_required_combined_evaluator_reads_is_required_and_only_that() ->
     plan = plan_tasks(
         samples,
         [shape, occupancy, separation],
-        references=[MetricRef("separation", "analysis", "rejection")],
+        references=[MetricRef("separation", "rejection")],
     )
     # b is simulated for its diagnostics alone: no objective needs its events
     assert [task.id.label for task in plan.diagnostics] == [
@@ -297,8 +297,8 @@ def costs_of(study: StudySpec, trials: int, fixed: tuple[str, ...] = ()) -> dict
 CELL = continuous("cell", GeometryDestination("cell"))
 GUN_ENERGY = continuous("energy", StageDestination("generation", "energy", ("gamma",)))
 CUT = continuous("cut", SettingDestination("tuned", "cut"))
-TUNED = Objective("tuned", "simulation", "m", "maximize", sample="gamma")
-COST = Objective("cost", "geometry", "c", "minimize")
+TUNED = Objective("tuned", "m", "maximize", sample="gamma")
+COST = Objective("cost", "c", "minimize")
 
 
 def problem(*parameters: Parameter, optimization: Level | None = None) -> StudySpec:

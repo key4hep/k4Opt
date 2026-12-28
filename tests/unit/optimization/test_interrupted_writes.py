@@ -51,7 +51,7 @@ def _graded(write_problem: Callable[..., Path]) -> Path:
                 "settings": {"invalid_below": 250.0, "failed_below": 180.0},
             }
         ],
-        constraints=[{"stage": "analysis", "metric": "a", "max": 400, "unit": "mm"}],
+        constraints=[{"metric": "a", "max": 400, "unit": "mm"}],
     )
 
 
@@ -433,7 +433,7 @@ def reference(tmp_path_factory: pytest.TempPathFactory) -> _Reference:
                 "settings": {"invalid_below": 250.0, "failed_below": 180.0},
             }
         ],
-        constraints=[{"stage": "analysis", "metric": "a", "max": 400, "unit": "mm"}],
+        constraints=[{"metric": "a", "max": 400, "unit": "mm"}],
     )
     problem = root / "problem.yaml"
     problem.write_text(yaml.safe_dump(document), encoding="utf-8")

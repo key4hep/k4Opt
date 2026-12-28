@@ -93,7 +93,7 @@ def evaluation_outcome() -> TaskOutcome:
     workdir = Path(f"samples/gamma/evaluators/test.cell_count/attempts/{'b' * 16}")
     result = EvaluationResult.invalid(
         "too few cells",
-        [Measurement("simulation", "cells", 3), Measurement("simulation", "r", 0.1, "mm", 0.01)],
+        [Measurement("cells", 3), Measurement("r", 0.1, "mm", 0.01)],
         artifacts={"histogram": workdir / "h.json"},
         provenance={"version": [1, 2], "note": None},
     )

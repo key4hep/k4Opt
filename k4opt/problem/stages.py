@@ -18,10 +18,6 @@ the name of its main output and of its logs. :mod:`k4opt.problem.config` checks 
 it, the plan of a candidate's tasks (:mod:`k4opt.problem.plan`) follows it, and a record is read
 back against it. How a stage runs is the execution's (:mod:`k4opt.execution._stages`): a new stage
 type is one entry here and one runner there.
-
-Pipeline stages are steps that run. The ``stage`` of a measurement, objective or constraint
-only classifies a metric: an evaluator may report ``analysis`` metrics without an ``analysis``
-pipeline stage, and nothing here reads metric labels.
 """
 
 from __future__ import annotations

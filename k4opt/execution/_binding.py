@@ -58,7 +58,7 @@ from k4opt.execution._tasks import Measuring, SessionContext
 from k4opt.execution.errors import RunError
 from k4opt.frozen import FrozenMap, Json, freeze, thaw
 from k4opt.geometry import Catalog, GeometrySource
-from k4opt.problem.contract import MetricKey, check_bindings, check_entries
+from k4opt.problem.contract import check_bindings, check_entries
 from k4opt.problem.models import (
     Criteria,
     EvaluatorSpec,
@@ -361,7 +361,7 @@ class _Binding:
     # collections the simulation is not expected to write, what is measured or simulated twice
     warnings: tuple[str, ...] = ()
     # the metrics a valid evaluation must carry, by the evaluation that measures them
-    demands: Mapping[TaskId, tuple[MetricKey, ...]] = FrozenMap({})
+    demands: Mapping[TaskId, tuple[str, ...]] = FrozenMap({})
     properties: Mapping[str, Mapping[str, Json]] = FrozenMap({})  # by sample
     # seconds a stage that runs or an evaluation may take unless it sets its own: the problem's
     timeout: float | None = None

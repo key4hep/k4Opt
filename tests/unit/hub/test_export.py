@@ -82,8 +82,8 @@ Adds them up.
 
 from k4opt.evaluation import Evaluator, Role
 
-STAGE = "analysis"
-UNITS = {("analysis", "sum"): "GeV", (STAGE, "mean"): "GeV", (STAGE, f"{STAGE}_x"): "1"}
+PREFIX = "analysis"
+UNITS = {"sum": "GeV", "mean": "GeV", f"{PREFIX}_x": "1"}
 
 
 class Base(Evaluator):
@@ -101,12 +101,12 @@ class Sum(Base):
 
     @classmethod
     def metrics_for(cls, settings):
-        return {("analysis", f"within_{settings['window']:g}"): "1"}
+        return {f"within_{settings['window']:g}": "1"}
 
 
 class Other(Base):
     name = "calo.other"
-    metrics = {("geometry", "cells"): "1"}
+    metrics = {"cells": "1"}
 '''
 
 SAMPLES = """# Photons for tests.
@@ -160,7 +160,7 @@ seed: 1
 events: {low: 10, high: 20}
 optimization:
   parameters: {angle: {values: [40, 50, 60]}}
-  objectives: [{evaluator: sum, stage: analysis, metric: sum, direction: minimize}]
+  objectives: [{evaluator: sum, metric: sum, direction: minimize}]
   strategy: {name: grid}
 """
 
@@ -295,9 +295,7 @@ def test_an_evaluator_is_listed_with_what_it_declares(make: Make) -> None:
         {"name": "cut", "type": "number", "unit": "GeV", "required": False, "default": 0.5},
         {"name": "window", "type": "float", "unit": None, "required": False, "default": 2.0},
     ]
-    assert thing["metrics"] == [
-        {"stage": "simulation", "name": "energy", "unit": "GeV", "about": "Mean energy per event"}
-    ]
+    assert thing["metrics"] == [{"name": "energy", "unit": "GeV", "about": "Mean energy per event"}]
     assert thing["namesMetrics"] is False
 
 
@@ -661,7 +659,7 @@ def test_the_commands_parse_and_write_to_directories_of_their_own(make: Make) ->
         ),
         (
             {"studies/det/s/scan.yaml": SCAN.replace("metric: sum", "metric: smu")},
-            ["det/s/scan.yaml", "does not measure analysis/smu"],
+            ["det/s/scan.yaml", "does not measure smu"],
         ),
         (
             {
@@ -918,10 +916,10 @@ def test_each_problem_run_and_evaluator_has_its_map(make: Make) -> None:
 @pytest.mark.parametrize(
     ("role", "writer"),
     [
-        ('metrics=(("simulation", "energy"),)', "calo.thing"),
-        ('metrics=(("simulation", "depth"),)', "calo.zz"),
-        ('metrics=(("simulation", "depth"),), artifacts=("table",)', "calo.zz"),
-        ('metrics=(("simulation", "nothing"),), artifacts=("table",)', None),
+        ('metrics=("energy",)', "calo.thing"),
+        ('metrics=("depth",)', "calo.zz"),
+        ('metrics=("depth",), artifacts=("table",)', "calo.zz"),
+        ('metrics=("nothing",), artifacts=("table",)', None),
     ],
 )
 def test_an_evaluator_is_shown_with_one_that_has_what_it_reads(
@@ -932,8 +930,8 @@ def test_an_evaluator_is_shown_with_one_that_has_what_it_reads(
     combined = COMBINED.replace('artifacts=("table",)', role)
     problem = PROBLEM.split("  sum:\n")[0]
     study = SCAN.replace(
-        "evaluator: sum, stage: analysis, metric: sum",
-        "evaluator: thing, sample: low, stage: simulation, metric: energy",
+        "evaluator: sum, metric: sum",
+        "evaluator: thing, sample: low, metric: energy",
     )
     made = make(
         {

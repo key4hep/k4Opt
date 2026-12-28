@@ -118,10 +118,8 @@ def test_a_role_reads_evaluations_and_stages_of_samples(doc: dict[str, Any]) -> 
         {"sample": "gamma", "evaluator": SHOWER}
     ]
     assert parse_problem(problem.to_dict()) == problem
-    raw = [
-        {"evaluator": "sep", "stage": "analysis", "metric": "rejection", "direction": "maximize"}
-    ]
-    assert objectives_of(problem, raw)[0].label == "sep/analysis/rejection"
+    raw = [{"evaluator": "sep", "metric": "rejection", "direction": "maximize"}]
+    assert objectives_of(problem, raw)[0].label == "sep/rejection"
 
 
 def test_a_sample_only_a_role_reads_is_used(doc: dict[str, Any]) -> None:

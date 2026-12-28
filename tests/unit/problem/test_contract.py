@@ -32,12 +32,12 @@ from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.problems import statistics
 
 RADIUS = "radius"
-ECHO = ("analysis", "candidate.first_value")
+ECHO = "candidate.first_value"
 # what a study judges a candidate by: the echoed value as its objective, limited in ``1``
 JUDGING = Judging(
     Criteria(
-        (Objective("test.echo", *ECHO, "minimize"),),
-        (Constraint("test.echo", *ECHO, max=500, unit="1"),),
+        (Objective("test.echo", ECHO, "minimize"),),
+        (Constraint("test.echo", ECHO, max=500, unit="1"),),
     )
 )
 LIMITED = Judging(Criteria((), JUDGING.criteria.constraints))  # by its limit alone
@@ -51,7 +51,7 @@ class Echo:
     name = "test.echo"
     version = "1"
     settings = {"x": Quantity("mm")}  # the candidate's radius, which it sets
-    metrics: dict[tuple[str, str], str] | None = {ECHO: "1"}
+    metrics: dict[str, str] | None = {ECHO: "1"}
     artifacts: dict[str, str] | None = {"note": "what it measured"}
     unit = "1"  # what it measures in
     returned = ("note",)  # the artifacts it returns
@@ -63,7 +63,7 @@ class Echo:
         for name in self.returned:
             files[name] = request.workdir / f"{name}.txt"
             files[name].write_text(str(value))
-        return EvaluationResult.valid([Measurement(*ECHO, value, self.unit)], artifacts=files)
+        return EvaluationResult.valid([Measurement(ECHO, value, self.unit)], artifacts=files)
 
 
 class Silent(Echo):
@@ -121,8 +121,8 @@ CASES: dict[str, tuple[dict[str, Any], Callable[[dict[str, Any]], None]]] = {
     "another version": ({"version": "2"}, _set(f"{DECLARED}/version", "2")),
     "another stage": ({"stage": "simulation"}, _set(f"{DECLARED}/stage", "simulation")),
     "an objective metric it does not declare": (
-        {"metrics": {("analysis", "other"): "1"}},
-        _set(f"{DECLARED}/metrics", [{"stage": "analysis", "metric": "other", "unit": "1"}]),
+        {"metrics": {"other": "1"}},
+        _set(f"{DECLARED}/metrics", [{"metric": "other", "unit": "1"}]),
     ),
     "a constraint unit it does not declare": (
         {"metrics": {ECHO: "mm"}},
@@ -183,7 +183,7 @@ def test_a_record_is_read_back_without_its_implementation(
         f"    metrics = {{{ECHO!r}: '1'}}\n"
         "    def evaluate(self, request):\n"
         "        value = request.settings['x']\n"
-        f"        return EvaluationResult.valid([Measurement(*{ECHO!r}, value, '1')])\n"
+        f"        return EvaluationResult.valid([Measurement({ECHO!r}, value, '1')])\n"
     )
     loaded = load_evaluator(f"{source}:Echo")
     with EvaluationSession.open(problem_file, [loaded], judgings=[JUDGING]) as session:

@@ -38,8 +38,8 @@ def two_parameters(write_problem: Callable[..., Path]) -> Path:
             {"name": "test.candidate_check", "version": "1"},
         ],
         objectives=[
-            ("test.cell_count", "simulation", "ecal_barrel.mean_hit_cells", "minimize"),
-            ("test.candidate_check", "analysis", "seen", "minimize"),
+            ("test.cell_count", "ecal_barrel.mean_hit_cells", "minimize"),
+            ("test.candidate_check", "seen", "minimize"),
         ],
     )
     document = yaml.safe_load(path.read_text())

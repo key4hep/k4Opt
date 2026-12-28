@@ -405,8 +405,8 @@ def _choice(study: StudySpec, level: int) -> str:
 def _measurement(item: Objective | Constraint) -> tuple[object, ...]:
     """What a measurement is but for its sample: its metric, title and direction or limits."""
     if isinstance(item, Objective):
-        return ("objective", item.evaluator, item.stage, item.metric, item.title, item.direction)
-    return ("constraint", item.evaluator, item.stage, item.metric, item.title, item.min, item.max)
+        return ("objective", item.evaluator, item.metric, item.title, item.direction)
+    return ("constraint", item.evaluator, item.metric, item.title, item.min, item.max)
 
 
 def _runs(study: StudySpec, level: int) -> int | None:

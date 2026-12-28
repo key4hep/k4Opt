@@ -773,7 +773,6 @@ def _result(result: EvaluationResult) -> dict[str, Any]:
         "message": result.message,
         "measurements": [
             {
-                "stage": m.stage,
                 "metric": m.metric,
                 "value": m.value,
                 "unit": m.unit,
@@ -791,7 +790,6 @@ def _from_result(data: Mapping[str, Any]) -> EvaluationResult:
         Status(_str(data["status"])),
         tuple(
             Measurement(
-                _str(m["stage"]),
                 _str(m["metric"]),
                 _num(m["value"]),
                 _opt_str(m["unit"]),

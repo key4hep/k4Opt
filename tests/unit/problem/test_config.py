@@ -109,9 +109,9 @@ def test_loads_the_checked_in_example() -> None:
     # what to optimize of it is its study's: the problem holds no domains and no criteria
     study = yaml.safe_load((EXAMPLE.parents[1] / "studies" / EXAMPLE.name).read_text())
     found = objectives_of(problem, study["optimization"]["objectives"])
-    assert [(o.sample, o.evaluator, o.stage, o.metric, o.direction) for o in found] == [
-        ("gamma_10gev", "calo.photon", "simulation", "ecal_barrel.angular_residual", "minimize"),
-        ("gamma_10gev", "calo.photon", "simulation", "ecal_barrel.fired_cells", "minimize"),
+    assert [(o.sample, o.evaluator, o.metric, o.direction) for o in found] == [
+        ("gamma_10gev", "calo.photon", "ecal_barrel.angular_residual", "minimize"),
+        ("gamma_10gev", "calo.photon", "ecal_barrel.fired_cells", "minimize"),
     ]
 
 
@@ -186,9 +186,9 @@ def test_integer_and_categorical_parameters(doc: dict[str, Any]) -> None:
 
 def test_constraints_with_min_max_or_both(doc: dict[str, Any]) -> None:
     raw = [
-        {"stage": "s", "metric": "a", "min": 1, "scale": 1},
-        {"stage": "s", "metric": "b", "max": 2.5, "unit": "mm", "scale": 0.5},
-        {"stage": "s", "metric": "c", "min": 1, "max": 1, "scale": 3},
+        {"metric": "a", "min": 1, "scale": 1},
+        {"metric": "b", "max": 2.5, "unit": "mm", "scale": 0.5},
+        {"metric": "c", "min": 1, "max": 1, "scale": 3},
     ]
     assert [(c.min, c.max, c.scale) for c in constraints(doc, raw)] == [
         (1, None, 1),
@@ -198,7 +198,7 @@ def test_constraints_with_min_max_or_both(doc: dict[str, Any]) -> None:
 
 
 def test_a_constraint_on_one_metric_needs_no_scale(doc: dict[str, Any]) -> None:
-    (constraint,) = constraints(doc, [{"stage": "s", "metric": "a", "min": 1, "max": 3}])
+    (constraint,) = constraints(doc, [{"metric": "a", "min": 1, "max": 3}])
     assert constraint.scale is None and "scale" not in constraint.to_dict()
 
 
@@ -206,9 +206,9 @@ def test_constraints_on_several_metrics_each_need_a_scale(doc: dict[str, Any]) -
     # the optimizer adds how far a candidate is beyond each limit: only meaningful in units of
     # each metric's characteristic size, never in whichever unit happens to be largest
     raw = [
-        {"stage": "s", "metric": "a", "min": 1, "scale": 1},
-        {"stage": "s", "metric": "b", "max": 2.5, "unit": "mm"},
-        {"stage": "s", "metric": "c", "max": 7},
+        {"metric": "a", "min": 1, "scale": 1},
+        {"metric": "b", "max": 2.5, "unit": "mm"},
+        {"metric": "c", "max": 7},
     ]
     with pytest.raises(
         ProblemConfigError, match=r"constraints\[1\], constraints\[2\]: needs a scale"
@@ -219,11 +219,11 @@ def test_constraints_on_several_metrics_each_need_a_scale(doc: dict[str, Any]) -
 @pytest.mark.parametrize("scale", [0, -1.5, float("inf"), float("nan"), True, "1"])
 def test_a_scale_is_a_positive_finite_number(doc: dict[str, Any], scale: object) -> None:
     with pytest.raises(ProblemConfigError, match=r"constraints\[0\]\.scale: must be"):
-        constraints(doc, [{"stage": "s", "metric": "a", "max": 1, "scale": scale}])
+        constraints(doc, [{"metric": "a", "max": 1, "scale": scale}])
 
 
 def test_objective_and_constraint_may_share_a_metric(doc: dict[str, Any]) -> None:
-    limit = constraints(doc, [{"stage": "simulation", "metric": "a.rms", "max": 2}])
+    limit = constraints(doc, [{"metric": "a.rms", "max": 2}])
     assert limit[0].ref == objectives(doc)[0].ref
 
 
@@ -274,7 +274,7 @@ def test_a_title_is_one_line_of_text(doc: dict[str, Any], title: object, message
 
 def test_several_objectives_keep_their_order(doc: dict[str, Any]) -> None:
     raw = optimization()["objectives"]
-    raw.append({"stage": "analysis", "metric": "x", "direction": "maximize"})
+    raw.append({"metric": "x", "direction": "maximize"})
     assert [o.metric for o in objectives(doc, raw)] == ["a.rms", "x"]
 
 
@@ -496,12 +496,12 @@ def test_one_implementation_can_be_bound_twice_under_two_names(doc: dict[str, An
     raw[0]["evaluator"] = "calo.single_particle_shower"
     raw.append(raw[0] | {"evaluator": "shower_tight"})
     assert [o.label for o in objectives(doc, raw)] == [
-        "gamma/calo.single_particle_shower/simulation/a.rms",
-        "gamma/shower_tight/simulation/a.rms",
+        "gamma/calo.single_particle_shower/a.rms",
+        "gamma/shower_tight/a.rms",
     ]
     limits = optimization()["constraints"]
     limits[0]["evaluator"] = "shower_tight"
-    ref = MetricRef("shower_tight", "simulation", "a.cells", "gamma")
+    ref = MetricRef("shower_tight", "a.cells", "gamma")
     assert constraints(doc, limits)[0].ref == ref
     data: Any = problem.to_dict()
     assert list(data["evaluators"]) == ["calo.single_particle_shower", "shower_tight"]
@@ -512,9 +512,9 @@ def test_an_objective_of_the_one_evaluator_may_leave_it_out(doc: dict[str, Any])
     problem = parse_problem(doc)
     (objective,) = objectives(doc)
     (constraint,) = constraints(doc)
-    ref = MetricRef("calo.single_particle_shower", "simulation", "a.rms", "gamma")
+    ref = MetricRef("calo.single_particle_shower", "a.rms", "gamma")
     assert objective.ref == ref
-    assert objective.label == "gamma/calo.single_particle_shower/simulation/a.rms"
+    assert objective.label == "gamma/calo.single_particle_shower/a.rms"
     assert (constraint.sample, constraint.evaluator) == ("gamma", "calo.single_particle_shower")
     # the normalized forms, as records and studies hold them, name them always
     data: Any = problem.to_dict()
@@ -683,7 +683,8 @@ def shower(doc: dict[str, Any]) -> dict[str, Any]:
 @pytest.mark.parametrize(
     ("edit", "message"),
     [
-        (lambda o: o.update(stage=""), "objectives[0].stage: must be a non-empty"),
+        (lambda o: o.update(stage="simulation"), "objectives[0]: unknown key(s) ['stage']"),
+        (lambda o: o.update(metric="a/b"), "objectives[0].metric: 'a/b' must start with"),
         (lambda o: o.update(metric=" "), "objectives[0].metric: must be a non-empty"),
         (lambda o: o.update(direction="min"), "direction: must be one of"),
         (lambda o: o.pop("direction"), "missing required key(s) ['direction']"),
@@ -699,11 +700,8 @@ def test_objective_field_errors(
 
 def test_identifiers_are_not_altered(doc: dict[str, Any]) -> None:
     doc["geometry"] = " padded/Entry.xml "
-    raw = optimization()["objectives"]
-    raw[0]["metric"] = " odd Metric "
     problem = parse_problem(doc)
     assert problem.geometry == " padded/Entry.xml "
-    assert objectives(doc, raw)[0].metric == " odd Metric "
 
 
 def test_non_string_keys_in_schema_objects(doc: dict[str, Any]) -> None:
@@ -844,10 +842,10 @@ def test_constant_and_target_spellings_are_one_target(doc: dict[str, Any]) -> No
 
 def test_duplicate_objectives(doc: dict[str, Any]) -> None:
     raw = optimization()["objectives"]
-    raw.append({"stage": "simulation", "metric": "a.rms", "direction": "maximize"})
+    raw.append({"metric": "a.rms", "direction": "maximize"})
     refuse(
         lambda: objectives(doc, raw),
-        "objectives[1]: duplicates objectives[0] (gamma/calo.single_particle_shower/simulation",
+        "objectives[1]: duplicates objectives[0] (gamma/calo.single_particle_shower/a.rms)",
     )
 
 
@@ -859,35 +857,29 @@ def test_an_objective_written_with_and_without_its_evaluator_is_a_duplicate(
     refuse(lambda: objectives(doc, raw), "objectives[1]: duplicates objectives[0]")
 
 
-def test_same_metric_in_another_stage_is_not_a_duplicate(doc: dict[str, Any]) -> None:
-    raw = optimization()["objectives"]
-    raw.append({"stage": "analysis", "metric": "a.rms", "direction": "maximize"})
-    assert len(objectives(doc, raw)) == 2
-
-
 def test_duplicate_constraints(doc: dict[str, Any]) -> None:
     raw = optimization()["constraints"]
-    raw.append({"stage": "simulation", "metric": "a.cells", "min": 1})
+    raw.append({"metric": "a.cells", "min": 1})
     refuse(lambda: constraints(doc, raw), "constraints[1]: duplicates constraints[0]")
 
 
 @pytest.mark.parametrize(
     ("constraint", "message"),
     [
-        ({"stage": "s", "metric": "m"}, "needs 'min' and/or 'max'"),
+        ({"metric": "m"}, "needs 'min' and/or 'max'"),
         (
-            {"stage": "s", "metric": "m", "min": 3, "max": 2},
+            {"metric": "m", "min": 3, "max": 2},
             "min must not exceed max, got min=3, max=2",
         ),
-        ({"stage": "s", "metric": "m", "max": float("inf")}, "max: must be finite"),
-        ({"stage": "s", "metric": "m", "min": float("nan")}, "min: must be finite"),
-        ({"stage": "s", "metric": "m", "max": True}, "max: must be a number, got bool"),
-        ({"stage": "s", "metric": "m", "max": "2"}, "max: must be a number, got str"),
-        ({"stage": "s", "metric": "m", "max": None}, "max: must be a number"),
-        ({"stage": "", "metric": "m", "max": 1}, "stage: must be a non-empty"),
-        ({"stage": "s", "metric": 3, "max": 1}, "metric: must be a non-empty"),
-        ({"stage": "s", "max": 1}, "missing required key(s) ['metric']"),
-        ({"stage": "s", "metric": "m", "max": 1, "unit": ""}, "unit: must be a non-empty"),
+        ({"metric": "m", "max": float("inf")}, "max: must be finite"),
+        ({"metric": "m", "min": float("nan")}, "min: must be finite"),
+        ({"metric": "m", "max": True}, "max: must be a number, got bool"),
+        ({"metric": "m", "max": "2"}, "max: must be a number, got str"),
+        ({"metric": "m", "max": None}, "max: must be a number"),
+        ({"stage": "simulation", "metric": "m", "max": 1}, "unknown key(s) ['stage']"),
+        ({"metric": 3, "max": 1}, "metric: must be a non-empty"),
+        ({"max": 1}, "missing required key(s) ['metric']"),
+        ({"metric": "m", "max": 1, "unit": ""}, "unit: must be a non-empty"),
     ],
 )
 def test_constraint_errors(doc: dict[str, Any], constraint: dict[str, Any], message: str) -> None:
@@ -1064,7 +1056,7 @@ def test_huge_integers_are_ordinary_numbers(doc: dict[str, Any], huge: int) -> N
     problem = parse_problem(doc)
     assert problem.parameters[0].default == huge
     assert parse_problem(problem.to_dict()) == problem
-    (limit,) = constraints(doc, [{"stage": "s", "metric": "m", "max": 10**400}])
+    (limit,) = constraints(doc, [{"metric": "m", "max": 10**400}])
     assert limit.max == 10**400
 
 

@@ -60,13 +60,9 @@ class Separation(Evaluator):
     }
     settings = {"signal_efficiency": Setting(float, about="Share of the signal to keep, 0 to 1")}
     metrics = {
-        ("analysis", "background_rejection"): Metric(
-            "1", about="Share of the background events above the cut"
-        ),
-        ("analysis", "signal_efficiency"): Metric(
-            "1", about="Share of the signal events below the cut"
-        ),
-        ("analysis", "cut"): Metric("1", about="Upper edge of the accepted values"),
+        "background_rejection": Metric("1", about="Share of the background events above the cut"),
+        "signal_efficiency": Metric("1", about="Share of the signal events below the cut"),
+        "cut": Metric("1", about="Upper edge of the accepted values"),
     }
 
     @classmethod
@@ -139,6 +135,6 @@ class Separation(Evaluator):
             "cut": (edges[last + 1], np.std(np.array(edges)[others + 1])),
         }
         return EvaluationResult.valid(
-            Measurement("analysis", metric, float(value), "1", float(uncertainty))
+            Measurement(metric, float(value), "1", float(uncertainty))
             for metric, (value, uncertainty) in measured.items()
         )

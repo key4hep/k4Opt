@@ -44,8 +44,8 @@ COLLECTION = "ECalBarrelCollection"
 EVENTS = 4
 SAMPLE = "gamma_10gev"  # the example's one sample
 OBJECTIVES = [  # those of studies/cld-ecal-granularity.yaml
-    {"stage": "simulation", "metric": "ecal_barrel.angular_residual", "direction": "minimize"},
-    {"stage": "simulation", "metric": "ecal_barrel.fired_cells", "direction": "minimize"},
+    {"metric": "ecal_barrel.angular_residual", "direction": "minimize"},
+    {"metric": "ecal_barrel.fired_cells", "direction": "minimize"},
 ]
 RESIDUAL_LIMIT = {
     "stage": "simulation",
@@ -268,7 +268,7 @@ def test_a_judged_record_holds_the_assessment_its_measurements_give(
         (limit,) = assessment.limits
         residual = assessment.objectives[0].value
         assert (limit.name, limit.value, limit.unit) == (
-            f"{SAMPLE}/calo.photon/simulation/ecal_barrel.angular_residual:max",
+            f"{SAMPLE}/calo.photon/ecal_barrel.angular_residual:max",
             residual,
             "mrad",
         )

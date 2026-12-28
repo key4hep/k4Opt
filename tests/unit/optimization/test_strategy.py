@@ -112,7 +112,7 @@ def test_a_malformed_proposal_is_not_a_rejected_candidate(
 ) -> None:
     problem = write_problem(
         evaluators=[{"name": "test.candidate_check", "version": "1", "settings": {"reject": 250}}],
-        objectives=[("analysis", "seen", "minimize")],
+        objectives=[("seen", "minimize")],
     )
     scripted([Proposal({RADIUS: 250.0}), Proposal({RADIUS: 50.0}), Proposal({RADIUS: 300.0})])
     report = run(problem, tmp_path / "s", 3, evaluators=[candidate_check()])

@@ -15,7 +15,7 @@ from tests.support.studies import recorded_parts
 from tests.unit.optimization.conftest import RADIUS, problem_document
 
 EVALUATOR = "test.trade_off"
-RES, COST = f"{EVALUATOR}/analysis/a", f"{EVALUATOR}/analysis/b"
+RES, COST = f"{EVALUATOR}/a", f"{EVALUATOR}/b"
 
 
 def study(
@@ -27,9 +27,7 @@ def study(
     """A study of the objectives ``a`` (a resolution) and ``b`` (a cost), each trial
     ``(outcome, a, b)``, each value with ``uncertainty``."""
     spec, document = recorded_parts(
-        problem_document(
-            objectives=[("analysis", "a", directions[0]), ("analysis", "b", directions[1])]
-        )
+        problem_document(objectives=[("a", directions[0]), ("b", directions[1])])
     )
     results = []
     for number, (outcome, a, b) in enumerate(trials):
@@ -37,7 +35,7 @@ def study(
             results.append(TrialResult(number, "failed", {RADIUS: 100.0 + number}))
             continue
         measured = tuple(
-            ObjectiveValue(EVALUATOR, "analysis", metric, direction, value, "mm", uncertainty)
+            ObjectiveValue(EVALUATOR, metric, direction, value, "mm", uncertainty)
             for metric, direction, value in zip(("a", "b"), directions, (a, b), strict=True)
         )
         feasible = outcome == "feasible"

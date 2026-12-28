@@ -109,10 +109,7 @@ def test_the_reconstruction_runs_on_the_candidate_s_geometry_and_simulation(
     assert argv[0] == programs["k4run"]["path"]  # the executable identified is the one run
     assert programs["ddsim"]["path"] == simulation.DDSIM
     (measured,) = summary["samples"]["gamma"]["evaluations"]["test.reco_cells"]["measurements"]
-    assert (measured["stage"], measured["metric"]) == (
-        "reconstruction",
-        "ecal_barrel.mean_hit_cells",
-    )
+    assert measured["metric"] == "ecal_barrel.mean_hit_cells"
 
 
 def test_a_reconstruction_draws_new_random_numbers_for_a_replicate(

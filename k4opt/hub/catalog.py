@@ -359,7 +359,7 @@ def _configuration(hub: Hub, path: str) -> tuple[Entry, set[str]]:
         ],
         "objectives": [
             {
-                "binding": each.evaluator, "stage": each.stage, "metric": each.metric,
+                "binding": each.evaluator, "metric": each.metric,
                 "title": each.title,
                 "direction": each.direction, "sample": each.sample,
             }
@@ -367,7 +367,7 @@ def _configuration(hub: Hub, path: str) -> tuple[Entry, set[str]]:
         ],
         "constraints": [
             {
-                "binding": each.evaluator, "stage": each.stage, "metric": each.metric,
+                "binding": each.evaluator, "metric": each.metric,
                 "min": each.min, "max": each.max, "sample": each.sample,
             }
             for each in study.constraints

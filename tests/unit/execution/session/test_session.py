@@ -153,9 +153,8 @@ def test_summary_is_written_and_truthful(
         {
             "evaluator": "test.cell_count",
             "sample": "gamma",
-            "stage": "simulation",
             "metric": "ecal_barrel.mean_hit_cells",
-            "label": "gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+            "label": "gamma/test.cell_count/ecal_barrel.mean_hit_cells",
         }
         | {k: measurement[k] for k in ("value", "unit", "uncertainty")}
     ]
@@ -265,7 +264,6 @@ def test_summary_is_written_and_truthful(
             {
                 "evaluator": "test.cell_count",
                 "sample": "gamma",
-                "stage": "simulation",
                 "metric": "ecal_barrel.mean_hit_cells",
                 "direction": "minimize",
             }
@@ -279,9 +277,7 @@ def test_summary_is_written_and_truthful(
     )
     assert "revision" in implementation["source"]  # of the checkout that tracks it, if one does
     # what it declares: every measurement of a metric it declares carries the declared unit
-    assert implementation["metrics"] == [
-        {"stage": "simulation", "metric": "ecal_barrel.mean_hit_cells", "unit": "1"}
-    ]
+    assert implementation["metrics"] == [{"metric": "ecal_barrel.mean_hit_cells", "unit": "1"}]
 
 
 def test_a_standalone_evaluation_requires_every_evaluation_and_judges_nothing(
@@ -373,8 +369,8 @@ def test_another_evaluator_is_rejected_before_any_side_effect(
 def test_an_unmeasurable_metric_is_rejected_before_any_side_effect(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, guard: list[str]
 ) -> None:
-    nothing = {"stage": "simulation", "metric": "nonexistent", "direction": "minimize"}
-    with pytest.raises(EvaluationContractError, match="simulation/nonexistent"):
+    nothing = {"metric": "nonexistent", "direction": "minimize"}
+    with pytest.raises(EvaluationContractError, match="does not measure nonexistent"):
         EvaluationSession.open(
             problem_file, [cell_count()], judgings=[judged(problem_file, [nothing])]
         )
@@ -385,7 +381,7 @@ def test_an_unmeasurable_metric_is_rejected_before_any_side_effect(
 def test_a_constraint_unit_mismatch_is_rejected_before_any_side_effect(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, guard: list[str]
 ) -> None:
-    cells = {"stage": "simulation", "metric": "ecal_barrel.mean_hit_cells"}
+    cells = {"metric": "ecal_barrel.mean_hit_cells"}
     limit = cells | {"max": 11, "unit": "mm"}
     with pytest.raises(EvaluationContractError, match="declares unit 'mm'"):
         EvaluationSession.open(
@@ -665,12 +661,12 @@ def test_the_example_problem_is_valid_and_matches_the_example_evaluator() -> Non
     # the study's objectives leave the one evaluator out, and name it once read
     objectives = objectives_of(problem, study["optimization"]["objectives"])
     assert [o.label for o in objectives] == [
-        "gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual",
-        "gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells",
+        "gamma_10gev/calo.photon/ecal_barrel.angular_residual",
+        "gamma_10gev/calo.photon/ecal_barrel.fired_cells",
     ]
     assert metric_units(evaluator) == {
-        ("simulation", "ecal_barrel.angular_residual"): "mrad",
-        ("simulation", "ecal_barrel.fired_cells"): "1",
+        "ecal_barrel.angular_residual": "mrad",
+        "ecal_barrel.fired_cells": "1",
     }
     # the request the framework builds: the threshold in GeV, the hits and the default particles
     request = EvaluationRequest(

@@ -48,7 +48,7 @@ def problem(write_problem: Callable[..., Path]) -> Path:
                 "collections": {"hits": "ECalBarrelCollection"},
             }
         ],
-        objectives=[("test.cell_count", *CELLS, "minimize")],
+        objectives=[("test.cell_count", CELLS, "minimize")],
     )
     document = yaml.safe_load(path.read_text())
     document["samples"] = {

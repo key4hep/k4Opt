@@ -29,15 +29,15 @@ class AtEnergies:
 
     name, version = "test.at_energies", "1"
     settings = {"energies": [10.0]}
-    metrics = {("analysis", "total"): "1"}
+    metrics = {"total": "1"}
 
     @classmethod
-    def metrics_for(cls, settings: dict[str, Any]) -> dict[tuple[str, str], str]:
-        return {("analysis", label(e)): "%" for e in settings["energies"]}
+    def metrics_for(cls, settings: dict[str, Any]) -> dict[str, str]:
+        return {label(e): "%" for e in settings["energies"]}
 
-    def evaluate(self, request: Any) -> dict[tuple[str, str], float]:
+    def evaluate(self, request: Any) -> dict[str, float]:
         energies = request.settings["energies"]
-        return {("analysis", "total"): 1.0} | {("analysis", label(e)): e / 10 for e in energies}
+        return {"total": 1.0} | {label(e): e / 10 for e in energies}
 
 
 def with_binding(problem_file: Path, settings: dict[str, Any] | None = None) -> Path:
@@ -50,7 +50,6 @@ def with_binding(problem_file: Path, settings: dict[str, Any] | None = None) -> 
 def objective(metric: str) -> dict[str, str]:
     return {
         "evaluator": "test.at_energies",
-        "stage": "analysis",
         "metric": metric,
         "direction": "minimize",
     }
@@ -72,7 +71,7 @@ def test_a_metric_the_settings_declare_can_be_an_objective(
     assert measured["at_45p6gev"]["value"] == pytest.approx(4.56)
     assert measured["at_45p6gev"]["unit"] == "%"
     declared = summary["implementations"]["test.at_energies"]["metrics"]
-    assert {"stage": "analysis", "metric": "at_45p6gev", "unit": "%"} in declared
+    assert {"metric": "at_45p6gev", "unit": "%"} in declared
 
 
 def test_a_metric_the_settings_do_not_declare_is_refused(
@@ -80,7 +79,7 @@ def test_a_metric_the_settings_do_not_declare_is_refused(
 ) -> None:
     path = with_binding(problem_file)
     judging = judged(path, [objective("at_99gev")])
-    with pytest.raises(EvaluationContractError, match=r"does not measure analysis/at_99gev"):
+    with pytest.raises(EvaluationContractError, match=r"does not measure at_99gev"):
         EvaluationSession.open(path, [cell_count(), AtEnergies], judgings=[judging])
 
 
@@ -89,11 +88,11 @@ def test_metrics_for_may_not_declare_a_metric_again(
 ) -> None:
     class Twice(AtEnergies):
         @classmethod
-        def metrics_for(cls, settings: dict[str, Any]) -> dict[tuple[str, str], str]:
-            return {("analysis", "total"): "%"}
+        def metrics_for(cls, settings: dict[str, Any]) -> dict[str, str]:
+            return {"total": "%"}
 
     path = with_binding(problem_file)
-    with pytest.raises(EvaluationContractError, match=r"analysis/total, which metrics declares"):
+    with pytest.raises(EvaluationContractError, match=r"total, which metrics declares"):
         EvaluationSession.open(path, [cell_count(), Twice])
 
 
@@ -104,8 +103,8 @@ def test_a_mistake_in_metrics_for_or_check_says_where_it_is(
 
     class Misspelt(AtEnergies):
         @classmethod
-        def metrics_for(cls, settings: dict[str, Any]) -> dict[tuple[str, str], str]:
-            return {("analysis", label(e)): "%" for e in settings["energy"]}
+        def metrics_for(cls, settings: dict[str, Any]) -> dict[str, str]:
+            return {label(e): "%" for e in settings["energy"]}
 
     class Unchecked(AtEnergies):
         @classmethod
@@ -132,11 +131,11 @@ class Length:
     settings = {"unit": "mm"}
 
     @classmethod
-    def metrics_for(cls, settings: dict[str, Any]) -> dict[tuple[str, str], str]:
-        return {("analysis", "length"): settings["unit"]}
+    def metrics_for(cls, settings: dict[str, Any]) -> dict[str, str]:
+        return {"length": settings["unit"]}
 
-    def evaluate(self, request: Any) -> dict[tuple[str, str], float]:
-        return {("analysis", "length"): 10.0 if request.settings["unit"] == "mm" else 1.0}
+    def evaluate(self, request: Any) -> dict[str, float]:
+        return {"length": 10.0 if request.settings["unit"] == "mm" else 1.0}
 
 
 def test_a_candidate_that_would_change_the_metrics_is_refused(
@@ -159,7 +158,7 @@ def test_a_candidate_that_would_change_the_metrics_is_refused(
         )
         assert kept.summary["status"] == "valid"
         with pytest.raises(
-            CandidateError, match=r"'test.length' would measure other metrics .*analysis/length"
+            CandidateError, match=r"'test.length' would measure other metrics .*length"
         ):
             session.evaluate(
                 {RADIUS: 450.0, "unit": "cm"}, tmp_path / "b", statistics(session.spec)
@@ -185,10 +184,10 @@ def test_a_metric_is_checked_against_the_sample_that_measures_it(
     problem_file.write_text(yaml.safe_dump(doc), encoding="utf-8")
 
     def at(sample: str, metric: str) -> Any:
-        wanted = {"evaluator": "test.per_sample", "stage": "analysis", "metric": metric}
+        wanted = {"evaluator": "test.per_sample", "metric": metric}
         return judged(problem_file, [wanted | {"sample": sample, "direction": "minimize"}])
 
-    with pytest.raises(EvaluationContractError, match=r"does not measure analysis/at_20gev"):
+    with pytest.raises(EvaluationContractError, match=r"does not measure at_20gev"):
         EvaluationSession.open(
             problem_file, [cell_count(), PerSample], judgings=[at("gamma", "at_20gev")]
         )
@@ -204,11 +203,11 @@ class Optional:
     settings = {"declare": True}
 
     @classmethod
-    def metrics_for(cls, settings: dict[str, Any]) -> dict[tuple[str, str], str]:
-        return {("analysis", "x"): "GeV"} if settings["declare"] else {}
+    def metrics_for(cls, settings: dict[str, Any]) -> dict[str, str]:
+        return {"x": "GeV"} if settings["declare"] else {}
 
-    def evaluate(self, request: Any) -> dict[tuple[str, str], float]:
-        return {("analysis", "x"): 1.0}
+    def evaluate(self, request: Any) -> dict[str, float]:
+        return {"x": 1.0}
 
 
 def optional_on_two_samples(problem_file: Path, gamma: bool, pion: bool) -> Path:
@@ -242,7 +241,7 @@ def test_an_empty_declaration_declares_no_metric(
     problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     path = optional_on_two_samples(problem_file, gamma=False, pion=False)
-    wanted = {"evaluator": "test.optional", "stage": "analysis", "metric": "x", "sample": "gamma"}
+    wanted = {"evaluator": "test.optional", "metric": "x", "sample": "gamma"}
     judging = judged(path, [wanted | {"direction": "minimize"}])
-    with pytest.raises(EvaluationContractError, match=r"does not measure analysis/x"):
+    with pytest.raises(EvaluationContractError, match=r"does not measure x"):
         EvaluationSession.open(path, [cell_count(), Optional], judgings=[judging])

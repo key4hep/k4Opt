@@ -14,7 +14,7 @@ A study file names its problem and says what to optimize of it, and how::
       parameters:                         # what the level searches, each in its domain
         ecal_cell_size: {range: [2.5, 10.0]}
       objectives:
-        - {evaluator: pi0, stage: reconstruction, metric: pi0.resolved, direction: maximize}
+        - {evaluator: pi0, metric: pi0.resolved, direction: maximize}
       constraints: []                     # optional, each with its scale where there are several
       strategy: {name: optuna, seed: 42}  # optional: Optuna, its seed drawn
       trials: 8                           # the total a run goes to (or --trials)

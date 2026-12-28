@@ -217,6 +217,6 @@ def test_channel_cost_scales_with_inverse_cell_area() -> None:
             settings={"layers": 40, "radius": 2150, "length": 4420, "cell_size": cell}
         )
         evaluator.check(request)
-        values.append(evaluator.evaluate(request)[("geometry", "ecal_barrel.channels")])
+        values.append(evaluator.evaluate(request)["ecal_barrel.channels"])
     assert values[0] == pytest.approx(2 * math.pi * 2150 * 4420 * 40 / 25)
     assert values[0] == pytest.approx(4 * values[1])

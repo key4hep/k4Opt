@@ -65,15 +65,15 @@ def _units(results: StudyResults) -> dict[MetricRef, str]:
         metrics = implementation.get("metrics") if isinstance(implementation, Mapping) else None
         for metric in metrics if isinstance(metrics, tuple) else ():
             if isinstance(metric, Mapping):
-                stage, name, unit = metric.get("stage"), metric.get("metric"), metric.get("unit")
-                if isinstance(stage, str) and isinstance(name, str) and isinstance(unit, str):
+                name, unit = metric.get("metric"), metric.get("unit")
+                if isinstance(name, str) and isinstance(unit, str):
                     for sample in entry.samples or (None,):
-                        units[MetricRef(entry.binding, stage, name, sample)] = unit
+                        units[MetricRef(entry.binding, name, sample)] = unit
     return units
 
 
 def _limits(results: StudyResults) -> list[str]:
-    """Each limit of the study: its name and its bound, ``e/analysis/a:max  <= 450 mm``."""
+    """Each limit of the study: its name and its bound, ``e/a:max  <= 450 mm``."""
     limits = []
     for c in results.study.constraints:
         for bound, sign in (("min", ">="), ("max", "<=")):

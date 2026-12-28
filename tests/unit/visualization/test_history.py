@@ -34,7 +34,7 @@ def test_several_objectives_set_the_front_apart_without_a_best_line() -> None:
     study = study_of(
         ("minimize", "minimize"), [("feasible", [1, 9]), ("feasible", [9, 1]), ("feasible", [9, 9])]
     )
-    figure = history_figure(study, "objective:test.trade_off/analysis/m1")
+    figure = history_figure(study, "objective:test.trade_off/m1")
     shown = traces(figure)
     assert "best feasible so far" not in shown
     assert numbers(shown["on the Pareto front"]) == [0, 1] and list(shown["feasible"].y) == [9]

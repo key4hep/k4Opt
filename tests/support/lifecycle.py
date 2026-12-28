@@ -19,7 +19,7 @@ class Lifecycle(Evaluator):
     name = "test.lifecycle"
     version = "1"
     settings = {"x": Quantity("mm")}
-    metrics = {("analysis", "x"): "mm"}
+    metrics = {"x": "mm"}
 
     def __init__(self):
         self.calls = 0  # what an instance keeps: a new one for every evaluation starts from 0
@@ -33,4 +33,4 @@ class Lifecycle(Evaluator):
     def evaluate(self, request):
         _log(f"evaluate {os.getpid()} {id(self)} {request.settings['x']} {self.calls}")
         self.calls += 1
-        return {("analysis", "x"): request.settings["x"]}
+        return {"x": request.settings["x"]}

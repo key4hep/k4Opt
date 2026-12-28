@@ -10,7 +10,7 @@ class TradeOff(Evaluator):
     name = "test.trade_off"
     version = "1"
     settings = {"x": float, "invalid_below": 0.0, "failed_below": 0.0}
-    metrics = {("analysis", "a"): "mm", ("analysis", "b"): "1/mm"}
+    metrics = {"a": "mm", "b": "1/mm"}
 
     def evaluate(self, request):
         x = request.settings["x"]
@@ -18,4 +18,4 @@ class TradeOff(Evaluator):
             self.fail(f"x = {x} is below failed_below")
         if x < request.settings["invalid_below"]:
             self.invalid(f"x = {x} is below invalid_below")
-        return {("analysis", "a"): x, ("analysis", "b"): 1 / x}
+        return {"a": x, "b": 1 / x}

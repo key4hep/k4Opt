@@ -31,8 +31,8 @@ from tests.unit.record.test_assessment import (
     open_problem,
 )
 
-EXACT = ("analysis", "exact.count")
-SUM = ("analysis", "exact.sum")
+EXACT = "exact.count"
+SUM = "exact.sum"
 BIG = 2**60 + 1  # no float holds it
 
 
@@ -46,7 +46,7 @@ class Exact:
 
     def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
         return EvaluationResult.valid(
-            [Measurement(*EXACT, BIG, "1", 3), Measurement(*SUM, 0.1 + 0.2, "1")]
+            [Measurement(EXACT, BIG, "1", 3), Measurement(SUM, 0.1 + 0.2, "1")]
         )
 
 
@@ -55,8 +55,8 @@ def diagnosed(tmp_path: Path, *extra: Any) -> EvaluationSession:
     constraint names: diagnostics, whose measurements are neither."""
     data = document([Echo.name, *(e.name for e in extra)])
     by = (
-        [{"evaluator": Echo.name, "metric": ECHO[1], "max": 500, "unit": "1"}],
-        [(Echo.name, *ECHO)],
+        [{"evaluator": Echo.name, "metric": ECHO, "max": 500, "unit": "1"}],
+        [(Echo.name, ECHO)],
     )
     return open_problem(tmp_path, data, by, Echo(), *extra)
 
@@ -98,13 +98,13 @@ def test_a_measurement_that_is_neither_objective_nor_constraint_is_read_back(
     tmp_path: Path,
 ) -> None:
     checked = read(diagnosed(tmp_path, Cost()), 450.0, tmp_path / "run")
-    echo, cost = MetricRef(Echo.name, *ECHO), MetricRef(Cost.name, *COST)
+    echo, cost = MetricRef(Echo.name, ECHO), MetricRef(Cost.name, COST)
     assert list(checked.measurements) == [echo, cost]
-    assert checked.measurements[cost] == Measurement(*COST, 7.0, "1")
+    assert checked.measurements[cost] == Measurement(COST, 7.0, "1")
     assert checked.measurements[echo].value == 450.0
     assert [ref.label for ref in checked.measurements] == [
-        "test.echo/analysis/candidate.first_value",
-        "test.cost/analysis/readout.cost",
+        "test.echo/candidate.first_value",
+        "test.cost/readout.cost",
     ]
 
 
@@ -115,28 +115,28 @@ def test_an_invalid_evaluation_keeps_its_values_in_its_task_and_out_of_the_measu
     assert (checked.status, checked.message) == ("invalid", "test.echo invalid: too far out")
     echo = checked.tasks[Echo.name]
     assert echo.status == "invalid" and echo.message == "too far out"
-    assert echo.measurements == (Measurement(*ECHO, 595.0, "1"),)  # as returned, recorded
+    assert echo.measurements == (Measurement(ECHO, 595.0, "1"),)  # as returned, recorded
     # what the valid diagnostic measured is a measurement; the invalid evaluation's values are not
-    assert list(checked.measurements) == [MetricRef(Cost.name, *COST)]
+    assert list(checked.measurements) == [MetricRef(Cost.name, COST)]
     assert checked.assessment is not None
     assert checked.assessment.objectives is None and checked.assessment.feasible is None
 
 
 def test_the_same_metric_of_two_bindings_is_two_measurements(tmp_path: Path) -> None:
     data = document([Echo.name, "echo2"])
-    by: Any = ([], [(Echo.name, *ECHO)])
+    by: Any = ([], [(Echo.name, ECHO)])
     checked = read(open_problem(tmp_path, data, by, Echo()), 450.0, tmp_path / "run")
     assert list(checked.measurements) == [
-        MetricRef(Echo.name, *ECHO),
-        MetricRef("echo2", *ECHO),
+        MetricRef(Echo.name, ECHO),
+        MetricRef("echo2", ECHO),
     ]
     assert [t.required for t in checked.tasks.values()] == [True, True, False]
 
 
 def test_values_units_and_uncertainties_keep_their_type_and_every_digit(tmp_path: Path) -> None:
     checked = read(diagnosed(tmp_path, Exact()), 450.0, tmp_path / "run")
-    count = checked.measurements[MetricRef(Exact.name, *EXACT)]
-    total = checked.measurements[MetricRef(Exact.name, *SUM)]
+    count = checked.measurements[MetricRef(Exact.name, EXACT)]
+    total = checked.measurements[MetricRef(Exact.name, SUM)]
     assert type(count.value) is int and count.value == BIG
     assert (count.unit, count.uncertainty) == ("1", 3)
     assert total.value == 0.1 + 0.2 and total.uncertainty is None  # none given, not zero
@@ -150,7 +150,7 @@ def test_what_is_read_back_cannot_be_changed(tmp_path: Path) -> None:
     with pytest.raises(TypeError):
         checked.tasks["test.cost"] = task  # type: ignore[index]
     with pytest.raises(TypeError):
-        checked.measurements[MetricRef(Cost.name, *COST)] = task  # type: ignore[index]
+        checked.measurements[MetricRef(Cost.name, COST)] = task  # type: ignore[index]
     assert isinstance(task.measurements, tuple)
 
 
@@ -164,8 +164,7 @@ def test_a_task_reads_back_as_the_json_form_names_it(tmp_path: Path) -> None:
         "peak_memory_bytes": checked.tasks[Cost.name].memory.to_dict(),  # type: ignore[union-attr]
         "reused": False,
         "measurements": [
-            {"stage": "analysis", "metric": "readout.cost", "value": 7.0}
-            | {"unit": "1", "uncertainty": None}
+            {"metric": "readout.cost", "value": 7.0} | {"unit": "1", "uncertainty": None}
         ],
     }
 
@@ -230,10 +229,10 @@ def test_an_evaluation_that_says_it_was_blocked_though_nothing_kept_it_is_refuse
 
 
 def test_a_recorded_task_holds_no_mutable_measurements() -> None:
-    given = [Measurement(*COST, 1)]
+    given = [Measurement(COST, 1)]
     task = RecordedTask(evaluator_task(Cost.name), "valid", True, measurements=given)  # type: ignore[arg-type]
     given.clear()
-    assert task.measurements == (Measurement(*COST, 1),) and task.succeeded
+    assert task.measurements == (Measurement(COST, 1),) and task.succeeded
     assert task.label == "test.cost"
 
 
@@ -266,21 +265,21 @@ def test_a_recorded_task_holds_no_mutable_measurements() -> None:
         ),
         (
             RecordedTask(
-                stage_task("simulation", "g"), "done", True, measurements=(Measurement(*COST, 1),)
+                stage_task("simulation", "g"), "done", True, measurements=(Measurement(COST, 1),)
             ),
             "it is a stage that is done, yet it measured",
         ),
         (
             RecordedTask(
-                evaluator_task("e"), "blocked", True, "x", measurements=(Measurement(*COST, 1),)
+                evaluator_task("e"), "blocked", True, "x", measurements=(Measurement(COST, 1),)
             ),
             "it is a evaluator that is blocked, yet it measured",
         ),
         (
             RecordedTask(
-                evaluator_task("e"), "valid", True, measurements=(Measurement(*COST, 1),) * 2
+                evaluator_task("e"), "valid", True, measurements=(Measurement(COST, 1),) * 2
             ),
-            "it measured analysis/readout.cost twice",
+            "it measured readout.cost twice",
         ),
     ],
 )
@@ -296,7 +295,7 @@ def test_a_task_that_ran_or_reused_an_output_as_recorded_holds_up() -> None:
         RecordedTask(stage_task("simulation", "g"), "done", True, elapsed_seconds=0.0, reused=True),
         RecordedTask(stage_task("simulation", "g"), "failed", True, "x", 2.0, PeakMemory(1, 2)),
         RecordedTask(
-            evaluator_task("e"), "invalid", False, "x", measurements=(Measurement(*COST, 1),)
+            evaluator_task("e"), "invalid", False, "x", measurements=(Measurement(COST, 1),)
         ),
         RecordedTask(evaluator_task("e"), "blocked", True, "not run: g/simulation failed"),
     ):

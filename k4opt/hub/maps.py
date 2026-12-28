@@ -38,7 +38,6 @@ def map_of(study: StudySpec, implementations: Mapping[str, Entry]) -> Entry:
                     "about": each["about"],
                     "metrics": [
                         {
-                            "stage": m["stage"],
                             "metric": m["name"],
                             "unit": m["unit"],
                             "about": m["about"],
@@ -59,13 +58,12 @@ def source_of(role: Entry, evaluators: Iterable[Entry]) -> str | None:
     or several have it: names alone do not tell which is meant."""
     if role["stage"] is not None or not (role["artifacts"] or role["metrics"]):
         return None
-    needed = {(m["stage"], m["name"]) for m in role["metrics"]}
     found = [
         str(each["key"])
         for each in evaluators
         if each["stage"]
         and set(role["artifacts"]) <= {a["name"] for a in each["artifacts"]}
-        and needed <= {(m["stage"], m["name"]) for m in each["metrics"]}
+        and set(role["metrics"]) <= {m["name"] for m in each["metrics"]}
     ]
     return found[0] if len(found) == 1 else None
 

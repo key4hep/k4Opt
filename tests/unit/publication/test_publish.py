@@ -258,13 +258,13 @@ PROBE = """
     class Probe(Evaluator):
         name, version = "test.trade_off", "1"
         settings = {"x": float, "calibration": str}
-        metrics = {("analysis", "a"): "mm", ("analysis", "b"): "1/mm"}
+        metrics = {"a": "mm", "b": "1/mm"}
 
         def evaluate(self, request):
             x = request.settings["x"]
             if x < 200:
                 self.invalid(f"x = {x}: see /home/me/logs/ddsim.log, set up by /cvmfs/sw/setup.sh")
-            return {("analysis", "a"): x, ("analysis", "b"): 1 / x}
+            return {"a": x, "b": 1 / x}
 """
 
 
@@ -342,13 +342,13 @@ LEAKY = """
     class Probe(Evaluator):
         name, version = "test.trade_off", "1"
         settings = {"x": float}
-        metrics = {("analysis", "a"): "mm", ("analysis", "b"): "1/mm"}
+        metrics = {"a": "mm", "b": "1/mm"}
 
         def evaluate(self, request):
             x = request.settings["x"]
             if x < 200:
                 self.invalid("login failed with pass" + 'word = "' + "hunter2" * 2 + '"')
-            return {("analysis", "a"): x, ("analysis", "b"): 1 / x}
+            return {"a": x, "b": 1 / x}
 """
 
 
@@ -623,11 +623,11 @@ def saying(trial: TrialResult, message: str) -> TrialResult:
     return dataclasses.replace(trial, tasks=tasks, message=recorded_message(tasks.values()))
 
 
-def test_a_local_path_in_a_measurement_no_objective_names_is_listed(tmp_path: Path) -> None:
+def test_a_local_path_in_the_unit_of_any_measurement_is_listed(tmp_path: Path) -> None:
     results = load_results(mixed_study(tmp_path / "s", trials=2))
     first, second = results.trials
     task = first.tasks["test.trade_off"]
-    extra = Measurement("analysis", "from /home/me/calibration.json", 1.0, "/home/me/units.txt")
+    extra = Measurement("extra", 1.0, "/home/me/units.txt")
     tasks = {
         **first.tasks,
         "test.trade_off": dataclasses.replace(task, measurements=(*task.measurements, extra)),
@@ -635,7 +635,6 @@ def test_a_local_path_in_a_measurement_no_objective_names_is_listed(tmp_path: Pa
     shown = dataclasses.replace(results, trials=(dataclasses.replace(first, tasks=tasks), second))
     own = f"trial {first.number}'s task test.trade_off"
     assert local_paths(shown) == [
-        (f"{own} measurements[2].metric", "/home/me/calibration.json"),
         (f"{own} measurements[2].unit", "/home/me/units.txt"),
     ]
     assert list(public_snapshot(shown).paths) == local_paths(shown)
@@ -926,14 +925,14 @@ def test_the_catalog_says_what_a_study_is_built_of(
     ]
     assert entry["objectives"] == [
         {
-            "label": "gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+            "label": "gamma/test.cell_count/ecal_barrel.mean_hit_cells",
             "title": "ecal_barrel.mean_hit_cells",
             "metric": "ecal_barrel.mean_hit_cells",
             "direction": "minimize",
             "level": 0,
         },
         {
-            "label": "test.candidate_check/analysis/seen",
+            "label": "test.candidate_check/seen",
             "title": "seen",
             "metric": "seen",
             "direction": "minimize",

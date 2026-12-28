@@ -33,7 +33,7 @@ from tests.unit.optimization.conftest import GUN
 SUPPORT = Path(__file__).resolve().parents[2] / "support"
 SCHEMA = "k4opt.study/v1alpha1"
 # a binding named otherwise than the evaluator its class declares (test.trade_off)
-TRADE = {"evaluator": "trade", "stage": "analysis"}
+TRADE = {"evaluator": "trade"}
 
 
 def workspace(tmp_path: Path, problem: dict[str, Any], study: dict[str, Any]) -> Path:
@@ -203,8 +203,8 @@ def test_a_nested_study_resumed_with_other_titles_reads_back(
             "check": {"implementation": "candidate_check.py:CandidateCheck"},
         },
     }
-    seen = {"evaluator": "check", "stage": "analysis", "metric": "seen", "direction": "minimize"}
-    cells = {"evaluator": "cells", "stage": "simulation", "metric": "ecal_barrel.mean_hit_cells"}
+    seen = {"evaluator": "check", "metric": "seen", "direction": "minimize"}
+    cells = {"evaluator": "cells", "metric": "ecal_barrel.mean_hit_cells"}
     study = {
         "schema_version": SCHEMA,
         **ABOUT,

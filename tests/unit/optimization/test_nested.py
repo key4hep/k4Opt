@@ -53,10 +53,9 @@ def seed_of(replicate: int) -> int:
 
 SEED = seed_of(0)  # the simulation's, of the study's seed
 EVENTS = 2  # of gamma, which the tests' event lists hold
-CELLS = ("test.cell_count", "simulation", "ecal_barrel.mean_hit_cells", "minimize")
+CELLS = ("test.cell_count", "ecal_barrel.mean_hit_cells", "minimize")
 SEEN = {
     "evaluator": "test.candidate_check",
-    "stage": "analysis",
     "metric": "seen",
     "direction": "minimize",
 }
@@ -172,14 +171,14 @@ def test_each_top_trial_is_its_inner_studys_best_trial_on_new_events(
         made = record(output, trial.number)
         assert (made["diagnosed"], made["replicate"]) == (True, 1)
         # judged by the top's criteria, the inner study's by its own objective
-        assert [o["metric"] for o in made["criteria"]["objectives"]] == [CELLS[2]]
+        assert [o["metric"] for o in made["criteria"]["objectives"]] == [CELLS[1]]
         assert made["run"] == {
             "study": study.id,
             "trial": trial.number,
             "selected": {"study": inner.id, "trial": best.number},
         }
         # the top is compared by its own objectives: the inner one stays out of its front
-        assert [o.metric for o in trial.assessment.objectives] == [CELLS[2]]
+        assert [o.metric for o in trial.assessment.objectives] == [CELLS[1]]
         below = record(output / "inner" / f"trial-{trial.number:06d}", best.number)
         assert (below["diagnosed"], below["replicate"]) == (False, 0)
         assert [o["metric"] for o in below["criteria"]["objectives"]] == ["seen"]
@@ -284,9 +283,7 @@ def test_a_top_trial_without_a_feasible_inner_trial_is_unscored_and_says_why(
     tmp_path: Path, nested: Path, monkeypatch: pytest.MonkeyPatch, strategy: str
 ) -> None:
     fake = simulation.install(monkeypatch)
-    limited = constrained(
-        nested, evaluator="test.candidate_check", stage="analysis", metric="seen", max=0.5
-    )
+    limited = constrained(nested, evaluator="test.candidate_check", metric="seen", max=0.5)
     study = run(limited, tmp_path / "s", 2, strategy)
     assert [t.status for t in study.trials] == ["unscored", "unscored"]
     assert study.trials[0].message == "no feasible trial among 3: 3 infeasible"
@@ -304,11 +301,10 @@ def test_a_nested_study_whose_first_trials_all_fail_stops(
     simulation.install(monkeypatch, returncode=1)
     if fails == "inner":  # tuned by what the simulation gives: no trial of the inner study works
         document = yaml.safe_load(nested.read_text())
-        evaluator, stage, metric, direction = CELLS
+        evaluator, metric, direction = CELLS
         document["optimization"]["inner"]["objective"] = {
             "sample": "gamma",
             "evaluator": evaluator,
-            "stage": stage,
             "metric": metric,
             "direction": direction,
         }
@@ -335,7 +331,6 @@ def test_a_selection_infeasible_on_new_events_makes_its_top_trial_infeasible(
         nested,
         evaluator="test.cell_count",
         sample="gamma",
-        stage="simulation",
         metric="ecal_barrel.mean_hit_cells",
         max=2,
     )
@@ -361,7 +356,6 @@ def three_levels(nested: Path) -> Path:
         "trials": 2,
         "objective": {
             "evaluator": "test.trade_off",
-            "stage": "analysis",
             "metric": "a",
             "direction": "minimize",
         },
@@ -378,8 +372,8 @@ def test_a_study_of_three_levels_stops_only_if_all_that_ran_at_the_bottom_failed
     """The trials of the middle level are then ``unscored``, which says nothing of why."""
     simulation.install(monkeypatch, returncode=1 if fails else 0)
     document = yaml.safe_load(three_levels(nested).read_text())
-    evaluator, stage, metric, direction = CELLS
-    cells = {"sample": "gamma", "evaluator": evaluator, "stage": stage, "metric": metric}
+    evaluator, metric, direction = CELLS
+    cells = {"sample": "gamma", "evaluator": evaluator, "metric": metric}
     middle = document["optimization"]["inner"]
     for level in (middle, middle["inner"]):
         level["objective"] = cells | {"direction": direction}
@@ -1118,7 +1112,7 @@ def shared(nested: Path) -> Path:
     inner study share it."""
     document = yaml.safe_load(nested.read_text())
     document["evaluators"][1]["required"] = True
-    cells = dict(zip(("evaluator", "stage", "metric", "direction"), CELLS, strict=True))
+    cells = dict(zip(("evaluator", "metric", "direction"), CELLS, strict=True))
     document["optimization"]["inner"]["objective"] = cells
     nested.write_text(yaml.safe_dump(document))
     return nested
@@ -1175,7 +1169,7 @@ def test_an_inner_study_that_shares_no_stage_asks_for_its_trials_at_once(
     }
     del document["samples"]["gamma"]["generation"]["energy"]
     document["evaluators"] = document["evaluators"][:1]  # x reaches no evaluator now
-    cells = dict(zip(("evaluator", "stage", "metric", "direction"), CELLS, strict=True))
+    cells = dict(zip(("evaluator", "metric", "direction"), CELLS, strict=True))
     document["optimization"]["inner"]["objective"] = cells
     nested.write_text(yaml.safe_dump(document))
     stack.install(monkeypatch, **{"*": {"sleep": 1}})
@@ -1328,7 +1322,7 @@ def test_a_middle_level_shares_what_only_its_own_plan_reads(
         "targets": {"generation": {"option": "energy", "samples": ["gamma"]}},
     }
     document["evaluators"][0]["samples"] = ["gamma", "pion"]
-    cells = dict(zip(("evaluator", "stage", "metric", "direction"), CELLS, strict=True))
+    cells = dict(zip(("evaluator", "metric", "direction"), CELLS, strict=True))
     document["objectives"] = [cells | {"sample": "gamma"}]
     document["optimization"]["inner"]["trials"] = 2
     document["optimization"]["inner"]["objective"] = cells | {"sample": "pion"}

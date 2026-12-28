@@ -137,7 +137,7 @@ class TrialResult:
     @property
     def measurements(self) -> Mapping[MetricRef, Measurement]:
         """Every measurement of each ``valid`` evaluation of the trial, by the reference of its
-        metric (``[sample/]evaluator/stage/metric``), in plan order, whatever the trial's status:
+        metric (``[sample/]evaluator/metric``), in plan order, whatever the trial's status:
         an ``invalid`` or ``failed`` trial keeps those of the evaluations that were valid. The
         values an ``invalid`` or ``failed`` evaluation returned are only in its task
         (:attr:`tasks`); a trial without a record has none."""
@@ -145,14 +145,14 @@ class TrialResult:
 
     def measurement(self, ref: MetricRef | str) -> Measurement | None:
         """The measurement of the metric ``ref`` (a :class:`~k4opt.problem.MetricRef`, or its
-        label: ``gamma/calo.photon/simulation/ecal_barrel.fired_cells``) by a ``valid``
+        label: ``gamma/calo.photon/ecal_barrel.fired_cells``) by a ``valid``
         evaluation of the trial; ``None`` if there is none, never 0."""
         if isinstance(ref, MetricRef):
             return measured(self.tasks, ref)
         for task in self.tasks.values():
             if task.id.kind is Kind.EVALUATOR and task.status == Status.VALID:
                 for m in task.measurements:
-                    if MetricRef(task.id.name, m.stage, m.metric, task.id.sample).label == ref:
+                    if MetricRef(task.id.name, m.metric, task.id.sample).label == ref:
                         return m
         return None
 
@@ -772,7 +772,7 @@ _TASK = (
     "reused",
     "measurements",
 )
-_MEASUREMENT = ("stage", "metric", "value", "unit", "uncertainty")
+_MEASUREMENT = ("metric", "value", "unit", "uncertainty")
 _STATUSES = {  # how a task of each kind can end, as a record says
     Kind.GEOMETRY: (DONE, Status.FAILED),
     Kind.STAGE: (DONE, Status.FAILED, Status.BLOCKED),
@@ -1053,7 +1053,6 @@ def _measurement(value: object, at: str) -> Measurement:
     data = _mapping(value, at, _MEASUREMENT)
     try:
         return Measurement(
-            _text(data["stage"], f"{at}.stage"),  # type: ignore[arg-type]
             _text(data["metric"], f"{at}.metric"),  # type: ignore[arg-type]
             _number(data["value"], f"{at}.value"),  # type: ignore[arg-type]
             _text(data["unit"], f"{at}.unit", optional=True),

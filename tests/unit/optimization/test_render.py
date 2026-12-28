@@ -53,7 +53,7 @@ def screen(text: str) -> list[str]:
 def assessed(feasible: bool | None, **values: float) -> Assessment:
     """The assessment of a valid trial with ``values`` by metric of ``test.trade_off``."""
     objectives = tuple(
-        ObjectiveValue("test.trade_off", "analysis", metric, "minimize", value)
+        ObjectiveValue("test.trade_off", metric, "minimize", value)
         for metric, value in values.items()
     )
     return Assessment(objectives, (), feasible)
@@ -98,7 +98,7 @@ def test_a_warning_while_a_study_runs_is_not_drawn_over_by_the_bar(more: str) ->
 
 def test_a_trial_is_one_line_and_its_values_are_shown_to_6_significant_digits() -> None:
     assert trial_line(trial(0)) == (
-        "trial 0:   valid    feasible    x=498.786  test.trade_off/analysis/a=0.333333"
+        "trial 0:   valid    feasible    x=498.786  test.trade_off/a=0.333333"
     )
     failed = trial(12, "failed", record="r", message="ddsim exited with status 1")
     assert trial_line(failed) == (
@@ -106,9 +106,7 @@ def test_a_trial_is_one_line_and_its_values_are_shown_to_6_significant_digits() 
     )
     recovered = trial(4, "rejected", recovered=True)
     assert trial_line(recovered) == "trial 4:   rejected   trial-000004  (recovered)"
-    assert trial_line(trial(5, recovered=True)).endswith(
-        "test.trade_off/analysis/a=0.333333  (recovered)"
-    )
+    assert trial_line(trial(5, recovered=True)).endswith("test.trade_off/a=0.333333  (recovered)")
     for line in (trial(0), trial(1, feasible=False), failed, trial(3, "rejected"), recovered):
         colored = trial_line(line, color=True)
         assert colored != trial_line(line) and ANSI.sub("", colored) == trial_line(line)
@@ -406,11 +404,11 @@ def test_a_running_study_cannot_send_the_terminal_a_control_sequence() -> None:
 
 def test_a_study_read_back_cannot_send_the_terminal_a_control_sequence() -> None:
     esc = "\x1b[2J"  # clears the screen, were it printed as it is
-    evaluator = "test.trade_off"  # an evaluator name holds no control character
+    evaluator = "test.trade_off"  # the names of evaluators and metrics hold none
     spec, parts = recorded_parts(
         problem_document(
-            objectives=[("analysis", f"a{esc}", "minimize")],
-            constraints=[{"stage": "analysis", "metric": f"a{esc}", "max": 1, "unit": f"mm{esc}"}],
+            objectives=[("a", "minimize")],
+            constraints=[{"metric": "a", "max": 1, "unit": f"mm{esc}"}],
             parameter={
                 "targets": {"geometry": "Study_radius"},
                 "type": "categorical",
@@ -418,8 +416,8 @@ def test_a_study_read_back_cannot_send_the_terminal_a_control_sequence() -> None
             },
         )
     )
-    measured = (ObjectiveValue(evaluator, "analysis", f"a{esc}", "minimize", 1.0, f"mm{esc}"),)
-    limit = Limit(evaluator, "analysis", f"a{esc}", "max", 1, f"mm{esc}", 1.0, None, 0.0, True)
+    measured = (ObjectiveValue(evaluator, "a", "minimize", 1.0, f"mm{esc}"),)
+    limit = Limit(evaluator, "a", "max", 1, f"mm{esc}", 1.0, None, 0.0, True)
     stage = RecordedTask(TaskId(Kind.STAGE, f"simulation{esc}"), "done", True, elapsed_seconds=1.0)
     trial = TrialResult(
         0,
@@ -432,7 +430,7 @@ def test_a_study_read_back_cannot_send_the_terminal_a_control_sequence() -> None
         elapsed_seconds=1.0,
         tasks={stage.label: stage},
     )
-    metric = FrozenMap({"stage": "analysis", "metric": f"a{esc}", "unit": f"mm{esc}"})
+    metric = FrozenMap({"metric": "a", "unit": f"mm{esc}"})
     document = FrozenMap(
         {
             **{key: freeze(value, key, ValueError) for key, value in parts.items()},

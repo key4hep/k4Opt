@@ -28,8 +28,8 @@ READERS = (
     "test.file_size",
     "test.slashed",
 )
-A = ("analysis", "a")
-B = ("analysis", "b")
+A = "a"
+B = "b"
 
 
 @pytest.fixture(autouse=True)
@@ -53,7 +53,7 @@ def problem_document(
     about: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """A problem measured by ``test.trade_off`` unless it says otherwise. An objective is
-    ``(stage, metric, direction)``, or ``(evaluator, stage, metric, direction)`` for a problem
+    ``(metric, direction)``, or ``(evaluator, metric, direction)`` for a problem
     of several evaluators."""
     evaluators = evaluators or [{"name": "test.trade_off", "version": "1"}]
     parameter = copy.deepcopy(parameter) or {
@@ -72,8 +72,8 @@ def problem_document(
         "parameters": {RADIUS: parameter},
         "evaluators": evaluators,
         "objectives": [
-            dict(zip(("evaluator", "stage", "metric", "direction")[-len(o) :], o, strict=True))
-            for o in objectives or [(*A, "minimize"), (*B, "minimize")]
+            dict(zip(("evaluator", "metric", "direction")[-len(o) :], o, strict=True))
+            for o in objectives or [(A, "minimize"), (B, "minimize")]
         ],
     }
     if constraints:
@@ -100,7 +100,7 @@ GUN = {
     "energy": {"value": 10, "unit": "GeV"},
     "direction": {"distribution": "uniform", "theta": [80, 100], "phi": [0, 360], "unit": "deg"},
 }
-CELLS = ("simulation", "ecal_barrel.mean_hit_cells")
+CELLS = "ecal_barrel.mean_hit_cells"
 
 
 @pytest.fixture
@@ -117,7 +117,7 @@ def sampled_problem(write_problem: Callable[..., Path]) -> Path:
                 "collections": {"hits": "ECalBarrelCollection"},
             }
         ],
-        objectives=[("test.cell_count", *CELLS, "minimize")],
+        objectives=[("test.cell_count", CELLS, "minimize")],
     )
     document = yaml.safe_load(path.read_text())
     document["samples"] = {
@@ -154,7 +154,7 @@ def combined_problem(write_problem: Callable[..., Path]) -> Path:
                 "settings": {"luminosity_invab": 1.0},
             },
         ],
-        objectives=[("significance", "analysis", "expected_significance", "maximize")],
+        objectives=[("significance", "expected_significance", "maximize")],
     )
     document = yaml.safe_load(path.read_text())
     document["samples"] = {
@@ -188,7 +188,7 @@ def mixed_problem(write_problem: Callable[..., Path]) -> Path:
             "choices": list(OUTCOME),
         },
         evaluators=[TRADE | {"settings": {"invalid_below": 200, "failed_below": 150}}],
-        constraints=[{"stage": "analysis", "metric": "a", "max": 400, "unit": "mm"}],
+        constraints=[{"metric": "a", "max": 400, "unit": "mm"}],
     )
 
 
@@ -199,7 +199,7 @@ def diagnosed_problem(write_problem: Callable[..., Path]) -> Path:
     below 350 mm."""
     return write_problem(
         evaluators=[TRADE, TRADE | {"as": "check", "settings": {"failed_below": 350}}],
-        objectives=[("test.trade_off", *A, "minimize"), ("test.trade_off", *B, "minimize")],
+        objectives=[("test.trade_off", A, "minimize"), ("test.trade_off", B, "minimize")],
     )
 
 
@@ -454,7 +454,7 @@ PROBE = """
     class Probe(Evaluator):
         name, version = "test.trade_off", "1"
         settings = {"x": float}  # the candidate's value, which it sets
-        metrics = {("analysis", "a"): "mm", ("analysis", "b"): "1/mm"}
+        metrics = {"a": "mm", "b": "1/mm"}
 
         def evaluate(self, request):
             told = json.loads(os.environ["PYTEST_K4OPT_PROBE"])
@@ -470,7 +470,7 @@ PROBE = """
             if run in told.get("invalid", []):
                 self.invalid(f"{run} is invalid")
             x = request.settings["x"]
-            return {("analysis", "a"): x, ("analysis", "b"): 1 / x}
+            return {"a": x, "b": 1 / x}
 """
 """``test.trade_off`` that marks its start, waits for a file as the environment says (``await``,
 by trial directory) and is invalid for the trials it names (``invalid``)."""

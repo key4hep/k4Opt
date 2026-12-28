@@ -123,10 +123,10 @@ function evaluatorRows({ model, thing, things, node, onSelect, reader }: Props):
       "Measures",
       metrics.length > 0 && (
         <ul>
-          {metrics.map(({ metric, stage, unit, about }) => {
-            const uses = decides.filter(({ end }) => end?.metric === metric && end.stage === stage);
+          {metrics.map(({ metric, unit, about }) => {
+            const uses = decides.filter(({ end }) => end?.metric === metric);
             return (
-              <li key={`${stage}/${metric}`}>
+              <li key={metric}>
                 {metric}
                 {unit && ` (${unit})`}
                 {about && <small>{about}</small>}

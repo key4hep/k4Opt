@@ -8,7 +8,6 @@ import csv
 import hashlib
 import io
 import json
-import urllib.parse
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -18,23 +17,19 @@ import pytest
 pytest.importorskip("optuna")
 
 from k4opt import jsonio
-from k4opt.frozen import FrozenMap, freeze
 from k4opt.optimization import (
     OptimizationError,
-    StudyResults,
-    TrialResult,
     load_results,
     study_map,
 )
 from k4opt.optimization._export import columns, export, to_csv
 from k4opt.optimization._show import render_results, render_trial
 from k4opt.optimization._study import portable
-from k4opt.record import Assessment, ObjectiveValue
 from tests.support import simulation
 from tests.support.common import tree_digest
 from tests.support.evaluators import cell_count, trade_off
-from tests.support.studies import optimize_problem, recorded_parts
-from tests.unit.optimization.conftest import RADIUS, evaluator_from, problem_document, summary
+from tests.support.studies import optimize_problem
+from tests.unit.optimization.conftest import RADIUS, evaluator_from, summary
 
 
 def run(problem: Path, output: Path, trials: int, evaluators: list[Any] | None = None) -> None:
@@ -57,16 +52,16 @@ def test_the_csv_holds_one_row_per_trial_with_every_value_as_recorded(
         "pareto",
         "recovered",
         f"parameter:{RADIUS}",
-        "objective:test.trade_off/analysis/a",
-        "objective:test.trade_off/analysis/a:unit",
-        "objective:test.trade_off/analysis/a:uncertainty",
-        "objective:test.trade_off/analysis/b",
-        "objective:test.trade_off/analysis/b:unit",
-        "objective:test.trade_off/analysis/b:uncertainty",
-        "limit:test.trade_off/analysis/a:max:value",
-        "limit:test.trade_off/analysis/a:max:margin",
-        "limit:test.trade_off/analysis/a:max:normalized",
-        "limit:test.trade_off/analysis/a:max:satisfied",
+        "objective:test.trade_off/a",
+        "objective:test.trade_off/a:unit",
+        "objective:test.trade_off/a:uncertainty",
+        "objective:test.trade_off/b",
+        "objective:test.trade_off/b:unit",
+        "objective:test.trade_off/b:uncertainty",
+        "limit:test.trade_off/a:max:value",
+        "limit:test.trade_off/a:max:margin",
+        "limit:test.trade_off/a:max:normalized",
+        "limit:test.trade_off/a:max:satisfied",
         "elapsed_seconds",
         "record",
         "record_sha256",
@@ -87,25 +82,23 @@ def test_the_csv_holds_one_row_per_trial_with_every_value_as_recorded(
             f"trial-{trial.number:06d}/summary.json",
         )
         assert row["record_sha256"] == trial.sha256
-        assert (
-            row["objective:test.trade_off/analysis/a:uncertainty"] == ""
-        )  # none recorded, none made up
+        assert row["objective:test.trade_off/a:uncertainty"] == ""  # none recorded, none made up
         assert row["message"] == (record["message"] or "")
         assert row["diagnostics"] == "0"  # every evaluation is an objective's
         if trial.status == "valid":
             b = next(m for m in record["metrics"] if m["metric"] == "b")
             assert (
-                float(row["objective:test.trade_off/analysis/b"]),
-                row["objective:test.trade_off/analysis/b:unit"],
+                float(row["objective:test.trade_off/b"]),
+                row["objective:test.trade_off/b:unit"],
             ) == (
                 b["value"],
                 "1/mm",
             )
             (limit,) = record["assessment"]["limits"]
-            assert float(row["limit:test.trade_off/analysis/a:max:margin"]) == limit["margin"]
-            normalized = float(row["limit:test.trade_off/analysis/a:max:normalized"])
+            assert float(row["limit:test.trade_off/a:max:margin"]) == limit["margin"]
+            normalized = float(row["limit:test.trade_off/a:max:normalized"])
             assert normalized == limit["normalized"] == limit["margin"]  # one metric: scale 1
-            assert row["feasible"] == row["limit:test.trade_off/analysis/a:max:satisfied"]
+            assert row["feasible"] == row["limit:test.trade_off/a:max:satisfied"]
             assert row["feasible"] == ("true" if record["assessment"]["feasible"] else "false")
         else:  # missing, never 0
             missing = [key for key in row if key.startswith(("objective:", "limit:"))]
@@ -119,40 +112,40 @@ def test_two_bindings_of_one_metric_are_two_columns_and_two_lines_of_show(
     problem = write_problem(
         evaluators=[{"name": "test.trade_off", "version": "1"}, strict],
         objectives=[
-            ("test.trade_off", "analysis", "a", "minimize"),
-            ("strict", "analysis", "a", "maximize"),
+            ("test.trade_off", "a", "minimize"),
+            ("strict", "a", "maximize"),
         ],
-        constraints=[{"evaluator": "strict", "stage": "analysis", "metric": "b", "max": 1}],
+        constraints=[{"evaluator": "strict", "metric": "b", "max": 1}],
     )
     output = tmp_path / "s"
     run(problem, output, 2)
     study = load_results(output)
     assert [c for c in columns(study) if c.startswith(("objective:", "limit:"))] == [
-        "objective:test.trade_off/analysis/a",
-        "objective:test.trade_off/analysis/a:unit",
-        "objective:test.trade_off/analysis/a:uncertainty",
-        "objective:strict/analysis/a",
-        "objective:strict/analysis/a:unit",
-        "objective:strict/analysis/a:uncertainty",
-        "limit:strict/analysis/b:max:value",
-        "limit:strict/analysis/b:max:margin",
-        "limit:strict/analysis/b:max:normalized",
-        "limit:strict/analysis/b:max:satisfied",
+        "objective:test.trade_off/a",
+        "objective:test.trade_off/a:unit",
+        "objective:test.trade_off/a:uncertainty",
+        "objective:strict/a",
+        "objective:strict/a:unit",
+        "objective:strict/a:uncertainty",
+        "limit:strict/b:max:value",
+        "limit:strict/b:max:margin",
+        "limit:strict/b:max:normalized",
+        "limit:strict/b:max:satisfied",
     ]
     rows = list(csv.DictReader(io.StringIO(to_csv(study))))
     for trial, row in zip(study.trials, rows, strict=True):
         a = trial.candidate[RADIUS]
-        assert row["objective:test.trade_off/analysis/a"] == row["objective:strict/analysis/a"]
-        assert float(row["objective:strict/analysis/a"]) == a
-        assert float(row["limit:strict/analysis/b:max:value"]) == 1 / a
+        assert row["objective:test.trade_off/a"] == row["objective:strict/a"]
+        assert float(row["objective:strict/a"]) == a
+        assert float(row["limit:strict/b:max:value"]) == 1 / a
     shown = io.StringIO()
     render_results(study, shown)
     lines = shown.getvalue().splitlines()
     start = next(i for i, line in enumerate(lines) if line.startswith("objectives:"))
     assert lines[start : start + 3] == [
-        "objectives: test.trade_off/analysis/a  minimize  (mm)",
-        "            strict/analysis/a  maximize  (mm)",
-        "limits:     strict/analysis/b:max  <= 1",
+        "objectives: test.trade_off/a  minimize  (mm)",
+        "            strict/a  maximize  (mm)",
+        "limits:     strict/b:max  <= 1",
     ]
 
 
@@ -164,7 +157,7 @@ def test_the_samples_name_the_objective_and_time_columns_and_the_lines_of_show(
     run(sampled_problem, output, 2, evaluators=[cell_count()])
     study = load_results(output)
     header = columns(study)
-    cells = "test.cell_count/simulation/ecal_barrel.mean_hit_cells"
+    cells = "test.cell_count/ecal_barrel.mean_hit_cells"
     assert [c for c in header if c.startswith("objective:") and ":" not in c[10:]] == [
         f"objective:gamma/{cells}",
         f"objective:pion/{cells}",
@@ -186,36 +179,6 @@ def test_the_samples_name_the_objective_and_time_columns_and_the_lines_of_show(
     assert lines[start : start + 2] == [
         f"objectives: gamma/{cells}  minimize  (1)",
         f"            pion/{cells}  maximize  (1)",
-    ]
-
-
-def test_column_names_stay_distinct_whatever_the_stages_and_metrics_are_called() -> None:
-    named = [("analysis", "count"), ("analysis", "count:unit"), ("analysis/x", "y")]
-    named += [("analysis", "x/y"), ("analysis", "50%"), ("analysis", "cells\x1b[2J")]  # all valid
-    spec, parts = recorded_parts(
-        problem_document(objectives=[(s, m, "minimize") for s, m in named])
-    )
-    measured = tuple(
-        ObjectiveValue("test.trade_off", s, m, "minimize", float(i), unit=f"u{i}")
-        for i, (s, m) in enumerate(named)
-    )
-    trial = TrialResult(0, "valid", {RADIUS: 300.0}, Assessment(measured, (), True))
-    document = freeze(parts, "study.json", ValueError)
-    assert isinstance(document, FrozenMap)
-    study = StudyResults("s", "id", "now", spec, document, (trial,), (0,), Path("s"))
-    header = columns(study)
-    assert len(set(header)) == len(header)
-    escaped = ["analysis/count", "analysis/count%3Aunit", "analysis%2Fx/y", "analysis/x%2Fy"]
-    escaped += ["analysis/50%25"]
-    (row,) = csv.DictReader(io.StringIO(to_csv(study)))
-    escaped += ["analysis/cells%1B[2J"]  # a terminal showing the header runs nothing
-    escaped = [f"test.trade_off/{name}" for name in escaped]
-    assert "\x1b" not in to_csv(study)
-    assert [row[f"objective:{name}"] for name in escaped] == [f"{i}.0" for i in range(6)]
-    assert [row[f"objective:{name}:unit"] for name in escaped] == [f"u{i}" for i in range(6)]
-    # the evaluator, stage and metric read back: split at the two "/" left, then unescape each
-    assert [tuple(map(urllib.parse.unquote, n.split("/"))) for n in escaped] == [
-        ("test.trade_off", *name) for name in named
     ]
 
 
@@ -260,7 +223,7 @@ ODD = """
     class Probe(Evaluator):
         name, version = "test.trade_off", "1"
         settings = {"x": float}  # the candidate's value, which it sets
-        metrics = {("analysis", "a"): "mm", ("analysis", "b"): "1/mm"}
+        metrics = {"a": "mm", "b": "1/mm"}
 
         def evaluate(self, request):
             self.invalid('cells, "quoted"\\nnext line, \\u00e9, \\x1b[31mred\\x1b[0m')
@@ -337,7 +300,7 @@ def test_combined_bindings_keep_distinct_columns_roles_and_relocatable_records(
     shutil.move(output, moved)
     study = load_results(moved)
     (row,) = csv.DictReader(io.StringIO(to_csv(study)))
-    keys = [f"objective:{b}/analysis/expected_significance" for b in ("significance", "second")]
+    keys = [f"objective:{b}/expected_significance" for b in ("significance", "second")]
     assert all(key in row for key in keys)
     assert float(row[keys[0]]) == float(row[keys[1]])
     for render in (

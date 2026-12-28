@@ -24,13 +24,11 @@ optimization:
       range: [2.5, 20.0]
 
   objectives:
-    - stage: simulation
-      metric: ecal_barrel.angular_residual
+    - metric: ecal_barrel.angular_residual
       title: Angular residual
       direction: minimize
 
-    - stage: simulation
-      metric: ecal_barrel.fired_cells
+    - metric: ecal_barrel.fired_cells
       title: Fired cells
       direction: minimize
 

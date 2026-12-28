@@ -1,8 +1,8 @@
 {
  "quickstart": [
   {
-   "x": "objective:gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual",
-   "y": "objective:gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells",
+   "x": "objective:gamma_10gev/calo.photon/ecal_barrel.angular_residual",
+   "y": "objective:gamma_10gev/calo.photon/ecal_barrel.fired_cells",
    "color": null,
    "highlight": null,
    "figure": {
@@ -69,7 +69,7 @@
    }
   },
   {
-   "x": "objective:gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual",
+   "x": "objective:gamma_10gev/calo.photon/ecal_barrel.angular_residual",
    "y": "parameter:ecal_cell_size",
    "color": null,
    "highlight": null,
@@ -115,8 +115,8 @@
    }
   },
   {
-   "x": "objective:gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells",
-   "y": "objective:gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual",
+   "x": "objective:gamma_10gev/calo.photon/ecal_barrel.fired_cells",
+   "y": "objective:gamma_10gev/calo.photon/ecal_barrel.angular_residual",
    "color": null,
    "highlight": null,
    "figure": {
@@ -183,7 +183,7 @@
    }
   },
   {
-   "x": "objective:gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells",
+   "x": "objective:gamma_10gev/calo.photon/ecal_barrel.fired_cells",
    "y": "parameter:ecal_cell_size",
    "color": null,
    "highlight": null,
@@ -230,7 +230,7 @@
   },
   {
    "x": "parameter:ecal_cell_size",
-   "y": "objective:gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual",
+   "y": "objective:gamma_10gev/calo.photon/ecal_barrel.angular_residual",
    "color": null,
    "highlight": null,
    "figure": {
@@ -276,7 +276,7 @@
   },
   {
    "x": "parameter:ecal_cell_size",
-   "y": "objective:gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells",
+   "y": "objective:gamma_10gev/calo.photon/ecal_barrel.fired_cells",
    "color": null,
    "highlight": null,
    "figure": {
@@ -321,8 +321,8 @@
    }
   },
   {
-   "x": "objective:gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual",
-   "y": "objective:gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells",
+   "x": "objective:gamma_10gev/calo.photon/ecal_barrel.angular_residual",
+   "y": "objective:gamma_10gev/calo.photon/ecal_barrel.fired_cells",
    "color": "trial",
    "highlight": null,
    "figure": {
@@ -392,9 +392,9 @@
    }
   },
   {
-   "x": "objective:gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual",
-   "y": "objective:gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells",
-   "color": "objective:gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual",
+   "x": "objective:gamma_10gev/calo.photon/ecal_barrel.angular_residual",
+   "y": "objective:gamma_10gev/calo.photon/ecal_barrel.fired_cells",
+   "color": "objective:gamma_10gev/calo.photon/ecal_barrel.angular_residual",
    "highlight": null,
    "figure": {
     "x": "Angular residual [mrad], minimize",
@@ -463,9 +463,9 @@
    }
   },
   {
-   "x": "objective:gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual",
-   "y": "objective:gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells",
-   "color": "objective:gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells",
+   "x": "objective:gamma_10gev/calo.photon/ecal_barrel.angular_residual",
+   "y": "objective:gamma_10gev/calo.photon/ecal_barrel.fired_cells",
+   "color": "objective:gamma_10gev/calo.photon/ecal_barrel.fired_cells",
    "highlight": null,
    "figure": {
     "x": "Angular residual [mrad], minimize",
@@ -534,8 +534,8 @@
    }
   },
   {
-   "x": "objective:gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual",
-   "y": "objective:gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells",
+   "x": "objective:gamma_10gev/calo.photon/ecal_barrel.angular_residual",
+   "y": "objective:gamma_10gev/calo.photon/ecal_barrel.fired_cells",
    "color": "parameter:ecal_cell_size",
    "highlight": null,
    "figure": {
@@ -605,8 +605,8 @@
    }
   },
   {
-   "x": "objective:gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual",
-   "y": "objective:gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells",
+   "x": "objective:gamma_10gev/calo.photon/ecal_barrel.angular_residual",
+   "y": "objective:gamma_10gev/calo.photon/ecal_barrel.fired_cells",
    "color": null,
    "highlight": [
     0
@@ -678,8 +678,8 @@
    }
   },
   {
-   "x": "objective:gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual",
-   "y": "objective:gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells",
+   "x": "objective:gamma_10gev/calo.photon/ecal_barrel.angular_residual",
+   "y": "objective:gamma_10gev/calo.photon/ecal_barrel.fired_cells",
    "color": "trial",
    "highlight": [
     0
@@ -756,8 +756,8 @@
  ],
  "synthetic": [
   {
-   "x": "objective:test.trade_off/analysis/a",
-   "y": "objective:test.trade_off/analysis/b",
+   "x": "objective:test.trade_off/a",
+   "y": "objective:test.trade_off/b",
    "color": null,
    "highlight": null,
    "figure": {
@@ -890,7 +890,7 @@
    }
   },
   {
-   "x": "objective:test.trade_off/analysis/a",
+   "x": "objective:test.trade_off/a",
    "y": "parameter:radius",
    "color": null,
    "highlight": null,
@@ -995,8 +995,8 @@
    }
   },
   {
-   "x": "objective:test.trade_off/analysis/b",
-   "y": "objective:test.trade_off/analysis/a",
+   "x": "objective:test.trade_off/b",
+   "y": "objective:test.trade_off/a",
    "color": null,
    "highlight": null,
    "figure": {
@@ -1129,7 +1129,7 @@
    }
   },
   {
-   "x": "objective:test.trade_off/analysis/b",
+   "x": "objective:test.trade_off/b",
    "y": "parameter:radius",
    "color": null,
    "highlight": null,
@@ -1235,7 +1235,7 @@
   },
   {
    "x": "parameter:radius",
-   "y": "objective:test.trade_off/analysis/a",
+   "y": "objective:test.trade_off/a",
    "color": null,
    "highlight": null,
    "figure": {
@@ -1340,7 +1340,7 @@
   },
   {
    "x": "parameter:radius",
-   "y": "objective:test.trade_off/analysis/b",
+   "y": "objective:test.trade_off/b",
    "color": null,
    "highlight": null,
    "figure": {
@@ -1444,8 +1444,8 @@
    }
   },
   {
-   "x": "objective:test.trade_off/analysis/a",
-   "y": "objective:test.trade_off/analysis/b",
+   "x": "objective:test.trade_off/a",
+   "y": "objective:test.trade_off/b",
    "color": "trial",
    "highlight": null,
    "figure": {
@@ -1584,9 +1584,9 @@
    }
   },
   {
-   "x": "objective:test.trade_off/analysis/a",
-   "y": "objective:test.trade_off/analysis/b",
-   "color": "objective:test.trade_off/analysis/a",
+   "x": "objective:test.trade_off/a",
+   "y": "objective:test.trade_off/b",
+   "color": "objective:test.trade_off/a",
    "highlight": null,
    "figure": {
     "x": "a [mm], minimize",
@@ -1724,9 +1724,9 @@
    }
   },
   {
-   "x": "objective:test.trade_off/analysis/a",
-   "y": "objective:test.trade_off/analysis/b",
-   "color": "objective:test.trade_off/analysis/b",
+   "x": "objective:test.trade_off/a",
+   "y": "objective:test.trade_off/b",
+   "color": "objective:test.trade_off/b",
    "highlight": null,
    "figure": {
     "x": "a [mm], minimize",
@@ -1864,8 +1864,8 @@
    }
   },
   {
-   "x": "objective:test.trade_off/analysis/a",
-   "y": "objective:test.trade_off/analysis/b",
+   "x": "objective:test.trade_off/a",
+   "y": "objective:test.trade_off/b",
    "color": null,
    "highlight": [
     0,
@@ -2006,8 +2006,8 @@
    }
   },
   {
-   "x": "objective:test.trade_off/analysis/a",
-   "y": "objective:test.trade_off/analysis/b",
+   "x": "objective:test.trade_off/a",
+   "y": "objective:test.trade_off/b",
    "color": "trial",
    "highlight": [
     0,
@@ -2156,7 +2156,7 @@
  ],
  "inner": [
   {
-   "x": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+   "x": "objective:gamma/test.cell_count/ecal_barrel.mean_hit_cells",
    "y": "parameter:threshold",
    "color": null,
    "highlight": null,
@@ -2222,7 +2222,7 @@
    }
   },
   {
-   "x": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+   "x": "objective:gamma/test.cell_count/ecal_barrel.mean_hit_cells",
    "y": "parameter:radius",
    "color": null,
    "highlight": null,
@@ -2288,7 +2288,7 @@
    }
   },
   {
-   "x": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+   "x": "objective:gamma/test.cell_count/ecal_barrel.mean_hit_cells",
    "y": "parameter:size",
    "color": null,
    "highlight": null,
@@ -2355,7 +2355,7 @@
   },
   {
    "x": "parameter:threshold",
-   "y": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+   "y": "objective:gamma/test.cell_count/ecal_barrel.mean_hit_cells",
    "color": null,
    "highlight": null,
    "figure": {
@@ -2545,7 +2545,7 @@
   },
   {
    "x": "parameter:radius",
-   "y": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+   "y": "objective:gamma/test.cell_count/ecal_barrel.mean_hit_cells",
    "color": null,
    "highlight": null,
    "figure": {
@@ -2735,7 +2735,7 @@
   },
   {
    "x": "parameter:size",
-   "y": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+   "y": "objective:gamma/test.cell_count/ecal_barrel.mean_hit_cells",
    "color": null,
    "highlight": null,
    "figure": {
@@ -2925,7 +2925,7 @@
   },
   {
    "x": "parameter:threshold",
-   "y": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+   "y": "objective:gamma/test.cell_count/ecal_barrel.mean_hit_cells",
    "color": "trial",
    "highlight": null,
    "figure": {
@@ -2995,8 +2995,8 @@
   },
   {
    "x": "parameter:threshold",
-   "y": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
-   "color": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+   "y": "objective:gamma/test.cell_count/ecal_barrel.mean_hit_cells",
+   "color": "objective:gamma/test.cell_count/ecal_barrel.mean_hit_cells",
    "highlight": null,
    "figure": {
     "x": "Hit threshold",
@@ -3065,7 +3065,7 @@
   },
   {
    "x": "parameter:threshold",
-   "y": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+   "y": "objective:gamma/test.cell_count/ecal_barrel.mean_hit_cells",
    "color": "parameter:threshold",
    "highlight": null,
    "figure": {
@@ -3135,7 +3135,7 @@
   },
   {
    "x": "parameter:threshold",
-   "y": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+   "y": "objective:gamma/test.cell_count/ecal_barrel.mean_hit_cells",
    "color": "parameter:radius",
    "highlight": null,
    "figure": {
@@ -3205,7 +3205,7 @@
   },
   {
    "x": "parameter:threshold",
-   "y": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+   "y": "objective:gamma/test.cell_count/ecal_barrel.mean_hit_cells",
    "color": "parameter:size",
    "highlight": null,
    "figure": {
@@ -3275,7 +3275,7 @@
   },
   {
    "x": "parameter:threshold",
-   "y": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+   "y": "objective:gamma/test.cell_count/ecal_barrel.mean_hit_cells",
    "color": null,
    "highlight": [
     0
@@ -3345,7 +3345,7 @@
   },
   {
    "x": "parameter:threshold",
-   "y": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+   "y": "objective:gamma/test.cell_count/ecal_barrel.mean_hit_cells",
    "color": "trial",
    "highlight": [
     0

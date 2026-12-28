@@ -108,7 +108,6 @@ export interface Parameter {
 }
 
 export interface Metric {
-  stage: string | null;
   name: string;
   unit: string;
   about: string | null;
@@ -167,7 +166,7 @@ export interface Evaluator extends Item {
     many: boolean;
     stage: string | null;
     /** The metrics and files it needs of an evaluator. */
-    metrics: { stage: string | null; name: string }[];
+    metrics: string[];
     artifacts: string[];
     /** The evaluator of k4OptHub that has them, as k4opt found it. */
     evaluator: string | null;
@@ -379,7 +378,6 @@ function sampleFile(value: unknown, where: string): SampleFile {
 function metric(value: unknown, where: string): Metric {
   const held = fields(value, where);
   return {
-    stage: optional(held.stage, where, text),
     name: text(held.name, where),
     unit: text(held.unit, where),
     about: optional(held.about, `${where}'s description`, text),
@@ -420,10 +418,7 @@ function evaluator(value: unknown, where: string): Evaluator {
         name: text(found.name, at),
         many: flag(found.many),
         stage: optional(found.stage, at, text),
-        metrics: each(found, "metrics", at, (needed, at) => {
-          const { stage, name } = fields(needed, at);
-          return { stage: optional(stage, at, text), name: text(name, at) };
-        }),
+        metrics: each(found, "metrics", at, text),
         artifacts: each(found, "artifacts", at, text),
         evaluator: optional(found.evaluator, at, text),
         about: optional(found.about, at, text),

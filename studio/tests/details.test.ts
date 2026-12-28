@@ -159,19 +159,17 @@ describe("no line of the details is empty", () => {
 describe("the details of an objective", () => {
   it("lead to the results, and have a unit only if it has one", () => {
     const grid = read("grid");
-    const { text } = pageOf(grid, "0/objective:pi0_50gev/pi0/reconstruction/pi0.resolved");
+    const { text } = pageOf(grid, "0/objective:pi0_50gev/pi0/pi0.resolved");
     expect(text).toContain("Maximize View in Results");
     expect(text).toContain("Measured by pi0 · PfoPi0 Metric pi0.resolved");
     expect(text).not.toContain("Unit");
     const synthetic = read("synthetic");
-    expect(pageOf(synthetic, "0/objective:test.trade_off/analysis/a").text).toContain("Unit mm");
-    expect(pageOf(synthetic, "0/constraint:test.trade_off/analysis/a").text).toContain(
-      "Accepted if ≤",
-    );
+    expect(pageOf(synthetic, "0/objective:test.trade_off/a").text).toContain("Unit mm");
+    expect(pageOf(synthetic, "0/constraint:test.trade_off/a").text).toContain("Accepted if ≤");
     Object.assign(grid, { trials: [], pareto: [] });
-    expect(
-      pageOf(grid, "0/objective:pi0_50gev/pi0/reconstruction/pi0.resolved").text,
-    ).not.toContain("View in Results");
+    expect(pageOf(grid, "0/objective:pi0_50gev/pi0/pi0.resolved").text).not.toContain(
+      "View in Results",
+    );
   });
 });
 

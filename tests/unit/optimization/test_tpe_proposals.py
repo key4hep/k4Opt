@@ -31,7 +31,7 @@ optuna = pytest.importorskip("optuna")
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 
-A_MAX = {"stage": "analysis", "metric": "a", "max": 400, "unit": "mm"}
+A_MAX = {"metric": "a", "max": 400, "unit": "mm"}
 """A limit some candidates keep and others do not: TPE is told every constraint value."""
 
 
@@ -179,7 +179,7 @@ def tpe(seed: int = 1, *, kind: str = "continuous", **domain: Any) -> Any:
     choices = {"choices": domain["values"]} if kind == "categorical" else {"range": [0, 1000]}
     document = problem_document(
         parameter={"targets": {}, "type": kind, **choices},
-        objectives=[("analysis", "a", "minimize")],
+        objectives=[("a", "minimize")],
     )
     problem, study = split(document)
     study["optimization"]["parameters"]["radius"] = domain

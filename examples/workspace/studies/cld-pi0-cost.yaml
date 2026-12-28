@@ -25,14 +25,12 @@ optimization:
 
   objectives:
     - evaluator: readout
-      stage: geometry
       metric: ecal_barrel.channels
       title: Readout channels
       direction: minimize
 
   constraints:
     - evaluator: pi0
-      stage: reconstruction
       metric: pi0.resolved
       min: 0.7
 

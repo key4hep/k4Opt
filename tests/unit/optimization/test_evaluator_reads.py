@@ -36,7 +36,7 @@ class Probe(Evaluator):
     name = "test.trade_off"
     version = "1"
     settings = {"x": float, "invalid_below": 0.0, "failed_below": 0.0}
-    metrics = {("analysis", "a"): "mm", ("analysis", "b"): "1/mm"}
+    metrics = {"a": "mm", "b": "1/mm"}
 
     def __init__(self):
         with open(HERE / "init.json", "rb") as handle:
@@ -47,7 +47,7 @@ class Probe(Evaluator):
         Path(request.workdir, "own.txt").write_text("own")  # its own: no input
         Path(request.workdir, "own.txt").read_text()
         x = scale * request.settings["x"]
-        return {("analysis", "a"): x, ("analysis", "b"): 1 / x}
+        return {"a": x, "b": 1 / x}
 """
 
 FILES = ("top.json", "init.json", "inside.json")
@@ -139,12 +139,12 @@ class Probe(Evaluator):
     name = "test.trade_off"
     version = "1"
     settings = {{"x": float, "invalid_below": 0.0, "failed_below": 0.0}}
-    metrics = {{("analysis", "a"): "mm", ("analysis", "b"): "1/mm"}}
+    metrics = {{"a": "mm", "b": "1/mm"}}
 
     def evaluate(self, request):
         {inside}
         x = {module}.SCALE * request.settings["x"]
-        return {{("analysis", "a"): x, ("analysis", "b"): 1 / x}}
+        return {{"a": x, "b": 1 / x}}
 """
 
 
@@ -277,11 +277,11 @@ class Probe(Evaluator):
     name = "test.trade_off"
     version = "1"
     settings = {{"x": float, "invalid_below": 0.0, "failed_below": 0.0}}
-    metrics = {{("analysis", "a"): "mm", ("analysis", "b"): "1/mm"}}
+    metrics = {{"a": "mm", "b": "1/mm"}}
 
     def evaluate(self, request):
         {evaluate}
-        return {{("analysis", "a"): scale, ("analysis", "b"): scale}}
+        return {{"a": scale, "b": scale}}
 """
 
 

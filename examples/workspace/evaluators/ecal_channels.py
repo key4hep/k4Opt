@@ -22,7 +22,7 @@ class EcalChannels(Evaluator):
         "cell_size": Quantity("mm", about="Side of a square cell"),
     }
     metrics = {
-        ("geometry", "ecal_barrel.channels"): Metric(
+        "ecal_barrel.channels": Metric(
             "1", about="Area of a cylinder times the number of layers, divided by the cell area"
         )
     }
@@ -38,4 +38,4 @@ class EcalChannels(Evaluator):
     def evaluate(self, request):
         size = request.settings["cell_size"]
         area = 2 * math.pi * request.settings["radius"] * request.settings["length"]
-        return {("geometry", "ecal_barrel.channels"): area * request.settings["layers"] / size**2}
+        return {"ecal_barrel.channels": area * request.settings["layers"] / size**2}

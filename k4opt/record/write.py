@@ -156,9 +156,7 @@ def _evaluation(
         "collections": dict(request.collections),
         **({} if task.id.sample is not None else {"roles": roles}),
         **_reads(task, result),
-        "measurements": [
-            {"stage": m.stage, "metric": m.metric} | _measurement(m) for m in outcome.measurements
-        ],
+        "measurements": [{"metric": m.metric} | _measurement(m) for m in outcome.measurements],
         "artifacts": {name: _artifact(made, run_dir) for name, made in result.made.items()},
         "provenance": thaw(outcome.provenance),
         # the files it read beyond the stages, as the session identified them; none unless called
@@ -272,7 +270,7 @@ def assemble(
         "warnings": list(candidate.warnings),
         # the objective and constraint metrics, each from the binding it names
         "metrics": [
-            {"evaluator": ref.evaluator, "sample": ref.sample, "stage": ref.stage}
+            {"evaluator": ref.evaluator, "sample": ref.sample}
             | {"metric": ref.metric, "label": ref.label}
             | _measurement(candidate.value(ref))
             for ref in (() if judged is None else judged.references)

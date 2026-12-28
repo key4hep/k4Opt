@@ -34,7 +34,7 @@ BLOCKING = """
     class Probe(Evaluator):
         name, version = "test.trade_off", "1"
         settings = {"x": float}  # the candidate's value, which it sets
-        metrics = {("analysis", "a"): "mm", ("analysis", "b"): "1/mm"}
+        metrics = {"a": "mm", "b": "1/mm"}
 
         def evaluate(self, request):
             if os.environ.get("PYTEST_K4OPT_BLOCK"):  # the process that is to be stopped
@@ -44,7 +44,7 @@ BLOCKING = """
                     time.sleep(0.05)
                 self.fail("nobody stopped it")
             x = request.settings["x"]
-            return {("analysis", "a"): x, ("analysis", "b"): 1 / x}
+            return {"a": x, "b": 1 / x}
 """
 
 INTERRUPTING = """
@@ -54,7 +54,7 @@ INTERRUPTING = """
 
     class Probe(Evaluator):
         name, version = "test.trade_off", "1"
-        metrics = {("analysis", "a"): "mm", ("analysis", "b"): "1/mm"}
+        metrics = {"a": "mm", "b": "1/mm"}
         settings = {"x": float, "how": "sigterm"}
 
         def evaluate(self, request):
@@ -199,7 +199,7 @@ def test_an_interruption_while_the_strategy_is_told_keeps_the_record(
 ) -> None:
     from k4opt.optimization import _trials
 
-    constraints = [{"stage": "analysis", "metric": "a", "max": 450, "unit": "mm"}]
+    constraints = [{"metric": "a", "max": 450, "unit": "mm"}]
     problem, output = write_problem(constraints=constraints), tmp_path / "s"
 
     def interrupted(*args: Any) -> None:

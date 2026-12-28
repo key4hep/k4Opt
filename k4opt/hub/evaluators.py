@@ -87,12 +87,11 @@ def _evaluates(node: ast.ClassDef) -> bool:
 def metrics_of(declaration: Declaration) -> list[Entry]:
     return [
         {
-            "stage": stage,
             "name": metric,
             "unit": unit,
-            "about": declaration.said.get((stage, metric)),
+            "about": declaration.said.get(metric),
         }
-        for (stage, metric), unit in (declaration.metrics or {}).items()
+        for metric, unit in (declaration.metrics or {}).items()
     ]
 
 
@@ -212,12 +211,11 @@ def _labels(hub: Hub, path: str, declared: Mapping[str, Sequence[str]]) -> list[
 
 
 def _role(name: str, role: Role) -> Entry:
-    metrics = [{"stage": stage, "name": metric} for stage, metric in role.metrics]
     return {
         "name": name,
         "many": role.many,
         "stage": role.stage,
-        "metrics": metrics,
+        "metrics": list(role.metrics),
         "artifacts": list(role.artifacts),
         "about": role.about,
     }

@@ -60,8 +60,8 @@ def study(tmp_path_factory: pytest.TempPathFactory) -> Path:
         f"  parameters:\n    ecal_cell_size: {{values: {SIZES}}}\n"
         "  strategy: {name: grid}\n"
         "  objectives:\n"
-        "    - {stage: simulation, metric: ecal_barrel.angular_residual, direction: minimize}\n"
-        "    - {stage: simulation, metric: ecal_barrel.fired_cells, direction: minimize}\n",
+        "    - {metric: ecal_barrel.angular_residual, direction: minimize}\n"
+        "    - {metric: ecal_barrel.fired_cells, direction: minimize}\n",
         encoding="utf-8",
     )
     return path

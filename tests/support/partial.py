@@ -10,14 +10,14 @@ class Partial(Evaluator):
     name = "test.partial"
     version = "1"
     settings = {"x": float, "invalid_below": 0.0}
-    metrics = {("analysis", "a"): "mm", ("analysis", "b"): "1/mm", ("analysis", "hits"): "1"}
+    metrics = {"a": "mm", "b": "1/mm", "hits": "1"}
 
     def evaluate(self, request):
         x = request.settings["x"]
         measured = [
-            Measurement("analysis", "a", x, "mm", 0.5),
-            Measurement("analysis", "b", 1 / x, "1/mm"),
-            Measurement("analysis", "hits", round(2 * x), "1"),
+            Measurement("a", x, "mm", 0.5),
+            Measurement("b", 1 / x, "1/mm"),
+            Measurement("hits", round(2 * x), "1"),
         ]
         if x < request.settings["invalid_below"]:
             return EvaluationResult.invalid(f"x = {x} is below invalid_below", measured)

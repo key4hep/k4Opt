@@ -23,16 +23,9 @@ from k4opt.evaluation import Declaration, Measurement, Status
 from k4opt.problem.models import Criteria, ProblemSpec, measured
 from k4opt.problem.plan import TaskId, evaluator_task, reference_task
 
-type MetricKey = tuple[str, str]
-"""A metric as an evaluator declares and measures it: ``(stage, metric)``."""
-
-type Demands = Mapping[TaskId, tuple[MetricKey, ...]]
+type Demands = Mapping[TaskId, tuple[str, ...]]
 """The metrics a valid evaluation must carry, by the evaluation that measures them: those the
 criteria it may be judged by name, and those the roles of combined evaluators read."""
-
-
-def show(metrics: Collection[MetricKey]) -> str:
-    return ", ".join(f"{stage}/{metric}" for stage, metric in metrics)
 
 
 def check_entries(
@@ -76,7 +69,7 @@ def check_bindings(
     error: type[K4OptError],
     criteria: Sequence[Criteria] = (),
     tasks: Mapping[TaskId, Declaration] | None = None,
-) -> dict[TaskId, tuple[MetricKey, ...]]:
+) -> dict[TaskId, tuple[str, ...]]:
     """Each metric that ``criteria`` name (all a candidate may be judged by: a study's at each of
     its levels; none for a standalone evaluation) is one its evaluator declares among its
     ``metrics``, so that every candidate is judged by it in one unit, and a constraint ``unit`` is
@@ -99,31 +92,28 @@ def check_bindings(
         declaration = declaration_of(ref.evaluator, ref.sample)
         metrics = declaration.metrics
         if metrics is None:
-            key = ref.metric if declaration.stage == ref.stage else (ref.stage, ref.metric)
             raise error(
                 f"evaluator {ref.evaluator!r} does not say in which unit it measures "
-                f"{ref.stage}/{ref.metric}, so candidates cannot be compared by it; add "
-                f"metrics = {{{key!r}: '<unit>'}} to its class ('1' without a unit)"
+                f"{ref.metric}, so candidates cannot be compared by it; add "
+                f"metrics = {{{ref.metric!r}: '<unit>'}} to its class ('1' without a unit)"
             )
-        if (ref.stage, ref.metric) not in metrics:
+        if ref.metric not in metrics:
             raise error(
-                f"evaluator {ref.evaluator!r} does not measure {ref.stage}/{ref.metric}; "
-                f"supported: {show(sorted(metrics))}"
+                f"evaluator {ref.evaluator!r} does not measure {ref.metric}; "
+                f"supported: {', '.join(sorted(metrics))}"
             )
     for constraint in dict.fromkeys(c for each in criteria for c in each.constraints):
         metrics = declaration_of(constraint.evaluator, constraint.sample).metrics
         assert metrics is not None  # or refused above
-        unit = metrics[(constraint.stage, constraint.metric)]
+        unit = metrics[constraint.metric]
         if constraint.unit not in (None, unit):
             raise error(
                 f"constraint on {constraint.label} declares unit {constraint.unit!r} but "
                 f"evaluator {constraint.evaluator!r} measures it in {unit!r}"
             )
-    demands: dict[TaskId, dict[MetricKey, None]] = {}
+    demands: dict[TaskId, dict[str, None]] = {}
     for ref in refs:
-        demands.setdefault(evaluator_task(ref.evaluator, ref.sample), {})[
-            (ref.stage, ref.metric)
-        ] = None
+        demands.setdefault(evaluator_task(ref.evaluator, ref.sample), {})[ref.metric] = None
     for entry in spec.evaluators:
         declared = declarations[entry.binding].roles
         if not entry.roles or declared is None:
@@ -163,7 +153,7 @@ def check_bindings(
                 undeclared = [key for key in role.metrics if key not in (upstream.metrics or {})]
                 if undeclared:
                     raise error(
-                        f"{at} reads {show(undeclared)} of {item.label}, but {upstream.name} "
+                        f"{at} reads {', '.join(undeclared)} of {item.label}, but {upstream.name} "
                         f"does not declare {'it' if len(undeclared) == 1 else 'them'}"
                     )
                 absent = [name for name in role.artifacts if name not in (upstream.artifacts or ())]
@@ -180,7 +170,7 @@ def check_result(
     spec: ProblemSpec,
     task: TaskId,
     declaration: Declaration,
-    demanded: Sequence[MetricKey],
+    demanded: Sequence[str],
     status: Status,
     measurements: Sequence[Measurement],
     artifacts: Collection[str],
@@ -197,7 +187,7 @@ def check_measurements(
     spec: ProblemSpec,
     task: TaskId,
     declaration: Declaration,
-    demanded: Sequence[MetricKey],
+    demanded: Sequence[str],
     status: Status,
     measurements: Sequence[Measurement],
     error: type[K4OptError],
@@ -211,20 +201,20 @@ def check_measurements(
     declared = declaration.metrics
     if declared is not None:
         for m in measurements:
-            unit = declared.get((m.stage, m.metric))
-            if (m.stage, m.metric) in declared and m.unit != unit:
+            unit = declared.get(m.metric)
+            if m.metric in declared and m.unit != unit:
                 raise error(
-                    f"measurement {m.stage}/{m.metric} has unit {m.unit!r} but evaluator "
+                    f"measurement {m.metric} has unit {m.unit!r} but evaluator "
                     f"{declaration.name!r} declares {unit!r}"
                 )
     if status is not Status.VALID:
         return
-    measured = {(m.stage, m.metric) for m in measurements}
+    measured = {m.metric for m in measurements}
     missing = [key for key in dict.fromkeys(demanded) if key not in measured]
     if missing:
         raise error(
             f"evaluator {task.label!r} returned a valid result without required metric(s): "
-            f"{show(missing)}"
+            f"{', '.join(missing)}"
         )
 
 

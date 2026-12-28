@@ -456,7 +456,7 @@ def _picture(study: StudySpec, called: Names, *, every_level: bool = False) -> _
     for item in measured:
         if item.sample is not None and box_of.get(item.sample, item.sample) != item.sample:
             continue  # one of a stack but its first: drawn as that one
-        metric = f"{item.evaluator}/{item.stage}/{item.metric}"
+        metric = f"{item.evaluator}/{item.metric}"
         shown = (
             metric
             if alike[type(item), item.sample, item.title or item.metric] > 1

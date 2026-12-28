@@ -21,7 +21,7 @@ const GRIDS: Record<string, (string | number)[]> = {
   thickness: LISTED,
   material: NAMES,
 };
-export const LABEL = "pi0_50gev/pi0/reconstruction/pi0.resolved";
+export const LABEL = "pi0_50gev/pi0/pi0.resolved";
 
 /** The states of `n` averages, each of them there if there are enough. */
 const states = (n: number) =>

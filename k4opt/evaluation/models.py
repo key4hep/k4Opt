@@ -26,8 +26,9 @@ from k4opt.frozen import FrozenMap, Json, freeze
 type Scalar = bool | int | float | str
 """A parameter value of a candidate."""
 
-ARTIFACT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-"""What an artifact may be named: it is part of its reference, ``<task>#<name>``."""
+OUTPUT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+"""What a metric or an artifact may be named: each is part of a reference, ``<task>/<metric>`` or
+``<task>#<artifact>``."""
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
@@ -51,6 +52,17 @@ def _name(value: object, what: str) -> str:
         raise EvaluationContractError(f"{what} must be a string, got {type(value).__name__}")
     if not value.strip():
         raise EvaluationContractError(f"{what} must not be blank")
+    return value
+
+
+def check_output_name(value: object, what: str) -> str:
+    """``value`` if a metric or an artifact may be named so (:data:`OUTPUT_NAME`); raises
+    :class:`EvaluationContractError` otherwise."""
+    if not isinstance(value, str) or not OUTPUT_NAME.fullmatch(value):
+        raise EvaluationContractError(
+            f"{what} {value!r} must start with a letter or digit and hold only letters, digits, "
+            "'.', '_' and '-'"
+        )
     return value
 
 
@@ -98,11 +110,7 @@ def _paths(value: Mapping[str, Path], what: str) -> FrozenMap[str, Path]:
 def _artifacts(value: Mapping[str, Path]) -> FrozenMap[str, Path]:
     artifacts = _paths(value, "artifacts")
     for name in artifacts:
-        if not ARTIFACT_NAME.fullmatch(name):
-            raise EvaluationContractError(
-                f"artifacts: name {name!r} must start with a letter or digit and hold only "
-                "letters, digits, '.', '_' and '-'"
-            )
+        check_output_name(name, "artifacts: name")
     return artifacts
 
 
@@ -196,16 +204,14 @@ def _conditions(events: object, seed: object) -> None:
 class Measurement:
     """One numerical result of an evaluation.
 
-    ``stage`` classifies the metric (``simulation``, ``reconstruction``, ``analysis``, ...);
-    it does not say how or where it was produced. ``metric`` names it within the stage, like
-    ``ecal_barrel.position_rms``. ``value`` is a finite number. ``unit`` is a descriptive
+    ``metric`` names it among those of its evaluator, like ``ecal_barrel.position_rms``
+    (:data:`OUTPUT_NAME`). ``value`` is a finite number. ``unit`` is a descriptive
     label and is never converted. ``uncertainty`` is a symmetric, nonnegative uncertainty of
     ``value``; ``None`` means that none was provided, not that it is zero. What a metric
     means, and how value and uncertainty are estimated, is defined by the evaluator's
     documentation for its version.
     """
 
-    stage: str
     metric: str
     value: int | float
     unit: str | None = None
@@ -213,7 +219,7 @@ class Measurement:
 
     @classmethod
     def from_values(
-        cls, stage: str, metric: str, values: Sequence[int | float], unit: str | None = None
+        cls, metric: str, values: Sequence[int | float], unit: str | None = None
     ) -> Measurement:
         """The unweighted mean of ``values`` (one per event, say) with its statistical uncertainty.
         Values that are all ``True`` or ``False`` (an event passed, or not) give the efficiency:
@@ -223,24 +229,22 @@ class Measurement:
         of the evaluator's own. The uncertainty is the standard error of the mean, ``s / sqrt(N)``
         with the sample standard deviation ``s`` (``ddof=1``); a single value has none.
         """
-        where = f"measurement {stage}/{metric}"
+        where = f"measurement {metric}"
         if len(values) == 0:
             raise EvaluationContractError(f"{where}: no values to average")
         if all(map(_is_boolean, values)):
             fraction, spread = _efficiency(sum(map(bool, values)), len(values))
-            return cls(stage, metric, fraction, unit, spread)
+            return cls(metric, fraction, unit, spread)
         reals = [_real(value, f"{where}: value") for value in values]
         try:
             mean = statistics.fmean(reals)
             error = statistics.stdev(reals) / math.sqrt(len(reals)) if len(reals) > 1 else None
         except OverflowError:
             raise EvaluationContractError(f"{where}: values too large to average") from None
-        return cls(stage, metric, mean, unit, error)
+        return cls(metric, mean, unit, error)
 
     def __post_init__(self) -> None:
-        _name(self.stage, "stage")
-        _name(self.metric, "metric")
-        where = f"measurement {self.stage}/{self.metric}"
+        where = f"measurement {check_output_name(self.metric, 'metric')}"
         object.__setattr__(self, "value", _real(self.value, f"{where}: value"))
         if self.unit is not None:
             _name(self.unit, f"{where}: unit")
@@ -265,11 +269,10 @@ class EvaluationResult:
     may keep diagnostic values (hit counts of a configuration that violates a validity
     condition), which an optimizer must not use as objectives, and a ``valid`` result may have
     none (it only produced ``artifacts``; a problem that asks for a metric still requires it).
-    A missing measurement is simply absent: never ``0`` or ``inf``. ``measurements`` may mix
-    stages; each ``(stage, metric)`` occurs once. ``artifacts`` names
-    local output files that can be inputs of a later evaluation, each named after
-    :data:`ARTIFACT_NAME`; whether they exist is not checked here (k4opt checks that each is a
-    file in the evaluator's ``workdir``, and hashes it). ``message`` explains the status.
+    A missing measurement is simply absent: never ``0`` or ``inf``. Each metric is measured
+    once. ``artifacts`` names local output files that can be inputs of a later evaluation, each
+    named after :data:`OUTPUT_NAME`; whether they exist is not checked here (k4opt checks that
+    each is a file in the evaluator's ``workdir``, and hashes it). ``message`` explains the status.
     ``provenance`` is JSON-compatible metadata that the evaluator chose to supply.
     """
 
@@ -326,19 +329,15 @@ class EvaluationResult:
         if not isinstance(self.measurements, (list, tuple)):
             raise EvaluationContractError("measurements must be a list or tuple of Measurement")
         measurements = tuple(self.measurements)
-        seen: set[tuple[str, str]] = set()
+        seen: set[str] = set()
         for index, measurement in enumerate(measurements):
             if not isinstance(measurement, Measurement):
                 raise EvaluationContractError(
                     f"measurements[{index}] must be a Measurement, got {measurement!r}"
                 )
-            key = (measurement.stage, measurement.metric)
-            if key in seen:
-                raise EvaluationContractError(
-                    f"duplicate measurement of metric {measurement.metric!r} "
-                    f"in stage {measurement.stage!r}"
-                )
-            seen.add(key)
+            if measurement.metric in seen:
+                raise EvaluationContractError(f"metric {measurement.metric!r} is measured twice")
+            seen.add(measurement.metric)
         object.__setattr__(self, "measurements", measurements)
         if status is not Status.VALID and (
             not isinstance(self.message, str) or not self.message.strip()
@@ -368,7 +367,7 @@ class Artifact:
 
     def __post_init__(self) -> None:
         task, separator, name = _name(self.ref, "ref").rpartition("#")
-        if not separator or not task or not ARTIFACT_NAME.fullmatch(name):
+        if not separator or not task or not OUTPUT_NAME.fullmatch(name):
             raise EvaluationContractError(f"ref {self.ref!r} must be <task>#<name>")
         if not isinstance(self.path, Path):
             raise EvaluationContractError(f"{self.ref}: path must be a pathlib.Path")
@@ -412,15 +411,15 @@ class RoleInput:
         """``sample/binding`` or ``sample/stage``, as records name the item."""
         return f"{self.sample}/{self.binding or self.stage}"
 
-    def measurement(self, stage: str, metric: str) -> Measurement:
-        """The measurement of ``stage``/``metric``; :class:`EvaluationContractError` if there is
-        none, which a role that names the metric rules out."""
+    def measurement(self, metric: str) -> Measurement:
+        """The measurement of ``metric``; :class:`EvaluationContractError` if there is none, which
+        a role that names the metric rules out."""
         for measured in self.measurements:
-            if (measured.stage, measured.metric) == (stage, metric):
+            if measured.metric == metric:
                 return measured
         raise EvaluationContractError(
-            f"{self.label} has no measurement {stage}/{metric}; name it in the metrics of the "
-            "role that reads it, so that every valid result of it carries it"
+            f"{self.label} has no measurement of {metric}; name it in the metrics of the role "
+            "that reads it, so that every valid result of it carries it"
         )
 
     def __post_init__(self) -> None:

@@ -25,8 +25,8 @@ k4opt study show runs/cell-size-scan
 ```text
 statistics: each candidate evaluated on 1000 events of 10 GeV γ, evaluation seed 42
 parameters: ecal_cell_size  continuous {2.5, 5.1, 10.0, 20.0} mm  (geometry constants.ECal_cell_size)
-objectives: gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual  minimize  (mrad)
-            gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells  minimize  (1)
+objectives: gamma_10gev/calo.photon/ecal_barrel.angular_residual  minimize  (mrad)
+            gamma_10gev/calo.photon/ecal_barrel.fired_cells  minimize  (1)
 trials:     4: 4 valid (4 feasible, 0 infeasible)
 pareto:     0, 1, 2, 3
 ...

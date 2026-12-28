@@ -150,7 +150,7 @@ describe("a file that is no export Studio reads", () => {
       refused((d) => {
         d.trials[0].assessment.objectives[0].value = "300";
       }),
-      /trial 0's test.trade_off\/analysis\/a is missing or is not a number/,
+      /trial 0's test.trade_off\/a is missing or is not a number/,
     ],
   ])("is refused when it %s", (_, read, message) => expect(read).toThrow(message));
 });

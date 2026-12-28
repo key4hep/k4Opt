@@ -9,8 +9,8 @@ List more than one objective, each with a direction:
 
 ```yaml
 objectives:
-  - {stage: simulation, metric: ecal_barrel.angular_residual, direction: minimize}
-  - {stage: simulation, metric: ecal_barrel.fired_cells, direction: minimize}
+  - {metric: ecal_barrel.angular_residual, direction: minimize}
+  - {metric: ecal_barrel.fired_cells, direction: minimize}
 ```
 
 The result is the **Pareto front**: the feasible candidates that no other candidate dominates. One
@@ -44,8 +44,8 @@ but it is never on the Pareto front, and the optimizer is told by how much it mi
 
 ```yaml
 constraints:
-  - {stage: simulation, metric: ecal_barrel.angular_residual, max: 1.0, unit: mrad, scale: 0.2}
-  - {evaluator: readout, stage: geometry, metric: ecal_barrel.channels, max: 5.0e+7, unit: "1", scale: 1.0e+6}
+  - {metric: ecal_barrel.angular_residual, max: 1.0, unit: mrad, scale: 0.2}
+  - {evaluator: readout, metric: ecal_barrel.channels, max: 5.0e+7, unit: "1", scale: 1.0e+6}
 ```
 
 ## Metrics that only inform

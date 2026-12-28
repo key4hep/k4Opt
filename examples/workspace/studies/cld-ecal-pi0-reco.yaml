@@ -25,13 +25,11 @@ optimization:
 
   objectives:
     - evaluator: pfo.pi0
-      stage: reconstruction
       metric: pi0.resolved
       title: π⁰ photons resolved
       direction: maximize
 
     - evaluator: readout
-      stage: geometry
       metric: ecal_barrel.channels
       title: Readout channels
       direction: minimize
