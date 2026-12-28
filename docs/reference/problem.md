@@ -187,8 +187,9 @@ targets and records refer to this measurement. Names must differ ignoring case, 
 | `required` | `true`: the candidate is invalid if this evaluation does not succeed, even though no objective reads it (a geometry check). |
 | `timeout` | Seconds each evaluation may take. |
 
-In a study, evaluations that no objective or constraint reads and that are not `required` run and are
-recorded, but cannot make a candidate invalid.
+In a study, an evaluation decides whether a candidate is valid if it is `required`, if an objective or
+constraint reads it, or if another one that decides reads it. The others run and are recorded, but
+cannot make a candidate invalid.
 
 ## Composing files
 

@@ -14,8 +14,8 @@ workspace (`k4opt init`), the examples in `examples/workspace/evaluators/` and t
 
 An evaluator never runs ddsim or the reconstruction, never chooses its events, and never sees the
 parameter values. k4opt runs the stages, once per sample, and hands the evaluator their output.
-Everything that depends on the candidate reaches the evaluator through its declared **settings**,
-which a parameter can be bound to. So an evaluator measures what it is given, the same way for
+Everything else that depends on the candidate reaches the evaluator through its declared
+**settings**, which a parameter can be bound to. So an evaluator measures what it is given, the same way for
 every candidate, and the same evaluator serves any problem that provides the collections it
 reads.
 
@@ -40,9 +40,10 @@ fitted over several energies. It can read other combined evaluators too. See [Co
 
 ## What decides whether a candidate is valid
 
-In a study, the evaluations that an objective or constraint reads decide whether a candidate is
-valid. The others run and are recorded, but cannot invalidate a candidate. Mark an evaluation
-`required: true` to make it decide without being an objective, as a geometry-overlap check should.
+In a study, the evaluations that an objective or constraint needs decide whether a candidate is
+valid: those it reads, and those that these read. The others run and are recorded, but cannot
+invalidate a candidate. Mark an evaluation `required: true` to make it decide without being an
+objective, as a geometry-overlap check should.
 
 ## Metrics and diagnostics
 

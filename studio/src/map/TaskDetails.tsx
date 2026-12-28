@@ -148,7 +148,7 @@ function evaluatorRows({ model, thing, things, node, onSelect, reader }: Props):
       "Role",
       node.required
         ? evaluator.role === "required" && "required: without it a candidate is not valid"
-        : "diagnostic: it decides nothing",
+        : "it decides nothing: only recorded",
     ],
     [
       "Source",

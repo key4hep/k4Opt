@@ -57,7 +57,7 @@ With `many=True`, the input is a tuple.
 
 **What an evaluator measures follows from its inputs.** If `Events` of one sample is all it reads
 (besides `Geometry`), it measures each sample on its own. Otherwise it measures the candidate, and the
-problem says under [`inputs:`](problem.md#evaluators) what each input reads
+problem says under [`inputs:`](problem.md#evaluators) what each `Events` and `Results` reads
 ([Combine samples](../guides/combine-samples.md)).
 
 | `Events` give | Meaning |
@@ -95,7 +95,7 @@ calibration: Path  # a file or a directory
 | Part | Meaning |
 | --- | --- |
 | type | `bool`, `int`, `float`, `str`, `Literal[...]`, or, with `T` one of these, `tuple[T, ...]` for a list, `Mapping[str, T]` or `T \| None`. `Path` or `Path \| None` for a file or a directory. |
-| `unit` | The unit the evaluator gets. The problem writes `{value: 70, unit: keV}`, or `{value: [10, 45.6], unit: GeV}` for a list; a number without its unit is refused. |
+| `unit` | Only for `float`, also with `tuple` or `None`: the unit the evaluator gets. The problem writes `{value: 70, unit: keV}`, or `{value: [10, 45.6], unit: GeV}` for a list; a number without its unit is refused. |
 | `min`, `max`, `above` | Limits, in `unit`; of each number of a list. `above=0` refuses 0 itself. |
 
 Units: energy `eV`, `keV`, `MeV`, `GeV`, `TeV`; length `um`, `mm`, `cm`, `m`; angle `mrad`, `rad`,

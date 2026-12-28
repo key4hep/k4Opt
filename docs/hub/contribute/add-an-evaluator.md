@@ -6,9 +6,9 @@ this page says what makes one reusable and trustworthy.
 
 ## Keep the detector in the problem
 
-Collection names, cell ID encodings, numbers of layers and similar specifics are **settings**,
-written in the problem, never constants in the code. The same evaluator then serves another
-detector by its settings.
+Nothing specific to a detector is a constant in the code. The class declares the collections it
+reads, and the problem gives their names under `collections:`. Cell ID encodings, numbers of layers
+and similar specifics are **settings**. The same evaluator then serves another detector.
 
 ## Say what it is
 

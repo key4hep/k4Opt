@@ -650,7 +650,7 @@ def _candidate(
 
     def row(step: _Step, depth: int) -> _Row:
         style = EVALUATOR if step.kind == "evaluator" else SAMPLE if step.kind == "stage" else ""
-        detail = step.made + ("" if step.required else " (diagnostic)")
+        detail = step.made + ("" if step.required else " (decides nothing)")
         count = ""
         if costs is not None and step.label in costs:
             count = f"{costs[step.label]}×" + (" each" if step.stack else "")
