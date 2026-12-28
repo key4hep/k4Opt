@@ -26,7 +26,6 @@ from __future__ import annotations
 import inspect
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, cast
 
 from k4opt.errors import K4OptError
@@ -165,9 +164,6 @@ def _planned(
         setattr(probe, name, unknown(name))
     instance = object.__new__(probe)
     vars(instance).update(settings)
-    for name, each in declared_settings(cls).items():
-        if each.is_file and settings.get(name) is not None:
-            vars(instance)[name] = Path(str(settings[name]))
     return instance
 
 

@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt.evaluation import EvaluationContractError
+from k4opt.evaluation import EvaluationContractError, Evaluator, Events
 from k4opt.execution import EvaluationSession, ProvenanceError
 from k4opt.record import CheckedRecord, RecordError
 from tests.support import simulation
@@ -57,6 +57,35 @@ def test_an_evaluator_reads_the_data_the_problem_names_as_the_session_identified
     assert [m.value for m in record.measurements.values()] == [6.0]  # 2.0 x a mean of 3 cells
     held = identity["inputs"][f"{LABEL}.calibration"]  # what a resume compares
     assert (held["path"], held["bytes"]) == (str(calibration), 3)
+
+
+@pytest.mark.parametrize("given", [{"table": "data/calibration.txt"}, {}])
+def test_the_metrics_can_depend_on_a_file_whatever_directory_the_run_starts_in(
+    tmp_path: Path,
+    problem_file: Path,
+    calibration: Path,
+    fake: simulation.FakeDdsim,
+    monkeypatch: pytest.MonkeyPatch,
+    given: dict[str, str],
+) -> None:
+    class PerLine(Evaluator):
+        name, version = "test.calibrated", "1"
+        events = Events("simulation", hits="SimCalorimeterHit")
+        table: Path = Path("data/calibration.txt")
+
+        def extra_metrics(self) -> dict[str, str]:
+            return {f"at_{line}": "1" for line in self.table.read_text().split()}
+
+        def evaluate(self) -> dict[str, float]:
+            return dict.fromkeys(self.extra_metrics(), 1.0)
+
+    calibration.write_text("low high")
+    problem = with_data(problem_file, given)
+    monkeypatch.chdir(tmp_path / "data")
+    with EvaluationSession.open(problem, [PerLine]) as session:
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        record = CheckedRecord.from_summary(session.spec, dict(outcome.summary))
+    assert {ref.metric for ref in record.measurements} == {"at_low", "at_high"}
 
 
 def _sha256(text: str) -> str:

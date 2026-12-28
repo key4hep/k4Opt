@@ -251,6 +251,24 @@ describe("a published run compared with k4OptHub", () => {
     }
   });
 
+  it("finds a file that only the evaluator names", () => {
+    const study = sameRun();
+    study.problem.definition.evaluators = { "calo.energy_resolution": { settings: {} } };
+    study.inputs = { "evaluators.calo.energy_resolution.settings.table": { sha256: "2" } };
+    const held = (sha256: string) => {
+      const hub = hubOf({ ...SAME, "samples/table.txt": sha256 });
+      const [evaluator] = hub.evaluators;
+      const binding = hub.problems[0]?.bindings[1];
+      if (!evaluator || !binding) throw new Error("no evaluator");
+      const setting = { name: "table", type: "Path", unit: null, required: false, about: null };
+      evaluator.settings = [{ ...setting, default: "samples/table.txt" }];
+      binding.evaluator = evaluator.key;
+      return changes(hub, study);
+    };
+    expect(held("2").verdict).toBe("same");
+    expect(held("3").of("modified")).toEqual(["samples/table.txt"]);
+  });
+
   it("does not go by the content where a run does not say the path", () => {
     const study = sameRun();
     study.inputs = { "samples.photons.simulation.physics.pdgfile": { sha256: "2" } };

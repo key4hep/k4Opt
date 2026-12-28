@@ -116,7 +116,7 @@ def implementations(
             "metrics": metrics_of(declaration),
         }
         for binding, declaration in check_evaluators(
-            problem, classes, criteria, domains, held
+            problem, classes, criteria, domains, held, hub.root
         ).items()
     }
 

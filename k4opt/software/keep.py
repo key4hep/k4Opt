@@ -354,7 +354,7 @@ def steering_file(label: str) -> tuple[str, str] | None:
     """The stage (``samples.<sample>.<stage>``) and the file of the reconstruction's job directory
     that the input ``label`` names, if it names one (``samples.<sample>.<stage>.directory/<file>``,
     read as a whole: sample and stage names hold no dot); ``None`` for any other input, such as a
-    file of an evaluator's data (``evaluators.<binding>.data.<name>/<file>``), whatever it is
+    file of an evaluator's data (``evaluators.<binding>.settings.<name>/<file>``), whatever it is
     called."""
     head, separator, relative = label.partition("/")
     parts = head.split(".")

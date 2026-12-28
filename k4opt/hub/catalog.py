@@ -220,10 +220,11 @@ def _problem(
         members.append(_member(sample, file if file.startswith("samples/") else None))
     bindings = [_binding(hub, composed, spec, name, keys) for name in plain["evaluators"]]
     with _naming(hub, path):
-        own = implementations(hub, spec)
         by_settings = named_by_settings(spec, implementations_of(spec, hub.root), hub.root)
     for what, named in by_settings.items():
         files |= set(hub.part(named, f"{path}: {what}"))
+    with _naming(hub, path):
+        own = implementations(hub, spec)
     for binding in bindings:
         binding["metrics"] = own[binding["binding"]]["metrics"]
         files.update(code.get(binding["evaluator"], ()))
