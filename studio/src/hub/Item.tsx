@@ -455,7 +455,7 @@ function Results(props: {
           if (isPlain(event)) follow(event, () => onGo(to));
         }}
       >
-        Published studies with this name
+        Published studies with this {facet === "evaluator" ? "class" : "name"}
         <Icon name="next" />
       </a>
       <p className="hub-hint">

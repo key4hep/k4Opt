@@ -215,8 +215,8 @@ class CheckedRecord:
         its assessment recomputed from its measurements by the criteria it records (none for a
         standalone evaluation, whose record has no ``criteria``).
 
-        The record's ``implementations`` must be those the problem binds, with its versions and
-        stages, and roles that fit what the problem gives each combined evaluator (every role and no
+        The record's ``implementations`` must be those the problem binds, with its stages, and
+        roles that fit what the problem gives each combined evaluator (every role and no
         other, one item unless it reads many, of evaluators that declare what it reads); its
         ``samples`` the problem's, each with the evaluations of the bindings that measure it, and
         its ``evaluations`` those of the bindings that measure the candidate, each of the

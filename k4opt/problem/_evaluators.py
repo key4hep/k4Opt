@@ -44,6 +44,11 @@ _KEYS = (
 )
 
 
+def is_binding_name(name: str) -> bool:
+    """Whether a problem can call an evaluator ``name``."""
+    return _EVALUATOR_NAME.fullmatch(name) is not None and name not in RESERVED_NAMES
+
+
 def _name(value: object, path: str) -> str:
     """A binding's name: letters, digits, ``.``, ``_`` and ``-``."""
     name = _text(value, path)

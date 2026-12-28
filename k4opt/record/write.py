@@ -203,7 +203,7 @@ def assemble(
     from them and the plan, as
     :meth:`~k4opt.record.CheckedRecord.from_summary` derives them again.
     ``record_id`` is the record's identity; the rest is what the session holds: the problem,
-    what it recorded of each implementation (``taken``: its version, stage, source and metrics)
+    what it recorded of each implementation (``taken``: its class, stage, source and metrics)
     and of the process (``process``), the candidate's ``configuration`` (each stage and each
     evaluator's settings as its parameters set them) and how it executed the tasks
     (``execution``: provenance, which no identity or comparison of records reads), the

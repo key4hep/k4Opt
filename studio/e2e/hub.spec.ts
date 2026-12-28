@@ -445,7 +445,7 @@ test("an evaluator is copied into a problem, and leads to its results", async ({
   await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   expect(copied).toContain("evaluators/calo_photon.py:CaloPhoton");
-  await page.getByRole("link", { name: "Published studies with this name" }).click();
+  await page.getByRole("link", { name: "Published studies with this class" }).click();
   expect(query(page)).toBe("?evaluator=CaloPhoton");
   await expect(page.getByRole("combobox", { name: "Search the studies" })).toBeVisible();
 });

@@ -1019,6 +1019,58 @@ def test_which_of_two_evaluators_is_meant_is_not_guessed(make: Make) -> None:
     assert role["evaluator"] is None
 
 
+def test_each_evaluator_has_a_name_that_a_problem_can_use(make: Make) -> None:
+    one = (
+        "\n\nclass {}(Evaluator):\n    metrics = {{'a': '1'}}\n\n"
+        "    def evaluate(self):\n        return {{'a': 1}}\n"
+    )
+    files = {
+        "photon.py": ("Photon",),
+        "a/ecal.py": ("Resolution", "Width"),
+        "a/hcal.py": ("Resolution", "Width", "Depth"),
+        "a/pion.py": ("Pion",),
+        "b/pion.py": ("Pion",),
+        "simulation.py": ("Cells",),  # what a problem calls one of its steps
+        "_shared.py": ("Shared",),
+    }
+    head = "from k4opt.evaluation import Evaluator\n"
+    made = make(
+        {
+            f"evaluators/{path}": head + "".join(one.format(name) for name in names)
+            for path, names in files.items()
+        }
+    )
+    names = {
+        each["key"].removeprefix("evaluators/"): each["name"] for each in made.json["evaluators"]
+    }
+    assert {key: name for key, name in names.items() if key.partition(":")[0] in files} == {
+        "photon.py:Photon": "photon",
+        "a/ecal.py:Resolution": "ecal.Resolution",
+        "a/ecal.py:Width": "ecal.Width",
+        "a/hcal.py:Resolution": "hcal.Resolution",
+        "a/hcal.py:Width": "hcal.Width",
+        "a/hcal.py:Depth": "Depth",
+        "a/pion.py:Pion": "evaluators.a.pion.Pion",
+        "b/pion.py:Pion": "evaluators.b.pion.Pion",
+        "simulation.py:Cells": "Cells",
+        "_shared.py:Shared": "Shared",
+    }
+    assert all(each["map"] for each in made.json["evaluators"])
+
+
+def test_a_class_that_cannot_be_an_evaluator_yet_is_no_entry(make: Make) -> None:
+    base = (
+        "from abc import ABC, abstractmethod\n\nfrom k4opt.evaluation import Evaluator\n\n\n"
+        "class Selected(Evaluator, ABC):\n    metrics = {'a': '1'}\n\n    @abstractmethod\n"
+        "    def select(self): ...\n\n"
+        "    def evaluate(self):\n        return {'a': self.select()}\n"
+        "\n\nclass All(Selected):\n    def select(self):\n        return 1\n"
+    )
+    made = make({"evaluators/selected.py": base})
+    keys = [each["key"] for each in made.json["evaluators"] if "selected.py" in each["key"]]
+    assert keys == ["evaluators/selected.py:All"]
+
+
 def test_an_evaluator_of_a_stage_no_problem_has_is_refused(
     make: Make, capsys: pytest.CaptureFixture[str]
 ) -> None:

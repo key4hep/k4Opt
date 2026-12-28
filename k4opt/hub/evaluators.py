@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 from collections.abc import Mapping, Sequence
+from inspect import isabstract
 from pathlib import Path
 from typing import Any
 
@@ -49,10 +50,10 @@ def load_evaluators(hub: Hub) -> dict[str, type]:
                 cls = load_class(str(hub.root / reference), "evaluator")
             except CodeLoadError as exc:
                 raise HubError(f"{path} cannot be loaded: {exc}") from exc
-            if issubclass(cls, Evaluator) and not getattr(
-                cls.evaluate, "__isabstractmethod__", False
-            ):
-                found[reference] = cls  # and no base or helper, which measures nothing itself
+            if not issubclass(cls, Evaluator) or isabstract(cls):
+                continue  # a helper or a base, which measures nothing itself
+            if not getattr(cls.evaluate, "__isabstractmethod__", False):
+                found[reference] = cls
     return found
 
 

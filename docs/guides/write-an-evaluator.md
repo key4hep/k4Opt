@@ -54,8 +54,8 @@ k4opt evaluate examples/workspace/studies/hottest-cell-check.yaml --param ecal_c
 
 ```text
 status:      valid
-evaluator:   calo.hottest_cell 1 on gamma_10gev: valid
-metric:      simulation/ecal_barrel.hottest_cell_fraction = 0.037326 ± 0.000537099 [1]
+evaluator:   calo.hottest_cell on gamma_10gev: valid
+metric:      ecal_barrel.hottest_cell_fraction = 0.037326 ± 0.000537099 [1]
 ```
 
 | Cell size | Share of the energy in the hottest cell |

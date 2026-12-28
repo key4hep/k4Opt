@@ -33,7 +33,7 @@ from k4opt.hub.evaluators import code_files, evaluator_entry, implementations, l
 from k4opt.hub.maps import map_alone, map_of, source_of
 from k4opt.optimization import StrategySpec, StudySpec, load_strategy, load_study
 from k4opt.optimization.studymap import study_map
-from k4opt.problem import ProblemSpec, Sample, parse_samples, read_problem
+from k4opt.problem import ProblemSpec, Sample, is_binding_name, parse_samples, read_problem
 from k4opt.yamlio import Composed, compose
 
 type Code = Mapping[str, Iterable[str]]
@@ -410,14 +410,29 @@ def _check_json(entry: Entry) -> None:
         ) from exc
 
 
+def _names(keys: Iterable[str]) -> dict[str, str]:
+    """What a problem may call each evaluator ``FILE.py:Class``: the shortest of its file's name,
+    its class and both together that no other one could be called."""
+    wanted: dict[str, list[str]] = {}
+    for key in keys:
+        path, _, name = key.rpartition(":")
+        file = Path(path).with_suffix("")
+        whole = ".".join((*file.parts, name))
+        wanted[key] = [file.name, name, f"{file.name}.{name}", whole]
+    count = Counter(name for names in wanted.values() for name in dict.fromkeys(names))
+    return {
+        key: next((n for n in names if count[n] == 1 and is_binding_name(n)), names[-1])
+        for key, names in wanted.items()
+    }
+
+
 def inventory(hub: Hub) -> Entry:
     """Everything the checkout ``hub`` holds. Raises :class:`HubError` for what no catalog can be
     made from, such as a reference that leads nowhere."""
     evaluators = [evaluator_entry(hub, *each) for each in sorted(load_evaluators(hub).items())]
-    stems = Counter(Path(each["file"]).stem for each in evaluators)
+    names = _names([each["key"] for each in evaluators])
     for each in evaluators:
-        stem = Path(each["file"]).stem
-        each["name"] = stem if stems[stem] == 1 else each["class"]  # what a problem may call it
+        each["name"] = names[each["key"]]
         for role in each["roles"]:
             role["evaluator"] = source_of(role, [e for e in evaluators if e is not each])
     for each in evaluators:  # once every role is known: a map shows what an evaluator reads in turn
