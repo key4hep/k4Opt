@@ -505,3 +505,30 @@ def test_the_first_event_is_a_later_one_of_a_file(first: Any) -> None:
             first_event=first,
             options={},
         )
+
+
+def test_the_particles_of_a_gun_are_not_boosted() -> None:
+    event_file = Path("e.hepmc")
+    boost = {"crossingAngleBoost": 0.015}
+    check_arguments(events=1, seed=None, input_file=event_file, options=boost)
+    check_arguments(
+        events=1,
+        seed=None,
+        input_file=event_file,
+        options={},
+        pending_options={"crossingAngleBoost"},
+    )
+    build({"crossingAngleBoost": 0})
+    refused = "simulation.crossingAngleBoost: is for samples with an event file"
+    with pytest.raises(DdsimError, match=refused):
+        build(boost)
+    with pytest.raises(DdsimError, match=refused):
+        check_arguments(events=1, seed=None, particle_gun=GENERATOR, options=boost)
+    with pytest.raises(DdsimError, match=refused):
+        check_arguments(
+            events=1,
+            seed=None,
+            particle_gun=GENERATOR,
+            options={},
+            pending_options={"crossingAngleBoost"},
+        )

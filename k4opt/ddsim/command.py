@@ -479,6 +479,16 @@ def _check_run(
         raise DdsimError(f"first_event is of an input file, after its first, got {first_event!r}")
 
 
+def _check_gun_is_not_boosted(options: Mapping[str, Json], pending: Collection[str] = ()) -> None:
+    """ddsim boosts the particles of a gun like those of an event file."""
+    if CROSSING_ANGLE in pending or options.get(CROSSING_ANGLE):
+        raise _fail(
+            f"simulation.{CROSSING_ANGLE}",
+            "is for samples with an event file: it would change the momentum and direction of "
+            "the particle gun; leave it out, or set it to 0, for this sample",
+        )
+
+
 def ddsim_arguments(
     *,
     compact: Path,
@@ -506,6 +516,8 @@ def ddsim_arguments(
     """
     _check_run(events, seed, particle_gun, input_file, first_event)
     user = option_args(options)
+    if input_file is None:
+        _check_gun_is_not_boosted(options)
     managed = [
         f"--compactFile={compact}",
         f"--outputFile={output}",
@@ -603,6 +615,7 @@ def check_arguments(
     Needs no files and starts nothing, so it can run before anything is prepared.
     """
     _check_run(events, seed, particle_gun, input_file)
+    check_options(options, pending_options)
     if input_file is None:
         check_particle_gun(particle_gun, pending_gun)
-    check_options(options, pending_options)
+        _check_gun_is_not_boosted(options, pending_options)

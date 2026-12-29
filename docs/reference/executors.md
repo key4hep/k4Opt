@@ -56,8 +56,8 @@ FCC-ee, as in CLD's own steering file:
 simulation: {crossingAngleBoost: 0.015, physics.list: FTFP_BERT}
 ```
 
-Leave it out for a particle gun: ddsim would boost its particles too, and they would no longer have the momentum
-and direction you give.
+A parameter that sets it has no `unit`. k4opt refuses the option for a particle gun, whose particles would no longer
+have the momentum and direction you give. If the option is in `stages:` for all samples, set it to 0 in those with a gun.
 
 ## `ddsim` (simulation)
 
