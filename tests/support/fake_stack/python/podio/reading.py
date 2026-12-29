@@ -69,6 +69,7 @@ class Reader:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
         if data.get("crash"):
             os.kill(os.getpid(), signal.SIGSEGV)
+        print("ROOT says", end="", flush=True)  # and leaves the line open
         if data.get("crash_late"):
             atexit.register(os.kill, os.getpid(), signal.SIGSEGV)
         self.events = [Event(cells, tuple(data.get("others", ()))) for cells in data["events"]]

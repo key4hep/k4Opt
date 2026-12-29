@@ -98,6 +98,9 @@ function declaredBy(label: string, held: unknown): [string, string][] {
   return Object.entries(part(held)).flatMap(([key, value]) => declaredBy(`${label}.${key}`, value));
 }
 
+/** An absolute path, one of the home directory or of a variable, or a file given by hand. */
+const ELSEWHERE = /^[/~]|\$/;
+
 /** The files the problem names, at the paths it gives them; for a setting it does not give, the path
  * that its evaluator in k4OptHub does. */
 function inputsOf(study: Fields, bindings: Binding[], evaluators: Evaluator[]): Recorded[] {
@@ -121,9 +124,16 @@ function inputsOf(study: Fields, bindings: Binding[], evaluators: Evaluator[]): 
   return inputs.map(([name, file]) => {
     // a file of a directory goes on after the label of that
     const [label = "", ...inner] = name.split("/");
-    const at = declared.get(label);
-    // an absolute path, one of the home directory or of a variable, or a file given by hand
-    const isElsewhere = at !== undefined && /^[/~]|\$/.test(at);
+    // a file that a sample's events are read from: a pattern stands for several, so that which text
+    // it comes from is known only if the problem writes no pattern
+    const [, events] = /^(samples\.[^.]+\.[^.]+\.files)\[\d+\]$/.exec(label) ?? [];
+    const texts = [...declared].flatMap(([name, text]) =>
+      name === events || (events && name.startsWith(`${events}[`)) ? [text] : [],
+    );
+    const isKnown =
+      texts.every((text) => ELSEWHERE.test(text)) || !texts.some((text) => /[*?[]/.test(text));
+    const at = isKnown ? (declared.get(label) ?? texts[0]) : undefined;
+    const isElsewhere = at !== undefined && ELSEWHERE.test(at);
     const path = at === undefined || isElsewhere ? null : resolve(at, inner.join("/"));
     const isOutside = at === undefined ? label.startsWith("supplied.") : path === null;
     return { path, name, sha256: said(part(file).sha256), isOutside };

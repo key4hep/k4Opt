@@ -28,6 +28,8 @@ from k4opt.hashing import Stat, stat_of
 from k4opt.program import ProgramError, Settable, ended, peak
 
 FILES = "files"
+INPUT = re.compile(r"samples\.(?P<sample>[^.]+)\.[^.]+\.files\[(?P<index>\d+)\]")
+"""The input that a file a sample's events are read from is, in the identity of a study."""
 SUFFIXES = (".root", ".sio")
 """What the files podio reads are called."""
 
@@ -316,4 +318,4 @@ def _copy(parts: Sequence[tuple[str, int, int]], output: str) -> Iterator[dict[s
 if __name__ == "__main__":
     work = _look if sys.argv[1] == _look.__name__ else _copy
     for answer in work(**json.load(sys.stdin)):
-        print(_SAID + json.dumps(answer), flush=True)
+        print(f"\n{_SAID}{json.dumps(answer)}", flush=True)  # ROOT may leave a line open

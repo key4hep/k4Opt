@@ -187,7 +187,8 @@ def _yaml(name: str, points: list[Sample], settings: list[Entry]) -> str:
         if not isinstance(value, Mapping) or key == "properties":
             lines.append(f"    {key}: {flow(value)}")
             continue
-        given = {k: v for k, v in value.items() if (k, v) != ("executor", default_executor(key))}
+        implied = "files" if "files" in value else default_executor(key)
+        given = {k: v for k, v in value.items() if (k, v) != ("executor", implied)}
         lines.append(f"    {key}:{'' if given else ' {}'}")
         lines += (f"      {k}: {flow(v)}" for k, v in given.items())
         if key == "generation":

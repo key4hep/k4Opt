@@ -23,19 +23,16 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from collections import Counter
 from collections.abc import Mapping
 from typing import Any
 
+from k4opt import event_files
 from k4opt.frozen import freeze, same_json, thaw
 from k4opt.optimization.errors import OptimizationError
 from k4opt.problem.models import essential
 from k4opt.revision import in_copy
 from k4opt.software import Software, SoftwareError
-
-_EVENT_FILE = re.compile(r"samples\.(?P<sample>[^.]+)\.[^.]+\.files\[(?P<index>\d+)\]")
-"""The input a file that a sample's events are read from is, in an identity."""
 
 
 def _contents(externals: object) -> object:
@@ -122,7 +119,7 @@ def compared(identity: Mapping[str, Any]) -> dict[str, Any]:
 def files_read(identity: Mapping[str, Any]) -> dict[str, int]:
     """How many files the events of each sample read from ``files`` are taken of, in
     ``identity``."""
-    found = filter(None, map(_EVENT_FILE.fullmatch, identity["inputs"]))
+    found = filter(None, map(event_files.INPUT.fullmatch, identity["inputs"]))
     return dict(Counter(match["sample"] for match in found))
 
 
@@ -132,7 +129,7 @@ def with_files(identity: Mapping[str, Any], files: Mapping[str, int]) -> dict[st
     inputs = {
         label: entry
         for label, entry in identity["inputs"].items()
-        if (match := _EVENT_FILE.fullmatch(label)) is None
+        if (match := event_files.INPUT.fullmatch(label)) is None
         or int(match["index"]) < files.get(match["sample"], 0)
     }
     return {**identity, "inputs": inputs}

@@ -251,6 +251,27 @@ describe("a published run compared with k4OptHub", () => {
     }
   });
 
+  it("knows the files events are read from, also those a pattern stands for", () => {
+    const study = sameRun();
+    const label = (i: number) => `samples.zbb.simulation.files[${i}]`;
+    const held = (written: string | string[], files: Record<string, string> = {}) => {
+      study.problem.definition.samples = { zbb: { simulation: { files: written } } };
+      return changes(hubOf({ ...SAME, "samples/new.txt": "9", ...files }), study);
+    };
+    study.inputs = { [label(0)]: { sha256: "2" }, [label(1)]: { sha256: "3" } };
+    for (const written of ["/eos/zbb_*.root", ["/eos/a_*.root"], ["/eos/a.root", "/eos/b.root"]]) {
+      const { of } = held(written);
+      expect([of("unknown"), of("added")]).toEqual([[label(0), label(1)], ["samples/new.txt"]]);
+    }
+    const two = { "events/a.root": "2", "events/b.root": "3" };
+    expect(held(["events/a.root", "events/b.root"], two).of("same")).toEqual(
+      expect.arrayContaining(["events/a.root", "events/b.root"]),
+    );
+    // which text the second file comes from is not known: nothing is said to differ
+    const mixed = held(["events/*.root", "/eos/b.root"], two);
+    expect([mixed.verdict, mixed.of("removed")]).toEqual(["unknown", []]);
+  });
+
   it("finds a file that only the evaluator names", () => {
     const study = sameRun();
     study.problem.definition.evaluators = { "calo.energy_resolution": { settings: {} } };
