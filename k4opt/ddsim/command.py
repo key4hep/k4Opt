@@ -48,7 +48,6 @@ _MANAGED_LONG = (
     "--random.",
     "--vertexSigma",
     "--vertexOffset",
-    "--crossingAngleBoost",
 )
 _MANAGED_SHORT = "NOGIM"  # -N, -O, -G, -I and -M, the short spellings of the above
 
@@ -87,6 +86,7 @@ FILE_OPTIONS = ("physics.pdgfile",)
 
 PHYSICS_LIST = "physics.list"
 THREADS = "numberOfThreads"  # Geant4's worker threads: what k4opt counts against --workers
+CROSSING_ANGLE = "crossingAngleBoost"  # half the crossing angle of the beams, in rad
 
 _NESTED = (
     "write each option under its full ddsim name (physics.list: FTFP_BERT), not as a nested mapping"
@@ -329,7 +329,7 @@ def _check_option_name(key: object, path: str) -> str:
     for refused, reason in _REFUSED.items():
         if refused.startswith(key):  # ddsim also accepts a prefix of an option's name
             raise _fail(path, f"--{refused} is not supported: {reason}")
-    known = (*_FLAGS, *_REPEATED, *_SEVERAL, *FILE_OPTIONS, THREADS)
+    known = (*_FLAGS, *_REPEATED, *_SEVERAL, *FILE_OPTIONS, THREADS, CROSSING_ANGLE)
     longer = [name for name in known if name.startswith(key) and name != key]
     if longer:
         raise _fail(path, f"write the full option name ({', '.join(longer)})")
@@ -426,6 +426,8 @@ def option_args(options: Mapping[str, Json]) -> tuple[str, ...]:
                 raise _fail(path, f"must be the path of a file, got {value!r}")
             if key == THREADS:
                 _threads(value, path)
+            if key == CROSSING_ANGLE:
+                _check_crossing_angle(value, path)
             text = _option_text(value, path)
             _check_commands(key, text, path)
             args.append(f"--{key}={text}")
@@ -436,6 +438,20 @@ def _threads(value: Json, path: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise _fail(path, f"must be a positive integer of threads, got {value!r}")
     return value
+
+
+def _check_crossing_angle(value: Json, path: str) -> None:
+    """ddsim reads this one option as a plain number, not as an expression with a unit."""
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not abs(value) < math.pi / 2
+    ):
+        raise _fail(
+            path,
+            "must be half the crossing angle of the beams as a plain number in rad, such as "
+            f"0.015, got {value!r}",
+        )
 
 
 def threads(options: Mapping[str, Json]) -> int:
@@ -472,6 +488,22 @@ def _check_run(
         raise DdsimError(f"first_event is of an input file, after its first, got {first_event!r}")
 
 
+def check_gun_is_not_boosted(options: Mapping[str, Json], pending: Collection[str] = ()) -> None:
+    """Raise :class:`DdsimError` if ``options``, or the ones in ``pending``, which parameters set,
+    boost the particles of a gun: ddsim does so like with those of an event file."""
+    if CROSSING_ANGLE in pending or options.get(CROSSING_ANGLE):
+        instead = (
+            "take this sample out of the parameter's target"
+            if CROSSING_ANGLE in pending
+            else "leave it out, or set it to 0, for this sample"
+        )
+        raise _fail(
+            f"simulation.{CROSSING_ANGLE}",
+            "is for samples with an event file: it would change the momentum and direction of "
+            f"the particle gun; {instead}",
+        )
+
+
 def ddsim_arguments(
     *,
     compact: Path,
@@ -499,6 +531,8 @@ def ddsim_arguments(
     """
     _check_run(events, seed, particle_gun, input_file, first_event)
     user = option_args(options)
+    if input_file is None:
+        check_gun_is_not_boosted(options)
     managed = [
         f"--compactFile={compact}",
         f"--outputFile={output}",
@@ -551,7 +585,7 @@ def settable_option(key: str) -> Settable:
         reason = "it takes a list of values"
     if reason is not None:
         raise _fail(path, f"a parameter cannot set it: {reason}")
-    return Settable("expression")
+    return Settable("value" if key == CROSSING_ANGLE else "expression")
 
 
 def check_particle_gun(particle_gun: Json, pending: Collection[str] = ()) -> None:
@@ -590,6 +624,7 @@ def check_arguments(
     Needs no files and starts nothing, so it can run before anything is prepared.
     """
     _check_run(events, seed, particle_gun, input_file)
+    check_options(options, pending_options)
     if input_file is None:
         check_particle_gun(particle_gun, pending_gun)
-    check_options(options, pending_options)
+        check_gun_is_not_boosted(options, pending_options)

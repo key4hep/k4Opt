@@ -43,6 +43,7 @@ from lxml import etree
 from k4opt import event_files, k4run
 from k4opt.ddsim import (
     FILE_OPTIONS,
+    DdsimError,
     check_arguments,
     check_particle_gun,
     output_collections,
@@ -119,16 +120,19 @@ def _check_simulation(context: StageContext, provided: Collection[str]) -> None:
         )
     given = "generation" in provided or "generation" in context.files()
     particle_gun, input_file = _primaries(context, Path("generation") if given else None)
-    check_arguments(
-        # a study's, which each candidate is given with: one stands for them before any is
-        events=1 if stage.events is None else stage.events,
-        seed=stage.seed,
-        particle_gun=particle_gun,
-        input_file=input_file,
-        options=stage.options,
-        pending_gun=context.pending.get("generation", ()),
-        pending_options=context.pending.get("simulation", ()),
-    )
+    try:
+        check_arguments(
+            # a study's, which each candidate is given with: one stands for them before any is
+            events=1 if stage.events is None else stage.events,
+            seed=stage.seed,
+            particle_gun=particle_gun,
+            input_file=input_file,
+            options=stage.options,
+            pending_gun=context.pending.get("generation", ()),
+            pending_options=context.pending.get("simulation", ()),
+        )
+    except DdsimError as exc:
+        raise DdsimError(f"samples.{context.sample}: {exc}") from None
     for key, path in _option_files(context, stage.options).items():
         if not is_file(path):  # a filesystem that cannot say raises: no file that is not there
             raise EvaluationContractError(
