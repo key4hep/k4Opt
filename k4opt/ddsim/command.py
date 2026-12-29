@@ -85,6 +85,7 @@ _UNIDENTIFIED_COMMANDS = re.compile(r"/control/(execute|loop|foreach|macroPath|s
 # options whose value is a file ddsim reads; the caller passes an absolute path and records it
 FILE_OPTIONS = ("physics.pdgfile",)
 
+PHYSICS_LIST = "physics.list"
 THREADS = "numberOfThreads"  # Geant4's worker threads: what k4opt counts against --workers
 
 _NESTED = (
@@ -413,6 +414,10 @@ def option_args(options: Mapping[str, Json]) -> tuple[str, ...]:
         else:
             if key == THREADS:
                 _threads(value, path)
+            if key == PHYSICS_LIST and not (isinstance(value, str) and value.strip()):
+                raise _fail(
+                    path, f"must be the name of a physics list, such as FTFP_BERT, got {value!r}"
+                )
             text = _option_text(value, path)
             _check_commands(key, text, path)
             args.append(f"--{key}={text}")

@@ -880,6 +880,10 @@ def test_the_commands_parse_and_write_to_directories_of_their_own(make: Make) ->
             {"samples/s.yaml": SAMPLES.replace("{value: 1, unit: GeV}", "{value: ten}")},
             ["problems/p.yaml", "samples.low.generation.energy"],
         ),
+        (
+            {"problems/q.yaml": scans(SCANS.replace("FTFP_BERT", "false"))},
+            ["problems/q.yaml", "samples.photons", "physics.list: must be the name of a physics"],
+        ),
         *(
             (
                 {

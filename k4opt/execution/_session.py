@@ -273,20 +273,22 @@ def _simulated_with(
     problem: ResolvedProblem, event_files: Mapping[str, Sequence[EventFile]]
 ) -> list[str]:
     """What to warn of the detector that the events of ``event_files`` were simulated with. Raises
-    :class:`RunError` if a file says it is another than the problem's, by the name of its compact
-    file. One outside CVMFS, such as that of a trial, may hold other values under that name."""
+    :class:`RunError` if a run of a file says it is another than the problem's, by the name of its
+    compact file. One outside CVMFS, such as that of a trial, may hold other values under that
+    name."""
     ours = PurePosixPath(problem.source.compact).name
     warnings = []
     for sample, files in event_files.items():
-        for file in files:
-            if file.compact is not None and PurePosixPath(file.compact).name != ours:
+        said = [(file.path, compact) for file in files for compact in file.compacts or (None,)]
+        for path, compact in said:
+            if compact is not None and PurePosixPath(compact).name != ours:
                 raise RunError(
-                    f"samples.{sample}: {file.path} was simulated with {file.compact}, but the "
-                    f"problem's detector is {ours}"
+                    f"samples.{sample}: {path} was simulated with {compact}, but the problem's "
+                    f"detector is {ours}"
                 )
-        if any(file.compact is None for file in files):
+        if any(compact is None for _, compact in said):
             warnings.append(
-                f"the files of {sample} do not say which detector they were simulated with; "
+                f"the files of {sample} do not all say which detector they were simulated with; "
                 f"make sure that it is {ours}"
             )
             continue
@@ -295,11 +297,12 @@ def _simulated_with(
                 f"the files of {sample} were simulated with {ours}; whether with the values of "
                 "geometry.set, they do not say"
             )
-        own = next((f for f in files if not str(f.compact).startswith("/cvmfs/")), None)
+        own = next((each for each in said if not str(each[1]).startswith("/cvmfs/")), None)
         if own is not None:
+            path, compact = own
             warnings.append(
-                f"{own.path} of {sample} was simulated with {own.compact}, which may be a changed "
-                f"copy of {ours}; make sure that it is the problem's detector"
+                f"{path} of {sample} was simulated with {compact}, which may be a changed copy of "
+                f"{ours}; make sure that it is the problem's detector"
             )
     return warnings
 

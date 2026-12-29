@@ -94,7 +94,7 @@ def test_only_as_many_files_are_opened_as_are_needed(tmp_path: Path) -> None:
     files += [tmp_path / f"{i}.root" for i in range(3, 1000)]  # not there: opening one fails
     found = find(files, 5)
     assert [(file.path, file.events) for file in found] == [(path, 2) for path in files[:3]]
-    assert {file.compact for file in found} == {COMPACT}
+    assert {file.compacts for file in found} == {(COMPACT,)}
     assert find([written(tmp_path / "b.root", [1])], 5) == [EventFile(tmp_path / "b.root", 1)]
 
 

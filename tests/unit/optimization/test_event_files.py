@@ -226,7 +226,26 @@ def test_a_study_does_not_start_with_the_events_of_another_detector(
     said: list[str] = []
     write(workspace / "events" / "zbb_0.root", 0, 4)
     preview(load_study(study(workspace)), warn=said.append)
-    assert "the files of zbb do not say which detector they were simulated with" in str(said)
+    assert "the files of zbb do not all say which detector they were simulated with" in str(said)
+
+
+@pytest.mark.parametrize("first", [MINI_COMPACT, None])
+def test_the_detector_of_every_run_of_a_file_is_looked_at(
+    workspace: Path, first: str | None
+) -> None:
+    # as a file merged from the files of several simulations has them
+    file, cvmfs = workspace / "events" / "zbb_0.root", f"/cvmfs/release/{MINI_COMPACT}"
+    write(file, 0, 4, runs=[first, cvmfs, "/x/ALLEGRO_o1_v03.xml"])
+    with pytest.raises(RunError, match=r"zbb_0\.root was simulated with /x/ALLEGRO_o1_v03\.xml"):
+        preview(load_study(study(workspace)))
+    for other, warned in (
+        (None, "do not all say which detector"),
+        (f"/s/geometry/{MINI_COMPACT}", "was simulated with /s/geometry/"),
+    ):
+        said: list[str] = []
+        write(file, 0, 4, runs=[cvmfs, other])
+        preview(load_study(study(workspace)), warn=said.append)
+        assert warned in str(said)
 
 
 def test_events_of_a_detector_that_may_be_a_changed_copy_are_warned_of(workspace: Path) -> None:
@@ -282,6 +301,23 @@ def test_samples_that_share_files_share_no_events_of_different_replicates(
         CandidateError, match=r"few and many both .* write the same `files` in both"
     ):
         evaluate(one, tmp_path / "c", replicate=2)
+
+
+@pytest.mark.parametrize("other", ["events/zbb_*.root", "./events/zbb_*.root"])
+def test_a_file_added_while_the_files_are_listed_is_in_all_samples_or_in_none(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, other: str
+) -> None:
+    find = _events.find
+
+    def late(*asked: Any) -> Any:
+        write(workspace / "events" / "zbb_.root", 50, 4, compact=MINI_COMPACT)  # before the others
+        return find(*asked)
+
+    monkeypatch.setattr(_events, "find", late)
+    edit(workspace, one={"files": "events/zbb_*.root"}, two={"files": [other]})
+    evaluate(load_study(study(workspace, events=4)), tmp_path / "a", replicate=1)
+    read = summary(tmp_path / "a")
+    assert measured(read, "one") == measured(read, "two") == (4, 7, 4)
 
 
 def test_a_file_the_caller_supplies_wins(workspace: Path, tmp_path: Path) -> None:
