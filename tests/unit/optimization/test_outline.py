@@ -4,6 +4,7 @@ runs and at most how often."""
 
 from __future__ import annotations
 
+import copy
 import io
 import sys
 from collections.abc import Callable
@@ -15,11 +16,11 @@ import yaml
 
 from k4opt.cli import main
 from k4opt.optimization import StudySpec, load_study
-from k4opt.optimization._outline import render_outline, render_problem
-from k4opt.problem import parse_problem, read_problem
+from k4opt.optimization._outline import render_outline, render_problem, statistics_line
+from k4opt.problem import Statistics, names, parse_problem, read_problem
 from tests.support.evaluators import EXAMPLES, TRADE_OFF
 from tests.support.geometry import MINI_GEO
-from tests.support.problems import ABOUT
+from tests.support.problems import ABOUT, document
 from tests.support.studies import study_beside, write_study
 from tests.unit.optimization.conftest import problem_document
 
@@ -552,7 +553,7 @@ def test_a_long_task_name_puts_how_it_is_made_and_how_often_under_it(example: An
 
 def test_a_stack_of_samples_of_other_event_counts_says_how_they_are_made(tmp_path: Path) -> None:
     lines = pictured(bindings(tmp_path, events={"gamma_10gev": 1000, "gamma_50gev": 500}), 4)
-    assert "10 GeV γ, 50 GeV γ · 1,000 events, 500 events · energy: 10 GeV, 50 GeV" in lines
+    assert "10 GeV γ, 50 GeV γ · 1,000 events, 500 events · energy: 10, 50 GeV" in lines
     assert any(line.startswith("├── simulation ddsim 4× each") for line in lines)
     assert "simulation 8× (6,000 events) · calo.photon 8×" in lines
 
@@ -599,3 +600,78 @@ def test_explain_says_what_changes_in_the_geometry(tmp_path: Path) -> None:
     assert said({"file": file, "set": change["set"]}) == ["geometry.set writes 1 value"]
     explained = {"file": file, "description": "A thicker\nECAL.", "changes": [change]}
     assert said(explained) == ["A thicker ECAL.", "• Outer radius"]
+
+
+def test_a_scan_is_one_box_that_says_what_it_scans() -> None:
+    doc: dict[str, Any] = document()
+    photons = doc["samples"].pop("gamma")
+    photons["title"] = "Photons"
+    photons["generation"]["energy"] = {"values": [1, 45.6, 150], "unit": "GeV"}
+    photons["generation"]["direction"]["theta"] = {"values": [[10, 25], [90, 90]]}
+    doc["samples"]["photons"] = photons
+    out = io.StringIO()
+    render_problem(parse_problem(doc), out)
+    said = " ".join(out.getvalue().split())
+    assert "photons (6 samples)" in said
+    assert "energy: 1, 45.6, 150 GeV" in said
+    assert "theta: [10, 25], [90, 90]" in said
+    # beside a scan of another particle
+    pions = copy.deepcopy(photons)
+    pions["generation"]["momentum"] = pions["generation"].pop("energy")
+    pions["generation"]["particle"] = "pi0"
+    doc["samples"]["pions"] = pions
+    doc["evaluators"]["calo.single_particle_shower"]["samples"] = ["photons", "pions"]
+    out = io.StringIO()
+    render_problem(parse_problem(doc), out)
+    said = " ".join(out.getvalue().split())
+    assert "photons (6 samples)" in said
+    assert "pions (6 samples)" in said
+    # one sample measured otherwise is a box of its own
+    shower = doc["evaluators"]["calo.single_particle_shower"]
+    points = list(parse_problem(doc).scans["photons"])
+    shower["samples"] = [*points[1:], "pions"]
+    doc["evaluators"]["first"] = shower | {"samples": points[:1]}
+    out = io.StringIO()
+    render_problem(parse_problem(doc), out)
+    assert "photons (5 of 6 samples)" in " ".join(out.getvalue().split())
+
+
+def test_what_tells_samples_apart_is_said_whole() -> None:
+    doc: dict[str, Any] = document()
+    gamma = doc["samples"].pop("gamma")
+    held = {
+        "a": {"decay": "H -> bb", "at": [0, 0, 0], "cut": {"value": 1, "unit": "mm"}},
+        "b": {"decay": "Z -> bb", "at": [1, 0, 0], "cut": {"value": 2, "unit": "cm"}},
+    }
+    doc["samples"] = {name: gamma | {"properties": given} for name, given in held.items()}
+    doc["evaluators"]["calo.single_particle_shower"]["samples"] = ["a", "b"]
+    out = io.StringIO()
+    render_problem(parse_problem(doc), out)
+    said = " ".join(out.getvalue().split())
+    for each in ("decay: H -> bb, Z -> bb", "at: [0, 0, 0], [1, 0, 0]", "cut: 1 mm, 2 cm"):
+        assert each in said
+
+
+def test_as_many_events_of_several_samples_are_said_together() -> None:
+    doc = document()
+    photons = doc["samples"].pop("gamma")  # type: ignore[attr-defined]
+    photons["generation"]["energy"] = {"values": [1, 2, 5, 10, 20], "unit": "GeV"}
+    doc["samples"] = {
+        "photons": photons,
+        "zh": {"title": "ZH", "simulation": {"file": "zh.edm4hep.root"}},
+    }
+    doc["parameters"]["ecal_cell_size"]["targets"] = {
+        "simulation": {"option": "x", "samples": ["photons"]}
+    }  # type: ignore[index]
+    doc["evaluators"]["calo.single_particle_shower"]["samples"] = ["photons", "zh"]  # type: ignore[index]
+    spec = parse_problem(doc)
+    counts = dict.fromkeys(spec.scans["photons"], 2000)
+    line = statistics_line(spec, Statistics(1, counts), names(spec))
+    assert line == (
+        "each candidate evaluated on 2000 events each of 5 samples (photons_1gev, photons_2gev, "
+        "photons_5gev, … photons_20gev) and the events of the file of ZH, evaluation seed 1"
+    )
+    counts["photons_20gev"] = 500
+    assert "500 events of photons_20gev and the events" in str(
+        statistics_line(spec, Statistics(1, counts), names(spec))
+    )

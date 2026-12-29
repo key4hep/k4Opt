@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 
 from k4opt.problem import ProblemConfigError, parse_problem, parse_samples, read_problem
 from k4opt.problem.config import objectives_of
@@ -473,7 +472,11 @@ def test_an_objective_may_leave_out_what_the_problem_leaves_one_choice_for(
             "objectives[0]: the problem has the evaluations gamma/calo.single_particle_shower, "
             "pion/calo.single_particle_shower, gamma/tight; add evaluator: (and sample:)",
         ),
-        ({"sample": "neutron"}, "objectives[0].sample: no evaluator of the problem measures"),
+        (
+            {"sample": "neutron"},
+            "objectives[0].sample: 'neutron' is no single sample that an evaluator "
+            "measures; name one of gamma, pion",
+        ),
     ],
 )
 def test_an_ambiguous_objective_is_refused_with_the_choices(
@@ -547,37 +550,14 @@ def test_a_stage_naming_the_shared_executor_completes_the_shared_one(doc: dict[s
     assert pion.timeout == 10
 
 
-def test_inherit_false_or_a_file_replaces_the_shared_stage(doc: dict[str, Any]) -> None:
+def test_a_file_replaces_the_shared_stage(doc: dict[str, Any]) -> None:
     doc = shared(doc)
-    doc["samples"]["pion"]["simulation"] = {"inherit": False, "timeout": 10}
     doc["samples"]["pion"]["generation"] = {"file": "events/pion.hepmc"}
     problem = parse_problem(doc)
     pion = problem.samples["pion"].stages
-    assert pion["simulation"].options == {}  # physics.list is not taken from stages.simulation
-    assert (pion["simulation"].executor, pion["simulation"].timeout) == ("ddsim", 10)
     assert pion["generation"].file == "events/pion.hepmc"
     assert problem.samples["gamma"].stages["simulation"].options == {"physics.list": "FTFP_BERT"}
-    # parse-time only: what a sample's stage is, not how it was written
-    assert "inherit" not in problem.to_dict()["samples"]["pion"]["simulation"]  # type: ignore[index]
     assert parse_problem(problem.to_dict()) == problem
-
-
-@pytest.mark.parametrize(
-    ("value", "message"),
-    [
-        (True, "inherit: must be false (to define the stage here alone); without it, it completes"),
-        ("no", "inherit: must be false"),
-    ],
-)
-def test_inherit_takes_false_alone(doc: dict[str, Any], value: object, message: str) -> None:
-    doc = shared(doc)
-    doc["samples"]["pion"]["simulation"] = {"inherit": value}
-    reject(doc, f"samples.pion.simulation.{message}")
-
-
-def test_inherit_needs_a_shared_stage(doc: dict[str, Any]) -> None:
-    doc["samples"]["gamma"]["simulation"]["inherit"] = False
-    reject(doc, "samples.gamma.simulation.inherit: there is no stages.simulation to inherit from")
 
 
 def test_a_nested_value_replaces_the_shared_one_whole(doc: dict[str, Any]) -> None:
@@ -608,7 +588,7 @@ def takes_shared_simulation(doc: dict[str, Any]) -> None:
 def replaces_simulation(doc: dict[str, Any]) -> None:
     """Every sample of ``doc`` defines a simulation of its own."""
     for sample in doc["samples"].values():
-        sample["simulation"] = {"inherit": False, "timeout": 5}
+        sample["simulation"] = {"file": "events.edm4hep.root"}
 
 
 def has_no_generation(doc: dict[str, Any]) -> None:
@@ -624,17 +604,17 @@ def takes_shared_simulation_file(doc: dict[str, Any]) -> None:
 
 
 @pytest.mark.parametrize(
-    ("file", "particles", "energies"),
+    ("file", "key", "particles", "energies"),
     [
-        ("cld-ecal-photon-energies.yaml", ["gamma", "gamma"], [10, 50]),
-        ("cld-ecal-pi0-rejection.yaml", ["gamma", "pi0"], [50, 50]),
+        ("cld-ecal-photon-energies.yaml", "values", ["gamma", "gamma"], [10, 50]),
+        ("cld-ecal-pi0-rejection.yaml", "stages:", ["gamma", "pi0"], [50, 50]),
     ],
 )
-def test_the_checked_in_examples_share_their_stages(
-    file: str, particles: list[str], energies: list[int]
+def test_the_checked_in_examples_write_what_their_samples_share_once(
+    file: str, key: str, particles: list[str], energies: list[int]
 ) -> None:
     example = EXAMPLE.with_name(file)
-    assert "stages" in yaml.safe_load(example.read_text())
+    assert key in example.read_text()
     problem = read_problem(example)
     generation = [s.stages["generation"] for s in problem.samples.values()]
     simulation = [s.stages["simulation"] for s in problem.samples.values()]
@@ -679,7 +659,7 @@ def test_the_checked_in_examples_share_their_stages(
         (
             lambda d: d["stages"].update(generation={"file": "a.hepmc"}),
             "samples.gamma.generation: stages.generation gives a file, which takes no other keys; "
-            "define the whole stage here, with inherit: false",
+            "give the file in the samples that read it instead",
         ),
         # a key the problem may not write is found where it was written
         (
@@ -721,7 +701,7 @@ def test_the_checked_in_examples_share_their_stages(
         (
             lambda d: d["stages"]["generation"].pop("momentum"),
             "samples.gamma.generation (completing stages.generation): missing required key(s) "
-            "['energy (or momentum)']",
+            "['momentum (or energy, for photons)']",
         ),
         (
             lambda d: d["stages"]["generation"].update(seed=1),
@@ -781,7 +761,7 @@ def test_samples_on_their_own_may_leave_out_what_a_problem_gives() -> None:
     samples = parse_samples(
         {
             "gamma": {"generation": {"energy": {"value": 10, "unit": "GeV"}}},
-            "own": {"simulation": {"inherit": False, "physics.list": "FTFP_BERT"}},
+            "own": {"simulation": {"physics.list": "FTFP_BERT"}},
             "job": {"reconstruction": {"some_argument": 3}},
             "bare": {},
         }

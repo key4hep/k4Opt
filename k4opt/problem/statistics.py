@@ -57,9 +57,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
 from k4opt.frozen import FrozenMap, thaw
+from k4opt.problem._scans import named
 from k4opt.problem.errors import ProblemConfigError
 from k4opt.problem.models import ProblemSpec, Sample, Stage
-from k4opt.problem.names import Names
 from k4opt.problem.stages import executors
 
 REPLICATES = 2**31 - 1
@@ -144,7 +144,8 @@ def check_statistics(spec: ProblemSpec, statistics: Statistics) -> None:
     for each sample that simulates them and for no other, each a positive integer, and a seed
     (a non-negative integer) if a stage that runs draws random numbers, and none otherwise. The
     message names the study's key (``events.gamma``, ``seed``)."""
-    names = ", ".join(spec.samples) or "none"
+    points = {point for scan in spec.scans.values() for point in scan}
+    names = named({**spec.scans, **{s: (s,) for s in spec.samples if s not in points}}) or "none"
     for sample, count in statistics.events.items():
         if sample not in spec.samples:
             raise ProblemConfigError(
@@ -167,9 +168,14 @@ def check_statistics(spec: ProblemSpec, statistics: Statistics) -> None:
         if counted(sample) is not None and name not in statistics.events
     ]
     if missing:
+        maker = counted(spec.samples[missing[0]])
+        for scan, made in spec.scans.items():  # said once, by the name that is written
+            if set(made) <= set(missing):
+                missing[missing.index(made[0])] = scan
+                missing = [name for name in missing if name not in made]
         raise ProblemConfigError(
             f"events: how many events of {', '.join(missing)} each candidate is evaluated on "
-            f"(the sample's {counted(spec.samples[missing[0]])} makes them): "
+            f"(the sample's {maker} makes them): N for every sample, or "
             f"{{{', '.join(f'{name}: N' for name in missing)}}}"
         )
     drawing = [f"{name}/{stage}" for name, s in spec.samples.items() for stage in seeded(s)]
@@ -300,14 +306,3 @@ def fixed_events(spec: ProblemSpec) -> str | None:
     if not spec.samples:
         return "the problem makes no events (it has no samples)"
     return None
-
-
-def described_events(spec: ProblemSpec, statistics: Statistics, called: Names) -> list[str]:
-    """Each sample's events, in problem order, for a person: ``200 events of 50 GeV π⁰``, or
-    ``the events of the file of Z → bb`` for one whose events no stage of it makes."""
-    return [
-        f"{statistics.events[name]} events of {called.sample(name)}"
-        if name in statistics.events
-        else f"the events of the file of {called.sample(name)}"
-        for name in spec.samples
-    ]

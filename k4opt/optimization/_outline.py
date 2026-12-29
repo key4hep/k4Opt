@@ -63,7 +63,7 @@ from k4opt.problem.models import Constraint, Objective, Parameter, ProblemSpec, 
 from k4opt.problem.names import Names, names
 from k4opt.problem.plan import Kind, TaskId, judged_plan
 from k4opt.problem.stages import executors
-from k4opt.problem.statistics import Statistics, counted, described_events
+from k4opt.problem.statistics import Statistics, counted
 from k4opt.terminal import printable, width
 
 # the colors of the graph's figure, as a terminal has them
@@ -140,9 +140,27 @@ def statistics_line(spec: ProblemSpec, statistics: Statistics, called: Names) ->
     no events."""
     if not spec.samples:
         return None
-    events = _listed(described_events(spec, statistics, called))
+    events = _listed(_described(spec, statistics, called))
     seed = "" if statistics.seed is None else f", evaluation seed {statistics.seed}"
     return f"each candidate evaluated on {events}{seed}"
+
+
+def _described(spec: ProblemSpec, statistics: Statistics, called: Names) -> list[str]:
+    """The events of every sample, those of as many events together: ``200 events of 50 GeV π⁰``,
+    ``2000 events each of 8 samples (photons_1gev, photons_2gev, … photons_150gev)``, ``the events
+    of the file of Z → bb``."""
+    by_count: dict[int | None, list[str]] = {}
+    for name in spec.samples:
+        by_count.setdefault(statistics.events.get(name), []).append(called.sample(name))
+    said = []
+    for count, members in by_count.items():
+        if count is None:
+            said += [f"the events of the file of {name}" for name in members]
+        elif len(members) <= 3:
+            said.append(f"{count} events{' each' * (len(members) > 1)} of {_listed(members)}")
+        else:
+            said.append(f"{count} events each of {len(members)} samples ({_names(members)})")
+    return said
 
 
 def _resimulated(study: StudySpec, called: Names) -> list[str]:
@@ -434,7 +452,7 @@ def _picture(study: StudySpec, called: Names, *, every_level: bool = False) -> _
             lines = tuple(f"{k}: {_shown(v)}" for k, v in spec.samples[name].properties.items())
             boxes[key] = _Box(called.sample(name), lines, members)
         else:
-            names = _names([called.sample(m) for m in members])
+            names = _names(_written(spec, called, members))
             boxes[key] = _Box(
                 f"{len(members)} samples", (names, *_differences(spec, top, members)), members
             )
@@ -535,32 +553,67 @@ def _differing(spec: ProblemSpec, stage: Stage) -> list[tuple[str, Json]]:
     ]
     if not others:
         return []
-    return [
-        (key, value)
-        for key, value in stage.options.items()
-        if any(other.options.get(key) != value for other in others)
+    found: list[tuple[str, Json]] = []
+    for key, value in stage.options.items():
+        held = [other.options.get(key) for other in others]
+        if all(other == value for other in held):
+            continue
+        if isinstance(value, Mapping) and "value" not in value:  # by what differs in it
+            unit = value.get("unit")
+            found += [
+                (part, {"value": item, "unit": unit} if isinstance(item, tuple) and unit else item)
+                for part, item in value.items()
+                if any(not isinstance(h, Mapping) or h.get(part) != item for h in held)
+            ]
+        else:
+            found.append((key, value))
+    return found
+
+
+def _written(spec: ProblemSpec, called: Names, members: Sequence[str]) -> list[str]:
+    """What ``members`` are called, those of a scan together: ``photons (8 samples)``, or
+    ``photons (7 of 8 samples)``."""
+    scan_of = {point: scan for scan, points in spec.scans.items() for point in points}
+    count = Counter(scan_of.get(member) for member in members)
+    said = [
+        f"{scan} ({_part(count[scan], len(spec.scans[scan]))} samples)"
+        if scan and count[scan] > 1
+        else called.sample(member)
+        for member in members
+        for scan in [scan_of.get(member)]
     ]
+    return list(dict.fromkeys(said))
+
+
+def _part(some: int, whole: int) -> str:
+    return str(some) if some == whole else f"{some} of {whole}"
 
 
 def _differences(spec: ProblemSpec, top: Sequence[MapNode], members: Sequence[str]) -> list[str]:
     """What tells the samples of a stack apart: each option of their stages and each property
-    whose value differs between them, with the value of each."""
-    lines: dict[str, list[str]] = {}
+    whose value differs between them or that some do not have, with its values, each once."""
+    lines: dict[str, list[tuple[str, str]]] = {}
     for member in members:
         stages = [n for n in top if n.sample == member and n.kind == "stage"]
         said = [
-            (key, _clipped(value))
+            (key, _measure(value))
             for node in stages
             for key, value in _differing(spec, spec.samples[member].stages[str(node.name)])
         ]
-        said += [(key, _shown(value)) for key, value in spec.samples[member].properties.items()]
+        said += [(key, _measure(value)) for key, value in spec.samples[member].properties.items()]
         for key, value in said:
             lines.setdefault(key, []).append(value)
-    return [
-        f"{key}: {_clipped(', '.join(values))}"
-        for key, values in lines.items()
-        if len(values) == len(members) and len(set(values)) > 1
-    ]
+    found = []
+    for key, values in lines.items():
+        if len(values) == len(members) and len(set(values)) == 1:
+            continue
+        values = list(dict.fromkeys(values))
+        (_, last) = values[-1]
+        one = all(unit == last for _, unit in values)  # one unit, said once
+        texts = [text if one else f"{text} {unit}".rstrip() for text, unit in values]
+        shown = ", ".join(texts) + (f" {last}" if one and last else "")
+        found.append(f"{key}: {_clipped(shown, 72)}")
+    return found
 
 
 def _names(members: Sequence[str], shown: int = 4) -> str:
@@ -600,9 +653,16 @@ def _shown(value: Json) -> str:
     return _number(value)
 
 
-def _clipped(value: Json) -> str:
+def _measure(value: Json) -> tuple[str, str]:
+    """What :func:`_clipped` says of ``value``, and apart from it the unit of a quantity."""
+    if isinstance(value, Mapping) and set(value) == {"value", "unit"}:
+        return _clipped(value["value"]), str(value["unit"])
+    return _clipped(value), ""
+
+
+def _clipped(value: Json, longest: int = _LONGEST) -> str:
     text = value if isinstance(value, str) else _shown(value)
-    return text if len(text) <= _LONGEST else text[: _LONGEST - 1] + "…"
+    return text if len(text) <= longest else text[: longest - 1] + "…"
 
 
 @dataclass(frozen=True, slots=True)
@@ -760,7 +820,11 @@ def _sample(
         (count,) = counts
         said = f"{count:,} events" + (" each" if len(members) > 1 else "")
     else:
-        said = ", ".join(_events(events.get(m)) for m in members)
+        number = Counter(events.get(member) for member in members)
+        said = ", ".join(
+            _events(count) if len(number) == len(members) else f"{n} with {_events(count)}"
+            for count, n in number.items()
+        )
     shown = lines[0] if len(members) > 1 and lines else title
     text = _text((shown, f"bold {SAMPLE}"))
     if said:

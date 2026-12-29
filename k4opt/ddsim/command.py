@@ -145,10 +145,10 @@ def _quantity(value: int | float, unit: str) -> str:
 
 def _range(value: Json, path: str) -> tuple[int | float, int | float]:
     if not isinstance(value, (list, tuple)) or len(value) != 2:
-        raise _fail(path, f"must be a list [low, high], got {value!r}")
+        raise _fail(path, f"must be a list [low, high], for a fixed angle [90, 90], got {value!r}")
     low, high = _number(value[0], f"{path}[0]"), _number(value[1], f"{path}[1]")
-    if not low < high:
-        raise _fail(path, f"low must be smaller than high, got {value!r}")
+    if low > high:
+        raise _fail(path, f"low must not be larger than high, got {value!r}")
     return low, high
 
 
@@ -250,11 +250,17 @@ def _gun(
     if not may_miss:
         missing = [key for key in ("particle", "direction") if key not in keys]
         if not {"energy", "momentum"} & keys:
-            missing.insert(1 if "particle" in missing else 0, "energy (or momentum)")
+            missing.insert(1 if "particle" in missing else 0, "momentum (or energy, for photons)")
         if missing:
             raise _fail("generation", f"missing required key(s) {missing}")
     args = {key: read(top[key]) for key, read in _GUN.items() if key in top}
     if "energy" in keys and top.get("particle", _PHOTON) != _PHOTON:
+        if "energy" in pending:
+            raise _fail(
+                "generation.energy",
+                f"is only for photons ({_PHOTON}); ddsim fires a particle by its momentum, so let "
+                f"the parameter set the momentum of {top['particle']}, in place of the energy",
+            )
         raise _fail(
             "generation.energy",
             f"is only for photons ({_PHOTON}); ddsim fires a particle by its momentum, so write "

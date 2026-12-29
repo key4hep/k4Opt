@@ -97,7 +97,7 @@ calo.resolution:
   implementation: evaluators/resolution.py:Resolution
   collections: {hits: ECalBarrelCollection}
   inputs:
-    energies: {samples: [gamma_1gev, gamma_10gev, gamma_100gev]}
+    energies: {samples: [photons]}
 ```
 
 Prefer this when nobody needs the results per sample on their own. With an evaluator in between,

@@ -13,9 +13,7 @@ problem: problems/cld-ecal-photon-energies.yaml
 # what every candidate is evaluated with: the evaluation seed, from which each stage's
 # derives, and how many events of each sample
 seed: 42
-events:
-  gamma_10gev: 1000
-  gamma_50gev: 1000
+events: 1000
 
 optimization:
   parameters:
@@ -23,17 +21,17 @@ optimization:
       range: [2.5, 20.0]
 
   objectives:
-    - sample: gamma_10gev
+    - sample: photons_10gev
       metric: ecal_barrel.angular_residual
       title: Angular residual
       direction: minimize
 
-    - sample: gamma_50gev
+    - sample: photons_50gev
       metric: ecal_barrel.angular_residual
       title: Angular residual
       direction: minimize
 
-    - sample: gamma_50gev
+    - sample: photons_50gev
       metric: ecal_barrel.fired_cells
       title: Fired cells
       direction: minimize

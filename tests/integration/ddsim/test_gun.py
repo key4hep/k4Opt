@@ -71,7 +71,7 @@ def _simulated(compact: Path, name: str, gun: dict[str, Any], options: dict[str,
         workdir=compact.parent / name,
         events=2,
         seed=1,
-        particle_gun=freeze(gun | {"direction": DIRECTION}, "gun", ValueError),
+        particle_gun=freeze({"direction": DIRECTION} | gun, "gun", ValueError),
         options=options,
     )
     assert made.error is None, made.error
@@ -114,3 +114,15 @@ def test_two_physics_lists_get_the_same_primaries(compact: Path) -> None:
         first, second = map(_truth, files)
     assert first == second
     assert first[0] != first[1]  # each event another particle
+
+
+def test_a_fixed_direction_is_fired_exactly(compact: Path) -> None:
+    def direction(distribution: str) -> dict[str, Any]:
+        return {"distribution": distribution, "theta": [30, 30], "phi": [90, 90], "unit": "deg"}
+
+    names = ("uniform", "cos(theta)")
+    guns = [{"particle": "gamma", "energy": GEV, "direction": direction(name)} for name in names]
+    with ThreadPoolExecutor(len(guns)) as pool:
+        for file in pool.map(lambda i: _simulated(compact, f"fixed{i}", guns[i], {}), range(2)):
+            for momentum, _, _ in _truth(file):
+                assert momentum == pytest.approx((0, 0.5, math.sqrt(0.75)), abs=1e-6)

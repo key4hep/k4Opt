@@ -24,7 +24,7 @@ running anything and without the Key4hep stack.
 | `problem` | yes | The problem file, relative to the [workspace root](workspaces.md), or absolute. |
 | `fixed` | no | Parameter → value held for every candidate. |
 | `seed` | when a stage draws random numbers | The evaluation seed, a non-negative integer. Each stage's seed is derived from it, the sample's particle gun or file, and the stage. |
-| `events` | for every simulated sample | Sample → number of events every candidate is evaluated on. |
+| `events` | if samples are simulated | How many events every candidate is evaluated on: one number for every sample (`events: 2000`), or a number for each (`{photons: 2000, pions: 500}`). For a sample with [`values`](executors.md#several-values), its name stands for all of them, and you can give one its own number: `{photons: 2000, photons_100gev: 500}`. |
 | `optimization` | no | What to search ([below](#optimization)). Without it, the study is a single candidate, run with `k4opt evaluate`. |
 | `check` | no | Written by [`k4opt study check`](../guides/nested-optimization.md): the replicate to evaluate, and what it must be measured by. |
 

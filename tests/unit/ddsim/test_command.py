@@ -125,7 +125,7 @@ def edit(path: str, value: object) -> dict[str, Any]:
         ("direction.distribution", "uniform_solid_angle", "cos"),
         ("direction.distribution", KeyError, "missing"),
         ("direction.unit", "grad", "unit"),
-        ("direction.theta", [120, 60], "smaller"),
+        ("direction.theta", [120, 60], "larger"),
         ("direction.theta", [-10, 60], r"within \[0, 180\]"),
         ("direction.theta", [60, 181], r"within \[0, 180\]"),
         ("direction.phi", [0, 361], "full turn"),
@@ -452,11 +452,13 @@ def test_options_a_parameter_cannot_set(key: str, reason: str) -> None:
 
 def test_a_pending_key_of_the_gun_is_not_missing() -> None:
     gun = {key: value for key, value in GENERATOR.items() if key != "energy"}
-    with pytest.raises(DdsimError, match=r"missing required key\(s\) \['energy \(or momentum\)'\]"):
+    with pytest.raises(DdsimError, match=r"missing required key\(s\) \['momentum \(or energy"):
         check_particle_gun(gun)
     check_particle_gun(gun, pending={"energy"})
     check_particle_gun(gun | {"particle": "pi0"}, pending={"momentum"})
     with pytest.raises(DdsimError, match="is only for photons"):
+        check_particle_gun(gun | {"particle": "pi0"}, pending={"energy"})
+    with pytest.raises(DdsimError, match="let the parameter set the momentum of pi0"):
         check_particle_gun(gun | {"particle": "pi0"}, pending={"energy"})
     with pytest.raises(DdsimError, match="either energy or momentum, not both"):
         check_particle_gun(GENERATOR, pending={"momentum"})
