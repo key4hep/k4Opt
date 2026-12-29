@@ -25,6 +25,7 @@ COMPACT = "/cvmfs/somewhere/ALLEGRO_o1_v03.xml"
         ("", "simulation.files: must be a path, got ''"),
         (["a.root", 3], r"simulation.files\[1\]: must be a path, got 3"),
         ("events", "is no EDM4hep file .*; for the files of a directory, write events/"),
+        ("events/zbb_*", r"is no EDM4hep file .*; write events/zbb_\*\.root$"),
         ("zh.hepmc", "is no EDM4hep file .*; a generator file is the generation's"),
         ("$DATA/a.root", "variables are not replaced here"),
         ("a/**/b.root", "a pattern stands for files of one directory"),
