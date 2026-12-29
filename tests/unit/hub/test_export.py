@@ -554,12 +554,14 @@ def test_the_same_photons_simulated_and_reconstructed_otherwise_are_one_entry() 
     light: dict[str, Any] = {"title": "10 GeV γ", "generation": gun, "simulation": {}}
     doc["samples"] = {"light": light}
     (one,), _ = samples_of(parse_problem(doc))
-    light["generation"] = {"momentum" if key == "energy" else key: gun[key] for key in gun}
     light["reconstruction"] = {"options": "run.py"}
     next(iter(doc["evaluators"].values()))["stage"] = "reconstruction"
     (other,), _ = samples_of(parse_problem(doc))
-    # what follows the simulation is the detector's; the gun stays as written, which its seeds need
-    assert other == one | {"yaml": one["yaml"].replace("energy:", "momentum:")}
+    assert one == other  # what follows the simulation is the detector's
+    light["generation"] = {"momentum" if key == "energy" else key: gun[key] for key in gun}
+    (written,), _ = samples_of(parse_problem(doc))
+    assert written["title"] == one["title"]
+    assert written["key"] != one["key"]  # its seeds are others, so its events are too
     assert one["title"] == "Photons, 10 GeV"
     assert (
         one["yaml"]
@@ -588,8 +590,7 @@ def test_the_yaml_of_a_scan_with_photons_keeps_its_momentum_and_seeds(particles:
     spec = parse_problem(doc)
     (entry,), _ = samples_of(spec)
     assert entry["particles"] == particles
-    shown = "energy" if particles == ["gamma"] else "momentum"
-    assert {"name": shown, "unit": "GeV", "values": [10]} in entry["settings"]
+    assert {"name": "momentum", "unit": "GeV", "values": [10]} in entry["settings"]
     again = parse_problem(doc | yaml.safe_load(entry["yaml"]))
     seeds = [
         [stage_seed(1, sample, "simulation") for sample in each.samples.values()]

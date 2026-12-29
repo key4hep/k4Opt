@@ -1466,7 +1466,7 @@
    ],
    "samples": [
     {
-     "key": "samples/51d87c2c2a",
+     "key": "samples/0654151c6b",
      "name": "gamma_50gev",
      "samples": ["gamma_50gev"],
      "physics": "FTFP_BERT"
@@ -2169,13 +2169,13 @@
    "added": "2026-12-05"
   },
   {
-   "key": "samples/51d87c2c2a",
+   "key": "samples/0654151c6b",
    "title": "Photons, 50 GeV",
    "about": "θ 80–100°",
    "particles": ["gamma"],
    "settings": [
     {"name": "particle", "unit": null, "values": ["gamma"]},
-    {"name": "energy", "unit": "GeV", "values": [50]},
+    {"name": "momentum", "unit": "GeV", "values": [50]},
     {"name": "theta", "unit": "deg", "values": [[80, 100]]},
     {"name": "phi", "unit": "deg", "values": [[0, 360]]},
     {"name": "distribution", "unit": null, "values": ["uniform"]}
