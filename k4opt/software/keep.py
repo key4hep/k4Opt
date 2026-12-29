@@ -38,12 +38,13 @@ import json
 import os
 import secrets
 import zlib
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
 import k4opt
+from k4opt import event_files
 from k4opt.geometry import GeometryError, GeometrySource
 from k4opt.jsonio import PRIVATE, publish, replace
 from k4opt.revision import original
@@ -694,14 +695,16 @@ def keep_inputs(
     inputs: Iterable[tuple[str, str, Iterable[str], str]],
     environment: Mapping[str, str] | None = None,
     trial: str | None = None,
+    events: Collection[str] = (),
 ) -> list[str]:
     """Keep each of ``inputs`` (its path, its identity as read, the stages that read it, its origin:
     ``declared`` or ``observed``) not kept before as that file, in ``directory``'s :data:`INPUTS`
     and blobs, noting the ``trial`` that read it (its run directory relative to the study); what
     could not be kept, said for a person. A path read as another file than before is another
     entry, never merged with the first: the readiness of the study then says so. A file on CVMFS is
-    identified, never copied; a directory a stage listed is no input to keep (its names are watched
-    where it was read)."""
+    identified, never copied, and so is one of ``events``, the files a sample's events are read
+    from, of which the study has its own copy; a directory a stage listed is no input to keep (its
+    names are watched where it was read)."""
     known = kept_inputs(directory)
     by = {(entry.get("path"), entry.get("identity")): entry for entry in known}
     store = Store(directory)
@@ -741,6 +744,8 @@ def keep_inputs(
             entry["commitment"] = commitment(salt, sha256)
         if is_url(path):
             entry["why"] = "on a server: identified by its SHA-256, not copied"
+        elif path in events:
+            entry["why"] = "holds events: identified by its SHA-256, not copied"
         elif identity.startswith(_SHA256):
             problem = _copy(store, path, sha256, entry)
             if problem is not None:
@@ -781,7 +786,12 @@ def _declared(directory: Path, identity: Mapping[str, Any], problems: list[str])
     """Keep the files the problem names (:func:`declared_inputs`)."""
     inputs = declared_inputs(identity)
     found = [(path, then, stages, "declared") for (path, then), stages in inputs.items()]
-    problems += keep_inputs(directory, found)
+    events = {
+        str(entry.get("path"))
+        for label, entry in (identity.get("inputs") or {}).items()
+        if event_files.INPUT.fullmatch(label) and isinstance(entry, Mapping)
+    }
+    problems += keep_inputs(directory, found, events=events)
 
 
 # --- what local builds ran -------------------------------------------------------------------

@@ -279,6 +279,7 @@ def test_options_are_written_the_way_ddsim_reads_them(
         ({"physics.list": " "}, "must be the name of a physics list"),
         ({"physics.list": False}, "must be the name of a physics list"),
         ({"physics.list": 3}, "must be the name of a physics list"),
+        ({"physics.pdgfile": False}, "must be the path of a file, got False"),
         ({"part.userParticleHandler": None}, "must be a text, a number or a boolean"),
         ({"physics.rangecut": float("nan")}, "finite"),
         ({"action.run": []}, "must not be an empty list"),
@@ -460,6 +461,8 @@ def test_a_pending_key_of_the_gun_is_not_missing() -> None:
     check_particle_gun(gun, pending={"energy"})
     check_particle_gun(gun | {"particle": "pi0"}, pending={"momentum"})
     with pytest.raises(DdsimError, match="is only for photons"):
+        check_particle_gun(gun | {"particle": "pi0"}, pending={"energy"})
+    with pytest.raises(DdsimError, match="let the parameter set the momentum of pi0"):
         check_particle_gun(gun | {"particle": "pi0"}, pending={"energy"})
     with pytest.raises(DdsimError, match="either energy or momentum, not both"):
         check_particle_gun(GENERATOR, pending={"momentum"})

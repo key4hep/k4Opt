@@ -306,13 +306,13 @@ def _simulated_with(
                 f"the files of {sample} do not all say which detector they were simulated with; "
                 f"make sure that it is {ours}"
             )
-            continue
-        if problem.spec.geometry_values:
+        known = [(path, compact) for path, compact in said if compact is not None]
+        if known and problem.spec.geometry_values:
             warnings.append(
                 f"the files of {sample} were simulated with {ours}; whether with the values of "
                 "geometry.set, they do not say"
             )
-        own = next((each for each in said if not str(each[1]).startswith("/cvmfs/")), None)
+        own = next((each for each in known if not each[1].startswith("/cvmfs/")), None)
         if own is not None:
             path, compact = own
             warnings.append(

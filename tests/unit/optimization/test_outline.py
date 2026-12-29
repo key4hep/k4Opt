@@ -635,6 +635,22 @@ def test_a_scan_is_one_box_that_says_what_it_scans() -> None:
     assert "photons (5 of 6 samples)" in " ".join(out.getvalue().split())
 
 
+def test_what_tells_samples_apart_is_said_whole() -> None:
+    doc: dict[str, Any] = document()
+    gamma = doc["samples"].pop("gamma")
+    held = {
+        "a": {"decay": "H -> bb", "at": [0, 0, 0], "cut": {"value": 1, "unit": "mm"}},
+        "b": {"decay": "Z -> bb", "at": [1, 0, 0], "cut": {"value": 2, "unit": "cm"}},
+    }
+    doc["samples"] = {name: gamma | {"properties": given} for name, given in held.items()}
+    doc["evaluators"]["calo.single_particle_shower"]["samples"] = ["a", "b"]
+    out = io.StringIO()
+    render_problem(parse_problem(doc), out)
+    said = " ".join(out.getvalue().split())
+    for each in ("decay: H -> bb, Z -> bb", "at: [0, 0, 0], [1, 0, 0]", "cut: 1 mm, 2 cm"):
+        assert each in said
+
+
 def test_as_many_events_of_several_samples_are_said_together() -> None:
     doc = document()
     photons = doc["samples"].pop("gamma")  # type: ignore[attr-defined]

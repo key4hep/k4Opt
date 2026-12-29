@@ -257,6 +257,25 @@ def test_events_of_a_detector_that_may_be_a_changed_copy_are_warned_of(workspace
         assert ("may be a changed copy of det_v1.xml" in str(said)) is warned
 
 
+def test_a_run_that_does_not_say_its_detector_hides_no_other_warning(workspace: Path) -> None:
+    write(workspace / "events" / "zbb_0.root", 0, 4, runs=[None, f"/s/geometry/{MINI_COMPACT}"])
+    said: list[str] = []
+    preview(load_study(study(workspace)), warn=said.append)
+    assert "do not all say which detector" in str(said)
+    assert "was simulated with /s/geometry/" in str(said)
+
+
+def test_the_files_of_events_are_identified_and_not_kept(workspace: Path, tmp_path: Path) -> None:
+    path = study(workspace, optimization=OPTIMIZATION | {"objectives": [SCORE]})
+    said: list[str] = []
+    optimize(load_study(path), tmp_path / "s", trials=1, warn=said.append)
+    identity = json.loads((tmp_path / "s/study.json").read_text())
+    needed = requirements(tmp_path / "s", identity).requirements
+    checks = [check for each in needed for check in each.checks if "holds events" in check.how]
+    assert [check.state for check in checks] == ["available"]
+    assert not [warning for warning in said if "not kept" in warning]
+
+
 def test_a_file_that_cannot_be_read_stops_a_study_before_it_starts(
     workspace: Path, tmp_path: Path
 ) -> None:

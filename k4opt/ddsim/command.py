@@ -253,6 +253,12 @@ def _gun(particle_gun: Json, pending: Collection[str]) -> dict[str, tuple[str, .
         raise _fail("generation", f"missing required key(s) {missing}")
     args = {key: read(top[key]) for key, read in _GUN.items() if key in top}
     if "energy" in keys and top.get("particle", _PHOTON) != _PHOTON:
+        if "energy" in pending:
+            raise _fail(
+                "generation.energy",
+                f"is only for photons ({_PHOTON}); ddsim fires a particle by its momentum, so let "
+                f"the parameter set the momentum of {top['particle']}, in place of the energy",
+            )
         raise _fail(
             "generation.energy",
             f"is only for photons ({_PHOTON}); ddsim fires a particle by its momentum, so write "
@@ -416,6 +422,8 @@ def option_args(options: Mapping[str, Json]) -> tuple[str, ...]:
                 raise _fail(
                     path, f"must be the name of a physics list, such as FTFP_BERT, got {value!r}"
                 )
+            if key in FILE_OPTIONS and not (isinstance(value, str) and value.strip()):
+                raise _fail(path, f"must be the path of a file, got {value!r}")
             if key == THREADS:
                 _threads(value, path)
             text = _option_text(value, path)

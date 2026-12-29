@@ -667,7 +667,19 @@ def test_the_yaml_of_a_scan_of_one_value_keeps_the_names_of_its_samples(
 def test_the_yaml_of_a_sample_keeps_texts_that_look_like_numbers() -> None:
     doc: dict[str, Any] = document()
     sample = doc["samples"]["gamma"]
-    texts = ["00089", "1e-3", "0o17", "1_000", "yes", "null", "2026-12-29", " a: b #c", "...", ""]
+    texts = [
+        "00089",
+        "1e-3",
+        "0o17",
+        "1_000",
+        "yes",
+        "null",
+        "2026-12-29",
+        " a: b #c",
+        "...",
+        "",
+        "a\nb",
+    ]
     sample["title"] = "008"
     sample["properties"] = {f"p{i}": text for i, text in enumerate(texts)} | {"n": 1e-3, "on": True}
     spec = parse_problem(doc)
