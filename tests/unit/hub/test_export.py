@@ -23,6 +23,7 @@ from k4opt.hub.checkout import Hub, HubError, open_hub
 from k4opt.hub.samples import samples_of
 from k4opt.problem import parse_problem
 from k4opt.problem.statistics import stage_seed
+from k4opt.yamlio import UniqueKeyLoader
 from tests.support.problems import document
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -591,7 +592,7 @@ def test_the_yaml_of_a_scan_with_photons_keeps_its_momentum_and_seeds(particles:
     (entry,), _ = samples_of(spec)
     assert entry["particles"] == particles
     assert {"name": "momentum", "unit": "GeV", "values": [10]} in entry["settings"]
-    again = parse_problem(doc | yaml.safe_load(entry["yaml"]))
+    again = parse_problem(doc | yaml.load(entry["yaml"], Loader=UniqueKeyLoader))
     seeds = [
         [stage_seed(1, sample, "simulation") for sample in each.samples.values()]
         for each in (spec, again)
@@ -621,8 +622,21 @@ def test_the_yaml_of_a_scan_of_one_value_keeps_the_names_of_its_samples(
     spec = parse_problem(doc)
     assert list(spec.samples) == [f"photons_{name}" for name in names]
     (entry,), _ = samples_of(spec)
-    again = parse_problem(doc | yaml.safe_load(entry["yaml"]))
+    again = parse_problem(doc | yaml.load(entry["yaml"], Loader=UniqueKeyLoader))
     assert again.samples == spec.samples and again.scans == spec.scans
+
+
+def test_the_yaml_of_a_sample_keeps_texts_that_look_like_numbers() -> None:
+    doc: dict[str, Any] = document()
+    sample = doc["samples"]["gamma"]
+    texts = ["00089", "1e-3", "0o17", "1_000", "yes", "null", "2026-12-29", " a: b #c", "...", ""]
+    sample["title"] = "008"
+    sample["properties"] = {f"p{i}": text for i, text in enumerate(texts)} | {"n": 1e-3, "on": True}
+    spec = parse_problem(doc)
+    (entry,), _ = samples_of(spec)
+    again = parse_problem(doc | yaml.load(entry["yaml"], Loader=UniqueKeyLoader))
+    assert again.samples["gamma"].title == "008"
+    assert again.samples["gamma"].properties == spec.samples["gamma"].properties
 
 
 def test_events_of_a_file_need_not_be_there(make: Make) -> None:

@@ -412,12 +412,12 @@ def option_args(options: Mapping[str, Json]) -> tuple[str, ...]:
                 "ddsim's command line expects it",
             )
         else:
-            if key == THREADS:
-                _threads(value, path)
             if key == PHYSICS_LIST and not (isinstance(value, str) and value.strip()):
                 raise _fail(
                     path, f"must be the name of a physics list, such as FTFP_BERT, got {value!r}"
                 )
+            if key == THREADS:
+                _threads(value, path)
             text = _option_text(value, path)
             _check_commands(key, text, path)
             args.append(f"--{key}={text}")
