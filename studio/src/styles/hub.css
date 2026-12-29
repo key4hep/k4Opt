@@ -256,6 +256,9 @@
   color: var(--muted);
   white-space: nowrap;
 }
+.hub-with:empty {
+  display: none;
+}
 .hub-version {
   padding: 0 2px;
   color: var(--muted);
@@ -482,6 +485,12 @@ a.hub-label:hover {
 }
 .hub-table :is(th, td):last-child {
   width: 34%;
+}
+.hub-events th:first-child {
+  width: 34%;
+}
+.hub-events td:last-child {
+  width: auto;
 }
 .hub-table th {
   position: static;

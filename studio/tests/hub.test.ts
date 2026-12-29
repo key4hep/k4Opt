@@ -70,6 +70,10 @@ describe("the catalog k4Opt writes of a k4OptHub", () => {
     ["another format", (c: Any) => (c.format = "k4opt.hub/2")],
     ["no title", (c: Any) => delete c.evaluators[0].title],
     ["no list of problems", (c: Any) => delete c.problems],
+    [
+      "a range of angles that is none",
+      (c: Any) => (c.samples[0].settings[0] = { name: "theta", unit: "deg", values: [[null, 90]] }),
+    ],
     ["a revision that is none", (c: Any) => (c.hub.revision = "../../x")],
     ["a repository elsewhere", (c: Any) => (c.hub.repository = "javascript:alert(1)")],
   ])("is refused with %s", (_, change) => {

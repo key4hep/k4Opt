@@ -253,7 +253,7 @@ function Row({ hub, found }: { hub: Catalog; found: Found }) {
   const { entry, detectors, why } = found;
   return (
     <a className="hub-row" href={linkToHub({ key: entry.key })} data-key={entry.key}>
-      {entry.kind === "samples" ? (
+      {entry.kind === "samples" && entry.particles.length > 0 ? (
         <span className="sign" data-kind="samples" aria-hidden="true">
           <Particles of={[entry]} />
         </span>

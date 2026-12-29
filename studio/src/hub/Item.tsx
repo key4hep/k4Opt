@@ -1024,7 +1024,7 @@ function SamplesPage({ hub, samples }: { hub: Hub; samples: Samples }) {
     <div className="hub-columns">
       <div>
         <Section title="Events">
-          <table className="hub-table">
+          <table className="hub-table hub-events">
             <tbody>
               {samples.settings.map((setting) => (
                 <tr key={setting.name}>
@@ -1054,13 +1054,19 @@ function SamplesPage({ hub, samples }: { hub: Hub; samples: Samples }) {
   );
 }
 
+/** `π⁰ (pi0)`; `K⁰ (kaon0L)`, whose name says which; the name alone of one without a symbol. */
+function particleText(name: string): string {
+  const [symbol] = symbolOf(name).split("_");
+  return symbol === name ? name : `${symbol} (${name})`;
+}
+
 /** `1, 2, 5 GeV`, `10–25, 90°`, `(0, 0, 100) mm`. */
 function settingText({ name, unit, values }: GunSetting): string {
   if (values.length === 0) return "set by a parameter";
   const one = (value: GunSetting["values"][number]) =>
     !Array.isArray(value)
       ? name === "particle"
-        ? `${symbolOf(String(value))} (${value})`
+        ? particleText(String(value))
         : String(value)
       : value.length === 2
         ? [...new Set(value)].join("–")

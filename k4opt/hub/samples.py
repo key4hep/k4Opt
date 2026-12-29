@@ -35,14 +35,16 @@ def samples_of(spec: ProblemSpec) -> tuple[list[Entry], list[Entry]]:
     written = {name: (name,) for name in spec.samples if name not in scanned} | dict(spec.scans)
     entries, uses = [], []
     for name, points in sorted(written.items(), key=lambda each: [*spec.samples].index(each[1][0])):
-        varied = [
-            target.option
-            for parameter in spec.parameters
-            for target in parameter.targets
-            if isinstance(target, StageDestination)
-            and target.stage == "generation"
-            and points[0] in target.samples
-        ]
+        varied = sorted(
+            {
+                target.option
+                for parameter in spec.parameters
+                for target in parameter.targets
+                if isinstance(target, StageDestination)
+                and target.stage == "generation"
+                and not set(points).isdisjoint(target.samples)
+            }
+        )
         entry = _entry(name, [spec.samples[point] for point in points], varied)
         simulation = spec.samples[points[0]].stages.get("simulation")
         physics = simulation and simulation.options.get("physics.list")

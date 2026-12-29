@@ -400,7 +400,7 @@ function gunSetting(value: unknown, where: string): GunSetting {
     name: text(held.name, `${where}'s name`),
     unit: optional(held.unit, `${where}'s unit`, text),
     values: each(held, "values", where, (value, where) =>
-      Array.isArray(value) ? value.map(Number) : scalar(value, where),
+      Array.isArray(value) ? value.map((each) => finite(each, where)) : scalar(value, where),
     ),
   };
 }

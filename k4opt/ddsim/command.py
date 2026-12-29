@@ -422,6 +422,8 @@ def option_args(options: Mapping[str, Json]) -> tuple[str, ...]:
                 raise _fail(
                     path, f"must be the name of a physics list, such as FTFP_BERT, got {value!r}"
                 )
+            if key in FILE_OPTIONS and not (isinstance(value, str) and value.strip()):
+                raise _fail(path, f"must be the path of a file, got {value!r}")
             if key == THREADS:
                 _threads(value, path)
             text = _option_text(value, path)
