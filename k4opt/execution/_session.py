@@ -122,6 +122,7 @@ from k4opt.record.signature import (
 from k4opt.record.write import SUMMARY_NAME, recorded_footprints, recorded_inputs
 from k4opt.software import Local, Software, SoftwareError
 from k4opt.software.observe import changed_inputs, changes
+from k4opt.xrootd import Place
 
 
 def _supplied(
@@ -189,12 +190,12 @@ def check_ready(
     _edits(spec, contexts, runs)
 
 
-def _named(binding: _Binding, supplied: Mapping[TaskId, Path]) -> dict[str, Path]:
+def _named(binding: _Binding, supplied: Mapping[TaskId, Path]) -> dict[str, Place]:
     """Every file the stages of the session read, by where it is named
     (:func:`~k4opt.execution._stages.input_files`, ``supplied.<sample>.<stage>``), and that the
     evaluators read beyond them (``evaluators.<binding>.settings.<name>``, each file of a directory
     as ``.../<name>/<file>``), as the directories the problem names hold them now."""
-    named: dict[str, Path] = {}
+    named: dict[str, Place] = {}
     for sample, context in binding.contexts.items():
         given = {task.name for task in supplied if task.sample == sample}
         named |= input_files(context, *binding.targets[sample], provided=given)
@@ -232,7 +233,7 @@ def _try_reconstructions(
             try_reconstruction(context, problem.spec, runs, domains or {}, fixed, defaults)
 
 
-def _files_read(baseline: Baseline) -> Iterator[tuple[str, Path, object]]:
+def _files_read(baseline: Baseline) -> Iterator[tuple[str, Place, object]]:
     """Each file the events of a sample are read from (``files``): the sample, the file and its
     SHA-256."""
     for name, sample in baseline.spec.samples.items():
@@ -245,7 +246,7 @@ def _files_read(baseline: Baseline) -> Iterator[tuple[str, Path, object]]:
 def _read_once(baseline: Baseline) -> None:
     """Raise :class:`RunError` if a sample reads one file twice, under two names or as a copy: a
     replicate would then be evaluated on the events of another."""
-    seen: dict[tuple[str, object], Path] = {}
+    seen: dict[tuple[str, object], Place] = {}
     for name, path, sha256 in _files_read(baseline):
         if (other := seen.setdefault((name, sha256), path)) != path:
             raise RunError(
@@ -611,7 +612,7 @@ class EvaluationSession:
             )
             # before anything is written for them: what its jobs would not see, where they run
             roots = [problem.root, problem.source.root]
-            files = [file for file, _ in baseline.files.values()]
+            files = [file for file, _ in baseline.files.values() if isinstance(file, Path)]
             unseen = (
                 workers.jobs.unreachable(_where.paths(workers, files, roots))
                 if isinstance(workers, Batch)
@@ -1070,9 +1071,9 @@ class EvaluationSession:
             first, others = listing.setdefault(sha256, (name, files))
             if others != files:
                 raise CandidateError(
-                    f"samples {first} and {name} both read {path.name}, but name their "
-                    "files differently: write the same `files` in both, so that a replicate of "
-                    "one does not read events that another replicate of the other did"
+                    f"samples {first} and {name} both read {os.path.basename(path)}, but name "
+                    "their files differently: write the same `files` in both, so that a replicate "
+                    "of one does not read events that another replicate of the other did"
                 )
 
     def check(

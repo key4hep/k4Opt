@@ -118,6 +118,9 @@ Give absolute paths, and keep the files outside the workspace: k4opt copies the 
 and `[...]` work in the file name, not in the directory. The sample has no earlier stages, and k4opt ignores those
 in the shared `stages`. A sample with `simulation: {files: ...}` can have a `reconstruction` that k4run runs.
 
+**Files of a server.** Where EOS is not mounted, write the URL of the files, with two slashes after the server:
+`root://eospublic.cern.ch//eos/.../zbb/*.root`. If they are not public, get a Kerberos ticket first (`kinit`).
+
 **Which events are read.** The files count as one list of events: in the order you list them, and by name within
 a pattern (`zbb_10.root` comes before `zbb_2.root`). With `events: {zbb: 1000}`:
 
@@ -149,7 +152,8 @@ differ.
 
 **Time and disk.** At each start, k4opt reads the files it needs once in full, to identify them by their content;
 the others are only listed. It copies the events it needs once into the study, and every trial reads this copy:
-about 5 s for 100 events of 0.3 MB each.
+about 5 s for 100 events of 0.3 MB each. Files of a server are read over the network, but not stored: if you start
+many studies on them, copy them once yourself.
 
 ## `k4run` (reconstruction)
 

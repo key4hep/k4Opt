@@ -5,6 +5,9 @@ size, times and inode (:data:`Stat`). The stats are machine-specific and never r
 this process took (:func:`known`) can be handed to another process on the same machine
 (:func:`learn`), so that a worker does not read again what its coordinator already read.
 
+A file may also be one of an XRootD server, given by its URL (:mod:`k4opt.xrootd`): its version is
+told by its size and time alone.
+
 Shared by the components that identify files: the execution (what a candidate reads and makes)
 and the software (what a local build installed).
 """
@@ -16,6 +19,7 @@ import os
 from collections.abc import Iterable
 from pathlib import Path
 
+from k4opt import xrootd
 from k4opt.errors import is_io_failure
 from k4opt.frozen import Json
 
@@ -36,11 +40,18 @@ def stat_of(path: str | os.PathLike[str], strict: bool = False) -> Stat | None:
     ``strict``, raises the :class:`OSError` of a filesystem that cannot say
     (:func:`k4opt.errors.is_io_failure`), which is otherwise taken for no file."""
     try:
-        status = os.stat(path)
+        return _stat(os.fspath(path))
     except OSError as exc:
         if strict and is_io_failure(exc):
             raise
         return None
+
+
+def _stat(name: str) -> Stat:
+    if xrootd.is_url(name):
+        size, changed = xrootd.version(name)
+        return (size, changed, 0, 0)
+    status = os.stat(name)
     return (status.st_size, status.st_mtime_ns, status.st_ctime_ns, status.st_ino)
 
 
@@ -52,8 +63,7 @@ def sha256_of(path: str | os.PathLike[str], stat: Stat | None = None) -> str:
     the same tick as it was hashed is not told apart. Raises :class:`OSError`."""
     name = os.fspath(path)
     if stat is None:
-        status = os.stat(name)
-        stat = (status.st_size, status.st_mtime_ns, status.st_ctime_ns, status.st_ino)
+        stat = _stat(name)
     found = _HASHES.get((name, stat))
     if found is None:
         found = _HASHES[(name, stat)] = _read(name)
@@ -69,6 +79,8 @@ def read_sha256(path: str | os.PathLike[str]) -> str:
 
 def _read(name: str) -> str:
     """SHA-256 of the file ``name``, read now."""
+    if xrootd.is_url(name):
+        return xrootd.sha256(name)
     digest = hashlib.sha256()
     with Path(name).open("rb") as handle:
         for block in iter(lambda: handle.read(1 << 20), b""):
@@ -76,17 +88,16 @@ def _read(name: str) -> str:
     return digest.hexdigest()
 
 
-def file_identity(path: Path) -> dict[str, Json]:
+def file_identity(path: xrootd.Place) -> dict[str, Json]:
     """``bytes`` and ``sha256`` of the file at ``path``; raises :class:`OSError`: a
     :class:`FileNotFoundError` (or :class:`NotADirectoryError`, :class:`IsADirectoryError`) where
     there is no file, the filesystem's own where it cannot say (:func:`k4opt.errors.is_io_failure`).
     """
-    status = os.stat(path)
-    stat = (status.st_size, status.st_mtime_ns, status.st_ctime_ns, status.st_ino)
+    stat = _stat(os.fspath(path))
     return {"bytes": stat[0], "sha256": sha256_of(path, stat)}
 
 
-def readable_identity(path: Path) -> dict[str, Json] | None:
+def readable_identity(path: xrootd.Place) -> dict[str, Json] | None:
     """:func:`file_identity`, or ``None`` where there is no file to read (none there, a directory,
     a link loop): whatever reads it reports that. Raises the :class:`OSError` of a filesystem that
     cannot say what is there (an I/O error, a stale handle, a permission that went with a token,

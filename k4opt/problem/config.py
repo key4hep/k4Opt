@@ -68,6 +68,7 @@ from k4opt.problem.models import (
     canonical_reference,
 )
 from k4opt.workspace import check_reference, find_root
+from k4opt.xrootd import is_url
 from k4opt.yamlio import Composed, compose
 
 _TOP_KEYS = (
@@ -501,6 +502,8 @@ def _check_paths(samples: Mapping[str, Sample]) -> None:
             for key, value in found:
                 if not isinstance(value, str):
                     continue  # its own checks say what it must be
+                if is_url(value) and stage.is_source:
+                    continue
                 problem = check_reference(value, external=True)
                 if problem is not None:
                     raise _fail(f"{path}.{key}", f"{value!r} {problem}")

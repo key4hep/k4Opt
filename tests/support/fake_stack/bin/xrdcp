@@ -1,0 +1,5 @@
+#!/bin/bash
+# The fake xrdcp: "xrdcp --silent root://SERVER//PATH -" writes the file PATH of this machine.
+[[ "$1 $3" == "--silent -" ]] || exit 50
+echo "$2" >>"${PYTEST_FAKE_XRDCP:-/dev/null}"
+cat "/${2#root://*//}"

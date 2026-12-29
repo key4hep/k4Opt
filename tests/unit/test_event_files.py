@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from k4opt import event_files
+from k4opt import event_files, hashing, xrootd
 from k4opt.event_files import EventFile, EventFilesError, copy_events, find, listed, parts
 from k4opt.problem.stages import executors
 from k4opt.program import ProgramError
@@ -29,7 +29,10 @@ COMPACT = "/cvmfs/somewhere/ALLEGRO_o1_v03.xml"
         ("$DATA/a.root", "variables are not replaced here"),
         ("a/**/b.root", "a pattern stands for files of one directory"),
         ("a/*/b.root", "a pattern stands for files of one directory"),
-        ("root://eospublic.cern.ch//eos/a.root", "is a URL; give the path of a mounted file"),
+        ("https://cern.ch/a.root", "must be a path or a root:// URL"),
+        ("root://eospublic.cern.ch/eos/a.root", "must be root://SERVER//PATH, with two slashes"),
+        ("root://eospublic.cern.ch//eos/*/a.root", "a pattern stands for files of one directory"),
+        ("root://eospublic.cern.ch//eos/a", "is no EDM4hep file"),
     ],
 )
 def test_what_names_no_files_is_refused(files: object, message: str) -> None:
@@ -110,7 +113,7 @@ def test_a_copy_that_fails_names_the_file(tmp_path: Path) -> None:
     copy_events([(good, 1, 2), (bad, 0, 1)], tmp_path / "copy.root")
     assert json.loads((tmp_path / "copy.root").read_text())["events"] == [[2], [3]]
     written(bad, [3], crash=True)
-    with pytest.raises(EventFilesError, match=r"bad\.root to .* failed: .* by SIGSEGV"):
+    with pytest.raises(EventFilesError, match=r"bad\.root to .* failed: .* SIGSEGV \(the file"):
         copy_events([(good, 1, 2), (bad, 0, 1)], tmp_path / "again.root")
 
 
@@ -123,6 +126,30 @@ def test_files_of_other_collections_are_refused(tmp_path: Path) -> None:
     empty = written(tmp_path / "c.root")
     with pytest.raises(EventFilesError, match=r"c\.root holds no events"):
         find([file, empty], 2)
+
+
+@pytest.mark.usefixtures("podio")
+def test_a_pattern_of_a_server_stands_for_its_files(tmp_path: Path) -> None:
+    files = [written(tmp_path / f"b_{i}.root", [i]) for i in (2, 1)]
+    at = f"root://there/{tmp_path}"
+    found = listed([f"{at}/b_*.root"], lambda text: pytest.fail("no path of this machine"))
+    assert found == [f"{at}/b_1.root", f"{at}/b_2.root"]
+    assert find(found, 2) == [EventFile(url, 1) for url in found]
+    for url, message in (
+        (f"{at}/c.root", "c.root: No such file or directory"),
+        (f"{at}/c_*.root", "no file matches root://there//"),
+        ("root://there//none/*.root", "root://there//none: No such file or directory"),
+        (f"root://gone/{tmp_path}/b_1.root", r"b_1.root: \[FATAL\] Connection error"),
+    ):
+        with pytest.raises(EventFilesError, match=message):
+            listed([url], Path)
+    assert hashing.file_identity(found[1]) == hashing.file_identity(files[0])
+
+
+def test_a_stack_without_xrootd_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", "/nonexistent")
+    with pytest.raises(OSError, match=r"xrdfs cannot be started .* environment set up"):
+        xrootd.version("root://there//a.root")
 
 
 def test_the_detector_is_found_in_what_ddsim_writes() -> None:

@@ -63,6 +63,7 @@ from k4opt.problem._scans import named
 from k4opt.problem.errors import ProblemConfigError
 from k4opt.problem.models import ProblemSpec, Sample, Stage
 from k4opt.problem.stages import executors
+from k4opt.xrootd import is_url
 
 REPLICATES = 2**31 - 1
 """How many replicates a candidate has (0 to ``REPLICATES - 1``), and the modulus of the seeds:
@@ -205,7 +206,8 @@ def _held_in(sample: Sample) -> list[str]:
     file; none for the particle gun's."""
     read = from_files(sample)
     if read is not None:
-        return [posixpath.normpath(text) for text in event_files.texts(sample.stages[read].options)]
+        written = event_files.texts(sample.stages[read].options)
+        return [text if is_url(text) else posixpath.normpath(text) for text in written]
     generation = sample.stages.get("generation")
     if generation is None or generation.file is None:
         return []

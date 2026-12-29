@@ -356,3 +356,21 @@ def test_the_command_line_finds_the_events_and_names_a_file_that_is_not_there(
     assert main([*argv, str(tmp_path / "b")], stdout=said, stderr=said) == 1
     assert "samples.zbb.simulation.files: " in said.getvalue()
     assert "events: No such file or directory" in said.getvalue()
+
+
+def test_events_of_a_server_are_those_of_its_files(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PYTEST_FAKE_XRDCP", str(tmp_path / "read"))
+    edit(workspace, zbb={"files": f"root://there/{workspace}/events/zbb_*.root"})
+    path = study(workspace, inner=True, optimization=OPTIMIZATION | {"objectives": [SCORE]})
+    output = tmp_path / "s"
+    optimize(load_study(path), output, workers=2)
+    assert measured(summary(output / "trial-000002")) == (3, 5, 3)
+    assert measured(summary(output / "inner/trial-000002/trial-000001")) == (0, 2, 3)
+    # each file is read whole once, to identify it, however many candidates and workers there are
+    names = sorted(Path(url).name for url in (tmp_path / "read").read_text().split())
+    assert names == ["zbb_0.root", "zbb_1.root"]
+    write(workspace / "events" / "zbb_0.root", 50, 4, compact=MINI_COMPACT)
+    with pytest.raises(OptimizationError, match=r"zbb_0\.root is not the file"):
+        optimize(load_study(path), output, resume=True)

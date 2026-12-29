@@ -26,6 +26,7 @@ from k4opt.optimization.errors import OptimizationError
 from k4opt.problem.plan import read_stages
 from k4opt.problem.stages import plan_stages
 from k4opt.problem.statistics import block, from_files
+from k4opt.xrootd import Place
 
 _PACKED = {".gz": gzip, ".bz2": bz2, ".xz": lzma}
 _TEXT = (".hepmc", ".hepmc3")
@@ -64,7 +65,7 @@ def find_events(
     found: dict[str, list[EventFile]] = {}
     if root is None:
         return found
-    looked: dict[tuple[tuple[Path, ...], int], list[EventFile]] = {}
+    looked: dict[tuple[tuple[Place, ...], int], list[EventFile]] = {}
     for name, sample in study.problem.samples.items():
         size = block(study.problem, name, study.statistics)
         given = {stage for each, _, stage in (s.partition("/") for s in supplied) if each == name}

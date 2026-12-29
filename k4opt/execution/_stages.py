@@ -74,6 +74,7 @@ from k4opt.problem.stages import (
 )
 from k4opt.xmlio import Location, identity, parse
 from k4opt.xmlio import locate as locate_value
+from k4opt.xrootd import Place
 
 
 def _primaries(context: StageContext, given: Path | None) -> tuple[Json, Path | None]:
@@ -267,7 +268,7 @@ class _Runner:
     ) = None
     cpus: Callable[[Stage], int] = lambda stage: 1
     collections: Callable[[Stage, Catalog], list[str] | None] = lambda stage, catalog: None
-    files: Callable[[StageContext, Stage], dict[str, Path]] = lambda context, stage: {}
+    files: Callable[[StageContext, Stage], Mapping[str, Place]] = lambda context, stage: {}
     root: Callable[[StageContext, Stage], Path | None] = lambda context, stage: None
 
 
@@ -285,7 +286,7 @@ def _check_files(context: StageContext, provided: Collection[str]) -> None:
         raise EvaluationContractError(f"{context.where(name)}.files: {exc}") from None
 
 
-def _event_files(context: StageContext, stage: Stage) -> dict[str, Path]:
+def _event_files(context: StageContext, stage: Stage) -> dict[str, Place]:
     files = context.event_files or ()
     return {f"files[{index}]": files[index].path for index, _, _ in context.read_from(stage.type)}
 
@@ -529,7 +530,7 @@ def check_stages(context: StageContext, *targets: str, provided: Collection[str]
 
 def input_files(
     context: StageContext, *targets: str, provided: Collection[str] = ()
-) -> dict[str, Path]:
+) -> dict[str, Place]:
     """Every file the problem names that the stages of ``targets`` read, by where it is named.
 
     ``samples.<sample>.<stage>.file`` for a stage given as a file, ``….files[<n>]`` for each file
@@ -539,7 +540,7 @@ def input_files(
     they need, read none: the caller supplies their files.
     """
     files = {name: path for name, path in context.files().items() if name not in provided}
-    named: dict[str, Path] = {}
+    named: dict[str, Place] = {}
     for name, _ in graph(targets, {*provided, *files, *context.leaves()}):
         stage = context.stages.get(name)  # each one is defined once check_stages() passed
         if name in files:

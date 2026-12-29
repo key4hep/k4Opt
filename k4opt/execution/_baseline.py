@@ -37,7 +37,7 @@ from k4opt.execution._stages import Resolved
 from k4opt.execution._work import content
 from k4opt.execution.errors import ChangedError, ProvenanceError, RunError, as_loss
 from k4opt.frozen import FrozenMap, Json, freeze, thaw
-from k4opt.hashing import readable_identity, sha256_of
+from k4opt.hashing import file_identity, readable_identity, sha256_of
 from k4opt.problem.candidate import Configuration
 from k4opt.problem.models import ProblemSpec, ResolvedProblem
 from k4opt.program import identify
@@ -46,6 +46,7 @@ from k4opt.revision import code_identity, code_unchanged, stage_fingerprint
 from k4opt.software import Build, Footprint, Software, SoftwareError, System, compared_variables
 from k4opt.software.observe import changed_inputs, changes, load
 from k4opt.usercode import changed_code, source_of
+from k4opt.xrootd import Place
 
 
 def check_code() -> None:
@@ -85,12 +86,12 @@ class Baseline:
     def __init__(
         self,
         problem: ResolvedProblem,
-        files: Mapping[str, tuple[Path, Mapping[str, Json] | None]],
+        files: Mapping[str, tuple[Place, Mapping[str, Json] | None]],
         externals: Mapping[str, Json],
         taken: Mapping[str, Mapping[str, Json]],
         process: Mapping[str, Json],
         classes: Mapping[str, type] | None = None,
-        listed: Callable[[], Mapping[str, Path]] | None = None,
+        listed: Callable[[], Mapping[str, Place]] | None = None,
         edits: tuple[Resolved, ...] = (),
     ) -> None:
         self.problem = problem
@@ -133,7 +134,7 @@ class Baseline:
         cls,
         problem: ResolvedProblem,
         binding: _Binding,
-        named: Mapping[str, Path] | Callable[[], Mapping[str, Path]],
+        named: Mapping[str, Place] | Callable[[], Mapping[str, Place]],
     ) -> Baseline:
         """What a session of ``problem``, bound as ``binding``, evaluates with, taken now;
         ``named`` are the files its stages read, by where they are named, or what lists them as
@@ -625,15 +626,13 @@ def _described(identity: Mapping[str, Json] | None) -> str:
     return f"{identity['bytes']} bytes, SHA-256 {str(identity['sha256'])[:12]}"
 
 
-def _identity_now(file: Path, label: str) -> dict[str, Json] | None:
+def _identity_now(file: Place, label: str) -> dict[str, Json] | None:
     """The size and SHA-256 of ``file`` now, ``None`` if it is not there (or is no file): what
     changed. Raises :class:`~k4opt.execution.errors.InfrastructureLossError` where the filesystem
     fails to say (an I/O error, a stale handle, a permission that went with a token), which says
     nothing about the file, nor about the candidate being evaluated."""
     try:
-        status = os.stat(file)
-        stat = (status.st_size, status.st_mtime_ns, status.st_ctime_ns, status.st_ino)
-        return {"bytes": status.st_size, "sha256": sha256_of(file, stat)}
+        return file_identity(file)
     except OSError as exc:
         if not is_io_failure(exc):
             return None
