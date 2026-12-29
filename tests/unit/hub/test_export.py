@@ -618,6 +618,22 @@ def test_the_yaml_of_events_that_exist_names_their_files(stage: dict[str, Any]) 
     assert parse_problem(doc | yaml.safe_load(entry["yaml"])).samples == spec.samples
 
 
+def test_one_file_read_as_two_stages_is_two_samples() -> None:
+    keys = set()
+    for stage in ("simulation", "reconstruction"):
+        doc: dict[str, Any] = document()
+        ((name, evaluator),) = doc["evaluators"].items()
+        evaluator["stage"] = stage
+        cut = {"type": "continuous", "default": 1, "targets": {"evaluators": {name: "cut"}}}
+        doc |= {
+            "samples": {"zbb": {stage: {"files": "/data/zbb.root"}}},
+            "parameters": {"cut": cut},
+        }
+        (entry,), _ = samples_of(parse_problem(doc))
+        keys.add(entry["key"])
+    assert len(keys) == 2  # each with the YAML of its stage
+
+
 def test_events_of_a_file_need_not_be_there(make: Make) -> None:
     text = """
 zh:

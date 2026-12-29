@@ -18,7 +18,14 @@ import yaml
 
 from k4opt.cli import main
 from k4opt.execution import RunError, _where
-from k4opt.optimization import OptimizationError, evaluate, load_results, load_study, optimize
+from k4opt.optimization import (
+    OptimizationError,
+    _events,
+    evaluate,
+    load_results,
+    load_study,
+    optimize,
+)
 from k4opt.optimization._evaluate import preview
 from k4opt.problem import CandidateError, parse_problem
 from k4opt.record import RecordError
@@ -147,10 +154,17 @@ def test_each_replicate_reads_the_events_after_those_of_the_one_before(
         evaluate(one, tmp_path / "4", replicate=4)
 
 
-@pytest.mark.parametrize("workers", ["inline", 2])
+@pytest.mark.parametrize(
+    ("workers", "stage"), [("inline", "simulation"), (2, "simulation"), (2, "reconstruction")]
+)
 def test_the_levels_of_a_study_and_its_check_read_other_events(
-    workspace: Path, tmp_path: Path, workers: Any
+    workspace: Path, tmp_path: Path, workers: Any, stage: str
 ) -> None:
+    if stage == "reconstruction":  # nothing is simulated, and no job of k4run is named
+        problem = yaml.safe_load((workspace / "problem.yaml").read_text())
+        problem["samples"] = {"zbb": {stage: {"files": "events/zbb_*.root"}}}
+        (workspace / "problem.yaml").write_text(yaml.safe_dump(problem, sort_keys=False))
+        (workspace / "which.py").write_text(EVALUATOR.replace('"simulation"', f'"{stage}"'))
     path = study(workspace, inner=True, optimization=OPTIMIZATION | {"objectives": [SCORE]})
     output = tmp_path / "s"
     results = optimize(load_study(path), output, workers=workers)
@@ -159,7 +173,7 @@ def test_the_levels_of_a_study_and_its_check_read_other_events(
         assert measured(summary(output / f"trial-{number:06d}")) == (3, 5, 3)
         assert measured(summary(output / f"inner/trial-{number:06d}/trial-000001")) == (0, 2, 3)
     # the events of a level are copied once, whatever reads them
-    assert len(list(output.glob("**/simulation/attempts/*/events.edm4hep.root"))) == 2
+    assert len(list(output.glob(f"**/{stage}/attempts/*/events.edm4hep.root"))) == 2
     load_results(output)  # each record holds up
 
     said, err, check = io.StringIO(), io.StringIO(), workspace / "check.yaml"
@@ -225,6 +239,23 @@ def test_a_file_that_cannot_be_read_stops_a_study_before_it_starts(
     with pytest.raises(OptimizationError, match=r"zbb\.simulation\.files: .*zbb_0\.root cannot be"):
         optimize(load_study(path), tmp_path / "s")
     assert not (tmp_path / "s").exists()
+
+
+def test_a_file_replaced_after_its_events_were_counted_stops_the_study(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    find = _events.find
+
+    def late(*asked: Any) -> Any:
+        found = find(*asked)
+        write(workspace / "events" / "zbb_0.root", 50, 6, compact=MINI_COMPACT)
+        return found
+
+    monkeypatch.setattr(_events, "find", late)
+    # replicate 1 would read events 0 to 3 of the next file, and a check of it, which counts six
+    # events in this one, 2 to 5 of that
+    with pytest.raises(RunError, match=r"zbb_0\.root changed while the session opened"):
+        evaluate(load_study(study(workspace, events=4)), tmp_path / "a", replicate=1)
 
 
 def test_samples_that_share_files_share_no_events_of_different_replicates(

@@ -18,12 +18,13 @@ import resource
 import subprocess
 import sys
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from k4opt.errors import K4OptError
 from k4opt.frozen import Json
+from k4opt.hashing import Stat, stat_of
 from k4opt.program import ProgramError, Settable, ended, peak
 
 FILES = "files"
@@ -41,11 +42,14 @@ class EventFilesError(K4OptError):
 @dataclass(frozen=True, slots=True)
 class EventFile:
     """A file of a sample's events: where it is, how many ``events`` it holds, and the path of the
-    ``compact`` file of the detector it was simulated with, ``None`` if it does not say."""
+    ``compact`` file of the detector it was simulated with, ``None`` if it does not say. ``stat`` is
+    its :data:`~k4opt.hashing.Stat` before it was opened, by which a session tells whether the file
+    it identifies is the one that was looked into (``None``: not known)."""
 
     path: Path
     events: int
     compact: str | None = None
+    stat: Stat | None = field(default=None, compare=False)
 
 
 def texts(options: Mapping[str, Json]) -> tuple[str, ...]:
@@ -154,7 +158,9 @@ def find(paths: Sequence[Path], enough: int) -> list[EventFile]:
                 f"{path} and {paths[0]} do not hold the same collections: only one of them has "
                 f"{', '.join(sorted(others))}"
             )
-        found.append(EventFile(path, each["events"], each["compact"]))
+        size, mtime, ctime, inode = each["stat"]
+        stat = (size, mtime, ctime, inode)
+        found.append(EventFile(path, each["events"], each["compact"], stat))
     if failed and len(found) < len(paths) and sum(file.events for file in found) < enough:
         raise EventFilesError(f"{paths[len(found)]} cannot be read: {failed}")
     return found
@@ -230,7 +236,8 @@ def _look(paths: Sequence[str], enough: int) -> Iterator[dict[str, Any]]:
     held = 0
     for path in paths:
         try:
-            answer = _opened(path)
+            stat = stat_of(path, strict=True)
+            answer = {**_opened(path), "stat": stat}
         except Exception as exc:  # the C++ reader's exceptions share no narrower type
             answer = {"error": f"cannot be read: {type(exc).__name__}: {exc}"}
         yield answer

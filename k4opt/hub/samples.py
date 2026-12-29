@@ -57,6 +57,8 @@ def samples_of(spec: ProblemSpec) -> tuple[list[Entry], list[Entry]]:
 def _entry(name: str, points: list[Sample], varied: list[str]) -> Entry:
     """The entry of the samples ``points``, whose settings ``varied`` a parameter sets."""
     fired = [*sorted(json.dumps(events_of(point), sort_keys=True) for point in points), *varied]
+    if source := from_files(points[0]):  # a file may hold both the hits and what is made of them
+        fired.append(source)
     settings = _settings(points) + [{"name": n, "unit": None, "values": []} for n in varied]
     return {
         # follows from what is fired, as the seeds do, so that a link holds until that changes
