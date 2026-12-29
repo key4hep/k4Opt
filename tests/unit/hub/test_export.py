@@ -16,11 +16,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from k4opt.cli import build_parser, main
 from k4opt.hub.checkout import Hub, HubError, open_hub
 from k4opt.hub.samples import samples_of
 from k4opt.problem import parse_problem
+from k4opt.problem.statistics import stage_seed
 from tests.support.problems import document
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -556,7 +558,8 @@ def test_the_same_photons_simulated_and_reconstructed_otherwise_are_one_entry() 
     light["reconstruction"] = {"options": "run.py"}
     next(iter(doc["evaluators"].values()))["stage"] = "reconstruction"
     (other,), _ = samples_of(parse_problem(doc))
-    assert one == other  # what follows the simulation is the detector's
+    # what follows the simulation is the detector's; the gun stays as written, which its seeds need
+    assert other == one | {"yaml": one["yaml"].replace("energy:", "momentum:")}
     assert one["title"] == "Photons, 10 GeV"
     assert (
         one["yaml"]
@@ -570,6 +573,48 @@ def test_the_same_photons_simulated_and_reconstructed_otherwise_are_one_entry() 
     simulation: {}
 """
     )
+
+
+@pytest.mark.parametrize("particles", [["gamma", "pi+"], ["pi+", "gamma"], ["gamma"]])
+def test_the_yaml_of_a_scan_with_photons_keeps_its_momentum_and_seeds(particles: list[str]) -> None:
+    doc: dict[str, Any] = document()
+    angles = {"theta": [85, 95], "phi": [0, 360], "unit": "deg"}
+    gun = {
+        "particle": {"values": particles},
+        "momentum": {"value": 10, "unit": "GeV"},
+        "direction": {"distribution": "uniform", **angles},
+    }
+    doc["samples"] = {"mixed": {"generation": gun, "simulation": {}}}
+    spec = parse_problem(doc)
+    (entry,), _ = samples_of(spec)
+    assert entry["particles"] == particles
+    shown = "energy" if particles == ["gamma"] else "momentum"
+    assert {"name": shown, "unit": "GeV", "values": [10]} in entry["settings"]
+    again = parse_problem(doc | yaml.safe_load(entry["yaml"]))
+    seeds = [
+        [stage_seed(1, sample, "simulation") for sample in each.samples.values()]
+        for each in (spec, again)
+    ]
+    assert seeds[0] == seeds[1]
+
+
+@pytest.mark.parametrize(
+    "stage",
+    [
+        {"reconstruction": {"files": "events/zbb.root"}},
+        {"reconstruction": {"files": ["/data/a.root", "/data/b.root"]}},
+        {"simulation": {"files": "/data/zbb_*.root"}},
+    ],
+)
+def test_the_yaml_of_events_that_exist_names_their_files(stage: dict[str, Any]) -> None:
+    doc: dict[str, Any] = document()
+    ((name, evaluator),) = doc["evaluators"].items()
+    evaluator["stage"] = next(iter(stage))
+    cut = {"type": "continuous", "default": 1, "targets": {"evaluators": {name: "cut"}}}
+    doc |= {"samples": {"zbb": stage}, "parameters": {"cut": cut}}
+    spec = parse_problem(doc)
+    (entry,), _ = samples_of(spec)
+    assert parse_problem(doc | yaml.safe_load(entry["yaml"])).samples == spec.samples
 
 
 def test_events_of_a_file_need_not_be_there(make: Make) -> None:

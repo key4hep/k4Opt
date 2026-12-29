@@ -20,6 +20,7 @@ from k4opt.problem import (
     events_of,
     settings_of,
 )
+from k4opt.problem.statistics import from_files
 
 _PARTICLES = {
     "gamma": "photons", "e-": "electrons", "e+": "positrons", "mu-": "muons", "mu+": "antimuons",
@@ -56,9 +57,10 @@ def samples_of(spec: ProblemSpec) -> tuple[list[Entry], list[Entry]]:
 
 def _entry(name: str, points: list[Sample], varied: list[str]) -> Entry:
     """The entry of the samples ``points``, whose settings ``varied`` a parameter sets."""
-    points = [_photons(point) for point in points]
-    fired = [*sorted(json.dumps(events_of(point), sort_keys=True) for point in points), *varied]
-    settings = _settings(points) + [{"name": n, "unit": None, "values": []} for n in varied]
+    shown = [_photons(point) for point in points] if _only_photons(points) else points
+    fired = [*sorted(json.dumps(events_of(point), sort_keys=True) for point in shown), *varied]
+    unset: list[Entry] = [{"name": n, "unit": None, "values": []} for n in varied]
+    settings = _settings(shown) + unset
     return {
         # follows from what is fired, so that a link holds until that changes
         "key": f"samples/{hashlib.sha256(json.dumps(fired).encode()).hexdigest()[:10]}",
@@ -66,15 +68,19 @@ def _entry(name: str, points: list[Sample], varied: list[str]) -> Entry:
         "about": _about(settings),
         "particles": next((s["values"] for s in settings if s["name"] == "particle"), []),
         "settings": settings,
-        "yaml": _yaml(name, points, settings),
+        # as the problem writes the gun: its seeds follow from that
+        "yaml": _yaml(name, points, _settings(points) + unset),
     }
 
 
+def _only_photons(points: list[Sample]) -> bool:
+    guns = [point.stages.get("generation") for point in points]
+    return all(gun is not None and gun.options.get("particle") == "gamma" for gun in guns)
+
+
 def _photons(sample: Sample) -> Sample:
-    """``sample`` with the ``momentum`` of a photon called its ``energy``, which it is."""
-    generation = sample.stages.get("generation")
-    if generation is None or generation.options.get("particle") != "gamma":
-        return sample
+    """``sample`` with the ``momentum`` of its photons called their ``energy``, which it is."""
+    generation = sample.stages["generation"]
     gun = {"energy" if k == "momentum" else k: v for k, v in generation.options.items()}
     return replace(sample, stages={**sample.stages, "generation": replace(generation, options=gun)})
 
@@ -171,8 +177,8 @@ def _yaml(name: str, points: list[Sample], settings: list[Entry]) -> str:
     """The sample as a problem may write it, the values of a scan in lists, without a
     reconstruction that runs: that is the detector's."""
     data: dict[str, Any] = points[0].to_dict()
-    if "executor" in data.get("reconstruction", {}):
-        del data["reconstruction"]
+    if from_files(points[0]) != "reconstruction":
+        data.pop("reconstruction", None)
     if len(points) > 1 or name != points[0].name:
         data.pop("title", None)  # that of one point
         gun = data["generation"]
