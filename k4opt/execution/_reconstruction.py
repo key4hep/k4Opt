@@ -15,7 +15,6 @@ import json
 import shutil
 import tempfile
 from collections.abc import Collection, Mapping
-from dataclasses import replace
 from pathlib import Path
 
 from k4opt import k4run
@@ -28,7 +27,7 @@ from k4opt.frozen import Json, thaw
 from k4opt.hashing import readable_identity
 from k4opt.problem.candidate import configure
 from k4opt.problem.models import Domain, FileDestination, ProblemSpec, Stage, StageDestination
-from k4opt.problem.statistics import probing, stage_seed
+from k4opt.problem.statistics import probing, realize
 
 
 def _variable_hint(context: StageContext, value: str) -> str:
@@ -293,7 +292,7 @@ def _variants(
     assert context.sample is not None
     if not reaching:  # seeded as when it runs: k4opt gives every reconstruction a seed
         written = spec.samples[context.sample].stages["reconstruction"]
-        return [("", replace(written, seed=stage_seed(0, context.sample, written.type)))]
+        return [("", realize(written, spec, context.sample, probing(spec)))]
     if len(first) < len(spec.parameters):
         return []
 

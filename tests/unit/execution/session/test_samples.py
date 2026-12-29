@@ -350,8 +350,8 @@ def test_each_sample_is_simulated_once_on_the_one_geometry_and_measured_on_its_o
     assert list(record.evaluations) == ["gamma/test.cell_count", "pion/test.cell_count"]
     gamma, pion = record.records
     # each the seed of its own sample's simulation, derived from the study's
-    assert gamma.request.seed == stage_seed(SEED, "gamma", "simulation")
-    assert pion.request.seed == stage_seed(SEED, "pion", "simulation")
+    assert gamma.request.seed == stage_seed(SEED, session.spec.samples["gamma"], "simulation")
+    assert pion.request.seed == stage_seed(SEED, session.spec.samples["pion"], "simulation")
     assert gamma.request.inputs["simulation"] != pion.request.inputs["simulation"]
     summary = outcome.summary
     assert list(summary["samples"]) == ["gamma", "pion"]  # type: ignore[call-overload]
@@ -502,25 +502,23 @@ def test_a_file_that_changes_while_the_second_sample_runs_leaves_no_record(
         assert (tmp_path / "a" / "samples" / sample / "simulation").is_dir()
 
 
-def test_samples_with_identical_stages_are_a_warning_and_each_simulated_on_its_own_events(
+def test_samples_with_identical_stages_are_a_warning_and_simulated_once(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     doc = yaml.safe_load(problem_file.read_text())
     two_samples(problem_file, **doc["samples"]["gamma"])
     session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
     assert (
-        "samples gamma and pion have identical stages: each is made from seeds of its own, so "
-        "they measure the same conditions on other events" in session.warnings
+        "samples gamma and pion have identical stages: they measure the same events, "
+        "not independent ones" in session.warnings
     )
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
-    # each sample's seed is its own (the study's seed and its name): two simulations
-    assert len(fake.calls) == 2
+    assert len(fake.calls) == 1
     assert outcome.candidate.status == "valid"
     samples = outcome.summary["samples"]  # type: ignore[index]
     gamma, pion = (samples[name]["stages"]["simulation"] for name in ("gamma", "pion"))
-    assert "reused" not in pion
-    assert gamma["definition"]["seed"] != pion["definition"]["seed"]
-    assert gamma["signature"]["sha256"] != pion["signature"]["sha256"]
+    assert "reused" not in gamma and "reused" in pion
+    assert gamma["signature"]["sha256"] == pion["signature"]["sha256"]
 
 
 def test_samples_alike_but_for_the_parameter_that_sets_an_option_are_no_warning(
@@ -543,8 +541,8 @@ def test_samples_alike_but_for_the_parameter_that_sets_an_option_are_no_warning(
     problem_file.write_text(yaml.safe_dump(doc))
     session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
     assert (
-        "samples gamma and pion have identical stages: each is made from seeds of its own, so "
-        "they measure the same conditions on other events" in session.warnings
+        "samples gamma and pion have identical stages: they measure the same events, "
+        "not independent ones" in session.warnings
     )
 
 
@@ -651,7 +649,10 @@ def test_each_item_of_a_role_holds_what_its_task_made_and_the_sample_it_is_of(
     ]
     upstream = outcome.candidate.record("zz/test.yields")
     assert zz.measurements == upstream.result.measurements
-    assert (zz.events, zz.seed) == (EVENTS, stage_seed(SEED, "zz", "simulation"))
+    assert (zz.events, zz.seed) == (
+        EVENTS,
+        stage_seed(SEED, session.spec.samples["zz"], "simulation"),
+    )
     assert zz.properties == {"cross_section": {"value": 1360, "unit": "fb"}}
     assert zz.settings == {"min_energy": 0.0}  # as it received them
     histogram = zz.artifacts["histogram"]
@@ -827,7 +828,7 @@ def test_an_invalid_input_blocks_a_combined_evaluator_and_an_empty_background_is
 
     class Invalid(yields()):  # type: ignore[misc]
         def evaluate(self) -> Any:
-            if self.seed == stage_seed(SEED, "ww", "simulation"):  # ww
+            if self.seed == stage_seed(SEED, session.spec.samples["ww"], "simulation"):  # ww
                 self.invalid("too few events selected")
             return super().evaluate()
 
@@ -948,7 +949,7 @@ def test_a_role_that_reads_a_stage_gets_its_file_hashed_once(
         "zz/simulation",
         "simulation",
         None,
-        (EVENTS, stage_seed(SEED, "zz", "simulation")),
+        (EVENTS, stage_seed(SEED, session.spec.samples["zz"], "simulation")),
     )
     events = zz.artifacts["simulation"]
     assert events.ref == "zz/simulation#events"

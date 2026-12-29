@@ -23,7 +23,7 @@ running anything and without the Key4hep stack.
 | `authors` | no | A list of names, without e-mail addresses. |
 | `problem` | yes | The problem file, relative to the [workspace root](workspaces.md), or absolute. |
 | `fixed` | no | Parameter → value held for every candidate. |
-| `seed` | when a stage draws random numbers | The evaluation seed, a non-negative integer. Each stage's seed is derived from it, the sample name and the stage. |
+| `seed` | when a stage draws random numbers | The evaluation seed, a non-negative integer. Each stage's seed is derived from it, the sample's particle gun or file, and the stage. |
 | `events` | for every simulated sample | Sample → number of events every candidate is evaluated on. |
 | `optimization` | no | What to search ([below](#optimization)). Without it, the study is a single candidate, run with `k4opt evaluate`. |
 | `check` | no | Written by [`k4opt study check`](../guides/nested-optimization.md): the replicate to evaluate, and what it must be measured by. |

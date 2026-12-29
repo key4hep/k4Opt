@@ -12,6 +12,8 @@ output, so one output serves both.
 What this means in practice:
 
 - **Several evaluators on one sample** read the same simulation.
+- **Samples that differ only in the reconstruction** share one simulation, if they have the same
+  number of events. `k4opt explain` still counts one for each.
 - **Candidates that differ only in the reconstruction or an evaluator setting** share one
   simulation. A grid of 4 cell sizes × 3 Pandora thresholds runs 4 simulations and 12
   reconstructions; a nested study tuning the reconstruction for each geometry shares one

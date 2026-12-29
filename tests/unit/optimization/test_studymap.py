@@ -19,7 +19,7 @@ from k4opt.optimization.studymap import StudyMap, planned_runs, study_map
 from k4opt.problem import ProblemSpec, Statistics, parse_problem
 from k4opt.problem.plan import judged_plan
 from k4opt.problem.statistics import stage_seed
-from tests.support.problems import SEED
+from tests.support.problems import GAMMA, SEED
 from tests.support.studies import nested_study, offline, optimize_problem
 from tests.unit.visualization.conftest import (
     example_optimization,
@@ -359,4 +359,4 @@ def test_a_stage_has_the_events_and_seed_its_level_s_trials_ran_with(
         ran = record["samples"]["gamma"]["stages"]["simulation"]["definition"]
         node = map_.node(f"{level}/gamma/simulation")
         assert (node.events, node.seed) == (ran["events"], ran["seed"])
-        assert ran["seed"] == stage_seed(SEED, "gamma", "simulation", map_.levels[level].replicate)
+        assert ran["seed"] == stage_seed(SEED, GAMMA, "simulation", map_.levels[level].replicate)

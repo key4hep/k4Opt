@@ -85,7 +85,6 @@ from k4opt.problem.plan import (
     rejecting,
     stage_task,
 )
-from k4opt.problem.statistics import seeded
 from k4opt.usercode import class_name, source_of
 from k4opt.workspace import check_belongs, check_reference
 
@@ -198,8 +197,8 @@ def _identical(spec: ProblemSpec, evaluators: Sequence[_Bound]) -> tuple[str, ..
     """A warning for each binding that binds an implementation as an earlier one does on the same
     sample, or on the candidate: with the same settings (their defaults filled in), collections
     and roles, it measures the same twice. And one for each sample whose stages are those of an
-    earlier one: it simulates the same conditions again, on events of its own (each sample's
-    seeds are its own, :func:`~k4opt.problem.statistics.stage_seed`), or reads the same files."""
+    earlier one: it reads the same files, or simulates with the same seeds
+    (:func:`~k4opt.problem.statistics.stage_seed`)."""
     keys = {
         bound.entry.binding: (
             bound.implementation,
@@ -251,12 +250,9 @@ def _identical(spec: ProblemSpec, evaluators: Sequence[_Bound]) -> tuple[str, ..
         )
         stages = (tuple(sample.stages.items()), tuple(set_by))
         if stages in first:
-            alike = f"samples {first[stages]} and {name} have identical stages"
             warnings[
-                f"{alike}: each is made from seeds of its own, so they measure the same "
-                "conditions on other events"
-                if seeded(sample)
-                else f"{alike}: they read the same files and measure the same events"
+                f"samples {first[stages]} and {name} have identical stages: they measure the same "
+                "events, not independent ones"
             ] = None
         else:
             first[stages] = name

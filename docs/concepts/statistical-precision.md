@@ -7,8 +7,9 @@ uncertainties mean when candidates are compared, and what they do not cover.
 ## Events and seeds
 
 A study sets how many events of each sample every candidate is evaluated on (`events`) and the
-evaluation `seed`. The seed of each stage is derived from it and from the sample's name, the same
-on every machine and whatever the order in which trials run. Every candidate of a study is
+evaluation `seed`. The seed of each stage is derived from it and from the sample's particle gun or
+file, as the problem writes them, the same on every machine and whatever the order in which trials
+run. The name of the sample plays no part, so you can rename it. Every candidate of a study is
 therefore evaluated with the same random seeds. Each event of a simulation has its own, made of
 the stage's seed and the event's number, so a particle gun shoots the same particles, event by
 event, whatever a candidate changes.
@@ -43,6 +44,22 @@ that is not there underestimates it. To estimate a difference with its proper un
 compare the candidates event by event (the mean and standard error of the per-event
 differences), or estimate the covariance. k4Opt reports each candidate's own uncertainty; per-event
 values for such a comparison can be written by an evaluator as an artifact.
+
+## Samples with the same particles
+
+Two samples with the same particle gun, or the same event file, get the same particles, event by
+event. Use this to compare two physics lists, or two reconstructions, on the same particles: the
+difference is more precise. Their results are correlated, so do not combine them as if they were
+independent. Two samples whose guns differ only in a value that parameters set, such as their
+energies, are correlated too.
+
+For independent events of one gun, for example to calibrate on one part and to measure on the other,
+use one larger sample and split it in the evaluator.
+
+Write the gun the same way in both samples: `10 GeV` and `10000 MeV` give different particles.
+
+If the samples also have the same `simulation` and number of events, k4Opt
+[simulates them once](reuse.md).
 
 ## Choosing the number of events
 
