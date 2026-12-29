@@ -174,6 +174,8 @@ def find(paths: Sequence[Path], enough: int) -> list[EventFile]:
         found.append(EventFile(path, each["events"], tuple(each["compacts"]), stat))
     if failed and len(found) < len(paths) and sum(file.events for file in found) < enough:
         raise EventFilesError(f"{paths[len(found)]} cannot be read: {failed}")
+    if failed:
+        raise EventFilesError(f"after {found[-1].path} was read, {failed}")
     return found
 
 
@@ -185,8 +187,8 @@ def copy_events(files: Sequence[tuple[Path, int, int]], output: Path) -> int | N
     parts = [(str(path), first, stop) for path, first, stop in files]
     said, failed = _apart(_copy, parts=parts, output=str(output))
     if failed:
-        if not said:
-            raise EventFilesError(failed)
+        if not said or "reading" not in said[-1]:  # before the first file, or after the last
+            raise EventFilesError(f"writing {output} failed: {failed}")
         raise EventFilesError(
             f"copying from {said[-1]['reading']} to {output} failed: {failed}. If the first is "
             "damaged, replace it and start a new study, with --reuse to keep what this one has "

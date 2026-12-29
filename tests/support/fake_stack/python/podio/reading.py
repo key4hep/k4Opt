@@ -8,6 +8,7 @@ k4opt's own reading of a stage's output hanging, after the program the stage ran
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import signal
@@ -62,12 +63,14 @@ class Reader:
     may also say the ``compact`` file of its detector, or those of its ``runs`` (``None``: a run
     that does not say), and the ``others`` collections it holds, or,
     to try what a reader does with one it cannot read, that opening it crashes the process
-    (``crash``)."""
+    (``crash``), or that the process crashes as it ends (``crash_late``)."""
 
     def __init__(self, path: str) -> None:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
         if data.get("crash"):
             os.kill(os.getpid(), signal.SIGSEGV)
+        if data.get("crash_late"):
+            atexit.register(os.kill, os.getpid(), signal.SIGSEGV)
         self.events = [Event(cells, tuple(data.get("others", ()))) for cells in data["events"]]
         said = data.get("runs", [data["compact"]] if "compact" in data else [])
         self.runs = [Run(compact) for compact in said]

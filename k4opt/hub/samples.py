@@ -8,8 +8,6 @@ import json
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-import yaml
-
 from k4opt.hub.checkout import Entry
 from k4opt.problem import (
     ProblemSpec,
@@ -21,6 +19,7 @@ from k4opt.problem import (
     settings_of,
 )
 from k4opt.problem.statistics import from_files
+from k4opt.yamlio import flow
 
 _PARTICLES = {
     "gamma": "photons", "e-": "electrons", "e+": "positrons", "mu-": "muons", "mu+": "antimuons",
@@ -181,25 +180,18 @@ def _yaml(name: str, points: list[Sample], settings: list[Entry]) -> str:
                 gun[key] = {"values": values}
             else:
                 gun[key] = {"values": values, "unit": setting["unit"]}
-    lines = ["samples:", f"  {_flow(name)}:"]
+    lines = ["samples:", f"  {flow(name)}:"]
     for key, value in data.items():
         if not isinstance(value, Mapping) or key == "properties":
-            lines.append(f"    {key}: {_flow(value)}")
+            lines.append(f"    {key}: {flow(value)}")
             continue
         given = {k: v for k, v in value.items() if (k, v) != ("executor", default_executor(key))}
         lines.append(f"    {key}:{'' if given else ' {}'}")
-        lines += (f"      {k}: {_flow(v)}" for k, v in given.items())
+        lines += (f"      {k}: {flow(v)}" for k, v in given.items())
         if key == "generation":
             unset = (setting["name"] for setting in settings if not setting["values"])
             lines += (f"      # {each}: set by a parameter of the problem" for each in unset)
     return "\n".join(lines) + "\n"
-
-
-def _flow(value: Any) -> str:
-    text = yaml.safe_dump(
-        value, default_flow_style=True, sort_keys=False, width=10**6, allow_unicode=True
-    )
-    return text.removesuffix("...\n").strip()
 
 
 def once(entries: Iterable[tuple[str | None, Entry]]) -> list[Entry]:

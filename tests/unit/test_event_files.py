@@ -115,6 +115,15 @@ def test_a_copy_that_fails_names_the_file(tmp_path: Path) -> None:
 
 
 @pytest.mark.usefixtures("podio")
+def test_a_process_that_crashes_as_it_ends_is_no_success(tmp_path: Path) -> None:
+    file = written(tmp_path / "a.root", [1], [2], crash_late=True)
+    with pytest.raises(EventFilesError, match=r"after .*a\.root was read, podio .*SIGSEGV"):
+        find([file], 2)
+    with pytest.raises(EventFilesError, match=r"writing .*copy\.root failed: podio .*SIGSEGV"):
+        copy_events([(file, 0, 2)], tmp_path / "copy.root")
+
+
+@pytest.mark.usefixtures("podio")
 def test_files_of_other_collections_are_refused(tmp_path: Path) -> None:
     # podio writes the events of one file with the same collections
     file, other = written(tmp_path / "a.root", [1]), written(tmp_path / "b.root", [2], others=["X"])
