@@ -117,7 +117,7 @@ def _choices(
     if len(setting) == 1:  # a pair of angles is a range
         one = held.get("value") if isinstance(held, Mapping) and setting != ("vertex",) else held
         if isinstance(one, (list, tuple)):
-            if setting == ("vertex",):
+            if setting == ("vertex",) and not any(isinstance(v, (list, tuple)) for v in one):
                 raise _fail(at("vertex"), "write {value: [x, y, z], unit: ...}")
             unit = ", unit: ..." if setting[0] in _QUANTITIES else ""
             raise _fail(at(setting[0]), f"for several, write {{values: [...]{unit}}}")
