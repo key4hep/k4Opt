@@ -31,7 +31,7 @@ their records say is read back by :mod:`k4opt.record`.
 """
 
 from k4opt.problem._evaluators import is_binding_name
-from k4opt.problem._scans import settings_of
+from k4opt.problem._scans import scanned, settings_of
 from k4opt.problem.config import load_problem, parse_problem, read_problem, resolve_problem
 from k4opt.problem.errors import CandidateError, ProblemConfigError
 from k4opt.problem.models import (
@@ -89,5 +89,6 @@ __all__ = [
     "parse_problem",
     "read_problem",
     "resolve_problem",
+    "scanned",
     "settings_of",
 ]

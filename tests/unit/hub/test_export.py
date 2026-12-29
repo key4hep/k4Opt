@@ -599,6 +599,32 @@ def test_the_yaml_of_a_scan_with_photons_keeps_its_momentum_and_seeds(particles:
     assert seeds[0] == seeds[1]
 
 
+@pytest.mark.parametrize(
+    ("particles", "momenta", "theta", "names"),
+    [
+        ("gamma", [10], [85, 95], ["10gev"]),
+        (["gamma"], [10], [85, 95], ["gamma_10gev"]),
+        (["gamma"], [10, 20], [85, 95], ["gamma_10gev", "gamma_20gev"]),
+        ("gamma", [10, 20], {"values": [[85, 95]]}, ["10gev_85to95deg", "20gev_85to95deg"]),
+    ],
+)
+def test_the_yaml_of_a_scan_of_one_value_keeps_the_names_of_its_samples(
+    particles: Any, momenta: list[float], theta: Any, names: list[str]
+) -> None:
+    doc: dict[str, Any] = document()
+    gun = {
+        "particle": particles if isinstance(particles, str) else {"values": particles},
+        "momentum": {"values": momenta, "unit": "GeV"},
+        "direction": {"distribution": "uniform", "theta": theta, "phi": [0, 360], "unit": "deg"},
+    }
+    doc["samples"] = {"photons": {"generation": gun, "simulation": {}}}
+    spec = parse_problem(doc)
+    assert list(spec.samples) == [f"photons_{name}" for name in names]
+    (entry,), _ = samples_of(spec)
+    again = parse_problem(doc | yaml.safe_load(entry["yaml"]))
+    assert again.samples == spec.samples and again.scans == spec.scans
+
+
 def test_events_of_a_file_need_not_be_there(make: Make) -> None:
     text = """
 zh:
