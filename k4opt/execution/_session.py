@@ -84,7 +84,7 @@ from k4opt.frozen import FrozenMap, Json, freeze, thaw
 from k4opt.geometry import GeometryIOError, Override
 from k4opt.geometry import Parameter as GeometryParameter
 from k4opt.geometry.materialize import check_output_location, check_outside_source
-from k4opt.hashing import readable_identity
+from k4opt.hashing import readable_identity, stat_of
 from k4opt.k4run import job_files
 from k4opt.problem.candidate import (
     Configuration,
@@ -230,6 +230,8 @@ def _try_reconstructions(
     for task in binding.plan.of(Kind.STAGE):
         if task.id.name == "reconstruction" and task.given is None and task.id.sample is not None:
             context = binding.contexts[task.id.sample]
+            if context.stages["reconstruction"].is_source:
+                continue  # its events are read from files: no job runs
             try_reconstruction(context, problem.spec, runs, domains or {}, fixed, defaults)
 
 
@@ -253,6 +255,18 @@ def _read_once(baseline: Baseline) -> None:
                 f"samples.{name}: {path} holds the same as {other}, so its events would be read "
                 "twice; list only one of them"
             )
+
+
+def _still_there(event_files: Mapping[str, Sequence[EventFile]]) -> None:
+    """Raise :class:`RunError` if a file of ``event_files`` was replaced since it was looked into:
+    called once the session has identified them, whose events were counted before."""
+    for sample, files in event_files.items():
+        for file in files:
+            if file.stat is not None and stat_of(file.path, strict=True) != file.stat:
+                raise RunError(
+                    f"samples.{sample}: {file.path} changed while the session opened, after its "
+                    "events were counted; start again"
+                )
 
 
 def _simulated_with(
@@ -732,6 +746,7 @@ class EvaluationSession:
         try:
             _try_reconstructions(problem, binding, runs, domains, fixed or {})
             baseline = Baseline.take(problem, binding, lambda: _named(binding, supplied))
+            _still_there(event_files or {})
             _read_once(baseline)
         except BaseException:
             runs.close()
