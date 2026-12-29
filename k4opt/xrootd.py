@@ -60,17 +60,20 @@ def version(url: str) -> tuple[int, int, int, int]:
     changed, the time anything of it did, and its number on the server, the last two 0 if the
     server does not say."""
     server, path = _split(url)
-    said = _run("xrdfs", server, "stat", path, url=url).decode()
+    said = _run("xrdfs", server, "stat", path, url=url)
     held = dict(re.findall(r"^(\w+):\s+(.*?)\s*$", said, re.MULTILINE))
     if "IsDir" in held.get("Flags", ""):
         raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), url)
     number = held.get("Id", "")
-    return (
-        int(held["Size"]),
-        _seconds(held["MTime"]),
-        _seconds(held["CTime"]) if "CTime" in held else 0,
-        int(number) if number.isdecimal() else 0,
-    )
+    try:
+        return (
+            int(held["Size"]),
+            _seconds(held["MTime"]),
+            _seconds(held["CTime"]) if "CTime" in held else 0,
+            int(number) if number.isdecimal() else 0,
+        )
+    except (KeyError, ValueError):
+        raise OSError(errno.EIO, "xrdfs did not say its size and time", url) from None
 
 
 def _seconds(said: str) -> int:
@@ -80,7 +83,7 @@ def _seconds(said: str) -> int:
 def names(url: str) -> list[str]:
     """The names of what the directory at ``url`` holds."""
     server, path = _split(url)
-    listed = _run("xrdfs", server, "ls", path, url=url).decode()
+    listed = _run("xrdfs", server, "ls", path, url=url)
     return [os.path.basename(line) for line in listed.splitlines() if line]
 
 
@@ -100,8 +103,8 @@ def _split(url: str) -> tuple[str, str]:
     return found["server"], found["path"]
 
 
-def _run(*argv: str, url: str) -> bytes:
-    return b"".join(_said(*argv, url=url))
+def _run(*argv: str, url: str) -> str:
+    return b"".join(_said(*argv, url=url)).decode(errors="replace")  # a name may be no UTF-8
 
 
 def _said(*argv: str, url: str) -> Iterator[bytes]:

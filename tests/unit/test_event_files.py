@@ -237,6 +237,20 @@ def test_a_server_that_does_not_answer_does_not_keep_k4opt_from_stopping(
     assert time.monotonic() - begun < 20
 
 
+def test_what_a_server_says_unlike_others_is_no_crash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    program = tmp_path / "xrdfs"
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+    program.write_text("#!/bin/bash\nprintf '/d/a.root\\n/d/\\xff.txt\\n'\n")
+    program.chmod(0o755)
+    assert listed(["root://there//d/*.root"], Path) == ["root://there//d/a.root"]
+    for said in ("", "Size: many\nMTime: 2026-01-01 00:00:00", "Size: 1\nMTime: today"):
+        program.write_text(f"#!/bin/bash\necho '{said}'\n")
+        with pytest.raises(EventFilesError, match=r"a\.root: xrdfs did not say its size and time"):
+            listed(["root://there//d/a.root"], Path)
+
+
 def test_a_stack_without_xrootd_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", "/nonexistent")
     with pytest.raises(OSError, match=r"xrdfs cannot be started .* environment set up"):
