@@ -4,6 +4,7 @@ what a parameter of a problem can set."""
 from __future__ import annotations
 
 import copy
+import math
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -175,7 +176,6 @@ def test_unsupported_generator_settings_fail_instead_of_falling_back(
         "--runType",
         "--enableG4Gun",
         "--vertexSigma",
-        "--crossingAngleBoost",
         "--compact",  # argparse accepts unique prefixes
         "--numberOf",
     ],
@@ -189,6 +189,7 @@ def test_managed_options_are_recognized_in_every_spelling(arg: str) -> None:
     [
         "--physics.list",
         "FTFP_BERT",
+        "--crossingAngleBoost=0.015",
         "--part.keepAllParticles",
         "--steeringFile",
         "-S",
@@ -245,6 +246,8 @@ def test_seed_is_optional() -> None:
         ({"physics.list": "FTFP_BERT"}, ("--physics.list=FTFP_BERT",)),
         ({"physics.rangecut": 0.7}, ("--physics.rangecut=0.7",)),
         ({"numberOfThreads": 4}, ("--numberOfThreads=4",)),
+        ({"crossingAngleBoost": 0.015}, ("--crossingAngleBoost=0.015",)),
+        ({"crossingAngleBoost": -0.015}, ("--crossingAngleBoost=-0.015",)),
         ({"part.minimalKineticEnergy": "1*MeV"}, ("--part.minimalKineticEnergy=1*MeV",)),
         ({"part.keepAllParticles": False}, ("--part.keepAllParticles=False",)),
         ({"enableDetailedShowerMode": True}, ("--enableDetailedShowerMode",)),
@@ -311,6 +314,12 @@ def test_options_are_written_the_way_ddsim_reads_them(
         ({"numberOfThreads": True}, "must be a positive integer of threads"),
         ({"numberOfThreads": 2.0}, "must be a positive integer of threads"),
         ({"numberOfThr": 2}, r"write the full option name \(numberOfThreads\)"),
+        ({"crossingAngleBoost": "15*mrad"}, r"plain number in rad.*got '15\*mrad'"),
+        ({"crossingAngleBoost": 15}, "plain number in rad.*got 15"),  # meant in mrad
+        ({"crossingAngleBoost": True}, "plain number in rad"),
+        ({"crossingAngleBoost": math.nan}, "plain number in rad"),
+        ({"crossingAngleBoost": -math.pi / 2}, "plain number in rad"),
+        ({"crossingAngle": 0.015}, r"write the full option name \(crossingAngleBoost\)"),
     ],
 )
 def test_options_that_cannot_be_written_faithfully_are_rejected(
@@ -505,4 +514,31 @@ def test_the_first_event_is_a_later_one_of_a_file(first: Any) -> None:
             input_file=Path("a.hepmc"),
             first_event=first,
             options={},
+        )
+
+
+def test_the_particles_of_a_gun_are_not_boosted() -> None:
+    event_file = Path("e.hepmc")
+    boost = {"crossingAngleBoost": 0.015}
+    check_arguments(events=1, seed=None, input_file=event_file, options=boost)
+    check_arguments(
+        events=1,
+        seed=None,
+        input_file=event_file,
+        options={},
+        pending_options={"crossingAngleBoost"},
+    )
+    build({"crossingAngleBoost": 0})
+    refused = "simulation.crossingAngleBoost: is for samples with an event file"
+    with pytest.raises(DdsimError, match=refused):
+        build(boost)
+    with pytest.raises(DdsimError, match=refused):
+        check_arguments(events=1, seed=None, particle_gun=GENERATOR, options=boost)
+    with pytest.raises(DdsimError, match=f"{refused}.*take this sample out of the parameter"):
+        check_arguments(
+            events=1,
+            seed=None,
+            particle_gun=GENERATOR,
+            options={},
+            pending_options={"crossingAngleBoost"},
         )

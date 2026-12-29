@@ -82,6 +82,16 @@ fails. k4opt cannot see that two different files hold the same events, for examp
 give samples files of different events, or the same file. k4opt counts the events of a HepMC text file before it
 starts. With any other format, a simulation that runs out of events fails.
 
+If the generator let the beams collide head-on, give ddsim half of the crossing angle in rad. For
+FCC-ee, as in CLD's own steering file:
+
+```yaml
+simulation: {crossingAngleBoost: 0.015, physics.list: FTFP_BERT}
+```
+
+A parameter that sets it has no `unit`. k4opt refuses the option for a particle gun, whose particles would no longer
+have the momentum and direction you give. If the option is in `stages:` for all samples, set it to 0 in those with a gun.
+
 ## `ddsim` (simulation)
 
 Every key is a ddsim option, named as `ddsim --help` names it without the dashes, written flat:

@@ -212,6 +212,15 @@ def test_a_stage_option_is_checked_at_both_ends_and_at_every_choice(doc: dict[st
             check(spec, raw)
 
 
+def test_an_option_ddsim_reads_as_a_plain_number_takes_no_unit(doc: dict[str, Any]) -> None:
+    target = {"simulation": "crossingAngleBoost"}
+    doc["samples"]["gamma"]["generation"] = {"file": "events.hepmc"}
+    spec = problem(doc, targets=target)
+    check(spec, {"range": [0, 0.02]})
+    with pytest.raises(ProblemConfigError, match=r"plain number in rad.*got 20"):  # meant in mrad
+        check(spec, {"range": [0, 20]})
+
+
 def test_a_held_value_is_checked_as_a_domain_of_one_value(doc: dict[str, Any]) -> None:
     # a study's fixed value, or a default it holds, goes where a searched value goes
     del doc["samples"]["gamma"]["generation"]["energy"]
