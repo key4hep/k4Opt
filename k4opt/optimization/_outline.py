@@ -596,15 +596,15 @@ def _part(some: int, whole: int) -> str:
 def _differences(spec: ProblemSpec, top: Sequence[MapNode], members: Sequence[str]) -> list[str]:
     """What tells the samples of a stack apart: each option of their stages and each property
     whose value differs between them or that some do not have, with its values, each once."""
-    lines: dict[str, list[str]] = {}
+    lines: dict[str, list[tuple[str, str]]] = {}
     for member in members:
         stages = [n for n in top if n.sample == member and n.kind == "stage"]
         said = [
-            (key, _clipped(value))
+            (key, _measure(value))
             for node in stages
             for key, value in _differing(spec, spec.samples[member].stages[str(node.name)])
         ]
-        said += [(key, _shown(value)) for key, value in spec.samples[member].properties.items()]
+        said += [(key, _measure(value)) for key, value in spec.samples[member].properties.items()]
         for key, value in said:
             lines.setdefault(key, []).append(value)
     found = []
@@ -612,10 +612,11 @@ def _differences(spec: ProblemSpec, top: Sequence[MapNode], members: Sequence[st
         if len(values) == len(members) and len(set(values)) == 1:
             continue
         values = list(dict.fromkeys(values))
-        pairs = [value.rsplit(" ", 1) for value in values]
-        if all(len(pair) == 2 and pair[1] == pairs[0][1] for pair in pairs):  # one unit, said once
-            values = [*(pair[0] for pair in pairs[:-1]), values[-1]]
-        found.append(f"{key}: {_clipped(', '.join(values), 72)}")
+        (_, last) = values[-1]
+        one = all(unit == last for _, unit in values)  # one unit, said once
+        texts = [text if one else f"{text} {unit}".rstrip() for text, unit in values]
+        shown = ", ".join(texts) + (f" {last}" if one and last else "")
+        found.append(f"{key}: {_clipped(shown, 72)}")
     return found
 
 
@@ -654,6 +655,13 @@ def _shown(value: Json) -> str:
     if isinstance(value, Sequence) and not isinstance(value, str):
         return "[" + ", ".join(_shown(item) for item in value) + "]"
     return _number(value)
+
+
+def _measure(value: Json) -> tuple[str, str]:
+    """What :func:`_clipped` says of ``value``, and apart from it the unit of a quantity."""
+    if isinstance(value, Mapping) and set(value) == {"value", "unit"}:
+        return _clipped(value["value"]), str(value["unit"])
+    return _clipped(value), ""
 
 
 def _clipped(value: Json, longest: int = _LONGEST) -> str:
