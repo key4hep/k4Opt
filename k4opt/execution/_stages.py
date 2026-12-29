@@ -277,7 +277,10 @@ def _check_files(context: StageContext, provided: Collection[str]) -> None:
         if context.event_files is None:  # nothing looked into them yet: whether they are there
             event_files.listed(event_files.texts(context.stages[name].options), context.path)
         elif not context.event_files:
-            raise event_files.EventFilesError("the session was not given its files")
+            raise event_files.EventFilesError(
+                "the session was not given its files (event_files); k4opt.optimization.evaluate "
+                "and optimize find them"
+            )
     except event_files.EventFilesError as exc:
         raise EvaluationContractError(f"{context.where(name)}.files: {exc}") from None
 

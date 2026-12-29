@@ -57,5 +57,5 @@ def test_events_are_copied_as_they_are_and_a_damaged_file_is_refused(tmp_path: P
     content[middle : middle + 20_000] = bytes(20_000)  # as a transfer that broke may leave it
     files[1].write_bytes(content)
     find(files, 2 * EVENTS)  # which reads the first event of each: they are fine
-    with pytest.raises(EventFilesError, match=r"b\.root cannot be read: .*Error in.*replace it"):
+    with pytest.raises(EventFilesError, match=r"b\.root to .* failed: .*Error in.*replace it"):
         copy_events(parts, tmp_path / "again.root")

@@ -26,6 +26,7 @@ COMPACT = "/cvmfs/somewhere/ALLEGRO_o1_v03.xml"
         (["a.root", 3], r"simulation.files\[1\]: must be a path, got 3"),
         ("events", "is no EDM4hep file .*; for the files of a directory, write events/"),
         ("zh.hepmc", "is no EDM4hep file .*; a generator file is the generation's"),
+        ("$DATA/a.root", "variables are not replaced here"),
         ("a/**/b.root", "a pattern stands for files of one directory"),
         ("a/*/b.root", "a pattern stands for files of one directory"),
         ("root://eospublic.cern.ch//eos/a.root", "is a URL; give the path of a mounted file"),
@@ -85,7 +86,7 @@ def test_only_as_many_files_are_opened_as_are_needed(tmp_path: Path) -> None:
     files += [tmp_path / f"{i}.root" for i in range(3, 1000)]  # not there: opening one fails
     found = find(files, 5)
     assert [(file.path, file.events) for file in found] == [(path, 2) for path in files[:3]]
-    assert {file.compact for file in found} == {"ALLEGRO_o1_v03.xml"}
+    assert {file.compact for file in found} == {COMPACT}
     assert find([written(tmp_path / "b.root", [1])], 5) == [EventFile(tmp_path / "b.root", 1)]
 
 
@@ -109,7 +110,7 @@ def test_a_copy_that_fails_names_the_file(tmp_path: Path) -> None:
     copy_events([(good, 1, 2), (bad, 0, 1)], tmp_path / "copy.root")
     assert json.loads((tmp_path / "copy.root").read_text())["events"] == [[2], [3]]
     written(bad, [3], crash=True)
-    with pytest.raises(EventFilesError, match=r"bad\.root cannot be read: .* by SIGSEGV"):
+    with pytest.raises(EventFilesError, match=r"bad\.root to .* failed: .* by SIGSEGV"):
         copy_events([(good, 1, 2), (bad, 0, 1)], tmp_path / "again.root")
 
 
@@ -120,11 +121,11 @@ def test_files_of_other_collections_are_refused(tmp_path: Path) -> None:
     with pytest.raises(EventFilesError, match=r"b\.root and .*a\.root do not .* only .* has X$"):
         find([file, other], 2)
     empty = written(tmp_path / "c.root")
-    with pytest.raises(EventFilesError, match=r"c\.root cannot be read: .* it holds no events"):
+    with pytest.raises(EventFilesError, match=r"c\.root holds no events"):
         find([file, empty], 2)
 
 
 def test_the_detector_is_found_in_what_ddsim_writes() -> None:
     said = "['/cvmfs/a b/k4geo/FCCee/CLD/compact/CLD_o2_v07/CLD_o2_v07.xml']"
     match = event_files._COMPACT.search(said)
-    assert match is not None and match[0] == "CLD_o2_v07.xml"
+    assert match is not None and match[0] == said[2:-2]

@@ -258,12 +258,13 @@ def _simulated_with(
     problem: ResolvedProblem, event_files: Mapping[str, Sequence[EventFile]]
 ) -> list[str]:
     """What to warn of the detector that the events of ``event_files`` were simulated with. Raises
-    :class:`RunError` if a file says it is another than the problem's, by its compact file."""
+    :class:`RunError` if a file says it is another than the problem's, by the name of its compact
+    file. One outside CVMFS, such as that of a trial, may hold other values under that name."""
     ours = PurePosixPath(problem.source.compact).name
     warnings = []
     for sample, files in event_files.items():
         for file in files:
-            if file.compact not in (None, ours):
+            if file.compact is not None and PurePosixPath(file.compact).name != ours:
                 raise RunError(
                     f"samples.{sample}: {file.path} was simulated with {file.compact}, but the "
                     f"problem's detector is {ours}"
@@ -273,10 +274,17 @@ def _simulated_with(
                 f"the files of {sample} do not say which detector they were simulated with; "
                 f"make sure that it is {ours}"
             )
-        elif problem.spec.geometry_values:
+            continue
+        if problem.spec.geometry_values:
             warnings.append(
                 f"the files of {sample} were simulated with {ours}; whether with the values of "
                 "geometry.set, they do not say"
+            )
+        own = next((f for f in files if not str(f.compact).startswith("/cvmfs/")), None)
+        if own is not None:
+            warnings.append(
+                f"{own.path} of {sample} was simulated with {own.compact}, which may be a changed "
+                f"copy of {ours}; make sure that it is the problem's detector"
             )
     return warnings
 

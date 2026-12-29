@@ -200,12 +200,21 @@ def test_a_study_does_not_start_with_the_events_of_another_detector(
 ) -> None:
     write(workspace / "events" / "zbb_1.root", 4, 4, compact="/x/CLD_o2_v07.xml")
     preview(load_study(study(workspace)))  # it does not read that file
-    with pytest.raises(Exception, match=r"zbb_1\.root was simulated with CLD_o2_v07\.xml, but"):
+    with pytest.raises(Exception, match=r"zbb_1\.root was simulated with /x/CLD_o2_v07\.xml, but"):
         preview(load_study(study(workspace, events=5)))
-    write(workspace / "events" / "zbb_0.root", 0, 4)
     said: list[str] = []
+    write(workspace / "events" / "zbb_0.root", 0, 4)
     preview(load_study(study(workspace)), warn=said.append)
     assert "the files of zbb do not say which detector they were simulated with" in str(said)
+
+
+def test_events_of_a_detector_that_may_be_a_changed_copy_are_warned_of(workspace: Path) -> None:
+    # a trial's geometry has the name of the detector it changed
+    for root, warned in (("/s/trial-000003/geometry", True), ("/cvmfs/release", False)):
+        write(workspace / "events" / "zbb_0.root", 0, 4, compact=f"{root}/{MINI_COMPACT}")
+        said: list[str] = []
+        preview(load_study(study(workspace)), warn=said.append)
+        assert ("may be a changed copy of det_v1.xml" in str(said)) is warned
 
 
 def test_a_file_that_cannot_be_read_stops_a_study_before_it_starts(

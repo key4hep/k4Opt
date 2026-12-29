@@ -31,7 +31,7 @@ SUFFIXES = (".root", ".sio")
 """What the files podio reads are called."""
 
 _PATTERN = re.compile(r"[*?\[]")
-_COMPACT = re.compile(r"[^/\s'\"\[\],]+\.xml")
+_COMPACT = re.compile(r"[^'\"\[\],]+\.xml")
 
 
 class EventFilesError(K4OptError):
@@ -40,7 +40,7 @@ class EventFilesError(K4OptError):
 
 @dataclass(frozen=True, slots=True)
 class EventFile:
-    """A file of a sample's events: where it is, how many ``events`` it holds, and the name of the
+    """A file of a sample's events: where it is, how many ``events`` it holds, and the path of the
     ``compact`` file of the detector it was simulated with, ``None`` if it does not say."""
 
     path: Path
@@ -85,6 +85,8 @@ def _wrong(text: object) -> str | None:
         return f"must be a path, got {text!r}"
     if "://" in text:
         return f"{text!r} is a URL; give the path of a mounted file"
+    if "$" in text:
+        return f"{text!r}: variables are not replaced here; write the whole path"
     parent, name = os.path.split(text)
     if _PATTERN.search(parent) or "**" in name:
         return (
@@ -146,7 +148,7 @@ def find(paths: Sequence[Path], enough: int) -> list[EventFile]:
     found: list[EventFile] = []
     for path, each in zip(paths, said, strict=False):
         if "error" in each:
-            raise EventFilesError(f"{path} cannot be read: {each['error']}")
+            raise EventFilesError(f"{path} {each['error']}")
         if others := set(each["collections"]) ^ set(said[0]["collections"]):
             raise EventFilesError(
                 f"{path} and {paths[0]} do not hold the same collections: only one of them has "
@@ -168,10 +170,10 @@ def copy_events(files: Sequence[tuple[Path, int, int]], output: Path) -> int | N
     if failed:
         if not said:
             raise EventFilesError(failed)
-        path = said[-1]["reading"]
         raise EventFilesError(
-            f"{path} cannot be read: {failed}. If it is damaged, replace it and start a new study, "
-            "with --reuse to keep what this one has simulated"
+            f"copying from {said[-1]['reading']} to {output} failed: {failed}. If the first is "
+            "damaged, replace it and start a new study, with --reuse to keep what this one has "
+            "simulated"
         )
     memory: int | None = said[-1]["memory"]
     return memory
@@ -230,11 +232,10 @@ def _look(paths: Sequence[str], enough: int) -> Iterator[dict[str, Any]]:
         try:
             answer = _opened(path)
         except Exception as exc:  # the C++ reader's exceptions share no narrower type
-            yield {"error": f"{type(exc).__name__}: {exc}"}
-            return
+            answer = {"error": f"cannot be read: {type(exc).__name__}: {exc}"}
         yield answer
-        held += answer["events"]
-        if held >= enough:
+        held += answer.get("events", 0)
+        if held >= enough or "error" in answer:
             return
 
 
@@ -246,11 +247,9 @@ def _opened(path: str) -> dict[str, Any]:
     _strict()
     reader = get_reader(path)
     categories = [str(category) for category in reader.categories]
-    if "events" not in categories:
-        raise ValueError("it holds no events")
-    events = reader.get("events")
+    events: Any = reader.get("events") if "events" in categories else ()
     if not len(events):
-        raise ValueError("it holds no events")
+        return {"error": "holds no events; move it away, or list the others"}
     collections = [str(name) for name in events[0].getAvailableCollections()]
     for name in collections:
         len(events[0].get(name))

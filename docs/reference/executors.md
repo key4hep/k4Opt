@@ -137,9 +137,10 @@ If several samples read the same files, list them the same way in each. The larg
 for all, as for an [event file](#event-file-generation).
 
 **The detector.** The files must have been simulated with the detector of the problem. k4opt compares the name of
-the compact file that ddsim wrote into them, and refuses another one. If a file does not say, or if the problem
-changes the geometry with `geometry.set`, it warns. No parameter can change the geometry or the
-simulation of such a sample.
+the compact file that ddsim wrote into them, and refuses another one. It cannot see whether the values in it were
+the same. It warns if a file does not name its detector, if that compact file is not on CVMFS (an edited copy, or
+the geometry of a trial), or if the problem changes the geometry with `geometry.set`. No parameter can change the
+geometry or the simulation of such a sample.
 
 **Reconstructing them.** Digitizers such as CLD's take their random numbers from the run and event number of each
 event. If every file counts its events from 0, as separate ddsim jobs do, event 5 of each file is smeared with the same
