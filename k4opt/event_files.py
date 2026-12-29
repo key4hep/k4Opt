@@ -14,6 +14,7 @@ import fnmatch
 import json
 import os
 import re
+import resource
 import subprocess
 import sys
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
@@ -23,7 +24,7 @@ from typing import Any
 
 from k4opt.errors import K4OptError
 from k4opt.frozen import Json
-from k4opt.program import ProgramError, Settable, ended
+from k4opt.program import ProgramError, Settable, ended, peak
 
 FILES = "files"
 SUFFIXES = (".root", ".sio")
@@ -157,16 +158,23 @@ def find(paths: Sequence[Path], enough: int) -> list[EventFile]:
     return found
 
 
-def copy_events(files: Sequence[tuple[Path, int, int]], output: Path) -> None:
+def copy_events(files: Sequence[tuple[Path, int, int]], output: Path) -> int | None:
     """Write the events ``first`` to ``stop`` of each ``(path, first, stop)`` into the new file
     ``output``, one after the other, every collection and parameter of them as it is, and what the
-    files hold besides events (the run, the metadata a job reads). Raises :class:`EventFilesError`
-    naming the file that cannot be read."""
+    files hold besides events (the run, the metadata a job reads). The peak memory in bytes of the
+    process that did it. Raises :class:`EventFilesError` naming the file that cannot be read."""
     parts = [(str(path), first, stop) for path, first, stop in files]
     said, failed = _apart(_copy, parts=parts, output=str(output))
     if failed:
-        at = f"{said[-1]['reading']}: " if said else ""
-        raise EventFilesError(f"{at}{failed}")
+        if not said:
+            raise EventFilesError(failed)
+        path = said[-1]["reading"]
+        raise EventFilesError(
+            f"{path} cannot be read: {failed}. If it is damaged, replace it and start a new study, "
+            "with --reuse to keep what this one has simulated"
+        )
+    memory: int | None = said[-1]["memory"]
+    return memory
 
 
 _SAID = "k4opt-event-file "  # what a line of the process holds an answer after: ROOT prints too
@@ -284,6 +292,7 @@ def _copy(parts: Sequence[tuple[str, int, int]], output: str) -> Iterator[dict[s
         for index in range(first, stop):
             writer.write_frame(events[index], "events")
     writer.finish()
+    yield {"memory": peak(resource.getrusage(resource.RUSAGE_SELF))}
 
 
 if __name__ == "__main__":

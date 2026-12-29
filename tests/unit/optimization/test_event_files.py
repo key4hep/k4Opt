@@ -17,7 +17,7 @@ import pytest
 import yaml
 
 from k4opt.cli import main
-from k4opt.execution import RunError
+from k4opt.execution import RunError, _where
 from k4opt.optimization import OptimizationError, evaluate, load_results, load_study, optimize
 from k4opt.optimization._evaluate import preview
 from k4opt.problem import CandidateError, parse_problem
@@ -252,6 +252,15 @@ def test_levels_that_read_one_file_read_other_events_of_it(workspace: Path, tmp_
     optimize(load_study(path), tmp_path / "s")
     assert measured(summary(tmp_path / "s/inner/trial-000000/trial-000000")) == (0, 1, 2)
     assert measured(summary(tmp_path / "s/trial-000000")) == (2, 3, 2)
+
+
+def test_copying_events_counts_as_no_program_of_the_stack(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_where, "usable_memory", lambda: 1 << 30)
+    said: list[str] = []
+    evaluate(load_study(study(workspace)), tmp_path / "a", workers=2, warn=said.append)
+    assert not [warning for warning in said if "programs of the stack" in warning]
 
 
 def simulation(directory: Path) -> Any:

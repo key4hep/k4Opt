@@ -307,7 +307,7 @@ def _copy_events(
     output = workdir / "events.edm4hep.root"
     try:
         workdir.mkdir(parents=True)
-        event_files.copy_events(parts, output)
+        memory = event_files.copy_events(parts, output)
     except (OSError, event_files.EventFilesError) as exc:
         # each file was read before the study began, and every candidate needs these events: the
         # study stops
@@ -316,7 +316,9 @@ def _copy_events(
             error=f"its events could not be copied: {exc}",
             infrastructure=True,
         )
-    return StageOutcome({stage_output(name): output}, provenance=provenance)
+    return StageOutcome(
+        {stage_output(name): output}, provenance=provenance, peak_memory_bytes=memory
+    )
 
 
 def _inspect_events(

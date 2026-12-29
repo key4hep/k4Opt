@@ -528,7 +528,7 @@ def _reported(report: int, deadline: float | None) -> bytes | None:
         said += block
 
 
-def _peak(usage: resource.struct_rusage | None) -> int | None:
+def peak(usage: resource.struct_rusage | None) -> int | None:
     """The peak resident memory in ``usage``, in bytes (Linux counts it in KiB)."""
     if usage is None or usage.ru_maxrss <= 0:
         return None
@@ -548,7 +548,7 @@ def _reap(process: subprocess.Popen[bytes], timeout: float | None) -> tuple[int,
             return process.wait(), None
         if pid:
             process.returncode = os.waitstatus_to_exitcode(status)
-            return process.returncode, _peak(usage)
+            return process.returncode, peak(usage)
         assert deadline is not None
         remaining = deadline - time.monotonic()
         if remaining <= 0:

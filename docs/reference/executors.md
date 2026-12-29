@@ -141,6 +141,11 @@ the compact file that ddsim wrote into them, and refuses another one. If a file 
 changes the geometry with `geometry.set`, it warns. No parameter can change the geometry or the
 simulation of such a sample.
 
+**Reconstructing them.** Digitizers such as CLD's take their random numbers from the run and event number of each
+event. If every file counts its events from 0, as separate ddsim jobs do, event 5 of each file is smeared with the same
+random numbers. The uncertainty of a resolution can then look too small. Prefer files whose run or event numbers
+differ.
+
 **Time and disk.** At each start, k4opt reads the files it needs once in full, to identify them by their content;
 the others are only listed. It copies the events it needs once into the study, and every trial reads this copy:
 about 5 s for 100 events of 0.3 MB each.

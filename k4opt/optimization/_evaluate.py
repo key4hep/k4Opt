@@ -289,13 +289,13 @@ def evaluate(
     what is waited for), once the candidate and the output were found to be right."""
     candidate = candidate_of(study, values)
     replicate = _replicate(study, replicate)
+    if status is not None:  # minutes, on a shared filesystem: said, so nothing looks stuck
+        status("opening the study: its problem, its geometry, the software it runs on")
     found = _find_events(study, replicate, inputs or ())
     with contextlib.ExitStack() as stack:
         # first: SIGTERM stops it as Ctrl-C does, whatever it runs on, so that what it took is
         # given back (the claim of its output, its jobs, the worker processes of this machine)
         stack.enter_context(terminate_as_interrupt())
-        if status is not None:  # minutes, on a shared filesystem: said, so nothing looks stuck
-            status("opening the study: its problem, its geometry, the software it runs on")
         session = stack.enter_context(
             _open(study, implementations, inputs, workers, observe, found)
         )

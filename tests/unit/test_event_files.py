@@ -109,7 +109,7 @@ def test_a_copy_that_fails_names_the_file(tmp_path: Path) -> None:
     copy_events([(good, 1, 2), (bad, 0, 1)], tmp_path / "copy.root")
     assert json.loads((tmp_path / "copy.root").read_text())["events"] == [[2], [3]]
     written(bad, [3], crash=True)
-    with pytest.raises(EventFilesError, match=r"bad\.root: podio was killed by SIGSEGV"):
+    with pytest.raises(EventFilesError, match=r"bad\.root cannot be read: .* by SIGSEGV"):
         copy_events([(good, 1, 2), (bad, 0, 1)], tmp_path / "again.root")
 
 

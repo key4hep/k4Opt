@@ -46,7 +46,8 @@ def test_events_are_copied_as_they_are_and_a_damaged_file_is_refused(tmp_path: P
     files = [write(tmp_path / "a.root", 0), write(tmp_path / "b.root", EVENTS)]
     assert [file.events for file in find(files, 2 * EVENTS)] == [EVENTS, EVENTS]
     parts = [(files[0], 190, 200), (files[1], 0, 200)]
-    copy_events(parts, tmp_path / "copy.root")
+    memory = copy_events(parts, tmp_path / "copy.root")
+    assert memory is not None and memory > 100 << 20  # what podio and ROOT take at least
     copied = read(tmp_path / "copy.root")
     assert [event[0][0] for event in copied] == list(range(190, 400))
     assert copied == read(files[0])[190:] + read(files[1])
@@ -56,5 +57,5 @@ def test_events_are_copied_as_they_are_and_a_damaged_file_is_refused(tmp_path: P
     content[middle : middle + 20_000] = bytes(20_000)  # as a transfer that broke may leave it
     files[1].write_bytes(content)
     find(files, 2 * EVENTS)  # which reads the first event of each: they are fine
-    with pytest.raises(EventFilesError, match=r"b\.root: podio .*Error in"):
+    with pytest.raises(EventFilesError, match=r"b\.root cannot be read: .*Error in.*replace it"):
         copy_events(parts, tmp_path / "again.root")

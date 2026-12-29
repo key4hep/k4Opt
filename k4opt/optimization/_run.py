@@ -265,9 +265,9 @@ def _opened(
         check_trials(total)
     customs = _customs(study)
 
-    found = find_events(study, study.depth)  # the top level's trials are the last replicate
     if status is not None:  # minutes, on a shared filesystem: said, so that nothing looks stuck
         status("opening the study: its problem, its geometry, the software it runs on")
+    found = find_events(study, study.depth)  # the top level's trials are the last replicate
     # its workers stop with the study however it ends
     with EvaluationSession.open(
         study.problem_path,
