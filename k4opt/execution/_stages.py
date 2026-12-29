@@ -272,13 +272,9 @@ class _Runner:
 
 
 def _check_files(context: StageContext, provided: Collection[str]) -> None:
-    (name,) = context.leaves()
-    if context.event_files:
-        return  # found, and looked into, before the session opened
-    try:
-        event_files.listed(event_files.texts(context.stages[name].options), context.path)
-    except event_files.EventFilesError as exc:
-        raise EvaluationContractError(f"{context.where(name)}.files: {exc}") from None
+    if not context.event_files:  # they are found and looked into before the session opens
+        (name,) = context.leaves()
+        raise EvaluationContractError(f"{context.where(name)}.files: no events were found")
 
 
 def _event_files(context: StageContext, stage: Stage) -> dict[str, Path]:
@@ -310,7 +306,8 @@ def _copy_events(
         workdir.mkdir(parents=True)
         event_files.copy_events(parts, output)
     except Exception as exc:  # the C++ exceptions of reader and writer share no narrower type
-        # each file was read before the study began: the filesystem's failure, or a full disk's
+        # each file was read before the study began, and every candidate needs these events: the
+        # study stops
         return StageOutcome(
             provenance=provenance,
             error=f"its events could not be copied: {type(exc).__name__}: {exc}",

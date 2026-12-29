@@ -29,7 +29,6 @@ COMPACT = "/cvmfs/somewhere/ALLEGRO_o1_v03.xml"
         ("a/**/b.root", "a pattern stands for files of one directory"),
         ("a/*/b.root", "a pattern stands for files of one directory"),
         ("root://eospublic.cern.ch//eos/a.root", "is a URL; give the path of a mounted file"),
-        (["a.root", "a.root"], "a file is listed twice"),
     ],
 )
 def test_what_names_no_files_is_refused(files: object, message: str) -> None:
@@ -105,11 +104,14 @@ def test_a_file_that_cannot_be_read_is_named(tmp_path: Path, wrong: str) -> None
 
 
 @pytest.mark.usefixtures("podio")
-def test_one_file_by_two_names_is_not_read_twice(tmp_path: Path) -> None:
-    file, link = written(tmp_path / "a.root", [1]), tmp_path / "b.root"
-    link.symlink_to(file)
-    with pytest.raises(EventFilesError, match="so its events would be read twice"):
-        find([file, link], 2)
+def test_files_of_other_collections_are_refused(tmp_path: Path) -> None:
+    # podio writes the events of one file with the same collections
+    file, other = written(tmp_path / "a.root", [1]), written(tmp_path / "b.root", [2], others=["X"])
+    with pytest.raises(EventFilesError, match=r"b\.root and .*a\.root do not .* only .* has X$"):
+        find([file, other], 2)
+    empty = written(tmp_path / "c.root")
+    with pytest.raises(EventFilesError, match=r"c\.root cannot be read: .* it holds no events"):
+        find([file, empty], 2)
 
 
 def test_the_detector_is_found_in_what_ddsim_writes() -> None:

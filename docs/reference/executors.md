@@ -128,7 +128,8 @@ a pattern (`zbb_10.root` comes before `zbb_2.root`). With `events: {zbb: 1000}`:
 | `--replicate 2` | 2000 to 2999 |
 | a study with one inner level | 0 to 999 for the inner level, 1000 to 1999 for the best of it |
 
-All trials of a level read the same events. k4opt checks before it starts that the files hold enough. The record
+All trials of a level read the same events. k4opt checks before it starts that the files hold enough, that all
+have the same collections, and that none is a copy of another. The record
 of each evaluation names the files it read and the events of each. If you add files to the directory later, use
 names that sort last, or list the files: otherwise the study cannot be resumed, because its events would be others.
 
@@ -140,8 +141,9 @@ the compact file that ddsim wrote into them, and refuses another one. If a file 
 changes the geometry with `geometry.set`, it warns. No parameter can change the geometry or the
 simulation of such a sample.
 
-**Time and disk.** k4opt copies the events it needs once into the study, and every trial reads this copy. That
-takes about 5 s for 100 events of 0.3 MB each.
+**Time and disk.** At each start, k4opt reads the files it needs once in full, to identify them by their content;
+the others are only listed. It copies the events it needs once into the study, and every trial reads this copy:
+about 5 s for 100 events of 0.3 MB each.
 
 ## `k4run` (reconstruction)
 

@@ -114,7 +114,8 @@ def stage_document(
     """The signature document of the stage ``name``, run as ``stage`` (as its candidate
     configures it): what it ``reads`` by name (``geometry``: :func:`geometry_identity`; a stage:
     the :func:`made_identity` of its output, or the :func:`given_identity` of its file), the
-    ``files`` the problem names for it by key (size and SHA-256), the size and SHA-256 of the
+    ``files`` the problem names for it by key (size and SHA-256, and which ``events`` of one it
+    takes them of), the size and SHA-256 of the
     ``program`` it runs, the id of the ``software`` it runs on and the SHA-256 of
     k4opt's code that runs stages."""
     definition = _plain(stage.to_dict())
@@ -127,7 +128,7 @@ def stage_document(
         "stage": name,
         "definition": definition,
         "reads": _plain(reads),
-        "files": {key: _identity(value) for key, value in files.items()},
+        "files": {key: _read_of(value) for key, value in files.items()},
         "program": _program(program),
         "software": software,
         "k4opt": k4opt,
@@ -159,6 +160,15 @@ def _identity(entry: object) -> dict[str, object] | None:
     if not isinstance(entry, Mapping) or not isinstance(entry.get("sha256"), str):
         return None
     return {"bytes": entry.get("bytes"), "sha256": entry.get("sha256")}
+
+
+def _read_of(entry: object) -> dict[str, object] | None:
+    """:func:`_identity` of a file a stage reads, with which of its ``events`` the stage stands for
+    if it takes them of files that exist already: how many the files before it hold decides that."""
+    identity = _identity(entry)
+    if identity is not None and isinstance(entry, Mapping) and "events" in entry:
+        identity["events"] = _plain(entry["events"])
+    return identity
 
 
 def signed(document: Mapping[str, object]) -> dict[str, object]:

@@ -232,6 +232,28 @@ def _try_reconstructions(
             try_reconstruction(context, problem.spec, runs, domains or {}, fixed, defaults)
 
 
+def _files_read(baseline: Baseline) -> Iterator[tuple[str, Path, object]]:
+    """Each file the events of a sample are read from (``files``): the sample, the file and its
+    SHA-256."""
+    for name, sample in baseline.spec.samples.items():
+        at = f"samples.{name}.{from_files(sample)}.files["
+        for label, (path, identity) in baseline.files.items():
+            if label.startswith(at) and identity is not None:
+                yield name, path, identity["sha256"]
+
+
+def _read_once(baseline: Baseline) -> None:
+    """Raise :class:`RunError` if a sample reads one file twice, under two names or as a copy: a
+    replicate would then be evaluated on the events of another."""
+    seen: dict[tuple[str, object], Path] = {}
+    for name, path, sha256 in _files_read(baseline):
+        if (other := seen.setdefault((name, sha256), path)) != path:
+            raise RunError(
+                f"samples.{name}: {path} holds the same as {other}, so its events would be read "
+                "twice; list only one of them"
+            )
+
+
 def _simulated_with(
     problem: ResolvedProblem, event_files: Mapping[str, Sequence[EventFile]]
 ) -> list[str]:
@@ -701,6 +723,7 @@ class EvaluationSession:
         try:
             _try_reconstructions(problem, binding, runs, domains, fixed or {})
             baseline = Baseline.take(problem, binding, lambda: _named(binding, supplied))
+            _read_once(baseline)
         except BaseException:
             runs.close()
             raise
@@ -1034,20 +1057,15 @@ class EvaluationSession:
                     "does not read events that another replicate of the other did"
                 )
         listing: dict[object, tuple[str, object]] = {}
-        for name, sample in self._baseline.spec.samples.items():
-            read = from_files(sample)
-            at = f"samples.{name}.{read}.files["
-            for label, (path, identity) in self._baseline.files.items():
-                if not label.startswith(at) or identity is None:
-                    continue
-                files = events_of(sample)
-                first, others = listing.setdefault(identity["sha256"], (name, files))
-                if others != files:
-                    raise CandidateError(
-                        f"samples {first} and {name} both read {path.name}, but do not list the "
-                        "same files: list the same in both, so that a replicate of one does not "
-                        "read events that another replicate of the other did"
-                    )
+        for name, path, sha256 in _files_read(self._baseline):
+            files = events_of(self._baseline.spec.samples[name])
+            first, others = listing.setdefault(sha256, (name, files))
+            if others != files:
+                raise CandidateError(
+                    f"samples {first} and {name} both read {path.name}, but do not list the "
+                    "same files: list the same in both, so that a replicate of one does not "
+                    "read events that another replicate of the other did"
+                )
 
     def check(
         self,
@@ -1530,7 +1548,11 @@ class EvaluationSession:
         }
         if stage.is_source:  # of the study's, those that hold the events of this replicate
             parts = run.prepared.contexts[sample].read_from(name)
-            files = {key: files[key] for key in (f"files[{index}]" for index, _, _ in parts)}
+            files = {
+                key: {**identity, "events": (first, stop)}
+                for index, first, stop in parts
+                if (identity := files[key := f"files[{index}]"]) is not None
+            }
         process = self._baseline.process
         programs, software, k4opt = process["programs"], process["software"], process["k4opt"]
         assert isinstance(programs, Mapping)

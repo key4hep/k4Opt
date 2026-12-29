@@ -119,7 +119,7 @@ def compared(identity: Mapping[str, Any]) -> dict[str, Any]:
         raise OptimizationError(f"a study identity lacks {exc}") from None
 
 
-def event_files(identity: Mapping[str, Any]) -> dict[str, int]:
+def files_read(identity: Mapping[str, Any]) -> dict[str, int]:
     """How many files the events of each sample read from ``files`` are taken of, in
     ``identity``."""
     found = filter(None, map(_EVENT_FILE.fullmatch, identity["inputs"]))

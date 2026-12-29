@@ -29,7 +29,7 @@ from k4opt.optimization._export import check_output
 from k4opt.optimization._identity import (
     OTHER_STACK,
     differences,
-    event_files,
+    files_read,
     measured,
     other_software,
     ran_on,
@@ -138,7 +138,7 @@ def _check_same(
     here, there = ran_on(then), ran_on(now)
     if _from_copies(results):  # where this shell's packages are copied too, once it is evaluated:
         there = here[0], there[1]  # which says then if its software is other
-    now = with_files(now, event_files(then))
+    now = with_files(now, files_read(then))
     alike = {**now, "software": then["software"], "k4opt": then["k4opt"]}
     if changed := differences(then, alike):
         more = f"; and {len(changed) - _SHOWN} more" if len(changed) > _SHOWN else ""
@@ -192,7 +192,7 @@ def write_check(
     used = {n: c for n, c in statistics.events.items() if block(results.problem, n, statistics)}
     _check_same(results, checked, classes, warn, found)
     then = results.document
-    files = event_files(then)
+    files = files_read(then)
     check = CheckSpec(
         new_replicate(results),
         measured(then, trial.candidate, files),

@@ -48,8 +48,10 @@ looked for in vain, are watched as those of a stage of the session are, and a ch
 the session. An output of another
 study (:meth:`Reuse.index` with ``across``) needs more: a complete footprint, observed at the
 ``files`` level, and no network connection, since what is not known is taken to differ. With equal
-signatures both ran on the same software, its local builds included. A refused output is skipped, as
-one that changed is, and the stage that runs instead says why (:meth:`Reuse.refusal`).
+signatures both ran on the same software, its local builds included. A stage that copied events of
+files ran no program, and its signature names all it read: it needs no footprint. A refused output
+is skipped, as one that changed is, and the stage that runs instead says why
+(:meth:`Reuse.refusal`).
 
 A stage whose parameters set values in its files carries, with its output, the files of which its
 program was not shown to have read them (``edited.<file>.opened`` ``null``: it was not observed at
@@ -73,6 +75,7 @@ from typing import Any
 
 from k4opt.errors import K4OptError, is_file, is_io_failure
 from k4opt.evaluation import Artifact
+from k4opt.event_files import FILES
 from k4opt.execution._files import Made, Observed, snapshot
 from k4opt.execution._kept import KEPT, KeptStage, read_stage, stage_files
 from k4opt.execution.batch import LAUNCH_NAME
@@ -223,6 +226,8 @@ class Source:
     unverified: tuple[str, ...] = ()
     ran: Json = None  # where its stage ran, as its record says (its host)
     attempt: str | None = None
+    # its stage ran no program: it copied events of files, all of which its signature names
+    copied: bool = False
     # what its stage's signature says it ran on: the software's id, the SHA-256 of the
     # code of k4opt that runs stages
     software: Json = None
@@ -232,7 +237,7 @@ class Source:
         """Why this output may never stand in for a stage, whatever changed since, by its record
         alone: of another study, one whose stage was not observed completely, or that used the
         network."""
-        if not (self.recorded and self.across):
+        if self.copied or not (self.recorded and self.across):
             return None
         observed = self.observed if isinstance(self.observed, Mapping) else {}
         if not _known(observed):
@@ -245,7 +250,7 @@ class Source:
         """Why this output may not stand in for a stage now, ``None`` if it may: an output of an
         earlier session whose footprint no longer holds, or, from another study, one without a
         complete footprint or that used the network."""
-        if not self.recorded:
+        if self.copied or not self.recorded:
             return None
         if (never := self.never()) is not None:
             return never
@@ -284,7 +289,7 @@ class Source:
             "bytes": self.bytes,
             "sha256": self.sha256,
             # from another study: admitted because its footprint held (Source.refused)
-            "by_footprint": self.across,
+            "by_footprint": self.across and not self.copied,
         }
         if self.unverified:  # what every candidate that depends on it says
             reused["unverified"] = tuple(self.unverified)
@@ -398,7 +403,7 @@ class Reuse:
         return [
             source
             for source in kept
-            if source.recorded and not source.across and not _known(source.observed)
+            if source.recorded and not (source.across or source.copied or _known(source.observed))
         ]
 
     def refusal(self, signature: str) -> str | None:
@@ -702,10 +707,12 @@ def _source(run_dir: Path, record: str, task: str, stage: object) -> tuple[str, 
 
 
 def _ran_on(signature: Mapping[str, Any]) -> dict[str, Any]:
-    """What a stage's ``signature`` says it ran on, as :class:`Source` keeps it."""
+    """What a stage's ``signature`` says it ran on, and whether it ran a program at all, as
+    :class:`Source` keeps it."""
     document = signature.get("document")
     document = document if isinstance(document, Mapping) else {}
-    return {key: document.get(key) for key in ("software", "k4opt")}
+    copied = (document.get("definition") or {}).get("executor") == FILES
+    return {"copied": copied, **{key: document.get(key) for key in ("software", "k4opt")}}
 
 
 def _as_made(stage: Mapping[str, Any], reused: Mapping[str, Any]) -> dict[str, Any]:

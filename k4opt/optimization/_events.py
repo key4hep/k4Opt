@@ -23,6 +23,8 @@ from typing import IO
 from k4opt.event_files import EventFile, EventFilesError, find, listed, parts, texts
 from k4opt.optimization._spec import StudySpec
 from k4opt.optimization.errors import OptimizationError
+from k4opt.problem.plan import read_stages
+from k4opt.problem.stages import plan_stages
 from k4opt.problem.statistics import block, from_files
 
 _PACKED = {".gz": gzip, ".bz2": bz2, ".xz": lzma}
@@ -62,13 +64,15 @@ def find_events(
     found: dict[str, list[EventFile]] = {}
     if root is None:
         return found
-    looked: dict[tuple[Path, ...], tuple[int, list[EventFile]]] = {}
+    looked: dict[tuple[tuple[Path, ...], int], list[EventFile]] = {}
     for name, sample in study.problem.samples.items():
         size = block(study.problem, name, study.statistics)
-        if size is None or any(label.startswith(f"{name}/") for label in supplied):
+        given = {stage for each, _, stage in (s.partition("/") for s in supplied) if each == name}
+        read = from_files(sample)
+        if size is None or not _needed(study, name, read, given):
             continue
         asked = replicate * size + study.statistics.events[name]
-        if (read := from_files(sample)) is None:
+        if read is None:
             file = sample.stages["generation"].file
             assert file is not None  # it has a block of it
             path = root / os.path.expanduser(file)
@@ -79,16 +83,24 @@ def find_events(
         written = texts(sample.stages[read].options)
         try:
             paths = listed(written, lambda text: root / os.path.expanduser(text))
-            enough, files = looked.get(tuple(paths), (0, []))
-            if enough < asked:  # samples may read the same files
-                files = find(paths, asked)
-                looked[tuple(paths)] = asked, files
+            # samples that read the same files set as many events aside: they are opened once
+            key = tuple(paths), (replicate + 1) * size
+            files = looked[key] = looked[key] if key in looked else find(*key)
         except EventFilesError as exc:
             raise OptimizationError(f"samples.{name}.{read}.files: {exc}") from None
         holds = sum(file.events for file in files)
         _check_enough(study, name, replicate, size, holds, None, fixed)
         found[name] = _first(files, asked)
     return found
+
+
+def _needed(study: StudySpec, name: str, read: str | None, given: Collection[str]) -> bool:
+    """Whether the events of the files of the sample ``name`` are read when the caller supplies its
+    stages ``given``: those of its stage ``read`` from files, or of its generation file (none)."""
+    if read is None:
+        return not given
+    targets = read_stages(name, study.problem.evaluators)
+    return read in plan_stages(*targets, provided=given, sources=[read])
 
 
 def _first(files: list[EventFile], events: int) -> list[EventFile]:

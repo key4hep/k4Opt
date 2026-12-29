@@ -75,8 +75,6 @@ def checker(stage: str) -> Callable[[Mapping[str, Json], Collection[str]], None]
             where = f"{stage}.{FILES}" + ("" if isinstance(written, str) else f"[{i}]")
             if (problem := _wrong(text)) is not None:
                 raise ProgramError(f"{where}: {problem}")
-        if len(set(listed)) < len(listed):
-            raise ProgramError(f"{stage}.{FILES}: a file is listed twice")
 
     return check
 
@@ -142,7 +140,8 @@ def listed(written: Sequence[str], path: Callable[[str], Path]) -> list[Path]:
 def find(paths: Sequence[Path], enough: int) -> list[EventFile]:
     """The first of ``paths`` that together hold ``enough`` events (all of them if they hold fewer),
     each opened, its events counted and the first one read, in another process. Raises
-    :class:`EventFilesError` naming the file that cannot be read."""
+    :class:`EventFilesError` naming the file that cannot be read, or whose events hold other
+    collections than those of the first file: they could not be written into one file."""
     asked = json.dumps({"paths": [str(path) for path in paths], "enough": enough})
     try:
         done = subprocess.run(
@@ -165,12 +164,14 @@ def find(paths: Sequence[Path], enough: int) -> list[EventFile]:
         if line.startswith(_SAID)
     ]
     found: list[EventFile] = []
-    real: dict[str, Path] = {}
     for path, each in zip(paths, said, strict=False):
         if "error" in each:
             raise EventFilesError(f"{path} cannot be read: {each['error']}")
-        if (other := real.setdefault(os.path.realpath(path), path)) != path:
-            raise EventFilesError(f"{path} is {other}, so its events would be read twice")
+        if others := set(each["collections"]) ^ set(said[0]["collections"]):
+            raise EventFilesError(
+                f"{path} and {paths[0]} do not hold the same collections: only one of them has "
+                f"{', '.join(sorted(others))}"
+            )
         found.append(EventFile(path, each["events"], each["compact"]))
     if done.returncode != 0:
         lines = done.stderr.strip().splitlines()
@@ -188,18 +189,19 @@ def _look(paths: Sequence[str], enough: int) -> Iterator[dict[str, Any]]:
     held = 0
     for path in paths:
         try:
-            events, compact = _opened(path)
+            answer = _opened(path)
         except Exception as exc:  # the C++ reader's exceptions share no narrower type
             yield {"error": f"{type(exc).__name__}: {exc}"}
             return
-        yield {"events": events, "compact": compact}
-        held += events
+        yield answer
+        held += answer["events"]
         if held >= enough:
             return
 
 
-def _opened(path: str) -> tuple[int, str | None]:
-    """How many events ``path`` holds, the first one read whole, and its detector's compact file."""
+def _opened(path: str) -> dict[str, Any]:
+    """How many events ``path`` holds, the first one read whole, the names of its collections, and
+    the compact file of the detector."""
     from podio.reading import get_reader
 
     reader = get_reader(path)
@@ -207,17 +209,18 @@ def _opened(path: str) -> tuple[int, str | None]:
     if "events" not in categories:
         raise ValueError("it holds no events")
     events = reader.get("events")
-    if len(events):
-        first = events[0]
-        for name in first.getAvailableCollections():
-            len(first.get(name))
+    if not len(events):
+        raise ValueError("it holds no events")
+    collections = [str(name) for name in events[0].getAvailableCollections()]
+    for name in collections:
+        len(events[0].get(name))
     compact = None
     for run in reader.get("runs") if "runs" in categories else ():
         # ddsim writes the list of its compact files as text: "['/path/of/CLD_o2_v07.xml']"
         named = _COMPACT.search(str(run.get_parameter("compactFile") or ""))
         compact = None if named is None else named[0]
         break
-    return len(events), compact
+    return {"events": len(events), "collections": collections, "compact": compact}
 
 
 def parts(files: Sequence[EventFile], first: int, count: int) -> list[tuple[int, int, int]]:

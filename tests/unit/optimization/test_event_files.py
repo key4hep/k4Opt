@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import shutil
 from pathlib import Path
 from typing import Any
@@ -16,9 +17,12 @@ import pytest
 import yaml
 
 from k4opt.cli import main
+from k4opt.execution import RunError
 from k4opt.optimization import OptimizationError, evaluate, load_results, load_study, optimize
 from k4opt.optimization._evaluate import preview
-from k4opt.problem import CandidateError
+from k4opt.problem import CandidateError, parse_problem
+from k4opt.record import RecordError
+from k4opt.record.read import check_summary
 from tests.support import stack
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 
@@ -246,3 +250,76 @@ def test_levels_that_read_one_file_read_other_events_of_it(workspace: Path, tmp_
     optimize(load_study(path), tmp_path / "s")
     assert measured(summary(tmp_path / "s/inner/trial-000000/trial-000000")) == (0, 1, 2)
     assert measured(summary(tmp_path / "s/trial-000000")) == (2, 3, 2)
+
+
+def simulation(directory: Path) -> Any:
+    return summary(directory)["samples"]["zbb"]["stages"]["simulation"]
+
+
+def test_another_study_reuses_the_events_only_if_they_are_the_same(
+    workspace: Path, tmp_path: Path
+) -> None:
+    path = study(workspace, events=2)
+    evaluate(load_study(path), tmp_path / "a", replicate=2)
+    said: list[str] = []
+    evaluate(
+        load_study(path), tmp_path / "b", replicate=2, reuse=[tmp_path / "a"], warn=said.append
+    )
+    assert simulation(tmp_path / "b")["reused"]["run_dir"] == str(tmp_path / "a")
+    assert not [each for each in said if "reused" in each]
+    # one event fewer before them: the same replicate reads others of the same file
+    write(workspace / "events" / "zbb_0.root", 0, 3, compact=MINI_COMPACT)
+    evaluate(load_study(path), tmp_path / "c", replicate=2, reuse=[tmp_path / "a"])
+    assert "reused" not in simulation(tmp_path / "c")
+    before, now = (simulation(tmp_path / name)["files"]["files[1]"] for name in "ac")
+    assert before["sha256"] == now["sha256"]
+    assert (before["events"], now["events"]) == ([0, 2], [1, 3])
+    assert (measured(summary(tmp_path / "a")), measured(summary(tmp_path / "c"))) == (
+        (4, 5, 2),
+        (5, 6, 2),
+    )
+
+
+@pytest.mark.parametrize("copy", [shutil.copy, os.symlink])
+def test_a_file_that_a_dataset_holds_twice_is_refused(
+    workspace: Path, tmp_path: Path, copy: Any
+) -> None:
+    copy(workspace / "events" / "zbb_0.root", workspace / "events" / "zbb_0_copy.root")
+    evaluate(load_study(study(workspace, events=4)), tmp_path / "a")  # it needs only the first
+    with pytest.raises(RunError, match=r"zbb_0_copy\.root holds the same as .*zbb_0\.root"):
+        evaluate(load_study(study(workspace, events=4)), tmp_path / "b", replicate=1)
+
+
+def test_events_are_read_unless_what_is_supplied_replaces_them(
+    workspace: Path, tmp_path: Path
+) -> None:
+    problem = yaml.safe_load((workspace / "problem.yaml").read_text())
+    (workspace / "reco.py").write_text(EVALUATOR.replace('"simulation"', '"reconstruction"'))
+    (workspace / "options.py").touch()
+    problem["samples"]["zbb"]["reconstruction"] = {"options": "options.py"}
+    both = problem["evaluators"]
+    both["reco"] = {**both["which"], "implementation": "reco.py:Which"}
+    (workspace / "problem.yaml").write_text(yaml.safe_dump(problem, sort_keys=False))
+    write(tmp_path / "mine.root", 70, 3)
+    given = {"zbb/reconstruction": tmp_path / "mine.root"}
+    evaluate(load_study(study(workspace, seed=1)), tmp_path / "a", inputs=given)
+    assert measured(summary(tmp_path / "a")) == (0, 2, 3)  # which reads the simulation
+    del both["which"]
+    for name in ("outer", "inner"):
+        problem["parameters"][name]["targets"] = {"evaluators": {"reco": name}}
+    (workspace / "problem.yaml").write_text(yaml.safe_dump(problem, sort_keys=False))
+    shutil.rmtree(workspace / "events")  # now nothing reads them
+    evaluate(load_study(study(workspace, seed=1)), tmp_path / "b", inputs=given)
+    assert summary(tmp_path / "b")["status"] == "valid"
+
+
+def test_a_record_that_names_other_events_than_it_was_made_from_is_refused(
+    workspace: Path, tmp_path: Path
+) -> None:
+    evaluate(load_study(study(workspace)), tmp_path / "a", replicate=1)
+    record = summary(tmp_path / "a")
+    spec = parse_problem(record["problem"]["definition"])
+    check_summary(spec, record)
+    record["samples"]["zbb"]["stages"]["simulation"]["files"]["files[0]"]["events"] = [0, 1]
+    with pytest.raises(RecordError, match="made from other files than the record does"):
+        check_summary(spec, record)
