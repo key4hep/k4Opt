@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from k4opt.optimization import StudyResults, load_results
 from k4opt.optimization import commands as made
@@ -23,7 +24,7 @@ from k4opt.optimization.commands import (
     fitting,
     without_changed_files,
 )
-from tests.support import simulation
+from tests.support import simulation, stack
 from tests.support.common import accepted
 from tests.support.geometry import MINI_COMPACT
 from tests.support.stack import install_k4run
@@ -335,6 +336,31 @@ def test_an_export_holds_the_commands_and_reads_back_without_them(study: Path) -
     back = StudyResults.from_dict(data)
     assert back.to_json() == results.to_json()
     assert commands(back) is None  # it has no directory to read them from
+
+
+def test_a_reconstruction_of_events_that_exist_already_has_no_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # no program made its simulation, and whoever reads the study does not have the files
+    stack.install(monkeypatch)
+    install_k4run(monkeypatch, read=[SETTINGS])
+    monkeypatch.setattr(made, "_SETUP", re.compile(".+"))
+    monkeypatch.setenv("CLDCONFIG", str(tmp_path))
+    held = {"events": [[1, 2]] * 5, "compact": MINI_COMPACT}
+    (tmp_path / "private.root").write_text(json.dumps(held))
+    path = problem(tmp_path)
+    text = path.read_text().replace(f"{tmp_path}/CLDConfig", "$CLDCONFIG/CLDConfig")
+    document = yaml.safe_load(text)
+    del document["parameters"][RADIUS], document["samples"]["gamma"]["generation"]
+    document["samples"]["gamma"]["simulation"] = {"files": "private.root"}
+    path.write_text(yaml.safe_dump(document))
+    run(path, tmp_path / "study", {"cut": [1.0, 2.0]}, observe="none")
+    assert [t.status for t in load_results(tmp_path / "study").trials] == ["valid"] * 2
+    commands_of = found(tmp_path / "study")
+    for number in range(2):
+        (step,) = sample(commands_of, number)["steps"]
+        assert step == {"stage": "reconstruction", "none": "events"}
+    assert "private" not in json.dumps(commands_of)
 
 
 def test_every_reason_is_said_in_studio() -> None:

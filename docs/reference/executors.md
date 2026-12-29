@@ -113,6 +113,54 @@ writes its events in another order.
 
 A parameter can set any single-valued option; a value with a unit is written as `0.5*mm`.
 
+## Existing events (simulation, reconstruction)
+
+EDM4hep files you already have, in place of running ddsim or k4run:
+
+```yaml
+samples:
+  zbb: {simulation: {files: /eos/experiment/fcc/.../zbb/*.root}}      # a pattern
+  zcc: {simulation: {files: [/data/zcc_1.root, /data/zcc_2.root]}}    # or a list
+  zqq: {reconstruction: {files: /data/zqq_reco.root}}                 # already reconstructed
+```
+
+Give absolute paths, and keep the files outside the workspace: k4opt copies the workspace for each study. `*`, `?`
+and `[...]` work in the file name, not in the directory. The sample has no earlier stages, and k4opt ignores those
+in the shared `stages`. A sample with `simulation: {files: ...}` can have a `reconstruction` that k4run runs.
+
+**Which events are read.** The files count as one list of events: in the order you list them, and by name within
+a pattern (`zbb_10.root` comes before `zbb_2.root`). With `events: {zbb: 1000}`:
+
+| Evaluation | Events, counted from 0 |
+| --- | --- |
+| a study, or `k4opt evaluate` | 0 to 999 |
+| `--replicate 1` | 1000 to 1999 |
+| `--replicate 2` | 2000 to 2999 |
+| a study with one inner level | 0 to 999 for the inner level, 1000 to 1999 for the best of it |
+
+All trials of a level read the same events. k4opt checks before it starts that the files hold enough, that all
+have the same collections, and that none is a copy of another. The record
+of each evaluation names the files it read and the events of each. If you add files to the directory later, use
+names that sort last, or list the files: otherwise the study cannot be resumed, because its events would be others.
+
+If several samples read the same files, list them the same way in each. The largest of their `events` then counts
+for all, as for an [event file](#event-file-generation).
+
+**The detector.** The files must have been simulated with the detector of the problem. k4opt compares the name of
+the compact file that ddsim wrote into them, and refuses another one. It cannot see whether the values in it were
+the same. It warns if a file does not name its detector, if that compact file is not on CVMFS (an edited copy, or
+the geometry of a trial), or if the problem changes the geometry with `geometry.set`. No parameter can change the
+geometry or the simulation of such a sample.
+
+**Reconstructing them.** Digitizers such as CLD's take their random numbers from the run and event number of each
+event. If every file counts its events from 0, as separate ddsim jobs do, event 5 of each file is smeared with the same
+random numbers. The uncertainty of a resolution can then look too small. Prefer files whose run or event numbers
+differ.
+
+**Time and disk.** At each start, k4opt reads the files it needs once in full, to identify them by their content;
+the others are only listed. It copies the events it needs once into the study, and every trial reads this copy:
+about 5 s for 100 events of 0.3 MB each.
+
 ## `k4run` (reconstruction)
 
 A Gaudi job such as CLD's reconstruction, run on the candidate's geometry and every simulated

@@ -22,6 +22,7 @@ from pathlib import Path
 from types import FrameType
 
 from k4opt.evaluation import Scalar
+from k4opt.event_files import EventFile
 from k4opt.execution import (
     Activity,
     EvaluationSession,
@@ -33,7 +34,7 @@ from k4opt.execution import (
 )
 from k4opt.execution.batch import Batch
 from k4opt.geometry import Parameter as GeometryParameter
-from k4opt.optimization._events import check_generated
+from k4opt.optimization._events import find_events
 from k4opt.optimization._identity import OTHER_STACK, measured, other_software, ran_on
 from k4opt.optimization._lock import Lock
 from k4opt.optimization._spec import StudySpec
@@ -127,6 +128,7 @@ def _open(
     inputs: Mapping[str, str | os.PathLike[str]] | None,
     workers: Workers,
     observe: Observation,
+    event_files: Mapping[str, Sequence[EventFile]],
 ) -> EvaluationSession:
     study.check_statistics()  # a study made in Python too, before anything is created
     if not study.runnable:
@@ -141,6 +143,7 @@ def _open(
         root=study.problem_root,
         expect=study.problem,  # the problem the study was read with: checked before its code runs
         inputs=inputs,
+        event_files=event_files,
         workers=workers,
         observe=observe,
     )
@@ -172,11 +175,12 @@ def _check_measured(
     if check is None:
         return
     identity = session.identity()
-    if measured(identity, candidate) != check.measured:
+    held = measured(identity, candidate, check.replicate, check.events, check.files)
+    if held != check.measured:
         raise OptimizationError(
-            "this would not check the trial: the values in fixed:, the problem, its geometry, its "
-            "files or its evaluators changed since k4opt study check wrote the file; write it "
-            "again, or take check: out to evaluate something else"
+            "this would not check the trial: the values in fixed:, what is in check:, the problem, "
+            "its geometry, its files or its evaluators changed since k4opt study check wrote the "
+            "file; write it again, or take check: out to evaluate something else"
             + (OTHER_STACK if ran_on(identity)[0] != check.software else "")
         )
     if warn is not None:
@@ -211,12 +215,14 @@ def evaluation_owner(output: str | os.PathLike[str]) -> str:
     return f"evaluate-{hashlib.sha256(os.fsencode(path)).hexdigest()[:16]}"
 
 
-def _check_events(study: StudySpec, replicate: int, supplied: Collection[str]) -> None:
-    """Raise what a wrong ``replicate``, wrong statistics or too few events in a generation file
-    raise, before the study is opened."""
+def _find_events(
+    study: StudySpec, replicate: int, supplied: Collection[str]
+) -> dict[str, list[EventFile]]:
+    """The files the events of ``study`` are read from (:func:`find_events`). Raises what a wrong
+    ``replicate``, wrong statistics or too few events raise, before the study is opened."""
     study.check_statistics()
     check_replicate(study.problem, replicate, supplied)
-    check_generated(study, replicate, supplied, fixed=study.check is not None)
+    return find_events(study, replicate, supplied, fixed=study.check is not None)
 
 
 def preview(
@@ -234,9 +240,9 @@ def preview(
     :class:`~k4opt.evaluation.CandidateRejected` if an evaluator's ``check`` rejects it."""
     candidate = candidate_of(study, values)
     replicate = _replicate(study, replicate)
-    _check_events(study, replicate, inputs or ())
+    found = _find_events(study, replicate, inputs or ())
     # nothing runs: nothing to observe
-    with _open(study, implementations, inputs, "inline", "none") as session:
+    with _open(study, implementations, inputs, "inline", "none", found) as session:
         complete = with_defaults(session.spec, candidate, session.defaults, session.unsettled)
         checked, _ = validate_candidate(session.spec, complete)
         _check_measured(study, session, checked, warn)
@@ -284,14 +290,16 @@ def evaluate(
     what is waited for), once the candidate and the output were found to be right."""
     candidate = candidate_of(study, values)
     replicate = _replicate(study, replicate)
-    _check_events(study, replicate, inputs or ())
+    if status is not None:  # minutes, on a shared filesystem: said, so nothing looks stuck
+        status("opening the study: its problem, its geometry, the software it runs on")
+    found = _find_events(study, replicate, inputs or ())
     with contextlib.ExitStack() as stack:
         # first: SIGTERM stops it as Ctrl-C does, whatever it runs on, so that what it took is
         # given back (the claim of its output, its jobs, the worker processes of this machine)
         stack.enter_context(terminate_as_interrupt())
-        if status is not None:  # minutes, on a shared filesystem: said, so nothing looks stuck
-            status("opening the study: its problem, its geometry, the software it runs on")
-        session = stack.enter_context(_open(study, implementations, inputs, workers, observe))
+        session = stack.enter_context(
+            _open(study, implementations, inputs, workers, observe, found)
+        )
         session.reuse(reuse)
         # a wrong candidate is reported before the warnings
         complete = with_defaults(session.spec, candidate, session.defaults, session.unsettled)

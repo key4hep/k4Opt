@@ -358,7 +358,7 @@ def check_replicate(spec: ProblemSpec, replicate: object, supplied: Collection[s
     """``replicate`` as a replicate of the candidates of ``spec``: an integer from 0 to
     :data:`~k4opt.problem.statistics.REPLICATES` - 1, and above 0 only if every sample
     simulates its events itself (:func:`~k4opt.problem.statistics.fixed_events`): those of the
-    particle gun, or others of its generation file, no simulation given as a file, and no stage a
+    particle gun, or others of the files it reads them from, and no stage a
     caller ``supplied`` (``k4opt evaluate --input``: its labels, ``gamma/simulation``). The one
     rule of a live evaluation and of a record read back. Raises :class:`CandidateError`."""
     if (

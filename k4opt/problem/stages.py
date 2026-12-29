@@ -2,7 +2,8 @@
 
 Each sample of a problem says how each of its stages is made: run by an executor (``gun`` for
 ``generation``, ``ddsim`` for ``simulation``, ``k4run`` for ``reconstruction``) or given as a
-file. An evaluator names the stage it
+file. A simulation or a reconstruction that exists already is read from its ``files``, by the
+executor of that name (:mod:`k4opt.event_files`). An evaluator names the stage it
 reads with ``stage`` (``"simulation"``); the framework makes that stage of each sample it
 measures, and the stages it depends on, available.
 
@@ -25,7 +26,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 
-from k4opt import ddsim, k4run
+from k4opt import ddsim, event_files, k4run
 from k4opt.evaluation import EvaluationContractError
 from k4opt.frozen import Json
 from k4opt.program import Settable
@@ -49,7 +50,8 @@ class Executor:
     none of its own. ``editable`` checks, given the stage's options, that a parameter can set a
     value in one of its files (raising a :class:`~k4opt.program.ProgramError` that says why not):
     those of a directory it runs a private copy of (k4run's ``directory``); ``None`` for an
-    executor whose files a parameter never sets."""
+    executor whose files a parameter never sets. ``source`` says that what it makes comes from files
+    alone: it reads no stage before it, nor the geometry."""
 
     events: bool
     options: Callable[[Mapping[str, Json], Collection[str]], None]
@@ -59,6 +61,7 @@ class Executor:
     program: str | None = None
     seed: bool = False
     editable: Callable[[Mapping[str, Json]], None] | None = None
+    source: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +80,15 @@ class StageType:
     output: str = "events"
     logs: Mapping[str, str] = field(default_factory=dict)
     counted: bool = False
+
+
+def _from_files(stage: str) -> Executor:
+    return Executor(
+        events=True,
+        options=event_files.checker(stage),
+        settable=event_files.settable,
+        source=True,
+    )
 
 
 _STAGES: Mapping[str, StageType] = {
@@ -102,7 +114,8 @@ _STAGES: Mapping[str, StageType] = {
                 settable=ddsim.settable_option,
                 program="ddsim",
                 seed=True,
-            )
+            ),
+            event_files.FILES: _from_files("simulation"),
         },
         geometry=True,
         writes=True,
@@ -120,7 +133,8 @@ _STAGES: Mapping[str, StageType] = {
                 program="k4run",
                 seed=True,
                 editable=k4run.editable_files,
-            )
+            ),
+            event_files.FILES: _from_files("reconstruction"),
         },
         geometry=True,
         writes=True,
@@ -173,9 +187,10 @@ def executors(stage: str) -> Mapping[str, Executor]:
     return _STAGES[stage].executors
 
 
-def graph(targets: Collection[str], given: Collection[str]) -> list[tuple[str, tuple[str, ...]]]:
+def graph(targets: Collection[str], leaves: Collection[str]) -> list[tuple[str, tuple[str, ...]]]:
     """The nodes that make ``targets`` available, each with the nodes it reads, dependencies
-    first. A node in ``given`` is a leaf: it is not run, so it reads nothing."""
+    first. A node in ``leaves`` reads nothing: it is given, or made from files alone
+    (:attr:`Executor.source`)."""
     order: list[tuple[str, tuple[str, ...]]] = []
     seen: set[str] = set()
 
@@ -183,7 +198,7 @@ def graph(targets: Collection[str], given: Collection[str]) -> list[tuple[str, t
         if name in seen:
             return
         seen.add(name)
-        reads = () if name in given else _STAGES[name].needs
+        reads = () if name in leaves else _STAGES[name].needs
         for need in reads:
             visit(need)
         order.append((name, reads))
@@ -197,10 +212,13 @@ def graph(targets: Collection[str], given: Collection[str]) -> list[tuple[str, t
     return order
 
 
-def plan_stages(*targets: str, provided: Collection[str] = ()) -> list[str]:
+def plan_stages(
+    *targets: str, provided: Collection[str] = (), sources: Collection[str] = ()
+) -> list[str]:
     """The stages to run, dependencies first, to make every stage of ``targets`` available.
 
     Each stage appears once, however many targets need it. A stage whose name is in
-    ``provided`` (a given file) is not run, and neither are the stages only it would need.
+    ``provided`` (a given file) is not run, and neither are the stages only it, or one in
+    ``sources`` (made from files alone), would need.
     """
-    return [name for name, _ in graph(targets, provided) if name not in provided]
+    return [name for name, _ in graph(targets, {*provided, *sources}) if name not in provided]

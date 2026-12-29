@@ -208,7 +208,8 @@ def fitting(binding: _Binding, spec: ProblemSpec, where: Where) -> list[str]:
     for task in binding.plan.of(Kind.STAGE):
         if task.given is None and task.id.sample is not None:
             stage = binding.contexts[task.id.sample].stages[task.id.name]
-            limits.append((task.id.label, default if stage.timeout is None else stage.timeout))
+            if not stage.is_source:
+                limits.append((task.id.label, default if stage.timeout is None else stage.timeout))
     limits += [
         (f"evaluator {entry.binding}", default if entry.timeout is None else entry.timeout)
         for entry in spec.evaluators
@@ -234,7 +235,12 @@ def _memory(binding: _Binding, workers: int | None) -> list[str]:
     :data:`PROGRAM_MEMORY`. k4opt reserves and limits no memory; a program the kernel kills for
     want of it is run again, and stops its candidate, without a verdict, if that keeps
     happening."""
-    runs = any(task.given is None for task in binding.plan.of(Kind.STAGE))
+    runs = any(
+        task.given is None
+        and task.id.sample is not None
+        and not binding.contexts[task.id.sample].stages[task.id.name].is_source
+        for task in binding.plan.of(Kind.STAGE)
+    )
     memory = usable_memory()
     if workers is None or not runs or memory is None:
         return []

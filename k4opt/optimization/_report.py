@@ -133,10 +133,9 @@ def render_outcome(outcome: RunOutcome, out: TextIO) -> None:
     _candidate(values, {name: p.get("unit") for name, p in parameters.items()}, out)
     statistics = outcome.summary["statistics"]
     assert isinstance(statistics, Mapping)
+    seed = "none" if statistics["seed"] is None else statistics["seed"]
     print(
-        f"statistics:  evaluation seed {statistics['seed']}, replicate "
-        f"{outcome.summary['replicate']}",
-        file=out,
+        f"statistics:  evaluation seed {seed}, replicate {outcome.summary['replicate']}", file=out
     )
     print(f"status:      {candidate.status}", file=out)
     for task in candidate.plan.of(Kind.EVALUATOR):

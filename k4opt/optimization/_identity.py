@@ -23,9 +23,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
 from collections.abc import Mapping
 from typing import Any
 
+from k4opt import event_files
 from k4opt.frozen import freeze, same_json, thaw
 from k4opt.optimization.errors import OptimizationError
 from k4opt.problem.models import essential
@@ -114,14 +116,42 @@ def compared(identity: Mapping[str, Any]) -> dict[str, Any]:
         raise OptimizationError(f"a study identity lacks {exc}") from None
 
 
-def measured(identity: Mapping[str, Any], candidate: Mapping[str, Any]) -> str:
+def files_read(identity: Mapping[str, Any]) -> dict[str, int]:
+    """How many files the events of each sample read from ``files`` are taken of, in
+    ``identity``."""
+    found = filter(None, map(event_files.INPUT.fullmatch, identity["inputs"]))
+    return dict(Counter(match["sample"] for match in found))
+
+
+def with_files(identity: Mapping[str, Any], files: Mapping[str, int]) -> dict[str, Any]:
+    """``identity`` with the first ``files`` of each sample's event files: a check of a trial
+    reads on in later ones than the study did."""
+    inputs = {
+        label: entry
+        for label, entry in identity["inputs"].items()
+        if (match := event_files.INPUT.fullmatch(label)) is None
+        or int(match["index"]) < files.get(match["sample"], 0)
+    }
+    return {**identity, "inputs": inputs}
+
+
+def measured(
+    identity: Mapping[str, Any],
+    candidate: Mapping[str, Any],
+    replicate: int,
+    events: Mapping[str, int],
+    files: Mapping[str, int],
+) -> str:
     """SHA-256 of the values of ``candidate`` and what it is measured by, in ``identity``: the
-    :func:`compared` parts but for the software, k4opt's code and the statistics. A check of a
-    trial must have the study's."""
-    parts = compared(identity)
+    :func:`compared` parts but for the software, k4opt's code and the statistics, with as many
+    event files as the study read (``files``); and of what keeps a check off the events of the
+    study: the ``replicate`` it is, and the ``events`` the study used of each file sample. A check
+    of a trial must have the study's."""
+    parts = compared(with_files(identity, files))
     kept = {k: v for k, v in parts.items() if k not in ("software", "k4opt", "statistics")}
     # a record read is frozen
-    plain = thaw(freeze({**kept, "candidate": candidate}, "a check", OptimizationError))
+    new = {"candidate": candidate, "replicate": replicate, "events": events}
+    plain = thaw(freeze({**kept, **new}, "a check", OptimizationError))
     text = json.dumps(plain, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode()).hexdigest()
 

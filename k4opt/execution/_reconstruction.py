@@ -214,22 +214,17 @@ def _run_reconstruction(
     )
 
 
-def _given(context: StageContext, stage: str) -> bool:
-    """Whether ``stage`` is a file given to the task (supplied, or the problem's), not made."""
-    return stage in context.supplied or context.files().get(stage) is not None
-
-
 def _inspect_reconstruction(
     context: StageContext, path: Path, inputs: Mapping[str, Path]
 ) -> tuple[dict[str, Json], str | None]:
     """``(observations, error)`` for the EDM4hep file of the reconstruction stage: it holds every
-    event of the simulation it read, if it read one here (not given as a file); one the caller
+    event of the simulation it read, if it read one here (not supplied); one the caller
     supplies holds as many events as the study evaluates of the sample, if it says (a
     simulation the problem runs: never sliced, every event of it is read)."""
     try:
         # k4opt's own look: an unread file is no verdict, and one given to it (identified
         # just before) is known to be there
-        count = inspected(path, count_events, given=_given(context, "reconstruction"))
+        count = inspected(path, count_events, given="reconstruction" in context.supplied)
         simulated = inputs.get("simulation")
         # the simulation it read was given to it: gone as it is counted is no verdict
         read = None if simulated is None else inspected(simulated, count_events, given=True)

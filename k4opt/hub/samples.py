@@ -18,6 +18,7 @@ from k4opt.problem import (
     scanned,
     settings_of,
 )
+from k4opt.problem.statistics import from_files
 from k4opt.yamlio import flow
 
 _PARTICLES = {
@@ -58,6 +59,8 @@ def samples_of(spec: ProblemSpec) -> tuple[list[Entry], list[Entry]]:
 def _entry(name: str, points: list[Sample], varied: list[str]) -> Entry:
     """The entry of the samples ``points``, whose settings ``varied`` a parameter sets."""
     fired = [*sorted(json.dumps(events_of(point), sort_keys=True) for point in points), *varied]
+    if source := from_files(points[0]):  # a file may hold both the hits and what is made of them
+        fired.append(source)
     settings = _settings(points) + [{"name": n, "unit": None, "values": []} for n in varied]
     return {
         # follows from what is fired, as the seeds do, so that a link holds until that changes
@@ -71,10 +74,12 @@ def _entry(name: str, points: list[Sample], varied: list[str]) -> Entry:
 
 
 def _settings(points: list[Sample]) -> list[Entry]:
-    """What the gun fires, or the file that holds the events: each setting with its ``values``, more
+    """What the gun fires, or the files that hold the events: each setting with its ``values``, more
     than one if the samples differ in it, none if a parameter of the problem sets it."""
-    if isinstance(file := events_of(points[0]), str):
-        return [{"name": "file", "unit": None, "values": [file]}]
+    if not isinstance(files := events_of(points[0]), dict):
+        return [
+            {"name": "file", "unit": None, "values": [files] if isinstance(files, str) else files}
+        ]
     guns = [settings_of(point.stages["generation"].options) for point in points]
     found = []
     for name, (_, unit) in guns[0].items():
@@ -115,7 +120,8 @@ def _about(settings: list[Entry]) -> str:
         if not values:
             varying.append(f"{name} set by a parameter")
         elif name == "file":
-            fixed.append(values[0])
+            more = [f"{len(values) - 1} more"] if len(values) > 1 else []
+            fixed.append(" and ".join([values[0], *more]))
         elif len(values) > 1:
             many = {"energy": "energies", "momentum": "momenta", "vertex": "vertices"}
             symbol = {"theta": "θ ", "phi": "φ "}.get(name)
@@ -161,8 +167,8 @@ def _yaml(name: str, points: list[Sample], settings: list[Entry]) -> str:
     """The sample as a problem may write it, the values of a scan in lists, without a
     reconstruction that runs: that is the detector's."""
     data: dict[str, Any] = points[0].to_dict()
-    if "executor" in data.get("reconstruction", {}):
-        del data["reconstruction"]
+    if from_files(points[0]) != "reconstruction":
+        data.pop("reconstruction", None)
     if len(points) > 1 or name != points[0].name:
         data.pop("title", None)  # that of one point
         gun = data["generation"]
@@ -183,7 +189,8 @@ def _yaml(name: str, points: list[Sample], settings: list[Entry]) -> str:
         if not isinstance(value, Mapping) or key == "properties":
             lines.append(f"    {key}: {flow(value)}")
             continue
-        given = {k: v for k, v in value.items() if (k, v) != ("executor", default_executor(key))}
+        implied = "files" if "files" in value else default_executor(key)
+        given = {k: v for k, v in value.items() if (k, v) != ("executor", implied)}
         lines.append(f"    {key}:{'' if given else ' {}'}")
         lines += (f"      {k}: {flow(v)}" for k, v in given.items())
         if key == "generation":

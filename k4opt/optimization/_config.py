@@ -306,7 +306,8 @@ def _checks(top: Mapping[str, Any], statistics: Statistics) -> CheckSpec | None:
     if "optimization" in top:
         raise _fail("check", "is of a study that evaluates one trial again, without optimization")
     ids = ("measured", "software", "k4opt")
-    m = _FIELDS.mapping(top["check"], "check", ("replicate", *ids, "events"), ("replicate", *ids))
+    known = ("replicate", *ids, "events", "files")
+    m = _FIELDS.mapping(top["check"], "check", known, ("replicate", *ids))
     replicate = _FIELDS.integer(m["replicate"], "check.replicate", minimum=1)
     for key in ids:
         if re.fullmatch("[0-9a-f]{64}", _FIELDS.text(m[key], f"check.{key}")) is None:
@@ -320,7 +321,10 @@ def _checks(top: Mapping[str, Any], statistics: Statistics) -> CheckSpec | None:
                 f"must be at least {least}, as in the study this checks: with fewer, the check "
                 "would read events of the file that the study used",
             )
-    return CheckSpec(replicate, m["measured"], m["software"], m["k4opt"], used)
+    files = _FIELDS.mapping(m.get("files", {}), "check.files", tuple(statistics.events))
+    for name, raw in files.items():
+        _FIELDS.integer(raw, f"check.files.{name}", minimum=1)
+    return CheckSpec(replicate, m["measured"], m["software"], m["k4opt"], used, files)
 
 
 def _check_version(value: object) -> None:

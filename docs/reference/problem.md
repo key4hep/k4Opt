@@ -146,14 +146,13 @@ Name → sample (same naming rules as parameters). Each sample has stage keys, a
 | `title` | What figures and Studio show. |
 | `properties` | Free-form data for evaluators, such as a cross section: `.properties` of an [input](evaluator-api.md#inputs). |
 
-| Stage | Reads | Default executor | Or given as `file:` |
+| Stage | Reads | Default executor | Or read from |
 | --- | --- | --- | --- |
-| `generation` | nothing | `gun`, a particle gun fired inside ddsim | an event file ddsim reads (HepMC, ...) |
-| `simulation` | generation, candidate geometry | `ddsim` | an EDM4hep file |
-| `reconstruction` | simulation, candidate geometry | `k4run` | an EDM4hep file |
+| `generation` | nothing | `gun`, a particle gun fired inside ddsim | `file:`, an event file ddsim reads (HepMC, ...) |
+| `simulation` | generation, candidate geometry | `ddsim` | `files:`, [EDM4hep files you have](executors.md#existing-events-simulation-reconstruction) |
+| `reconstruction` | simulation, candidate geometry | `k4run` | `files:`, the same |
 
-A stage has an `executor` with its options, or a `file`, not both. Any stage may also set
-`timeout` (seconds). `events` and `seed` are refused here: they are the study's. Executor options are listed in [Executors](executors.md).
+A stage that runs a program may also set `timeout` (seconds). `events` and `seed` are refused here: they are the study's. Executor options are listed in [Executors](executors.md).
 
 To measure at several energies, particles or angles, give the particle gun a list of
 [`values`](executors.md#several-values): one sample then stands for all of them.
@@ -161,8 +160,8 @@ To measure at several energies, particles or angles, give the particle gun a lis
 ## `stages`
 
 Stage → settings every sample starts from. A sample's own stage completes the shared one key by
-key; a nested value (an `energy`, a `direction`) replaces the shared one whole. A stage given as a
-`file`, or with another `executor`, replaces the shared stage.
+key; a nested value (an `energy`, a `direction`) replaces the shared one whole. A stage read from a
+`file` or `files`, or with another `executor`, replaces the shared stage.
 
 ```yaml
 stages:

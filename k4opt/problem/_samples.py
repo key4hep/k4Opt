@@ -16,6 +16,7 @@ from functools import partial
 from typing import Any
 
 from k4opt.ddsim import check_gun_is_not_boosted
+from k4opt.event_files import FILES
 from k4opt.frozen import FrozenMap, Json
 from k4opt.problem._fields import (
     _choice,
@@ -51,9 +52,9 @@ _ABSENT = object()  # a key the document leaves out, unlike one written as null
 def _shared_stages(raw: object) -> dict[str, Mapping[str, Any]]:
     """The top-level ``stages``: by stage type, what that stage of every sample starts from.
 
-    Each is run by its ``executor`` (the stage type's default if it names none) or given as a
-    ``file``; whether it is complete is decided for each sample that takes it, once the sample's
-    own keys are added."""
+    Each is run by its ``executor`` (the stage type's default if it names none), read from
+    ``files``, or given as a ``file``; whether it is complete is decided for each sample that takes
+    it, once the sample's own keys are added."""
     m = _mapping(raw, "stages", STAGE_TYPES)
     if not m:
         raise _fail("stages", f"must name at least one stage: {', '.join(STAGE_TYPES)}")
@@ -107,8 +108,8 @@ def _samples(
     gives (:mod:`k4opt.problem._scans`).
 
     A sample takes each ``shared`` stage it does not define, and completes one it defines: its keys
-    win, and a nested value replaces the shared one whole. A stage it defines with ``file`` or with
-    another executor than the shared one's replaces the shared one."""
+    win, and a nested value replaces the shared one whole. A stage it defines with ``file``, with
+    ``files`` or with another executor than the shared one's replaces the shared one."""
     m = _mapping(raw, "samples", tuple(raw) if isinstance(raw, Mapping) else ())
     if not m:
         raise _fail("samples", "must name at least one sample")
@@ -126,8 +127,11 @@ def _samples(
         where = f"samples.{name}"
         stages = _mapping(value, where, ("title", *STAGE_TYPES, "properties"))
         entries: dict[str, tuple[Mapping[str, Any], _Place]] = {}
+        # nothing before a stage read from files is run, so it takes no shared one
+        read = [s for s in STAGE_TYPES if isinstance(stages.get(s), Mapping) and FILES in stages[s]]
+        before = STAGE_TYPES[: STAGE_TYPES.index(read[-1])] if read else ()
         for stage in STAGE_TYPES:
-            if stage not in stages and stage not in shared:
+            if stage not in stages and (stage not in shared or stage in before):
                 continue
             own = stages.get(stage, _ABSENT)  # null is written, not absent
             entry, place = entries[stage] = _completed(name, stage, own, shared.get(stage))
@@ -199,8 +203,7 @@ def _completed(
     m = dict(_mapping(own, path, tuple(own) if isinstance(own, Mapping) else ()))
     if shared is None or "file" in m:
         return m, _Place(sample, stage)
-    default = default_executor(stage)
-    if "executor" in m and m["executor"] != shared.get("executor", default):
+    if {"executor", FILES} & m.keys() and _executor(stage, m) != _executor(stage, shared):
         return m, _Place(sample, stage)  # another executor: a stage of its own
     if "file" in shared:
         raise _fail(
@@ -210,6 +213,13 @@ def _completed(
         )
     taken = frozenset(key for key in shared if key not in m)
     return {**shared, **m}, _Place(sample, stage, shared=taken)
+
+
+def _executor(stage: str, m: Mapping[str, Any]) -> object:
+    """What makes the ``stage`` written as ``m``: the executor it names, the one that reads the
+    ``files`` it lists, or the stage type's default."""
+    listed = FILES in m and FILES in executors(stage)
+    return m.get("executor", FILES if listed else default_executor(stage))
 
 
 def _study_owned(key: str, sample: str) -> str:
@@ -241,17 +251,20 @@ def _stage(where: str, place: _Place, m: Mapping[str, Any]) -> Stage:
             "needs one of 'executor' (k4opt runs it; the stage's default without either) and "
             "'file' (its output exists)",
         )
+    if "file" in m and FILES in executors(name):
+        raise _fail(
+            place.key("file"),
+            f"events that exist already are listed as files: write {name}: {{files: ...}}",
+        )
     if "file" in m:
         others = [key for key in m if key != "file"]
         if others:
             raise _fail(path, f"a stage given as a file is not run, so it takes no {others}")
         return Stage(name, file=_text(m["file"], place.key("file")))
     allowed = executors(name)
-    executor = (
+    if "executor" in m:
         _choice(m["executor"], place.key("executor"), tuple(allowed))
-        if "executor" in m
-        else default_executor(name)
-    )
+    executor = str(_executor(name, m))
     for key in ("events", "first_event", "seed"):
         if key in m:
             raise _fail(place.key(key), _study_owned(key, place.sample))
@@ -261,6 +274,8 @@ def _stage(where: str, place: _Place, m: Mapping[str, Any]) -> Stage:
             "is what parameters write into the files of the stage, each candidate its own "
             "(parameters.<name>.targets: {file, xpath}); a problem does not write it",
         )
+    if "timeout" in m and allowed[executor].source:
+        raise _fail(place.key("timeout"), "events read from files take no time limit; remove it")
     timeout = _seconds(m["timeout"], place.key("timeout")) if "timeout" in m else None
     raw = {key: value for key, value in m.items() if key not in STAGE_KEYS}
     try:
@@ -423,23 +438,32 @@ def _check_sample(
     for name, stage in stages.items():
         if stage.executor is None:
             continue
-        for need in stage_reads(name):
-            if need not in stages:
-                choices = " or ".join(executors(need))
+        if stage.is_source:
+            before = list(stages)[: list(stages).index(name)]
+            if before:
                 raise _fail(
                     places[name].path,
-                    f"{name} reads {need}: add {where}.{need} with executor: {choices}, or give "
-                    "its output as file:",
+                    "its events are read from files, so nothing before it is run: remove "
+                    f"{' and '.join(before)} of this sample",
+                )
+            continue
+        for need in stage_reads(name):
+            if need not in stages:
+                known = "file:" if FILES not in executors(need) else "files:"
+                raise _fail(
+                    places[name].path,
+                    f"{name} reads {need}: add {where}.{need} with executor: "
+                    f"{default_executor(need)}, or name the events that exist with {known}",
                 )
     for name, stage in stages.items():
         varies = reach.get(stage_task(name, sample.name), ())
-        if stage.file is not None and varies:
+        if varies and (stage.is_source or stage.file is not None):
             raise _fail(
-                places[name].key("file"),
-                f"{', '.join(f'parameters.{p}' for p in varies)} reach this stage, but this file "
-                "was not made from a candidate's values, so every candidate would measure the same "
-                f"events; let an executor run the stage (to try an evaluator on an existing file, "
-                f"use k4opt evaluate --input {sample.name}/{name}=FILE)",
+                places[name].key(FILES if stage.is_source else "file"),
+                f"{', '.join(f'parameters.{p}' for p in varies)} reach this stage, but its files "
+                "were not made from a candidate's values, so every candidate would measure the "
+                f"same events; let an executor run the stage (to try an evaluator on an existing "
+                f"file, use k4opt evaluate --input {sample.name}/{name}=FILE)",
             )
     if not evaluators and not read:
         raise _fail(
@@ -453,7 +477,7 @@ def _check_sample(
     def use(name: str) -> None:
         if name not in used:
             used.add(name)
-            if stages[name].executor is not None:
+            if stages[name].executor is not None and not stages[name].is_source:
                 for need in stage_reads(name):
                     use(need)
 

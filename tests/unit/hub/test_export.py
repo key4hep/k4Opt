@@ -622,6 +622,44 @@ def test_the_yaml_of_a_scan_with_photons_keeps_its_momentum_and_seeds(particles:
 
 
 @pytest.mark.parametrize(
+    "stage",
+    [
+        {"reconstruction": {"files": "events/zbb.root"}},
+        {"reconstruction": {"files": ["/data/a.root", "/data/b.root"]}},
+        {"simulation": {"files": "/data/zbb_*.root"}},
+    ],
+)
+def test_the_yaml_of_events_that_exist_names_their_files(stage: dict[str, Any]) -> None:
+    doc: dict[str, Any] = document()
+    ((name, evaluator),) = doc["evaluators"].items()
+    evaluator["stage"] = next(iter(stage))
+    cut = {"type": "continuous", "default": 1, "targets": {"evaluators": {name: "cut"}}}
+    doc |= {"samples": {"zbb": stage}, "parameters": {"cut": cut}}
+    spec = parse_problem(doc)
+    (entry,), _ = samples_of(spec)
+    assert (
+        parse_problem(doc | yaml.load(entry["yaml"], Loader=UniqueKeyLoader)).samples
+        == spec.samples
+    )
+
+
+def test_one_file_read_as_two_stages_is_two_samples() -> None:
+    keys = set()
+    for stage in ("simulation", "reconstruction"):
+        doc: dict[str, Any] = document()
+        ((name, evaluator),) = doc["evaluators"].items()
+        evaluator["stage"] = stage
+        cut = {"type": "continuous", "default": 1, "targets": {"evaluators": {name: "cut"}}}
+        doc |= {
+            "samples": {"zbb": {stage: {"files": "/data/zbb.root"}}},
+            "parameters": {"cut": cut},
+        }
+        (entry,), _ = samples_of(parse_problem(doc))
+        keys.add(entry["key"])
+    assert len(keys) == 2  # each with the YAML of its stage
+
+
+@pytest.mark.parametrize(
     ("particles", "momenta", "theta", "names"),
     [
         ("gamma", [10], [85, 95], ["10gev"]),
@@ -682,6 +720,52 @@ zh:
     (zh,) = samples_in(make({"problems/q.yaml": scans(text)}), "problems/q.yaml")
     assert (zh["title"], zh["about"]) == ("ZH events", "/data/of/another/site/zh.hepmc")
     assert zh["particles"] == []
+
+
+def reading(files: str) -> str:
+    """The problem of the tests with the events of ``files``, which no parameter may change."""
+    problem = scans(f"\nzbb:\n  simulation: {{files: {files}}}\n")
+    problem = problem.replace("    settings: {layers: 3}\n", "")
+    return problem.replace(
+        "type: continuous, unit: deg, default: 50, targets: {geometry: Angle}",
+        "type: integer, default: 3, targets: {evaluators: {thing: layers}}",
+    )
+
+
+EVENTS = {f"events/zbb_{i}.root": "events" for i in (1, 2)}
+
+
+@pytest.mark.parametrize(
+    ("files", "kept"),
+    [
+        ("events/zbb_1.root", ["events/zbb_1.root"]),
+        ("events/zbb_*.root", [*EVENTS]),
+        ("/not/here/zbb_1.root", []),
+        ("/not/here/zbb_*.root", []),
+    ],
+)
+def test_a_problem_may_read_events_of_its_workspace_or_of_elsewhere(
+    make: Make, files: str, kept: list[str]
+) -> None:
+    made = make({**EVENTS, "problems/q.yaml": reading(files)})
+    assert made.status == 0
+    named = made.entry("problems", "problems/q.yaml")["files"]
+    assert [name for name in named if name.startswith("events/")] == kept
+
+
+@pytest.mark.parametrize(
+    ("files", "message"),
+    [
+        ("events/zcc_*.root", "events/zcc_*.root is no file of k4OptHub"),
+        ("events/zbb_*.root", "git does not track events/zbb_2.root"),
+    ],
+)
+def test_events_of_the_workspace_that_git_does_not_hold_are_refused(
+    make: Make, capsys: pytest.CaptureFixture[str], files: str, message: str
+) -> None:
+    changes = {**EVENTS, "problems/q.yaml": reading(files)}
+    assert make(changes, untracked=["events/zbb_2.root"]).status == 1
+    assert message in capsys.readouterr().err
 
 
 def test_the_files_that_included_samples_include_are_among_the_files(

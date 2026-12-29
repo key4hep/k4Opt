@@ -11,26 +11,29 @@ from __future__ import annotations
 
 import os
 import shlex
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from k4opt.errors import ConfigError
 from k4opt.evaluation import load_evaluator
+from k4opt.event_files import EventFile
 from k4opt.execution.batch import LAUNCH_NAME
 from k4opt.frozen import same_json
 from k4opt.jsonio import publish
 from k4opt.optimization._config import SCHEMA_VERSION, parse_study
 from k4opt.optimization._evaluate import _open
-from k4opt.optimization._events import check_generated
+from k4opt.optimization._events import find_events
 from k4opt.optimization._export import check_output
 from k4opt.optimization._identity import (
     OTHER_STACK,
     differences,
+    files_read,
     measured,
     other_software,
     ran_on,
+    with_files,
 )
 from k4opt.optimization._results import StudyResults, TrialResult
 from k4opt.optimization._spec import CheckSpec, StudySpec
@@ -113,6 +116,7 @@ def _check_same(
     checked: StudySpec,
     classes: Mapping[str, str],
     warn: Callable[[str], None],
+    found: Mapping[str, Sequence[EventFile]],
 ) -> None:
     """Raise :class:`OptimizationError` unless ``checked`` measures what the study measured: the
     same problem, geometry, files and evaluators. Other software or k4opt code is only warned
@@ -128,12 +132,13 @@ def _check_same(
             f"{checked.problem_path} changed since the study ran: it would check another problem"
         )
     given = {name: load_evaluator(reference) for name, reference in classes.items()}
-    with _open(checked, given, None, "inline", "none") as session:  # nothing runs
+    with _open(checked, given, None, "inline", "none", found) as session:  # nothing runs
         session.check_events(checked.statistics, new_replicate(results))
         now = {**session.identity(), "statistics": checked.statistics.to_dict()}
     here, there = ran_on(then), ran_on(now)
     if _from_copies(results):  # where this shell's packages are copied too, once it is evaluated:
         there = here[0], there[1]  # which says then if its software is other
+    now = with_files(now, files_read(then))
     alike = {**now, "software": then["software"], "k4opt": then["k4opt"]}
     if changed := differences(then, alike):
         more = f"; and {len(changed) - _SHOWN} more" if len(changed) > _SHOWN else ""
@@ -181,13 +186,21 @@ def write_check(
         checked = parse_study(document, root=find_root(path))
     except ConfigError as exc:
         raise OptimizationError(f"the study's problem cannot be evaluated as it is: {exc}") from exc
-    check_generated(checked, new_replicate(results), fixed=True)
+    found = find_events(checked, new_replicate(results), fixed=True)
     classes = _classes(results, checked)
     statistics = results.statistics
     used = {n: c for n, c in statistics.events.items() if block(results.problem, n, statistics)}
-    _check_same(results, checked, classes, warn)
+    _check_same(results, checked, classes, warn, found)
     then = results.document
-    check = CheckSpec(new_replicate(results), measured(then, trial.candidate), *ran_on(then), used)
+    files = files_read(then)
+    replicate = new_replicate(results)
+    check = CheckSpec(
+        replicate,
+        measured(then, trial.candidate, replicate, used, files),
+        *ran_on(then),
+        used,
+        files,
+    )
     document["check"] = check.to_dict()
     try:
         publish(path, dump(document))

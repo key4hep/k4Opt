@@ -31,6 +31,7 @@ from k4opt.evaluation import (
     load_evaluator,
 )
 from k4opt.evaluation.inputs import Input
+from k4opt.event_files import EventFile
 from k4opt.execution import EvaluationSession, RunError, RunOutcome
 from k4opt.frozen import thaw
 from k4opt.problem import Criteria, Objective, load_problem
@@ -1251,16 +1252,16 @@ def test_the_command_reports_what_each_role_of_a_combined_evaluator_read(
     ) in report
 
 
-def test_a_threshold_alone_is_evaluated_on_a_fixed_simulation_file(
+def test_a_threshold_alone_is_evaluated_on_events_that_exist_already(
     tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # nothing a fixed file stands for depends on the candidate: the session opens, every
-    # candidate reads the file, gets its own threshold and represents the candidate
-    simulation.install_events(monkeypatch, events_with([1, 2], [3]))
+    # nothing the events come of depends on the candidate: the session opens, every candidate
+    # reads the same events, gets its own threshold and represents the candidate
+    stack.install(monkeypatch)
     events_file = tmp_path / "earlier.edm4hep.root"
-    events_file.write_bytes(b"fake")
+    events_file.write_text(json.dumps({"events": [[1, 2], [3], [4]], "compact": MINI_COMPACT}))
     doc = yaml.safe_load(problem_file.read_text())
-    doc["samples"]["gamma"] = {"simulation": {"file": events_file.name}}
+    doc["samples"]["gamma"] = {"simulation": {"files": events_file.name}}
     doc["parameters"] = {
         "threshold": {
             "type": "continuous",
@@ -1278,19 +1279,26 @@ def test_a_threshold_alone_is_evaluated_on_a_fixed_simulation_file(
             seen.append(self.threshold)
             return super().evaluate()
 
-    with EvaluationSession.open(problem_file, {"test.cell_count": Thresholded}) as session:
-        first = session.evaluate({"threshold": 70.0}, tmp_path / "a", statistics(session.spec))
-        second = session.evaluate({"threshold": 120.0}, tmp_path / "b", statistics(session.spec))
+    held = {"gamma": [EventFile(events_file, 3, (Path(MINI_COMPACT).name,))]}
+    with EvaluationSession.open(
+        problem_file, {"test.cell_count": Thresholded}, event_files=held
+    ) as session:
+        two = statistics(session.spec, events=2)
+        assert two.seed is None
+        first = session.evaluate({"threshold": 70.0}, tmp_path / "a", two)
+        second = session.evaluate({"threshold": 120.0}, tmp_path / "b", two)
     assert seen == [70e-6, 120e-6]
     for outcome in (first, second):
         assert outcome.candidate.status == "valid"
         assert outcome.candidate.represents_candidate
         assert outcome.summary["supplied"] == []
         stage = outcome.summary["samples"]["gamma"]["stages"]["simulation"]  # type: ignore[index]
-        assert stage["file"] == str(events_file) and stage["varies"] == []
+        assert (stage["events_read"], stage["varies"]) == (2, [])
         evaluation = outcome.summary["samples"]["gamma"]["evaluations"]["test.cell_count"]  # type: ignore[index]
         assert evaluation["varies"] == ["threshold"]
         assert (
             CheckedRecord.from_summary(session.spec, outcome.summary).assessment
             == outcome.assessment
         )
+    read = first.summary["samples"]["gamma"]["stages"]["simulation"]["files"]  # type: ignore[index]
+    assert (read["files[0]"]["path"], read["files[0]"]["events"]) == (str(events_file), [0, 2])

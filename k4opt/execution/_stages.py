@@ -7,6 +7,8 @@ depends on, available and hands the evaluator the files of all of them as
 ``request.inputs[stage]``. However many evaluators read a stage of a sample, it runs once. An
 evaluator therefore never builds a command, starts a tool or handles that tool's failures.
 
+* a simulation or reconstruction read from ``files``: the events its candidate is evaluated on,
+  copied into one file (:mod:`k4opt.event_files`), once for all candidates that read the same.
 * ``generation``: the ``gun`` executor has no file of its own (``ddsim`` fires it); a
   generation given as a file (an event file such as HepMC) is checked, hashed and handed on as
   ``inputs["generation"]``.
@@ -38,7 +40,7 @@ from pathlib import Path, PurePosixPath
 
 from lxml import etree
 
-from k4opt import k4run
+from k4opt import event_files, k4run
 from k4opt.ddsim import (
     FILE_OPTIONS,
     DdsimError,
@@ -204,7 +206,7 @@ def _inspect_simulation(
     try:
         # k4opt's own look: an unread file is no verdict, and one given to it (identified
         # just before) is known to be there
-        given = "simulation" in context.supplied or context.files().get("simulation") is not None
+        given = "simulation" in context.supplied
         count = inspected(path, count_events, given=given)
         expected, _ = context.conditions("simulation")
         # ddsim ends well where its input file does, after one more event without particles: the
@@ -273,6 +275,78 @@ class _Runner:
     root: Callable[[StageContext, Stage], Path | None] = lambda context, stage: None
 
 
+def _check_files(context: StageContext, provided: Collection[str]) -> None:
+    (name,) = context.leaves()
+    try:
+        if context.event_files is None:  # nothing looked into them yet: whether they are there
+            event_files.listed(event_files.texts(context.stages[name].options), context.path)
+        elif not context.event_files:
+            raise event_files.EventFilesError(
+                "the session was not given its files (event_files); k4opt.optimization.evaluate "
+                "and optimize find them"
+            )
+    except event_files.EventFilesError as exc:
+        raise EvaluationContractError(f"{context.where(name)}.files: {exc}") from None
+
+
+def _event_files(context: StageContext, stage: Stage) -> dict[str, Path]:
+    files = context.event_files or ()
+    return {f"files[{index}]": files[index].path for index, _, _ in context.read_from(stage.type)}
+
+
+def _copy_events(
+    context: StageContext, inputs: Mapping[str, Path], workdir: Path | None
+) -> StageOutcome:
+    (name,) = context.leaves()
+    assert workdir is not None  # a stage that writes files has one
+    files = _event_files(context, context.stages[name])
+    read = {key: readable_identity(path) for key, path in files.items()}
+    _all_there(name, {key: files[key] for key, identity in read.items() if not identity})
+    provenance: dict[str, Json] = {}
+    parts = []
+    for index, first, stop in context.read_from(name):
+        path = files[f"files[{index}]"]
+        parts.append((path, first, stop))
+        identity = read[f"files[{index}]"] or {}
+        # its events first to stop - 1, counted from 0
+        provenance[f"files[{index}]"] = {"path": str(path), **identity, "events": (first, stop)}
+    provenance = {"files": provenance}
+    output = workdir / "events.edm4hep.root"
+    try:
+        workdir.mkdir(parents=True)
+        memory = event_files.copy_events(parts, output)
+    except (OSError, event_files.EventFilesError) as exc:
+        # each file was read before the study began, and every candidate needs these events: the
+        # study stops
+        return StageOutcome(
+            provenance=provenance,
+            error=f"its events could not be copied: {exc}",
+            infrastructure=True,
+        )
+    return StageOutcome(
+        {stage_output(name): output}, provenance=provenance, peak_memory_bytes=memory
+    )
+
+
+def _inspect_events(
+    context: StageContext, path: Path, inputs: Mapping[str, Path]
+) -> tuple[dict[str, Json], str | None]:
+    (name,) = context.leaves()
+    try:
+        count = inspected(path, count_events, given=name in context.supplied)
+    except EvaluationFailed as exc:
+        return {}, str(exc)
+    expected, _ = context.conditions(name)
+    if count != expected:
+        return {"events_read": count}, (
+            f"{path.name} holds {count} events, but the study evaluates {expected} of "
+            f"{context.sample}"
+        )
+    return {"events_read": count}, None
+
+
+_FROM_FILES = _Runner(_check_files, _copy_events, _inspect_events, files=_event_files)
+
 _RUNNERS: Mapping[str, _Runner] = {
     "generation": _Runner(_check_generation, _run_generation),
     "simulation": _Runner(
@@ -291,6 +365,11 @@ _RUNNERS: Mapping[str, _Runner] = {
         root=lambda context, stage: _job(context, stage)[1],
     ),
 }
+
+
+def _runner(name: str, stage: Stage | None) -> _Runner:
+    """How ``stage``, of the type ``name``, runs."""
+    return _FROM_FILES if stage is not None and stage.is_source else _RUNNERS[name]
 
 
 @dataclass(frozen=True, slots=True)
@@ -334,7 +413,7 @@ def resolve_edits(
     ``context`` must have passed :func:`check_stages`."""
     stage = context.stages[name]
     where, sample = context.where(name), context.sample or ""
-    root = _RUNNERS[name].root(context, stage)
+    root = _runner(name, stage).root(context, stage)
     if root is None:  # parse_problem refuses it: an executor that copies no directory
         raise EvaluationContractError(f"{where}: runs from no copy of a directory to edit")
     listed = k4run.job_files(root)
@@ -379,13 +458,13 @@ def resolve_edits(
 def stage_cpus(name: str, stage: Stage) -> int:
     """How many processors running ``stage``, of the type ``name``, keeps busy: the threads of a
     simulation ddsim runs (``numberOfThreads``), one for anything else."""
-    return _RUNNERS[name].cpus(stage)
+    return _runner(name, stage).cpus(stage)
 
 
 def expected_collections(name: str, stage: Stage, catalog: Catalog) -> list[str] | None:
     """The collections ``stage``, of the type ``name``, is expected to write for the geometry
     ``catalog``, sorted: for ddsim those of its readouts; ``None`` if nothing predicts them."""
-    return _RUNNERS[name].collections(stage, catalog)
+    return _runner(name, stage).collections(stage, catalog)
 
 
 def stage_logs(stage: str, directory: Path) -> dict[str, Path]:
@@ -440,10 +519,11 @@ def check_stages(context: StageContext, *targets: str, provided: Collection[str]
     """
     files = {name: path for name, path in context.files().items() if name not in provided}
     given = {*provided, *files}
-    plan = plan_stages(*targets, provided=given)
+    leaves = context.leaves()
+    plan = plan_stages(*targets, provided=given, sources=leaves)
     for name in plan:
-        _RUNNERS[name].check(context, given)
-    for name, _ in graph(targets, given):
+        _runner(name, context.stages.get(name)).check(context, given)
+    for name, _ in graph(targets, {*given, *leaves}):
         if name in files and not is_file(files[name]):
             raise EvaluationContractError(
                 f"{context.where(name)}.file: {files[name]} is not a file"
@@ -456,19 +536,20 @@ def input_files(
 ) -> dict[str, Path]:
     """Every file the problem names that the stages of ``targets`` read, by where it is named.
 
-    ``samples.<sample>.<stage>.file`` for a stage given as a file,
+    ``samples.<sample>.<stage>.file`` for a stage given as a file, ``….files[<n>]`` for each file
+    its events are read from,
     ``samples.<sample>.<stage>.<option>`` for a file an executor option names
     (``samples.gamma.simulation.physics.pdgfile``). The stages in ``provided``, and those only
     they need, read none: the caller supplies their files.
     """
     files = {name: path for name, path in context.files().items() if name not in provided}
     named: dict[str, Path] = {}
-    for name, _ in graph(targets, {*provided, *files}):
+    for name, _ in graph(targets, {*provided, *files, *context.leaves()}):
         stage = context.stages.get(name)  # each one is defined once check_stages() passed
         if name in files:
             named[f"{context.where(name)}.file"] = files[name]
         elif name not in provided and stage is not None and stage.executor is not None:
-            options = _RUNNERS[name].files(context, stage)
+            options = _runner(name, stage).files(context, stage)
             named |= {f"{context.where(name)}.{key}": path for key, path in options.items()}
     return named
 
@@ -478,7 +559,7 @@ def run_stage(
 ) -> StageOutcome:
     """Run one ``stage`` in its own new directory ``workdir``; ``inputs`` holds the geometry and
     the main output of each stage it reads, by name."""
-    return _RUNNERS[stage].run(context, inputs, workdir)
+    return _runner(stage, context.stages.get(stage)).run(context, inputs, workdir)
 
 
 def make_stage(
@@ -501,7 +582,8 @@ def make_stage(
     that before any file is prepared. It is not checked again here: a missing file is then a
     failed stage, not a contract error.
     """
-    output, inspect = stage_output(stage), _RUNNERS[stage].inspect
+    output = stage_output(stage)
+    inspect = _runner(stage, context.stages.get(stage)).inspect
     path = context.files().get(stage)
     if supplied is not None:
         outcome = StageOutcome({output: supplied}, provenance=provided_provenance(supplied))

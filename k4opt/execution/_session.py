@@ -27,7 +27,7 @@ import uuid
 import weakref
 from collections.abc import Callable, Collection, Generator, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import TracebackType
 from typing import Any
 
@@ -38,6 +38,7 @@ from k4opt.evaluation import (
     EvaluationContractError,
     Scalar,
 )
+from k4opt.event_files import EventFile
 from k4opt.execution import _where
 from k4opt.execution._attempts import Authority, Owner, forget_accepted
 from k4opt.execution._backends import Backend, InlineBackend
@@ -83,7 +84,7 @@ from k4opt.frozen import FrozenMap, Json, freeze, thaw
 from k4opt.geometry import GeometryIOError, Override
 from k4opt.geometry import Parameter as GeometryParameter
 from k4opt.geometry.materialize import check_output_location, check_outside_source
-from k4opt.hashing import readable_identity
+from k4opt.hashing import readable_identity, stat_of
 from k4opt.k4run import job_files
 from k4opt.problem.candidate import (
     Configuration,
@@ -107,7 +108,7 @@ from k4opt.problem.plan import (
     stage_task,
 )
 from k4opt.problem.stages import STAGE_TYPES, executors, plan_stages, stage_output
-from k4opt.problem.statistics import Statistics, block
+from k4opt.problem.statistics import Statistics, block, events_of, from_files
 from k4opt.program import OBSERVATIONS, Observation, unobservable
 from k4opt.record.results import DONE, TaskResult
 from k4opt.record.signature import (
@@ -228,7 +229,81 @@ def _try_reconstructions(
     for task in binding.plan.of(Kind.STAGE):
         if task.id.name == "reconstruction" and task.given is None and task.id.sample is not None:
             context = binding.contexts[task.id.sample]
+            if context.stages["reconstruction"].is_source:
+                continue  # its events are read from files: no job runs
             try_reconstruction(context, problem.spec, runs, domains or {}, fixed, defaults)
+
+
+def _files_read(baseline: Baseline) -> Iterator[tuple[str, Path, object]]:
+    """Each file the events of a sample are read from (``files``): the sample, the file and its
+    SHA-256."""
+    for name, sample in baseline.spec.samples.items():
+        at = f"samples.{name}.{from_files(sample)}.files["
+        for label, (path, identity) in baseline.files.items():
+            if label.startswith(at) and identity is not None:
+                yield name, path, identity["sha256"]
+
+
+def _read_once(baseline: Baseline) -> None:
+    """Raise :class:`RunError` if a sample reads one file twice, under two names or as a copy: a
+    replicate would then be evaluated on the events of another."""
+    seen: dict[tuple[str, object], Path] = {}
+    for name, path, sha256 in _files_read(baseline):
+        if (other := seen.setdefault((name, sha256), path)) != path:
+            raise RunError(
+                f"samples.{name}: {path} holds the same as {other}, so its events would be read "
+                "twice; list only one of them"
+            )
+
+
+def _still_there(event_files: Mapping[str, Sequence[EventFile]]) -> None:
+    """Raise :class:`RunError` if a file of ``event_files`` was replaced since it was looked into:
+    called once the session has identified them, whose events were counted before."""
+    for sample, files in event_files.items():
+        for file in files:
+            if file.stat is not None and stat_of(file.path, strict=True) != file.stat:
+                raise RunError(
+                    f"samples.{sample}: {file.path} changed while the session opened, after its "
+                    "events were counted; start again"
+                )
+
+
+def _simulated_with(
+    problem: ResolvedProblem, event_files: Mapping[str, Sequence[EventFile]]
+) -> list[str]:
+    """What to warn of the detector that the events of ``event_files`` were simulated with. Raises
+    :class:`RunError` if a run of a file says it is another than the problem's, by the name of its
+    compact file. One outside CVMFS, such as that of a trial, may hold other values under that
+    name."""
+    ours = PurePosixPath(problem.source.compact).name
+    warnings = []
+    for sample, files in event_files.items():
+        said = [(file.path, compact) for file in files for compact in file.compacts or (None,)]
+        for path, compact in said:
+            if compact is not None and PurePosixPath(compact).name != ours:
+                raise RunError(
+                    f"samples.{sample}: {path} was simulated with {compact}, but the problem's "
+                    f"detector is {ours}"
+                )
+        if any(compact is None for _, compact in said):
+            warnings.append(
+                f"the files of {sample} do not all say which detector they were simulated with; "
+                f"make sure that it is {ours}"
+            )
+        known = [(path, compact) for path, compact in said if compact is not None]
+        if known and problem.spec.geometry_values:
+            warnings.append(
+                f"the files of {sample} were simulated with {ours}; whether with the values of "
+                "geometry.set, they do not say"
+            )
+        own = next((each for each in known if not each[1].startswith("/cvmfs/")), None)
+        if own is not None:
+            path, compact = own
+            warnings.append(
+                f"{path} of {sample} was simulated with {compact}, which may be a changed copy of "
+                f"{ours}; make sure that it is the problem's detector"
+            )
+    return warnings
 
 
 def _run_reference(run: Mapping[str, Json] | None) -> object:
@@ -576,6 +651,7 @@ class EvaluationSession:
         domains: Mapping[str, Domain] | None = None,
         fixed: Mapping[str, Scalar] | None = None,
         inputs: Mapping[str, str | os.PathLike[str]] | None = None,
+        event_files: Mapping[str, Sequence[EventFile]] | None = None,
         workers: _where.Workers = "inline",
         observe: Observation = "files",
     ) -> EvaluationSession:
@@ -598,7 +674,10 @@ class EvaluationSession:
         candidate's values instead. ``inputs`` maps a stage of a sample, ``SAMPLE/STAGE``, to a file
         that stands in for it (``k4opt evaluate --input``): that stage does not run, nor do the
         stages of the sample only it needs, and a supplied stage that the parameters change was not
-        made from the candidate, which every outcome says (``represents_candidate``). A stage or an
+        made from the candidate, which every outcome says (``represents_candidate``).
+        ``event_files`` are the files each sample read from ``files`` takes its events of
+        (:func:`k4opt.event_files.find`), by sample: enough for every candidate; they are refused
+        if they were simulated with another detector. A stage or an
         evaluation that runs longer than the problem's ``timeout`` for it is stopped and fails, its
         candidate with it, and its logs are kept. ``workers`` says where the tasks (geometries,
         simulations, evaluations) run: ``"inline"``, in this process, one after another, with the
@@ -649,7 +728,9 @@ class EvaluationSession:
             root=problem.root,
             catalog=problem.catalog,
             judgings=judgings,
+            event_files=event_files,
         )
+        unknown = _simulated_with(problem, event_files or {})
         if domains is not None:  # a study: without, each candidate is checked as it comes
             held = {**problem.defaults, **(fixed or {})}
             check_study_values(spec, binding.evaluators, domains, held)
@@ -657,7 +738,8 @@ class EvaluationSession:
             given = {task.name for task in supplied if task.sample == sample}
             targets = binding.targets[sample]
             for stage in given:  # read by an evaluator, given the other supplied stages
-                if stage not in plan_stages(*targets, provided=given - {stage}):
+                leaves = binding.contexts[sample].leaves()
+                if stage not in plan_stages(*targets, provided=given - {stage}, sources=leaves):
                     raise RunError(
                         f"input {sample}/{stage}: no evaluator of the problem reads that stage of "
                         f"{sample}"
@@ -666,6 +748,8 @@ class EvaluationSession:
         try:
             _try_reconstructions(problem, binding, runs, domains, fixed or {})
             baseline = Baseline.take(problem, binding, lambda: _named(binding, supplied))
+            _still_there(event_files or {})
+            _read_once(baseline)
         except BaseException:
             runs.close()
             raise
@@ -698,6 +782,7 @@ class EvaluationSession:
             )
         if unobserved is not None:
             crowded.append(unobserved)
+        crowded += unknown
         warned = (*binding.warnings, *crowded)
         return cls(baseline, binding, supplied, warned, where, runs, observed)
 
@@ -979,7 +1064,8 @@ class EvaluationSession:
         """Raise :class:`~k4opt.problem.CandidateError` if the replicates up to ``replicate`` of two
         samples would share events: if their generation files are one, by its content, that the
         problem names differently (a link, a copy), and :func:`~k4opt.problem.statistics.block`
-        so sets different numbers of its events aside for each replicate."""
+        so sets different numbers of its events aside for each replicate; or if two samples read
+        from ``files`` list one file, but not the same files."""
         if replicate == 0:
             return
         seen: dict[object, tuple[str, int]] = {}
@@ -995,6 +1081,16 @@ class EvaluationSession:
                     f"{label} and samples.{other}.generation.file name one file differently, or "
                     "copies of it: name the same one in both, so that a replicate of one sample "
                     "does not read events that another replicate of the other did"
+                )
+        listing: dict[object, tuple[str, object]] = {}
+        for name, path, sha256 in _files_read(self._baseline):
+            files = events_of(self._baseline.spec.samples[name])
+            first, others = listing.setdefault(sha256, (name, files))
+            if others != files:
+                raise CandidateError(
+                    f"samples {first} and {name} both read {path.name}, but name their "
+                    "files differently: write the same `files` in both, so that a replicate of "
+                    "one does not read events that another replicate of the other did"
                 )
 
     def check(
@@ -1476,6 +1572,13 @@ class EvaluationSession:
             for label, (_, identity) in self._baseline.files.items()
             if label.startswith(prefix)
         }
+        if stage.is_source:  # of the study's, those that hold the events of this replicate
+            parts = run.prepared.contexts[sample].read_from(name)
+            files = {
+                key: {**identity, "events": (first, stop)}
+                for index, first, stop in parts
+                if (identity := files[key := f"files[{index}]"]) is not None
+            }
         process = self._baseline.process
         programs, software, k4opt = process["programs"], process["software"], process["k4opt"]
         assert isinstance(programs, Mapping)

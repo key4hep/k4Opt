@@ -4,7 +4,7 @@ Reads and strictly validates a ``k4opt.problem/v1alpha1`` YAML document into imm
 typed models: the parameters (each of a kind, with an optional reference value, ``default``, and
 the destinations its value is written into: an attribute of the geometry, an option of a stage, a
 value in a file of a stage, a setting of an evaluator), the named ``samples`` a candidate is
-measured on (each with its pipeline stages, each stage run by an executor or given as a file),
+measured on (each with its pipeline stages, each stage run by an executor, or a generation file),
 and the ``evaluators`` (bindings of evaluator implementations, keyed by binding, each measuring
 its samples or the candidate, or combining the evaluations of several samples by role,
 :class:`Reference`). What to optimize of a problem is a study's (:mod:`k4opt.optimization`): the

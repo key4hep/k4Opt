@@ -23,6 +23,7 @@ from k4opt.geometry import Catalog, GeometrySource
 from k4opt.geometry import Parameter as GeometryParameter
 from k4opt.problem._fields import _fail
 from k4opt.problem.errors import ProblemConfigError
+from k4opt.problem.stages import executors
 from k4opt.xmlio import Edit
 from k4opt.yamlio import Source
 
@@ -376,20 +377,18 @@ class Stage:
 
     ``type`` says what the stage does (``generation``, ``simulation``); the entry is named after
     it. A stage that runs has its executor's ``options``: the particle gun's keys for ``gun``,
-    ddsim options for ``ddsim``, the job's options and arguments for ``k4run``. ``events`` (how
-    many ddsim simulates), ``first_event`` (the event of a generation file it starts at, ``None``
-    for the first one: a replicate reads others) and ``seed`` (of ddsim's or the job's random
-    numbers), and ``edits``
-    (what one candidate writes into the files of the directory such a stage runs a private copy
-    of, :class:`~k4opt.xmlio.Edit`, in the order of the parameters' destinations), are only a
+    ddsim options for ``ddsim``, the job's options and arguments for ``k4run``, the ``files`` that
+    hold its events for ``files``. ``events`` (how many ddsim simulates, or are read),
+    ``first_event`` (the event of a generation file, or of ``files``, it starts at, ``None`` for the
+    first one: a replicate reads others) and ``seed`` (of ddsim's or the job's random numbers), and
+    ``edits`` (what one candidate writes into the files of the directory such a stage runs a private
+    copy of, :class:`~k4opt.xmlio.Edit`, in the order of the parameters' destinations), are only a
     candidate's stage's (:func:`~k4opt.problem.candidate.configure`, from a study's
-    :class:`~k4opt.problem.statistics.Statistics`), never the problem's. A stage given as a
-    ``file`` (a path; a relative one is read from the problem file's directory) is not run: the
-    file is its output. Which executors and options are valid is checked by
-    :func:`k4opt.problem.parse_problem`. ``timeout`` is how many seconds a stage that
-    runs may take (``None``: the problem's ``timeout``, if any): one that takes longer is stopped,
-    and fails.
-    """
+    :class:`~k4opt.problem.statistics.Statistics`), never the problem's. A generation given as a
+    ``file`` (a path; a relative one is read from the problem file's directory) is not run: the file
+    is its output. Which executors and options are valid is checked by
+    :func:`k4opt.problem.parse_problem`. ``timeout`` is how many seconds a stage that runs may take
+    (``None``: the problem's ``timeout``, if any): one that takes longer is stopped, and fails."""
 
     type: str
     executor: str | None = None
@@ -405,6 +404,8 @@ class Stage:
         object.__setattr__(self, "edits", tuple(self.edits))
         if (self.executor is None) == (self.file is None):
             raise ProblemConfigError(f"{self.type}: needs exactly one of 'executor' and 'file'")
+        if self.file is not None and "files" in executors(self.type):
+            raise ProblemConfigError(f"{self.type}: events that exist already are its files")
         # Direct construction gets the same defensive copy as parsing does.
         options = freeze(self.options, self.type)
         assert isinstance(options, Mapping)
@@ -415,6 +416,11 @@ class Stage:
                 f"option of {self.executor}"
             )
         object.__setattr__(self, "options", options)
+
+    @property
+    def is_source(self) -> bool:
+        """Whether it is made from files alone (:attr:`~k4opt.problem.stages.Executor.source`)."""
+        return self.executor is not None and executors(self.type)[self.executor].source
 
     def to_dict(self) -> dict[str, object]:
         if self.file is not None:

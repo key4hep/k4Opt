@@ -309,8 +309,8 @@ def test_a_job_s_directory_that_cannot_be_listed_after_it_ran_is_lost(
 def test_a_file_given_as_a_stage_is_known_to_be_there_when_its_events_are_counted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # supplied, or the problem's file: identified just before, so a reader that finds none of
-    # it says nothing of the file; a stage's own output may not have been written at all
+    # supplied: identified just before, so a reader that finds none of it says nothing of the
+    # file; a stage's own output may not have been written at all
     from types import SimpleNamespace
 
     from k4opt.execution import _reconstruction, _stages
@@ -325,10 +325,9 @@ def test_a_file_given_as_a_stage_is_known_to_be_there_when_its_events_are_counte
     monkeypatch.setattr(_reconstruction, "inspected", looked)
     path = tmp_path / "events.edm4hep.root"
 
-    def context(supplied: set[str], files: dict[str, Path]) -> Any:
+    def context(supplied: set[str]) -> Any:
         return SimpleNamespace(
             supplied=frozenset(supplied),
-            files=lambda: files,
             conditions=lambda stage: (None, None),
             sample="gamma",
         )
@@ -338,10 +337,9 @@ def test_a_file_given_as_a_stage_is_known_to_be_there_when_its_events_are_counte
         ("reconstruction", _reconstruction._inspect_reconstruction),
     ):
         asked.clear()
-        inspect(context({stage}, {}), path, {})
-        inspect(context(set(), {stage: path}), path, {})
-        inspect(context(set(), {}), path, {})
-        assert asked == [True, True, False], stage
+        inspect(context({stage}), path, {})
+        inspect(context(set()), path, {})
+        assert asked == [True, False], stage
 
 
 def test_a_reconstruction_that_lost_events_fails(
