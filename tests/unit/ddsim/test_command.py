@@ -4,6 +4,7 @@ what a parameter of a problem can set."""
 from __future__ import annotations
 
 import copy
+import math
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -246,6 +247,7 @@ def test_seed_is_optional() -> None:
         ({"physics.rangecut": 0.7}, ("--physics.rangecut=0.7",)),
         ({"numberOfThreads": 4}, ("--numberOfThreads=4",)),
         ({"crossingAngleBoost": 0.015}, ("--crossingAngleBoost=0.015",)),
+        ({"crossingAngleBoost": -0.015}, ("--crossingAngleBoost=-0.015",)),
         ({"part.minimalKineticEnergy": "1*MeV"}, ("--part.minimalKineticEnergy=1*MeV",)),
         ({"part.keepAllParticles": False}, ("--part.keepAllParticles=False",)),
         ({"enableDetailedShowerMode": True}, ("--enableDetailedShowerMode",)),
@@ -311,6 +313,8 @@ def test_options_are_written_the_way_ddsim_reads_them(
         ({"crossingAngleBoost": "15*mrad"}, r"plain number in rad.*got '15\*mrad'"),
         ({"crossingAngleBoost": 15}, "plain number in rad.*got 15"),  # meant in mrad
         ({"crossingAngleBoost": True}, "plain number in rad"),
+        ({"crossingAngleBoost": math.nan}, "plain number in rad"),
+        ({"crossingAngleBoost": -math.pi / 2}, "plain number in rad"),
         ({"crossingAngle": 0.015}, r"write the full option name \(crossingAngleBoost\)"),
     ],
 )

@@ -478,8 +478,9 @@ def _check_run(
         raise DdsimError(f"first_event is of an input file, after its first, got {first_event!r}")
 
 
-def _check_gun_is_not_boosted(options: Mapping[str, Json], pending: Collection[str] = ()) -> None:
-    """ddsim boosts the particles of a gun like those of an event file."""
+def check_gun_is_not_boosted(options: Mapping[str, Json], pending: Collection[str] = ()) -> None:
+    """Raise :class:`DdsimError` if ``options``, or the ones in ``pending``, which parameters set,
+    boost the particles of a gun: ddsim does so like with those of an event file."""
     if CROSSING_ANGLE in pending or options.get(CROSSING_ANGLE):
         instead = (
             "take this sample out of the parameter's target"
@@ -521,7 +522,7 @@ def ddsim_arguments(
     _check_run(events, seed, particle_gun, input_file, first_event)
     user = option_args(options)
     if input_file is None:
-        _check_gun_is_not_boosted(options)
+        check_gun_is_not_boosted(options)
     managed = [
         f"--compactFile={compact}",
         f"--outputFile={output}",
@@ -574,7 +575,7 @@ def settable_option(key: str) -> Settable:
         reason = "it takes a list of values"
     if reason is not None:
         raise _fail(path, f"a parameter cannot set it: {reason}")
-    return Settable("expression")
+    return Settable("value" if key == CROSSING_ANGLE else "expression")
 
 
 def check_particle_gun(particle_gun: Json, pending: Collection[str] = ()) -> None:
@@ -622,4 +623,4 @@ def check_arguments(
     check_options(options, pending_options)
     if input_file is None:
         check_particle_gun(particle_gun, pending_gun)
-        _check_gun_is_not_boosted(options, pending_options)
+        check_gun_is_not_boosted(options, pending_options)

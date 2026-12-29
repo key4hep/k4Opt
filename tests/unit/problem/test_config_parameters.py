@@ -338,6 +338,11 @@ def test_an_option_written_in_the_shared_stages_points_there(doc: dict[str, Any]
         ),
         ({"generation": "energy"}, {}, "not continuous"),
         (
+            {"simulation": "crossingAngleBoost"},
+            {"unit": "mrad"},
+            "option 'crossingAngleBoost' takes a bare value",
+        ),
+        (
             {"generation": "particle"},
             {},
             "option 'particle' takes a name: the parameter must be categorical, with string",
