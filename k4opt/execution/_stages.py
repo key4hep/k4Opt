@@ -74,7 +74,7 @@ from k4opt.problem.stages import (
 )
 from k4opt.xmlio import Location, identity, parse
 from k4opt.xmlio import locate as locate_value
-from k4opt.xrootd import Place, is_url
+from k4opt.xrootd import Place
 
 
 def _primaries(context: StageContext, given: Path | None) -> tuple[Json, Path | None]:
@@ -307,9 +307,8 @@ def _copy_events(
         memory = event_files.copy_events(parts, output)
         for (label, path), (_, first, stop) in zip(files.items(), parts, strict=True):
             # what it is now it was while it was read, if it is the file the session identified,
-            # which the session checks: one of a server by its content, since its size and times may
-            # hide a change; its events are first to stop - 1, counted from 0
-            identity = readable_identity(path, fresh=is_url(path)) or {}
+            # which the session checks; its events are first to stop - 1, counted from 0
+            identity = readable_identity(path) or {}
             read[label] = {"path": str(path), **identity, "events": (first, stop)}
     except (OSError, event_files.EventFilesError) as exc:
         # each file was read before the study began, and every candidate needs these events: the

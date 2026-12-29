@@ -410,6 +410,25 @@ def test_events_of_a_server_are_those_of_its_files(
         optimize(load_study(path), output, resume=True)
 
 
+def test_a_file_of_a_server_is_read_again_for_the_next_study_of_a_process(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = workspace / "events" / "zbb_0.root"
+    files = {"files": f"root://there/{file}"}
+    edit(workspace, zbb=files, same=files)
+    one = load_study(study(workspace, events={"zbb": 3, "same": 3}))
+    evaluate(one, tmp_path / "a")
+    before, said = file.stat(), xrootd.version(files["files"])
+    write(file, 4, 4, compact=MINI_COMPACT)
+    os.utime(file, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert xrootd.version(files["files"]) == said  # the server says the same of both
+    monkeypatch.setenv("PYTEST_FAKE_XRDCP", str(tmp_path / "read"))
+    evaluate(one, tmp_path / "b", reuse=[tmp_path / "a"])
+    assert measured(summary(tmp_path / "b")) == (4, 6, 3)
+    # once to identify it and once after its events are copied, for both samples together
+    assert len((tmp_path / "read").read_text().split()) == 2
+
+
 def test_trials_need_no_server_once_their_events_are_copied(
     workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

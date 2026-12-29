@@ -7,7 +7,7 @@ this process took (:func:`known`) can be handed to another process on the same m
 
 A file may also be one of an XRootD server, given by its URL (:mod:`k4opt.xrootd`): its version is
 told by what the server says of the same, to the second and not all of it on every server. So a
-rewritten one may look the same, and what relies on its content reads it again (``fresh``).
+rewritten one may look the same, and its hash is never kept: it is read each time it is asked for.
 
 Shared by the components that identify files: the execution (what a candidate reads and makes)
 and the software (what a local build installed).
@@ -60,8 +60,11 @@ def sha256_of(path: str | os.PathLike[str], stat: Stat | None = None) -> str:
     per version of the file in this process. A changed file is hashed again: writing to a file or
     replacing it changes its ctime or inode even if the content keeps its size and its mtime is
     restored. The kernel stamps ctime with a coarse clock (milliseconds), so a file rewritten within
-    the same tick as it was hashed is not told apart. Raises :class:`OSError`."""
+    the same tick as it was hashed is not told apart. The file of a server is read each time. Raises
+    :class:`OSError`."""
     name = os.fspath(path)
+    if xrootd.is_url(name):
+        return _read(name)
     if stat is None:
         stat = _stat(name)
     found = _HASHES.get((name, stat))
@@ -88,23 +91,23 @@ def _read(name: str) -> str:
     return digest.hexdigest()
 
 
-def file_identity(path: xrootd.Place, fresh: bool = False) -> dict[str, Json]:
+def file_identity(path: xrootd.Place) -> dict[str, Json]:
     """``bytes`` and ``sha256`` of the file at ``path``; raises :class:`OSError`: a
     :class:`FileNotFoundError` (or :class:`NotADirectoryError`, :class:`IsADirectoryError`) where
     there is no file, the filesystem's own where it cannot say (:func:`k4opt.errors.is_io_failure`).
-    With ``fresh``, its content is read now, whatever its stat says (:func:`read_sha256`)."""
+    """
     stat = _stat(os.fspath(path))
-    return {"bytes": stat[0], "sha256": read_sha256(path) if fresh else sha256_of(path, stat)}
+    return {"bytes": stat[0], "sha256": sha256_of(path, stat)}
 
 
-def readable_identity(path: xrootd.Place, fresh: bool = False) -> dict[str, Json] | None:
+def readable_identity(path: xrootd.Place) -> dict[str, Json] | None:
     """:func:`file_identity`, or ``None`` where there is no file to read (none there, a directory,
     a link loop): whatever reads it reports that. Raises the :class:`OSError` of a filesystem that
     cannot say what is there (an I/O error, a stale handle, a permission that went with a token,
     :func:`k4opt.errors.is_io_failure`): that is no file that changed or went, and the caller's
     boundary takes it for the machine's failure."""
     try:
-        return file_identity(path, fresh)
+        return file_identity(path)
     except OSError as exc:
         if is_io_failure(exc):
             raise

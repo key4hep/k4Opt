@@ -146,7 +146,9 @@ class Baseline:
         named = named() if callable(named) else named
         # a file that is not there has no identity: its stage reports it, and a record still
         # names it; one the filesystem cannot give raises, and the session does not open
-        files = {label: (file, readable_identity(file)) for label, file in named.items()}
+        # (a file of a server that several samples read is read once)
+        identities = {file: readable_identity(file) for file in dict.fromkeys(named.values())}
+        files = {label: (file, identities[file]) for label, file in named.items()}
         externals = freeze(problem.source.external_files(problem.catalog), "geometry", RunError)
         assert isinstance(externals, Mapping)
         # before anything runs, so that an edit to the checkout during a long run is not
