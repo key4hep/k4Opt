@@ -5,14 +5,11 @@ from __future__ import annotations
 import copy
 import os
 from collections.abc import Callable, Mapping
-from pathlib import Path
 from typing import Any
-
-import yaml
 
 from k4opt.execution._schedule import Scheduler
 from k4opt.problem import Criteria, ProblemSpec, Statistics
-from k4opt.problem.config import constraints_of, objectives_of, parse_problem
+from k4opt.problem.config import constraints_of, objectives_of, parse_problem, read_problem
 from k4opt.problem.plan import Judging, Plan, Task, TaskId
 from k4opt.problem.statistics import counted, seeded
 from k4opt.record.results import TaskResult
@@ -101,13 +98,13 @@ def statistics(
     events: int | Mapping[str, int] | None = None,
     seed: int | None = SEED,
 ) -> Statistics:
-    """Statistics that fit ``problem`` (a spec, a document it is parsed from, or a problem file
-    of one document): ``events`` of each sample that simulates them (one number for all, or by
+    """Statistics that fit ``problem`` (a spec, a document it is parsed from, or a problem file):
+    ``events`` of each sample that simulates them (one number for all, or by
     sample; :data:`EVENTS` as it is when called without), and ``seed`` if a stage that runs
     draws random numbers."""
     events = EVENTS if events is None else events
     if isinstance(problem, os.PathLike):
-        problem = yaml.safe_load(Path(problem).read_text(encoding="utf-8"))
+        problem = read_problem(problem)
     spec = problem if isinstance(problem, ProblemSpec) else parse_problem(problem)
     counts = {
         name: events if isinstance(events, int) else events[name]
@@ -119,7 +116,7 @@ def statistics(
 
 
 def study_statistics(
-    problem: ProblemSpec | Mapping[str, Any],
+    problem: ProblemSpec | Mapping[str, Any] | os.PathLike[str],
     events: int | Mapping[str, int] | None = None,
     seed: int | None = SEED,
 ) -> dict[str, Any]:

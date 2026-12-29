@@ -106,12 +106,12 @@ def test_the_study_of_a_new_workspace_runs(
     rows = export(Path("runs/example"), tmp_path / "new.csv")
     assert [row["status"] for row in rows] == ["valid", "valid"]
     for metric in ("direction_error", "cells_hit"):
-        (column,) = [key for key in rows[0] if key.endswith(f"simulation/{metric}")]
+        (column,) = [key for key in rows[0] if key.endswith(f"/{metric}")]
         assert all(float(row[column]) > 0 for row in rows)
 
 
 def test_the_evaluator_of_the_guide_measures_one_candidate(workspace: Path, tmp_path: Path) -> None:
     study = workspace / "studies" / "hottest-cell-check.yaml"
     shown = run("evaluate", study, "--param", "ecal_cell_size=20", "--output", tmp_path / "one")
-    assert "calo.hottest_cell 1 on gamma_10gev: valid" in shown
+    assert "calo.hottest_cell on gamma_10gev: valid" in shown
     assert "ecal_barrel.hottest_cell_fraction" in shown

@@ -195,8 +195,8 @@ def evaluation_study(
         **ABOUT,
         "problem": reference,
     }
-    with contextlib.suppress(ProblemConfigError, OSError, yaml.YAMLError):
-        document |= study_statistics(yaml.safe_load(path.read_text(encoding="utf-8")), events, seed)
+    with contextlib.suppress(ProblemConfigError):
+        document |= study_statistics(path, events, seed)
     document |= keys
     study = path.with_name(f"{path.stem}.study.yaml")
     study.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
