@@ -40,7 +40,9 @@ from k4opt.execution.errors import (
 )
 from k4opt.frozen import Json
 from k4opt.jsonio import write_json
+from k4opt.problem.models import ProblemSpec
 from k4opt.problem.plan import GEOMETRY, Kind
+from k4opt.problem.statistics import Statistics, counted
 from k4opt.program import TRACE
 from k4opt.record.assess import Assessment, assess
 from k4opt.record.results import CandidateRecord, TaskResult
@@ -60,27 +62,28 @@ class RunOutcome:
     run_dir: Path
     geometry_fingerprint: str | None
     assessment: Assessment | None  # none for a standalone evaluation, judged by no criteria
+    events: Mapping[str, tuple[object, object]]  # of each sample: those read and those asked for
 
     @property
     def summary_path(self) -> Path:
         return self.run_dir / SUMMARY_NAME
 
-    @property
-    def events(self) -> dict[str, tuple[object, object]]:
-        """``(found, requested)``: the events found in the simulation output of each sample whose
-        output was inspected, and those the statistics it was evaluated with ask of it (``None``
-        for none)."""
-        statistics = self.summary["statistics"]
-        assert isinstance(statistics, Mapping)
-        requested = statistics["events"]
-        assert isinstance(requested, Mapping)
-        events: dict[str, tuple[object, object]] = {}
-        for task in self.candidate.plan.of(Kind.STAGE):
-            found = self.candidate.results[task.id].provenance.get("events_read")
-            if task.id.name == "simulation" and found is not None:
-                assert task.id.sample is not None
-                events[task.id.sample] = (found, requested.get(task.id.sample))
-        return events
+
+def events_read(
+    spec: ProblemSpec, record: CandidateRecord, statistics: Statistics
+) -> dict[str, tuple[object, object]]:
+    """``(found, requested)`` of each sample whose events were counted: the events found in the
+    output of the stage that makes as many as a study says
+    (:func:`~k4opt.problem.statistics.counted`), and those ``statistics`` ask of it (``None`` for
+    none)."""
+    events: dict[str, tuple[object, object]] = {}
+    for task in record.plan.of(Kind.STAGE):
+        sample = task.id.sample
+        assert sample is not None
+        found = record.results[task.id].provenance.get("events_read")
+        if found is not None and task.id.name == counted(spec.samples[sample]):
+            events[sample] = (found, statistics.events.get(sample))
+    return events
 
 
 def observed_inputs(results: Iterable[TaskResult]) -> dict[str, Json]:
@@ -303,4 +306,5 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
     baseline.remember_looked(looked, made)
     fingerprint = geometry.provenance.get("fingerprint")  # none for a geometry not made
     assert fingerprint is None or isinstance(fingerprint, str)
-    return RunOutcome(record, summary, run_dir, fingerprint, assessment)
+    events = events_read(spec, record, run.statistics)
+    return RunOutcome(record, summary, run_dir, fingerprint, assessment, events)

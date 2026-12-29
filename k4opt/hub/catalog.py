@@ -124,7 +124,7 @@ def _problem(hub: Hub, path: str, code: Code) -> tuple[Entry, list[Entry], set[s
     files = set(written)
     data: Any = composed.data
     hub.check_tracked(files, f"{path} includes files")
-    for what, named in named_files(spec, hub.root).items():
+    for what, named in named_files(spec, hub.root):
         files |= set(hub.part(named, f"{path}: {what}"))
     geometry = data["geometry"]
     samples, uses = samples_of(spec)
