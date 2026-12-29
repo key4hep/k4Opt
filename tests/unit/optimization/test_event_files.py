@@ -231,7 +231,9 @@ def test_samples_that_share_files_share_no_events_of_different_replicates(
     edit(workspace, few={"files": files}, many={"files": ["events/zbb_1.root", files]})
     one = load_study(study(workspace, events={"few": 2, "many": 2}))
     evaluate(one, tmp_path / "b")
-    with pytest.raises(CandidateError, match=r"few and many both read .* list the same in both"):
+    with pytest.raises(
+        CandidateError, match=r"few and many both .* write the same `files` in both"
+    ):
         evaluate(one, tmp_path / "c", replicate=2)
 
 

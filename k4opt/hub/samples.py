@@ -124,7 +124,8 @@ def _about(settings: list[Entry]) -> str:
         if not values:
             varying.append(f"{name} set by a parameter")
         elif name == "file":
-            fixed += values
+            more = [f"{len(values) - 1} more"] if len(values) > 1 else []
+            fixed.append(" and ".join([values[0], *more]))
         elif len(values) > 1:
             many = {"energy": "energies", "momentum": "momenta", "vertex": "vertices"}
             symbol = {"theta": "θ ", "phi": "φ "}.get(name)

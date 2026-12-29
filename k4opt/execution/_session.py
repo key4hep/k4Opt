@@ -1062,9 +1062,9 @@ class EvaluationSession:
             first, others = listing.setdefault(sha256, (name, files))
             if others != files:
                 raise CandidateError(
-                    f"samples {first} and {name} both read {path.name}, but do not list the "
-                    "same files: list the same in both, so that a replicate of one does not "
-                    "read events that another replicate of the other did"
+                    f"samples {first} and {name} both read {path.name}, but name their "
+                    "files differently: write the same `files` in both, so that a replicate of "
+                    "one does not read events that another replicate of the other did"
                 )
 
     def check(

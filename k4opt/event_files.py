@@ -4,10 +4,9 @@
 The files are one sequence of events, in the order they are listed, those a pattern stands for in
 the order of their names. A study evaluates its ``events`` of them, a replicate the ones after those
 of the replicates before it (:func:`k4opt.problem.statistics.first_event`). :func:`find` looks into
-the files before anything runs, in a process of its own (a file podio cannot read may crash the
-process that opens it), and only into as many as the study needs. :func:`copy_events` then writes
-the events one stage stands for into one file, exactly as they are, so that whatever reads the stage
-reads those events and no others."""
+the files before anything runs, and only into as many as the study needs. :func:`copy_events` then
+writes the events one stage stands for into one file, exactly as they are, so that whatever reads
+the stage reads those events and no others. Both run in a process of their own."""
 
 from __future__ import annotations
 
@@ -142,13 +141,50 @@ def find(paths: Sequence[Path], enough: int) -> list[EventFile]:
     each opened, its events counted and the first one read, in another process. Raises
     :class:`EventFilesError` naming the file that cannot be read, or whose events hold other
     collections than those of the first file: they could not be written into one file."""
-    asked = json.dumps({"paths": [str(path) for path in paths], "enough": enough})
+    said, failed = _apart(_look, paths=[str(path) for path in paths], enough=enough)
+    found: list[EventFile] = []
+    for path, each in zip(paths, said, strict=False):
+        if "error" in each:
+            raise EventFilesError(f"{path} cannot be read: {each['error']}")
+        if others := set(each["collections"]) ^ set(said[0]["collections"]):
+            raise EventFilesError(
+                f"{path} and {paths[0]} do not hold the same collections: only one of them has "
+                f"{', '.join(sorted(others))}"
+            )
+        found.append(EventFile(path, each["events"], each["compact"]))
+    if failed and len(found) < len(paths) and sum(file.events for file in found) < enough:
+        raise EventFilesError(f"{paths[len(found)]} cannot be read: {failed}")
+    return found
+
+
+def copy_events(files: Sequence[tuple[Path, int, int]], output: Path) -> None:
+    """Write the events ``first`` to ``stop`` of each ``(path, first, stop)`` into the new file
+    ``output``, one after the other, every collection and parameter of them as it is, and what the
+    files hold besides events (the run, the metadata a job reads). Raises :class:`EventFilesError`
+    naming the file that cannot be read."""
+    parts = [(str(path), first, stop) for path, first, stop in files]
+    said, failed = _apart(_copy, parts=parts, output=str(output))
+    if failed:
+        at = f"{said[-1]['reading']}: " if said else ""
+        raise EventFilesError(f"{at}{failed}")
+
+
+_SAID = "k4opt-event-file "  # what a line of the process holds an answer after: ROOT prints too
+
+
+def _apart(
+    work: Callable[..., Iterator[dict[str, Any]]], **asked: object
+) -> tuple[list[dict[str, Any]], str | None]:
+    """What ``work`` yields in a process of its own, and how that process failed, if it did: a file
+    that podio cannot read may crash it, and what ROOT cannot read of a damaged one ends it
+    (:func:`_strict`)."""
     try:
         done = subprocess.run(
-            [sys.executable, "-m", __name__],
-            input=asked,
+            [sys.executable, "-m", __name__, work.__name__],
+            input=json.dumps(asked),
             capture_output=True,
             text=True,
+            errors="replace",
             check=False,
             env={
                 **os.environ,
@@ -163,26 +199,21 @@ def find(paths: Sequence[Path], enough: int) -> list[EventFile]:
         for line in done.stdout.splitlines()
         if line.startswith(_SAID)
     ]
-    found: list[EventFile] = []
-    for path, each in zip(paths, said, strict=False):
-        if "error" in each:
-            raise EventFilesError(f"{path} cannot be read: {each['error']}")
-        if others := set(each["collections"]) ^ set(said[0]["collections"]):
-            raise EventFilesError(
-                f"{path} and {paths[0]} do not hold the same collections: only one of them has "
-                f"{', '.join(sorted(others))}"
-            )
-        found.append(EventFile(path, each["events"], each["compact"]))
-    if done.returncode != 0:
-        lines = done.stderr.strip().splitlines()
-        reading = f"{paths[len(said)]} cannot be read" if len(said) < len(paths) else "reading"
-        raise EventFilesError(
-            f"{reading}: podio {ended(done.returncode)}" + (f" ({lines[-1]})" if lines else "")
-        )
-    return found
+    if done.returncode == 0:
+        return said, None
+    lines = [line for line in done.stderr.splitlines() if line.strip()]
+    # what ROOT could not do is said first; what Python could not do, last
+    why = next((line for line in lines if line.startswith("Error in")), lines[-1] if lines else "")
+    return said, f"podio {ended(done.returncode)}" + (f" ({why})" if why else "")
 
 
-_SAID = "k4opt-event-file "  # what a line of the process holds an answer after: ROOT prints too
+def _strict() -> None:
+    """Have ROOT, which podio has imported, end this process where it cannot read something: it
+    would only print so, and podio would go on with wrong values."""
+    root: Any = sys.modules.get("ROOT")
+    if root is not None:
+        root.gErrorAbortLevel = root.kError
+        root.gEnv.SetValue("Root.Stacktrace", "no")  # which a debugger takes long to collect
 
 
 def _look(paths: Sequence[str], enough: int) -> Iterator[dict[str, Any]]:
@@ -204,6 +235,7 @@ def _opened(path: str) -> dict[str, Any]:
     the compact file of the detector."""
     from podio.reading import get_reader
 
+    _strict()
     reader = get_reader(path)
     categories = [str(category) for category in reader.categories]
     if "events" not in categories:
@@ -235,16 +267,15 @@ def parts(files: Sequence[EventFile], first: int, count: int) -> list[tuple[int,
     return found
 
 
-def copy_events(files: Sequence[tuple[Path, int, int]], output: Path) -> None:
-    """Write the events ``first`` to ``stop`` of each ``(path, first, stop)`` into the new file
-    ``output``, one after the other, every collection and parameter of them as it is, and what the
-    files hold besides events (the run, the metadata a job reads)."""
+def _copy(parts: Sequence[tuple[str, int, int]], output: str) -> Iterator[dict[str, Any]]:
     from podio import root_io
     from podio.reading import get_reader
 
-    writer = root_io.Writer(str(output))
-    for path, first, stop in files:
-        reader = get_reader(str(path))
+    _strict()
+    writer = root_io.Writer(output)
+    for path, first, stop in parts:
+        yield {"reading": path}
+        reader = get_reader(path)
         for category in map(str, reader.categories):
             if category != "events":
                 for frame in reader.get(category):
@@ -256,5 +287,6 @@ def copy_events(files: Sequence[tuple[Path, int, int]], output: Path) -> None:
 
 
 if __name__ == "__main__":
-    for answer in _look(**json.load(sys.stdin)):
+    work = _look if sys.argv[1] == _look.__name__ else _copy
+    for answer in work(**json.load(sys.stdin)):
         print(_SAID + json.dumps(answer), flush=True)

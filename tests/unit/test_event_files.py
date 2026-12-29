@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from k4opt import event_files
-from k4opt.event_files import EventFile, EventFilesError, find, listed, parts
+from k4opt.event_files import EventFile, EventFilesError, copy_events, find, listed, parts
 from k4opt.problem.stages import executors
 from k4opt.program import ProgramError
 from tests.support import stack
@@ -101,6 +101,16 @@ def test_a_file_that_cannot_be_read_is_named(tmp_path: Path, wrong: str) -> None
         find([good, bad], 2)
     assert ("SIGSEGV" in str(refused.value)) is (wrong == "crash")
     assert find([good, bad], 1) == [EventFile(good, 1)]  # it is not needed: not opened
+
+
+@pytest.mark.usefixtures("podio")
+def test_a_copy_that_fails_names_the_file(tmp_path: Path) -> None:
+    good, bad = written(tmp_path / "good.root", [1], [2]), written(tmp_path / "bad.root", [3])
+    copy_events([(good, 1, 2), (bad, 0, 1)], tmp_path / "copy.root")
+    assert json.loads((tmp_path / "copy.root").read_text())["events"] == [[2], [3]]
+    written(bad, [3], crash=True)
+    with pytest.raises(EventFilesError, match=r"bad\.root: podio was killed by SIGSEGV"):
+        copy_events([(good, 1, 2), (bad, 0, 1)], tmp_path / "again.root")
 
 
 @pytest.mark.usefixtures("podio")

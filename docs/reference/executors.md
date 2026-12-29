@@ -110,13 +110,13 @@ EDM4hep files you already have, in place of running ddsim or k4run:
 ```yaml
 samples:
   zbb: {simulation: {files: /eos/experiment/fcc/.../zbb/*.root}}      # a pattern
-  zcc: {simulation: {files: [events/zcc_1.root, events/zcc_2.root]}}  # or a list
-  zqq: {reconstruction: {files: events/zqq_reco.root}}                # already reconstructed
+  zcc: {simulation: {files: [/data/zcc_1.root, /data/zcc_2.root]}}    # or a list
+  zqq: {reconstruction: {files: /data/zqq_reco.root}}                 # already reconstructed
 ```
 
-A path is absolute or relative to the workspace root. `*`, `?` and `[...]` work in the file name, not in the
-directory. The sample has no earlier stages, and k4opt ignores those in the
-shared `stages`. A sample with `simulation: {files: ...}` can have a `reconstruction` that k4run runs.
+Give absolute paths, and keep the files outside the workspace: k4opt copies the workspace for each study. `*`, `?`
+and `[...]` work in the file name, not in the directory. The sample has no earlier stages, and k4opt ignores those
+in the shared `stages`. A sample with `simulation: {files: ...}` can have a `reconstruction` that k4run runs.
 
 **Which events are read.** The files count as one list of events: in the order you list them, and by name within
 a pattern (`zbb_10.root` comes before `zbb_2.root`). With `events: {zbb: 1000}`:

@@ -8,7 +8,6 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
-import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -22,19 +21,18 @@ from k4opt.evaluation import edm4hep
 FAKE_STACK = Path(__file__).with_name("fake_stack")
 
 
-def _fake(name: str) -> ModuleType:
-    """The module ``name`` of the fake ``podio`` (``reading``), loaded from its file under a name of
-    its own, so that this process reads the fake files as the workers do without importing a
-    ``podio``."""
-    path = FAKE_STACK / "python" / "podio" / f"{name}.py"
-    spec = importlib.util.spec_from_file_location(f"k4opt_tests_fake_podio_{name}", path)
+def _reading() -> ModuleType:
+    """The fake ``podio.reading``, loaded from its file under a name of its own, so that this
+    process reads the fake files as the workers do without importing a ``podio``."""
+    path = FAKE_STACK / "python" / "podio" / "reading.py"
+    spec = importlib.util.spec_from_file_location("k4opt_tests_fake_podio_reading", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-READING = _fake("reading")
+READING = _reading()
 
 
 def install(monkeypatch: pytest.MonkeyPatch, marks: Path | None = None, **told: Any) -> None:
@@ -44,10 +42,6 @@ def install(monkeypatch: pytest.MonkeyPatch, marks: Path | None = None, **told: 
     monkeypatch.setenv("PATH", f"{FAKE_STACK / 'bin'}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.syspath_prepend(str(FAKE_STACK / "python"))
     monkeypatch.setattr(edm4hep, "_frames", lambda path: READING.Reader(str(path)).events)
-    # and what this process imports of podio itself, also where the real one was imported before
-    monkeypatch.setitem(sys.modules, "podio", ModuleType("podio"))
-    monkeypatch.setitem(sys.modules, "podio.reading", READING)
-    monkeypatch.setitem(sys.modules, "podio.root_io", _fake("root_io"))
     control = dict(told) | ({} if marks is None else {"dir": str(marks)})
     monkeypatch.setenv("PYTEST_FAKE_DDSIM", json.dumps(control))
 

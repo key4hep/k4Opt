@@ -308,12 +308,12 @@ def _copy_events(
     try:
         workdir.mkdir(parents=True)
         event_files.copy_events(parts, output)
-    except Exception as exc:  # the C++ exceptions of reader and writer share no narrower type
+    except (OSError, event_files.EventFilesError) as exc:
         # each file was read before the study began, and every candidate needs these events: the
         # study stops
         return StageOutcome(
             provenance=provenance,
-            error=f"its events could not be copied: {type(exc).__name__}: {exc}",
+            error=f"its events could not be copied: {exc}",
             infrastructure=True,
         )
     return StageOutcome({stage_output(name): output}, provenance=provenance)
