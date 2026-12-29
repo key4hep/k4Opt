@@ -42,7 +42,7 @@ from k4opt.problem._fields import (
     _title,
 )
 from k4opt.problem._samples import _Place
-from k4opt.problem._scans import expanded
+from k4opt.problem._scans import expanded, written_name
 from k4opt.problem.candidate import EXPRESSION_UNITS, validate_value
 from k4opt.problem.errors import CandidateError
 from k4opt.problem.models import (
@@ -388,9 +388,10 @@ def _stage(
         )
     for sample in named:
         stage = samples[sample].stages.get(draft.stage)
-        where = f"samples.{sample}.{draft.stage}"
+        called = written_name(sample, written)
+        where = f"samples.{called}.{draft.stage}"
         if stage is None:
-            raise _fail(path, f"sample {sample} defines no {draft.stage} stage; add {where}")
+            raise _fail(path, f"sample {called} defines no {draft.stage} stage; add {where}")
         if stage.executor is None:
             raise _fail(
                 path,
@@ -444,9 +445,10 @@ def _file(
     named = _samples_of(draft, path, written, form)
     for sample in named:
         stage = samples[sample].stages.get(draft.stage)
-        where = f"samples.{sample}.{draft.stage}"
+        called = written_name(sample, written)
+        where = f"samples.{called}.{draft.stage}"
         if stage is None:
-            raise _fail(path, f"sample {sample} defines no {draft.stage} stage; add {where}")
+            raise _fail(path, f"sample {called} defines no {draft.stage} stage; add {where}")
         if stage.executor is None:
             raise _fail(
                 path,

@@ -10,7 +10,7 @@ the value at each end of the parameter's domain written in (never stored)."""
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -25,7 +25,7 @@ from k4opt.problem._fields import (
     _text,
     _title,
 )
-from k4opt.problem._scans import Point, points
+from k4opt.problem._scans import Point, points, written_name
 from k4opt.problem.errors import ProblemConfigError
 from k4opt.problem.models import (
     STAGE_KEYS,
@@ -361,6 +361,7 @@ def _check_stage(
 
 def _check_pipeline(
     samples: Mapping[str, Sample],
+    written: Mapping[str, Sequence[str]],
     places: Mapping[tuple[str, str], _Place],
     evaluators: tuple[EvaluatorSpec, ...],
     parameters: tuple[Parameter, ...],
@@ -383,10 +384,11 @@ def _check_pipeline(
             )
         for sample in evaluator.samples:
             if evaluator.stage not in samples[sample].stages:
+                called = written_name(sample, written)
                 raise _fail(
                     f"evaluators.{evaluator.binding}.stage",
-                    f"sample {_written(places, sample)} defines no {evaluator.stage} stage; add "
-                    f"samples.{_written(places, sample)}.{evaluator.stage}",
+                    f"sample {called} defines no {evaluator.stage} stage; add "
+                    f"samples.{called}.{evaluator.stage}",
                 )
     read: dict[str, list[str]] = {name: [] for name in samples}  # the stages roles read, by sample
     for evaluator in evaluators:
@@ -396,44 +398,42 @@ def _check_pipeline(
                     continue
                 stages = samples[item.sample].stages
                 where = f"evaluators.{evaluator.binding}.inputs.{role}"
+                called = written_name(item.sample, written)
                 if item.stage not in stages:
                     raise _fail(
                         where,
-                        f"sample {_written(places, item.sample)} defines no {item.stage} stage; "
-                        f"add samples.{_written(places, item.sample)}.{item.stage}",
+                        f"sample {called} defines no {item.stage} stage; "
+                        f"add samples.{called}.{item.stage}",
                     )
                 executor = stages[item.stage].executor
                 inside = None if executor is None else executors(item.stage)[executor].inside
                 if inside is not None:
                     raise _fail(
                         where,
-                        f"{item.label} is fired inside samples.{item.sample}.{inside} and makes "
-                        f"no file of its own; read samples.{item.sample}.{inside} instead",
+                        f"{item.label} is fired inside samples.{called}.{inside} and makes "
+                        f"no file of its own; read samples.{called}.{inside} instead",
                     )
                 read[item.sample].append(item.stage)
     reach = varied(samples, evaluators, parameters)
     for spec in samples.values():
         measuring = [e for e in evaluators if spec.name in e.samples]
         places_of = {stage: places[spec.name, stage] for stage in spec.stages}
-        _check_sample(spec, places_of, measuring, read[spec.name], reach)
-
-
-def _written(places: Mapping[tuple[str, str], _Place], sample: str) -> str:
-    """The name under which the problem writes ``sample``: of a point of a scan, the scan's."""
-    return next(place.sample for (name, _), place in places.items() if name == sample)
+        called = written_name(spec.name, written)
+        _check_sample(spec, called, places_of, measuring, read[spec.name], reach)
 
 
 def _check_sample(
     sample: Sample,
+    called: str,
     places: Mapping[str, _Place],
     evaluators: list[EvaluatorSpec],
     read: list[str],
     reach: Mapping[TaskId, tuple[str, ...]],
 ) -> None:
     """The stages of one sample fit together and fit the ``evaluators`` that measure it and the
-    stages of it that roles ``read``; ``places`` says where each stage was written, ``reach``
-    which parameters reach each task."""
-    where, stages = f"samples.{next(iter(places.values())).sample}", sample.stages
+    stages of it that roles ``read``. The problem writes it as ``called``; ``places`` says where
+    each stage was written, ``reach`` which parameters reach each task."""
+    where, stages = f"samples.{called}", sample.stages
     for name, stage in stages.items():
         if stage.executor is None:
             continue
@@ -458,8 +458,9 @@ def _check_sample(
     if not evaluators and not read:
         raise _fail(
             where,
-            "is measured by no evaluator; list it in the samples of one, have an input read one of "
-            "its stages, or remove it",
+            ("" if called == sample.name else f"its {sample.name} ")
+            + "is measured by no evaluator; list it in the samples of one, have an input read one "
+            "of its stages, or remove it",
         )
     used: set[str] = set()
 

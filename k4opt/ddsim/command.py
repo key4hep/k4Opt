@@ -145,7 +145,7 @@ def _quantity(value: int | float, unit: str) -> str:
 
 def _range(value: Json, path: str) -> tuple[int | float, int | float]:
     if not isinstance(value, (list, tuple)) or len(value) != 2:
-        raise _fail(path, f"must be a list [low, high], got {value!r}")
+        raise _fail(path, f"must be a list [low, high], for a fixed angle [90, 90], got {value!r}")
     low, high = _number(value[0], f"{path}[0]"), _number(value[1], f"{path}[1]")
     if low > high:
         raise _fail(path, f"low must not be larger than high, got {value!r}")

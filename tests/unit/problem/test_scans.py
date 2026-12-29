@@ -86,7 +86,7 @@ def test_another_value_leaves_the_others_as_they_are(doc: dict[str, Any]) -> Non
         (
             {"vertex": {"values": [[0, 0, 0], [0, 0, -1.5]], "unit": "cm"}},
             ["0_0_0cm", "0_0_m1p5cm"],
-            ["(0, 0, 0) cm", "(0, 0, -1.5) cm"],
+            ["[0, 0, 0] cm", "[0, 0, -1.5] cm"],
         ),
         (
             {"energy": {"values": [1, 2], "unit": "TeV"}, "theta": [[10, 20], [20, 30]]},
@@ -218,6 +218,24 @@ def _shower(**changes: Any) -> Callable[[dict[str, Any]], None]:
             f"evaluators.{SHOWER}.samples[1]: 'photons_10gev' is listed twice",
         ),
         (
+            _shower(samples=["photons_10gev", "pions"]),
+            "samples.photons: its photons_45p6gev is measured by no evaluator; list it",
+        ),
+        (
+            lambda d: d["parameters"].update(
+                cut={
+                    "type": "continuous",
+                    "targets": {"reconstruction": {"option": "cut", "samples": ["photons"]}},
+                }
+            ),
+            "sample photons defines no reconstruction stage; add samples.photons.reconstruction",
+        ),
+        (
+            lambda d: gun(d)["direction"].update(theta={"values": [20, 40]}),
+            "samples.photons.generation.direction.theta.values[0]: must be a list [low, high], for "
+            "a fixed angle [90, 90], got 20",
+        ),
+        (
             _shower(samples=["electrons"]),
             "the problem has no sample 'electrons'; its samples are photons (photons_10gev, "
             "photons_45p6gev), pions",
@@ -252,6 +270,10 @@ def test_events_that_are_missing_are_asked_for_once_by_the_name_written(
     doc: dict[str, Any],
 ) -> None:
     spec = parse_problem(doc)
-    for given, asked in (({}, "{photons: N, pions: N}"), ({"photons_10gev": 1}, "photons_45p6gev")):
+    for given, asked in (
+        ({}, "{photons: N, pions: N}"),
+        ({"photons_10gev": 1}, "photons_45p6gev"),
+        ({"photon": 1}, "its samples are photons (photons_10gev, photons_45p6gev), pions"),
+    ):
         with pytest.raises(ProblemConfigError, match=re.escape(asked)):
             check_statistics(spec, Statistics(1, given))

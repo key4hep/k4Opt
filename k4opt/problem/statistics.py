@@ -57,6 +57,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
 from k4opt.frozen import FrozenMap, thaw
+from k4opt.problem._scans import named
 from k4opt.problem.errors import ProblemConfigError
 from k4opt.problem.models import ProblemSpec, Sample, Stage
 from k4opt.problem.stages import executors
@@ -143,7 +144,8 @@ def check_statistics(spec: ProblemSpec, statistics: Statistics) -> None:
     for each sample that simulates them and for no other, each a positive integer, and a seed
     (a non-negative integer) if a stage that runs draws random numbers, and none otherwise. The
     message names the study's key (``events.gamma``, ``seed``)."""
-    names = ", ".join(spec.samples) or "none"
+    points = {point for scan in spec.scans.values() for point in scan}
+    names = named({**spec.scans, **{s: (s,) for s in spec.samples if s not in points}}) or "none"
     for sample, count in statistics.events.items():
         if sample not in spec.samples:
             raise ProblemConfigError(
@@ -167,10 +169,10 @@ def check_statistics(spec: ProblemSpec, statistics: Statistics) -> None:
     ]
     if missing:
         maker = counted(spec.samples[missing[0]])
-        for scan, points in spec.scans.items():  # said once, by the name that is written
-            if set(points) <= set(missing):
-                missing[missing.index(points[0])] = scan
-                missing = [name for name in missing if name not in points]
+        for scan, made in spec.scans.items():  # said once, by the name that is written
+            if set(made) <= set(missing):
+                missing[missing.index(made[0])] = scan
+                missing = [name for name in missing if name not in made]
         raise ProblemConfigError(
             f"events: how many events of {', '.join(missing)} each candidate is evaluated on "
             f"(the sample's {maker} makes them): N for every sample, or "

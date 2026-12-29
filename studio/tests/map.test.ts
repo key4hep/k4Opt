@@ -1405,11 +1405,11 @@ describe("alike samples that differ in one setting of the gun", () => {
     const data = twin();
     const { gamma, gamma2 } = data.study.problem.definition.samples;
     Object.assign(gamma, { title: "Photons (10 GeV, 10–25 deg)" });
-    Object.assign(gamma2, { title: "Photons (50 GeV, 90 deg)" });
+    Object.assign(gamma2, { title: "Photons (50 GeV, 90 deg, [0, 0, 9] mm)" });
     gamma2.generation.energy = { value: 50, unit: "GeV" };
     gamma2.generation.direction.theta = [90, 90];
     const [strip] = modelOf(data).passes.at(-1)?.strips ?? [];
-    expect(strip?.labels).toEqual(["10 GeV, 10–25 deg", "50 GeV, 90 deg"]);
+    expect(strip?.labels).toEqual(["10 GeV, 10–25 deg", "50 GeV, 90 deg, [0, 0, 9] mm"]);
   });
 });
 

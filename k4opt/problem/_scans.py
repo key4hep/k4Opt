@@ -122,13 +122,13 @@ def _spelled(value: object, unit: object) -> str:
 
 
 def _shown(value: object, unit: object) -> str:
-    """``value`` for a reader: ``45.6 GeV``, ``25–40 deg``, ``(0, 0, 100) mm``."""
+    """``value`` for a reader: ``45.6 GeV``, ``25–40 deg``, ``[0, 0, 100] mm``."""
     if isinstance(value, (list, tuple)):
         ends = [_number(each) for each in value]
         if len(ends) == 2:
             text = ends[0] if _is_fixed(value) else "–".join(ends)
         else:
-            text = f"({', '.join(ends)})"
+            text = f"[{', '.join(ends)}]"
     else:
         text = _number(value)
     return f"{text} {unit}" if unit else text
@@ -165,6 +165,11 @@ def check_sample(name: str, written: Mapping[str, Sequence[str]], path: str) -> 
         )
     known = f"its samples are {named(written)}" if written else "it has none"
     raise _fail(path, f"the problem has no sample {name!r}; {known}")
+
+
+def written_name(sample: str, written: Mapping[str, Sequence[str]]) -> str:
+    """The name under which the problem writes ``sample``: of a point, its scan's."""
+    return next((name for name, samples in written.items() if sample in samples), sample)
 
 
 def named(written: Mapping[str, Sequence[str]]) -> str:

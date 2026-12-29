@@ -626,6 +626,14 @@ def test_a_scan_is_one_box_that_says_what_it_scans() -> None:
     said = " ".join(out.getvalue().split())
     assert "photons (6 samples)" in said
     assert "pions (6 samples)" in said
+    # one sample measured otherwise is a box of its own
+    shower = doc["evaluators"]["calo.single_particle_shower"]
+    points = list(parse_problem(doc).scans["photons"])
+    shower["samples"] = [*points[1:], "pions"]
+    doc["evaluators"]["first"] = shower | {"samples": points[:1]}
+    out = io.StringIO()
+    render_problem(parse_problem(doc), out)
+    assert "photons (5 of 6 samples)" in " ".join(out.getvalue().split())
 
 
 def test_as_many_events_of_several_samples_are_said_together() -> None:

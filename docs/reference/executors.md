@@ -50,7 +50,7 @@ events and results.
 | --- | --- | --- |
 | `particle` | `gamma` | `{values: [gamma, pi0]}` |
 | `energy`, `momentum` | `{value: 10, unit: GeV}` | `{values: [10, 20], unit: GeV}` |
-| `theta`, `phi` | `[85, 95]` | `{values: [[10, 25], [25, 40]]}` |
+| `theta`, `phi` | `[85, 95]` | `{values: [[10, 25], [25, 40]]}`, or `{values: [[20, 20], [40, 40]]}` for the fixed angles 20 and 40 |
 | `vertex` | `{value: [0, 0, 0], unit: mm}` | `{values: [[0, 0, 0], [0, 0, 100]], unit: mm}` |
 
 - The names hold the value of every setting with `values`, in the order of the table: `photons_10gev_10to25deg`,

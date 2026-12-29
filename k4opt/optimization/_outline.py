@@ -571,15 +571,22 @@ def _differing(spec: ProblemSpec, stage: Stage) -> list[tuple[str, Json]]:
 
 
 def _written(spec: ProblemSpec, called: Names, members: Sequence[str]) -> list[str]:
-    """What ``members`` are called, those of a scan together: ``photons (8 samples)``."""
+    """What ``members`` are called, those of a scan together: ``photons (8 samples)``, or
+    ``photons (7 of 8 samples)``."""
     scan_of = {point: scan for scan, points in spec.scans.items() for point in points}
     count = Counter(scan_of.get(member) for member in members)
     said = [
-        f"{scan} ({count[scan]} samples)" if scan and count[scan] > 1 else called.sample(member)
+        f"{scan} ({_part(count[scan], len(spec.scans[scan]))} samples)"
+        if scan and count[scan] > 1
+        else called.sample(member)
         for member in members
         for scan in [scan_of.get(member)]
     ]
     return list(dict.fromkeys(said))
+
+
+def _part(some: int, whole: int) -> str:
+    return str(some) if some == whole else f"{some} of {whole}"
 
 
 def _differences(spec: ProblemSpec, top: Sequence[MapNode], members: Sequence[str]) -> list[str]:
