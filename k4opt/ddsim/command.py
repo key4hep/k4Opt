@@ -31,7 +31,8 @@ _ANGLE_UNITS = {"deg": 180.0, "rad": math.pi}  # the unit of a half turn
 # ddsim options that k4opt sets itself; a user argument naming one is rejected. Entries ending
 # in "." stand for a whole family. The primaries (gun or input file), the event count, the
 # seed, the output and the geometry are what an evaluation defines, so every way of changing
-# them is protected. Anything else is passed on and validated by ddsim.
+# them is protected. Anything else is passed on and validated by ddsim, also the boost of all
+# primaries by the crossing angle of the beams (--crossingAngleBoost), which the detector sees.
 _MANAGED_LONG = (
     "--compactFile",
     "--outputFile",
@@ -48,7 +49,6 @@ _MANAGED_LONG = (
     "--random.",
     "--vertexSigma",
     "--vertexOffset",
-    "--crossingAngleBoost",
 )
 _MANAGED_SHORT = "NOGIM"  # -N, -O, -G, -I and -M, the short spellings of the above
 

@@ -175,7 +175,6 @@ def test_unsupported_generator_settings_fail_instead_of_falling_back(
         "--runType",
         "--enableG4Gun",
         "--vertexSigma",
-        "--crossingAngleBoost",
         "--compact",  # argparse accepts unique prefixes
         "--numberOf",
     ],
@@ -189,6 +188,7 @@ def test_managed_options_are_recognized_in_every_spelling(arg: str) -> None:
     [
         "--physics.list",
         "FTFP_BERT",
+        "--crossingAngleBoost=0.015",
         "--part.keepAllParticles",
         "--steeringFile",
         "-S",
