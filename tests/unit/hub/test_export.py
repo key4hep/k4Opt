@@ -598,6 +598,25 @@ def test_the_yaml_of_a_scan_with_photons_keeps_its_momentum_and_seeds(particles:
     assert seeds[0] == seeds[1]
 
 
+@pytest.mark.parametrize(
+    "stage",
+    [
+        {"reconstruction": {"files": "events/zbb.root"}},
+        {"reconstruction": {"files": ["/data/a.root", "/data/b.root"]}},
+        {"simulation": {"files": "/data/zbb_*.root"}},
+    ],
+)
+def test_the_yaml_of_events_that_exist_names_their_files(stage: dict[str, Any]) -> None:
+    doc: dict[str, Any] = document()
+    ((name, evaluator),) = doc["evaluators"].items()
+    evaluator["stage"] = next(iter(stage))
+    cut = {"type": "continuous", "default": 1, "targets": {"evaluators": {name: "cut"}}}
+    doc |= {"samples": {"zbb": stage}, "parameters": {"cut": cut}}
+    spec = parse_problem(doc)
+    (entry,), _ = samples_of(spec)
+    assert parse_problem(doc | yaml.safe_load(entry["yaml"])).samples == spec.samples
+
+
 def test_events_of_a_file_need_not_be_there(make: Make) -> None:
     text = """
 zh:

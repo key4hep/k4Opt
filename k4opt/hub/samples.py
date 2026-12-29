@@ -20,6 +20,7 @@ from k4opt.problem import (
     events_of,
     settings_of,
 )
+from k4opt.problem.statistics import from_files
 
 _PARTICLES = {
     "gamma": "photons", "e-": "electrons", "e+": "positrons", "mu-": "muons", "mu+": "antimuons",
@@ -176,8 +177,8 @@ def _yaml(name: str, points: list[Sample], settings: list[Entry]) -> str:
     """The sample as a problem may write it, the values of a scan in lists, without a
     reconstruction that runs: that is the detector's."""
     data: dict[str, Any] = points[0].to_dict()
-    if "executor" in data.get("reconstruction", {}):
-        del data["reconstruction"]
+    if from_files(points[0]) != "reconstruction":
+        data.pop("reconstruction", None)
     if len(points) > 1 or name != points[0].name:
         data.pop("title", None)  # that of one point
         gun = data["generation"]
