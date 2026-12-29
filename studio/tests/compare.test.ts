@@ -259,7 +259,12 @@ describe("a published run compared with k4OptHub", () => {
       return changes(hubOf({ ...SAME, "samples/new.txt": "9", ...files }), study);
     };
     study.inputs = { [label(0)]: { sha256: "2" }, [label(1)]: { sha256: "3" } };
-    for (const written of ["/eos/zbb_*.root", ["/eos/a_*.root"], ["/eos/a.root", "/eos/b.root"]]) {
+    for (const written of [
+      "/eos/zbb_*.root",
+      "root://there//eos/zbb_*.root",
+      ["/eos/a_*.root"],
+      ["/eos/a.root", "root://there//eos/b.root"],
+    ]) {
       const { of } = held(written);
       expect([of("unknown"), of("added")]).toEqual([[label(0), label(1)], ["samples/new.txt"]]);
     }

@@ -98,8 +98,8 @@ function declaredBy(label: string, held: unknown): [string, string][] {
   return Object.entries(part(held)).flatMap(([key, value]) => declaredBy(`${label}.${key}`, value));
 }
 
-/** An absolute path, one of the home directory or of a variable, or a file given by hand. */
-const ELSEWHERE = /^[/~]|\$/;
+/** An absolute path, one of the home directory or of a variable, or the URL of a file of a server. */
+const ELSEWHERE = /^(?:[/~]|root:\/\/)|\$/;
 
 /** The files the problem names, at the paths it gives them; for a setting it does not give, the path
  * that its evaluator in k4OptHub does. */

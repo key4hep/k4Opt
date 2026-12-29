@@ -24,7 +24,9 @@ type Place = Path | str
 """Where a file is: a path, or the URL of one an XRootD server holds, which no ``Path`` can hold
 (it would make one slash of two)."""
 
-_URL = re.compile(r"root://(?P<server>[^/\s@?#]+)/(?P<path>/[^\s?#]*)")
+_URL = re.compile(
+    r"root://(?P<server>(?!-)[^/\s@?#\x00-\x1f\x7f]+)/(?P<path>/[^\s?#\x00-\x1f\x7f]*)"
+)
 _CODE = re.compile(r"\[(\d{4})\]")
 # the server's codes that say what is there; an OSError of the number is of the right class
 _ERRORS = {"3011": errno.ENOENT, "3010": errno.EACCES, "3016": errno.EISDIR}
@@ -43,7 +45,7 @@ def wrong(url: str) -> str | None:
     # none quotes the URL, which may hold a password or a token
     if "@" in url.removeprefix(SCHEME).partition("/")[0]:
         return f"a {SCHEME} URL takes no user name; log in before you start k4opt, as with kinit"
-    if re.search(r"[\s?#]", url):
+    if re.search(r"[\s?#\x00-\x1f\x7f]", url):
         return f"a {SCHEME} URL takes no space, ? or #"
     return f"a {SCHEME} URL must be {SCHEME}SERVER//PATH, with two slashes before the path"
 
@@ -84,6 +86,7 @@ def names(url: str) -> list[str]:
 
 def sha256(url: str) -> str:
     """The SHA-256 of the file at ``url``, which is read whole and kept nowhere."""
+    _split(url)
     digest = hashlib.sha256()
     for block in _said("xrdcp", "--silent", url, "-", url=url):
         digest.update(block)
@@ -93,7 +96,7 @@ def sha256(url: str) -> str:
 def _split(url: str) -> tuple[str, str]:
     found = _URL.fullmatch(url)
     if found is None:
-        raise FileNotFoundError(errno.ENOENT, wrong(url), url)
+        raise FileNotFoundError(errno.ENOENT, wrong(url))  # without the URL, as wrong() says
     return found["server"], found["path"]
 
 
@@ -107,7 +110,11 @@ def _said(*argv: str, url: str) -> Iterator[bytes]:
     with tempfile.TemporaryFile() as errors:  # no pipe: one nobody reads yet would stop it
         try:
             process = subprocess.Popen(
-                argv, stdout=subprocess.PIPE, stderr=errors, env=environment()
+                argv,
+                stdin=subprocess.DEVNULL,  # nobody would see that it asks for a password
+                stdout=subprocess.PIPE,
+                stderr=errors,
+                env=environment(),
             )
         except OSError as exc:
             missing = (
@@ -116,8 +123,12 @@ def _said(*argv: str, url: str) -> Iterator[bytes]:
             raise OSError(errno.EIO, missing, url) from None
         with process:
             assert process.stdout is not None
-            while block := process.stdout.read(1 << 20):
-                yield block
+            try:
+                while block := process.stdout.read(1 << 20):
+                    yield block
+            except BaseException:  # Ctrl-C, SIGTERM: not once the server answers
+                process.kill()
+                raise
         if process.returncode == 0:
             return
         errors.seek(0)

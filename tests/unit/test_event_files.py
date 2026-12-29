@@ -6,6 +6,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import signal
+import time
 from pathlib import Path
 
 import pytest
@@ -36,6 +38,8 @@ COMPACT = "/cvmfs/somewhere/ALLEGRO_o1_v03.xml"
         ("root://me:word@eospublic.cern.ch//eos/a.root", "takes no user name; log in"),
         ("root://eospublic.cern.ch//eos/a_?.root", r"takes no space, \? or #"),
         ("root://eospublic.cern.ch#x//eos/a.root", r"takes no space, \? or #"),
+        ("root://eospublic.cern.ch//eos/a\0.root", r"takes no space, \? or #"),
+        ("root://-l//eos/a.root", "must be root://SERVER//PATH"),  # xrdfs would take an option
         ("root://eospublic.cern.ch//eos/a.sio", "podio reads only .root files from a server"),
         ("root://eospublic.cern.ch//eos/*/a.root", "a pattern stands for files of one directory"),
         ("root://eospublic.cern.ch//eos/a", "is no EDM4hep file"),
@@ -65,9 +69,10 @@ def test_a_url_that_may_hold_a_secret_is_refused_without_quoting_it(url: str) ->
     with pytest.raises(ProgramError) as refused:
         executors("simulation")["files"].options({"files": url}, ())
     assert "SECRET" not in str(refused.value)
-    with pytest.raises(FileNotFoundError) as unread:
-        xrootd.version(url)
-    assert "SECRET" not in str(unread.value.strerror)
+    for read in (xrootd.version, xrootd.sha256):
+        with pytest.raises(FileNotFoundError) as unread:
+            read(url)
+        assert "SECRET" not in str(unread.value)
 
 
 def test_a_stage_read_from_files_takes_nothing_else() -> None:
@@ -205,6 +210,28 @@ def test_a_program_that_says_much_on_its_way_is_read_to_the_end(
     (tmp_path / "xrdcp").chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
     assert xrootd.sha256("root://there//a.root") == hashlib.sha256(b"abc").hexdigest()
+
+
+def test_a_server_that_does_not_answer_does_not_keep_k4opt_from_stopping(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "xrdcp").write_text("#!/bin/bash\necho begun\nexec sleep 60\n")
+    (tmp_path / "xrdcp").chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+
+    def stop(*_: object) -> None:
+        raise KeyboardInterrupt
+
+    before = signal.signal(signal.SIGALRM, stop)
+    signal.setitimer(signal.ITIMER_REAL, 0.5)
+    begun = time.monotonic()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            xrootd.sha256("root://there//a.root")
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
+    assert time.monotonic() - begun < 20
 
 
 def test_a_stack_without_xrootd_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
