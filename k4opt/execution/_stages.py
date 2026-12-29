@@ -272,16 +272,19 @@ class _Runner:
 
 
 def _check_files(context: StageContext, provided: Collection[str]) -> None:
-    if not context.event_files:  # they are found and looked into before the session opens
-        (name,) = context.leaves()
-        raise EvaluationContractError(f"{context.where(name)}.files: no events were found")
+    (name,) = context.leaves()
+    try:
+        if context.event_files is None:  # nothing looked into them yet: whether they are there
+            event_files.listed(event_files.texts(context.stages[name].options), context.path)
+        elif not context.event_files:
+            raise event_files.EventFilesError("the session was not given its files")
+    except event_files.EventFilesError as exc:
+        raise EvaluationContractError(f"{context.where(name)}.files: {exc}") from None
 
 
 def _event_files(context: StageContext, stage: Stage) -> dict[str, Path]:
-    return {
-        f"files[{index}]": context.event_files[index].path
-        for index, _, _ in context.read_from(stage.type)
-    }
+    files = context.event_files or ()
+    return {f"files[{index}]": files[index].path for index, _, _ in context.read_from(stage.type)}
 
 
 def _copy_events(
@@ -295,7 +298,7 @@ def _copy_events(
     provenance: dict[str, Json] = {}
     parts = []
     for index, first, stop in context.read_from(name):
-        path = context.event_files[index].path
+        path = files[f"files[{index}]"]
         parts.append((path, first, stop))
         identity = read[f"files[{index}]"] or {}
         # its events first to stop - 1, counted from 0

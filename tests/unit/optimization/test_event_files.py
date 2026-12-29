@@ -323,3 +323,16 @@ def test_a_record_that_names_other_events_than_it_was_made_from_is_refused(
     record["samples"]["zbb"]["stages"]["simulation"]["files"]["files[0]"]["events"] = [0, 1]
     with pytest.raises(RecordError, match="made from other files than the record does"):
         check_summary(spec, record)
+
+
+def test_the_command_line_finds_the_events_and_names_a_file_that_is_not_there(
+    workspace: Path, tmp_path: Path
+) -> None:
+    said = io.StringIO()
+    argv = ["evaluate", str(study(workspace)), "--replicate", "1", "--output"]
+    assert main([*argv, str(tmp_path / "a")], stdout=said, stderr=said) == 0, said.getvalue()
+    assert measured(summary(tmp_path / "a")) == (3, 5, 3)
+    shutil.rmtree(workspace / "events")
+    assert main([*argv, str(tmp_path / "b")], stdout=said, stderr=said) == 1
+    assert "samples.zbb.simulation.files: " in said.getvalue()
+    assert "events: No such file or directory" in said.getvalue()

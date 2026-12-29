@@ -112,7 +112,8 @@ class StageContext:
 
     ``event_files`` are the files the sample's events are read from, if one of its stages is
     (:func:`k4opt.event_files.find`), as they were found before the session opened: as many as
-    the study reads. A file that appears later is none of them.
+    the study reads. A file that appears later is none of them. ``None`` while nothing looked into
+    them yet (:func:`~k4opt.execution.check_ready`).
 
     ``started`` and ``die_with_parent`` say how the process that runs a stage watches the
     program it starts (:func:`~k4opt.ddsim.simulate`): a worker process reports the program's
@@ -129,7 +130,7 @@ class StageContext:
     programs: Mapping[str, str | None] = field(default_factory=dict)
     observe: Observation = "none"
     sources: Mapping[str, Mapping[str, Mapping[str, Json]]] = field(default_factory=dict)
-    event_files: tuple[EventFile, ...] = ()
+    event_files: tuple[EventFile, ...] | None = None
     # the stages the caller supplies a file for (k4opt evaluate --input), which k4opt did not make
     supplied: frozenset[str] = frozenset()
     started: Callable[[int], None] | None = field(default=None, compare=False, repr=False)
@@ -216,7 +217,7 @@ class StageContext:
     def read_from(self, name: str) -> list[tuple[int, int, int]]:
         """Which events the stage ``name`` stands for, of :attr:`event_files`
         (:func:`k4opt.event_files.parts`): those of a candidate, or, before any, all of them."""
-        stage, files = self.stages[name], self.event_files
+        stage, files = self.stages[name], self.event_files or ()
         count = sum(file.events for file in files) if stage.events is None else stage.events
         return event_files.parts(files, stage.first_event or 0, count)
 
