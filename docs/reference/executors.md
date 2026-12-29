@@ -56,6 +56,9 @@ FCC-ee, as in CLD's own steering file:
 simulation: {crossingAngleBoost: 0.015, physics.list: FTFP_BERT}
 ```
 
+Leave it out for a particle gun: ddsim would boost its particles too, and they would no longer have the momentum
+and direction you give.
+
 ## `ddsim` (simulation)
 
 Every key is a ddsim option, named as `ddsim --help` names it without the dashes, written flat:

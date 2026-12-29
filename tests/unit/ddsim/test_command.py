@@ -245,6 +245,7 @@ def test_seed_is_optional() -> None:
         ({"physics.list": "FTFP_BERT"}, ("--physics.list=FTFP_BERT",)),
         ({"physics.rangecut": 0.7}, ("--physics.rangecut=0.7",)),
         ({"numberOfThreads": 4}, ("--numberOfThreads=4",)),
+        ({"crossingAngleBoost": 0.015}, ("--crossingAngleBoost=0.015",)),
         ({"part.minimalKineticEnergy": "1*MeV"}, ("--part.minimalKineticEnergy=1*MeV",)),
         ({"part.keepAllParticles": False}, ("--part.keepAllParticles=False",)),
         ({"enableDetailedShowerMode": True}, ("--enableDetailedShowerMode",)),
@@ -307,6 +308,10 @@ def test_options_are_written_the_way_ddsim_reads_them(
         ({"numberOfThreads": True}, "must be a positive integer of threads"),
         ({"numberOfThreads": 2.0}, "must be a positive integer of threads"),
         ({"numberOfThr": 2}, r"write the full option name \(numberOfThreads\)"),
+        ({"crossingAngleBoost": "15*mrad"}, r"plain number in rad.*got '15\*mrad'"),
+        ({"crossingAngleBoost": 15}, "plain number in rad.*got 15"),  # meant in mrad
+        ({"crossingAngleBoost": True}, "plain number in rad"),
+        ({"crossingAngle": 0.015}, r"write the full option name \(crossingAngleBoost\)"),
     ],
 )
 def test_options_that_cannot_be_written_faithfully_are_rejected(

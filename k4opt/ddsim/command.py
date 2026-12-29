@@ -86,6 +86,7 @@ _UNIDENTIFIED_COMMANDS = re.compile(r"/control/(execute|loop|foreach|macroPath|s
 FILE_OPTIONS = ("physics.pdgfile",)
 
 THREADS = "numberOfThreads"  # Geant4's worker threads: what k4opt counts against --workers
+CROSSING_ANGLE = "crossingAngleBoost"  # half the crossing angle of the beams, in rad
 
 _NESTED = (
     "write each option under its full ddsim name (physics.list: FTFP_BERT), not as a nested mapping"
@@ -325,7 +326,7 @@ def _check_option_name(key: object, path: str) -> str:
     for refused, reason in _REFUSED.items():
         if refused.startswith(key):  # ddsim also accepts a prefix of an option's name
             raise _fail(path, f"--{refused} is not supported: {reason}")
-    known = (*_FLAGS, *_REPEATED, *_SEVERAL, *FILE_OPTIONS, THREADS)
+    known = (*_FLAGS, *_REPEATED, *_SEVERAL, *FILE_OPTIONS, THREADS, CROSSING_ANGLE)
     longer = [name for name in known if name.startswith(key) and name != key]
     if longer:
         raise _fail(path, f"write the full option name ({', '.join(longer)})")
@@ -416,6 +417,8 @@ def option_args(options: Mapping[str, Json]) -> tuple[str, ...]:
         else:
             if key == THREADS:
                 _threads(value, path)
+            if key == CROSSING_ANGLE:
+                _check_crossing_angle(value, path)
             text = _option_text(value, path)
             _check_commands(key, text, path)
             args.append(f"--{key}={text}")
@@ -426,6 +429,20 @@ def _threads(value: Json, path: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise _fail(path, f"must be a positive integer of threads, got {value!r}")
     return value
+
+
+def _check_crossing_angle(value: Json, path: str) -> None:
+    """ddsim reads this one option as a plain number, not as an expression with a unit."""
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not abs(value) < math.pi / 2
+    ):
+        raise _fail(
+            path,
+            "must be half the crossing angle of the beams as a plain number in rad, such as "
+            f"0.015, got {value!r}",
+        )
 
 
 def threads(options: Mapping[str, Json]) -> int:
