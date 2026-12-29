@@ -104,11 +104,11 @@ def _wrong(text: object) -> str | None:
         hint = (
             "; a generator file is the generation's: generation: {file: ...}"
             if ".hepmc" in name
+            else ""
+            if PurePosixPath(name).suffix
             else f"; write {text}.root"
             if _PATTERN.search(name)
             else f"; for the files of a directory, write {text.rstrip('/')}/*.root"
-            if not PurePosixPath(name).suffix
-            else ""
         )
         return f"{text!r} is no EDM4hep file ({' or '.join(SUFFIXES)}){hint}"
     return None
