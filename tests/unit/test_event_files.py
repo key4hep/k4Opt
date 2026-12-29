@@ -35,6 +35,7 @@ COMPACT = "/cvmfs/somewhere/ALLEGRO_o1_v03.xml"
         ("root://eospublic.cern.ch/eos/a.root", "must be root://SERVER//PATH, with two slashes"),
         ("root://me:word@eospublic.cern.ch//eos/a.root", "takes no user name; log in"),
         ("root://eospublic.cern.ch//eos/a_?.root", r"takes no space, \? or #"),
+        ("root://eospublic.cern.ch#x//eos/a.root", r"takes no space, \? or #"),
         ("root://eospublic.cern.ch//eos/a.sio", "podio reads only .root files from a server"),
         ("root://eospublic.cern.ch//eos/*/a.root", "a pattern stands for files of one directory"),
         ("root://eospublic.cern.ch//eos/a", "is no EDM4hep file"),
@@ -44,6 +45,29 @@ def test_what_names_no_files_is_refused(files: object, message: str) -> None:
     check = executors("simulation")["files"].options
     with pytest.raises(ProgramError, match=message):
         check({} if files is None else {"files": files}, ())  # type: ignore[dict-item]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "root://there?authz=SECRET//eos/a.root",
+        "root://there?authz=SECRET",
+        "root://there//eos/a.root?authz=SECRET",
+        "root://there//eos/$A.root?authz=SECRET",
+        "root://there#SECRET//eos/a.root",
+        "root://me:SECRET@there//eos/a.root",
+        "root:///me:SECRET@there//eos/a.root",
+        "https://there/a.root?authz=SECRET",
+        "https://there/$A.root?authz=SECRET",
+    ],
+)
+def test_a_url_that_may_hold_a_secret_is_refused_without_quoting_it(url: str) -> None:
+    with pytest.raises(ProgramError) as refused:
+        executors("simulation")["files"].options({"files": url}, ())
+    assert "SECRET" not in str(refused.value)
+    with pytest.raises(FileNotFoundError) as unread:
+        xrootd.version(url)
+    assert "SECRET" not in str(unread.value.strerror)
 
 
 def test_a_stage_read_from_files_takes_nothing_else() -> None:

@@ -90,12 +90,12 @@ def _wrong(text: object) -> str | None:
     """Why ``text`` names no EDM4hep files; ``None`` if it may."""
     if not isinstance(text, str) or not text:
         return f"must be a path, got {text!r}"
-    if "$" in text:
-        return f"{text!r}: variables are not replaced here; write the whole path"
-    if "://" in text and not xrootd.is_url(text):
-        return f"{text!r} must be a path or a {xrootd.SCHEME} URL"
+    if "://" in text and not xrootd.is_url(text):  # not quoted: it may hold a password or a token
+        return f"must be a path or a {xrootd.SCHEME} URL"
     if xrootd.is_url(text) and (problem := xrootd.wrong(text)) is not None:
         return problem
+    if "$" in text:
+        return f"{text!r}: variables are not replaced here; write the whole path"
     parent, name = os.path.split(text)
     if _PATTERN.search(parent) or "**" in name:
         return (

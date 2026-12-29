@@ -483,6 +483,32 @@ def test_a_file_of_a_server_is_read_again_for_the_next_study_of_a_process(
     assert len((tmp_path / "read").read_text().split()) == 2
 
 
+def test_a_file_of_a_server_replaced_after_its_events_were_counted_stops_the_study(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file, find = workspace / "events" / "zbb_0.root", _events.find
+
+    def rewrite(cells: list[list[int]]) -> None:
+        text = json.dumps({"events": cells, "compact": MINI_COMPACT})
+        file.write_text(text.ljust(200))  # as many bytes, however many events
+        os.utime(file, ns=(0, 0))
+
+    def late(*asked: Any) -> Any:
+        found = find(*asked)
+        said = xrootd.version(str(found[0].path))
+        rewrite([[cell] for cell in range(50, 56)])
+        assert xrootd.version(str(found[0].path)) == said  # the server says the same of both
+        return found
+
+    rewrite([[cell] for cell in range(4)])
+    monkeypatch.setattr(_events, "find", late)
+    edit(workspace, zbb={"files": f"root://there/{workspace}/events/zbb_*.root"})
+    # replicate 1 would read events 0 to 3 of the next file, and a check of it, which counts six
+    # events in this one, 2 to 5 of that
+    with pytest.raises(RunError, match=r"zbb_0\.root changed while the session opened"):
+        evaluate(load_study(study(workspace, events=4)), tmp_path / "a", replicate=1)
+
+
 def test_trials_need_no_server_once_their_events_are_copied(
     workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

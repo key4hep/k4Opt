@@ -24,7 +24,7 @@ type Place = Path | str
 """Where a file is: a path, or the URL of one an XRootD server holds, which no ``Path`` can hold
 (it would make one slash of two)."""
 
-_URL = re.compile(r"root://(?P<server>[^/\s@]+)/(?P<path>/[^\s?#]*)")
+_URL = re.compile(r"root://(?P<server>[^/\s@?#]+)/(?P<path>/[^\s?#]*)")
 _CODE = re.compile(r"\[(\d{4})\]")
 # the server's codes that say what is there; an OSError of the number is of the right class
 _ERRORS = {"3011": errno.ENOENT, "3010": errno.EACCES, "3016": errno.EISDIR}
@@ -40,12 +40,12 @@ def wrong(url: str) -> str | None:
     """Why ``url`` names no file of a server, ``None`` if it may."""
     if _URL.fullmatch(url):
         return None
-    # neither quotes the URL, which may hold a password or a token
+    # none quotes the URL, which may hold a password or a token
     if "@" in url.removeprefix(SCHEME).partition("/")[0]:
         return f"a {SCHEME} URL takes no user name; log in before you start k4opt, as with kinit"
     if re.search(r"[\s?#]", url):
         return f"a {SCHEME} URL takes no space, ? or #"
-    return f"{url!r} must be {SCHEME}SERVER//PATH, with two slashes before the path"
+    return f"a {SCHEME} URL must be {SCHEME}SERVER//PATH, with two slashes before the path"
 
 
 def environment() -> dict[str, str]:

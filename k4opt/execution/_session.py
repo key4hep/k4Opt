@@ -27,6 +27,7 @@ import uuid
 import weakref
 from collections.abc import Callable, Collection, Generator, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from itertools import zip_longest
 from pathlib import Path, PurePosixPath
 from types import TracebackType
 from typing import Any
@@ -38,7 +39,7 @@ from k4opt.evaluation import (
     EvaluationContractError,
     Scalar,
 )
-from k4opt.event_files import EventFile
+from k4opt.event_files import EventFile, EventFilesError, find
 from k4opt.execution import _where
 from k4opt.execution._attempts import Authority, Owner, forget_accepted
 from k4opt.execution._backends import Backend, InlineBackend
@@ -122,7 +123,7 @@ from k4opt.record.signature import (
 from k4opt.record.write import SUMMARY_NAME, recorded_footprints, recorded_inputs
 from k4opt.software import Local, Software, SoftwareError
 from k4opt.software.observe import changed_inputs, changes
-from k4opt.xrootd import Place
+from k4opt.xrootd import Place, is_url
 
 
 def _supplied(
@@ -259,14 +260,28 @@ def _read_once(baseline: Baseline) -> None:
 
 def _still_there(event_files: Mapping[str, Sequence[EventFile]]) -> None:
     """Raise :class:`RunError` if a file of ``event_files`` was replaced since it was looked into:
-    called once the session has identified them, whose events were counted before."""
+    called once the session has identified them, whose events were counted before. A server may say
+    the same of a file and of the one that replaced it: its files are looked into again."""
+    same: set[tuple[EventFile, ...]] = set()
     for sample, files in event_files.items():
-        for file in files:
-            if file.stat is not None and stat_of(file.path, strict=True) != file.stat:
-                raise RunError(
-                    f"samples.{sample}: {file.path} changed while the session opened, after its "
-                    "events were counted; start again"
-                )
+        changed = [
+            file
+            for file in files
+            if file.stat is not None and stat_of(file.path, strict=True) != file.stat
+        ]
+        remote = tuple(file for file in files if is_url(file.path))
+        if remote and not changed and remote not in same:
+            try:
+                now = find([file.path for file in remote], sum(file.events for file in remote))
+            except EventFilesError as exc:
+                raise RunError(f"samples.{sample}: {exc}") from None
+            changed = [file for file, held in zip_longest(remote, now) if file != held]
+            same.add(remote)
+        if changed:
+            raise RunError(
+                f"samples.{sample}: {changed[0].path} changed while the session opened, after its "
+                "events were counted; start again"
+            )
 
 
 def _simulated_with(
