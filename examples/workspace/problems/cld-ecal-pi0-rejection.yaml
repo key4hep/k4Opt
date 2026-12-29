@@ -32,7 +32,7 @@ parameters:
 # every sample starts from these stages and adds what differs: the particle
 stages:
   generation:
-    energy:
+    momentum:
       value: 50
       unit: GeV
     direction:

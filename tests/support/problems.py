@@ -157,6 +157,8 @@ def two_samples(doc: dict[str, Any]) -> dict[str, Any]:
     """``doc`` with a second sample, ``pion``, which the evaluator measures too."""
     pion = copy.deepcopy(doc["samples"]["gamma"])
     pion["generation"]["particle"] = "pi-"
+    for sample in (doc["samples"]["gamma"], pion):
+        sample["generation"]["momentum"] = sample["generation"].pop("energy")
     doc["samples"]["pion"] = pion
     for entry in doc["evaluators"].values():
         if entry.get("stage") is not None:

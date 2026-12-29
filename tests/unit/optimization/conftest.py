@@ -103,6 +103,14 @@ GUN = {
 CELLS = "ecal_barrel.mean_hit_cells"
 
 
+def _gun(particle: str) -> dict[str, object]:
+    """:data:`GUN` for ``particle``, by its momentum."""
+    return {key: value for key, value in GUN.items() if key != "energy"} | {
+        "particle": particle,
+        "momentum": GUN["energy"],
+    }
+
+
 @pytest.fixture
 def sampled_problem(write_problem: Callable[..., Path]) -> Path:
     """``test.cell_count`` on two samples, ``gamma`` and ``pion``, of 2 events each, with an
@@ -121,7 +129,7 @@ def sampled_problem(write_problem: Callable[..., Path]) -> Path:
     document = yaml.safe_load(path.read_text())
     document["samples"] = {
         name: {
-            "generation": GUN | {"particle": particle},
+            "generation": _gun(particle),
             "simulation": {"executor": "ddsim"},
         }
         for name, particle in (("gamma", "gamma"), ("pion", "pi-"))
@@ -158,7 +166,7 @@ def combined_problem(write_problem: Callable[..., Path]) -> Path:
     document["samples"] = {
         name: {
             "properties": {"cross_section": {"value": cross_section, "unit": "fb"}},
-            "generation": GUN | {"particle": particle},
+            "generation": _gun(particle),
             "simulation": {"executor": "ddsim"},
         }
         for name, particle, cross_section in (("sig", "gamma", 2), ("bkg", "pi-", 30))

@@ -383,7 +383,7 @@ def marks(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def mixed(tmp_path: Path, problem_file: Path) -> Path:
-    """:func:`problem_file` with a second sample, ``pion``, whose gun energy the candidate
+    """:func:`problem_file` with a second sample, ``pion``, whose momentum the candidate
     gives: candidates at one radius simulate ``gamma`` alike, and each its own ``pion``."""
     document = yaml.safe_load(problem_file.read_text())
     pion = copy.deepcopy(document["samples"]["gamma"])
@@ -391,7 +391,7 @@ def mixed(tmp_path: Path, problem_file: Path) -> Path:
     del pion["generation"]["energy"]
     document["samples"]["pion"] = pion
     document["parameters"]["energy"] = {
-        "targets": {"generation": {"option": "energy", "samples": ["pion"]}},
+        "targets": {"generation": {"option": "momentum", "samples": ["pion"]}},
         "type": "continuous",
         "unit": "GeV",
     }

@@ -11,7 +11,8 @@ A particle gun, fired inside ddsim: it has no events or seed of its own. One pri
 | Key | Required | Meaning |
 | --- | --- | --- |
 | `particle` | yes | The particle, as ddsim names it (`gamma`, `pi0`, `e-`). |
-| `energy` | yes | `{value, unit}`, the total energy; unit `MeV`, `GeV` or `TeV`. |
+| `momentum` | this or `energy` | `{value, unit}`; unit `MeV`, `GeV` or `TeV`. |
+| `energy` | photons only | The same for a photon (`gamma`), whose energy is its momentum. |
 | `direction` | yes | `{distribution, theta: [low, high], phi: [low, high], unit}`. `distribution` is `uniform` (flat in θ) or `cos(theta)` (flat in cos θ, isotropic); unit `deg` or `rad`. |
 | `vertex` | no | `{value: [x, y, z], unit}`, unit `mm`, `cm` or `m`. Default: the origin. |
 
@@ -22,7 +23,10 @@ generation:
   direction: {distribution: uniform, theta: [80, 100], phi: [0, 360], unit: deg}
 ```
 
-A parameter can set `particle` (a categorical parameter) and `energy` (with an energy unit).
+ddsim fires a particle by its momentum. Its own `--gun.energy` is a momentum too, although ddsim calls it
+the total energy: a "1 GeV" proton has 1.37 GeV. For a total energy E, give the momentum √(E² − m²).
+
+A parameter can set `particle` (a categorical parameter), and `energy` or `momentum` (with an energy unit).
 
 ## Event file (generation)
 

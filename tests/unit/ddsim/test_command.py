@@ -46,7 +46,8 @@ def test_generator_arguments_with_units() -> None:
         "--enableGun",
         "--gun.particle=gamma",
         "--gun.multiplicity=1",
-        "--gun.energy=10*GeV",
+        "--gun.momentumMin=10*GeV",
+        "--gun.momentumMax=10*GeV",
         "--gun.position=0*mm 0*mm 0*mm",
         "--gun.distribution=uniform",
         "--gun.thetaMin=60*deg",
@@ -69,10 +70,21 @@ def test_units_are_carried_into_the_expressions() -> None:
     generator["vertex"] = {"value": [1, -2.5, 3], "unit": "cm"}
     generator["direction"].update(theta=[0.5, 2.5], phi=[-1, 1], unit="rad")
     generated = args(generator)
-    assert "--gun.energy=500.5*MeV" in generated
+    assert "--gun.momentumMin=500.5*MeV" in generated
+    assert "--gun.momentumMax=500.5*MeV" in generated
     assert "--gun.position=1*cm -2.5*cm 3*cm" in generated
     assert "--gun.thetaMin=0.5*rad" in generated
     assert "--gun.phiMin=-1*rad" in generated
+
+
+def test_a_particle_with_a_mass_is_fired_by_its_momentum() -> None:
+    """ddsim's own ``--gun.energy`` is a momentum: with an energy, a proton would have another."""
+    gun = GENERATOR | {"particle": "proton"}
+    with pytest.raises(DdsimError, match=r"generation\.energy: is only for photons.*momentum"):
+        args(gun)
+    gun["momentum"] = gun.pop("energy")
+    assert {"--gun.momentumMin=10*GeV", "--gun.momentumMax=10*GeV"} <= set(args(gun))
+    assert args(gun | {"particle": "gamma"}) == args(GENERATOR)
 
 
 @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
@@ -127,7 +139,8 @@ def edit(path: str, value: object) -> dict[str, Any]:
         ("particle", "-x", "particle"),
         ("particle", 22, "particle"),
         ("particle", KeyError, "missing"),
-        ("momentum", 1, "unknown"),
+        ("momentum", 1, "either energy or momentum, not both"),
+        ("multiplicity", 2, "unknown"),
     ],
 )
 def test_unsupported_generator_settings_fail_instead_of_falling_back(
@@ -403,11 +416,12 @@ def test_the_expected_output_names_a_collection_after_each_readout() -> None:
 # --- what a parameter of a problem can set -------------------------------------------------
 
 
-def test_a_parameter_can_set_the_particle_and_energy_of_the_gun() -> None:
+def test_a_parameter_can_set_the_particle_energy_and_momentum_of_the_gun() -> None:
     assert settable_gun("particle") == Settable("text")
-    assert settable_gun("energy") == Settable("quantity", ("MeV", "GeV", "TeV"))
+    for key in ("energy", "momentum"):
+        assert settable_gun(key) == Settable("quantity", ("MeV", "GeV", "TeV"))
     for key in ("direction", "vertex", "multiplicity"):
-        with pytest.raises(DdsimError, match="can set only the particle and energy"):
+        with pytest.raises(DdsimError, match="can set only the particle, energy and momentum"):
             settable_gun(key)
 
 
@@ -438,12 +452,17 @@ def test_options_a_parameter_cannot_set(key: str, reason: str) -> None:
 
 def test_a_pending_key_of_the_gun_is_not_missing() -> None:
     gun = {key: value for key, value in GENERATOR.items() if key != "energy"}
-    with pytest.raises(DdsimError, match=r"missing required key\(s\) \['energy'\]"):
+    with pytest.raises(DdsimError, match=r"missing required key\(s\) \['energy \(or momentum\)'\]"):
         check_particle_gun(gun)
     check_particle_gun(gun, pending={"energy"})
+    check_particle_gun(gun | {"particle": "pi0"}, pending={"momentum"})
+    with pytest.raises(DdsimError, match="is only for photons"):
+        check_particle_gun(gun | {"particle": "pi0"}, pending={"energy"})
+    with pytest.raises(DdsimError, match="either energy or momentum, not both"):
+        check_particle_gun(GENERATOR, pending={"momentum"})
     with pytest.raises(DdsimError, match=r"generation\.energy: is given, but a parameter sets it"):
         check_particle_gun(GENERATOR, pending={"energy"})
-    with pytest.raises(DdsimError, match="can set only the particle and energy"):
+    with pytest.raises(DdsimError, match="can set only the particle, energy and momentum"):
         check_particle_gun(gun, pending={"energy", "vertex"})
     bad = gun | {"direction": GENERATOR["direction"] | {"theta": [60, 200]}}
     with pytest.raises(DdsimError, match=r"direction\.theta: must lie within"):

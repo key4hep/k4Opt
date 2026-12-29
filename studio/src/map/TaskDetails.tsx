@@ -41,7 +41,14 @@ function settingsAt(model: Model, path: readonly (string | number)[]): Settings 
 }
 
 /** What a particle gun fires, part by part: `π⁰`, `50 GeV`, `θ 80–100°`, `φ 0–360°`. */
-export function gunOf({ executor: _, particle, energy, direction, ...rest }: Settings): string[] {
+export function gunOf({
+  executor: _,
+  particle,
+  energy,
+  momentum,
+  direction,
+  ...rest
+}: Settings): string[] {
   const fired = typeof particle === "string" ? (GLYPHS[particle] ?? particle) : shown(particle);
   const { theta, phi, unit, distribution, ...others } = (
     direction && typeof direction === "object" ? direction : {}
@@ -53,7 +60,7 @@ export function gunOf({ executor: _, particle, energy, direction, ...rest }: Set
   };
   return [
     fired,
-    shown(energy),
+    shown(energy ?? momentum),
     angle("θ", theta),
     angle("φ", phi),
     distribution === undefined || distribution === "uniform" ? "" : shown(distribution),

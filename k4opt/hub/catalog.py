@@ -57,7 +57,7 @@ def _member(sample: Sample, file: str | None) -> Entry:
         "title": sample.title,
         "file": file,
         "particle": generation.get("particle"),
-        "energy": generation.get("energy"),
+        "energy": generation.get("energy") or generation.get("momentum"),
         "direction": generation.get("direction"),
         "input": generation.get("file"),
         "stages": list(sample.stages),

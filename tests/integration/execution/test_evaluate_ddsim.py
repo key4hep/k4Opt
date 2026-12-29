@@ -435,8 +435,8 @@ def test_parameters_set_a_ddsim_option_and_the_gun_energy_that_ddsim_accepts(
     problem: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
     """A range cut and the photon energy, each a parameter: the installed ddsim takes
-    ``--physics.rangecut=0.5*mm`` and ``--gun.energy=12.0*GeV``, and the file it writes holds
-    photons of that energy, which the evaluator measures."""
+    ``--physics.rangecut=0.5*mm`` and ``--gun.momentumMin=12.0*GeV``, and the file it writes
+    holds photons of that energy, which the evaluator measures."""
     from podio.reading import get_reader
 
     doc = yaml.safe_load(problem.read_text())
@@ -463,7 +463,7 @@ def test_parameters_set_a_ddsim_option_and_the_gun_energy_that_ddsim_accepts(
     assert outcome.candidate.status == "valid", outcome.candidate.message
     stages = outcome.summary["samples"][SAMPLE]["stages"]  # type: ignore[index]
     argv = stages["simulation"]["argv"]
-    assert "--physics.rangecut=0.5*mm" in argv and "--gun.energy=12.0*GeV" in argv
+    assert "--physics.rangecut=0.5*mm" in argv and "--gun.momentumMin=12.0*GeV" in argv
     assert stages["simulation"]["definition"]["physics.rangecut"] == "0.5*mm"
     assert stages["generation"]["definition"]["energy"] == {"value": 12.0, "unit": "GeV"}
     assert stages["simulation"]["varies"] == [CELL, "range_cut", "photon_energy"]

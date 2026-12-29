@@ -601,7 +601,7 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
     const of = (name: string) => members.map((member) => `${level}/${member}/${name}`);
     const energyOf = (sample: string) => {
       const generation = sampleOf(sample).generation as Fields | undefined;
-      const energy = generation?.energy as Fields | undefined;
+      const energy = (generation?.energy ?? generation?.momentum) as Fields | undefined;
       return typeof energy?.value === "number"
         ? { value: number(energy.value), unit: String(energy.unit ?? "") }
         : null;
@@ -1189,6 +1189,7 @@ function sameButEnergy(held: Fields[]): boolean {
     const { title: _, ...others } = sample;
     const generation = { ...((others.generation as Fields | undefined) ?? {}) };
     delete generation.energy;
+    delete generation.momentum;
     return canonical({ ...others, generation });
   });
   return rest.every((each) => each === rest[0]);

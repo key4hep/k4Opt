@@ -299,9 +299,11 @@ def test_the_stages_take_everything_from_their_context(
     # its own directory.
     fake = simulation.install(monkeypatch)
     photons = context(spec)
+    pion = {**GENERATOR, "particle": "pi-", "momentum": GENERATOR["energy"]}
+    del pion["energy"]
     pions = with_stages(
         spec,
-        generation=Stage("generation", executor="gun", options={**GENERATOR, "particle": "pi-"}),
+        generation=Stage("generation", executor="gun", options=pion),
         simulation=Stage("simulation", executor="ddsim", events=7, seed=3),
     )
     first, first_events = make_stage(

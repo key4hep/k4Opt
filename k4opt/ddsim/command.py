@@ -4,6 +4,8 @@ Verified against the ``ddsim`` of the Key4hep nightly 2026-10-20 (``ddsim --help
 sources ``DDSim/DD4hepSimulation.py`` and ``DDSim/Helper/ConfigHelper.py``): ``--gun.*`` values
 are DD4hep expressions, so a value carries its unit (``10*GeV``, ``60*deg``, ``0*mm``), and
 ``--gun.distribution cos(theta)`` is flat in cos(theta), whereas ``uniform`` is flat in theta.
+``--gun.energy`` is left alone: ddsim documents it as the total energy but fires a particle of that
+momentum, so the gun is always given its momentum (``--gun.momentumMin`` and ``Max``).
 Everything here is pure: nothing is run or read.
 """
 
@@ -12,6 +14,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from functools import partial
 from pathlib import Path
 
 from k4opt.ddsim.errors import DdsimError
@@ -157,13 +160,15 @@ def _particle(value: Json) -> tuple[str, ...]:
     return (f"--gun.particle={value}",)
 
 
-def _energy(value: Json) -> tuple[str, ...]:
-    energy = _mapping(value, "generation.energy", ("value", "unit"), ("value", "unit"))
-    number = _number(energy["value"], "generation.energy.value")
+def _momentum(value: Json, key: str) -> tuple[str, ...]:
+    """The momentum of the primary, from ``generation.<key>``: a photon's ``energy`` is one."""
+    path = f"generation.{key}"
+    given = _mapping(value, path, ("value", "unit"), ("value", "unit"))
+    number = _number(given["value"], f"{path}.value")
     if number <= 0:
-        raise _fail("generation.energy.value", f"must be positive, got {number!r}")
-    unit = _unit(energy["unit"], "generation.energy.unit", _ENERGY_UNITS)
-    return (f"--gun.energy={_quantity(number, unit)}",)
+        raise _fail(f"{path}.value", f"must be positive, got {number!r}")
+    momentum = _quantity(number, _unit(given["unit"], f"{path}.unit", _ENERGY_UNITS))
+    return (f"--gun.momentumMin={momentum}", f"--gun.momentumMax={momentum}")
 
 
 def _vertex(value: Json) -> tuple[str, ...]:
@@ -220,42 +225,61 @@ def _direction(value: Json) -> tuple[str, ...]:
 # particle, from the origin unless it says otherwise
 _GUN: Mapping[str, Callable[[Json], tuple[str, ...]]] = {
     "particle": _particle,
-    "energy": _energy,
+    "energy": partial(_momentum, key="energy"),
+    "momentum": partial(_momentum, key="momentum"),
     "vertex": _vertex,
     "direction": _direction,
 }
-_GUN_REQUIRED = ("particle", "energy", "direction")
+_PHOTON = "gamma"  # whose energy is its momentum
 _ORIGIN: Json = {"value": (0, 0, 0), "unit": "mm"}
 
 
-def _gun(particle_gun: Json, pending: Collection[str]) -> dict[str, tuple[str, ...]]:
-    """The arguments of each key of ``particle_gun`` that it gives, by key; a required key may be
-    ``pending`` instead (a parameter sets it per candidate), and is then not given."""
-    required = tuple(key for key in _GUN_REQUIRED if key not in pending)
-    top = _mapping(particle_gun, "generation", tuple(_GUN), required)
-    given = [key for key in pending if key in top]
-    if given:
-        raise _fail(f"generation.{given[0]}", "is given, but a parameter sets it")
-    return {key: read(top[key]) for key, read in _GUN.items() if key in top}
+def _gun(
+    particle_gun: Json, pending: Collection[str], *, may_miss: bool = False
+) -> dict[str, tuple[str, ...]]:
+    """The arguments of each key of ``particle_gun`` that it gives, by key. It must give what a gun
+    needs, unless it ``may_miss`` some; a key may be ``pending`` instead (a parameter sets it per
+    candidate), and is then not given."""
+    top = _mapping(particle_gun, "generation", tuple(_GUN), ())
+    for key in pending:
+        if key in top:
+            raise _fail(f"generation.{key}", "is given, but a parameter sets it")
+    keys = {*top, *pending}
+    if {"energy", "momentum"} <= keys:
+        raise _fail("generation", "needs either energy or momentum, not both")
+    if not may_miss:
+        missing = [key for key in ("particle", "direction") if key not in keys]
+        if not {"energy", "momentum"} & keys:
+            missing.insert(1 if "particle" in missing else 0, "energy (or momentum)")
+        if missing:
+            raise _fail("generation", f"missing required key(s) {missing}")
+    args = {key: read(top[key]) for key, read in _GUN.items() if key in top}
+    if "energy" in keys and top.get("particle", _PHOTON) != _PHOTON:
+        raise _fail(
+            "generation.energy",
+            f"is only for photons ({_PHOTON}); ddsim fires a particle by its momentum, so write "
+            f"momentum: {{value, unit}} for {top['particle']} (p = sqrt(E^2 - m^2))",
+        )
+    return args
 
 
 def particle_gun_args(particle_gun: Json) -> tuple[str, ...]:
     """The ``ddsim`` particle-gun arguments for the generation stage of a problem.
 
-    ``particle``, ``energy`` and ``direction`` are required, ``vertex`` defaults to the
-    origin. ``energy`` is the total energy of the primary. ``direction.distribution`` is passed
-    to ``--gun.distribution`` as ddsim names it: ``cos(theta)`` is flat in cos(theta), whereas
-    ``uniform`` is flat in theta; ``theta`` and ``phi`` give the ranges. Unknown keys and
-    other distributions are errors; nothing falls back to another distribution.
+    ``particle``, ``direction`` and either ``energy`` or ``momentum`` are required, ``vertex``
+    defaults to the origin. ``energy`` is only for photons, whose momentum it is.
+    ``direction.distribution`` is passed to ``--gun.distribution`` as ddsim names it:
+    ``cos(theta)`` is flat in cos(theta), whereas ``uniform`` is flat in theta; ``theta`` and
+    ``phi`` give the ranges. Unknown keys and other distributions are errors; nothing falls back
+    to another distribution.
     """
     args = _gun(particle_gun, ())
-    vertex = args.get("vertex") or _vertex(_ORIGIN)
     return (
         "--enableGun",
         *args["particle"],
         "--gun.multiplicity=1",
-        *args["energy"],
-        *vertex,
+        *(args.get("momentum") or args["energy"]),
+        *(args.get("vertex") or _vertex(_ORIGIN)),
         *args["direction"],
     )
 
@@ -484,6 +508,7 @@ def ddsim_arguments(
 _SETTABLE_GUN: Mapping[str, Settable] = {
     "particle": Settable("text"),
     "energy": Settable("quantity", _ENERGY_UNITS),
+    "momentum": Settable("quantity", _ENERGY_UNITS),
 }
 
 
@@ -493,7 +518,7 @@ def settable_gun(key: str) -> Settable:
     if key not in _SETTABLE_GUN:
         raise _fail(
             f"generation.{key}",
-            f"a parameter can set only the {' and '.join(_SETTABLE_GUN)} of the particle gun",
+            "a parameter can set only the particle, energy and momentum of the particle gun",
         )
     return _SETTABLE_GUN[key]
 
@@ -530,7 +555,7 @@ def check_particle_gun(particle_gun: Json, pending: Collection[str] = ()) -> Non
 def check_partial_gun(particle_gun: Mapping[str, Json]) -> None:
     """Raise :class:`DdsimError` for a key of ``particle_gun`` that is unknown or has a wrong value;
     one that is missing is no error."""
-    _gun(particle_gun, [key for key in _GUN_REQUIRED if key not in particle_gun])
+    _gun(particle_gun, (), may_miss=True)
 
 
 def check_options(options: Mapping[str, Json], pending: Collection[str] = ()) -> None:

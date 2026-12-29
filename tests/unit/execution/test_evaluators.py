@@ -56,7 +56,7 @@ from tests.support.simulation import COLLECTION, Event, Hits, Particle, Particle
 CELL = "ecal_cell_size"
 GUN = {
     "particle": "gamma",
-    "energy": {"value": 10, "unit": "GeV"},
+    "momentum": {"value": 10, "unit": "GeV"},
     "direction": {"distribution": "uniform", "theta": [60, 120], "phi": [0, 360], "unit": "deg"},
 }
 CELLS = "ecal_barrel.mean_hit_cells"  # test.cell_count

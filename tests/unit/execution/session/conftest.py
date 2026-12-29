@@ -231,9 +231,11 @@ def two_samples(problem_file: Path, **pion: Any) -> dict[str, Any]:
     stages), which the evaluator measures too (:data:`EACH_SAMPLE` judges both); the
     document."""
     doc = yaml.safe_load(problem_file.read_text())
-    stages = copy.deepcopy(doc["samples"]["gamma"])
-    stages["generation"]["particle"] = "pi-"
-    doc["samples"]["pion"] = pion or stages
+    if not pion:
+        pion = copy.deepcopy(doc["samples"]["gamma"])
+        pion["generation"]["particle"] = "pi-"
+        pion["generation"]["momentum"] = pion["generation"].pop("energy")
+    doc["samples"]["pion"] = pion
     doc["evaluators"]["test.cell_count"]["samples"] = ["gamma", "pion"]
     problem_file.write_text(yaml.safe_dump(doc))
     return doc
@@ -271,6 +273,7 @@ def combined(problem_file: Path, **changes: Any) -> dict[str, Any]:
     ):
         stages = copy.deepcopy(gamma)
         stages["generation"]["particle"] = particle
+        stages["generation"]["momentum"] = stages["generation"].pop("energy")
         properties = {"cross_section": {"value": cross_section, "unit": "fb"}}
         doc["samples"][name] = {"properties": properties, **stages}
     doc["evaluators"] = {
