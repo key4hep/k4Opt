@@ -192,8 +192,8 @@ def check_sample(name: str, written: Mapping[str, Sequence[str]], path: str) -> 
     if name in written:
         raise _fail(
             path,
-            f"{name!r} stands for {len(written[name])} samples; name one of "
-            f"{', '.join(written[name])}, or list it under samples:",
+            f"{name!r} is a scan; name one of its samples {', '.join(written[name])}, or list it "
+            "under samples:",
         )
     known = f"its samples are {named(written)}" if written else "it has none"
     raise _fail(path, f"the problem has no sample {name!r}; {known}")

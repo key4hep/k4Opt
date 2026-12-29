@@ -461,6 +461,8 @@ def test_a_pending_key_of_the_gun_is_not_missing() -> None:
     check_particle_gun(gun | {"particle": "pi0"}, pending={"momentum"})
     with pytest.raises(DdsimError, match="is only for photons"):
         check_particle_gun(gun | {"particle": "pi0"}, pending={"energy"})
+    with pytest.raises(DdsimError, match="let the parameter set the momentum of pi0"):
+        check_particle_gun(gun | {"particle": "pi0"}, pending={"energy"})
     with pytest.raises(DdsimError, match="either energy or momentum, not both"):
         check_particle_gun(GENERATOR, pending={"momentum"})
     with pytest.raises(DdsimError, match=r"generation\.energy: is given, but a parameter sets it"):

@@ -566,6 +566,12 @@ def _owner(m: Mapping[str, Any], path: str, spec: ProblemSpec) -> tuple[str | No
         held = [b for s, b in evaluations if s == sample]
         if not held:
             known = dict.fromkeys(s for s, _ in evaluations if s is not None)
+            if not known:
+                raise _fail(
+                    f"{path}.sample",
+                    "the evaluators of the problem measure the candidate, not a sample; remove "
+                    "sample:",
+                )
             alike = [s for s in known if s in spec.scans.get(str(sample), ())] or known
             raise _fail(
                 f"{path}.sample",
