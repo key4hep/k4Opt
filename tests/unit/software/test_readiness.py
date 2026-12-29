@@ -346,6 +346,9 @@ def test_a_stage_recovered_from_a_run_without_a_record_says_itself_what_it_used(
     del stage["reused"]["observed"]  # type: ignore[attr-defined]
     unknown = requirements(tmp_path / "study", IDENTITY, [record])
     assert unknown.status == INCOMPLETE and "does not say what it used" in unknown.gaps[0]
+    # events copied from files: no program ran that could have been observed
+    stage["signature"] = {"document": {"definition": {"executor": "files"}}}
+    assert not requirements(tmp_path / "study", IDENTITY, [record]).gaps
 
 
 def test_a_used_build_with_untracked_files_not_kept_is_incomplete(

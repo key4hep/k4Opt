@@ -328,6 +328,7 @@ def _copy(parts: Sequence[tuple[str, int, int]], output: str) -> Iterator[dict[s
         events = reader.get("events")
         for index in range(first, stop):
             writer.write_frame(events[index], "events")
+    yield {"finishing": output}  # what fails now is no fault of the file read last
     writer.finish()
     yield {"memory": peak(resource.getrusage(resource.RUSAGE_SELF))}
 

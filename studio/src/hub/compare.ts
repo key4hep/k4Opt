@@ -101,6 +101,28 @@ function declaredBy(label: string, held: unknown): [string, string][] {
 /** An absolute path, one of the home directory or of a variable, or the URL of a file of a server. */
 const ELSEWHERE = /^(?:[/~]|root:\/\/)|\$/;
 
+/** The paths and patterns written as the `files` of a stage, whose label is `events`. */
+const eventsOf = (declared: Map<string, string>, events: string) =>
+  [...declared].flatMap(([name, text]) =>
+    name === events || name.startsWith(`${events}[`) ? [text] : [],
+  );
+
+/** Whether a file is one of events that the problem of the run names: a run records only those it
+ * needed, so that one it did not record may have been there. */
+function namesEvents(study: Fields): (path: string) => boolean {
+  const samples = part(part(part(study.problem).definition).samples);
+  const patterns = Object.values(samples)
+    .flatMap((sample) => Object.values(part(sample)))
+    .flatMap((stage) => declaredBy("", part(stage).files))
+    .filter(([, text]) => !ELSEWHERE.test(text))
+    .map(([, text]) => {
+      const pieces = (resolve("", text) ?? "").split(/[*?]|\[[^\]]*\]/);
+      const escaped = pieces.map((piece) => piece.replace(/[\\^$.|()+{}[\]]/g, "\\$&"));
+      return new RegExp(`^${escaped.join("[^/]*")}$`);
+    });
+  return (path) => patterns.some((pattern) => pattern.test(path));
+}
+
 /** The files the problem names, at the paths it gives them; for a setting it does not give, the path
  * that its evaluator in k4OptHub does. */
 function inputsOf(study: Fields, bindings: Binding[], evaluators: Evaluator[]): Recorded[] {
@@ -126,13 +148,12 @@ function inputsOf(study: Fields, bindings: Binding[], evaluators: Evaluator[]): 
     const [label = "", ...inner] = name.split("/");
     // a file that a sample's events are read from: a pattern stands for several, so that which text
     // it comes from is known only if the problem writes no pattern
-    const [, events] = /^(samples\.[^.]+\.[^.]+\.files)\[\d+\]$/.exec(label) ?? [];
-    const texts = [...declared].flatMap(([name, text]) =>
-      name === events || (events && name.startsWith(`${events}[`)) ? [text] : [],
-    );
+    const [, events, index] = /^(samples\.[^.]+\.[^.]+\.files)\[(\d+)\]$/.exec(label) ?? [];
+    const texts = [...new Set(events ? eventsOf(declared, events) : [])];
     const isKnown =
       texts.every((text) => ELSEWHERE.test(text)) || !texts.some((text) => /[*?[]/.test(text));
-    const at = isKnown ? (declared.get(label) ?? texts[0]) : undefined;
+    const text = events ? (texts[Number(index)] ?? texts[0]) : declared.get(label);
+    const at = isKnown ? text : undefined;
     const isElsewhere = at !== undefined && ELSEWHERE.test(at);
     const path = at === undefined || isElsewhere ? null : resolve(at, inner.join("/"));
     const isOutside = at === undefined ? label.startsWith("supplied.") : path === null;
@@ -276,7 +297,8 @@ export function compare(hub: Hub, study: Fields): Comparison {
     // it may be any file that has no counterpart, as it was or changed since
     if (path === null ? !isOutside && !isGone : sha256 === null) isAnyOpen = true;
   }
-  for (const path of free) add(isAnyOpen ? "unknown" : "added", path);
+  const isNamed = namesEvents(study);
+  for (const path of free) add(isAnyOpen || isNamed(path) ? "unknown" : "added", path);
 
   const found = [...files.values()];
   const isDifferent = found.some(({ change }) => change !== "same" && change !== "unknown");

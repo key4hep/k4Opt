@@ -32,11 +32,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, cast
 
+from k4opt.event_files import FILES
 from k4opt.frozen import Json, thaw
 from k4opt.software.errors import SoftwareError
 from k4opt.software.identity import RELEASE_BUILDS, Build, release_setups
 from k4opt.software.keep import (
     DIRECTORY,
+    HOLDS_EVENTS,
     INPUTS,
     SCHEMA,
     USED,
@@ -354,6 +356,8 @@ def _evidence(
             seen = reused.get("observed")
             if isinstance(seen, Mapping):
                 seen = {**seen, "undeclared": reused.get("undeclared") or {}}
+            if _is_copied(stage):
+                return None, None  # events copied from files, by no program
             stage = {"argv": (), "observed": seen}
             break
         where = str(origin)
@@ -386,6 +390,14 @@ def _evidence(
         said = f"{label} was not observed completely"
         return observed, (said, said)
     return observed, None
+
+
+def _is_copied(stage: Mapping[str, Any]) -> bool:
+    """Whether the recorded ``stage`` is read from files that hold its events."""
+    found: object = stage
+    for key in ("signature", "document", "definition"):
+        found = found.get(key) if isinstance(found, Mapping) else None
+    return isinstance(found, Mapping) and found.get("executor") == FILES
 
 
 class _Gaps:
@@ -1060,6 +1072,21 @@ def _stable(entry: Mapping[str, Any]) -> str:
     return said[:12]
 
 
+def _events_check(path: str, size: object, at: str) -> Check:
+    """Whether the file ``path`` of events, of ``size`` bytes when it was read, may still be the
+    one: it is not read again, as a dataset may be larger than is read in a reasonable time."""
+    try:
+        now = os.stat(path).st_size
+    except (FileNotFoundError, NotADirectoryError):
+        return Check(at, "gone", f"{HOLDS_EVENTS}; {path} went")
+    except OSError as exc:
+        why = f"{path} cannot be read now ({exc.strerror or exc})"
+        return Check(at, "not-checked", f"{HOLDS_EVENTS}; {why}")
+    if isinstance(size, int) and now != size:
+        return Check(at, "gone", f"{HOLDS_EVENTS}; {path} changed")
+    return Check(at, "not-checked", f"{HOLDS_EVENTS}; {path} is there and was not read again")
+
+
 def _input(index: int, entry: Mapping[str, Any], store: Store, at: str) -> Requirement:
     path = str(entry.get("path"))
     kept = entry.get("kept")
@@ -1076,6 +1103,8 @@ def _input(index: int, entry: Mapping[str, Any], store: Store, at: str) -> Requi
         )
     elif is_url(path):  # to say more would read it whole
         check = Check(at, "not-checked", f"not kept ({entry.get('why')}); {path} was not looked at")
+    elif entry.get("why") == HOLDS_EVENTS:
+        check = _events_check(path, entry.get("bytes"), at)
     elif (now := _identity_now(path))[1] is not None:
         check = Check(at, "not-checked", f"not kept ({entry.get('why')}); {now[1]}")
     elif now[0] == then:

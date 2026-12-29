@@ -19,6 +19,7 @@ import {
   closingQuestion,
   detectorOf,
   metricName,
+  particleText,
   problemsOf,
   samplesOf,
 } from "../src/hub/words";
@@ -56,6 +57,15 @@ describe("the catalog k4Opt writes of a k4OptHub", () => {
     const entry = hub.samples.find(({ key }) => key === pi0?.key);
     expect(entry).toMatchObject({ title: "Neutral pions, 50 GeV", particles: ["pi0"] });
     expect(entry?.settings).toContainEqual({ name: "momentum", unit: "GeV", values: [50] });
+  });
+
+  it("shows a particle by its symbol and name, or by its name alone", () => {
+    expect(["pi0", "kaon0L", "anti_proton", "nu_e"].map(particleText)).toEqual([
+      "π⁰ (pi0)",
+      "K⁰ (kaon0L)",
+      "anti_proton",
+      "nu_e",
+    ]);
   });
 
   it("may say more than Studio knows", () => {

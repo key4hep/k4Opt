@@ -20,4 +20,6 @@ class Writer:
             self.data["compact"] = frame.compact
 
     def finish(self) -> None:
+        if self.data.get("compact") == "full":
+            raise OSError("No space left on device")
         self.path.write_text(json.dumps(self.data), encoding="utf-8")

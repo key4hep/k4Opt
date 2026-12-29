@@ -521,6 +521,27 @@ def test_samples_drawn_otherwise_or_set_by_a_parameter_say_so(make: Make) -> Non
     assert "      # energy: set by a parameter of the problem\n" in varied["yaml"]
 
 
+@pytest.mark.parametrize(("title", "shown"), [("title: Showers", "Showers"), ("", "beam")])
+def test_a_scan_of_a_particle_a_parameter_sets_has_its_own_title(
+    make: Make, title: str, shown: str
+) -> None:
+    text = f"""
+beam:
+  {title}
+  generation:
+    energy: {{values: [10, 20], unit: GeV}}
+    direction: {{distribution: uniform, theta: [85, 95], phi: [0, 360], unit: deg}}
+  simulation: {{}}
+"""
+    problem = scans(text).replace(
+        "parameters:",
+        "parameters:\n  what: {type: categorical, choices: [gamma, pi0], targets: "
+        "{generation: {option: particle, samples: [beam]}}}",
+    )
+    (beam,) = samples_in(make({"problems/q.yaml": problem}), "problems/q.yaml")
+    assert beam["title"] == shown
+
+
 def test_a_scan_in_another_order_is_the_same_entry(make: Make) -> None:
     turned = SCANS.replace("[1, 45.6, 150]", "[150, 1, 45.6]")
     assert turned != SCANS
