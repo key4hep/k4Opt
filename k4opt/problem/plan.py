@@ -328,11 +328,11 @@ def plan_tasks(
 
     The stages planned of a sample are those its evaluators and the roles of combined evaluators
     read (:func:`read_stages`) and the stages these read, except that a stage given as a file
-    reads nothing. A stage that runs reads the geometry if it is made from it; every evaluation
-    reads the geometry, one of a sample the stage its evaluator reads, with every stage that one
-    reads, and a combined evaluator each item of its roles. A stage of sample ``s`` writes in
-    ``samples/s/<stage>``, an evaluation in ``samples/s/evaluators/<binding>``, or in
-    ``evaluators/<binding>`` for one of the candidate.
+    or made from files alone reads nothing. A stage that runs reads the geometry if it is made
+    from it; every evaluation reads the geometry, one of a sample the stage its evaluator reads,
+    with every stage that one reads, and a combined evaluator each item of its roles. A stage of
+    sample ``s`` writes in ``samples/s/<stage>``, an evaluation in
+    ``samples/s/evaluators/<binding>``, or in ``evaluators/<binding>`` for one of the candidate.
 
     The required tasks are the evaluations that measure a metric of ``references``, those of an
     entry marked ``required``, and every task these read, transitively. Without ``diagnostics``
@@ -344,7 +344,8 @@ def plan_tasks(
     for sample, spec in samples.items():
         files = {name for name, stage in spec.stages.items() if stage.file is not None}
         handed = {task.name for task in supplied if task.sample == sample}
-        given = {*handed, *files}
+        sources = {name for name, stage in spec.stages.items() if stage.is_source} - handed
+        given = {*handed, *files, *sources}
         own = [(task, entry) for task, entry in planned if task.sample == sample]
         for name, reads in graph(read_stages(sample, evaluators), given):
             task = stage_task(name, sample)
@@ -357,7 +358,9 @@ def plan_tasks(
                 tasks.append(
                     Task(
                         task,
-                        (GEOMETRY, *needs) if reads_geometry(name) else needs,
+                        (GEOMETRY, *needs)
+                        if reads_geometry(name) and name not in sources
+                        else needs,
                         f"samples/{sample}/{name}" if writes_files(name) else None,
                     )
                 )

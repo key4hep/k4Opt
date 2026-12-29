@@ -47,6 +47,7 @@ from k4opt.evaluation import (
     given_settings,
     load_evaluator,
 )
+from k4opt.event_files import EventFile
 from k4opt.execution._conditions import StageContext, stage_paths
 from k4opt.execution._instances import _Bound, _Declared, _declared
 from k4opt.execution._stages import (
@@ -484,13 +485,15 @@ def _bind_problem(
     root: Path | None = None,
     catalog: Catalog | None = None,
     judgings: Sequence[Judging] = (),
+    event_files: Mapping[str, Sequence[EventFile]] | None = None,
 ) -> _Binding:
     """Check what does not depend on a candidate, before a file is created or a stage runs.
 
     ``root`` is the problem's workspace root, against which a relative stage ``file`` is read;
     ``catalog`` the problem's geometry, from which the collections ddsim writes are predicted;
     ``judgings`` what the session evaluates candidates for (a study's levels; a standalone
-    evaluation without), whose metrics the implementations must measure.
+    evaluation without), whose metrics the implementations must measure; ``event_files`` the files
+    that hold the events of a sample read from files, by sample.
 
     Binds ``implementations`` to the problem by what each class declares, without creating any:
     checks the stages of each sample they read (those in ``provided``, the files the caller
@@ -503,7 +506,11 @@ def _bind_problem(
     Raises :class:`EvaluationContractError`. Collections the simulation is not expected to write,
     and what is measured or simulated twice, are only warnings."""
     provided = provided or {}
-    contexts = {name: StageContext.of(spec, name, root) for name in spec.samples}
+    found = event_files or {}
+    contexts = {
+        name: replace(StageContext.of(spec, name, root), event_files=tuple(found.get(name, ())))
+        for name in spec.samples
+    }
     targets = {sample: read_stages(sample, spec.evaluators) for sample in spec.samples}
     evaluators = _bind(spec, implementations, root)
     of = {bound.entry.binding: bound for bound in evaluators}

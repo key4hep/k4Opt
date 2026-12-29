@@ -1,10 +1,12 @@
-"""Internal: whether the generation files of a study hold the events it asks of them.
+"""Internal: whether the files of a study hold the events it asks of them.
 
 A study says how many events of each sample a candidate is evaluated on, and a replicate reads as
 many after those of the replicates before it (:func:`~k4opt.problem.statistics.block`). A
 nested study would find out that its file is too short only once its first inner study ended, so
 the events of a text file (HepMC) are counted before anything runs. Those of any other file, or of
 one that cannot be read here, are ddsim's to read: a simulation that runs out of them fails.
+The files a simulation or reconstruction is read from are counted by podio
+(:func:`k4opt.event_files.find`): the ones found then are those the study reads.
 """
 
 from __future__ import annotations
@@ -18,9 +20,10 @@ from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import IO
 
+from k4opt.event_files import EventFile, EventFilesError, find, listed, parts, texts
 from k4opt.optimization._spec import StudySpec
 from k4opt.optimization.errors import OptimizationError
-from k4opt.problem.statistics import block
+from k4opt.problem.statistics import block, from_files
 
 _PACKED = {".gz": gzip, ".bz2": bz2, ".xz": lzma}
 _TEXT = (".hepmc", ".hepmc3")
@@ -47,47 +50,90 @@ def held(path: Path, enough: int) -> int | None:
     return count or None
 
 
-def check_generated(
+def find_events(
     study: StudySpec, replicate: int, supplied: Collection[str] = (), fixed: bool = False
-) -> None:
-    """Raise :class:`OptimizationError` if a generation file of ``study`` holds fewer events than
-    its replicates up to ``replicate`` read, but for a sample with a stage the caller
+) -> dict[str, list[EventFile]]:
+    """The files that hold the events of each sample of ``study`` read from ``files``, as many as
+    its replicates up to ``replicate`` need, by sample. Raises :class:`OptimizationError` if they,
+    or a generation file, hold fewer events than that, but for a sample with a stage the caller
     ``supplied`` (its labels, ``gamma/generation``). ``fixed`` if neither the number of events
-    nor the file can be another: a trial is checked with those of its study."""
+    nor the files can be others: a trial is checked with those of its study."""
     root = study.problem_root
+    found: dict[str, list[EventFile]] = {}
     if root is None:
-        return
+        return found
+    looked: dict[tuple[Path, ...], tuple[int, list[EventFile]]] = {}
     for name, sample in study.problem.samples.items():
         size = block(study.problem, name, study.statistics)
         if size is None or any(label.startswith(f"{name}/") for label in supplied):
             continue
-        file = sample.stages["generation"].file
-        assert file is not None  # it has a block of it
-        path = root / os.path.expanduser(file)
-        events = study.statistics.events[name]
-        asked = replicate * size + events
-        found = held(path, asked)
-        if found is None or found >= asked:
+        asked = replicate * size + study.statistics.events[name]
+        if (read := from_files(sample)) is None:
+            file = sample.stages["generation"].file
+            assert file is not None  # it has a block of it
+            path = root / os.path.expanduser(file)
+            holds = held(path, asked)
+            if holds is not None:
+                _check_enough(study, name, replicate, size, holds, path, fixed)
             continue
-        if fixed:
-            raise OptimizationError(
-                f"events.{name}: a check on new events needs {asked} events of {path}, which holds "
-                f"{found}: the file has too few that the study did not use"
-            )
-        if replicate == 0:
-            why, most = "", f"at most {found}"
-        elif size == events:
-            why = f" ({replicate + 1} times {events}, each time others)"
-            most = f"at most {found // (replicate + 1)}"
-            if found <= replicate:  # not even one each time
-                raise OptimizationError(
-                    f"events.{name}: the study needs {asked} events of {path}{why}, which holds "
-                    f"{found}: give a larger file"
-                )
-        else:
-            why = f" ({events} after {replicate} times {size}, which another sample reads of it)"
-            most = "fewer of each sample that reads it"
+        written = texts(sample.stages[read].options)
+        try:
+            paths = listed(written, lambda text: root / os.path.expanduser(text))
+            enough, files = looked.get(tuple(paths), (0, []))
+            if enough < asked:  # samples may read the same files
+                files = find(paths, asked)
+                looked[tuple(paths)] = asked, files
+        except EventFilesError as exc:
+            raise OptimizationError(f"samples.{name}.{read}.files: {exc}") from None
+        holds = sum(file.events for file in files)
+        _check_enough(study, name, replicate, size, holds, None, fixed)
+        found[name] = _first(files, asked)
+    return found
+
+
+def _first(files: list[EventFile], events: int) -> list[EventFile]:
+    """The first of ``files`` that hold ``events``."""
+    return [files[index] for index, _, _ in parts(files, 0, events)]
+
+
+def _check_enough(
+    study: StudySpec,
+    name: str,
+    replicate: int,
+    size: int,
+    found: int,
+    path: Path | None,
+    fixed: bool,
+) -> None:
+    """Raise :class:`OptimizationError` if the replicates up to ``replicate`` of the sample
+    ``name``, each after ``size`` events, need more events than the ``found`` ones of its
+    generation file ``path``, or of its ``files`` (``None``)."""
+    events = study.statistics.events[name]
+    asked = replicate * size + events
+    if found >= asked:
+        return
+    holds, larger = (f"{path}", "a larger file") if path else ("its files", "more files")
+    hold = "which holds" if path else "which hold"
+    if fixed:
+        few = "the file has" if path else "they have"
         raise OptimizationError(
-            f"events.{name}: the study needs {asked} events of {path}{why}, which holds {found}: "
-            f"ask for {most}, or give a larger file"
+            f"events.{name}: a check on new events needs {asked} events of {holds}, {hold} "
+            f"{found}: {few} too few that the study did not use"
         )
+    if replicate == 0:
+        why, most = "", f"at most {found}"
+    elif size == events:
+        why = f" ({replicate + 1} times {events}, each time others)"
+        most = f"at most {found // (replicate + 1)}"
+        if found <= replicate:  # not even one each time
+            raise OptimizationError(
+                f"events.{name}: the study needs {asked} events of {holds}{why}, {hold} "
+                f"{found}: give {larger}"
+            )
+    else:
+        why = f" ({events} after {replicate} times {size}, which another sample reads of it)"
+        most = "fewer of each sample that reads it"
+    raise OptimizationError(
+        f"events.{name}: the study needs {asked} events of {holds}{why}, {hold} {found}: "
+        f"ask for {most}, or give {larger}"
+    )

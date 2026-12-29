@@ -208,7 +208,8 @@ def fitting(binding: _Binding, spec: ProblemSpec, where: Where) -> list[str]:
     for task in binding.plan.of(Kind.STAGE):
         if task.given is None and task.id.sample is not None:
             stage = binding.contexts[task.id.sample].stages[task.id.name]
-            limits.append((task.id.label, default if stage.timeout is None else stage.timeout))
+            if not stage.is_source:
+                limits.append((task.id.label, default if stage.timeout is None else stage.timeout))
     limits += [
         (f"evaluator {entry.binding}", default if entry.timeout is None else entry.timeout)
         for entry in spec.evaluators

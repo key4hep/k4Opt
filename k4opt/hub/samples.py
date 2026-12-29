@@ -80,10 +80,12 @@ def _photons(sample: Sample) -> Sample:
 
 
 def _settings(points: list[Sample]) -> list[Entry]:
-    """What the gun fires, or the file that holds the events: each setting with its ``values``, more
+    """What the gun fires, or the files that hold the events: each setting with its ``values``, more
     than one if the samples differ in it, none if a parameter of the problem sets it."""
-    if isinstance(file := events_of(points[0]), str):
-        return [{"name": "file", "unit": None, "values": [file]}]
+    if not isinstance(files := events_of(points[0]), dict):
+        return [
+            {"name": "file", "unit": None, "values": [files] if isinstance(files, str) else files}
+        ]
     guns = [settings_of(point.stages["generation"].options) for point in points]
     found = []
     for name, (_, unit) in guns[0].items():
@@ -122,7 +124,7 @@ def _about(settings: list[Entry]) -> str:
         if not values:
             varying.append(f"{name} set by a parameter")
         elif name == "file":
-            fixed.append(values[0])
+            fixed += values
         elif len(values) > 1:
             many = {"energy": "energies", "momentum": "momenta", "vertex": "vertices"}
             symbol = {"theta": "θ ", "phi": "φ "}.get(name)

@@ -10,8 +10,8 @@ sends its value, the executors and options of each sample's stages (its own, or 
 ``stages`` it takes or completes) given the options parameters set, and whether the stages fit
 together and fit the evaluators that measure the sample. :func:`load_problem` adds the
 resolution of the geometry destinations; that an evaluator or metric is defined, or that the
-bounds are physically sensible, is deliberately not decided. See https://key4hep.github.io/k4Opt/reference/problem/.
-"""
+bounds are physically sensible, is deliberately not decided. See
+https://key4hep.github.io/k4Opt/reference/problem/."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
-from k4opt import ddsim, k4run
+from k4opt import ddsim, event_files, k4run
 from k4opt.errors import ConfigError
 from k4opt.evaluation import OUTPUT_NAME
 from k4opt.geometry import (
@@ -475,16 +475,19 @@ def _values(written: object, where: str) -> dict[str, str]:
 
 
 def _check_paths(samples: Mapping[str, Sample]) -> None:
-    """Each path of a stage that is read from the workspace when relative (a stage's ``file``, a
-    file a ddsim option names, a reconstruction's ``directory``, its ``options`` without one, its
-    ``data``) is a workspace reference: relative without ``..``, or absolute, ``~`` or
-    ``$VARIABLE`` for data elsewhere (:func:`k4opt.workspace.check_reference`)."""
+    """Each path of a stage that is read from the workspace when relative (a stage's ``file`` or
+    ``files``, a file a ddsim option names, a reconstruction's ``directory``, its ``options``
+    without one, its ``data``) is a workspace reference: relative without ``..``, or absolute, ``~``
+    or ``$VARIABLE`` for data elsewhere (:func:`k4opt.workspace.check_reference`)."""
     for name, sample in samples.items():
         for stage_name, stage in sample.stages.items():
             path = f"samples.{name}.{stage_name}"
             found: list[tuple[str, object]] = []
             if stage.file is not None:
                 found.append(("file", stage.file))
+            if stage.is_source:
+                listed = event_files.texts(stage.options)
+                found += [(f"{event_files.FILES}[{i}]", text) for i, text in enumerate(listed)]
             options = stage.options
             found += [(key, options[key]) for key in ddsim.FILE_OPTIONS if key in options]
             if stage.executor == "k4run":

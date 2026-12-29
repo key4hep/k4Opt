@@ -69,7 +69,7 @@ class RunOutcome:
     def events(self) -> dict[str, tuple[object, object]]:
         """``(found, requested)``: the events found in the simulation output of each sample whose
         output was inspected, and those the statistics it was evaluated with ask of it (``None``
-        for none: a simulation given as a file)."""
+        for none)."""
         statistics = self.summary["statistics"]
         assert isinstance(statistics, Mapping)
         requested = statistics["events"]

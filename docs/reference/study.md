@@ -105,9 +105,10 @@ See [Nested optimization](../guides/nested-optimization.md).
 | `inner` | no | A further level. |
 
 The best trial of every inner study is evaluated again on independent events before it is reported up,
-so that the selection does not profit from the fluctuations it was selected on. Every sample must
-therefore be simulated by k4opt (no simulation given as a `file:`). Of a generation file, the
-other events are the next ones in it.
+so that the selection does not profit from the fluctuations it was selected on. Of a
+[generation file](executors.md#event-file-generation) or
+[existing events](executors.md#existing-events-simulation-reconstruction), these are the next ones, so
+the files must hold `events` for each level.
 
 ## Single-candidate studies
 

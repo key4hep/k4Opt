@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import time
 from pathlib import Path
+from typing import Any
 
 COLLECTION = "ECalBarrelCollection"
 HIT_TYPE = "edm4hep::SimCalorimeterHit"
@@ -44,17 +46,31 @@ class Event:
         return self.hits
 
 
-class Reader:
-    """A podio reader of a file the fake ``ddsim`` wrote: one hit per cell of each event."""
+class Run:
+    """The frame in which ddsim says what it ran on."""
 
-    categories = ("events",)
+    def __init__(self, compact: str) -> None:
+        self.compact = compact
+
+    def get_parameter(self, name: str) -> str | None:
+        return f"['{self.compact}']" if name == "compactFile" else None
+
+
+class Reader:
+    """A podio reader of a file the fake ``ddsim`` wrote: one hit per cell of each event. The file
+    may also say the ``compact`` file of its detector, or, to try what a reader does with one it
+    cannot read, that opening it crashes the process (``crash``)."""
 
     def __init__(self, path: str) -> None:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
+        if data.get("crash"):
+            os.kill(os.getpid(), signal.SIGSEGV)
         self.events = [Event(cells) for cells in data["events"]]
+        self.runs = [Run(data["compact"])] if "compact" in data else []
+        self.categories = ("events", "runs") if self.runs else ("events",)
 
-    def get(self, category: str) -> list[Event]:
-        return self.events
+    def get(self, category: str) -> list[Any]:
+        return self.events if category == "events" else self.runs
 
 
 def get_reader(path: str) -> Reader:

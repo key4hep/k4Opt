@@ -103,6 +103,46 @@ writes its events in another order.
 
 A parameter can set any single-valued option; a value with a unit is written as `0.5*mm`.
 
+## Existing events (simulation, reconstruction)
+
+EDM4hep files you already have, in place of running ddsim or k4run:
+
+```yaml
+samples:
+  zbb: {simulation: {files: /eos/experiment/fcc/.../zbb/*.root}}      # a pattern
+  zcc: {simulation: {files: [events/zcc_1.root, events/zcc_2.root]}}  # or a list
+  zqq: {reconstruction: {files: events/zqq_reco.root}}                # already reconstructed
+```
+
+A path is absolute or relative to the workspace root. `*`, `?` and `[...]` work in the file name, not in the
+directory. The sample has no earlier stages, and k4opt ignores those in the
+shared `stages`. A sample with `simulation: {files: ...}` can have a `reconstruction` that k4run runs.
+
+**Which events are read.** The files count as one list of events: in the order you list them, and by name within
+a pattern (`zbb_10.root` comes before `zbb_2.root`). With `events: {zbb: 1000}`:
+
+| Evaluation | Events, counted from 0 |
+| --- | --- |
+| a study, or `k4opt evaluate` | 0 to 999 |
+| `--replicate 1` | 1000 to 1999 |
+| `--replicate 2` | 2000 to 2999 |
+| a study with one inner level | 0 to 999 for the inner level, 1000 to 1999 for the best of it |
+
+All trials of a level read the same events. k4opt checks before it starts that the files hold enough. The record
+of each evaluation names the files it read and the events of each. If you add files to the directory later, use
+names that sort last, or list the files: otherwise the study cannot be resumed, because its events would be others.
+
+If several samples read the same files, list them the same way in each. The largest of their `events` then counts
+for all, as for an [event file](#event-file-generation).
+
+**The detector.** The files must have been simulated with the detector of the problem. k4opt compares the name of
+the compact file that ddsim wrote into them, and refuses another one. If a file does not say, or if the problem
+changes the geometry with `geometry.set`, it warns. No parameter can change the geometry or the
+simulation of such a sample.
+
+**Time and disk.** k4opt copies the events it needs once into the study, and every trial reads this copy. That
+takes about 5 s for 100 events of 0.3 MB each.
+
 ## `k4run` (reconstruction)
 
 A Gaudi job such as CLD's reconstruction, run on the candidate's geometry and every simulated

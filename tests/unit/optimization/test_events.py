@@ -17,7 +17,7 @@ import yaml
 from k4opt.execution import EvaluationSession
 from k4opt.optimization import OptimizationError, evaluate, load_study, optimize
 from k4opt.optimization._evaluate import preview
-from k4opt.optimization._events import check_generated, held
+from k4opt.optimization._events import find_events, held
 from k4opt.problem import CandidateError
 from k4opt.problem.statistics import REPLICATES
 from tests.support import simulation
@@ -139,9 +139,9 @@ def test_samples_that_read_one_file_set_the_same_events_aside(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
     study = load_study(shared(write_problem, 5, "zh.hepmc"))
-    check_generated(study, 0)
+    find_events(study, 0)
     with pytest.raises(OptimizationError) as refused:
-        check_generated(study, 1)
+        find_events(study, 1)
     said = str(refused.value)
     assert said.startswith("events.gamma: the study needs 6 events of ")  # after the 4 of more
     assert "(2 after 1 times 4, which another sample reads of it), which holds 5" in said

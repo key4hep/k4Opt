@@ -55,6 +55,7 @@ from rich.table import Table
 from rich.text import Text
 from rich.tree import Tree
 
+from k4opt.event_files import texts
 from k4opt.frozen import Json
 from k4opt.optimization._grid import level_values
 from k4opt.optimization._spec import GRID, StrategySpec, StudySpec
@@ -534,6 +535,9 @@ def _made(spec: ProblemSpec, node: MapNode) -> str:
     stage = spec.samples[node.sample].stages[node.name]
     if stage.file is not None:
         return f"file {PurePosixPath(stage.file).name}"
+    if stage.is_source:
+        first, *others = texts(stage.options)
+        return f"files {PurePosixPath(first).name}{', …' if others else ''}"
     assert stage.executor is not None
     inside = executors(stage.type)[stage.executor].inside
     if inside is not None:

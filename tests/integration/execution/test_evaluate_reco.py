@@ -17,7 +17,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
+from k4opt import event_files
 from k4opt.cli import main
 from k4opt.k4run import properties
 from tests.support.geometry import CLD_COMPACT
@@ -165,6 +167,38 @@ def _hits(record: dict[str, Any], prefix: str) -> dict[str, list[list[tuple[floa
                     items.append((item.getEnergy(),))
             found.setdefault(name, []).append(items)
     return found
+
+
+def test_events_that_exist_already_are_reconstructed_in_turn(
+    problem: Path, run: dict[str, Any], tmp_path: Path
+) -> None:
+    """A replicate of a study of ``files`` reconstructs the events after those of the study, here
+    the last of one file and the first of the next: the very events that were simulated."""
+    simulated = stages(run)["simulation"]["outputs"]["events"]["path"]
+    for name, first, stop in (("a", 0, 3), ("b", 3, EVENTS)):
+        part = tmp_path / f"part_{name}.root"
+        event_files.copy_events([(Path(run["run_dir"]) / simulated, first, stop)], part)
+    document = yaml.safe_load(problem.read_text())
+    del document["evaluators"]["readout"], document["evaluators"]["pfo.pi0"]["settings"]
+    targets = {"evaluators": {"pfo.pi0": "min_energy"}}
+    cut = {"type": "continuous", "unit": "GeV", "default": 1.0, "targets": targets}
+    document["parameters"] = {"min_energy": cut}
+    document["geometry"] = {"file": CLD_COMPACT, "set": {"ECal_cell_size": "8.0*mm"}}
+    sample = document["samples"]["pi0_50gev"]
+    del sample["generation"]
+    sample["simulation"] = {"files": f"{tmp_path}/part_*.root"}
+    path = problem.with_name("existing.yaml")
+    path.write_text(yaml.safe_dump(document))
+    study = evaluation_study(path, 2)
+    out, err = io.StringIO(), io.StringIO()
+    argv = ["evaluate", str(study), "--replicate", "1", "--output", str(tmp_path / "r")]
+    assert main(argv, stdout=out, stderr=err) == 0, out.getvalue() + err.getvalue()
+    record = json.loads((tmp_path / "r" / "summary.json").read_text())
+    read = stages(record)["simulation"]["files"]
+    assert [file["events"] for file in read.values()] == [[2, 3], [0, 1]]
+    hits = {name: events[2:4] for name, events in _hits(run, "ECAL").items()}
+    assert _hits(record, "ECAL") == hits
+    assert sum(len(items) for events in hits.values() for items in events) > 0
 
 
 def test_another_evaluation_seed_smears_the_same_events_otherwise(

@@ -212,17 +212,20 @@ class CheckSpec:
     ``replicate`` it is evaluated as, the first that study did not use; what that study measured
     by and the trial's values (``measured``: :func:`~k4opt.optimization._identity.measured`); the
     ``software`` and ``k4opt`` it ran on, by their ids, others of which are warned of; and, of the
-    samples that read a generation file, how many ``events`` that study used in each replicate,
-    below which this one would read some of them again."""
+    samples whose events are those of files, how many ``events`` that study used in each replicate,
+    below which this one would read some of them again, and how many of its ``files`` each sample
+    read there, which must be the same ones (a check reads on in later ones)."""
 
     replicate: int
     measured: str
     software: str
     k4opt: str
     events: Mapping[str, int] = field(default_factory=lambda: FrozenMap({}))
+    files: Mapping[str, int] = field(default_factory=lambda: FrozenMap({}))
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "events", FrozenMap(self.events))
+        object.__setattr__(self, "files", FrozenMap(self.files))
 
     def to_dict(self) -> dict[str, object]:
         """As a study file states it."""
@@ -232,7 +235,8 @@ class CheckSpec:
             "software": self.software,
             "k4opt": self.k4opt,
         }
-        return data | ({"events": dict(self.events)} if self.events else {})
+        used = {"events": dict(self.events), "files": dict(self.files)}
+        return data | {key: counts for key, counts in used.items() if counts}
 
 
 @dataclass(frozen=True, slots=True)

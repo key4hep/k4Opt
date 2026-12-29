@@ -37,9 +37,10 @@ k4opt optimize examples/workspace/studies/cld-pi0-nested.yaml --workers 16 --out
 The best of several trials on the same events looks better than it is: it is partly selected for
 its fluctuations. k4opt therefore evaluates the selected inner candidate once more, **on
 statistically independent events** (the same samples, generated with a new random seed), and reports
-that to the outer level. For a sample read from a generation file (HepMC), these are the next events of the file,
-so it must hold `events` for each level: twice as many for a study with one inner level. A sample whose
-simulation is given as a file is refused in nested studies.
+that to the outer level. For a sample read from files (HepMC, or
+[existing EDM4hep events](../reference/executors.md#existing-events-simulation-reconstruction)), these are the
+next events of the files, so they must hold `events` for each level: twice as many for a study with one inner
+level.
 
 The outer level still picks its best among its candidates, which is optimistic in turn.
 
@@ -94,9 +95,9 @@ geometry and the reconstruction files a Key4hep stack brings, so use the stack o
 of k4opt, only gives a warning. To evaluate other values than the trial's, take `check` out of the
 file.
 
-For a sample read from a generation file, the check uses the next events of the file: with 200 events and one
+For a sample read from files, the check uses the next events of them: with 200 events and one
 inner level, events 400 to 599. Fewer `events` than in the study are refused, because the check would then read
-some the study used. If you raise `events`, the file must hold more: `replicate + 1` times as many.
+some the study used. If you raise `events`, the files must hold more: `replicate + 1` times as many.
 
 ## The directory
 

@@ -1,0 +1,23 @@
+"""The writer of the fake ``podio``: writes what its reader reads."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+
+class Writer:
+    def __init__(self, path: str) -> None:
+        self.path = Path(path)
+        self.path.touch(exist_ok=False)
+        self.data: dict[str, Any] = {"events": []}
+
+    def write_frame(self, frame: Any, category: str) -> None:
+        if category == "events":
+            self.data["events"].append([hit.cell for hit in frame.hits])
+        else:
+            self.data["compact"] = frame.compact
+
+    def finish(self) -> None:
+        self.path.write_text(json.dumps(self.data), encoding="utf-8")

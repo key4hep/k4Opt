@@ -68,15 +68,26 @@ def test_statistics_that_do_not_fit_the_problem_are_refused_where_a_study_writes
         check_statistics(spec(), statistics)
 
 
-def test_a_file_s_sample_takes_no_events_and_a_problem_that_draws_nothing_no_seed() -> None:
+def test_a_sample_read_from_files_takes_events_and_no_seed() -> None:
     doc = measured(document())
-    doc["samples"]["gamma"] = {"simulation": {"file": "events.edm4hep.root"}}
+    doc["samples"]["gamma"] = {"simulation": {"files": "zbb_*.root"}}
     given = spec(doc)
-    check_statistics(given, Statistics())  # nothing runs that draws or counts
+    check_statistics(given, Statistics(None, {"gamma": 3}))  # nothing that draws
+    with pytest.raises(ProblemConfigError, match="events: how many events of gamma"):
+        check_statistics(given, Statistics())
+    with pytest.raises(ProblemConfigError, match="seed: no stage of the problem that runs draws"):
+        check_statistics(given, Statistics(42, {"gamma": 3}))
+
+
+def test_a_generation_file_alone_takes_no_events_and_has_no_replicates() -> None:
+    doc = measured(document())
+    doc["samples"]["gamma"] = {"generation": {"file": "zh.hepmc"}}
+    doc["evaluators"]["calo.single_particle_shower"]["stage"] = "generation"  # type: ignore[index]
+    given = spec(doc)
+    check_statistics(given, Statistics())
     with pytest.raises(ProblemConfigError, match=r"events\.gamma: the sample simulates no events"):
         check_statistics(given, Statistics(None, {"gamma": 3}))
-    with pytest.raises(ProblemConfigError, match="seed: no stage of the problem that runs draws"):
-        check_statistics(given, Statistics(42, {}))
+    assert "samples.gamma simulates no events" in str(fixed_events(given))
 
 
 @pytest.mark.parametrize("data", [None, {}, {"seed": 1}, {"seed": 1, "events": []}, [1, 2]])
@@ -172,10 +183,13 @@ def test_a_seed_follows_the_events_of_a_sample_and_nothing_else_of_it() -> None:
     file = seeds(generation={"file": "zh.hepmc"})
     assert seeds(generation={"file": "./zh.hepmc"}) == file != first
     assert seeds(generation={"file": "zz.hepmc"}) != file
-    reco = {"simulation": Stage("simulation", file="a.root")}
-    assert stage_seed(42, Sample("a", reco), "reconstruction") != stage_seed(
-        42, Sample("a", {"simulation": Stage("simulation", file="b.root")}), "reconstruction"
-    )
+
+    def read(files: object) -> int:  # of a reconstruction of events read from files
+        stage = Stage("simulation", executor="files", options={"files": files})  # type: ignore[dict-item]
+        return stage_seed(42, Sample("a", {"simulation": stage}), "reconstruction")
+
+    assert read("a.root") == read(["./a.root"]) != read("b.root")
+    assert read(["a.root", "b.root"]) != read(["b.root", "a.root"])
 
 
 def test_the_candidates_that_vary_the_energy_of_the_gun_have_one_seed() -> None:
@@ -202,8 +216,8 @@ def test_replicates_are_refused_where_another_seed_makes_no_new_events() -> None
     hepmc["samples"]["gamma"]["generation"] = {"file": "zh.hepmc"}
     assert fixed_events(spec(hepmc)) is None  # others of the file
     simulated = measured(document())
-    simulated["samples"]["gamma"] = {"simulation": {"file": "s.root"}}
-    assert "reads its simulation from a file" in str(fixed_events(spec(simulated)))
+    simulated["samples"]["gamma"] = {"simulation": {"files": "s.root"}}
+    assert fixed_events(spec(simulated)) is None  # others of the files
     alone = document()
     del alone["samples"]
     alone["evaluators"] = {"geometry.cells": {}}
@@ -224,6 +238,20 @@ def test_samples_that_read_one_file_never_share_events_of_different_replicates()
         "same": [None, 200, 400],
         "other": [None, 300, 600],
     }
+
+
+def test_the_replicates_of_samples_read_from_the_same_files_share_no_events() -> None:
+    doc = measured(document())
+    samples: dict[str, Any] = doc["samples"]  # type: ignore[assignment]
+    events = {"gamma": 100, "same": 200, "other": 300}
+    for name, files in zip(
+        events, ("z_*.root", ["./z_*.root"], ["z_*.root", "a.root"]), strict=True
+    ):
+        samples[name] = {"simulation": {"files": files}}
+    doc["evaluators"]["calo.single_particle_shower"]["samples"] = list(events)  # type: ignore[index]
+    given = spec(doc)
+    starts = {name: first_event(given, name, Statistics(None, events), 2) for name in events}
+    assert starts == {"gamma": 400, "same": 400, "other": 600}
 
 
 def test_a_dry_run_is_given_statistics_that_seed_every_stage_that_draws() -> None:

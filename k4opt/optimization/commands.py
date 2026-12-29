@@ -41,6 +41,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from k4opt.credentials import secrets_in
+from k4opt.event_files import FILES
 from k4opt.jsonio import compact
 from k4opt.optimization._results import StudyResults
 
@@ -56,11 +57,11 @@ REASONS = (
     "unknown",
 )
 """Why there is no command: its ``arguments`` are not as k4opt writes them; the ``detector`` is not
-of the release (``$K4GEO``); the ``events`` it reads come of a simulation without a command; the
-``job`` directory is of the author's own; k4opt's ``options`` file is gone, changed or not to be
-shown; a ``path`` in it is of the author's machine; it holds what looks like a ``secret``; the
-``setup`` script of Key4hep is not recorded, or not a public one; the run it reused is ``unknown``,
-of another study."""
+of the release (``$K4GEO``); the ``events`` it reads come of a simulation without a command, or of
+files; the ``job`` directory is of the author's own; k4opt's ``options`` file is gone, changed or
+not to be shown; a ``path`` in it is of the author's machine; it holds what looks like a
+``secret``; the ``setup`` script of Key4hep is not recorded, or not a public one; the run it reused
+is ``unknown``, of another study."""
 
 SIMULATION, RECONSTRUCTION = "simulation.edm4hep.root", "reconstruction.edm4hep.root"
 OPTIONS, JOB_OPTIONS = "k4opt.opts.py", "joboptions.txt"
@@ -249,6 +250,7 @@ def _samples(record: _Record, made: _Made) -> dict[str, Any]:
             stage: _where(record, sample, stage, made)
             for stage in _PROGRAMS
             if {"argv", "reused"} & record.stages(sample).get(stage, {}).keys()
+            and not _of_files(record, sample, stage)
         }
         if ran:
             try:
@@ -256,6 +258,12 @@ def _samples(record: _Record, made: _Made) -> dict[str, Any]:
             except _Withheld as withheld:
                 found[sample] = {"none": withheld.reason}
     return found
+
+
+def _of_files(record: _Record, sample: str, stage: str) -> bool:
+    """Whether the events of ``stage`` were read from files that existed: no program made them."""
+    definition = record.stages(sample).get(stage, {}).get("definition") or {}
+    return bool(definition.get("executor") == FILES)
 
 
 def _where(record: _Record, sample: str, stage: str, made: _Made) -> tuple[_Record, str] | None:
@@ -292,6 +300,8 @@ def _sample(
                     changed,
                 ):  # what is reused read the same detector
                     raise _Withheld("detector")
+            if stage == "reconstruction" and _of_files(other, its, "simulation"):
+                raise _Withheld("events")
             argv = _argv(other, its, stage, made)
             if stage == "reconstruction":
                 reads = SIMULATION in argv or any(a.endswith(f"={SIMULATION}") for a in argv)

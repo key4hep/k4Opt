@@ -17,10 +17,11 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from k4opt import k4run
+from k4opt import event_files, k4run
 from k4opt.ddsim import (
     FILE_OPTIONS,
 )
+from k4opt.event_files import EventFile
 from k4opt.frozen import Json
 from k4opt.hashing import file_identity
 from k4opt.problem.models import ProblemSpec, Stage
@@ -40,10 +41,12 @@ def _variable_names(value: str) -> list[str]:
 
 
 def _path_texts(stage: Stage) -> list[str]:
-    """The paths ``stage`` names, as written: its ``file``, a file a ddsim option names
-    (``physics.pdgfile``), a reconstruction's ``directory``, ``options`` and ``data``."""
+    """The paths ``stage`` names, as written: its ``file`` or ``files``, a file a ddsim option
+    names (``physics.pdgfile``), a reconstruction's ``directory``, ``options`` and ``data``."""
     raw: list[object] = [stage.file]
-    if stage.executor == "ddsim":
+    if stage.is_source:
+        raw += event_files.texts(stage.options)
+    elif stage.executor == "ddsim":
         raw += [stage.options.get(key) for key in FILE_OPTIONS]
     elif stage.executor == "k4run":
         data = stage.options.get(k4run.DATA)
@@ -107,6 +110,10 @@ class StageContext:
     session identified it when it opened: a candidate's copy of the file must be that one before
     its values are set.
 
+    ``event_files`` are the files the sample's events are read from, if one of its stages is
+    (:func:`k4opt.event_files.find`), as they were found before the session opened: as many as
+    the study reads. A file that appears later is none of them.
+
     ``started`` and ``die_with_parent`` say how the process that runs a stage watches the
     program it starts (:func:`~k4opt.ddsim.simulate`): a worker process reports the program's
     process group, and has it die with the worker. They belong to that process alone and are
@@ -122,6 +129,7 @@ class StageContext:
     programs: Mapping[str, str | None] = field(default_factory=dict)
     observe: Observation = "none"
     sources: Mapping[str, Mapping[str, Mapping[str, Json]]] = field(default_factory=dict)
+    event_files: tuple[EventFile, ...] = ()
     # the stages the caller supplies a file for (k4opt evaluate --input), which k4opt did not make
     supplied: frozenset[str] = frozenset()
     started: Callable[[int], None] | None = field(default=None, compare=False, repr=False)
@@ -201,12 +209,23 @@ class StageContext:
             if stage.file is not None
         }
 
+    def leaves(self) -> set[str]:
+        """The stages made from files alone (:attr:`~k4opt.problem.models.Stage.is_source`)."""
+        return {name for name, stage in self.stages.items() if stage.is_source}
+
+    def read_from(self, name: str) -> list[tuple[int, int, int]]:
+        """Which events the stage ``name`` stands for, of :attr:`event_files`
+        (:func:`k4opt.event_files.parts`): those of a candidate, or, before any, all of them."""
+        stage, files = self.stages[name], self.event_files
+        count = sum(file.events for file in files) if stage.events is None else stage.events
+        return event_files.parts(files, stage.first_event or 0, count)
+
     def conditions(self, name: str | None) -> tuple[int | None, int | None]:
         """``(events, seed)`` of the events of the stage ``name``, ``None`` where it has none:
         those of the stage whose every event it processes, for an executor that takes none of
         its own (a reconstruction, of the simulation). The seed is that of the random numbers
         the events were made from, ``None`` where no seed is known to have made them: a stage
-        given as a file, one the caller supplies (:attr:`supplied`) and what processes either.
+        read from files, one the caller supplies (:attr:`supplied`) and what processes either.
         The events of a supplied stage are those asked of it, which its file must hold."""
         stage = None if name is None else self.stages.get(name)
         if stage is None or name is None:

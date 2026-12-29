@@ -38,6 +38,7 @@ from k4opt.problem.plan import (
 
 GUN = Stage("generation", executor="gun", options={"particle": "gamma"})
 DDSIM = Stage("simulation", executor="ddsim")
+FILES = Stage("simulation", executor="files", options={"files": "events.root"})
 GENERATION, SIMULATION = stage_task("generation", "gamma"), stage_task("simulation", "gamma")
 GAMMA = {"gamma": Sample("gamma", {"generation": GUN, "simulation": DDSIM})}
 
@@ -165,11 +166,25 @@ def test_a_supplied_stage_reads_nothing_and_the_stages_only_it_needs_are_not_pla
         "pion/calo": ["geometry", "pion/generation", "pion/simulation"],
     }
     assert plan[SIMULATION].given == "supplied"
-    # supplied wins over a file the problem gives
-    filed = {"gamma": Sample("gamma", {"simulation": Stage("simulation", file="events.root")})}
+    # supplied wins over the files the problem gives
+    filed = {"gamma": Sample("gamma", {"simulation": FILES})}
     assert plan_tasks(filed, [ev("calo", "simulation")], {SIMULATION}, references=())[
         SIMULATION
     ].given == ("supplied")
+
+
+def test_a_stage_read_from_files_runs_without_the_geometry_or_a_stage_before_it() -> None:
+    reco = Stage("reconstruction", executor="k4run", options={"options": "reco.py"})
+    sample = {"gamma": Sample("gamma", {"simulation": FILES, "reconstruction": reco})}
+    plan = plan_tasks(sample, [ev("calo", "reconstruction")], references=())
+    assert labels(plan) == {
+        "geometry": [],
+        "gamma/simulation": [],
+        "gamma/reconstruction": ["geometry", "gamma/simulation"],
+        "gamma/calo": ["geometry", "gamma/simulation", "gamma/reconstruction"],
+    }
+    assert plan[SIMULATION].given is None
+    assert plan[SIMULATION].directory == "samples/gamma/simulation"
 
 
 def test_the_task_kind_and_sample_tell_tasks_of_the_same_name_apart() -> None:

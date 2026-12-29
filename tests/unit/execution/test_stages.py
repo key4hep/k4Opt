@@ -549,9 +549,9 @@ def test_a_simulation_whose_generation_file_ran_out_fails(
     ("stage", "error", "match"),
     [
         (
-            Stage("simulation", file="events.root"),
+            Stage("simulation", executor="files", options={"files": "events.root"}),
             EvaluationContractError,
-            r"samples\.gamma\.simulation\.file: .*events\.root is not a file",
+            r"samples\.gamma\.simulation\.files: .*events\.root: No such file or directory",
         ),
         (
             Stage("generation", executor="gun", options={**GENERATOR, "particle": ""}),
@@ -1189,35 +1189,17 @@ def test_the_request_carries_the_events_and_seed_of_its_stage(
     assert (reader.calls[0].events, reader.calls[0].seed) == (EVENTS, seed)
 
 
-@pytest.mark.parametrize("given", ["supplied", "file"])
-def test_events_no_seed_k4opt_knows_made_reach_their_readers_without_one(
-    doc: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, given: str
+def test_events_the_caller_supplies_reach_their_readers_without_a_seed(
+    doc: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # a simulation the caller supplies, or the problem gives as a file, was not made from a seed
-    # k4opt gave it: its readers are told none, never the seed it would have run with
+    # they were not made from a seed k4opt gave: never the one the stage would have run with
     simulation.install(monkeypatch, events_with(*[[1]] * EVENTS))
     events_file = tmp_path / "mine.root"
     events_file.write_bytes(b"fake")
-    if given == "supplied":
-        reader = fresh(Reader)
-        evaluate(parse_problem(doc), {CELL: 6}, reader, inputs={"gamma/simulation": events_file})
-        # the study's events, which the file holds; no seed
-        assert (reader.calls[0].events, reader.calls[0].seed) == (EVENTS, None)
-    else:
-
-        class Sized(Reader):
-            # what the parameter sets: no stage depends on it
-            size: float
-            collection: str
-
-        reader = fresh(Sized)
-        doc["parameters"][CELL] = {
-            "type": "continuous",
-            "targets": {"evaluators": {SHOWER: "size"}},
-        }
-        doc["samples"]["gamma"] = {"simulation": {"file": str(events_file)}}
-        evaluate(parse_problem(doc), {CELL: 6.0}, reader)
-        assert (reader.calls[0].events, reader.calls[0].seed) == (None, None)  # the file's
+    reader = fresh(Reader)
+    evaluate(parse_problem(doc), {CELL: 6}, reader, inputs={"gamma/simulation": events_file})
+    # the study's events, which the file holds; no seed
+    assert (reader.calls[0].events, reader.calls[0].seed) == (EVENTS, None)
 
 
 class OwnWorkflow(Evaluator):

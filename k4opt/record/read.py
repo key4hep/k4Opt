@@ -762,13 +762,12 @@ def _check_counts(
     fragments: Mapping[TaskId, _Fragment],
 ) -> None:
     """Each stage of ``sample`` that is ``done`` and whose events are counted holds as many as it
-    should, as a live evaluation refuses one that does not: a simulation the events its study
-    asked for (``events`` of its definition, run, reused or supplied), at least one where none was
-    asked (a file's); a reconstruction every event of the simulation it read: those asked for, or
-    those its simulation's record counted. A stage that failed may hold any count, which says
+    should, as a live evaluation refuses one that does not: the events its study asked for
+    (``events`` of a definition: ddsim's, or of the stage read from files), and a reconstruction
+    every event of the simulation it read. A stage that failed may hold any count, which says
     why."""
-    asked = configuration.samples[sample].stages.get("simulation")
-    expected: int | None = None if asked is None else asked.events
+    made = [stage.events for stage in configuration.samples[sample].stages.values()]
+    expected = next((events for events in made if events is not None), None)
     for name, entry in stages.items():
         assert isinstance(entry, Mapping)
         if not counts_events(name) or fragments[stage_task(name, sample)].status != DONE:
@@ -779,13 +778,11 @@ def _check_counts(
             raise RecordError(
                 f"{at}: events_read is {found!r}, but a stage that is done read events"
             )
-        if expected is not None and found != expected:
+        if found != expected:
             raise RecordError(
                 f"{at}: events_read is {found}, but the stage is done and its study asked for "
                 f"{expected} events of {sample}"
             )
-        if expected is None:  # a file's: what follows it reads every event of it
-            expected = found
 
 
 def _results(

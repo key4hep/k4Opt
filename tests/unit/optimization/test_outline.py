@@ -558,21 +558,20 @@ def test_a_stack_of_samples_of_other_event_counts_says_how_they_are_made(tmp_pat
     assert "simulation 8× (6,000 events) · calo.photon 8×" in lines
 
 
-def test_samples_of_simulations_in_files_say_so(tmp_path: Path) -> None:
+def test_samples_read_from_files_say_so(tmp_path: Path) -> None:
     def simulated_before(document: dict[str, Any]) -> None:
         del document["parameters"]["range_cut"], document["parameters"]["ecal_cell_size"]
         for sample in document["samples"].values():  # the shared stages, as each sample's
             del sample["generation"]
-            sample["simulation"] = {"file": "sim.edm4hep.root"}
+            sample["simulation"] = {"files": "events/sim_*.root"}
 
     def threshold(document: dict[str, Any]) -> None:
         document["parameters"] = {"cell_threshold": document["parameters"]["cell_threshold"]}
 
-    (tmp_path / "sim.edm4hep.root").touch()
-    study = bindings(tmp_path, threshold, simulated_before, seed=None, events={})
-    lines = pictured(study, 4)
-    assert "10 GeV γ, 50 GeV γ · events of a file" in lines
-    assert "├── simulation file sim.edm4hep.root" in lines
+    events = {"gamma_10gev": 1000, "gamma_50gev": 1000}
+    lines = pictured(bindings(tmp_path, threshold, simulated_before, seed=None, events=events), 4)
+    assert "10 GeV γ, 50 GeV γ · 1,000 events each" in lines
+    assert any(line.startswith("├── simulation files sim_*.root 1× each") for line in lines), lines
 
 
 def test_explain_says_what_changes_in_the_geometry(tmp_path: Path) -> None:
@@ -642,12 +641,14 @@ def test_as_many_events_of_several_samples_are_said_together() -> None:
     photons["generation"]["energy"] = {"values": [1, 2, 5, 10, 20], "unit": "GeV"}
     doc["samples"] = {
         "photons": photons,
-        "zh": {"title": "ZH", "simulation": {"file": "zh.edm4hep.root"}},
+        "zh": {"title": "ZH", "generation": {"file": "zh.hepmc"}},
     }
     doc["parameters"]["ecal_cell_size"]["targets"] = {
         "simulation": {"option": "x", "samples": ["photons"]}
     }  # type: ignore[index]
-    doc["evaluators"]["calo.single_particle_shower"]["samples"] = ["photons", "zh"]  # type: ignore[index]
+    shower = doc["evaluators"]["calo.single_particle_shower"]  # type: ignore[index]
+    shower["samples"] = ["photons"]
+    doc["evaluators"]["generated"] = {"stage": "generation", "samples": ["zh"]}  # type: ignore[index]
     spec = parse_problem(doc)
     counts = dict.fromkeys(spec.scans["photons"], 2000)
     line = statistics_line(spec, Statistics(1, counts), names(spec))

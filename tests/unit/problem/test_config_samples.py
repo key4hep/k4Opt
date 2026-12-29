@@ -166,7 +166,7 @@ def test_parsing_never_runs_a_subprocess(
         ),
         (
             lambda s: s["simulation"].update(executor="geant4"),
-            "samples.gamma.simulation.executor: must be one of ['ddsim'], got 'geant4'",
+            "samples.gamma.simulation.executor: must be one of ['ddsim', 'files'], got 'geant4'",
         ),
         (
             lambda s: s["generation"].update(executor="ddsim"),
@@ -252,16 +252,26 @@ def test_stage_errors(
             lambda d: d["samples"]["gamma"].pop("generation"),
             "samples.gamma.simulation: simulation reads generation: add samples.gamma.generation "
             "with executor: "
-            "gun, or give its output as file:",
+            "gun, or name the events that exist with file:",
         ),
         (
-            lambda d: d["samples"]["gamma"].update(simulation={"file": "events.edm4hep.root"}),
-            "samples.gamma.simulation.file: parameters.ecal_cell_size reach this stage, but this "
-            "file was not made from a candidate's values",
+            lambda d: d["samples"].update(gamma={"simulation": {"files": "events.edm4hep.root"}}),
+            "samples.gamma.simulation.files: parameters.ecal_cell_size reach this stage, but its "
+            "files were not made from a candidate's values",
         ),
         (
-            lambda d: d["samples"]["gamma"].update(simulation={"file": "events.edm4hep.root"}),
+            lambda d: d["samples"].update(gamma={"simulation": {"files": "events.edm4hep.root"}}),
             "use k4opt evaluate --input gamma/simulation=FILE",
+        ),
+        (
+            lambda d: d["samples"]["gamma"].update(simulation={"files": "events.edm4hep.root"}),
+            "samples.gamma.simulation: its events are read from files, so nothing before it is "
+            "run: remove generation of this sample",
+        ),
+        (
+            lambda d: d["samples"].update(gamma={"simulation": {"file": "events.edm4hep.root"}}),
+            "samples.gamma.simulation.file: events that exist already are listed as files: write "
+            "simulation: {files: ...}",
         ),
         (
             lambda d: d["evaluators"][SHOWER].update(stage="generation"),
@@ -588,7 +598,7 @@ def takes_shared_simulation(doc: dict[str, Any]) -> None:
 def replaces_simulation(doc: dict[str, Any]) -> None:
     """Every sample of ``doc`` defines a simulation of its own."""
     for sample in doc["samples"].values():
-        sample["simulation"] = {"file": "events.edm4hep.root"}
+        sample["simulation"] = {"files": "events.edm4hep.root"}
 
 
 def has_no_generation(doc: dict[str, Any]) -> None:
@@ -600,7 +610,9 @@ def has_no_generation(doc: dict[str, Any]) -> None:
 
 def takes_shared_simulation_file(doc: dict[str, Any]) -> None:
     takes_shared_simulation(doc)
-    doc["stages"]["simulation"] = {"file": "events.edm4hep.root"}
+    del doc["stages"]["generation"]
+    doc["samples"] = {name: {"title": name} for name in doc["samples"]}
+    doc["stages"]["simulation"] = {"files": "events.edm4hep.root"}
 
 
 @pytest.mark.parametrize(
@@ -642,7 +654,7 @@ def test_the_checked_in_examples_write_what_their_samples_share_once(
         ),
         (
             lambda d: d["stages"]["simulation"].update(executor="geant4"),
-            "stages.simulation.executor: must be one of ['ddsim'], got 'geant4'",
+            "stages.simulation.executor: must be one of ['ddsim', 'files'], got 'geant4'",
         ),
         (
             lambda d: d["stages"].update(generation={"file": "a.hepmc", "particle": "gamma"}),
@@ -714,7 +726,7 @@ def test_the_checked_in_examples_write_what_their_samples_share_once(
         ),
         (
             takes_shared_simulation_file,
-            "stages.simulation.file: parameters.ecal_cell_size reach this stage",
+            "stages.simulation.files: parameters.ecal_cell_size reach this stage",
         ),
     ],
 )

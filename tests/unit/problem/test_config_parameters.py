@@ -542,20 +542,13 @@ def test_varied_follows_what_each_task_reads(doc: dict[str, Any]) -> None:
 
 
 def test_a_threshold_alone_leaves_a_simulation_file_usable(doc: dict[str, Any]) -> None:
-    doc["samples"]["gamma"] = {"simulation": {"file": "events.edm4hep.root"}}
+    doc["samples"]["gamma"] = {"simulation": {"files": "events.edm4hep.root"}}
     doc["parameters"] = {}
     doc = add(doc, "threshold", {"evaluators": {EVALUATOR: "threshold"}}, unit="keV")
     problem = parse_problem(doc)  # nothing the file stands for depends on the candidate
     reach = varied(problem.samples, problem.evaluators, problem.parameters)
     assert reach[stage_task("simulation", "gamma")] == ()
     assert reach[evaluator_task(EVALUATOR, "gamma")] == ("threshold",)
-
-
-def test_a_simulation_file_is_refused_when_its_generation_varies(doc: dict[str, Any]) -> None:
-    doc = energy(doc)
-    doc["parameters"] = {"energy": doc["parameters"]["energy"]}
-    doc["samples"]["gamma"]["simulation"] = {"file": "events.edm4hep.root"}
-    reject(doc, "samples.gamma.simulation.file: parameters.energy reach this stage")
 
 
 def test_a_supplied_stage_represents_the_candidate_unless_a_parameter_reaches_it(

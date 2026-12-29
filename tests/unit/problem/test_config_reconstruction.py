@@ -136,7 +136,7 @@ def test_the_samples_complete_a_shared_reconstruction(reco: dict[str, Any]) -> N
         ),
         (
             lambda s: s["reconstruction"].update(executor="marlin"),
-            "samples.gamma.reconstruction.executor: must be one of ['k4run']",
+            "samples.gamma.reconstruction.executor: must be one of ['k4run', 'files']",
         ),
         (
             lambda s: s.pop("simulation"),

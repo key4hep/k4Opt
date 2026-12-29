@@ -163,8 +163,10 @@ def describe(
             stages,
             supplied=supplied,
             cpus=task_cpus(prepared.contexts, task),
-            # a given file runs nothing
-            timeout=None if task.given is not None else _limit(stage.timeout, default),
+            # a given file runs nothing, and copying events is no candidate's doing
+            timeout=None
+            if task.given is not None or stage.is_source
+            else _limit(stage.timeout, default),
             attempt=attempt,
         )
     entry = prepared.entries[task.id]
