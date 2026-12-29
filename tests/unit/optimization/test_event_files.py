@@ -162,11 +162,8 @@ def test_each_replicate_reads_the_events_after_those_of_the_one_before(
 def test_the_levels_of_a_study_and_its_check_read_other_events(
     workspace: Path, tmp_path: Path, workers: Any, stage: str
 ) -> None:
-    if stage == "reconstruction":  # nothing is simulated, and no job of k4run is named
-        problem = yaml.safe_load((workspace / "problem.yaml").read_text())
-        problem["samples"] = {"zbb": {stage: {"files": "events/zbb_*.root"}}}
-        (workspace / "problem.yaml").write_text(yaml.safe_dump(problem, sort_keys=False))
-        (workspace / "which.py").write_text(EVALUATOR.replace('"simulation"', f'"{stage}"'))
+    if stage == "reconstruction":
+        reconstructed(workspace)
     path = study(workspace, inner=True, optimization=OPTIMIZATION | {"objectives": [SCORE]})
     output = tmp_path / "s"
     results = optimize(load_study(path), output, workers=workers)
@@ -378,16 +375,29 @@ def test_a_record_that_names_other_events_than_it_was_made_from_is_refused(
         check_summary(spec, record)
 
 
+def reconstructed(workspace: Path) -> None:
+    """Have the problem read the files as reconstructed: nothing is simulated, and no job of k4run
+    is named."""
+    problem = yaml.safe_load((workspace / "problem.yaml").read_text())
+    problem["samples"] = {"zbb": {"reconstruction": {"files": "events/zbb_*.root"}}}
+    (workspace / "problem.yaml").write_text(yaml.safe_dump(problem, sort_keys=False))
+    (workspace / "which.py").write_text(EVALUATOR.replace('"simulation"', '"reconstruction"'))
+
+
+@pytest.mark.parametrize("stage", ["simulation", "reconstruction"])
 def test_the_command_line_finds_the_events_and_names_a_file_that_is_not_there(
-    workspace: Path, tmp_path: Path
+    workspace: Path, tmp_path: Path, stage: str
 ) -> None:
+    if stage == "reconstruction":
+        reconstructed(workspace)
     said = io.StringIO()
     argv = ["evaluate", str(study(workspace)), "--replicate", "1", "--output"]
     assert main([*argv, str(tmp_path / "a")], stdout=said, stderr=said) == 0, said.getvalue()
     assert measured(summary(tmp_path / "a")) == (3, 5, 3)
+    assert "events:      zbb: 3 of 3" in said.getvalue()
     shutil.rmtree(workspace / "events")
     assert main([*argv, str(tmp_path / "b")], stdout=said, stderr=said) == 1
-    assert "samples.zbb.simulation.files: " in said.getvalue()
+    assert f"samples.zbb.{stage}.files: " in said.getvalue()
     assert "events/: No such file or directory" in said.getvalue()
 
 

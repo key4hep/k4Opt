@@ -25,7 +25,7 @@ import difflib
 import json
 import os
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -47,7 +47,7 @@ from k4opt.evaluation import (
     given_settings,
     load_evaluator,
 )
-from k4opt.event_files import EventFile
+from k4opt.event_files import EventFile, EventFilesError, listed
 from k4opt.execution._conditions import StageContext, stage_paths
 from k4opt.execution._instances import _Bound, _Declared, _declared
 from k4opt.execution._stages import (
@@ -88,6 +88,7 @@ from k4opt.problem.plan import (
 )
 from k4opt.usercode import class_name, source_of
 from k4opt.workspace import check_belongs, check_reference
+from k4opt.xrootd import is_url
 
 type Implementations = Mapping[str, type[Evaluator]]
 """Classes given for bindings that name no ``implementation``, by binding."""
@@ -586,18 +587,27 @@ def _bind_problem(
     )
 
 
-def named_files(spec: ProblemSpec, root: Path) -> dict[str, Path]:
-    """Every file or directory the problem names for its stages, whether it is there or not, by
-    where it is named, relative paths taken from the workspace ``root``. A path with an environment
-    variable that is not set is left out."""
-    named: dict[str, Path] = {}
+def named_files(spec: ProblemSpec, root: Path) -> list[tuple[str, Path]]:
+    """Every file or directory the problem names for its stages, whether it is there or not, each
+    after where it is named, relative paths taken from the workspace ``root``. A pattern stands for
+    the files of the workspace that match it, and for itself if none does or it is of files
+    elsewhere, which are not looked for. The URL of a file of a server is left out, as is a path
+    with an environment variable that is not set."""
+    named: list[tuple[str, Path]] = []
     for sample in spec.samples:
         context = StageContext.of(spec, sample, root)
         for name, stage in context.stages.items():
             for text in stage_paths(stage):
+                if is_url(text) and stage.is_source:
+                    continue
                 path = context.path(text, variables=stage.executor == "k4run")
-                if "$" not in str(path):
-                    named[f"samples.{sample}.{name}: {text}"] = path
+                if "$" in str(path):
+                    continue
+                paths = [path]
+                if stage.is_source and Path(os.path.abspath(path)).is_relative_to(root):
+                    with suppress(EventFilesError):
+                        paths = [Path(file) for file in listed([text], context.path)]
+                named += [(f"samples.{sample}.{name}: {text}", path) for path in paths]
     return named
 
 

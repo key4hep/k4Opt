@@ -646,6 +646,54 @@ zh:
     assert zh["particles"] == []
 
 
+def reading(files: str) -> str:
+    """The problem of the tests with the events of ``files``, which no parameter may change."""
+    problem = scans(f"\nzbb:\n  simulation: {{files: {files}}}\n")
+    problem = problem.replace("    settings: {layers: 3}\n", "")
+    return problem.replace(
+        "type: continuous, unit: deg, default: 50, targets: {geometry: Angle}",
+        "type: integer, default: 3, targets: {evaluators: {thing: layers}}",
+    )
+
+
+EVENTS = {f"events/zbb_{i}.root": "events" for i in (1, 2)}
+
+
+@pytest.mark.parametrize(
+    ("files", "kept"),
+    [
+        ("events/zbb_1.root", ["events/zbb_1.root"]),
+        ("events/zbb_*.root", [*EVENTS]),
+        ("/not/here/zbb_1.root", []),
+        ("/not/here/zbb_*.root", []),
+        ("root://nowhere.cern.ch//eos/zbb_1.root", []),  # no server is asked
+        ("root://nowhere.cern.ch//eos/zbb_*.root", []),
+    ],
+)
+def test_a_problem_may_read_events_of_its_workspace_or_of_elsewhere(
+    make: Make, files: str, kept: list[str]
+) -> None:
+    made = make({**EVENTS, "problems/q.yaml": reading(files)})
+    assert made.status == 0
+    named = made.entry("problems", "problems/q.yaml")["files"]
+    assert [name for name in named if name.startswith("events/")] == kept
+
+
+@pytest.mark.parametrize(
+    ("files", "message"),
+    [
+        ("events/zcc_*.root", "events/zcc_*.root is no file of k4OptHub"),
+        ("events/zbb_*.root", "git does not track events/zbb_2.root"),
+    ],
+)
+def test_events_of_the_workspace_that_git_does_not_hold_are_refused(
+    make: Make, capsys: pytest.CaptureFixture[str], files: str, message: str
+) -> None:
+    changes = {**EVENTS, "problems/q.yaml": reading(files)}
+    assert make(changes, untracked=["events/zbb_2.root"]).status == 1
+    assert message in capsys.readouterr().err
+
+
 def test_the_files_that_included_samples_include_are_among_the_files(
     make: Make, capsys: pytest.CaptureFixture[str]
 ) -> None:
