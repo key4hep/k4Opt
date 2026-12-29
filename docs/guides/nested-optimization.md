@@ -74,7 +74,7 @@ events:
   pi0_50gev: 200
 check:
   replicate: 2
-  measured: 3f9a…  # a SHA-256 of the values, problem, geometry, files and evaluators
+  measured: 3f9a…  # a SHA-256 of the values, replicate, problem, geometry, files and evaluators
   software: 81c2…
   k4opt: d07e…
 ```
@@ -88,7 +88,8 @@ k4opt evaluate examples/workspace/studies/check-trial-5.yaml --output runs/neste
 `problem` names the study's own [copy](large-studies.md#keep-working-while-it-runs) of the
 workspace, so the check needs `runs/.k4opt/`. `check` is written by k4opt; leave both as they are.
 `replicate` gives other random seeds than the study used: 1 for an ordinary study, 2 for one with an
-inner level. The problem, its geometry and its evaluators must still be those the study ran with.
+inner level. With another one, the check could repeat the events of the study, so k4opt refuses a changed `check`.
+The problem, its geometry and its evaluators must still be those the study ran with.
 k4opt refuses changed ones, both in `study check` and when the evaluation starts. That includes the
 geometry and the reconstruction files a Key4hep stack brings, so use the stack of the study, which
 `k4opt study show DIR --needs` names. Another stack that brings the same files, or another version

@@ -193,9 +193,10 @@ def write_check(
     _check_same(results, checked, classes, warn, found)
     then = results.document
     files = files_read(then)
+    replicate = new_replicate(results)
     check = CheckSpec(
-        new_replicate(results),
-        measured(then, trial.candidate, files),
+        replicate,
+        measured(then, trial.candidate, replicate, used, files),
         *ran_on(then),
         used,
         files,

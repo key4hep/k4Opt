@@ -210,11 +210,12 @@ class About:
 class CheckSpec:
     """What a study that checks a trial of another one (``k4opt study check``) holds to: the
     ``replicate`` it is evaluated as, the first that study did not use; what that study measured
-    by and the trial's values (``measured``: :func:`~k4opt.optimization._identity.measured`); the
-    ``software`` and ``k4opt`` it ran on, by their ids, others of which are warned of; and, of the
-    samples whose events are those of files, how many ``events`` that study used in each replicate,
-    below which this one would read some of them again, and how many of its ``files`` each sample
-    read there, which must be the same ones (a check reads on in later ones)."""
+    by, with the trial's values, the replicate and the events below (``measured``:
+    :func:`~k4opt.optimization._identity.measured`); the ``software`` and ``k4opt`` it ran on, by
+    their ids, others of which are warned of; and, of the samples whose events are those of files,
+    how many ``events`` that study used in each replicate, below which this one would read some of
+    them again, and how many of its ``files`` each sample read there, which must be the same ones
+    (a check reads on in later ones)."""
 
     replicate: int
     measured: str
