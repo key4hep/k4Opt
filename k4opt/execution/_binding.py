@@ -88,6 +88,7 @@ from k4opt.problem.plan import (
 )
 from k4opt.usercode import class_name, source_of
 from k4opt.workspace import check_belongs, check_reference
+from k4opt.xrootd import is_url
 
 type Implementations = Mapping[str, type[Evaluator]]
 """Classes given for bindings that name no ``implementation``, by binding."""
@@ -590,20 +591,22 @@ def named_files(spec: ProblemSpec, root: Path) -> list[tuple[str, Path]]:
     """Every file or directory the problem names for its stages, whether it is there or not, each
     after where it is named, relative paths taken from the workspace ``root``. A pattern stands for
     the files of the workspace that match it, and for itself if none does or it is of files
-    elsewhere, which are not looked for. A path with an environment variable that is not set is
-    left out."""
+    elsewhere, which are not looked for. The URL of a file of a server is left out, as is a path
+    with an environment variable that is not set."""
     named: list[tuple[str, Path]] = []
     for sample in spec.samples:
         context = StageContext.of(spec, sample, root)
         for name, stage in context.stages.items():
             for text in stage_paths(stage):
+                if is_url(text) and stage.is_source:
+                    continue
                 path = context.path(text, variables=stage.executor == "k4run")
                 if "$" in str(path):
                     continue
                 paths = [path]
                 if stage.is_source and Path(os.path.abspath(path)).is_relative_to(root):
                     with suppress(EventFilesError):
-                        paths = listed([text], context.path)
+                        paths = [Path(file) for file in listed([text], context.path)]
                 named += [(f"samples.{sample}.{name}: {text}", path) for path in paths]
     return named
 

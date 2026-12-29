@@ -75,6 +75,7 @@ from k4opt.problem.stages import (
 )
 from k4opt.xmlio import Location, identity, parse
 from k4opt.xmlio import locate as locate_value
+from k4opt.xrootd import Place
 
 
 def _primaries(context: StageContext, given: Path | None) -> tuple[Json, Path | None]:
@@ -271,7 +272,7 @@ class _Runner:
     ) = None
     cpus: Callable[[Stage], int] = lambda stage: 1
     collections: Callable[[Stage, Catalog], list[str] | None] = lambda stage, catalog: None
-    files: Callable[[StageContext, Stage], dict[str, Path]] = lambda context, stage: {}
+    files: Callable[[StageContext, Stage], Mapping[str, Place]] = lambda context, stage: {}
     root: Callable[[StageContext, Stage], Path | None] = lambda context, stage: None
 
 
@@ -289,7 +290,7 @@ def _check_files(context: StageContext, provided: Collection[str]) -> None:
         raise EvaluationContractError(f"{context.where(name)}.files: {exc}") from None
 
 
-def _event_files(context: StageContext, stage: Stage) -> dict[str, Path]:
+def _event_files(context: StageContext, stage: Stage) -> dict[str, Place]:
     files = context.event_files or ()
     return {f"files[{index}]": files[index].path for index, _, _ in context.read_from(stage.type)}
 
@@ -300,31 +301,25 @@ def _copy_events(
     (name,) = context.leaves()
     assert workdir is not None  # a stage that writes files has one
     files = _event_files(context, context.stages[name])
-    read = {key: readable_identity(path) for key, path in files.items()}
-    _all_there(name, {key: files[key] for key, identity in read.items() if not identity})
-    provenance: dict[str, Json] = {}
-    parts = []
-    for index, first, stop in context.read_from(name):
-        path = files[f"files[{index}]"]
-        parts.append((path, first, stop))
-        identity = read[f"files[{index}]"] or {}
-        # its events first to stop - 1, counted from 0
-        provenance[f"files[{index}]"] = {"path": str(path), **identity, "events": (first, stop)}
-    provenance = {"files": provenance}
+    read: dict[str, Json] = {}
+    parts = [
+        (files[f"files[{index}]"], first, stop) for index, first, stop in context.read_from(name)
+    ]
     output = workdir / "events.edm4hep.root"
     try:
         workdir.mkdir(parents=True)
         memory = event_files.copy_events(parts, output)
+        for (label, path), (_, first, stop) in zip(files.items(), parts, strict=True):
+            # what it is now it was while it was read, if it is the file the session identified,
+            # which the session checks; its events are first to stop - 1, counted from 0
+            identity = readable_identity(path) or {}
+            read[label] = {"path": str(path), **identity, "events": (first, stop)}
     except (OSError, event_files.EventFilesError) as exc:
         # each file was read before the study began, and every candidate needs these events: the
         # study stops
-        return StageOutcome(
-            provenance=provenance,
-            error=f"its events could not be copied: {exc}",
-            infrastructure=True,
-        )
+        return StageOutcome(error=f"its events could not be copied: {exc}", infrastructure=True)
     return StageOutcome(
-        {stage_output(name): output}, provenance=provenance, peak_memory_bytes=memory
+        {stage_output(name): output}, provenance={"files": read}, peak_memory_bytes=memory
     )
 
 
@@ -533,7 +528,7 @@ def check_stages(context: StageContext, *targets: str, provided: Collection[str]
 
 def input_files(
     context: StageContext, *targets: str, provided: Collection[str] = ()
-) -> dict[str, Path]:
+) -> dict[str, Place]:
     """Every file the problem names that the stages of ``targets`` read, by where it is named.
 
     ``samples.<sample>.<stage>.file`` for a stage given as a file, ``….files[<n>]`` for each file
@@ -543,7 +538,7 @@ def input_files(
     they need, read none: the caller supplies their files.
     """
     files = {name: path for name, path in context.files().items() if name not in provided}
-    named: dict[str, Path] = {}
+    named: dict[str, Place] = {}
     for name, _ in graph(targets, {*provided, *files, *context.leaves()}):
         stage = context.stages.get(name)  # each one is defined once check_stages() passed
         if name in files:

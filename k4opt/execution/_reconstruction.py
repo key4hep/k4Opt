@@ -28,6 +28,7 @@ from k4opt.hashing import readable_identity
 from k4opt.problem.candidate import configure
 from k4opt.problem.models import Domain, FileDestination, ProblemSpec, Stage, StageDestination
 from k4opt.problem.statistics import probing, realize
+from k4opt.xrootd import Place
 
 
 def _variable_hint(context: StageContext, value: str) -> str:
@@ -113,7 +114,7 @@ def _check_reconstruction(context: StageContext, provided: Collection[str]) -> N
         raise EvaluationContractError(f"{where}: {exc}") from exc
 
 
-def _all_there(stage: str, missing: Mapping[str, Path]) -> None:
+def _all_there(stage: str, missing: Mapping[str, Place]) -> None:
     """Raise the :class:`~k4opt.execution.errors.InfrastructureLossError` of files ``stage``
     reads, by what names each, that are not there where it runs (``missing``), if any: each was
     there when the session checked it, or when the stage began, so one not seen now says

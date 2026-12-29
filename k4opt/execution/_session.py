@@ -27,6 +27,7 @@ import uuid
 import weakref
 from collections.abc import Callable, Collection, Generator, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from itertools import zip_longest
 from pathlib import Path, PurePosixPath
 from types import TracebackType
 from typing import Any
@@ -38,7 +39,7 @@ from k4opt.evaluation import (
     EvaluationContractError,
     Scalar,
 )
-from k4opt.event_files import EventFile
+from k4opt.event_files import EventFile, EventFilesError, find
 from k4opt.execution import _where
 from k4opt.execution._attempts import Authority, Owner, forget_accepted
 from k4opt.execution._backends import Backend, InlineBackend
@@ -122,6 +123,7 @@ from k4opt.record.signature import (
 from k4opt.record.write import SUMMARY_NAME, recorded_footprints, recorded_inputs
 from k4opt.software import Local, Software, SoftwareError
 from k4opt.software.observe import changed_inputs, changes
+from k4opt.xrootd import Place, is_url
 
 
 def _supplied(
@@ -189,12 +191,12 @@ def check_ready(
     _edits(spec, contexts, runs)
 
 
-def _named(binding: _Binding, supplied: Mapping[TaskId, Path]) -> dict[str, Path]:
+def _named(binding: _Binding, supplied: Mapping[TaskId, Path]) -> dict[str, Place]:
     """Every file the stages of the session read, by where it is named
     (:func:`~k4opt.execution._stages.input_files`, ``supplied.<sample>.<stage>``), and that the
     evaluators read beyond them (``evaluators.<binding>.settings.<name>``, each file of a directory
     as ``.../<name>/<file>``), as the directories the problem names hold them now."""
-    named: dict[str, Path] = {}
+    named: dict[str, Place] = {}
     for sample, context in binding.contexts.items():
         given = {task.name for task in supplied if task.sample == sample}
         named |= input_files(context, *binding.targets[sample], provided=given)
@@ -234,7 +236,7 @@ def _try_reconstructions(
             try_reconstruction(context, problem.spec, runs, domains or {}, fixed, defaults)
 
 
-def _files_read(baseline: Baseline) -> Iterator[tuple[str, Path, object]]:
+def _files_read(baseline: Baseline) -> Iterator[tuple[str, Place, object]]:
     """Each file the events of a sample are read from (``files``): the sample, the file and its
     SHA-256."""
     for name, sample in baseline.spec.samples.items():
@@ -247,7 +249,7 @@ def _files_read(baseline: Baseline) -> Iterator[tuple[str, Path, object]]:
 def _read_once(baseline: Baseline) -> None:
     """Raise :class:`RunError` if a sample reads one file twice, under two names or as a copy: a
     replicate would then be evaluated on the events of another."""
-    seen: dict[tuple[str, object], Path] = {}
+    seen: dict[tuple[str, object], Place] = {}
     for name, path, sha256 in _files_read(baseline):
         if (other := seen.setdefault((name, sha256), path)) != path:
             raise RunError(
@@ -258,14 +260,28 @@ def _read_once(baseline: Baseline) -> None:
 
 def _still_there(event_files: Mapping[str, Sequence[EventFile]]) -> None:
     """Raise :class:`RunError` if a file of ``event_files`` was replaced since it was looked into:
-    called once the session has identified them, whose events were counted before."""
+    called once the session has identified them, whose events were counted before. A server may say
+    the same of a file and of the one that replaced it: its files are looked into again."""
+    same: set[tuple[EventFile, ...]] = set()
     for sample, files in event_files.items():
-        for file in files:
-            if file.stat is not None and stat_of(file.path, strict=True) != file.stat:
-                raise RunError(
-                    f"samples.{sample}: {file.path} changed while the session opened, after its "
-                    "events were counted; start again"
-                )
+        changed = [
+            file
+            for file in files
+            if file.stat is not None and stat_of(file.path, strict=True) != file.stat
+        ]
+        remote = tuple(file for file in files if is_url(file.path))
+        if remote and not changed and remote not in same:
+            try:
+                now = find([file.path for file in remote], sum(file.events for file in remote))
+            except EventFilesError as exc:
+                raise RunError(f"samples.{sample}: {exc}") from None
+            changed = [file for file, held in zip_longest(remote, now) if file != held]
+            same.add(remote)
+        if changed:
+            raise RunError(
+                f"samples.{sample}: {changed[0].path} changed while the session opened, after its "
+                "events were counted; start again"
+            )
 
 
 def _simulated_with(
@@ -628,7 +644,7 @@ class EvaluationSession:
             )
             # before anything is written for them: what its jobs would not see, where they run
             roots = [problem.root, problem.source.root]
-            files = [file for file, _ in baseline.files.values()]
+            files = [file for file, _ in baseline.files.values() if isinstance(file, Path)]
             unseen = (
                 workers.jobs.unreachable(_where.paths(workers, files, roots))
                 if isinstance(workers, Batch)
@@ -1088,9 +1104,9 @@ class EvaluationSession:
             first, others = listing.setdefault(sha256, (name, files))
             if others != files:
                 raise CandidateError(
-                    f"samples {first} and {name} both read {path.name}, but name their "
-                    "files differently: write the same `files` in both, so that a replicate of "
-                    "one does not read events that another replicate of the other did"
+                    f"samples {first} and {name} both read {os.path.basename(path)}, but name "
+                    "their files differently: write the same `files` in both, so that a replicate "
+                    "of one does not read events that another replicate of the other did"
                 )
 
     def check(
@@ -1487,12 +1503,19 @@ class EvaluationSession:
         attributes the session resolved, to the values the candidate's configuration gives them,
         and that the references only the candidate's geometry names read what they read for the
         candidates already recorded; that a stage prepared with values in its files set them where
-        the session found them, in the files it identified. A geometry that was not made (it ran
+        the session found them, in the files it identified; that a stage that copied its events
+        read them from the files the session identified. A geometry that was not made (it ran
         out of time, its worker died) has none to check, nor a stage that was not prepared."""
-        if result.id.kind is Kind.STAGE and "edits" in result.provenance:
+        if result.id.kind is Kind.STAGE:
             assert run.prepared is not None
+            assert result.id.sample is not None
+            made = result.provenance
+            source = from_files(self._baseline.spec.samples[result.id.sample])
             try:
-                self._baseline.check_edits(result, run.prepared.configuration)
+                if "edits" in made:
+                    self._baseline.check_edits(result, run.prepared.configuration)
+                elif result.id.name == source and "files" in made and REUSED not in made:
+                    self._baseline.check_copied(result)
             except RunError as exc:
                 run_dir = run.workspace.root
                 raise type(exc)(f"{exc} (the candidate in {run_dir} was not recorded)") from None

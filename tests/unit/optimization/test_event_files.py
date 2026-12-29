@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 import yaml
 
+from k4opt import event_files, xrootd
 from k4opt.cli import main
 from k4opt.execution import RunError, _where
 from k4opt.optimization import (
@@ -473,4 +474,113 @@ def test_the_command_line_finds_the_events_and_names_a_file_that_is_not_there(
     shutil.rmtree(workspace / "events")
     assert main([*argv, str(tmp_path / "b")], stdout=said, stderr=said) == 1
     assert f"samples.zbb.{stage}.files: " in said.getvalue()
-    assert "events: No such file or directory" in said.getvalue()
+    assert "events/: No such file or directory" in said.getvalue()
+
+
+def test_events_of_a_server_are_those_of_its_files(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PYTEST_FAKE_XRDCP", str(tmp_path / "read"))
+    edit(workspace, zbb={"files": f"root://there/{workspace}/events/zbb_*.root"})
+    path = study(workspace, inner=True, optimization=OPTIMIZATION | {"objectives": [SCORE]})
+    output = tmp_path / "s"
+    optimize(load_study(path), output, workers=2)
+    assert measured(summary(output / "trial-000002")) == (3, 5, 3)
+    assert measured(summary(output / "inner/trial-000002/trial-000001")) == (0, 2, 3)
+    # each file is read whole once to identify it and once after each copy of its events, of which
+    # each level makes one, however many candidates and workers there are
+    names = sorted(Path(url).name for url in (tmp_path / "read").read_text().split())
+    assert names == ["zbb_0.root"] * 3 + ["zbb_1.root"] * 2
+    write(workspace / "events" / "zbb_0.root", 50, 4, compact=MINI_COMPACT)
+    with pytest.raises(OptimizationError, match=r"zbb_0\.root is not the file"):
+        optimize(load_study(path), output, resume=True)
+
+
+def test_a_file_of_a_server_is_read_again_for_the_next_study_of_a_process(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = workspace / "events" / "zbb_0.root"
+    files = {"files": f"root://there/{file}"}
+    edit(workspace, zbb=files, same=files)
+    one = load_study(study(workspace, events={"zbb": 3, "same": 3}))
+    evaluate(one, tmp_path / "a")
+    before, said = file.stat(), xrootd.version(files["files"])
+    write(file, 4, 4, compact=MINI_COMPACT)
+    os.utime(file, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert xrootd.version(files["files"]) == said  # the server says the same of both
+    monkeypatch.setenv("PYTEST_FAKE_XRDCP", str(tmp_path / "read"))
+    evaluate(one, tmp_path / "b", reuse=[tmp_path / "a"])
+    assert measured(summary(tmp_path / "b")) == (4, 6, 3)
+    # once to identify it and once after its events are copied, for both samples together
+    assert len((tmp_path / "read").read_text().split()) == 2
+
+
+def test_a_file_of_a_server_replaced_after_its_events_were_counted_stops_the_study(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file, find = workspace / "events" / "zbb_0.root", _events.find
+
+    def rewrite(cells: list[list[int]]) -> None:
+        text = json.dumps({"events": cells, "compact": MINI_COMPACT})
+        file.write_text(text.ljust(200))  # as many bytes, however many events
+        os.utime(file, ns=(0, 0))
+
+    def late(*asked: Any) -> Any:
+        found = find(*asked)
+        said = xrootd.version(str(found[0].path))
+        rewrite([[cell] for cell in range(50, 56)])
+        assert xrootd.version(str(found[0].path)) == said  # the server says the same of both
+        return found
+
+    rewrite([[cell] for cell in range(4)])
+    monkeypatch.setattr(_events, "find", late)
+    edit(workspace, zbb={"files": f"root://there/{workspace}/events/zbb_*.root"})
+    # replicate 1 would read events 0 to 3 of the next file, and a check of it, which counts six
+    # events in this one, 2 to 5 of that
+    with pytest.raises(RunError, match=r"zbb_0\.root changed while the session opened"):
+        evaluate(load_study(study(workspace, events=4)), tmp_path / "a", replicate=1)
+
+
+def test_trials_need_no_server_once_their_events_are_copied(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    down = tmp_path / "down"
+    monkeypatch.setenv("PYTEST_FAKE_XRDFS_DOWN", str(down))
+    # the first trial's evaluator takes the server down
+    stop = f"        open({str(down)!r}, 'w').close()\n"
+    text = EVALUATOR.replace("        cells", stop + "        cells")
+    (workspace / "which.py").write_text(text)
+    edit(workspace, zbb={"files": f"root://there/{workspace}/events/zbb_*.root"})
+    path = study(workspace, optimization=OPTIMIZATION | {"objectives": [SCORE]})
+    said: list[str] = []
+    optimize(load_study(path), tmp_path / "s", warn=said.append)
+    assert down.exists()
+    assert [measured(summary(tmp_path / f"s/trial-00000{i}")) for i in range(3)] == [(0, 2, 3)] * 3
+    # its files are not copied for a rerun, which is no reason to warn, nor are they gone
+    assert not [warning for warning in said if "not kept" in warning]
+    identity = json.loads((tmp_path / "s/study.json").read_text())
+    needed = requirements(tmp_path / "s", identity).requirements
+    states = {check.state for each in needed for check in each.checks if "root:" in check.how}
+    assert states == {"not-checked"}
+
+
+@pytest.mark.parametrize("first", [50, 4])
+def test_a_file_of_a_server_that_changes_before_its_events_are_copied_stops_the_study(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: int
+) -> None:
+    copy = event_files.copy_events
+
+    def late(files: Any, output: Path) -> Any:
+        file = workspace / "events" / "zbb_0.root"
+        url, before = f"root://there/{file}", file.stat()
+        said = xrootd.version(url)
+        write(file, first, 4, compact=MINI_COMPACT)
+        os.utime(file, ns=(before.st_atime_ns, before.st_mtime_ns))
+        # events 4 to 7 take as many bytes as 0 to 3: the server says the same of both files
+        assert (xrootd.version(url) == said) == (first == 4)
+        return copy(files, output)
+
+    monkeypatch.setattr(event_files, "copy_events", late)
+    edit(workspace, zbb={"files": f"root://there/{workspace}/events/zbb_*.root"})
+    with pytest.raises(RunError, match=r"files\[0\]: root://.* changed after the session opened"):
+        evaluate(load_study(study(workspace)), tmp_path / "a")

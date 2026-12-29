@@ -22,10 +22,12 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from k4opt import xrootd
 from k4opt.errors import K4OptError
 from k4opt.frozen import Json
 from k4opt.hashing import Stat, stat_of
-from k4opt.program import ProgramError, Settable, ended, peak
+from k4opt.program import ProgramError, Settable, crashed, ended, peak
+from k4opt.xrootd import Place
 
 FILES = "files"
 INPUT = re.compile(r"samples\.(?P<sample>[^.]+)\.[^.]+\.files\[(?P<index>\d+)\]")
@@ -49,7 +51,7 @@ class EventFile:
     by which a session tells whether the file it identifies is the one that was looked into
     (``None``: not known)."""
 
-    path: Path
+    path: Place
     events: int
     compacts: tuple[str | None, ...] = ()
     stat: Stat | None = field(default=None, compare=False)
@@ -90,8 +92,10 @@ def _wrong(text: object) -> str | None:
     """Why ``text`` names no EDM4hep files; ``None`` if it may."""
     if not isinstance(text, str) or not text:
         return f"must be a path, got {text!r}"
-    if "://" in text:
-        return f"{text!r} is a URL; give the path of a mounted file"
+    if "://" in text and not xrootd.is_url(text):  # not quoted: it may hold a password or a token
+        return f"must be a path or a {xrootd.SCHEME} URL"
+    if xrootd.is_url(text) and (problem := xrootd.wrong(text)) is not None:
+        return problem
     if "$" in text:
         return f"{text!r}: variables are not replaced here; write the whole path"
     parent, name = os.path.split(text)
@@ -100,6 +104,8 @@ def _wrong(text: object) -> str | None:
             f"{text!r}: a pattern stands for files of one directory; list a pattern for each "
             "directory"
         )
+    if xrootd.is_url(text) and name.endswith(".sio"):
+        return f"{text!r}: podio reads only .root files from a server; copy it here first"
     if not name.endswith(SUFFIXES):
         hint = (
             "; a generator file is the generation's: generation: {file: ...}"
@@ -126,7 +132,7 @@ def listed(
     written: Sequence[str],
     path: Callable[[str], Path],
     directories: dict[str, list[str]] | None = None,
-) -> list[Path]:
+) -> list[Place]:
     """The files that ``written`` (:func:`texts`) stand for, in order; ``path`` makes a path
     absolute. Lists one directory for each pattern and opens nothing; what a directory holds is kept
     in ``directories`` and taken from there, so that a file that is added meanwhile does not give
@@ -134,31 +140,38 @@ def listed(
     :class:`EventFilesError` for a file or a directory that is not there, and for a pattern no file
     matches."""
     held = {} if directories is None else directories
-    found: list[Path] = []
+    found: list[Place] = []
     for text in written:
-        at = path(text)
+        remote = xrootd.is_url(text)
+        at = text if remote else str(path(text))
+        pattern = os.path.basename(at)
+        directory = at.removesuffix(pattern)
         try:
-            if not _PATTERN.search(at.name):
-                os.stat(at)
-                found.append(at)
-                continue
-            directory = os.path.realpath(at.parent)
-            if directory not in held:
-                held[directory] = os.listdir(at.parent)
-            names = sorted(
-                name
-                for name in held[directory]
-                if fnmatch.fnmatchcase(name, at.name) and not name.startswith(".")
-            )
+            if not _PATTERN.search(pattern):
+                xrootd.version(at) if remote else os.stat(at)
+                names = [pattern]
+            else:
+                key = directory if remote else os.path.realpath(directory)
+                if key not in held:
+                    held[key] = (xrootd.names if remote else os.listdir)(directory)
+                names = sorted(
+                    name
+                    for name in held[key]
+                    if fnmatch.fnmatchcase(name, pattern) and not name.startswith(".")
+                )
         except OSError as exc:
             raise EventFilesError(f"{exc.filename or at}: {exc.strerror or exc}") from None
         if not names:
             raise EventFilesError(f"no file matches {at}")
-        found += (at.parent / name for name in names)
+        for name in names:
+            file = directory + name
+            if remote and (problem := xrootd.wrong(file)) is not None:
+                raise EventFilesError(f"{file}: {problem}")
+            found.append(file if remote else Path(file))
     return list(dict.fromkeys(found))
 
 
-def find(paths: Sequence[Path], enough: int) -> list[EventFile]:
+def find(paths: Sequence[Place], enough: int) -> list[EventFile]:
     """The first of ``paths`` that together hold ``enough`` events (all of them if they hold fewer),
     each opened, its events counted and the first one read, in another process. Raises
     :class:`EventFilesError` naming the file that cannot be read, or whose events hold other
@@ -183,7 +196,7 @@ def find(paths: Sequence[Path], enough: int) -> list[EventFile]:
     return found
 
 
-def copy_events(files: Sequence[tuple[Path, int, int]], output: Path) -> int | None:
+def copy_events(files: Sequence[tuple[Place, int, int]], output: Path) -> int | None:
     """Write the events ``first`` to ``stop`` of each ``(path, first, stop)`` into the new file
     ``output``, one after the other, every collection and parameter of them as it is, and what the
     files hold besides events (the run, the metadata a job reads). The peak memory in bytes of the
@@ -202,6 +215,7 @@ def copy_events(files: Sequence[tuple[Path, int, int]], output: Path) -> int | N
     return memory
 
 
+_CRASHED = "the file is damaged, or was written by another version of EDM4hep"
 _SAID = "k4opt-event-file "  # what a line of the process holds an answer after: ROOT prints too
 
 
@@ -220,7 +234,7 @@ def _apart(
             errors="replace",
             check=False,
             env={
-                **os.environ,
+                **xrootd.environment(),
                 "PYTHONPATH": os.pathsep.join(filter(None, sys.path)),
                 "PYTHONSAFEPATH": "1",  # not what the current directory holds
             },
@@ -236,8 +250,11 @@ def _apart(
         return said, None
     lines = [line for line in done.stderr.splitlines() if line.strip()]
     # what ROOT could not do is said first; what Python could not do, last
-    why = next((line for line in lines if line.startswith("Error in")), lines[-1] if lines else "")
-    return said, f"podio {ended(done.returncode)}" + (f" ({why})" if why else "")
+    last = lines[-1] if lines else "it said nothing"
+    if done.returncode < 0 and crashed(done.returncode):
+        last = _CRASHED
+    why = next((line for line in lines if line.startswith("Error in")), last)
+    return said, f"podio {ended(done.returncode)} ({why})"
 
 
 def _strict() -> None:

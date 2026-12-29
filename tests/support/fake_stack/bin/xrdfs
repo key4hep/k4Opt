@@ -1,0 +1,10 @@
+#!/bin/bash
+# The fake xrdfs: "xrdfs SERVER stat|ls PATH" of a server that holds the files of this machine.
+{ [ "$1" = gone ] || [ -e "${PYTEST_FAKE_XRDFS_DOWN:-/nonexistent}" ]; } && { echo "[FATAL] Connection error" >&2; exit 51; }
+[ -e "$3" ] || { echo "[ERROR] Server responded with an error: [3011] Unable to locate $3; no such file or directory" >&2; exit 54; }
+if [ "$2" = ls ]; then
+  for name in "$3"/*; do echo "$name"; done
+else
+  [ -d "$3" ] && flags="19 (XBitSet|IsDir|IsReadable)" || flags="16 (IsReadable)"
+  printf 'Path:   %s\nId:     %s\nSize:   %s\nMTime:  %s\nFlags:  %s\n' "$3" "$(stat -c %i "$3")" "$(stat -c %s "$3")" "$(date -u -r "$3" '+%Y-%m-%d %H:%M:%S')" "$flags"
+fi

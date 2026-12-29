@@ -742,6 +742,8 @@ EVENTS = {f"events/zbb_{i}.root": "events" for i in (1, 2)}
         ("events/zbb_*.root", [*EVENTS]),
         ("/not/here/zbb_1.root", []),
         ("/not/here/zbb_*.root", []),
+        ("root://nowhere.cern.ch//eos/zbb_1.root", []),  # no server is asked
+        ("root://nowhere.cern.ch//eos/zbb_*.root", []),
     ],
 )
 def test_a_problem_may_read_events_of_its_workspace_or_of_elsewhere(

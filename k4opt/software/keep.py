@@ -54,6 +54,7 @@ from k4opt.software.observe import STACK, _undeclared, load
 from k4opt.software.overlays import listed_files
 from k4opt.software.source import Origin, checkout, compiled, origins
 from k4opt.software.stack import MANIFESTS, Package, Release
+from k4opt.xrootd import is_url
 
 DIRECTORY = "software"
 SCHEMA = "k4opt.kept/1"
@@ -743,7 +744,9 @@ def keep_inputs(
         if identity.startswith(_SHA256):
             sha256 = identity.removeprefix(_SHA256)
             entry["commitment"] = commitment(salt, sha256)
-        if path in events:
+        if is_url(path):
+            entry["why"] = "on a server: identified by its SHA-256, not copied"
+        elif path in events:
             entry["why"] = HOLDS_EVENTS
             with contextlib.suppress(OSError):
                 entry["bytes"] = os.stat(path).st_size

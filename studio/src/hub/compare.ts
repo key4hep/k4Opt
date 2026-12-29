@@ -98,8 +98,8 @@ function declaredBy(label: string, held: unknown): [string, string][] {
   return Object.entries(part(held)).flatMap(([key, value]) => declaredBy(`${label}.${key}`, value));
 }
 
-/** An absolute path, one of the home directory or of a variable, or a file given by hand. */
-const ELSEWHERE = /^[/~]|\$/;
+/** An absolute path, one of the home directory or of a variable, or the URL of a file of a server. */
+const ELSEWHERE = /^(?:[/~]|root:\/\/)|\$/;
 
 /** The paths and patterns written as the `files` of a stage, whose label is `events`. */
 const eventsOf = (declared: Map<string, string>, events: string) =>

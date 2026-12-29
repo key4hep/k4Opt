@@ -66,6 +66,8 @@ class Reader:
     (``crash``), or that the process crashes as it ends (``crash_late``)."""
 
     def __init__(self, path: str) -> None:
+        if path.startswith("root://"):  # of the fake xrdfs's server, which holds this machine's
+            path = "/" + path.removeprefix("root://").partition("//")[2]
         data = json.loads(Path(path).read_text(encoding="utf-8"))
         if data.get("crash"):
             os.kill(os.getpid(), signal.SIGSEGV)

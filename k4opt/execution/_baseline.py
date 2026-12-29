@@ -37,7 +37,7 @@ from k4opt.execution._stages import Resolved
 from k4opt.execution._work import content
 from k4opt.execution.errors import ChangedError, ProvenanceError, RunError, as_loss
 from k4opt.frozen import FrozenMap, Json, freeze, thaw
-from k4opt.hashing import readable_identity, sha256_of
+from k4opt.hashing import file_identity, readable_identity, sha256_of
 from k4opt.problem.candidate import Configuration
 from k4opt.problem.models import ProblemSpec, ResolvedProblem
 from k4opt.program import identify
@@ -46,6 +46,7 @@ from k4opt.revision import code_identity, code_unchanged, stage_fingerprint
 from k4opt.software import Build, Footprint, Software, SoftwareError, System, compared_variables
 from k4opt.software.observe import changed_inputs, changes, load
 from k4opt.usercode import changed_code, source_of
+from k4opt.xrootd import Place, is_url
 
 
 def check_code() -> None:
@@ -85,12 +86,12 @@ class Baseline:
     def __init__(
         self,
         problem: ResolvedProblem,
-        files: Mapping[str, tuple[Path, Mapping[str, Json] | None]],
+        files: Mapping[str, tuple[Place, Mapping[str, Json] | None]],
         externals: Mapping[str, Json],
         taken: Mapping[str, Mapping[str, Json]],
         process: Mapping[str, Json],
         classes: Mapping[str, type] | None = None,
-        listed: Callable[[], Mapping[str, Path]] | None = None,
+        listed: Callable[[], Mapping[str, Place]] | None = None,
         edits: tuple[Resolved, ...] = (),
     ) -> None:
         self.problem = problem
@@ -133,7 +134,7 @@ class Baseline:
         cls,
         problem: ResolvedProblem,
         binding: _Binding,
-        named: Mapping[str, Path] | Callable[[], Mapping[str, Path]],
+        named: Mapping[str, Place] | Callable[[], Mapping[str, Place]],
     ) -> Baseline:
         """What a session of ``problem``, bound as ``binding``, evaluates with, taken now;
         ``named`` are the files its stages read, by where they are named, or what lists them as
@@ -145,7 +146,9 @@ class Baseline:
         named = named() if callable(named) else named
         # a file that is not there has no identity: its stage reports it, and a record still
         # names it; one the filesystem cannot give raises, and the session does not open
-        files = {label: (file, readable_identity(file)) for label, file in named.items()}
+        # (a file of a server that several samples read is read once)
+        identities = {file: readable_identity(file) for file in dict.fromkeys(named.values())}
+        files = {label: (file, identities[file]) for label, file in named.items()}
         externals = freeze(problem.source.external_files(problem.catalog), "geometry", RunError)
         assert isinstance(externals, Mapping)
         # before anything runs, so that an edit to the checkout during a long run is not
@@ -332,14 +335,29 @@ class Baseline:
                 f"{sources!r}"
             )
 
+    def check_copied(self, stage: TaskResult) -> None:
+        """Raise :class:`ChangedError` unless the files a stage copied its events of (``files``)
+        are those the session identified."""
+        files = stage.provenance.get("files")
+        assert isinstance(files, Mapping)
+        for name, read in files.items():
+            label = f"samples.{stage.id.sample}.{stage.id.name}.{name}"
+            file, opened = self.files[label]
+            assert isinstance(read, Mapping)
+            now = {key: read[key] for key in ("bytes", "sha256")} if "sha256" in read else None
+            if now != opened:
+                raise _changed(label, file, opened, now)
+
     def verify_inputs(self) -> None:
         """Raise :class:`ChangedError` if a file the stages read is not the file it was when the
         session opened: other bytes, or now readable or unreadable, or if the directories the
         problem names (a reconstruction's job and data) no longer hold the files they held, a
         file added as much as one removed. A file is hashed again only when its size, times or
-        inode changed. A filesystem that cannot say (:func:`k4opt.errors.is_io_failure`) raises
-        its :class:`OSError`, or the :class:`~k4opt.execution.errors.InfrastructureLossError` it
-        stands for: nothing is known to have changed."""
+        inode changed, and one on a server is not looked at: its events are read from the
+        study's copy (:meth:`check_copied`). A filesystem that cannot say
+        (:func:`k4opt.errors.is_io_failure`) raises its :class:`OSError`, or the
+        :class:`~k4opt.execution.errors.InfrastructureLossError` it stands for: nothing is known
+        to have changed."""
         if self._listed is not None:
             try:
                 now_listed = self._listed()
@@ -361,15 +379,13 @@ class Baseline:
                     "problem with the same files"
                 )
         for label, (file, opened) in self.files.items():
+            if is_url(file):
+                continue
             # not there when the session opened: one there now changed (a filesystem that
             # cannot say raises, which is no change)
             now = readable_identity(file) if opened is None else _identity_now(file, label)
             if now != opened:
-                raise ChangedError(
-                    f"{label}: {file} changed after the session opened ({_described(opened)} "
-                    f"then, {_described(now)} now); evaluate the candidates of a problem with the "
-                    "same files"
-                )
+                raise _changed(label, file, opened, now)
 
     def verify(self, local: bool = True, made: Collection[str] = ()) -> None:
         """Raise :class:`ChangedError` if the environment, k4opt's code, a file the stages read,
@@ -619,21 +635,28 @@ def plain(value: object) -> object:
     return thaw(freeze(value, "geometry", RunError))
 
 
+def _changed(
+    label: str, file: Place, then: Mapping[str, Json] | None, now: Mapping[str, Json] | None
+) -> ChangedError:
+    return ChangedError(
+        f"{label}: {file} changed after the session opened ({_described(then)} then, "
+        f"{_described(now)} now); evaluate the candidates of a problem with the same files"
+    )
+
+
 def _described(identity: Mapping[str, Json] | None) -> str:
     if identity is None:
         return "unreadable"
     return f"{identity['bytes']} bytes, SHA-256 {str(identity['sha256'])[:12]}"
 
 
-def _identity_now(file: Path, label: str) -> dict[str, Json] | None:
+def _identity_now(file: Place, label: str) -> dict[str, Json] | None:
     """The size and SHA-256 of ``file`` now, ``None`` if it is not there (or is no file): what
     changed. Raises :class:`~k4opt.execution.errors.InfrastructureLossError` where the filesystem
     fails to say (an I/O error, a stale handle, a permission that went with a token), which says
     nothing about the file, nor about the candidate being evaluated."""
     try:
-        status = os.stat(file)
-        stat = (status.st_size, status.st_mtime_ns, status.st_ctime_ns, status.st_ino)
-        return {"bytes": status.st_size, "sha256": sha256_of(file, stat)}
+        return file_identity(file)
     except OSError as exc:
         if not is_io_failure(exc):
             return None
