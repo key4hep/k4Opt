@@ -64,6 +64,7 @@ def find_events(
     found: dict[str, list[EventFile]] = {}
     if root is None:
         return found
+    directories: dict[str, list[str]] = {}
     looked: dict[tuple[tuple[Path, ...], int], list[EventFile]] = {}
     for name, sample in study.problem.samples.items():
         size = block(study.problem, name, study.statistics)
@@ -82,7 +83,7 @@ def find_events(
             continue
         written = texts(sample.stages[read].options)
         try:
-            paths = listed(written, lambda text: root / os.path.expanduser(text))
+            paths = listed(written, lambda text: root / os.path.expanduser(text), directories)
             # samples that read the same files set as many events aside: they are opened once
             key = tuple(paths), (replicate + 1) * size
             files = looked[key] = looked[key] if key in looked else find(*key)

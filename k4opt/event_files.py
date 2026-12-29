@@ -41,14 +41,15 @@ class EventFilesError(K4OptError):
 
 @dataclass(frozen=True, slots=True)
 class EventFile:
-    """A file of a sample's events: where it is, how many ``events`` it holds, and the path of the
-    ``compact`` file of the detector it was simulated with, ``None`` if it does not say. ``stat`` is
-    its :data:`~k4opt.hashing.Stat` before it was opened, by which a session tells whether the file
-    it identifies is the one that was looked into (``None``: not known)."""
+    """A file of a sample's events: where it is, how many ``events`` it holds, and the
+    ``compacts``, the paths of the compact files its runs were simulated with, each once (``None``
+    for a run that does not say). ``stat`` is its :data:`~k4opt.hashing.Stat` before it was opened,
+    by which a session tells whether the file it identifies is the one that was looked into
+    (``None``: not known)."""
 
     path: Path
     events: int
-    compact: str | None = None
+    compacts: tuple[str | None, ...] = ()
     stat: Stat | None = field(default=None, compare=False)
 
 
@@ -117,11 +118,18 @@ def settable(option: str) -> Settable:
     )
 
 
-def listed(written: Sequence[str], path: Callable[[str], Path]) -> list[Path]:
+def listed(
+    written: Sequence[str],
+    path: Callable[[str], Path],
+    directories: dict[str, list[str]] | None = None,
+) -> list[Path]:
     """The files that ``written`` (:func:`texts`) stand for, in order; ``path`` makes a path
-    absolute. Lists one directory for each pattern and opens nothing. Raises
+    absolute. Lists one directory for each pattern and opens nothing; what a directory holds is kept
+    in ``directories`` and taken from there, so that a file that is added meanwhile does not give
+    two samples of the same pattern other events. Raises
     :class:`EventFilesError` for a file or a directory that is not there, and for a pattern no file
     matches."""
+    held = {} if directories is None else directories
     found: list[Path] = []
     for text in written:
         at = path(text)
@@ -130,9 +138,12 @@ def listed(written: Sequence[str], path: Callable[[str], Path]) -> list[Path]:
                 os.stat(at)
                 found.append(at)
                 continue
+            directory = os.path.realpath(at.parent)
+            if directory not in held:
+                held[directory] = os.listdir(at.parent)
             names = sorted(
                 name
-                for name in os.listdir(at.parent)
+                for name in held[directory]
                 if fnmatch.fnmatchcase(name, at.name) and not name.startswith(".")
             )
         except OSError as exc:
@@ -160,7 +171,7 @@ def find(paths: Sequence[Path], enough: int) -> list[EventFile]:
             )
         size, mtime, ctime, inode = each["stat"]
         stat = (size, mtime, ctime, inode)
-        found.append(EventFile(path, each["events"], each["compact"], stat))
+        found.append(EventFile(path, each["events"], tuple(each["compacts"]), stat))
     if failed and len(found) < len(paths) and sum(file.events for file in found) < enough:
         raise EventFilesError(f"{paths[len(found)]} cannot be read: {failed}")
     return found
@@ -248,7 +259,7 @@ def _look(paths: Sequence[str], enough: int) -> Iterator[dict[str, Any]]:
 
 def _opened(path: str) -> dict[str, Any]:
     """How many events ``path`` holds, the first one read whole, the names of its collections, and
-    the compact file of the detector."""
+    the compact files of the detectors."""
     from podio.reading import get_reader
 
     _strict()
@@ -260,13 +271,12 @@ def _opened(path: str) -> dict[str, Any]:
     collections = [str(name) for name in events[0].getAvailableCollections()]
     for name in collections:
         len(events[0].get(name))
-    compact = None
+    compacts: dict[str | None, None] = {}  # a file merged from others has the runs of each
     for run in reader.get("runs") if "runs" in categories else ():
         # ddsim writes the list of its compact files as text: "['/path/of/CLD_o2_v07.xml']"
         named = _COMPACT.search(str(run.get_parameter("compactFile") or ""))
-        compact = None if named is None else named[0]
-        break
-    return {"events": len(events), "collections": collections, "compact": compact}
+        compacts[None if named is None else named[0]] = None
+    return {"events": len(events), "collections": collections, "compacts": list(compacts)}
 
 
 def parts(files: Sequence[EventFile], first: int, count: int) -> list[tuple[int, int, int]]:
