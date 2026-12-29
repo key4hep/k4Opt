@@ -47,6 +47,7 @@ def parsed_by_ddsim(*args: str) -> dict[str, str]:
         ({"part.keepAllParticles": True}, {"part.keepAllParticles": "True"}),
         ({"enableDetailedShowerMode": True}, {"enableDetailedShowerMode": "True"}),
         ({"geometry.enableDebugVolumes": True}, {"geometry.enableDebugVolumes": "True"}),
+        ({"crossingAngleBoost": 0.015}, {"crossingAngleBoost": "0.015"}),
         ({"action.run": ["A", "B"]}, {"action.run": "[{'name': 'A'}, {'name': 'B'}]"}),
         (
             {"meta.eventParameters": ["a/F=1", "b/I=2"]},

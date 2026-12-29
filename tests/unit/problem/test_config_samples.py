@@ -786,3 +786,13 @@ def test_samples_on_their_own_may_leave_out_what_a_problem_gives() -> None:
 def test_what_samples_on_their_own_say_is_checked(sample: dict[str, Any], message: str) -> None:
     with pytest.raises(ProblemConfigError, match=message):
         parse_samples({"a": sample})
+
+
+def test_a_crossing_angle_is_refused_for_a_particle_gun_when_the_problem_is_read(
+    doc: dict[str, Any],
+) -> None:
+    refused = "samples.gamma.simulation.crossingAngleBoost: is for samples with an event file"
+    doc["samples"]["gamma"]["simulation"]["crossingAngleBoost"] = 0.015
+    reject(doc, refused)
+    doc["samples"]["gamma"]["generation"] = {"file": "events.hepmc"}
+    parse_problem(doc)

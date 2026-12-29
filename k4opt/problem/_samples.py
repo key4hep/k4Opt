@@ -12,9 +12,10 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Any
 
-from k4opt.ddsim import check_partial_gun
+from k4opt.ddsim import check_gun_is_not_boosted, check_partial_gun
 from k4opt.frozen import FrozenMap, Json
 from k4opt.problem._fields import (
     _choice,
@@ -327,6 +328,7 @@ def _check_options(
     the study is read (:func:`k4opt.problem.domains.check_domains`), and each candidate's when it
     is evaluated."""
     for name, sample in samples.items():
+        fired = "generation" in sample.stages and sample.stages["generation"].executor == "gun"
         for stage_name, stage in sample.stages.items():
             pending = frozenset(
                 destination.option
@@ -338,6 +340,8 @@ def _check_options(
             )
             place = places[name, stage_name]
             _check_stage(stage, place, pending=pending)
+            if fired and stage.executor == "ddsim":
+                _check_stage(stage, place, partial(check_gun_is_not_boosted, pending=pending))
 
 
 def _check_stage(
