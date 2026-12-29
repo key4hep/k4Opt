@@ -6,7 +6,6 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterable, Mapping
-from dataclasses import replace
 from typing import Any
 
 import yaml
@@ -56,32 +55,17 @@ def samples_of(spec: ProblemSpec) -> tuple[list[Entry], list[Entry]]:
 
 def _entry(name: str, points: list[Sample], varied: list[str]) -> Entry:
     """The entry of the samples ``points``, whose settings ``varied`` a parameter sets."""
-    shown = [_photons(point) for point in points] if _only_photons(points) else points
-    fired = [*sorted(json.dumps(events_of(point), sort_keys=True) for point in shown), *varied]
-    unset: list[Entry] = [{"name": n, "unit": None, "values": []} for n in varied]
-    settings = _settings(shown) + unset
+    fired = [*sorted(json.dumps(events_of(point), sort_keys=True) for point in points), *varied]
+    settings = _settings(points) + [{"name": n, "unit": None, "values": []} for n in varied]
     return {
-        # follows from what is fired, so that a link holds until that changes
+        # follows from what is fired, as the seeds do, so that a link holds until that changes
         "key": f"samples/{hashlib.sha256(json.dumps(fired).encode()).hexdigest()[:10]}",
         "title": _title(name, points, settings),
         "about": _about(settings),
         "particles": next((s["values"] for s in settings if s["name"] == "particle"), []),
         "settings": settings,
-        # as the problem writes the gun: its seeds follow from that
-        "yaml": _yaml(name, points, _settings(points) + unset),
+        "yaml": _yaml(name, points, settings),
     }
-
-
-def _only_photons(points: list[Sample]) -> bool:
-    guns = [point.stages.get("generation") for point in points]
-    return all(gun is not None and gun.options.get("particle") == "gamma" for gun in guns)
-
-
-def _photons(sample: Sample) -> Sample:
-    """``sample`` with the ``momentum`` of its photons called their ``energy``, which it is."""
-    generation = sample.stages["generation"]
-    gun = {"energy" if k == "momentum" else k: v for k, v in generation.options.items()}
-    return replace(sample, stages={**sample.stages, "generation": replace(generation, options=gun)})
 
 
 def _settings(points: list[Sample]) -> list[Entry]:
