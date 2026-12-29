@@ -267,6 +267,18 @@ describe("a published run compared with k4OptHub", () => {
     expect(held(["events/a.root", "events/b.root"], two).of("same")).toEqual(
       expect.arrayContaining(["events/a.root", "events/b.root"]),
     );
+    // named twice, it is one file; one the run did not need is not recorded, nor is it new
+    const three = { ...two, "events/c.root": "4" };
+    const { of } = held(
+      ["events/a.root", "events/a.root", "events/b.root", "events/c.root"],
+      three,
+    );
+    expect(of("same")).toEqual(expect.arrayContaining(["events/a.root", "events/b.root"]));
+    expect([of("unknown"), of("added")]).toEqual([["events/c.root"], ["samples/new.txt"]]);
+    study.inputs = { [label(0)]: { sha256: "2" } };
+    const first = held("events/[ab].root", { ...two, "events/c.root": "4" });
+    expect(first.of("added")).not.toContain("events/b.root");
+    study.inputs = { [label(0)]: { sha256: "2" }, [label(1)]: { sha256: "3" } };
     // which text the second file comes from is not known: nothing is said to differ
     const mixed = held(["events/*.root", "/eos/b.root"], two);
     expect([mixed.verdict, mixed.of("removed")]).toEqual(["unknown", []]);

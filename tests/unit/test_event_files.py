@@ -112,6 +112,9 @@ def test_a_copy_that_fails_names_the_file(tmp_path: Path) -> None:
     written(bad, [3], crash=True)
     with pytest.raises(EventFilesError, match=r"bad\.root to .* failed: .* by SIGSEGV"):
         copy_events([(good, 1, 2), (bad, 0, 1)], tmp_path / "again.root")
+    full = written(tmp_path / "full.root", [1], compact="full")
+    with pytest.raises(EventFilesError, match=r"^writing .*last\.root failed: .*No space left"):
+        copy_events([(full, 0, 1)], tmp_path / "last.root")
 
 
 @pytest.mark.usefixtures("podio")

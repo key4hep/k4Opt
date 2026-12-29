@@ -66,6 +66,8 @@ SALT = "salt"
 from, with where each is, so that an id holds whatever else is installed and says nothing of
 where it is."""
 
+HOLDS_EVENTS = "holds events: identified by its SHA-256, not copied"
+"""Why a file a sample's events are read from is not kept."""
 MAX_INPUT = 100 << 20
 """The largest input a study keeps a copy of; a larger one is identified and located only."""
 MAX_KEPT = 100 << 20
@@ -742,7 +744,9 @@ def keep_inputs(
             sha256 = identity.removeprefix(_SHA256)
             entry["commitment"] = commitment(salt, sha256)
         if path in events:
-            entry["why"] = "holds events: identified by its SHA-256, not copied"
+            entry["why"] = HOLDS_EVENTS
+            with contextlib.suppress(OSError):
+                entry["bytes"] = os.stat(path).st_size
         elif identity.startswith(_SHA256):
             problem = _copy(store, path, sha256, entry)
             if problem is not None:
@@ -842,6 +846,7 @@ def keep_used(
 
 __all__ = [
     "DIRECTORY",
+    "HOLDS_EVENTS",
     "INPUTS",
     "MAX_INPUT",
     "MAX_KEPT",

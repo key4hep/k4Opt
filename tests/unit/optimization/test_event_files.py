@@ -30,6 +30,7 @@ from k4opt.optimization._evaluate import preview
 from k4opt.problem import CandidateError, parse_problem
 from k4opt.record import RecordError
 from k4opt.record.read import check_summary
+from k4opt.software import readiness
 from k4opt.software.readiness import requirements
 from tests.support import stack
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
@@ -264,15 +265,27 @@ def test_a_run_that_does_not_say_its_detector_hides_no_other_warning(workspace: 
     assert "was simulated with /s/geometry/" in str(said)
 
 
-def test_the_files_of_events_are_identified_and_not_kept(workspace: Path, tmp_path: Path) -> None:
+def test_the_files_of_events_are_identified_and_not_kept(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     path = study(workspace, optimization=OPTIMIZATION | {"objectives": [SCORE]})
     said: list[str] = []
     optimize(load_study(path), tmp_path / "s", trials=1, warn=said.append)
-    identity = json.loads((tmp_path / "s/study.json").read_text())
-    needed = requirements(tmp_path / "s", identity).requirements
-    checks = [check for each in needed for check in each.checks if "holds events" in check.how]
-    assert [check.state for check in checks] == ["available"]
     assert not [warning for warning in said if "not kept" in warning]
+    identity = json.loads((tmp_path / "s/study.json").read_text())
+    file = workspace / "events" / "zbb_0.root"
+
+    def check() -> tuple[str, str]:
+        needed = requirements(tmp_path / "s", identity).requirements
+        (found,) = [c for each in needed for c in each.checks if "holds events" in c.how]
+        return found.state, found.how
+
+    monkeypatch.setattr(readiness, "identity", lambda path: pytest.fail(f"{path} was read"))
+    assert check()[0] == "not-checked" and "was not read again" in check()[1]
+    file.write_text(file.read_text() + " ")
+    assert check()[0] == "gone" and "changed" in check()[1]
+    file.unlink()
+    assert check()[0] == "gone" and "went" in check()[1]
 
 
 def test_a_file_that_cannot_be_read_stops_a_study_before_it_starts(
