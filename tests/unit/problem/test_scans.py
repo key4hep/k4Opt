@@ -244,7 +244,7 @@ def _shower(**changes: Any) -> Callable[[dict[str, Any]], None]:
             lambda d: d["evaluators"].update(
                 fit={"inputs": {"one": {"sample": "photons", "evaluator": SHOWER}}}
             ),
-            "evaluators.fit.inputs.one.sample: 'photons' stands for 2 samples; name one of "
+            "evaluators.fit.inputs.one.sample: 'photons' is a scan; name one of its samples "
             "photons_10gev, photons_45p6gev, or list it under samples:",
         ),
     ],
