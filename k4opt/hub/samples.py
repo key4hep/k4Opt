@@ -92,10 +92,12 @@ def _settings(points: list[Sample]) -> list[Entry]:
 
 
 def _title(name: str, points: list[Sample], settings: list[Entry]) -> str:
-    """``Photons, 1–150 GeV``; what its author calls it for events of a file."""
+    """``Photons, 1–150 GeV``; what its author calls it for events of a file, or if a
+    parameter sets the particle."""
     given = {setting["name"]: setting for setting in settings if setting["values"]}
     if "particle" not in given:
-        return points[0].title or name
+        title = points[0].title or name
+        return title if len(points) == 1 else title.rpartition(" (")[0] or name  # not one point's
     words = [_PARTICLES.get(particle, particle) for particle in given["particle"]["values"]]
     if len(words) > 4:
         words = [*words[:3], f"{len(words) - 3} more"]

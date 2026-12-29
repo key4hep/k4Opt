@@ -45,6 +45,12 @@ export const parameterName = (parameter: Parameter) =>
 export const particlesOf = (samples: Samples[]) =>
   distinct(samples.flatMap(({ particles }) => particles.map(symbolOf)));
 
+/** `π⁰ (pi0)`; `K⁰ (kaon0L)`, whose name says which; the name alone of one without a symbol. */
+export function particleText(name: string): string {
+  const symbol = symbolOf(name);
+  return symbol === name ? name : `${symbol.split("_")[0]} (${name})`;
+}
+
 /** The question a text ends with, which its first sentences lead to. */
 export const closingQuestion = (text: string) =>
   /(?:^|[.!?]\s+)([^.!?]*(?:\.\d[^.!?]*)*\?)$/.exec(text)?.[1] ?? text;

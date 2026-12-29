@@ -9,7 +9,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { symbolOf } from "../catalog/particles";
 import { writeAsked } from "../catalog/search";
 import { listed } from "../catalog/words";
 import { tokensOf, wordsOf } from "../code";
@@ -51,6 +50,7 @@ import {
   KINDS,
   metricName,
   parameterName,
+  particleText,
   problemsOf,
   reachText,
   unitText,
@@ -1052,12 +1052,6 @@ function SamplesPage({ hub, samples }: { hub: Hub; samples: Samples }) {
       </aside>
     </div>
   );
-}
-
-/** `π⁰ (pi0)`; `K⁰ (kaon0L)`, whose name says which; the name alone of one without a symbol. */
-function particleText(name: string): string {
-  const [symbol] = symbolOf(name).split("_");
-  return symbol === name ? name : `${symbol} (${name})`;
 }
 
 /** `1, 2, 5 GeV`, `10–25, 90°`, `(0, 0, 100) mm`. */
