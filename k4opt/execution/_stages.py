@@ -297,31 +297,25 @@ def _copy_events(
     (name,) = context.leaves()
     assert workdir is not None  # a stage that writes files has one
     files = _event_files(context, context.stages[name])
-    read = {key: readable_identity(path) for key, path in files.items()}
-    _all_there(name, {key: files[key] for key, identity in read.items() if not identity})
-    provenance: dict[str, Json] = {}
-    parts = []
-    for index, first, stop in context.read_from(name):
-        path = files[f"files[{index}]"]
-        parts.append((path, first, stop))
-        identity = read[f"files[{index}]"] or {}
-        # its events first to stop - 1, counted from 0
-        provenance[f"files[{index}]"] = {"path": str(path), **identity, "events": (first, stop)}
-    provenance = {"files": provenance}
+    read: dict[str, Json] = {}
+    parts = [
+        (files[f"files[{index}]"], first, stop) for index, first, stop in context.read_from(name)
+    ]
     output = workdir / "events.edm4hep.root"
     try:
         workdir.mkdir(parents=True)
         memory = event_files.copy_events(parts, output)
+        for (label, path), (_, first, stop) in zip(files.items(), parts, strict=True):
+            # what it is now it was while it was read, if it is the file the session identified,
+            # which the session checks; its events are first to stop - 1, counted from 0
+            identity = readable_identity(path) or {}
+            read[label] = {"path": str(path), **identity, "events": (first, stop)}
     except (OSError, event_files.EventFilesError) as exc:
         # each file was read before the study began, and every candidate needs these events: the
         # study stops
-        return StageOutcome(
-            provenance=provenance,
-            error=f"its events could not be copied: {exc}",
-            infrastructure=True,
-        )
+        return StageOutcome(error=f"its events could not be copied: {exc}", infrastructure=True)
     return StageOutcome(
-        {stage_output(name): output}, provenance=provenance, peak_memory_bytes=memory
+        {stage_output(name): output}, provenance={"files": read}, peak_memory_bytes=memory
     )
 
 

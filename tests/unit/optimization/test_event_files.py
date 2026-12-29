@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 import yaml
 
+from k4opt import event_files
 from k4opt.cli import main
 from k4opt.execution import RunError, _where
 from k4opt.optimization import OptimizationError, evaluate, load_results, load_study, optimize
@@ -23,6 +24,7 @@ from k4opt.optimization._evaluate import preview
 from k4opt.problem import CandidateError, parse_problem
 from k4opt.record import RecordError
 from k4opt.record.read import check_summary
+from k4opt.software.readiness import requirements
 from tests.support import stack
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 
@@ -355,7 +357,7 @@ def test_the_command_line_finds_the_events_and_names_a_file_that_is_not_there(
     shutil.rmtree(workspace / "events")
     assert main([*argv, str(tmp_path / "b")], stdout=said, stderr=said) == 1
     assert "samples.zbb.simulation.files: " in said.getvalue()
-    assert "events: No such file or directory" in said.getvalue()
+    assert "events/: No such file or directory" in said.getvalue()
 
 
 def test_events_of_a_server_are_those_of_its_files(
@@ -374,3 +376,41 @@ def test_events_of_a_server_are_those_of_its_files(
     write(workspace / "events" / "zbb_0.root", 50, 4, compact=MINI_COMPACT)
     with pytest.raises(OptimizationError, match=r"zbb_0\.root is not the file"):
         optimize(load_study(path), output, resume=True)
+
+
+def test_trials_need_no_server_once_their_events_are_copied(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    down = tmp_path / "down"
+    monkeypatch.setenv("PYTEST_FAKE_XRDFS_DOWN", str(down))
+    # the first trial's evaluator takes the server down
+    stop = f"        open({str(down)!r}, 'w').close()\n"
+    text = EVALUATOR.replace("        cells", stop + "        cells")
+    (workspace / "which.py").write_text(text)
+    edit(workspace, zbb={"files": f"root://there/{workspace}/events/zbb_*.root"})
+    path = study(workspace, optimization=OPTIMIZATION | {"objectives": [SCORE]})
+    said: list[str] = []
+    optimize(load_study(path), tmp_path / "s", warn=said.append)
+    assert down.exists()
+    assert [measured(summary(tmp_path / f"s/trial-00000{i}")) for i in range(3)] == [(0, 2, 3)] * 3
+    # its files are not copied for a rerun, which is no reason to warn, nor are they gone
+    assert not [warning for warning in said if "not kept" in warning]
+    identity = json.loads((tmp_path / "s/study.json").read_text())
+    needed = requirements(tmp_path / "s", identity).requirements
+    states = {check.state for each in needed for check in each.checks if "root:" in check.how}
+    assert states == {"not-checked"}
+
+
+def test_a_file_of_a_server_that_changes_before_its_events_are_copied_stops_the_study(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    copy = event_files.copy_events
+
+    def late(files: Any, output: Path) -> Any:
+        write(workspace / "events" / "zbb_0.root", 50, 4, compact=MINI_COMPACT)
+        return copy(files, output)
+
+    monkeypatch.setattr(event_files, "copy_events", late)
+    edit(workspace, zbb={"files": f"root://there/{workspace}/events/zbb_*.root"})
+    with pytest.raises(RunError, match=r"files\[0\]: root://.* changed after the session opened"):
+        evaluate(load_study(study(workspace)), tmp_path / "a")

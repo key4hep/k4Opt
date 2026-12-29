@@ -25,7 +25,7 @@ from typing import Any
 from k4opt import xrootd
 from k4opt.errors import K4OptError
 from k4opt.frozen import Json
-from k4opt.program import ProgramError, Settable, ended, peak
+from k4opt.program import ProgramError, Settable, crashed, ended, peak
 from k4opt.xrootd import Place
 
 FILES = "files"
@@ -97,6 +97,8 @@ def _wrong(text: object) -> str | None:
             f"{text!r}: a pattern stands for files of one directory; list a pattern for each "
             "directory"
         )
+    if xrootd.is_url(text) and name.endswith(".sio"):
+        return f"{text!r}: podio reads only .root files from a server; copy it here first"
     if not name.endswith(SUFFIXES):
         hint = (
             "; a generator file is the generation's: generation: {file: ...}"
@@ -126,7 +128,8 @@ def listed(written: Sequence[str], path: Callable[[str], Path]) -> list[Place]:
     for text in written:
         remote = xrootd.is_url(text)
         at = text if remote else str(path(text))
-        directory, pattern = os.path.split(at)
+        pattern = os.path.basename(at)
+        directory = at.removesuffix(pattern)
         try:
             if not _PATTERN.search(pattern):
                 xrootd.version(at) if remote else os.stat(at)
@@ -141,7 +144,11 @@ def listed(written: Sequence[str], path: Callable[[str], Path]) -> list[Place]:
             raise EventFilesError(f"{exc.filename or at}: {exc.strerror or exc}") from None
         if not names:
             raise EventFilesError(f"no file matches {at}")
-        found += (f"{directory}/{n}" if remote else Path(directory, n) for n in names)
+        for name in names:
+            file = directory + name
+            if remote and (problem := xrootd.wrong(file)) is not None:
+                raise EventFilesError(f"{file}: {problem}")
+            found.append(file if remote else Path(file))
     return list(dict.fromkeys(found))
 
 
@@ -204,7 +211,7 @@ def _apart(
             errors="replace",
             check=False,
             env={
-                **os.environ,
+                **xrootd.environment(),
                 "PYTHONPATH": os.pathsep.join(filter(None, sys.path)),
                 "PYTHONSAFEPATH": "1",  # not what the current directory holds
             },
@@ -220,7 +227,9 @@ def _apart(
         return said, None
     lines = [line for line in done.stderr.splitlines() if line.strip()]
     # what ROOT could not do is said first; what Python could not do, last
-    last = lines[-1] if lines and done.returncode > 0 else _CRASHED
+    last = lines[-1] if lines else "it said nothing"
+    if done.returncode < 0 and crashed(done.returncode):
+        last = _CRASHED
     why = next((line for line in lines if line.startswith("Error in")), last)
     return said, f"podio {ended(done.returncode)} ({why})"
 

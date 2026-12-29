@@ -3,7 +3,9 @@ which events of them."""
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -31,6 +33,9 @@ COMPACT = "/cvmfs/somewhere/ALLEGRO_o1_v03.xml"
         ("a/*/b.root", "a pattern stands for files of one directory"),
         ("https://cern.ch/a.root", "must be a path or a root:// URL"),
         ("root://eospublic.cern.ch/eos/a.root", "must be root://SERVER//PATH, with two slashes"),
+        ("root://me:word@eospublic.cern.ch//eos/a.root", "takes no user name; log in"),
+        ("root://eospublic.cern.ch//eos/a_?.root", r"takes no space, \? or #"),
+        ("root://eospublic.cern.ch//eos/a.sio", "podio reads only .root files from a server"),
         ("root://eospublic.cern.ch//eos/*/a.root", "a pattern stands for files of one directory"),
         ("root://eospublic.cern.ch//eos/a", "is no EDM4hep file"),
     ],
@@ -138,12 +143,35 @@ def test_a_pattern_of_a_server_stands_for_its_files(tmp_path: Path) -> None:
     for url, message in (
         (f"{at}/c.root", "c.root: No such file or directory"),
         (f"{at}/c_*.root", "no file matches root://there//"),
-        ("root://there//none/*.root", "root://there//none: No such file or directory"),
+        ("root://there//none/*.root", "root://there//none/: No such file or directory"),
         (f"root://gone/{tmp_path}/b_1.root", r"b_1.root: \[FATAL\] Connection error"),
     ):
         with pytest.raises(EventFilesError, match=message):
             listed([url], Path)
     assert hashing.file_identity(found[1]) == hashing.file_identity(files[0])
+
+
+@pytest.mark.usefixtures("podio")
+def test_a_server_s_file_replaced_by_one_of_the_same_size_and_time_is_another(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "a.root").write_text("one")
+    url, before = f"root://there/{tmp_path}/a.root", (tmp_path / "a.root").stat()
+    first = hashing.file_identity(url)
+    (tmp_path / "b.root").write_text("two")
+    os.utime(tmp_path / "b.root", ns=(before.st_atime_ns, before.st_mtime_ns))
+    (tmp_path / "b.root").replace(tmp_path / "a.root")  # as rsync and cp -p do
+    assert hashing.file_identity(url) != first
+
+
+def test_a_program_that_says_much_on_its_way_is_read_to_the_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # as xrdcp does with XRD_LOGLEVEL=Dump, more than a pipe holds
+    (tmp_path / "xrdcp").write_text("#!/bin/bash\nhead -c 300000 /dev/zero >&2\necho -n abc\n")
+    (tmp_path / "xrdcp").chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+    assert xrootd.sha256("root://there//a.root") == hashlib.sha256(b"abc").hexdigest()
 
 
 def test_a_stack_without_xrootd_is_named(monkeypatch: pytest.MonkeyPatch) -> None:

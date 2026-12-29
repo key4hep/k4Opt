@@ -49,6 +49,7 @@ from k4opt.software.keep import (
     known_salt,
 )
 from k4opt.software.observe import _LISTED, identity
+from k4opt.xrootd import is_url
 
 type Kind = Literal[
     "base", "package", "code", "environment", "steering", "geometry", "input", "k4opt", "evaluator"
@@ -1073,6 +1074,8 @@ def _input(index: int, entry: Mapping[str, Any], store: Store, at: str) -> Requi
         check = Check(
             at, "not-checked", f"not kept ({entry.get('why')}); what it gave is not known"
         )
+    elif is_url(path):  # to say more would read it whole
+        check = Check(at, "not-checked", f"not kept ({entry.get('why')}); {path} was not looked at")
     elif (now := _identity_now(path))[1] is not None:
         check = Check(at, "not-checked", f"not kept ({entry.get('why')}); {now[1]}")
     elif now[0] == then:

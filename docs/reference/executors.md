@@ -119,7 +119,9 @@ and `[...]` work in the file name, not in the directory. The sample has no earli
 in the shared `stages`. A sample with `simulation: {files: ...}` can have a `reconstruction` that k4run runs.
 
 **Files of a server.** Where EOS is not mounted, write the URL of the files, with two slashes after the server:
-`root://eospublic.cern.ch//eos/.../zbb/*.root`. If they are not public, get a Kerberos ticket first (`kinit`).
+`root://eospublic.cern.ch//eos/.../zbb/*.root`. `*` and `[...]` work in the file name, `?` does not. If the files
+are not public, get a Kerberos ticket first (`kinit`). A study needs the server when it starts and until each level
+has its copy of the events.
 
 **Which events are read.** The files count as one list of events: in the order you list them, and by name within
 a pattern (`zbb_10.root` comes before `zbb_2.root`). With `events: {zbb: 1000}`:

@@ -1470,12 +1470,19 @@ class EvaluationSession:
         attributes the session resolved, to the values the candidate's configuration gives them,
         and that the references only the candidate's geometry names read what they read for the
         candidates already recorded; that a stage prepared with values in its files set them where
-        the session found them, in the files it identified. A geometry that was not made (it ran
+        the session found them, in the files it identified; that a stage that copied its events
+        read them from the files the session identified. A geometry that was not made (it ran
         out of time, its worker died) has none to check, nor a stage that was not prepared."""
-        if result.id.kind is Kind.STAGE and "edits" in result.provenance:
+        if result.id.kind is Kind.STAGE:
             assert run.prepared is not None
+            assert result.id.sample is not None
+            made = result.provenance
+            source = from_files(self._baseline.spec.samples[result.id.sample])
             try:
-                self._baseline.check_edits(result, run.prepared.configuration)
+                if "edits" in made:
+                    self._baseline.check_edits(result, run.prepared.configuration)
+                elif result.id.name == source and "files" in made and REUSED not in made:
+                    self._baseline.check_copied(result)
             except RunError as exc:
                 run_dir = run.workspace.root
                 raise type(exc)(f"{exc} (the candidate in {run_dir} was not recorded)") from None

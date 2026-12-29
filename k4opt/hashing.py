@@ -6,7 +6,7 @@ this process took (:func:`known`) can be handed to another process on the same m
 (:func:`learn`), so that a worker does not read again what its coordinator already read.
 
 A file may also be one of an XRootD server, given by its URL (:mod:`k4opt.xrootd`): its version is
-told by its size and time alone.
+told by what the server says of the same.
 
 Shared by the components that identify files: the execution (what a candidate reads and makes)
 and the software (what a local build installed).
@@ -49,8 +49,7 @@ def stat_of(path: str | os.PathLike[str], strict: bool = False) -> Stat | None:
 
 def _stat(name: str) -> Stat:
     if xrootd.is_url(name):
-        size, changed = xrootd.version(name)
-        return (size, changed, 0, 0)
+        return xrootd.version(name)
     status = os.stat(name)
     return (status.st_size, status.st_mtime_ns, status.st_ctime_ns, status.st_ino)
 

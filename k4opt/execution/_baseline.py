@@ -46,7 +46,7 @@ from k4opt.revision import code_identity, code_unchanged, stage_fingerprint
 from k4opt.software import Build, Footprint, Software, SoftwareError, System, compared_variables
 from k4opt.software.observe import changed_inputs, changes, load
 from k4opt.usercode import changed_code, source_of
-from k4opt.xrootd import Place
+from k4opt.xrootd import Place, is_url
 
 
 def check_code() -> None:
@@ -333,14 +333,29 @@ class Baseline:
                 f"{sources!r}"
             )
 
+    def check_copied(self, stage: TaskResult) -> None:
+        """Raise :class:`ChangedError` unless the files a stage copied its events of (``files``)
+        are those the session identified."""
+        files = stage.provenance.get("files")
+        assert isinstance(files, Mapping)
+        for name, read in files.items():
+            label = f"samples.{stage.id.sample}.{stage.id.name}.{name}"
+            file, opened = self.files[label]
+            assert isinstance(read, Mapping)
+            now = {key: read[key] for key in ("bytes", "sha256")} if "sha256" in read else None
+            if now != opened:
+                raise _changed(label, file, opened, now)
+
     def verify_inputs(self) -> None:
         """Raise :class:`ChangedError` if a file the stages read is not the file it was when the
         session opened: other bytes, or now readable or unreadable, or if the directories the
         problem names (a reconstruction's job and data) no longer hold the files they held, a
         file added as much as one removed. A file is hashed again only when its size, times or
-        inode changed. A filesystem that cannot say (:func:`k4opt.errors.is_io_failure`) raises
-        its :class:`OSError`, or the :class:`~k4opt.execution.errors.InfrastructureLossError` it
-        stands for: nothing is known to have changed."""
+        inode changed, and one on a server is not looked at: its events are read from the
+        study's copy (:meth:`check_copied`). A filesystem that cannot say
+        (:func:`k4opt.errors.is_io_failure`) raises its :class:`OSError`, or the
+        :class:`~k4opt.execution.errors.InfrastructureLossError` it stands for: nothing is known
+        to have changed."""
         if self._listed is not None:
             try:
                 now_listed = self._listed()
@@ -362,15 +377,13 @@ class Baseline:
                     "problem with the same files"
                 )
         for label, (file, opened) in self.files.items():
+            if is_url(file):
+                continue
             # not there when the session opened: one there now changed (a filesystem that
             # cannot say raises, which is no change)
             now = readable_identity(file) if opened is None else _identity_now(file, label)
             if now != opened:
-                raise ChangedError(
-                    f"{label}: {file} changed after the session opened ({_described(opened)} "
-                    f"then, {_described(now)} now); evaluate the candidates of a problem with the "
-                    "same files"
-                )
+                raise _changed(label, file, opened, now)
 
     def verify(self, local: bool = True, made: Collection[str] = ()) -> None:
         """Raise :class:`ChangedError` if the environment, k4opt's code, a file the stages read,
@@ -618,6 +631,15 @@ def candidate_added(geometry: TaskResult) -> dict[str, str]:
 def plain(value: object) -> object:
     """``value`` as plain JSON data, as a record holds it."""
     return thaw(freeze(value, "geometry", RunError))
+
+
+def _changed(
+    label: str, file: Place, then: Mapping[str, Json] | None, now: Mapping[str, Json] | None
+) -> ChangedError:
+    return ChangedError(
+        f"{label}: {file} changed after the session opened ({_described(then)} then, "
+        f"{_described(now)} now); evaluate the candidates of a problem with the same files"
+    )
 
 
 def _described(identity: Mapping[str, Json] | None) -> str:

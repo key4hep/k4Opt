@@ -13,6 +13,8 @@ import hashlib
 import os
 import re
 import subprocess
+import tempfile
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -38,18 +40,39 @@ def wrong(url: str) -> str | None:
     """Why ``url`` names no file of a server, ``None`` if it may."""
     if _URL.fullmatch(url):
         return None
-    return f"{url!r} must be root://SERVER//PATH, with two slashes before the path, no ? or #"
+    # neither quotes the URL, which may hold a password or a token
+    if "@" in url.removeprefix(SCHEME).partition("/")[0]:
+        return f"a {SCHEME} URL takes no user name; log in before you start k4opt, as with kinit"
+    if re.search(r"[\s?#]", url):
+        return f"a {SCHEME} URL takes no space, ? or #"
+    return f"{url!r} must be {SCHEME}SERVER//PATH, with two slashes before the path"
 
 
-def version(url: str) -> tuple[int, int]:
-    """The size and the time of the last change of the file at ``url``."""
+def environment() -> dict[str, str]:
+    """The environment of a program that reads from a server."""
+    return {**_PATIENCE, **os.environ}
+
+
+def version(url: str) -> tuple[int, int, int, int]:
+    """What tells the file at ``url`` apart from a rewritten one: its size, the time its content
+    changed, the time anything of it did, and its number on the server, the last two 0 if the
+    server does not say."""
     server, path = _split(url)
     said = _run("xrdfs", server, "stat", path, url=url).decode()
     held = dict(re.findall(r"^(\w+):\s+(.*?)\s*$", said, re.MULTILINE))
     if "IsDir" in held.get("Flags", ""):
         raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), url)
-    changed = datetime.strptime(held["MTime"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
-    return int(held["Size"]), int(changed.timestamp())
+    number = held.get("Id", "")
+    return (
+        int(held["Size"]),
+        _seconds(held["MTime"]),
+        _seconds(held["CTime"]) if "CTime" in held else 0,
+        int(number) if number.isdecimal() else 0,
+    )
+
+
+def _seconds(said: str) -> int:
+    return int(datetime.strptime(said, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC).timestamp())
 
 
 def names(url: str) -> list[str]:
@@ -62,11 +85,8 @@ def names(url: str) -> list[str]:
 def sha256(url: str) -> str:
     """The SHA-256 of the file at ``url``, which is read whole and kept nowhere."""
     digest = hashlib.sha256()
-    with _started("xrdcp", "--silent", url, "-", url=url) as process:
-        assert process.stdout is not None
-        while block := process.stdout.read(1 << 20):
-            digest.update(block)
-        _finish(process, url)
+    for block in _said("xrdcp", "--silent", url, "-", url=url):
+        digest.update(block)
     return digest.hexdigest()
 
 
@@ -78,32 +98,30 @@ def _split(url: str) -> tuple[str, str]:
 
 
 def _run(*argv: str, url: str) -> bytes:
-    with _started(*argv, url=url) as process:
-        assert process.stdout is not None
-        said = process.stdout.read()
-        _finish(process, url)
-    return said
+    return b"".join(_said(*argv, url=url))
 
 
-def _started(*argv: str, url: str) -> subprocess.Popen[bytes]:
-    environment = {**_PATIENCE, **os.environ}
-    try:
-        return subprocess.Popen(
-            argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment
-        )
-    except OSError as exc:
-        missing = (
-            f"{argv[0]} cannot be started ({exc.strerror}); is the Key4hep environment set up?"
-        )
-        raise OSError(errno.EIO, missing, url) from None
-
-
-def _finish(process: subprocess.Popen[bytes], url: str) -> None:
-    """Raise the :class:`OSError` that a ``process`` that failed over ``url`` stands for."""
-    assert process.stderr is not None
-    lines = process.stderr.read().decode(errors="replace").split("\n")
-    if process.wait() == 0:
-        return
+def _said(*argv: str, url: str) -> Iterator[bytes]:
+    """What the program ``argv`` writes, in blocks. Raises the :class:`OSError` that its failure
+    over ``url`` stands for, once it ended."""
+    with tempfile.TemporaryFile() as errors:  # no pipe: one nobody reads yet would stop it
+        try:
+            process = subprocess.Popen(
+                argv, stdout=subprocess.PIPE, stderr=errors, env=environment()
+            )
+        except OSError as exc:
+            missing = (
+                f"{argv[0]} cannot be started ({exc.strerror}); is the Key4hep environment set up?"
+            )
+            raise OSError(errno.EIO, missing, url) from None
+        with process:
+            assert process.stdout is not None
+            while block := process.stdout.read(1 << 20):
+                yield block
+        if process.returncode == 0:
+            return
+        errors.seek(0)
+        lines = errors.read().decode(errors="replace").split("\n")
     said = " ".join(line.strip() for line in lines if line.strip())
     code = _CODE.search(said)
     number = _ERRORS.get(code[1]) if code else None
