@@ -1279,7 +1279,7 @@ def test_a_threshold_alone_is_evaluated_on_events_that_exist_already(
             seen.append(self.threshold)
             return super().evaluate()
 
-    held = {"gamma": [EventFile(events_file, 3, Path(MINI_COMPACT).name)]}
+    held = {"gamma": [EventFile(events_file, 3, (Path(MINI_COMPACT).name,))]}
     with EvaluationSession.open(
         problem_file, {"test.cell_count": Thresholded}, event_files=held
     ) as session:
