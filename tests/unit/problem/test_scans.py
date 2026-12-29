@@ -206,6 +206,10 @@ def _shower(**changes: Any) -> Callable[[dict[str, Any]], None]:
             "samples.photons.generation.energy: for several, write {values: [...], unit: ...}",
         ),
         (
+            lambda d: gun(d).update(vertex=[0, 0, 10]),
+            "samples.photons.generation.vertex: write {value: [x, y, z], unit: ...}",
+        ),
+        (
             lambda d: gun(d).update(particle=["gamma", "e-"]),
             "samples.photons.generation.particle: for several, write {values: [...]}",
         ),
