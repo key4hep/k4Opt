@@ -139,15 +139,22 @@ def with_files(identity: Mapping[str, Any], files: Mapping[str, int]) -> dict[st
 
 
 def measured(
-    identity: Mapping[str, Any], candidate: Mapping[str, Any], files: Mapping[str, int]
+    identity: Mapping[str, Any],
+    candidate: Mapping[str, Any],
+    replicate: int,
+    events: Mapping[str, int],
+    files: Mapping[str, int],
 ) -> str:
     """SHA-256 of the values of ``candidate`` and what it is measured by, in ``identity``: the
     :func:`compared` parts but for the software, k4opt's code and the statistics, with as many
-    event files as the study read (``files``). A check of a trial must have the study's."""
+    event files as the study read (``files``); and of what keeps a check off the events of the
+    study: the ``replicate`` it is, and the ``events`` the study used of each file sample. A check
+    of a trial must have the study's."""
     parts = compared(with_files(identity, files))
     kept = {k: v for k, v in parts.items() if k not in ("software", "k4opt", "statistics")}
     # a record read is frozen
-    plain = thaw(freeze({**kept, "candidate": candidate}, "a check", OptimizationError))
+    new = {"candidate": candidate, "replicate": replicate, "events": events}
+    plain = thaw(freeze({**kept, **new}, "a check", OptimizationError))
     text = json.dumps(plain, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode()).hexdigest()
 

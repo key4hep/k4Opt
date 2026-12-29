@@ -693,6 +693,10 @@ def test_a_check_on_another_stack_is_warned_of(
     preview(study, implementations=classes, warn=said.append)
     assert not any("the study" in warning for warning in said)
     assert study.check is not None
+    # replicate 1 is that of the outer trials: the check would have their seeds
+    again = replace(study, check=replace(study.check, replicate=1))
+    with pytest.raises(OptimizationError, match=r"what is in check:, .* changed since"):
+        evaluate(again, tmp_path / "again", implementations=classes)
     moved = replace(study, check=replace(study.check, software="0" * 64, k4opt="0" * 64))
     evaluate(moved, tmp_path / "e", implementations=classes, warn=said.append)
     assert "another software stack" in str(said) and "k4opt's code changed" in str(said)

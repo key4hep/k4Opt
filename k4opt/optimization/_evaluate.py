@@ -175,11 +175,12 @@ def _check_measured(
     if check is None:
         return
     identity = session.identity()
-    if measured(identity, candidate, check.files) != check.measured:
+    held = measured(identity, candidate, check.replicate, check.events, check.files)
+    if held != check.measured:
         raise OptimizationError(
-            "this would not check the trial: the values in fixed:, the problem, its geometry, its "
-            "files or its evaluators changed since k4opt study check wrote the file; write it "
-            "again, or take check: out to evaluate something else"
+            "this would not check the trial: the values in fixed:, what is in check:, the problem, "
+            "its geometry, its files or its evaluators changed since k4opt study check wrote the "
+            "file; write it again, or take check: out to evaluate something else"
             + (OTHER_STACK if ran_on(identity)[0] != check.software else "")
         )
     if warn is not None:

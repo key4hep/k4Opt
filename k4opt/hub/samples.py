@@ -17,6 +17,7 @@ from k4opt.problem import (
     StageDestination,
     default_executor,
     events_of,
+    scanned,
     settings_of,
 )
 from k4opt.problem.statistics import from_files
@@ -168,9 +169,11 @@ def _yaml(name: str, points: list[Sample], settings: list[Entry]) -> str:
     if len(points) > 1 or name != points[0].name:
         data.pop("title", None)  # that of one point
         gun = data["generation"]
+        # one of a single value too: it is part of the names of the samples
+        varying = scanned(name, {each.name: each.stages["generation"].options for each in points})
         for setting in settings:
             key, values = setting["name"], setting["values"]
-            if len(values) < 2:
+            if key not in varying:
                 continue
             if key in ("theta", "phi"):
                 gun["direction"][key] = {"values": values}

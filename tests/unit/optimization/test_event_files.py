@@ -182,6 +182,14 @@ def test_the_levels_of_a_study_and_its_check_read_other_events(
     assert (stated["events"], stated["files"]) == ({"zbb": 3}, {"zbb": 2})
     evaluate(load_study(check), tmp_path / "c")
     assert measured(summary(tmp_path / "c")) == (6, 8, 3)
+    # nothing in check: that would let it read events of the study
+    for changed, fewer in (({"replicate": 1}, 3), ({"events": {"zbb": 1}}, 1), ({"events": {}}, 1)):
+        edited = yaml.safe_load(check.read_text()) | {"events": {"zbb": fewer}}
+        (workspace / "edited.yaml").write_text(
+            yaml.safe_dump(edited | {"check": edited["check"] | changed})
+        )
+        with pytest.raises(OptimizationError, match=r"what is in check:, .* changed since"):
+            evaluate(load_study(workspace / "edited.yaml"), tmp_path / "edited")
     # with more events, it reads on in files the study never opened
     larger = yaml.safe_load(check.read_text()) | {"events": {"zbb": 4}}
     check.write_text(yaml.safe_dump(larger))

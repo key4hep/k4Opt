@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from itertools import product
+from itertools import chain, combinations, product
 from typing import Any
 
 from k4opt.frozen import thaw
@@ -90,6 +90,21 @@ def settings_of(generation: Mapping[str, Any]) -> dict[str, tuple[Any, str | Non
         if value is not None:
             found[setting[-1]] = (thaw(value), None if setting == ("particle",) else unit)
     return found
+
+
+def scanned(name: str, guns: Mapping[str, Mapping[str, Any]]) -> tuple[str, ...]:
+    """The settings of the particle gun that the sample ``name`` gives ``values``, of the
+    ``generation`` of each of its points by the point's name, which says them: also one of a
+    single value. None for a sample without ``values``."""
+    settings = {point: settings_of(gun) for point, gun in guns.items()}
+    first = next(iter(settings.values()))
+    for chosen in chain.from_iterable(combinations(first, n) for n in range(len(first) + 1)):
+        if all(
+            point == "_".join([name, *(_spelled(*held[setting]) for setting in chosen)])
+            for point, held in settings.items()
+        ):
+            return chosen
+    raise ValueError(f"{', '.join(guns)} are no points of {name}")
 
 
 def _choices(
