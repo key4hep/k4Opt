@@ -7,6 +7,8 @@ const hub = json("../tests/hub.json");
 const PROBLEM = "problems/cld-ecal-granularity.yaml";
 const PHOTON = "evaluators/calo_photon.py:CaloPhoton";
 const PI0 = "evaluators/pfo_pi0.py:PfoPi0";
+/** The key of the neutral pions. */
+const SAMPLES = hub.samples.find(({ title }: { title: string }) => title.includes("pions")).key;
 
 const problems: string[] = [];
 const asked: string[] = [];
@@ -90,7 +92,7 @@ test("a tab for each kind, and one search for all", async ({ page }) => {
   await expect(row(page, PHOTON)).toBeVisible();
   await expect(tab(page, "All")).toHaveAttribute("aria-current", "page");
   await search(page).fill("π⁰");
-  await expect(row(page, "samples/pi0.yaml")).toBeVisible();
+  await expect(row(page, SAMPLES)).toBeVisible();
   await search(page).fill("no such thing");
   await expect(rows(page)).toHaveCount(0);
   await page.getByRole("button", { name: "Clear search" }).click();
@@ -417,9 +419,11 @@ test("where the browser does not copy, the text is marked to be copied by hand",
   await page.getByText("Source code").click();
   await page.locator(".hub-folds .hub-code").first().getByRole("button", { name: "Copy" }).click();
   expect(await marked()).toBe(hub.files["evaluators/calo_photon.py"].text.trim());
-  await page.goto("./?hub=samples/pi0.yaml");
+  await page.goto(`./?hub=${SAMPLES}`);
   await page.getByRole("button", { name: "Copy", exact: true }).first().click();
-  expect(await marked()).toBe("samples: !include samples/pi0.yaml");
+  expect(await marked()).toBe(
+    hub.samples.find(({ key }: { key: string }) => key === SAMPLES).yaml.trim(),
+  );
 });
 
 test("an address names an entry, and one that is gone says so", async ({ page }) => {
@@ -481,12 +485,7 @@ for (const width of [390, 1440])
 test("an entry says what is not used, and what is not in the Hub", async ({ page }) => {
   const other = structuredClone(hub);
   const [pi0] = other.problems.filter(({ key }: { key: string }) => key.endsWith("cld-pi0.yaml"));
-  const [file] = other.samples;
-  other.samples = [
-    { ...file, includes: ["samples/shared.yaml"] },
-    { ...file, key: "samples/shared.yaml", title: "Shared", includes: [] },
-  ];
-  pi0.sampleFiles = [file.key, "samples/gone.yaml"];
+  pi0.samples = [...pi0.samples, { ...pi0.samples[0], key: "samples/gone" }];
   const run = other.studies[0].configurations.find(
     ({ name }: { name: string }) => name === "quickstart",
   );
@@ -505,11 +504,9 @@ test("an entry says what is not used, and what is not in the Hub", async ({ page
   );
 
   await page.goto(`./?hub=${pi0.key}`);
-  await expect(page.locator(".hub-unlinked")).toHaveText("samples/gone.yamlNot in the Hub");
-  await page.getByRole("link", { name: "Shared" }).click();
-  await expect(page.locator(`.hub-links a[data-key="${pi0.key}"]`)).toContainText(
-    `through ${file.title}`,
-  );
+  await expect(page.locator(".hub-unlinked")).toHaveText("samples/goneNot in the Hub · FTFP_BERT");
+  await page.locator(`.hub-links a[data-key="${SAMPLES}"]`).click();
+  await expect(page.locator(`.hub-links a[data-key="${pi0.key}"]`)).toContainText("FTFP_BERT");
 });
 
 test("the code of an evaluator says which others import a part of it", async ({ page }) => {
@@ -708,7 +705,7 @@ for (const width of [390, 820, 1440])
       "?hub&kind=evaluator",
       `?hub=${PHOTON}`,
       `?hub=${PROBLEM}`,
-      "?hub=samples/pi0.yaml",
+      `?hub=${SAMPLES}`,
       `?hub=${hub.studies[0].key}`,
     ]) {
       await page.goto(`./${at}`);

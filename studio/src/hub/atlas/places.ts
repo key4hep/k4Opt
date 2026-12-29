@@ -248,7 +248,7 @@ function mapPlan(network: Network): Plan {
 }
 
 /** Studies, problems, then their samples and evaluators, each near what it is connected to. */
-function columnsPlan({ marks, byKey, size }: Network): Plan {
+function columnsPlan({ marks, size }: Network): Plan {
   const isFew = size === "few";
   const row = isFew ? 120 : size === "some" ? 62 : 46;
   const most = size === "many" ? 32 : 25;
@@ -261,20 +261,15 @@ function columnsPlan({ marks, byKey, size }: Network): Plan {
     .filter(({ kind }) => kind === "problem")
     .sort((a, b) => (nameOf(a) < nameOf(b) ? -1 : 1));
   const rank = new Map(problems.map(({ key }, i) => [key, i]));
-  /** In the order of the problems they are connected to; samples through others count by those. One that
-   * leads to no problem comes last. */
+  /** In the order of the problems they are connected to; one that leads to none comes last. */
   const near = (list: Mark[], next: (mark: Mark) => string[]) => {
-    const middle = (mark: Mark, seen: string[] = []): number | null => {
-      const ranks = next(mark).flatMap((key) => {
-        const other = byKey.get(key);
-        if (seen.includes(key) || !other) return [];
-        return rank.get(key) ?? middle(other, [...seen, mark.key]) ?? [];
-      });
-      if (ranks.length === 0) return null;
+    const middle = (mark: Mark) => {
+      const ranks = next(mark).flatMap((key) => rank.get(key) ?? []);
+      if (ranks.length === 0) return problems.length;
       return ranks.reduce((sum, each) => sum + each, 0) / ranks.length;
     };
     return list
-      .map((mark) => [middle(mark) ?? problems.length, mark] as const)
+      .map((mark) => [middle(mark), mark] as const)
       .sort(([a, one], [b, other]) => a - b || byKind(one, other))
       .map(([, mark]) => mark);
   };
@@ -320,7 +315,7 @@ function groupsPlan(network: Network): Plan {
   const [w, h] = isFew ? [272, 100] : [236, 60];
   const [gapX, gapY, pad] = isFew ? [44, 62, 30] : [18, 32, 18];
   const problems = marks.filter(({ kind }) => kind === "problem");
-  // a study of several problems and samples included by others belong to no single one
+  // a study of several problems, and what several problems use, belong to no single one
   const ownOf = (problem: Mark) =>
     problem.uses.flatMap((key) => {
       const mark = byKey.get(key);

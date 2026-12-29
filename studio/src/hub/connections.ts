@@ -1,8 +1,8 @@
 // How the entries of the Hub are connected, both ways, from what they say themselves: a study names
-// its problems, a problem its samples and evaluators, and a sample file may include others. The lists
+// its problems, a problem its samples and evaluators. The lists
 // of files (`files`) only say what a recipe is made of: no connection comes from them.
 
-import type { Binding, Entry, Evaluator, Hub, Problem, SampleFile, Study } from "./read";
+import type { Binding, Entry, Evaluator, Hub, Problem, Samples, Study } from "./read";
 
 type Held = Pick<Hub, "studies" | "problems" | "samples" | "evaluators">;
 
@@ -18,9 +18,9 @@ export interface StudyUse {
   runs: string[];
 }
 
-export interface SamplesPart extends Named<SampleFile> {
-  /** The sample files of the problem that include it; none if the problem includes it itself. */
-  through: Named<SampleFile>[];
+export interface SamplesPart extends Named<Samples> {
+  /** The physics lists the problem simulates them with. */
+  physics: string[];
 }
 
 export interface EvaluatorPart extends Named<Evaluator> {
@@ -41,16 +41,13 @@ export interface Parts {
 
 export interface ProblemUse {
   problem: Problem;
-  /** For samples: the sample files it uses them through; none if it includes them itself. */
-  through: Named<SampleFile>[];
+  /** For samples: the physics lists it simulates them with. */
+  physics: string[];
   studies: StudyUse[];
 }
 
 export interface Uses {
-  /** First those that use the entry themselves. */
   problems: ProblemUse[];
-  /** The sample files that include it. */
-  samples: SampleFile[];
   /** The studies of the problems, each once. */
   studies: Study[];
 }
@@ -58,13 +55,6 @@ export interface Uses {
 const distinct = <T>(items: T[]) => [...new Set(items)];
 
 const byKey = <T extends Entry>(entries: T[]) => new Map(entries.map((each) => [each.key, each]));
-
-/** `from` and all it leads to, each once, also around a circle. */
-function reached(from: string, next: (key: string) => string[]): string[] {
-  const found = new Set([from]); // grows while it is gone through
-  for (const key of found) for (const each of next(key)) found.add(each);
-  return [...found];
-}
 
 /** What a binding runs: an evaluator of the Hub, or the code of any other. */
 const codeOf = ({ evaluator, implementation }: Binding) => evaluator ?? implementation;
@@ -95,19 +85,15 @@ function connect(hub: Held) {
     }
   }
 
-  const includes = (key: string) => samples.get(key)?.includes ?? [];
   const parts = new Map<string, Parts>();
   const uses = new Map<string, ProblemUse[]>();
   for (const problem of hub.problems) {
-    const direct = distinct(problem.sampleFiles);
-    const through = new Map<string, Named<SampleFile>[]>(direct.map((key) => [key, []]));
-    for (const by of direct)
-      for (const key of reached(by, includes))
-        if (!direct.includes(key))
-          through.set(key, [...(through.get(key) ?? []), find(samples, by)]);
     const keys = distinct(problem.bindings.flatMap(({ evaluator }) => evaluator ?? []));
     const made: Parts = {
-      samples: [...through].map(([key, by]) => ({ ...find(samples, key), through: by })),
+      samples: distinct(problem.samples.map(({ key }) => key)).map((key) => ({
+        ...find(samples, key),
+        physics: distinct(problem.samples.flatMap((use) => (use.key === key && use.physics) || [])),
+      })),
       evaluators: keys.map((key) => {
         const bound = problem.bindings.filter(({ evaluator }) => evaluator === key);
         const read = new Set(bound.flatMap(({ upstream }) => upstream));
@@ -130,19 +116,14 @@ function connect(hub: Held) {
     };
     parts.set(problem.key, made);
     const of = { problem, studies: studies.get(problem.key) ?? [] };
-    for (const { key, through } of made.samples)
-      uses.set(key, [...(uses.get(key) ?? []), { ...of, through }]);
+    for (const { key, physics } of made.samples)
+      uses.set(key, [...(uses.get(key) ?? []), { ...of, physics }]);
     for (const { key } of made.evaluators)
-      uses.set(key, [...(uses.get(key) ?? []), { ...of, through: [] }]);
+      uses.set(key, [...(uses.get(key) ?? []), { ...of, physics: [] }]);
   }
 
-  const includedBy = new Map<string, SampleFile[]>();
-  for (const file of hub.samples)
-    for (const { key } of file.includes.map((key) => find(samples, key)))
-      includedBy.set(key, [...(includedBy.get(key) ?? []), file]);
-
   if (missing.size > 0) console.warn("named in k4OptHub, but not there:", ...missing);
-  return { studies, studied, parts, uses, includedBy, samples };
+  return { studies, studied, parts, uses };
 }
 
 const held = new WeakMap<Held, ReturnType<typeof connect>>();
@@ -165,21 +146,11 @@ export const problemsNamed = (hub: Held, study: Study): Named<Problem>[] =>
 export const partsOf = (hub: Held, key: string): Parts =>
   connectionsOf(hub).parts.get(key) ?? { samples: [], evaluators: [], others: [] };
 
-/** The sample files that `file` includes itself. */
-export const includedIn = (hub: Held, file: SampleFile): Named<SampleFile>[] =>
-  file.includes.map((key) => ({ key, entry: connectionsOf(hub).samples.get(key) ?? null }));
-
 /** What uses the samples or the evaluator `key`. */
 export function usesOf(hub: Held, key: string): Uses {
-  const { uses, includedBy } = connectionsOf(hub);
-  const all = uses.get(key) ?? [];
-  const problems = [
-    ...all.filter(({ through }) => through.length === 0),
-    ...all.filter(({ through }) => through.length > 0),
-  ];
+  const problems = connectionsOf(hub).uses.get(key) ?? [];
   return {
     problems,
-    samples: includedBy.get(key) ?? [],
     studies: distinct(problems.flatMap(({ studies }) => studies.map(({ study }) => study))),
   };
 }

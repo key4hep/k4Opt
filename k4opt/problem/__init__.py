@@ -31,7 +31,7 @@ their records say is read back by :mod:`k4opt.record`.
 """
 
 from k4opt.problem._evaluators import is_binding_name
-from k4opt.problem._samples import parse_samples
+from k4opt.problem._scans import scanned, settings_of
 from k4opt.problem.config import load_problem, parse_problem, read_problem, resolve_problem
 from k4opt.problem.errors import CandidateError, ProblemConfigError
 from k4opt.problem.models import (
@@ -55,7 +55,8 @@ from k4opt.problem.models import (
     StageDestination,
 )
 from k4opt.problem.names import Names, names
-from k4opt.problem.statistics import Statistics
+from k4opt.problem.stages import default_executor
+from k4opt.problem.statistics import Statistics, events_of
 
 __all__ = [
     "SCHEMA_VERSION",
@@ -80,11 +81,14 @@ __all__ = [
     "Stage",
     "StageDestination",
     "Statistics",
+    "default_executor",
+    "events_of",
     "is_binding_name",
     "load_problem",
     "names",
     "parse_problem",
-    "parse_samples",
     "read_problem",
     "resolve_problem",
+    "scanned",
+    "settings_of",
 ]

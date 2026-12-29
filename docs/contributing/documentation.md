@@ -68,22 +68,23 @@ and only files that git tracks are read. The file (`k4opt.hub/1`) holds:
 | `files` | the SHA-256 of every file the entries are made of, and the text of the `.yaml`, `.py` and `.md` ones |
 | `studies` | question, status and topics, and each configuration with its commands, and for each level its strategy and the files that its settings name (`strategyFiles`) |
 | `problems` | geometry file, parameters, samples, and each evaluator with its settings and its metrics |
-| `samples` | what each sample file gives: what is fired, and which stages it writes (a problem's [`stages`](../reference/problem.md#stages) may add the rest) |
+| `samples` | what the problems simulate: each gun or file of events once, with a title, what varies in it (`settings`; one without values is set by a parameter), and the YAML that makes it. A scan is one entry |
 | `evaluators` | each evaluator class (`FILE.py:Class`) but those whose name begins with `_`, a `name` that a problem may give it, what `k4opt evaluator show --json` prints of it, and what its [Markdown file](../reference/evaluator-api.md#description) (`page`) says of it; a mistake in that file stops the export |
 
 - `null` means that the source does not say.
 - `map` of a problem, a configuration and an evaluator is what Studio draws, as for recorded
   results. An evaluator is shown in the smallest problem that can use it.
 - `added` is the day the entry's file was first committed, also under an earlier name; for a study,
-  that of its first configuration. A file that was deleted counts from its return. It is `null` for
-  a file that is not committed yet and for a checkout without its whole history (`git clone --depth`).
-- `sampleFiles` of a problem and `includes` of a sample file name the sample files it includes itself.
-  What one of these includes in turn is only in that one's `includes`.
+  that of its first configuration, and for samples that of the first problem. A file that was deleted
+  counts from its return. It is `null` for a file that is not committed yet and for a checkout without its whole history (`git clone --depth`).
+- Samples are the same if their guns are written with the same values and units, or if they read the
+  same path, whatever they are called and whichever way they are simulated. `samples` of a problem says
+  what it calls them, and the physics list.
 - `files` of a problem lists every file it is made of, with those of its evaluators. `files` of a
   configuration lists what it adds to its problem's: the study file, what that includes, and the
   code of its own strategies. Being in such a list does not mean that an entry is used directly.
-- What uses an entry is not said twice: it follows from `problem` of a configuration, and from `sampleFiles`,
-  `bindings` and `includes`.
+- What uses an entry is not said twice: it follows from `problem` of a configuration, and from `samples` and
+  `bindings` of a problem.
 - `namesMetrics` says that an evaluator has further metrics, which its settings name; `metricPatterns` has
   the words for them, such as `resolution_at_*`. Those of a problem are in the problem's `bindings`.
 - `required` says that a problem should mark the evaluator `required: true`.

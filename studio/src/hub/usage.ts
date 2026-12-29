@@ -44,7 +44,7 @@ const mapping = (name: string, lines: string[]) =>
 
 /** A name k4opt allows, as YAML reads it as text: in quotes where it may be a number, a date or one
  * of the words YAML has for true, false and nothing. */
-export const nameInYaml = (name: string) =>
+const nameInYaml = (name: string) =>
   /^[a-z]/i.test(name) && !/^(y|yes|n|no|on|off|true|false|null)$/i.test(name) ? name : `"${name}"`;
 
 /** `evaluator` among the `evaluators` of a problem. */

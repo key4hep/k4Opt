@@ -4,7 +4,6 @@ import type { ReactNode } from "react";
 import { listed } from "../catalog/words";
 import { count } from "../results/format";
 import {
-  includedIn,
   type Named,
   type Parts,
   partsOf,
@@ -15,7 +14,7 @@ import {
 } from "./connections";
 import { linkToHub } from "./link";
 import { Sign } from "./parts";
-import type { Entry, Evaluator, Hub, Problem, SampleFile, Study } from "./read";
+import type { Entry, Evaluator, Hub, Problem, Samples, Study } from "./read";
 import { KINDS } from "./words";
 
 /** A link to an entry, with what it has to do with the page, and below it those it leads on to. An
@@ -57,44 +56,31 @@ const Unlinked = ({ name, says }: { name: string; says: string }) => (
 
 const List = ({ children }: { children: ReactNode }) => <ul className="hub-links">{children}</ul>;
 
-const titleOf = ({ key, entry }: Named<Entry>) => entry?.title ?? key;
-
-const throughText = (through: Named<SampleFile>[]) =>
-  through.length === 0 ? [] : [`through ${listed(through.map(titleOf))}`];
-
 const StudyRows = ({ uses }: { uses: StudyUse[] }) =>
   uses.map(({ study, runs }) => (
     <Row key={study.key} of={{ key: study.key, entry: study }} says={[runs.join(", ")]} />
   ));
 
 /** The problems that use samples or an evaluator, with their studies. */
-export function UsedIn({ hub, entry }: { hub: Hub; entry: SampleFile | Evaluator }) {
-  const { problems, samples } = usesOf(hub, entry.key);
+export function UsedIn({ hub, entry }: { hub: Hub; entry: Samples | Evaluator }) {
+  const { problems } = usesOf(hub, entry.key);
   return (
     <>
       {problems.length === 0 && (
         <p className="hub-hint">
-          No problem in the Hub uses {entry.kind === "samples" ? "them" : "it"} yet. <em>Use it</em>{" "}
-          shows what to write.
+          No problem in the Hub uses it yet. <em>Use it</em> shows what to write.
         </p>
       )}
-      {problems.length + samples.length > 0 && (
+      {problems.length > 0 && (
         <List>
-          {problems.map(({ problem, through, studies }) => (
-            <Row
-              key={problem.key}
-              of={{ key: problem.key, entry: problem }}
-              says={throughText(through)}
-            >
+          {problems.map(({ problem, physics, studies }) => (
+            <Row key={problem.key} of={{ key: problem.key, entry: problem }} says={physics}>
               {studies.length > 0 && (
                 <List>
                   <StudyRows uses={studies} />
                 </List>
               )}
             </Row>
-          ))}
-          {samples.map((file) => (
-            <Row key={file.key} of={{ key: file.key, entry: file }} says={["includes these"]} />
           ))}
         </List>
       )}
@@ -117,7 +103,11 @@ function PartRows({ parts }: { parts: Parts }) {
   return (
     <>
       {parts.samples.map((each) => (
-        <Row key={each.key} of={each} says={throughText(each.through)} />
+        <Row
+          key={each.key}
+          of={each}
+          says={[...(each.entry ? [each.entry.about] : []), ...each.physics]}
+        />
       ))}
       {parts.evaluators.map((each) => (
         <Row
@@ -174,15 +164,6 @@ export function MadeOfProblems({ hub, study }: { hub: Hub; study: Study }) {
   );
 }
 
-/** The sample files that a sample file includes. */
-export const Included = ({ hub, file }: { hub: Hub; file: SampleFile }) => (
-  <List>
-    {includedIn(hub, file).map((of) => (
-      <Row key={of.key} of={of} />
-    ))}
-  </List>
-);
-
 /** `Used in 1 problem, 2 studies`: what the section on it holds. */
 export function connectedText(hub: Hub, entry: Entry): string {
   if (entry.kind === "study")
@@ -193,11 +174,10 @@ export function connectedText(hub: Hub, entry: Entry): string {
       ? "Not studied yet"
       : `Studied in ${count(studies.length, "study", "studies")}`;
   }
-  const { problems, samples, studies } = usesOf(hub, entry.key);
+  const { problems, studies } = usesOf(hub, entry.key);
   const said = [
     ...(problems.length > 0 ? [count(problems.length, "problem")] : []),
     ...(studies.length > 0 ? [count(studies.length, "study", "studies")] : []),
-    ...(problems.length === 0 && samples.length > 0 ? [count(samples.length, "sample file")] : []),
   ];
   return said.length === 0 ? "Not used in a problem yet" : `Used in ${said.join(", ")}`;
 }

@@ -23,14 +23,7 @@ import { GeometrySettings, isExplained } from "../map/GeometrySettings";
 import { mapOfPlan, type Plan } from "../map/model";
 import { StudyMap } from "../map/StudyMap";
 import { count } from "../results/format";
-import {
-  connectedText,
-  Included,
-  MadeOfProblem,
-  MadeOfProblems,
-  StudiedIn,
-  UsedIn,
-} from "./Connected";
+import { connectedText, MadeOfProblem, MadeOfProblems, StudiedIn, UsedIn } from "./Connected";
 import { usesOf } from "./connections";
 import { type ListLink, linkToHub } from "./link";
 import { DetectorLabel, Prose, Sign } from "./parts";
@@ -40,23 +33,24 @@ import {
   type Described,
   type Entry,
   type Evaluator,
+  type GunSetting,
   type Hub,
   type Problem,
-  type SampleFile,
+  type Samples,
   type Study,
   sourceOf,
 } from "./read";
 import { useScheme } from "./scheme";
-import { nameInYaml, usageOf } from "./usage";
+import { usageOf } from "./usage";
 import {
   defaultText,
   detectorOf,
-  directionOf,
   eventsText,
   firstSentence,
   KINDS,
   metricName,
   parameterName,
+  particleText,
   problemsOf,
   reachText,
   unitText,
@@ -147,7 +141,7 @@ export function Item({ hub, entry, theme, list, onList, onPlace, onGo }: Props) 
       {entry.kind === "problem" && (
         <ProblemPage hub={hub} problem={entry} theme={theme} onGo={onGo} />
       )}
-      {entry.kind === "samples" && <SamplesPage hub={hub} file={entry} />}
+      {entry.kind === "samples" && <SamplesPage hub={hub} samples={entry} />}
       {entry.kind === "study" && <StudyPage hub={hub} study={entry} theme={theme} run={run} />}
     </main>
   );
@@ -249,20 +243,7 @@ function Lead(props: { hub: Hub; entry: Entry; onGo: (search: string) => void })
         </Facts>
       );
     case "samples":
-      return (
-        <>
-          {entry.note !== null && (
-            <p className="hub-lead">
-              <Prose text={firstSentence(entry.note)} isInline />
-            </p>
-          )}
-          <Facts>
-            <Named name="Source">
-              <Source hub={hub} file={entry.key} />
-            </Named>
-          </Facts>
-        </>
-      );
+      return <p className="hub-lead">{entry.about}</p>;
   }
 }
 
@@ -1026,115 +1007,64 @@ function Command({ text }: { text: string }) {
 
 // ---------------------------------------------------------------------------------------- samples
 
-function SamplesPage({ hub, file }: { hub: Hub; file: SampleFile }) {
+const SETTINGS: Record<string, string> = {
+  particle: "Particle",
+  energy: "Energy",
+  momentum: "Momentum",
+  theta: "Polar angle θ",
+  phi: "Azimuthal angle φ",
+  vertex: "Vertex",
+  distribution: "Distribution",
+  file: "File",
+};
+
+function SamplesPage({ hub, samples }: { hub: Hub; samples: Samples }) {
   const code = useRef<HTMLElement>(null);
-  const list = useRef<HTMLElement>(null);
-  const names = file.members.map(({ name }) => nameInYaml(name)).join(", ");
-  const include = `samples: !include ${file.key}`;
-  const direction = directionOf(file.members);
-  const energies = energiesFor(file);
   return (
     <div className="hub-columns">
       <div>
-        {energies !== null && (
-          <Section title="Energies">
-            <EnergyAxis {...energies} />
-          </Section>
-        )}
-        {direction !== null && (
-          <Section title="Direction">
-            <p>{direction}</p>
-          </Section>
-        )}
+        <Section title="Events">
+          <table className="hub-table hub-events">
+            <tbody>
+              {samples.settings.map((setting) => (
+                <tr key={setting.name}>
+                  <th scope="row">{SETTINGS[setting.name] ?? setting.name}</th>
+                  <td>{settingText(setting)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Section>
         <Section title="Use it">
           <div className="hub-code">
             <header>
-              <span>In a problem file of k4OptHub</span>
-              <CopyText isMain text={include} label="Copy" name="The line" source={code} />
+              <span>In a problem file</span>
+              <CopyText isMain text={samples.yaml} label="Copy" name="The samples" source={code} />
             </header>
-            <Code ref={code} text={include} />
-          </div>
-          <div className="hub-code">
-            <header>
-              <span>Their names, for the evaluators</span>
-              <CopyText text={names} label="Copy" name="The names" source={list} />
-            </header>
-            <Code ref={list} text={names} />
+            <Code ref={code} text={samples.yaml} />
           </div>
         </Section>
-        <div className="hub-folds">
-          <SourceCode hub={hub} file={file.key} />
-        </div>
       </div>
       <aside>
         <Section title="Used in" id={CONNECTIONS}>
-          <UsedIn hub={hub} entry={file} />
+          <UsedIn hub={hub} entry={samples} />
         </Section>
-        {file.includes.length > 0 && (
-          <Section title="Includes">
-            <Included hub={hub} file={file} />
-          </Section>
-        )}
       </aside>
     </div>
   );
 }
 
-interface Energies {
-  given: { name: string; value: number }[];
-  unit: string;
-}
-
-/** The energies of `file` for an axis, if each of its samples has one, all in one unit. */
-function energiesFor(file: SampleFile): Energies | null {
-  const given = file.members.flatMap(({ name, energy }) => (energy ? [{ name, ...energy }] : []));
-  const [first] = given;
-  const isWhole =
-    given.length === file.members.length &&
-    given.every(({ unit, value }) => unit === first?.unit && value > 0);
-  return first && isWhole ? { given, unit: first.unit } : null;
-}
-
-/** Each energy at its place on a logarithmic scale. */
-function EnergyAxis({ given, unit }: Energies) {
-  const values = given.map(({ value }) => value);
-  const low = Math.floor(Math.log10(Math.min(...values)) - 0.15);
-  const high = Math.ceil(Math.log10(Math.max(...values)) + 0.1);
-  const at = (value: number) => `${((Math.log10(value) - low) / (high - low)) * 100}%`;
-  const tens = Array.from({ length: high - low + 1 }, (_, i) => 10 ** (low + i));
-  // a number too close to the one before it is written higher, or not at all where that is taken too
-  const raised = new Set<number>();
-  const bare = new Set<number>();
-  const last = { low: 0, high: 0 };
-  const hasRoom = (value: number, before: number) =>
-    before === 0 || Math.log10(value / before) / (high - low) >= 0.13;
-  for (const value of [...new Set(values)].sort((a, b) => a - b)) {
-    if (hasRoom(value, last.low)) last.low = value;
-    else if (hasRoom(value, last.high)) {
-      last.high = value;
-      raised.add(value);
-    } else bare.add(value);
-  }
-  return (
-    <figure className="hub-axis" aria-label={`Energies: ${values.join(", ")} ${unit}`}>
-      <div>
-        {tens.map((ten) => (
-          <span key={ten} data-ten style={{ left: at(ten) }}>
-            {+ten.toPrecision(3)}
-          </span>
-        ))}
-        {given.map(({ name, value }) => (
-          <span
-            key={name}
-            style={{ left: at(value) }}
-            title={`${name}: ${value} ${unit}`}
-            data-raised={raised.has(value) || undefined}
-          >
-            {!bare.has(value) && <b>{value}</b>}
-          </span>
-        ))}
-      </div>
-      <figcaption>Energy [{unit}]</figcaption>
-    </figure>
-  );
+/** `1, 2, 5 GeV`, `10–25, 90°`, `(0, 0, 100) mm`. */
+function settingText({ name, unit, values }: GunSetting): string {
+  if (values.length === 0) return "set by a parameter";
+  const one = (value: GunSetting["values"][number]) =>
+    !Array.isArray(value)
+      ? name === "particle"
+        ? particleText(String(value))
+        : String(value)
+      : value.length === 2
+        ? [...new Set(value)].join("–")
+        : `(${value.join(", ")})`;
+  const shown = values.map(one).join(", ");
+  return unit === null ? shown : `${shown}${unit === "deg" ? "°" : ` ${unit}`}`;
 }

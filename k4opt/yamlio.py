@@ -103,6 +103,19 @@ def dump(document: object) -> str:
     return yaml.dump(document, Dumper=_Dumper, sort_keys=False, allow_unicode=True)
 
 
+def flow(value: object) -> str:
+    """``value``, plain data, on one line of YAML that reads back as what it is."""
+    text = yaml.dump(
+        value,
+        Dumper=_Dumper,
+        default_flow_style=True,
+        sort_keys=False,
+        width=10**6,
+        allow_unicode=True,
+    )
+    return text.removesuffix("...\n").strip()
+
+
 # --- composition ---------------------------------------------------------------------------
 
 INCLUDE = "!include"

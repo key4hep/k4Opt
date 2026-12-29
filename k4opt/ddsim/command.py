@@ -84,6 +84,7 @@ _UNIDENTIFIED_COMMANDS = re.compile(r"/control/(execute|loop|foreach|macroPath|s
 # options whose value is a file ddsim reads; the caller passes an absolute path and records it
 FILE_OPTIONS = ("physics.pdgfile",)
 
+PHYSICS_LIST = "physics.list"
 THREADS = "numberOfThreads"  # Geant4's worker threads: what k4opt counts against --workers
 CROSSING_ANGLE = "crossingAngleBoost"  # half the crossing angle of the beams, in rad
 
@@ -234,12 +235,10 @@ _PHOTON = "gamma"  # whose energy is its momentum
 _ORIGIN: Json = {"value": (0, 0, 0), "unit": "mm"}
 
 
-def _gun(
-    particle_gun: Json, pending: Collection[str], *, may_miss: bool = False
-) -> dict[str, tuple[str, ...]]:
+def _gun(particle_gun: Json, pending: Collection[str]) -> dict[str, tuple[str, ...]]:
     """The arguments of each key of ``particle_gun`` that it gives, by key. It must give what a gun
-    needs, unless it ``may_miss`` some; a key may be ``pending`` instead (a parameter sets it per
-    candidate), and is then not given."""
+    needs; a key may be ``pending`` instead (a parameter sets it per candidate), and is then not
+    given."""
     top = _mapping(particle_gun, "generation", tuple(_GUN), ())
     for key in pending:
         if key in top:
@@ -247,12 +246,11 @@ def _gun(
     keys = {*top, *pending}
     if {"energy", "momentum"} <= keys:
         raise _fail("generation", "needs either energy or momentum, not both")
-    if not may_miss:
-        missing = [key for key in ("particle", "direction") if key not in keys]
-        if not {"energy", "momentum"} & keys:
-            missing.insert(1 if "particle" in missing else 0, "momentum (or energy, for photons)")
-        if missing:
-            raise _fail("generation", f"missing required key(s) {missing}")
+    missing = [key for key in ("particle", "direction") if key not in keys]
+    if not {"energy", "momentum"} & keys:
+        missing.insert(1 if "particle" in missing else 0, "momentum (or energy, for photons)")
+    if missing:
+        raise _fail("generation", f"missing required key(s) {missing}")
     args = {key: read(top[key]) for key, read in _GUN.items() if key in top}
     if "energy" in keys and top.get("particle", _PHOTON) != _PHOTON:
         if "energy" in pending:
@@ -420,6 +418,12 @@ def option_args(options: Mapping[str, Json]) -> tuple[str, ...]:
                 "ddsim's command line expects it",
             )
         else:
+            if key == PHYSICS_LIST and not (isinstance(value, str) and value.strip()):
+                raise _fail(
+                    path, f"must be the name of a physics list, such as FTFP_BERT, got {value!r}"
+                )
+            if key in FILE_OPTIONS and not (isinstance(value, str) and value.strip()):
+                raise _fail(path, f"must be the path of a file, got {value!r}")
             if key == THREADS:
                 _threads(value, path)
             if key == CROSSING_ANGLE:
@@ -590,12 +594,6 @@ def check_particle_gun(particle_gun: Json, pending: Collection[str] = ()) -> Non
     for key in pending:
         settable_gun(key)
     _gun(particle_gun, pending)
-
-
-def check_partial_gun(particle_gun: Mapping[str, Json]) -> None:
-    """Raise :class:`DdsimError` for a key of ``particle_gun`` that is unknown or has a wrong value;
-    one that is missing is no error."""
-    _gun(particle_gun, (), may_miss=True)
 
 
 def check_options(options: Mapping[str, Json], pending: Collection[str] = ()) -> None:

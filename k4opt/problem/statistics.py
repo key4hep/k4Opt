@@ -253,7 +253,7 @@ def probing(spec: ProblemSpec) -> Statistics:
     return Statistics(0 if drawing else None, events)
 
 
-def _events_of(sample: Sample) -> object:
+def events_of(sample: Sample) -> object:
     """What the events of ``sample`` are made from, as the problem writes it: the last file that
     is given for a stage (without its detours), or the options of its first stage (the particle
     gun; ``10`` and ``10.0`` alike), without the values a parameter sets: the seeds of all
@@ -275,7 +275,7 @@ def stage_seed(seed: int, sample: Sample, stage: str, replicate: int = 0) -> int
     ``replicate`` below ``M`` (``K`` has an inverse modulo the prime). See the module's docstring
     for what it does not guarantee."""
     text = json.dumps(
-        ["k4opt.seed", seed, _events_of(sample), stage], separators=(",", ":"), sort_keys=True
+        ["k4opt.seed", seed, events_of(sample), stage], separators=(",", ":"), sort_keys=True
     )
     base = int.from_bytes(hashlib.sha256(text.encode()).digest()[:8], "big") % REPLICATES
     return 1 + (base + replicate * _STRIDE) % REPLICATES

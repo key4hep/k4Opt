@@ -4,7 +4,7 @@ k4OptHub grows with every study and measurement physicists add to it. A contribu
 
 - a **study**: a design question, answered with its problem, study files and a README;
 - an **evaluator**: a measurement others can use on their detectors;
-- a **sample** or **problem** others can build on;
+- a **problem** others can build on, with the samples it simulates;
 - a **correction**: a bug, a better validation, a clearer explanation.
 
 No software engineering experience is needed beyond Git and some Python. A study can be merged

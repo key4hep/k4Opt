@@ -1,7 +1,6 @@
 # Reuse components
 
-k4OptHub's evaluators and samples are written to serve other studies than the one they came
-from. [The Hub in k4Opt Studio](https://k4opt-dashboard.app.cern.ch/?hub&kind=evaluator) says what each measures and which detectors it
+The evaluators and samples of k4OptHub's studies can serve other studies, too. [The Hub in k4Opt Studio](https://k4opt-dashboard.app.cern.ch/?hub&kind=evaluator) says what each measures and which detectors it
 applies to.
 
 ## In a problem
@@ -10,7 +9,13 @@ Paths in a problem are relative to the k4OptHub workspace, so put the problem in
 checkout (in a branch) and name components by their path:
 
 ```yaml
-samples: !include samples/photons/barrel_energy_grid.yaml
+samples:
+  photons:
+    generation:
+      particle: gamma
+      energy: {values: [1, 2, 5, 10, 20, 50, 100, 150], unit: GeV}
+      direction: {distribution: uniform, theta: [85, 95], phi: [0, 360], unit: deg}
+    simulation: {physics.list: FTFP_BERT}
 
 evaluators:
   calo.energy_resolution:
@@ -18,8 +23,11 @@ evaluators:
     collections: {hits: ECalBarrelModuleThetaMerged}
     inputs:
       energies:
-        samples: [gamma_1gev, gamma_2gev, gamma_5gev, gamma_10gev, gamma_20gev, gamma_50gev, gamma_100gev, gamma_150gev]
+        samples: [photons]
 ```
+
+The samples can be copied from their page in [the Hub](https://k4opt-dashboard.app.cern.ch/?hub&kind=samples).
+With the same particles, you can compare your detector with the ones studied there.
 
 What depends on the detector, such as the name of a collection, is given in the problem or read
 from the simulated file, never a constant in the evaluator. So the same evaluator serves another

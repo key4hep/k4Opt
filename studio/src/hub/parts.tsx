@@ -4,7 +4,7 @@ import { Fragment, type ReactNode } from "react";
 import { toneOf } from "../catalog/words";
 import { MapIcon } from "../map/Cards";
 import { linkToHub } from "./link";
-import type { Entry, Evaluator, Kind, Sample } from "./read";
+import type { Entry, Evaluator, Kind, Samples } from "./read";
 import { particlesOf } from "./words";
 
 /** The sign of a kind of entry, that of the study map for what the map shows. */
@@ -55,7 +55,7 @@ export const KindMark = ({ kind }: { kind: Kind }) => (
 );
 
 /** The symbols of the first particles that samples fire. */
-export function Particles({ of }: { of: Sample[] }) {
+export function Particles({ of }: { of: Samples[] }) {
   return particlesOf(of)
     .slice(0, 2)
     .map((symbol, i) => {
@@ -71,13 +71,6 @@ export function Particles({ of }: { of: Sample[] }) {
       );
     });
 }
-
-/** A text with symbols of particles in it: `K⁰_L` with its index below. */
-export const Symbols = ({ text }: { text: string }) =>
-  text.split(/_([LS])\b/).map((part, i) =>
-    // biome-ignore lint/suspicious/noArrayIndexKey: the parts of a text never move
-    i % 2 ? <sub key={i}>{part}</sub> : <Fragment key={i}>{part}</Fragment>,
-  );
 
 /** A detector in the color of its concept, as in Results. */
 export function DetectorLabel({ of }: { of: { concept: string | null; model: string } }) {

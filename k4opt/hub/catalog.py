@@ -31,99 +31,14 @@ from k4opt.hub.checkout import (
 )
 from k4opt.hub.evaluators import code_files, evaluator_entry, implementations, load_evaluators
 from k4opt.hub.maps import map_alone, map_of, source_of
+from k4opt.hub.samples import once, samples_of
 from k4opt.optimization import StrategySpec, StudySpec, load_strategy, load_study
 from k4opt.optimization.studymap import study_map
-from k4opt.problem import ProblemSpec, Sample, is_binding_name, parse_samples, read_problem
+from k4opt.problem import ProblemSpec, is_binding_name, read_problem
 from k4opt.yamlio import Composed, compose
 
 type Code = Mapping[str, Iterable[str]]
 """The files of each evaluator of k4OptHub, by its key: the ``FILE.py:Class`` a problem gives."""
-
-
-# ------------------------------------------------------------------------------------------ samples
-
-_PARTICLES = {
-    "gamma": "photons", "e-": "electrons", "e+": "positrons", "mu-": "muons", "mu+": "antimuons",
-    "pi0": "neutral pions", "pi-": "negative pions", "pi+": "positive pions",
-    "kaon0L": "long-lived neutral kaons", "proton": "protons", "neutron": "neutrons",
-}  # fmt: skip
-
-
-def _member(sample: Sample, file: str | None) -> Entry:
-    """One sample: what is fired, and its stages, as far as they are given."""
-    generation: Any = sample.to_dict().get("generation") or {}
-    return {
-        "name": sample.name,
-        "title": sample.title,
-        "file": file,
-        "particle": generation.get("particle"),
-        "energy": generation.get("energy") or generation.get("momentum"),
-        "direction": generation.get("direction"),
-        "input": generation.get("file"),
-        "stages": list(sample.stages),
-    }
-
-
-def _energies(members: Iterable[Entry]) -> str | None:
-    """``1–150 GeV``, if every sample has one energy and all are in one unit."""
-    given = [member["energy"] for member in members]
-    if not all(isinstance(energy, dict) and "value" in energy for energy in given):
-        return None
-    units = {energy.get("unit") for energy in given}
-    if len(units) != 1:
-        return None
-    low, high = (pick(energy["value"] for energy in given) for pick in (min, max))
-    return f"{low:g}" + (f"\u2013{high:g}" if high != low else "") + f" {units.pop()}"
-
-
-def _samples_title(members: list[Entry]) -> str | None:
-    fired = list(dict.fromkeys(member["particle"] for member in members))
-    if not fired or not all(isinstance(particle, str) for particle in fired):
-        return None
-    words = [_PARTICLES.get(particle, particle) for particle in fired]
-    text = " and ".join(filter(None, [", ".join(words[:-1]), words[-1]]))
-    energies = _energies(members)
-    return text[:1].upper() + text[1:] + (f", {energies}" if energies else "")
-
-
-def _included(hub: Hub, composed: Composed) -> list[str]:
-    """The sample files that the entry ``composed`` includes itself: also through files that are no
-    entries, but not through another entry, which is what includes those."""
-    samples = hub.files("samples", "*.yaml")
-    entries = {*samples, *hub.files("problems", "*.yaml")}
-    found: set[str] = set()
-    left = [composed.sources[0].name]
-    while left:
-        file = left.pop()
-        new = {included for by, included in composed.includes if by == file} - found
-        found |= new
-        left += new - entries
-    return sorted(found.intersection(samples))
-
-
-def _samples(hub: Hub) -> tuple[list[Entry], set[str]]:
-    """The entries of the sample files, and every file they are written in."""
-    found, files = [], set()
-    for path in hub.files("samples", "*.yaml"):
-        entry: Entry = {"key": path, "title": path, "note": note(hub.text(path))}
-        entry |= {"added": hub.added.get(path), "members": [], "includes": []}
-        with _naming(hub, path):
-            composed = compose(hub.root / path, hub.root)
-            if not isinstance(composed.data, dict) or not composed.data:
-                raise HubError("must hold samples by name")
-            given = parse_samples(composed.data).values()
-        written = {path, *(source.name for source in composed.sources)}
-        hub.check_tracked(written, f"{path} includes files")
-        files |= written
-        entry["includes"] = _included(hub, composed)
-        entry["members"] = [_member(sample, path) for sample in given]
-        entry["title"] = (
-            hub.titles.get(path)
-            or _samples_title(entry["members"])
-            or first_sentence(entry["note"])
-        ) or path
-        found.append(entry)
-    return found, files
 
 
 @contextmanager
@@ -192,13 +107,13 @@ def _compact_file(geometry: Any) -> str | None:
     return file if isinstance(file, str) else None
 
 
-def _problem(hub: Hub, path: str, code: Code) -> tuple[Entry, set[str]]:
-    """The entry of the problem ``path``, and every file it is made of."""
+def _problem(hub: Hub, path: str, code: Code) -> tuple[Entry, list[Entry], set[str]]:
+    """The entry of the problem ``path``, those of its samples, and every file it is made of."""
     said = note(hub.text(path))
     entry: Entry = {
         "key": path, "name": None, "title": hub.titles.get(path) or first_sentence(said) or path,
         "note": said, "added": hub.added.get(path), "geometry": None, "parameters": [],
-        "samples": [], "sampleFiles": [], "includes": [], "bindings": [], "map": None,
+        "samples": [], "includes": [], "bindings": [], "map": None,
         "files": [],
     }  # fmt: skip
     with _naming(hub, path):
@@ -212,10 +127,7 @@ def _problem(hub: Hub, path: str, code: Code) -> tuple[Entry, set[str]]:
     for what, named in named_files(spec, hub.root).items():
         files |= set(hub.part(named, f"{path}: {what}"))
     geometry = data["geometry"]
-    members = []
-    for name, sample in spec.samples.items():
-        file, _ = composed.origin(f"samples.{name}") or (path, 1)
-        members.append(_member(sample, file if file.startswith("samples/") else None))
+    samples, uses = samples_of(spec)
     bindings = [_binding(hub, composed, spec, name, code) for name in plain["evaluators"]]
     with _naming(hub, path):
         own = implementations(hub, spec)  # says first what is wrong with a setting
@@ -229,14 +141,13 @@ def _problem(hub: Hub, path: str, code: Code) -> tuple[Entry, set[str]]:
         "name": plain["name"],
         "geometry": _compact_file(geometry),
         "parameters": [_parameter(name, given) for name, given in plain["parameters"].items()],
-        "samples": members,
-        "sampleFiles": _included(hub, composed),
-        "includes": sorted(f for f in written - {path} if not f.startswith("samples/")),
+        "samples": uses,
+        "includes": sorted(written - {path}),
         "bindings": bindings,
         "map": map_of(StudySpec.flat(spec), own),
         "files": sorted(files),
     }
-    return entry, files
+    return entry, samples, files
 
 
 # ------------------------------------------------------------------------------------------ studies
@@ -439,12 +350,12 @@ def inventory(hub: Hub) -> Entry:
         each["map"] = map_alone(each, evaluators)
         each["added"] = hub.added.get(each["file"])
     code = {each["key"]: (each["file"], *each["helpers"]) for each in evaluators}
-    samples, files = _samples(hub)
-    files.update(*code.values(), (each["page"] for each in evaluators if each["page"]))
-    problems, studies = [], []
+    files = set().union(*code.values(), (each["page"] for each in evaluators if each["page"]))
+    problems, studies, fired = [], [], []
     for path in hub.files("problems", "*.yaml"):
-        entry, read = _problem(hub, path, code)
+        entry, made, read = _problem(hub, path, code)
         problems.append(entry)
+        fired += [(entry["added"], each) for each in made]
         files |= read
     kept = {str(Path(path).parent) for path in hub.files("studies", "*.yaml")}
     for path in hub.files("studies", "*.yaml"):
@@ -457,12 +368,13 @@ def inventory(hub: Hub) -> Entry:
         entry, read = _study(hub, path)
         studies.append(entry)
         files |= read
+    samples = once(fired)
     documented = {study["key"] for study in studies}
     for path in hub.files("studies", "*.yaml"):
         if str(Path(path).parent) not in documented:
             hub.warnings.append(f"{path} is left out: its directory has no README.md")
-    for key in sorted(hub.titles.keys() - {each["key"] for each in (*problems, *samples)}):
-        hub.warnings.append(f"titles.yaml: {key} is no problem or samples file")
+    for key in sorted(hub.titles.keys() - {each["key"] for each in problems}):
+        hub.warnings.append(f"titles.yaml: {key} is no problem file")
     for entry in (*studies, *problems, *samples, *evaluators):
         _check_json(entry)
     return {

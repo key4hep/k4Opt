@@ -3,7 +3,7 @@
 import { symbolOf } from "../catalog/particles";
 import { exact, type Scalar, shownUnit } from "../results/format";
 import { problemsNamed } from "./connections";
-import type { Binding, Hub, Kind, Parameter, Problem, Reach, Sample, Study } from "./read";
+import type { Binding, Hub, Kind, Parameter, Problem, Reach, Samples, Study } from "./read";
 
 export const KINDS: Record<Kind, { one: string; many: string; about: string }> = {
   study: { one: "Study", many: "Studies", about: "Design questions, ready to run" },
@@ -41,31 +41,14 @@ export const metricName = (name: string) =>
 export const parameterName = (parameter: Parameter) =>
   parameter.title ?? metricName(parameter.name);
 
-/** `γ`, `e⁻ · π⁰`: what the samples fire. */
-export const particlesOf = (samples: Sample[]) =>
-  distinct(samples.flatMap(({ particle }) => (particle === null ? [] : [symbolOf(particle)])));
+/** `γ`, `e⁻`: what samples fire. */
+export const particlesOf = (samples: Samples[]) =>
+  distinct(samples.flatMap(({ particles }) => particles.map(symbolOf)));
 
-/** `1–150 GeV`, if every sample has one energy and all are in one unit. */
-export function energiesOf(samples: Sample[]): string | null {
-  const energies = samples.map(({ energy }) => energy);
-  const [first] = energies;
-  if (!first || !energies.every((energy) => energy?.unit === first.unit)) return null;
-  const values = energies.map((energy) => energy?.value ?? 0);
-  const [low, high] = [Math.min(...values), Math.max(...values)];
-  return `${low === high ? low : `${low}–${high}`} ${first.unit}`;
-}
-
-/** `γ 1–150 GeV`. */
-export const samplesText = (samples: Sample[]) =>
-  [particlesOf(samples).join(", "), energiesOf(samples)].filter(Boolean).join(" ") ||
-  `${samples.length} samples`;
-
-/** `θ 85–95°`, if it is the same for all. */
-export function directionOf(samples: Sample[]): string | null {
-  const said = distinct(
-    samples.map(({ theta }) => (theta ? `θ ${theta.low}–${theta.high}${theta.unit}` : "")),
-  );
-  return said.length === 1 ? said[0] || null : null;
+/** `π⁰ (pi0)`; `K⁰ (kaon0L)`, whose name says which; the name alone of one without a symbol. */
+export function particleText(name: string): string {
+  const symbol = symbolOf(name);
+  return symbol === name ? name : `${symbol.split("_")[0]} (${name})`;
 }
 
 /** The question a text ends with, which its first sentences lead to. */
@@ -120,10 +103,13 @@ export function chainOf(problem: Problem, binding: Binding): Binding[] {
   return chain;
 }
 
-/** The samples a binding measures, itself or through what it reads. */
-export function samplesOf(problem: Problem, binding: Binding): Sample[] {
-  const names = new Set(chainOf(problem, binding).flatMap(({ samples }) => samples));
-  return problem.samples.filter(({ name }) => names.has(name));
+/** The samples a problem has, or those that `binding` measures, itself or through what it reads. */
+export function samplesOf(hub: Hub, problem: Problem, binding?: Binding): Samples[] {
+  const names = new Set(binding && chainOf(problem, binding).flatMap(({ samples }) => samples));
+  const keys = problem.samples
+    .filter(({ samples }) => !binding || samples.some((name) => names.has(name)))
+    .map(({ key }) => key);
+  return hub.samples.filter(({ key }) => keys.includes(key));
 }
 
 /** `2,000 events each`, or how many there are in all where the samples differ. */

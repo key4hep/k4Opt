@@ -1,5 +1,5 @@
 // A Hub of many entries, made up from the one k4opt wrote: 100 problems of three detectors, 90 studies,
-// 40 sample files and 69 evaluators, of which a third is not used.
+// 40 samples and 69 evaluators, of which a third is not used.
 
 import { hash } from "../src/hub/atlas/network";
 
@@ -31,10 +31,9 @@ export function manyOf(
   const all = {
     samples: list(n.samples, (i) => ({
       ...samples,
-      key: `samples/set_${i}.yaml`,
-      ...dayOf(`samples/set_${i}.yaml`),
+      key: `samples/set_${i}`,
+      ...dayOf(`samples/set_${i}`),
       title: `Photons of set ${i}, 1–${10 + i} GeV`,
-      includes: i === 1 ? [`samples/set_${n.samples - 1}.yaml`] : [],
     })),
     evaluators: list(n.evaluators, (i) => ({
       ...evaluator,
@@ -57,7 +56,7 @@ export function manyOf(
       name: `made-up-${i}`,
       title: `Layer depths ${i} of the ${model.split("_")[0]} ${PARTS[i % PARTS.length]}`,
       geometry: `FCCee/x/compact/${model}/${model}.xml`,
-      sampleFiles: [pick(all.samples, `s${i}`)],
+      samples: [{ ...problem.samples[0], key: pick(all.samples, `s${i}`) }],
       bindings: [...used].map((key) => ({
         ...problem.bindings[0],
         binding: key,
