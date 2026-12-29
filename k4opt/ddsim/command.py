@@ -31,8 +31,7 @@ _ANGLE_UNITS = {"deg": 180.0, "rad": math.pi}  # the unit of a half turn
 # ddsim options that k4opt sets itself; a user argument naming one is rejected. Entries ending
 # in "." stand for a whole family. The primaries (gun or input file), the event count, the
 # seed, the output and the geometry are what an evaluation defines, so every way of changing
-# them is protected. Anything else is passed on and validated by ddsim, also the boost of all
-# primaries by the crossing angle of the beams (--crossingAngleBoost), which the detector sees.
+# them is protected. Anything else is passed on and validated by ddsim.
 _MANAGED_LONG = (
     "--compactFile",
     "--outputFile",
@@ -482,10 +481,15 @@ def _check_run(
 def _check_gun_is_not_boosted(options: Mapping[str, Json], pending: Collection[str] = ()) -> None:
     """ddsim boosts the particles of a gun like those of an event file."""
     if CROSSING_ANGLE in pending or options.get(CROSSING_ANGLE):
+        instead = (
+            "take this sample out of the parameter's target"
+            if CROSSING_ANGLE in pending
+            else "leave it out, or set it to 0, for this sample"
+        )
         raise _fail(
             f"simulation.{CROSSING_ANGLE}",
             "is for samples with an event file: it would change the momentum and direction of "
-            "the particle gun; leave it out, or set it to 0, for this sample",
+            f"the particle gun; {instead}",
         )
 
 

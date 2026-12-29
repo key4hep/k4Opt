@@ -524,7 +524,7 @@ def test_the_particles_of_a_gun_are_not_boosted() -> None:
         build(boost)
     with pytest.raises(DdsimError, match=refused):
         check_arguments(events=1, seed=None, particle_gun=GENERATOR, options=boost)
-    with pytest.raises(DdsimError, match=refused):
+    with pytest.raises(DdsimError, match=f"{refused}.*take this sample out of the parameter"):
         check_arguments(
             events=1,
             seed=None,
