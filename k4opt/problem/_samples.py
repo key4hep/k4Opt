@@ -12,8 +12,10 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Any
 
+from k4opt.ddsim import check_gun_is_not_boosted
 from k4opt.frozen import FrozenMap, Json
 from k4opt.problem._fields import (
     _choice,
@@ -308,6 +310,7 @@ def _check_options(
     the study is read (:func:`k4opt.problem.domains.check_domains`), and each candidate's when it
     is evaluated."""
     for name, sample in samples.items():
+        fired = "generation" in sample.stages and sample.stages["generation"].executor == "gun"
         for stage_name, stage in sample.stages.items():
             pending = frozenset(
                 destination.option
@@ -319,19 +322,25 @@ def _check_options(
             )
             place = places[name, stage_name]
             _check_stage(stage, place, pending=pending)
+            if fired and stage.executor == "ddsim":
+                _check_stage(stage, place, partial(check_gun_is_not_boosted, pending=pending))
 
 
 def _check_stage(
     stage: Stage,
     place: _Place,
+    check: Callable[[Mapping[str, Json]], None] | None = None,
     pending: Collection[str] = (),
 ) -> None:
-    """The options of ``stage``, written at ``place``, as its executor checks them without the
-    ``pending`` ones. A stage given as a file has none."""
+    """The options of ``stage``, written at ``place``, by ``check``, or as its executor checks them
+    without the ``pending`` ones. A stage given as a file has none."""
     if stage.executor is None:
         return
     try:
-        executors(place.stage)[stage.executor].options(stage.options, pending)
+        if check is not None:
+            check(stage.options)
+        else:
+            executors(place.stage)[stage.executor].options(stage.options, pending)
     except ProgramError as exc:  # its message starts with the stage: generation.particle
         raise ProblemConfigError(_located(str(exc), place, stage.options)) from exc
 

@@ -752,3 +752,13 @@ def test_a_shared_stage_a_sample_does_not_use_says_where_it_comes_from(
         "reads it, no input, and no stage that runs; every sample takes stages.simulation, so "
         "define simulation in the samples that use it instead",
     )
+
+
+def test_a_crossing_angle_is_refused_for_a_particle_gun_when_the_problem_is_read(
+    doc: dict[str, Any],
+) -> None:
+    refused = "samples.gamma.simulation.crossingAngleBoost: is for samples with an event file"
+    doc["samples"]["gamma"]["simulation"]["crossingAngleBoost"] = 0.015
+    reject(doc, refused)
+    doc["samples"]["gamma"]["generation"] = {"file": "events.hepmc"}
+    parse_problem(doc)
