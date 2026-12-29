@@ -176,14 +176,13 @@ def test_a_sample_only_a_role_reads_is_used(doc: dict[str, Any]) -> None:
         (
             {"signal": {"samples": ["gamma", "gamma"], "evaluator": SHOWER}},
             {},
-            f"evaluators.sep.inputs.signal: gamma/{SHOWER} is given twice to this input, so the "
-            "evaluator would read it twice; give it once",
+            "evaluators.sep.inputs.signal.samples[1]: 'gamma' is listed twice",
         ),
         (
             {"signal": {"sample": "neutron", "evaluator": SHOWER}},
             {},
-            "evaluators.sep.inputs.signal: the problem has no sample 'neutron'; its samples are "
-            "gamma, pion",
+            "evaluators.sep.inputs.signal.sample: the problem has no sample 'neutron'; its "
+            "samples are gamma, pion",
         ),
         (
             {"signal": {"sample": "gamma", "evaluator": "calo.other"}},

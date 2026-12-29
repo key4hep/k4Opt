@@ -423,7 +423,7 @@ def test_a_sample_file_may_leave_the_rest_to_the_problem(make: Make) -> None:
     """The shared ``stages`` of docs/reference/problem.md: other problems simulate otherwise."""
     samples = """gamma_10gev: {generation: {energy: {value: 10, unit: GeV}}}
 gamma_50gev: {generation: {energy: {value: 50, unit: GeV}}}
-of_a_file: {generation: {file: events.hepmc}, simulation: {inherit: false}}
+of_a_file: {generation: {file: events.hepmc}, simulation: {physics.list: FTFP_BERT}}
 all_shared: {title: As the problem says}
 """
     stages = """stages:

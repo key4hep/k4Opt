@@ -13,7 +13,7 @@ A particle gun, fired inside ddsim: it has no events or seed of its own. One pri
 | `particle` | yes | The particle, as ddsim names it (`gamma`, `pi0`, `e-`). |
 | `momentum` | this or `energy` | `{value, unit}`; unit `MeV`, `GeV` or `TeV`. |
 | `energy` | photons only | The same for a photon (`gamma`), whose energy is its momentum. |
-| `direction` | yes | `{distribution, theta: [low, high], phi: [low, high], unit}`. `distribution` is `uniform` (flat in θ) or `cos(theta)` (flat in cos θ, isotropic); unit `deg` or `rad`. |
+| `direction` | yes | `{distribution, theta: [low, high], phi: [low, high], unit}`. For a fixed angle, write it twice: `theta: [90, 90]`. `distribution` is `uniform` (flat in θ) or `cos(theta)` (flat in cos θ, isotropic); unit `deg` or `rad`. |
 | `vertex` | no | `{value: [x, y, z], unit}`, unit `mm`, `cm` or `m`. Default: the origin. |
 
 ```yaml
@@ -27,6 +27,39 @@ ddsim fires a particle by its momentum. Its own `--gun.energy` is a momentum too
 the total energy: a "1 GeV" proton has 1.37 GeV. For a total energy E, give the momentum √(E² − m²).
 
 A parameter can set `particle` (a categorical parameter), and `energy` or `momentum` (with an energy unit).
+
+### Several values
+
+To measure at several energies, particles, angles or vertices, write `values` with a list:
+
+```yaml
+samples:
+  photons:
+    title: Photons
+    generation:
+      particle: gamma
+      energy: {values: [10, 45.6, 100], unit: GeV}
+      direction: {distribution: uniform, theta: [85, 95], phi: [0, 360], unit: deg}
+    simulation: {physics.list: FTFP_BERT}
+```
+
+This is short for three samples, `photons_10gev`, `photons_45p6gev` and `photons_100gev`. Each has its own
+events and results.
+
+| Setting | One | Several |
+| --- | --- | --- |
+| `particle` | `gamma` | `{values: [gamma, pi0]}` |
+| `energy`, `momentum` | `{value: 10, unit: GeV}` | `{values: [10, 20], unit: GeV}` |
+| `theta`, `phi` | `[85, 95]` | `{values: [[10, 25], [25, 40]]}`, or `{values: [[20, 20], [40, 40]]}` for the fixed angles 20 and 40 |
+| `vertex` | `{value: [0, 0, 0], unit: mm}` | `{values: [[0, 0, 0], [0, 0, 100]], unit: mm}` |
+
+- The names hold the value of every setting with `values`, in the order of the table: `photons_10gev_10to25deg`,
+  `beam_piminus`, `muons_90deg`.
+- Lists in several settings multiply: 5 particles at 10 energies are 50 samples. `k4opt explain` shows how
+  many events that is.
+- `photons` stands for all three wherever a problem lists samples: `samples: [photons]`. Where one sample
+  is needed, such as in an objective, write `photons_10gev`.
+- With another energy added later, `--reuse` keeps the simulations you have.
 
 ## Event file (generation)
 
@@ -75,8 +108,8 @@ simulation: {physics.list: FTFP_BERT, physics.rangecut: 0.7*mm}
 
 ddsim validates names and values when it starts. Options that would change what k4opt controls
 are refused: the geometry, output, event count, seed, input, gun and steering files.
-`numberOfThreads` is allowed; such a simulation holds that many `--workers` slots and makes the
-same events, in another order.
+`numberOfThreads` is allowed; such a simulation holds that many `--workers` slots and
+writes its events in another order.
 
 A parameter can set any single-valued option; a value with a unit is written as `0.5*mm`.
 

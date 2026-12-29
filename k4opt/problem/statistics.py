@@ -11,16 +11,20 @@ k4run). Every evaluation of a candidate is made with concrete statistics
 (:func:`k4opt.problem.candidate.configure`), never with ones the problem holds.
 
 Seeds. A study gives one seed; each stage that draws random numbers gets one of its own from it,
-its sample's name, its stage type and the replicate (:func:`stage_seed`). A *replicate* of a
+what its sample's events are made from (the particle gun as the problem writes it, or the file
+that holds them), its stage type and the replicate (:func:`stage_seed`). A *replicate* of a
 candidate is the same candidate on other events: replicate 0 is the study's own, replicate
 ``r > 0`` gives each stage another seed of its stream. What that guarantees, and what not:
 
-* the same seed, sample, stage type and replicate give the same stage seed on every machine,
-  whatever the study is called or wherever it is, whichever strategy proposed the candidate,
-  however many workers run it and in which order;
+* the same seed, events, stage type and replicate give the same stage seed on every machine,
+  whatever the sample or the study is called or wherever it is, whichever strategy proposed the
+  candidate, however many workers run it and in which order;
 * the replicates of one stage have distinct seeds, for replicates below :data:`REPLICATES`;
-* the seeds of different samples or stages are distinct only with high probability (a 64-bit
-  digest reduced modulo :data:`REPLICATES`), which nothing checks;
+* two samples with the same gun or file have the same seeds, whatever else differs between them:
+  one simulation serves both if they simulate alike (:mod:`k4opt.execution._reuse`), and the
+  same particles start both if they do not;
+* the seeds of other samples, and of different stages, are distinct only with high probability (a
+  64-bit digest reduced modulo :data:`REPLICATES`), which nothing checks;
 * distinct seeds start distinct pseudorandom streams; that those are statistically independent
   is a property of the program's generator, not one k4opt proves;
 * the candidates of a study are evaluated with the same seeds (common random numbers): a particle
@@ -52,10 +56,10 @@ import posixpath
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
-from k4opt.frozen import FrozenMap
+from k4opt.frozen import FrozenMap, thaw
+from k4opt.problem._scans import named
 from k4opt.problem.errors import ProblemConfigError
 from k4opt.problem.models import ProblemSpec, Sample, Stage
-from k4opt.problem.names import Names
 from k4opt.problem.stages import executors
 
 REPLICATES = 2**31 - 1
@@ -140,7 +144,8 @@ def check_statistics(spec: ProblemSpec, statistics: Statistics) -> None:
     for each sample that simulates them and for no other, each a positive integer, and a seed
     (a non-negative integer) if a stage that runs draws random numbers, and none otherwise. The
     message names the study's key (``events.gamma``, ``seed``)."""
-    names = ", ".join(spec.samples) or "none"
+    points = {point for scan in spec.scans.values() for point in scan}
+    names = named({**spec.scans, **{s: (s,) for s in spec.samples if s not in points}}) or "none"
     for sample, count in statistics.events.items():
         if sample not in spec.samples:
             raise ProblemConfigError(
@@ -163,9 +168,14 @@ def check_statistics(spec: ProblemSpec, statistics: Statistics) -> None:
         if counted(sample) is not None and name not in statistics.events
     ]
     if missing:
+        maker = counted(spec.samples[missing[0]])
+        for scan, made in spec.scans.items():  # said once, by the name that is written
+            if set(made) <= set(missing):
+                missing[missing.index(made[0])] = scan
+                missing = [name for name in missing if name not in made]
         raise ProblemConfigError(
             f"events: how many events of {', '.join(missing)} each candidate is evaluated on "
-            f"(the sample's {counted(spec.samples[missing[0]])} makes them): "
+            f"(the sample's {maker} makes them): N for every sample, or "
             f"{{{', '.join(f'{name}: N' for name in missing)}}}"
         )
     drawing = [f"{name}/{stage}" for name, s in spec.samples.items() for stage in seeded(s)]
@@ -229,7 +239,7 @@ def realize(
     first = first_event(spec, name, statistics, replicate) if executor.events else None
     seed = None
     if executor.seed and statistics.seed is not None:
-        seed = stage_seed(statistics.seed, name, stage.type, replicate)
+        seed = stage_seed(statistics.seed, spec.samples[name], stage.type, replicate)
     return replace(stage, events=events, first_event=first, seed=seed)
 
 
@@ -243,15 +253,30 @@ def probing(spec: ProblemSpec) -> Statistics:
     return Statistics(0 if drawing else None, events)
 
 
-def stage_seed(seed: int, sample: str, stage: str, replicate: int = 0) -> int:
-    """The seed of the stage ``stage`` of the sample ``sample`` in replicate ``replicate`` of a
-    study whose seed is ``seed``: ``1 + (base + replicate * K) mod M``, where ``M`` is
-    :data:`REPLICATES` (a prime) and ``K`` a constant that is not a multiple of it, and ``base``
-    the first 8 bytes of the SHA-256 of ``["k4opt.seed", seed, sample, stage]`` (canonical JSON)
-    modulo ``M``. In ``[1, 2**31 - 1]``; the same everywhere; one-to-one in ``replicate`` below
-    ``M`` (``K`` has an inverse modulo the prime). See the module's docstring for what it does
-    not guarantee."""
-    text = json.dumps(["k4opt.seed", seed, sample, stage], separators=(",", ":"))
+def _events_of(sample: Sample) -> object:
+    """What the events of ``sample`` are made from, as the problem writes it: the last file that
+    is given for a stage (without its detours), or the options of its first stage (the particle
+    gun; ``10`` and ``10.0`` alike), without the values a parameter sets: the seeds of all
+    candidates are the same."""
+    files = [stage.file for stage in sample.stages.values() if stage.file is not None]
+    if files:
+        return posixpath.normpath(files[-1])
+    gun = next(iter(sample.stages.values())).options
+    return json.loads(json.dumps(thaw(gun)), parse_int=float)
+
+
+def stage_seed(seed: int, sample: Sample, stage: str, replicate: int = 0) -> int:
+    """The seed of the stage ``stage`` of ``sample`` (the problem's, not a candidate's) in
+    replicate ``replicate`` of a study whose seed is ``seed``:
+    ``1 + (base + replicate * K) mod M``, where ``M`` is :data:`REPLICATES` (a prime) and ``K`` a
+    constant that is not a multiple of it, and ``base`` the first 8 bytes of the SHA-256 of
+    ``["k4opt.seed", seed, events, stage]`` (canonical JSON, ``events`` what the sample's events
+    are made from) modulo ``M``. In ``[1, 2**31 - 1]``; the same everywhere; one-to-one in
+    ``replicate`` below ``M`` (``K`` has an inverse modulo the prime). See the module's docstring
+    for what it does not guarantee."""
+    text = json.dumps(
+        ["k4opt.seed", seed, _events_of(sample), stage], separators=(",", ":"), sort_keys=True
+    )
     base = int.from_bytes(hashlib.sha256(text.encode()).digest()[:8], "big") % REPLICATES
     return 1 + (base + replicate * _STRIDE) % REPLICATES
 
@@ -281,14 +306,3 @@ def fixed_events(spec: ProblemSpec) -> str | None:
     if not spec.samples:
         return "the problem makes no events (it has no samples)"
     return None
-
-
-def described_events(spec: ProblemSpec, statistics: Statistics, called: Names) -> list[str]:
-    """Each sample's events, in problem order, for a person: ``200 events of 50 GeV π⁰``, or
-    ``the events of the file of Z → bb`` for one whose events no stage of it makes."""
-    return [
-        f"{statistics.events[name]} events of {called.sample(name)}"
-        if name in statistics.events
-        else f"the events of the file of {called.sample(name)}"
-        for name in spec.samples
-    ]

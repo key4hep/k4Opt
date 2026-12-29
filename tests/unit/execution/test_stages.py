@@ -187,7 +187,7 @@ def test_the_simulation_stage_runs_ddsim_from_the_problem(
     assert argv[-1] == "--physics.list=FTFP_BERT"  # the problem's ddsim option
     assert f"--compactFile={geometry}" in argv
     # the events and the seed of the tests' statistics, the seed the stage's own of it
-    seed = stage_seed(SEED, "gamma", "simulation")
+    seed = stage_seed(SEED, spec.samples["gamma"], "simulation")
     assert f"--numberOfEvents={EVENTS}" in argv and f"--random.seed={seed}" in argv
     assert "--gun.particle=gamma" in argv  # the problem's gun
     assert kwargs["cwd"] == tmp_path / "run" / "simulation"
@@ -1185,7 +1185,7 @@ def test_the_request_carries_the_events_and_seed_of_its_stage(
     simulation.install(monkeypatch)
     reader = fresh(Reader)
     evaluate_one(spec, {CELL: 6}, reader, inputs={"geometry": geometry}, workdir=tmp_path / "run")
-    seed = stage_seed(SEED, "gamma", "simulation")  # the seed the events were made from
+    seed = stage_seed(SEED, spec.samples["gamma"], "simulation")
     assert (reader.calls[0].events, reader.calls[0].seed) == (EVENTS, seed)
 
 
@@ -1288,7 +1288,10 @@ def test_check_and_evaluate_receive_the_same_request_fields(
     (bound,) = _bind(spec, {spec.bindings[0]: Checking})
     preflight = _request(context(spec), bound.entry, bound, {}, {})
     (evaluated,) = checking.calls
-    assert (preflight.events, preflight.seed) == (EVENTS, stage_seed(SEED, "gamma", "simulation"))
+    assert (preflight.events, preflight.seed) == (
+        EVENTS,
+        stage_seed(SEED, spec.samples["gamma"], "simulation"),
+    )
     for field in ("settings", "events", "seed"):
         assert getattr(preflight, field) == getattr(evaluated, field)
 

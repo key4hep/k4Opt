@@ -24,14 +24,14 @@ from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from k4opt.record.signature import digest
 from tests.support import simulation
 from tests.support.evaluators import cell_count
-from tests.support.problems import SEED, statistics
+from tests.support.problems import GAMMA, PION, SEED, statistics
 from tests.support.studies import evaluation_study
 from tests.unit.execution.session.conftest import RADIUS
 
 
 def seed_of(replicate: int) -> int:
     """The seed of the simulation of ``gamma`` in ``replicate``, of the tests' study seed."""
-    return stage_seed(SEED, "gamma", "simulation", replicate)
+    return stage_seed(SEED, GAMMA, "simulation", replicate)
 
 
 def summary(run: Path) -> dict[str, Any]:
@@ -71,9 +71,9 @@ def test_each_replicate_derives_one_seed_alike_everywhere() -> None:
     assert all(1 <= seed < 2**31 for seed in derived)  # what ddsim and Gaudi take, never 0
     assert derived == [seed_of(replicate) for replicate in (0, 1, 2, 3)]
     # another study seed, sample or stage: another stream
-    assert stage_seed(SEED + 1, "gamma", "simulation") != derived[0]
-    assert stage_seed(SEED, "pion", "simulation") != derived[0]
-    assert stage_seed(SEED, "gamma", "reconstruction") != derived[0]
+    assert stage_seed(SEED + 1, GAMMA, "simulation") != derived[0]
+    assert stage_seed(SEED, PION, "simulation") != derived[0]
+    assert stage_seed(SEED, GAMMA, "reconstruction") != derived[0]
 
 
 def test_a_replicate_changes_the_seeds_and_nothing_else(problem_file: Path) -> None:

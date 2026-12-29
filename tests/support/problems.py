@@ -136,6 +136,10 @@ def document() -> dict[str, object]:
     return copy.deepcopy(_BASE)
 
 
+GAMMA = parse_problem(document()).samples["gamma"]
+"""The sample of :func:`document`."""
+
+
 def run_in_order(
     plan: Plan, run: Callable[[Task, Mapping[TaskId, TaskResult]], TaskResult]
 ) -> dict[TaskId, TaskResult]:
@@ -166,6 +170,10 @@ def two_samples(doc: dict[str, Any]) -> dict[str, Any]:
     for item in (*doc.get("objectives", ()), *doc.get("constraints", ())):
         item["sample"] = "gamma"
     return doc
+
+
+PION = parse_problem(two_samples(document())).samples["pion"]
+"""The second sample of :func:`two_samples`."""
 
 
 def add_targets(parameter: dict[str, Any], **kinds: Any) -> dict[str, Any]:

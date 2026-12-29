@@ -57,7 +57,6 @@ from k4opt.problem.models import (
     Constraint,
     Criteria,
     Direction,
-    EvaluatorSpec,
     GeometryChange,
     MetricRef,
     Number,
@@ -369,21 +368,22 @@ def _parse(data: object, source: Path | None, root: Path | None = None) -> Probl
     declared = _parameters(top["parameters"])
     shared = _shared_stages(top["stages"]) if "stages" in top else {}
     if "samples" in top:
-        samples, places = _samples(top["samples"], shared)
+        samples, places, written = _samples(top["samples"], shared)
     elif shared:
         raise _fail("stages", "there are no samples to take these stages; add samples:")
     else:
-        samples, places = {}, {}
-    evaluators = _evaluators(top["evaluators"], list(samples), root)
-    parameters = _destinations(declared, samples, places, evaluators)
+        samples, places, written = {}, {}, {}
+    evaluators = _evaluators(top["evaluators"], written, root)
+    parameters = _destinations(declared, samples, places, evaluators, written)
     _check_options(samples, places, parameters)
-    _check_pipeline(samples, places, evaluators, parameters)
+    _check_pipeline(samples, written, places, evaluators, parameters)
     _check_paths(samples)
     return ProblemSpec(
         name=name,
         **geometry,
         parameters=parameters,
         samples=samples,
+        scans={name: made for name, made in written.items() if made != (name,)},
         evaluators=evaluators,
         timeout=_seconds(top["timeout"], "timeout") if "timeout" in top else None,
     )
@@ -517,9 +517,7 @@ def _check_version(value: object) -> None:
         )
 
 
-def _owner(
-    m: Mapping[str, Any], path: str, evaluators: tuple[EvaluatorSpec, ...]
-) -> tuple[str | None, str]:
+def _owner(m: Mapping[str, Any], path: str, spec: ProblemSpec) -> tuple[str | None, str]:
     """``(sample, evaluator)``: the evaluation an objective or constraint takes its metric from.
 
     Either may be left out when the problem leaves one choice: the sample of an evaluator that
@@ -527,7 +525,7 @@ def _owner(
     problem has only one evaluation. ``sample`` is ``None`` for an evaluator that measures the
     candidate."""
     measures: dict[str, list[str]] = {}  # the samples of each binding; none: the candidate
-    for entry in evaluators:
+    for entry in spec.evaluators:
         measures.setdefault(entry.binding, []).extend(entry.samples)
     sample = _text(m["sample"], f"{path}.sample") if "sample" in m else None
     if "evaluator" in m:
@@ -567,7 +565,19 @@ def _owner(
     if sample is not None:
         held = [b for s, b in evaluations if s == sample]
         if not held:
-            raise _fail(f"{path}.sample", f"no evaluator of the problem measures {sample!r}")
+            known = dict.fromkeys(s for s, _ in evaluations if s is not None)
+            if not known:
+                raise _fail(
+                    f"{path}.sample",
+                    "the evaluators of the problem measure the candidate, not a sample; remove "
+                    "sample:",
+                )
+            alike = [s for s in known if s in spec.scans.get(str(sample), ())] or known
+            raise _fail(
+                f"{path}.sample",
+                f"{sample!r} is no single sample that an evaluator measures; name one of "
+                f"{', '.join(alike)}",
+            )
         if len(held) > 1:
             raise _fail(
                 path,
@@ -590,7 +600,7 @@ def objectives_of(
 ) -> tuple[Objective, ...]:
     """The objectives ``raw`` lists at ``path`` (a study's), each a metric of an evaluation of
     ``spec``, none twice. Raises :class:`ProblemConfigError`."""
-    return _objectives(raw, spec.evaluators, path)
+    return _objectives(raw, spec, path)
 
 
 def constraints_of(
@@ -599,12 +609,10 @@ def constraints_of(
     """The constraints ``raw`` lists at ``path`` (a study's), each a limit on a metric of an
     evaluation of ``spec``, with a scale where there are several. Raises
     :class:`ProblemConfigError`."""
-    return _constraints(raw, spec.evaluators, path)
+    return _constraints(raw, spec, path)
 
 
-def _objectives(
-    raw: object, evaluators: tuple[EvaluatorSpec, ...], at: str = "objectives"
-) -> tuple[Objective, ...]:
+def _objectives(raw: object, spec: ProblemSpec, at: str = "objectives") -> tuple[Objective, ...]:
     items = _sequence(raw, at)
     if not items:
         raise _fail(at, "must list at least one objective")
@@ -612,7 +620,7 @@ def _objectives(
     first: dict[MetricRef, int] = {}
     for index, item in enumerate(items):
         path = f"{at}[{index}]"
-        objective = _objective(item, path, evaluators)
+        objective = _objective(item, path, spec)
         if objective.ref in first:
             raise _fail(path, f"duplicates {at}[{first[objective.ref]}] ({objective.label})")
         first[objective.ref] = index
@@ -631,7 +639,7 @@ def _metric(m: Mapping[str, Any], path: str) -> str:
     return metric
 
 
-def _objective(item: object, path: str, evaluators: tuple[EvaluatorSpec, ...]) -> Objective:
+def _objective(item: object, path: str, spec: ProblemSpec) -> Objective:
     """One objective: a metric of an evaluation of the problem, and its direction."""
     m = _mapping(
         item,
@@ -639,7 +647,7 @@ def _objective(item: object, path: str, evaluators: tuple[EvaluatorSpec, ...]) -
         ("sample", "evaluator", "metric", "title", "direction"),
         ("metric", "direction"),
     )
-    sample, evaluator = _owner(m, path, evaluators)
+    sample, evaluator = _owner(m, path, spec)
     return Objective(
         evaluator=evaluator,
         metric=_metric(m, path),
@@ -667,7 +675,7 @@ def objective_of(
             "direction})",
         )
     if not isinstance(raw, str):
-        return _objective(raw, f"{path}.objective", spec.evaluators)
+        return _objective(raw, f"{path}.objective", spec)
     found = [o for o in objectives if o.label == raw] or [o for o in objectives if o.metric == raw]
     if len(found) == 1:
         return found[0]
@@ -688,15 +696,13 @@ def criteria_of(spec: ProblemSpec, data: object, path: str = "criteria") -> Crit
     """The criteria a record holds (:meth:`Criteria.to_dict`), each a metric of an evaluation of
     ``spec``. Raises :class:`ProblemConfigError`."""
     m = _mapping(data, path, ("objectives", "constraints"), ("objectives", "constraints"))
-    objectives = _objectives(m["objectives"], spec.evaluators, f"{path}.objectives")
+    objectives = _objectives(m["objectives"], spec, f"{path}.objectives")
     raw = m["constraints"]
-    constraints = _constraints(raw, spec.evaluators, f"{path}.constraints") if raw else ()
+    constraints = _constraints(raw, spec, f"{path}.constraints") if raw else ()
     return Criteria(objectives, constraints)
 
 
-def _constraints(
-    raw: object, evaluators: tuple[EvaluatorSpec, ...], at: str = "constraints"
-) -> tuple[Constraint, ...]:
+def _constraints(raw: object, spec: ProblemSpec, at: str = "constraints") -> tuple[Constraint, ...]:
     constraints: list[Constraint] = []
     first: dict[MetricRef, int] = {}
     for index, item in enumerate(_sequence(raw, at)):
@@ -719,7 +725,7 @@ def _constraints(
                 f"{path}.scale",
                 f"must be positive: a characteristic size of the metric, got {scale!r}",
             )
-        sample, evaluator = _owner(m, path, evaluators)
+        sample, evaluator = _owner(m, path, spec)
         constraint = Constraint(
             evaluator=evaluator,
             metric=_metric(m, path),

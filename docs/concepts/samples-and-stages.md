@@ -17,6 +17,9 @@ samples:
     reconstruction: {directory: $CLDCONFIG/share/CLDConfig, options: CLDReconstruction.py, geometry: compactFile, cms: 240, truthTracking: true}
 ```
 
+To measure at several energies, particles or angles, write a list: `momentum: {values: [10, 50], unit: GeV}`
+([Several values](../reference/executors.md#several-values)).
+
 Each stage of each sample runs **once per candidate**, however many evaluators read it.
 
 A sample has no event count or seed: those are the study's, so the same problem can be studied on

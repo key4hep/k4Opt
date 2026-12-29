@@ -20,7 +20,7 @@ from k4opt.record.read import check_summary
 from k4opt.record.signature import digest
 from tests.support import simulation
 from tests.support.evaluators import cell_count
-from tests.support.problems import EVENTS, SEED, statistics
+from tests.support.problems import EVENTS, GAMMA, SEED, statistics
 from tests.unit.execution.session.conftest import RADIUS
 
 SIMULATED = ("samples", "gamma", "stages", "simulation")
@@ -93,7 +93,7 @@ def test_other_statistics_make_another_signature_and_the_same_ones_the_same(
     assert signature(first)["sha256"] != signature(made)["sha256"]
     defined = signature(made)["document"]["definition"]
     assert (defined["seed"], defined["events"]) == (
-        stage_seed(seed, "gamma", "simulation"),
+        stage_seed(seed, GAMMA, "simulation"),
         events,
     )
     # the same statistics, another candidate's geometry: the same definition, other inputs

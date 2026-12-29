@@ -94,24 +94,26 @@ limit.
 
 ## Measure at more energies
 
-Add a sample to the problem and evaluate it with the same evaluator:
+Give the sample a list of energies:
 
 ```yaml
-stages:  # what every sample shares
-  generation: {particle: gamma, direction: {distribution: uniform, theta: [80, 100], phi: [0, 360], unit: deg}}
-  simulation: {physics.list: FTFP_BERT}
 samples:
-  gamma_10gev: {generation: {energy: {value: 10, unit: GeV}}}
-  gamma_50gev: {generation: {energy: {value: 50, unit: GeV}}}
+  photons:
+    generation:
+      particle: gamma
+      energy: {values: [10, 50], unit: GeV}
+      direction: {distribution: uniform, theta: [80, 100], phi: [0, 360], unit: deg}
+    simulation: {physics.list: FTFP_BERT}
 evaluators:
   photon_shower:
     implementation: evaluators/example.py:PhotonShower
-    samples: [gamma_10gev, gamma_50gev]
+    samples: [photons]
     collections: {hits: ECalBarrelCollection}
 ```
 
-The study then needs `events` for each sample, and objectives name the sample they read
-(`sample: gamma_50gev`). Complete example:
+In the study, `events: 1000` then holds for every energy, and an objective names the one it reads
+(`sample: photons_50gev`). Particles and angles work the same way
+([Several values](../reference/executors.md#several-values)). Complete example:
 [`problems/cld-ecal-photon-energies.yaml`](https://github.com/key4hep/k4Opt/blob/main/examples/workspace/problems/cld-ecal-photon-energies.yaml).
 
 ## Vary more than the geometry

@@ -41,6 +41,7 @@ from tests.support import simulation, stack
 from tests.support.common import accepted
 from tests.support.evaluators import CELL_COUNT, by_name, candidate_check, cell_count, trade_off
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
+from tests.support.problems import GAMMA
 from tests.support.problems import SEED as STUDY_SEED
 from tests.support.studies import bindings_of, budget, optimize_problem, write_study
 from tests.unit.optimization.conftest import GUN, RADIUS, Told, ledger, summary
@@ -48,7 +49,7 @@ from tests.unit.optimization.conftest import GUN, RADIUS, Told, ledger, summary
 
 def seed_of(replicate: int) -> int:
     """The seed of the simulation of ``gamma`` in ``replicate``, of the tests' study seed."""
-    return stage_seed(STUDY_SEED, "gamma", "simulation", replicate)
+    return stage_seed(STUDY_SEED, GAMMA, "simulation", replicate)
 
 
 SEED = seed_of(0)  # the simulation's, of the study's seed
