@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt import event_files
+from k4opt import event_files, xrootd
 from k4opt.cli import main
 from k4opt.execution import RunError, _where
 from k4opt.optimization import OptimizationError, evaluate, load_results, load_study, optimize
@@ -370,9 +370,10 @@ def test_events_of_a_server_are_those_of_its_files(
     optimize(load_study(path), output, workers=2)
     assert measured(summary(output / "trial-000002")) == (3, 5, 3)
     assert measured(summary(output / "inner/trial-000002/trial-000001")) == (0, 2, 3)
-    # each file is read whole once, to identify it, however many candidates and workers there are
+    # each file is read whole once to identify it and once after each copy of its events, of which
+    # each level makes one, however many candidates and workers there are
     names = sorted(Path(url).name for url in (tmp_path / "read").read_text().split())
-    assert names == ["zbb_0.root", "zbb_1.root"]
+    assert names == ["zbb_0.root"] * 3 + ["zbb_1.root"] * 2
     write(workspace / "events" / "zbb_0.root", 50, 4, compact=MINI_COMPACT)
     with pytest.raises(OptimizationError, match=r"zbb_0\.root is not the file"):
         optimize(load_study(path), output, resume=True)
@@ -401,13 +402,20 @@ def test_trials_need_no_server_once_their_events_are_copied(
     assert states == {"not-checked"}
 
 
+@pytest.mark.parametrize("first", [50, 4])
 def test_a_file_of_a_server_that_changes_before_its_events_are_copied_stops_the_study(
-    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: int
 ) -> None:
     copy = event_files.copy_events
 
     def late(files: Any, output: Path) -> Any:
-        write(workspace / "events" / "zbb_0.root", 50, 4, compact=MINI_COMPACT)
+        file = workspace / "events" / "zbb_0.root"
+        url, before = f"root://there/{file}", file.stat()
+        said = xrootd.version(url)
+        write(file, first, 4, compact=MINI_COMPACT)
+        os.utime(file, ns=(before.st_atime_ns, before.st_mtime_ns))
+        # events 4 to 7 take as many bytes as 0 to 3: the server says the same of both files
+        assert (xrootd.version(url) == said) == (first == 4)
         return copy(files, output)
 
     monkeypatch.setattr(event_files, "copy_events", late)

@@ -6,7 +6,8 @@ this process took (:func:`known`) can be handed to another process on the same m
 (:func:`learn`), so that a worker does not read again what its coordinator already read.
 
 A file may also be one of an XRootD server, given by its URL (:mod:`k4opt.xrootd`): its version is
-told by what the server says of the same.
+told by what the server says of the same, to the second and not all of it on every server. So a
+rewritten one may look the same, and what relies on its content reads it again (``fresh``).
 
 Shared by the components that identify files: the execution (what a candidate reads and makes)
 and the software (what a local build installed).
@@ -87,23 +88,23 @@ def _read(name: str) -> str:
     return digest.hexdigest()
 
 
-def file_identity(path: xrootd.Place) -> dict[str, Json]:
+def file_identity(path: xrootd.Place, fresh: bool = False) -> dict[str, Json]:
     """``bytes`` and ``sha256`` of the file at ``path``; raises :class:`OSError`: a
     :class:`FileNotFoundError` (or :class:`NotADirectoryError`, :class:`IsADirectoryError`) where
     there is no file, the filesystem's own where it cannot say (:func:`k4opt.errors.is_io_failure`).
-    """
+    With ``fresh``, its content is read now, whatever its stat says (:func:`read_sha256`)."""
     stat = _stat(os.fspath(path))
-    return {"bytes": stat[0], "sha256": sha256_of(path, stat)}
+    return {"bytes": stat[0], "sha256": read_sha256(path) if fresh else sha256_of(path, stat)}
 
 
-def readable_identity(path: xrootd.Place) -> dict[str, Json] | None:
+def readable_identity(path: xrootd.Place, fresh: bool = False) -> dict[str, Json] | None:
     """:func:`file_identity`, or ``None`` where there is no file to read (none there, a directory,
     a link loop): whatever reads it reports that. Raises the :class:`OSError` of a filesystem that
     cannot say what is there (an I/O error, a stale handle, a permission that went with a token,
     :func:`k4opt.errors.is_io_failure`): that is no file that changed or went, and the caller's
     boundary takes it for the machine's failure."""
     try:
-        return file_identity(path)
+        return file_identity(path, fresh)
     except OSError as exc:
         if is_io_failure(exc):
             raise
