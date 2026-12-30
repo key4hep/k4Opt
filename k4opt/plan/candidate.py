@@ -212,6 +212,8 @@ def _filled(raw: Raw, unit: str, key: str, catalog: Catalog, changed: Mapping[st
     reference = reference_of(name)
     text = changed.get(reference) or catalog.lookup(reference).value
     base = UNITS[unit][0]
+    if base != NUMBER and not text.strip("+-0. "):
+        return f"0 {base}"  # of any unit
     dimension, wanted = catalog.dimension(text), catalog.dimension(_IN_DD4HEP.get(base, ""))
     by_pi = not dimension and angle_by_pi(catalog, text, changed, wanted or {})
     if dimension is not None and dimension != wanted and not by_pi:

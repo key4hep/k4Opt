@@ -101,7 +101,7 @@ def check(plan: Plan) -> Checked:
     notes: list[str] = []
     source, catalog = _detector(plan)
     if catalog is not None:
-        _check_geometry(plan, catalog)
+        notes += _check_geometry(plan, catalog)
     examples = list(itertools.islice(_examples(plan, _varied(plan)), MANY + 1))
     if len(examples) > MANY:
         examples.pop()
@@ -167,6 +167,10 @@ def _examples(plan: Plan, names: Iterable[str]) -> Iterator[Mapping[str, Value]]
     if found or not any(isinstance(domain, Interval) for domain in domains.values()):
         return
     random = Random(0)
+    domains = {  # the steps of a range once, not for every try
+        name: domain.values() if isinstance(domain, Interval) and domain.step else domain
+        for name, domain in domains.items()
+    }
     for _ in range(INSIDE):
         inside = {name: _inside(domain, random) for name, domain in domains.items()}
         values, broken = plan.parameters.values(inside)
@@ -180,8 +184,6 @@ def _examples(plan: Plan, names: Iterable[str]) -> Iterator[Mapping[str, Value]]
 def _inside(domain: Domain, random: Random) -> Value:
     if not isinstance(domain, Interval):
         return random.choice(domain)
-    if domain.step is not None:
-        return random.choice(domain.values())
     low, high = domain.min.value, domain.max.value
     return Quantity(
         low + (high - low) * Decimal(repr(random.random())), domain.unit, domain.min.written
@@ -293,8 +295,10 @@ def _detector(plan: Plan) -> tuple[GeometrySource | None, Catalog | None]:
         raise _error("detector-invalid", str(exc), given.places["use"]) from None
 
 
-def _check_geometry(plan: Plan, catalog: Catalog) -> None:
-    """Raise if the detector does not have what the study changes, or not in that unit."""
+def _check_geometry(plan: Plan, catalog: Catalog) -> list[str]:
+    """Raise if the detector does not have what the study changes, or not in that unit. Returns
+    what may be wrong."""
+    notes: list[str | None] = []
     given = _section(plan.document.data, "geometry", "with")
     seen: dict[tuple[str, str, str], tuple[str, bool]] = {}
 
@@ -319,7 +323,7 @@ def _check_geometry(plan: Plan, catalog: Catalog) -> None:
             raise _error("value-invalid", message, place)
         found, text = attribute(option, place, False), geometry_text(raw)
         _check_value(catalog, option, found, text, written, raw, place)
-        _check_dimension(catalog, option, found, text, written, place)
+        notes.append(_check_dimension(catalog, option, found, text, written, place))
     for name, parameter in plan.parameters.each.items():
         if not parameter.known:
             continue
@@ -335,7 +339,9 @@ def _check_geometry(plan: Plan, catalog: Catalog) -> None:
             for text, value in texts.items():
                 raw = value if isinstance(value, str) else text
                 _check_value(catalog, target.option, found, text, written, raw, target.place)
-                _check_dimension(catalog, target.option, found, text, written, target.place)
+                notes.append(
+                    _check_dimension(catalog, target.option, found, text, written, target.place)
+                )
             now.append((target, nominal.get(reference, found.value)))
         for target, value in now[1:]:
             first = _comes_to(catalog, now[0][1], now[0][0].unit, nominal)
@@ -344,6 +350,7 @@ def _check_geometry(plan: Plan, catalog: Catalog) -> None:
                 message += f"{now[0][0].option} is {now[0][1]}, {target.option} is {value}"
                 hint = "to keep their relation, give the second a parameter with a formula"
                 raise _error("place-shared", message, target.place, hint)
+    return [note for note in notes if note is not None]
 
 
 def _attribute(catalog: Catalog, option: str, place: Place) -> Parameter:
@@ -360,9 +367,15 @@ def _attribute(catalog: Catalog, option: str, place: Place) -> Parameter:
         ]
         if option in there:
             files = " and ".join(p.file for p in catalog if p.target == f"constants.{option}")
-            uses = [p.target for p in catalog if p.value == option]
+            uses = [
+                p.target
+                for p in catalog
+                if p.value == option and not (p.tag == "constant" and p.attribute == "name")
+            ]
             message = f"{option} is defined in several files, {files}, and cannot be changed"
-            hint = f"change what uses it: {', '.join(uses[:4])}" if uses else None
+            hint = f"change what uses it: {', '.join(uses[:8])}" if uses else None
+            if hint and len(uses) > 8:
+                hint += f" and {len(uses) - 8} more"
             raise _error("place-invalid", message, place, hint) from None
         message = f"the detector has no constant {option}"
         raise _error("place-invalid", message, place, near(option, there)) from None
@@ -416,14 +429,24 @@ def _check_dimension(
     text: str,
     changed: Mapping[str, str],
     place: Place,
-) -> None:
+) -> str | None:
     """Raise if ``text`` is no quantity of the kind the detector has there: DD4hep would read a
-    bare number as cm, say."""
+    bare number as cm, say. Returns what may be wrong where the detector has a bare number."""
     held, given = catalog.dimension(found.value), catalog.dimension(text)
+    if held == {} and given and given.keys() != {"angle"}:
+        if (unit := catalog.unit_beside(found)) is not None:
+            message = f"geometry.{option} is {found.value} in the detector, which says {unit}"
+            message += f" beside it, so {text} would be multiplied by that unit"
+            raise _error("unit-wrong", message, place, "write a number without a unit")
+        if found.value.strip("+-0. "):
+            return (
+                f"geometry.{option} is {found.value} in the detector, without a unit, and {text} "
+                f"is {described(given)}, which is written there in {read_in(given)}"
+            )
     if not held or given is None or given == held or not text.strip("+-0. "):
-        return
+        return None
     if not given and angle_by_pi(catalog, text, changed, held):
-        return
+        return None
     message = f"geometry.{option} is {described(held)} in the detector, {found.value}, got {text}"
     if not given:
         message += f", which would be read in {read_in(held)}"
@@ -719,6 +742,8 @@ def _check_class(plan: Plan, measured: Measured, catalog: Catalog | None) -> Ite
             for target in plan.parameters.reached(name)
         )
     ]
+    if next(_examples(plan, names), None) is None:  # a formula excludes the others at one value
+        names = _varied(plan)
     errors: list[StudyError] = []
     works = unreadable = False
     seen = set[str]()

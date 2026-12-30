@@ -359,7 +359,11 @@ def _opened(path: str) -> dict[str, Any]:
     compacts: dict[str | None, None] = {}  # a file merged from others has the runs of each
     for run in reader.get("runs") if "runs" in categories else ():
         # ddsim writes the list of its compact files as text: "['/path/of/CLD_o2_v07.xml']"
-        named = _COMPACT.search(str(run.get_parameter("compactFile") or ""))
+        try:
+            said = str(run.get_parameter("compactFile"))
+        except KeyError:  # not every program says it
+            said = ""
+        named = _COMPACT.search(said)
         compacts[None if named is None else named[0]] = None
     return {"events": len(events), "collections": collections, "compacts": list(compacts)}
 

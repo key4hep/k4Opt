@@ -47,6 +47,7 @@ from k4opt.geometry.xmlio import (
     unreadable,
 )
 
+_UNIT_OF = {"cut": ("lunit",), "threshold": ("eunit",)}  # of a region
 _WORD = re.compile(r"[A-Za-z_]\w*")  # what may be a constant's name in an expression
 
 
@@ -310,6 +311,14 @@ class Catalog(Sequence[Parameter]):
             found = [i for i, p in enumerate(constants) if p.target == f"{CONSTANTS_PREFIX}.{name}"]
             if found and min(found) > at and constants[found[0]].file == constants[at].file:
                 return str(name)
+        return None
+
+    def unit_beside(self, parameter: Parameter) -> str | None:
+        """The attribute that says the unit of ``parameter`` in its element, ``unit="mm"``."""
+        for each in self._parameters:
+            beside = (each.file, each.locator) == (parameter.file, parameter.locator)
+            if beside and each.attribute in _UNIT_OF.get(parameter.attribute, ("unit",)):
+                return f'{each.attribute}="{each.value}"'
         return None
 
     def lookup(self, target: str, file: str | None = None) -> Parameter:

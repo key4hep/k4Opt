@@ -18,8 +18,8 @@ type Dimension = Mapping[str, Fraction]
 """The power of each base quantity (``length``, ``energy``, ``angle``, ...), none for a number."""
 
 _BASE = {
-    "length": "angstrom nm nanometer um micrometer mm millimeter cm centimeter m meter "
-    "km kilometer",
+    "length": "fm femtometer fermi angstrom nm nanometer um mum micron micrometer "
+    "mm millimeter cm centimeter decimeter m meter km kilometer",
     "energy": "eV electronvolt keV kiloelectronvolt MeV megaelectronvolt GeV gigaelectronvolt "
     "TeV teraelectronvolt PeV petaelectronvolt",
     "angle": "rad radian mrad milliradian deg degree",

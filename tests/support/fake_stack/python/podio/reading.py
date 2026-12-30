@@ -54,8 +54,10 @@ class Run:
     def __init__(self, compact: str | None) -> None:
         self.compact = compact
 
-    def get_parameter(self, name: str) -> str | None:
-        return f"['{self.compact}']" if name == "compactFile" and self.compact else None
+    def get_parameter(self, name: str) -> str:
+        if name != "compactFile" or not self.compact:
+            raise KeyError(name)
+        return f"['{self.compact}']"
 
 
 class Reader:

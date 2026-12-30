@@ -272,6 +272,34 @@ def test_a_place_without_a_unit(checked: Make) -> None:
     checked(study(scan("[380 mm, 42 cm]", both)))
 
 
+def test_a_zero_is_a_length(checked: Make) -> None:
+    found = checked(detector(f"{R0}: 0", hits=f"events: g, radius: {{geometry: {R0}}}"))
+    [measured] = found.plan.measurements.values()
+    settings = settings_with(measured, candidate_of(found.plan, {}), found.catalog)
+    assert settings["radius"] == "0 mm"
+
+
+def test_a_quantity_beside_a_unit_of_the_detector(
+    checked: Make,
+    refused: Callable[..., StudyError],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    geo = tmp_path / "geo"
+    shutil.copytree(MINI_GEO, geo)
+    compact = geo / MINI_COMPACT
+    text = compact.read_text()
+    limit = '<limits><limitset name="tracks"><limit name="step" particles="*" value="5.0" '
+    limit += 'unit="mm"/></limitset></limits>'
+    compact.write_text(text.replace("</lccdd>", f"{limit}</lccdd>"))
+    monkeypatch.setenv("K4GEO", str(geo))
+    error = refused(detector("step.value: 2 mm"))
+    assert error.code == "unit-wrong" and 'which says unit="mm" beside it' in error.message
+    assert not checked(detector("step.value: 2")).notes
+    [note] = checked(detector("Study_radius: 30 mm")).notes
+    assert "is 400 in the detector, without a unit" in note and "in cm" in note
+
+
 def test_angles_and_shares(checked: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     geo = tmp_path / "geo"
     shutil.copytree(MINI_GEO, geo)
@@ -371,6 +399,16 @@ def test_a_formula_that_excludes_the_ends_of_all_ranges(checked: Make, refused) 
     assert "takes a value in mm" in refused(study(more, given)).message
     [note] = checked(study(GAP.replace("MAX", "5.0001 mm"))).notes
     assert note.startswith("no candidate within all limits was found")
+
+
+@pytest.mark.parametrize("outer", ["[100 mm, 400 mm]", "[400 mm, 100 mm]"])
+def test_a_formula_that_excludes_the_first_values_of_lists(refused, outer: str) -> None:  # type: ignore[no-untyped-def]
+    more = "parameters:\n  o: {}\n  i: {}\n  gap: {formula: o - i, min: 5 mm, "
+    more += f"sets: geometry.{R0}}}\nscan: {{o: {outer}, i: [150 mm, 200 mm]}}\n"
+    given = "events: g, radius: {geometry: Study_window}"
+    assert "takes a value in mm" in refused(study(more, given)).message
+    given = f"events: g, radius: {{geometry: {R1}}}, outer: 300 mm"
+    assert "radius must be below outer" in refused(study(more, given)).message
 
 
 def test_a_class_that_refuses_the_ends_of_a_range(checked: Make) -> None:

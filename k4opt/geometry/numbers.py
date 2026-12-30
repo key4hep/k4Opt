@@ -15,10 +15,12 @@ from collections.abc import Callable, Mapping, Sequence
 _UNITS: dict[str, float] = {
     **dict.fromkeys(("angstrom",), 1e-8),
     **dict.fromkeys(("nm", "nanometer"), 1e-7),
-    **dict.fromkeys(("um", "micrometer"), 1e-4),
+    **dict.fromkeys(("um", "micrometer", "micron", "mum"), 1e-4),
     **dict.fromkeys(("mm", "millimeter"), 0.1),
     **dict.fromkeys(("cm", "centimeter"), 1.0),
     **dict.fromkeys(("m", "meter"), 100.0),
+    **dict.fromkeys(("decimeter",), 10.0),
+    **dict.fromkeys(("fm", "femtometer", "fermi"), 1e-13),
     **dict.fromkeys(("km", "kilometer"), 1e5),
     **dict.fromkeys(("eV", "electronvolt"), 1e-9),
     **dict.fromkeys(("keV", "kiloelectronvolt"), 1e-6),
@@ -43,7 +45,7 @@ _UNITS |= {
     f"{unit}{power}": _UNITS[unit] ** power for unit in ("mm", "cm", "m", "km") for power in (2, 3)
 }
 _OTHERS = (  # noqa: SIM905
-    "fermi barn millibarn microbarn nanobarn picobarn steradian sr hertz kilohertz megahertz Hz "
+    "barn mbarn millibarn microbarn nanobarn picobarn steradian sr hertz kilohertz megahertz Hz "
     "kHz MHz coulomb C joule J kilogram gram milligram kg g mg watt W newton N pascal bar mbar "
     "atmosphere Pa ampere milliampere microampere nanoampere A megavolt kilovolt volt V kV MV "
     "ohm farad millifarad microfarad nanofarad picofarad F weber Wb henry H kelvin K mole mol "
