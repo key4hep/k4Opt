@@ -10,6 +10,7 @@ import json
 import os
 import re
 import secrets
+from collections.abc import Iterable
 from pathlib import Path
 
 
@@ -39,9 +40,10 @@ def staged_for(name: str) -> str | None:
     return found and found[1]
 
 
-def _staged(path: Path, text: str | bytes, private: bool = False) -> Path:
-    """``text`` (UTF-8, or the bytes as they are) in a new hidden sibling of ``path``, flushed to
-    disk and closed; readable by its owner alone if ``private``, from the moment it exists."""
+def _staged(path: Path, text: str | bytes | Iterable[bytes], private: bool = False) -> Path:
+    """``text`` (UTF-8, the bytes as they are, or bytes piece by piece) in a new hidden sibling of
+    ``path``, flushed to disk and closed; readable by its owner alone if ``private``, from the
+    moment it exists."""
     staged = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
     # exclusive, so never another writer's file
     descriptor = os.open(
@@ -50,7 +52,9 @@ def _staged(path: Path, text: str | bytes, private: bool = False) -> Path:
     handle = os.fdopen(descriptor, "wb")
     try:
         with handle:
-            handle.write(text.encode() if isinstance(text, str) else text)
+            text = text.encode() if isinstance(text, str) else text
+            for piece in [text] if isinstance(text, bytes) else text:
+                handle.write(piece)
             handle.flush()
             os.fsync(handle.fileno())
     except BaseException:
@@ -112,9 +116,10 @@ def _linked(staged: Path, path: Path, error: OSError) -> bool:
     raise FileExistsError(errno.EEXIST, "published by another", str(path)) from error
 
 
-def replace(path: Path, text: str | bytes, private: bool = False) -> None:
-    """Write ``text`` (UTF-8, or the bytes as they are) as :func:`publish` does, then move it over
-    ``path``, which may exist.
+def replace(path: Path, text: str | bytes | Iterable[bytes], private: bool = False) -> None:
+    """Write ``text`` (UTF-8, the bytes as they are, or bytes piece by piece, whose reader may
+    raise to leave ``path`` as it was) as :func:`publish` does, then move it over ``path``, which
+    may exist.
 
     A reader of ``path`` sees the file before or after, whole, never a part of either: the rename
     is atomic within the directory (also on EOS and AFS), and the bytes are on disk before it. A

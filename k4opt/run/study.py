@@ -115,6 +115,10 @@ def run(
         if going_on:
             study = recorded(output)
             _same_study(study, checked, problem, rows)
+            # what may change is taken as the file says it now: titles, descriptions, authors
+            study["document"] = _plain(checked.plan.document.data)
+            study["sources"] = _sources(checked.plan)
+            study["origin"] = _origin(checked.plan)  # the commit of the files as they are now
             if study["search"] is not None:  # it may go on to more trials
                 study["search"]["trials"] = checked.plan.search and checked.plan.search.trials
         else:
@@ -242,10 +246,7 @@ def _new(
         "started": started,
         "command": list(command),
         "document": _plain(plan.document.data),
-        "sources": {
-            each: (plan.document.root / each).read_text(encoding="utf-8")
-            for each in plan.document.files
-        },
+        "sources": _sources(plan),
         "origin": _origin(plan),
         "files": {
             sample: [
@@ -259,6 +260,14 @@ def _new(
         "candidates": len(rows) or None,  # of a search it is not known
         "search": explained_search(plan.search),
         "definition": digest(_plain([problem.definition, [dict(row.values) for row in rows]])),
+    }
+
+
+def _sources(plan: Plan) -> dict[str, str]:
+    """The text of each file of the study."""
+    return {
+        each: (plan.document.root / each).read_text(encoding="utf-8")
+        for each in plan.document.files
     }
 
 

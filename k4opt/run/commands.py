@@ -11,8 +11,9 @@ A command is made only if it holds. Every path k4opt chose is found once, and ea
 is checked against the SHA-256 its record holds: a command whose file of k4opt changed since, or is
 gone, is left out (``changed``); so is one whose file of the study's own changed since, but one that
 is not here (published from another machine) is checked by who runs it again. Nothing in a command
-leads anywhere but below the folder, into ``/cvmfs``, or to a file of the study by the name its
-author gave it, nor looks like a secret. What is left out says why (:data:`REASONS`).
+leads anywhere but below the folder, into ``/cvmfs`` or the public EOS (``/eos/experiment``,
+``/eos/opendata``), or to a file of the study by the name its author gave it, nor looks like a
+secret. What is left out says why (:data:`REASONS`).
 
 They take at most :data:`MOST_BYTES` of ``results.json`` (:func:`fitting`): beyond that, the texts
 of the changed files are left out first, each naming its changed values (``left_out``), then all
@@ -41,13 +42,14 @@ import posixpath
 import re
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 from k4opt.credentials import secrets_in
 from k4opt.event_files import FILES
 from k4opt.record.write import SUMMARY_NAME
 from k4opt.run.candidates import INSIDE
+from k4opt.run.private import PUBLIC, accounts, private_paths, without_paths
 from k4opt.run.results import read_results
 
 REASONS = (
@@ -82,7 +84,8 @@ _SETUP = re.compile(
 # the line of k4opt's options file that says where Gaudi writes the job's options
 _DUMPED = re.compile(r"^JobOptionsSvc\(\)\.DUMPFILE = .*$", re.MULTILINE)
 _REMOTE = re.compile(r"\b(?!file:)[a-z][a-z0-9+.-]*://[^\s\"'<>]*")
-_PUBLIC = re.compile(r"(?<![\w./-])/cvmfs/[^\s\"'<>:,;]*")
+# a path the same for everyone: /cvmfs, /eos/experiment, /eos/opendata
+_PUBLIC = re.compile(rf"(?<![\w./-])(?:{'|'.join(map(re.escape, PUBLIC))})[^\s\"'<>:,;]*")
 # an absolute path of two parts or more (not a closing tag, a division, a comment or the name of a
 # detector as DD4hep's plugins take it, "/InnerTrackerEndcap/"), or one of a place people keep
 # their files in, whatever stands before it (-I/home/...)
@@ -404,16 +407,20 @@ def _own(entry: Mapping[str, Any], made: _Made) -> dict[str, tuple[str, dict[str
 
 def _refuse_private(text: str) -> None:
     """Raise :class:`_Withheld` for a ``text`` that looks like it holds a secret, or a path that is
-    not public: absolute and outside ``/cvmfs``, or of a home directory."""
+    not public: absolute and outside :data:`~k4opt.run.private.PUBLIC`, or of a home directory; so
+    that publishing, which cuts such paths (:func:`~k4opt.run.private.without_paths`), changes no
+    command."""
     if secrets_in(text.encode()):
         raise _Withheld("secret")
-    if any(_UP.search(path) for path in _PUBLIC.findall(text)):  # which may lead out of it
-        raise _Withheld("path")
+    if any(_UP.search(path) for path in (*_PUBLIC.findall(text), *_REMOTE.findall(text))):
+        raise _Withheld("path")  # which may lead out of it
     local = _PUBLIC.sub("", _REMOTE.sub("", text))
-    if _HOME.search(local) or _ABSOLUTE.search(local):
+    if _HOME.search(local) or _ABSOLUTE.search(local) or private_paths(local.encode()):
         raise _Withheld("path")
-    account = PurePosixPath(os.path.expanduser("~")).name
-    if account and f"/{account}/" in f"{_PUBLIC.sub('', text)}/":  # root://host//eos/user/...
+    rest = f"/{_PUBLIC.sub('', text)}/"  # root://host//eos/user/...
+    if any(f"/{account}/" in rest for account in accounts()):
+        raise _Withheld("path")
+    if without_paths(text) != text:  # what publishing would cut, root://eosuser.cern.ch//eos/user
         raise _Withheld("path")
 
 

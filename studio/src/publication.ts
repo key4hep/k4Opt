@@ -4,6 +4,7 @@
 import { type Entry, ID, readEntry } from "./catalog/entry";
 import { type Commands, readPublishedCommands } from "./results/commands";
 import { fields, LARGEST, list, parseResults, ReadError, type Results } from "./results/read";
+import { readSoftware, type Software } from "./results/software";
 import type { View } from "./useOpening";
 
 const CATALOG_FORMAT = "k4opt.catalog/1";
@@ -151,6 +152,33 @@ export async function fetchCommands(
   }
   return readPublishedCommands(data, snapshot);
 }
+
+/** The software sheet of the study `id`, of the snapshot with the checksum `snapshot`, once its bytes
+ * have their own, `sha256`. */
+export async function fetchSoftware(
+  id: string,
+  snapshot: string,
+  sha256: string,
+): Promise<Software> {
+  const bytes = await read(
+    `studies/${id}/software/${sha256.slice(0, 16)}.json`,
+    undefined,
+    "sheet",
+  );
+  if ((await digestOf(bytes)) !== sha256)
+    throw new ReadError("it is not the one that was published: its checksum differs");
+  let data: unknown;
+  try {
+    data = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    throw new ReadError("it is not JSON");
+  }
+  return readSoftware(data, snapshot);
+}
+
+/** Where a file published with the study `id` is, by its checksum. */
+export const addressOfFile = (id: string, sha256: string) =>
+  `data/studies/${id}/files/${sha256.slice(0, 16)}`;
 
 /** The link in `search`, the query of an address; `null` without one, `undefined` for one that is no
  * link to a study. */

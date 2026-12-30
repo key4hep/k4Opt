@@ -6,6 +6,7 @@ import type { View as Figure } from "../components/FigurePanel";
 import { PublishedPage } from "../components/PublishedPage";
 import type { Rerun } from "../components/RunAgain";
 import type { Sections } from "../components/Sections";
+import type { Sheet } from "../components/Software";
 import { StudyHeading } from "../components/StudyHeading";
 import { StudyView } from "../components/StudyView";
 import type { Theme } from "../figure/figure";
@@ -16,6 +17,7 @@ import type { Shelf } from "../map/trials";
 import {
   addressOfCommands,
   fetchCommands,
+  fetchSoftware,
   fetchStudy,
   type Link,
   linkTo,
@@ -32,22 +34,41 @@ interface About extends Snapshot {
   asked: Asked | null;
 }
 
+/** `fetch`, asked for once, and again if it failed. */
+function once<T>(fetch: () => Promise<T>): () => Promise<T> {
+  let asked: Promise<T> | null = null;
+  return () => {
+    asked ??= fetch().catch((error) => {
+      asked = null;
+      throw error;
+    });
+    return asked;
+  };
+}
+
+/** The software sheet of a published study, asked for once, when someone opens it. The catalog names
+ * that of its current snapshot alone. */
+function useSheet(current: Entry | undefined, isLatest: boolean): Sheet | null {
+  const { id, sha256, software } = current ?? {};
+  return useMemo(() => {
+    if (!isLatest || !id || !sha256 || !software) return null;
+    return { study: id, load: once(() => fetchSoftware(id, sha256, software)) };
+  }, [isLatest, id, sha256, software]);
+}
+
 /** The commands of a published study, asked for once, when someone opens them; again if they could not be
  * read. Those the catalog names are of its current snapshot alone. */
-function useRerun(current: Entry | undefined, isLatest: boolean): Rerun | null {
+function useRerun(
+  current: Entry | undefined,
+  isLatest: boolean,
+  sheet: Sheet | null,
+): Rerun | null {
   const { id, sha256, commands } = current ?? {};
   return useMemo(() => {
     if (!isLatest || !id || !sha256 || !commands) return null;
-    let asked: Promise<Commands> | null = null;
-    const load = () => {
-      asked ??= fetchCommands(id, sha256, commands).catch((error) => {
-        asked = null;
-        throw error;
-      });
-      return asked;
-    };
-    return { load, address: addressOfCommands(id, commands) };
-  }, [isLatest, id, sha256, commands]);
+    const load = once<Commands>(() => fetchCommands(id, sha256, commands));
+    return { load, address: addressOfCommands(id, commands), sheet };
+  }, [isLatest, id, sha256, commands, sheet]);
 }
 
 /** The address of what k4OptHub holds of the problem named `problem`, once it is known to hold it. */
@@ -279,7 +300,8 @@ export function Study(props: Props) {
   }, [title]);
   const shelf = useShelf(onGo);
   const isLatest = current?.snapshot === shown?.about.snapshot;
-  const rerun = useRerun(current, isLatest);
+  const sheet = useSheet(current, isLatest);
+  const rerun = useRerun(current, isLatest, sheet);
   const [top, levels] = [shown?.top, shown?.levels];
   const averages = useMemo(() => top && levels && averagesIn(top, levels), [top, levels]);
   return (
@@ -301,6 +323,7 @@ export function Study(props: Props) {
           onView={switchTo}
           averages={averages}
           rerun={rerun}
+          sheet={sheet}
           shelf={shelf}
           asked={shown.about.asked}
           onFigure={seeFigure}

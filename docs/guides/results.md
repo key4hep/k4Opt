@@ -159,6 +159,56 @@ Each study becomes a snapshot named by its content, and an entry of the catalog 
 the snapshot is a file with the commands to run each candidate again and the detector and job files k4opt changed. A
 study published again adds a snapshot if its results changed; links to the old one keep showing what they showed.
 
+Beside it is also its software sheet, which Studio shows under **Provenance**: the Key4hep build, the k4opt version
+and commit, the Python packages installed beside Key4hep, local builds and code that ran before the stack, and whether
+the study can be run again from what is public, or what else that needs.
+
+### Publish files with a study
+
+Nothing but the results is published unless you ask for it:
+
+| Option | Publishes |
+| --- | --- |
+| `--files` | The study's own files: the study file, the files it names, its measurement classes and the files they import, its detector files unless Key4hep holds them, and files outside `/cvmfs` the detector reads, such as a field map. |
+| `--artifact NAME` | The files that measurement `NAME` writes (`Artifact`), in every candidate; `NAME.FILE` for one of them. |
+| `--file PATH` | This file with each study, also one outside it. |
+| `--include-large` | More than 10 MB of files with a study. Each file is read whole to be checked: a 1 GB file takes about 5 minutes and 1 GB of memory. |
+
+```bash
+k4opt publish runs/cell_size --to /path/served/by/studio --files --artifact resolution.histogram
+```
+
+The files are the copies the study kept when it ran, so a file edited since is published as it was. Studio lists
+them under **Provenance**, with those of the study also under **Run this trial yourself**, each to download. A
+measurement's file that leads outside the study, such as a link to your home directory, is left out; name it with
+`--file` if you mean it.
+
+### What is never published
+
+- Text that looks like it holds a secret (a token, a key, a password, or any value under a key such as
+  `password:` or `api_key:`) in why a candidate failed or in a message of a program is published as a note
+  saying so. A file that looks like it holds one is not published. Both are
+  named in the software sheet and in what `k4opt publish` prints.
+- A secret anywhere else, such as in a setting of the study, stops the publication: remove it, then publish.
+- Paths of your machine are cut to their last part: `/home/you/space/m.py:16` becomes `…/m.py:16`, and a home
+  directory such as `/afs/cern.ch/user/y/you` becomes `…/home`, also in addresses such as
+  `root://you@eosuser.cern.ch//eos/user/y/you/x.root` (which becomes `root://eosuser.cern.ch/…/x.root`) or
+  `https://eosuser.cern.ch//eos/...`, and your account name becomes `home`, also before `@`, except in the
+  title, description and authors, so that an email address you give there stays as it is. Paths in `/cvmfs`,
+  `/eos/experiment` and `/eos/opendata` stay as they are, also as addresses such as
+  `root://eospublic.cern.ch//eos/experiment/...`, unless `..` leads out of them. If cutting makes two
+  values of a parameter the same (`…/v1/map.txt` and `…/v2/map.txt` both become `…/map.txt`),
+  `k4opt publish` stops: give the files different names. Files you approve are published as they are;
+  `k4opt publish` names the paths of your machine it finds in them, and the
+  detector and job files k4opt changed that it leaves out of the commands for such paths. A step whose
+  command names such a path has no command.
+
+### Correct the title after the run
+
+The title, description, authors and topics, and the titles of parameters, can change after a study ran. Edit the
+study file and run it again with the same `--output`: they are taken over, and only what the study still misses is
+measured. Then publish again.
+
 ## Run a candidate again by hand
 
 Under **Run this trial yourself** in a candidate's details, Studio shows the `ddsim` and `k4run` commands of each

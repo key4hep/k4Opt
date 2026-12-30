@@ -5,6 +5,8 @@
     catalog.json                                     k4opt.catalog/1, the one file rewritten
     studies/<study id>/snapshots/<sha256[:16]>.json  results.json of a study, never changed
     studies/<study id>/commands/<sha256[:16]>.json   k4opt.commands/1, to run a candidate again
+    studies/<study id>/software/<sha256[:16]>.json   k4opt.software/1, its software sheet
+    studies/<study id>/files/<sha256[:16]>           a file its author approved
 
 The commands to run a candidate again by hand, with the detector and job files k4opt changed, are a
 file of their own beside the snapshot, read only when someone opens them; a shell downloads the
@@ -12,17 +14,23 @@ changed files from it. A snapshot is named by its content, so a name stands for 
 forever, and a study published again adds a snapshot and changes its entry in the catalog. The
 catalog has an entry for each study, with all that a list of studies shows, searches and sorts by,
 so that nobody opens a study to find it, and a small plot of its results (``preview``).
+
+The software sheet says what the study ran on and whether it can be run again, and lists the files
+published with it (:mod:`k4opt.run.sheet`). Nothing private is published (:mod:`k4opt.run.private`):
+what looks like a secret is withheld or stops the publication, and paths of the machine of the run
+are cut to their last part.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
 import os
 import re
 import socket
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path, PurePosixPath
@@ -35,8 +43,9 @@ from k4opt.jsonio import publish as create
 from k4opt.jsonio import replace
 from k4opt.run.export import exported
 from k4opt.run.lock import LOCK_NAME, holder, now
+from k4opt.run.private import SecretError, cleaned
 from k4opt.run.results import OUTCOMES
-from k4opt.software.identity import Build
+from k4opt.run.sheet import LARGEST, SHEET, FilesError, Offered, checked, key4hep, offered, software
 
 CATALOG = "catalog.json"
 FORMAT = "k4opt.catalog/1"
@@ -58,20 +67,37 @@ class Published:
     warning: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class Files:
+    """The files published with each study: its ``own`` (study file, the files it names, its
+    classes, its detector unless Key4hep holds it), those the measurements ``artifacts`` wrote
+    (``NAME`` or ``NAME.ARTIFACT``), the ``named`` files, and at most ``most`` bytes of them
+    (``None``: as many as there are)."""
+
+    own: bool = False
+    artifacts: Sequence[str] = ()
+    named: Sequence[Path] = ()
+    most: int | None = LARGEST
+
+
 def publish(
     studies: Iterable[Path],
     to: Path,
     warn: Callable[[str], None] = lambda message: None,
     status: Callable[[str], None] = lambda message: None,
+    files: Files = Files(),
 ) -> list[Published]:
-    """Publish the ``studies``, directories of results, in the publication ``to``. Raises
-    :class:`PublicationError` for one that is no study, whose lock is held, that lacks a title or
-    a description or that has the id of another, and for a publication that cannot be written,
-    that another k4opt publish writes to or whose catalog cannot be read, before any study is
-    exported. The studies are only read; one publication is changed by one command at a time, and
-    held from the first check to the end. ``warn`` is told what the parameter effects of a study
-    lack, each thing once, and ``status`` which ones are made: those of a ``results.json`` made
-    from the same are kept."""
+    """Publish the ``studies``, directories of results, in the publication ``to``, each with its
+    software sheet and the ``files`` approved. Raises :class:`PublicationError` for one that is no
+    study, whose lock is held, that lacks a title or a description or that has the id of another,
+    and for a publication that cannot be written, that another k4opt publish writes to or whose
+    catalog cannot be read, before any study is exported; for one that holds a secret where it
+    cannot be withheld, before anything is written; and for an approved file that changed since
+    it was checked, before the catalog names it. The studies are only read; one publication is
+    changed by one command at a time, and held from the first check to the end. ``warn`` is told
+    what the parameter effects of a study lack, what was withheld or left out, each thing once,
+    and ``status`` which effects are made: those of a ``results.json`` made from the same are
+    kept."""
     said: set[str] = set()
 
     def once(message: str) -> None:
@@ -89,6 +115,7 @@ def publish(
         where[study["id"]] = directory
     lock = to / LOCK_NAME
     owner = {"host": socket.gethostname(), "pid": os.getpid(), "started": now()}
+    made_here = not to.exists()  # a publication refused before anything is in it is not left
     try:
         to.mkdir(parents=True, exist_ok=True)
         create(lock, json.dumps(owner) + "\n")
@@ -102,16 +129,33 @@ def publish(
         raise PublicationError(f"cannot write to {to}: {exc.strerror or exc}") from None
     try:
         _catalog(to)
-        made = [_export(directory, study, once, status) for directory, study in read]
+        made = [_export(directory, study, once, status, files) for directory, study in read]
         try:
             return _publish(made, to)
         except OSError as exc:
             raise PublicationError(f"cannot write to {to}: {exc.strerror or exc}") from None
     finally:
         lock.unlink(missing_ok=True)
+        if made_here:
+            with contextlib.suppress(OSError):  # still empty: nothing was published in it
+                to.rmdir()
 
 
-type _Made = tuple[bytes, dict[str, Any], bytes | None, str | None]
+@dataclass(frozen=True, slots=True)
+class _Made:
+    """A study as it is published: its ``results.json`` without the commands, as bytes and read,
+    its record, its commands, the files approved, its software sheet but for the snapshot, and
+    what is to be said of it."""
+
+    directory: Path
+    exported: bytes
+    data: dict[str, Any]
+    study: dict[str, Any]
+    commands: dict[str, Any] | None
+    files: list[Offered]
+    sheet: dict[str, object]
+    entry: dict[str, Any]
+    warning: str | None
 
 
 def _study(directory: Path) -> dict[str, Any]:
@@ -145,28 +189,41 @@ def _study(directory: Path) -> dict[str, Any]:
 
 def _export(
     directory: Path,
-    study: Mapping[str, Any],
+    study: dict[str, Any],
     warn: Callable[[str], None],
     status: Callable[[str], None],
+    files: Files,
 ) -> _Made:
-    """The study in ``directory``: its ``results.json`` without the commands, as bytes, its entry
-    in the catalog, its commands as bytes (``None`` if it has none), and what is to be said of
-    it."""
+    """The study in ``directory``, whose ``study.json`` is ``study``, as it is published."""
+    withheld: list[str] = []
+
+    def hold(where: str) -> None:
+        withheld.append(where.partition(" looks like")[0])
+        warn(f"{where}: published as a note saying so")
+
     try:
-        data = exported(directory, warn, status=status)
+        written = exported(directory, warn, status=status)
+        commands = written.pop("commands", None)
+        data: dict[str, Any] = cleaned(written, "results", hold)  # type: ignore[assignment]
+        _apart(directory, written["parameters"], data["parameters"])
+        if commands is not None:
+            commands = _commands(commands, hold, warn)
+        found = offered(directory, files.own, files.artifacts, files.named, warn)
+        approved, left = checked(found, files.most, warn)
+        sheet = software(directory, approved, [*withheld, *left])
+        sheet = cleaned(sheet, "the software sheet", hold)  # type: ignore[assignment]
+    except (SecretError, FilesError) as exc:
+        raise PublicationError(f"{directory}: {exc}") from None
     except OSError as exc:
         raise PublicationError(f"{directory} cannot be read: {exc.strerror or exc}") from None
     except (KeyError, TypeError, ValueError):
         raise PublicationError(f"{directory} was not run by this k4opt: run it again") from None
-    commands = data.pop("commands", None)
     text = (json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
-    digest = hashlib.sha256(text).hexdigest()
-    entry = entry_of(data, study, directory, digest, len(text))
-    held = None
-    if commands is not None:
-        found = {"format": COMMANDS, "snapshot": digest, **commands}
-        held = (json.dumps(found, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
-        entry["commands"] = hashlib.sha256(held).hexdigest()
+    entry = entry_of(data, study, directory, hashlib.sha256(text).hexdigest(), len(text))
+    try:
+        entry = cleaned(entry, "the catalog entry", hold)  # type: ignore[assignment]
+    except SecretError as exc:
+        raise PublicationError(f"{directory}: {exc}") from None
     measured = len(data["candidates"])
     warning = (
         None
@@ -174,28 +231,118 @@ def _export(
         else f"{directory} has not ended: {measured} candidate{'' if measured == 1 else 's'} "
         "measured; k4opt run on it again finishes it"
     )
-    return text, entry, held, warning
+    return _Made(directory, text, data, study, commands, approved, sheet, entry, warning)
+
+
+def _apart(
+    directory: Path, written: Sequence[Mapping[str, Any]], shown: Sequence[Mapping[str, Any]]
+) -> None:
+    """Raise :class:`PublicationError` if cutting paths (:func:`~k4opt.run.private.cleaned`)
+    makes two values of a parameter, ``written``, the same as published, ``shown``: its candidates
+    could not be told apart."""
+    for parameter, published in zip(written, shown, strict=True):
+        seen: dict[str, str] = {}
+        for value, as_shown in zip(
+            parameter.get("values") or (), published.get("values") or (), strict=True
+        ):
+            if isinstance(value, str) and (other := seen.setdefault(as_shown, value)) != value:
+                raise PublicationError(
+                    f"{directory}: parameter {parameter['name']}: {other} and {value} are both "
+                    f"published as {as_shown}: give the files different names, then publish"
+                )
+
+
+def _commands(
+    commands: dict[str, Any], hold: Callable[[str], None], warn: Callable[[str], None]
+) -> dict[str, Any]:
+    """The commands as they are published: the files k4opt changed as they are, which a reader
+    checks by their SHA-256; the commands hold none that looks like it holds a secret or names a
+    path of this machine (:mod:`k4opt.run.commands`). ``warn`` is told of each
+    changed file left out because it names a path of this machine or looks like a secret, as
+    :func:`~k4opt.run.sheet.checked` tells of the approved files."""
+    for name in sorted(_withheld(commands.get("runs"))):
+        warn(
+            f"{name}, as k4opt changed it, is not in the commands: it names a path of this "
+            "machine or looks like it holds a secret"
+        )
+    rest = cleaned(
+        {k: v for k, v in commands.items() if k != "files"}, "commands", hold, xpaths=True
+    )
+    assert isinstance(rest, dict)
+    return {**rest, "files": commands.get("files") or {}}
+
+
+def _withheld(found: object) -> set[str]:
+    """The names of the changed files of the commands ``found`` withheld (``check``)."""
+    names: set[str] = set()
+    if isinstance(found, Mapping):
+        files = found.get("files")
+        for name, file in files.items() if isinstance(files, Mapping) else ():
+            if isinstance(file, Mapping) and file.get("check") == "withheld":
+                names.add(str(name))
+        for value in found.values():
+            names |= _withheld(value)
+    return names
 
 
 def _publish(made: Sequence[_Made], to: Path) -> list[Published]:
     entries = {entry["id"]: entry for entry in _catalog(to)["studies"]}
     done = []
-    for text, entry, commands, warning in made:
-        identity, digest = entry["id"], entry["snapshot"]["sha256"]
+    for each in made:
+        data, commands = each.data, each.commands
+        identity = str(data["study"]["id"])
+        digest = hashlib.sha256(each.exported).hexdigest()
         path = f"studies/{identity}/snapshots/{digest[:16]}.json"
-        _write_once(to / path, text)
+        _write_once(to / path, each.exported)
+        entry = each.entry
+        for file in each.files:  # before the sheet that names them
+            _write_once(to / f"studies/{identity}/files/{str(file.sha256)[:16]}", _content(file))
+        sheet = {"format": SHEET, "study": identity, "snapshot": digest, **each.sheet}
+        entry["software"] = _beside(to, identity, "software", sheet)
         if commands is not None:  # before the catalog that names them
-            _write_once(to / f"studies/{identity}/commands/{entry['commands'][:16]}.json", commands)
+            held = {"format": COMMANDS, "snapshot": digest, **commands}
+            entry["commands"] = _beside(to, identity, "commands", held)
         before = entries.get(identity) or {}
         same = (before.get("snapshot") or {}).get("sha256") == digest  # nothing new
         entries[identity] = {**entry, "published": before["published"] if same else now()}
-        done.append(Published(identity, path, warning))
+        done.append(Published(identity, path, each.warning))
     ordered = sorted(entries.values(), key=lambda e: e["published"], reverse=True)
     replace(to / CATALOG, json.dumps({"format": FORMAT, "studies": ordered}, indent=1) + "\n")
     return done
 
 
-def _write_once(target: Path, content: bytes) -> None:
+def _beside(to: Path, identity: str, kind: str, data: Mapping[str, Any]) -> dict[str, object]:
+    """Write ``data`` beside the snapshot of the study ``identity``, as ``kind``; its SHA-256 and
+    size, as the catalog names it."""
+    text = (json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
+    digest = hashlib.sha256(text).hexdigest()
+    _write_once(to / f"studies/{identity}/{kind}/{digest[:16]}.json", text)
+    return {"sha256": digest, "bytes": len(text)}
+
+
+def _content(file: Offered) -> bytes | Iterator[bytes]:
+    """The bytes of the approved ``file``, of one on disk read piece by piece: raises
+    :class:`PublicationError` at the end if they are not those :func:`~k4opt.run.sheet.checked`
+    read."""
+    if isinstance(file.data, bytes):
+        return file.data
+    return _read(file.data, file.name, str(file.sha256))
+
+
+def _read(path: Path, name: str, sha256: str) -> Iterator[bytes]:
+    digest = hashlib.sha256()
+    try:
+        with path.open("rb") as handle:
+            while piece := handle.read(1 << 20):
+                digest.update(piece)
+                yield piece
+    except OSError as exc:  # not the publication's to say
+        raise PublicationError(f"{name} cannot be read: {exc.strerror or exc}") from None
+    if digest.hexdigest() != sha256:
+        raise PublicationError(f"{name} changed while it was published: publish again")
+
+
+def _write_once(target: Path, content: bytes | Iterable[bytes]) -> None:
     """``content`` at ``target``, which is named by it: once there, it is never written again."""
     target.parent.mkdir(parents=True, exist_ok=True)
     if not target.is_file():
@@ -259,7 +406,7 @@ def entry_of(
         "trials": len(data["candidates"]),
         "outcomes": {name: data["outcomes"].get(name, 0) for name in OUTCOMES},
         "detector": _detector(about.get("detector") or ""),
-        "key4hep": _key4hep(directory, data),
+        "key4hep": _key4hep(directory),
         "samples": [
             {
                 "name": name,
@@ -349,33 +496,9 @@ def _detector(geometry: str) -> dict[str, object]:
     return {"concept": None, "model": PurePosixPath(geometry).stem or "no detector"}
 
 
-_KINDS = {"lcg": "nightly"}
-_BUILT = re.compile(r"\w{3} (\w{3}) +(\d{1,2}) .*\b(\d{4})")  # Sat Nov  7 04:17:32 2026
-_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-
-
-def _key4hep(directory: Path, data: Mapping[str, Any]) -> dict[str, object]:
-    """The build of Key4hep the study ran on, as the records of its candidates say it."""
-    build = Build("unrecognized", None, None, None, {})
-    for summary in sorted((directory / "candidates").glob("*/summary.json")):
-        try:
-            said = json.loads(summary.read_text(encoding="utf-8"))
-            held = said["environment"]["observed"]["software"]["build"]
-            build = Build(held["kind"], held["release"], held["platform"], held["built"], {})
-            break
-        except (OSError, ValueError, KeyError, TypeError):
-            continue
-    date = build.release if build.kind == "release" else None
-    if build.built is not None:
-        found = _BUILT.fullmatch(build.built.strip())
-        if found is not None and found[1] in _MONTHS:
-            date = f"{found[3]}-{_MONTHS.index(found[1]) + 1:02}-{int(found[2]):02}"
-    return {
-        "kind": _KINDS.get(build.kind, build.kind),
-        "date": date,
-        "platform": build.platform,
-        "label": build.label,
-    }
+def _key4hep(directory: Path) -> dict[str, object]:
+    """The build of Key4hep the study ran on, as the catalog says it."""
+    return {k: v for k, v in key4hep(directory).items() if k != "release"}
 
 
 # --- the small plot -------------------------------------------------------------------------------
@@ -605,6 +728,7 @@ def _written(points: Sequence[_Point]) -> str:
 __all__: Sequence[str] = (
     "CATALOG",
     "FORMAT",
+    "Files",
     "PublicationError",
     "Published",
     "preview",

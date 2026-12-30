@@ -7,6 +7,7 @@ const grid = JSON.parse(read("../tests/fixtures/grid.json"));
 const nested = JSON.parse(read("../tests/fixtures/nested.json"));
 const commands = JSON.parse(read("../tests/commands.json"));
 const again = JSON.parse(read("../tests/fixtures/run-again.json"));
+const software = JSON.parse(read("../tests/software.json"));
 const [listed] = JSON.parse(read("../tests/catalog.json")).studies;
 const { id } = grid.study;
 
@@ -181,19 +182,22 @@ test.describe("of a published study", () => {
   const study = JSON.stringify(grid);
   const snapshot = digest(study);
   const file = JSON.stringify({ format: "k4opt.commands/1", snapshot, ...commands });
+  const sheet = JSON.stringify({ ...software, study: id, snapshot });
 
-  async function publish(page: Page, held: string, sha256 = digest(file)) {
+  async function publish(page: Page, held: string, sha256 = digest(file), withSheet = false) {
     const asked: string[] = [];
     const entry = {
       ...listed,
       id,
       snapshot: { sha256: snapshot },
       commands: { sha256 },
+      software: withSheet ? { sha256: digest(sheet) } : null,
     };
     const files: Record<string, string> = {
       "catalog.json": JSON.stringify({ format: "k4opt.catalog/1", studies: [entry] }),
       [`studies/${id}/snapshots/${snapshot.slice(0, 16)}.json`]: study,
       [`studies/${id}/commands/${sha256.slice(0, 16)}.json`]: held,
+      [`studies/${id}/software/${digest(sheet).slice(0, 16)}.json`]: sheet,
     };
     await page.route("**/data/**", (route) => {
       const path = new URL(route.request().url()).pathname.replace(/^.*\/data\//, "");
@@ -250,5 +254,27 @@ test.describe("of a published study", () => {
     await unfold(page);
     await expect(section(page)).toContainText("their checksum differs");
     await expect(section(page).locator("pre")).toHaveCount(0);
+  });
+
+  test("the software and the files of the study are shown once they are opened", async ({
+    page,
+  }) => {
+    const asked = await publish(page, file, digest(file), true);
+    expect(asked()).toBe(0);
+    await page.getByRole("button", { name: "Provenance" }).click();
+    const sheet = page.locator("#provenance");
+    await expect(sheet).toContainText("nightly devkey-head of 2026-12-30 · x86_64-el9-gcc16-opt");
+    await expect(sheet).toContainText("0.1.0, commit feacb07fe907");
+    await expect(sheet).toContainText("Also needs the local build of DD4hep.");
+    await expect(sheet).toContainText("Looks like it holds a secret: log.txt.");
+    const yaml = sheet.getByRole("link", { name: "one.yaml" });
+    const [sha256] = software.files.map((each: { sha256: string }) => each.sha256);
+    await expect(yaml).toHaveAttribute("href", `data/studies/${id}/files/${sha256.slice(0, 16)}`);
+    await expect(yaml).toHaveAttribute("download", "one.yaml");
+    await expect(sheet.getByText("hits.plot, trial 1")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await unfold(page);
+    await expect(section(page)).toContainText("Files of the study: one.yaml, m.py,");
+    expect(asked()).toBe(1);
   });
 });

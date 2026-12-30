@@ -267,6 +267,17 @@ def test_what_a_study_is_known_by(root: Path, run: Run) -> None:
     assert study["code"]["hits"]["class"] == "m.py:Hits"
 
 
+def test_a_study_that_goes_on_takes_the_commit_of_its_files(root: Path, run: Run) -> None:
+    run(ONE)
+    git = ["git", "-C", str(root), "-c", "user.name=A", "-c", "user.email=a@example.org"]
+    for each in (["init", "-q"], ["add", "a.yaml", "m.py"], ["commit", "-qm", "a"]):
+        subprocess.run([*git, *each], check=True)
+    run(ONE)
+    study = json.loads((root / "runs" / "a" / "study.json").read_text())
+    head = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True)
+    assert study["origin"]["commit"] == head.stdout.strip()
+
+
 def test_a_study_of_the_same_name_elsewhere_is_not_mixed_with_the_old(root: Path, run: Run) -> None:
     run(ONE)
     (root / "other").mkdir()
@@ -312,3 +323,12 @@ def test_what_a_person_sees(root: Path) -> None:
     assert "candidates: 2 complete, 2 inconclusive, 2 invalid, 2 failed" in out
     assert "results:    space/runs/a/results.csv" in out
     assert "Traceback" not in out + err
+
+
+def test_a_study_whose_software_changed_does_not_go_on(
+    root: Path, run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run(ONE)
+    monkeypatch.setenv("DD4HEP_TEST_OPTION", "1")  # compared: part of the software
+    message = refused(root, ONE)
+    assert "the software changed" in message and "another --output" in message

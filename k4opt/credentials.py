@@ -14,7 +14,7 @@ import contextlib
 import os
 import pwd
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable
 from pathlib import Path
 
 # what names a credential: a name or a key that ends in one of these, in any case (DB_PASSWORD,
@@ -101,37 +101,6 @@ def names_credential(name: str) -> bool:
     """Whether a key or a variable ``name`` names a credential: it ends in what names one, in any
     case (``ANTHROPIC_API_KEY``, ``HF_TOKEN``, ``db_password``)."""
     return _CREDENTIAL_KEY.search(name) is not None
-
-
-def line_of(data: bytes, offset: int) -> int:
-    """The line of ``data`` that ``offset`` is on, from 1."""
-    return data.count(b"\n", 0, offset) + 1
-
-
-def texts(value: object, path: str = "") -> Iterator[tuple[str, str]]:
-    """Each text of the JSON-like ``value``, keys included, with where it is in it (``a.b[0]``)."""
-    if isinstance(value, str):
-        yield path, value
-    elif isinstance(value, Mapping):
-        for key, item in value.items():
-            yield path, str(key)
-            yield from texts(item, f"{path}.{key}" if path else str(key))
-    elif isinstance(value, (list, tuple)):
-        for index, item in enumerate(value):
-            yield from texts(item, f"{path}[{index}]")
-
-
-def _entries(value: object, path: str = "") -> Iterator[tuple[str, str, object]]:
-    """Each entry of every mapping in the JSON-like ``value``: where its value is, its key and its
-    value."""
-    if isinstance(value, Mapping):
-        for key, item in value.items():
-            at = f"{path}.{key}" if path else str(key)
-            yield at, str(key), item
-            yield from _entries(item, at)
-    elif isinstance(value, (list, tuple)):
-        for index, item in enumerate(value):
-            yield from _entries(item, f"{path}[{index}]")
 
 
 # what of a home directory holds the account's own credentials, whatever is in it

@@ -89,21 +89,34 @@ def test_the_image_serves_the_built_files_on_the_port_as_any_user() -> None:
 def test_the_server_passes_on_the_files_k4opt_publishes_and_no_others() -> None:
     nginx = (ROOT / "studio" / "nginx.conf").read_text()
     exact, hub = re.findall(r"location = (/data/\S+) ", nginx)
-    (pattern,) = re.findall(r'location ~ "(\^/data/[^"]+)"', nginx)
-    passed = re.compile(pattern.replace("(?<", "(?P<"))
-    study, digest = str(uuid.uuid4()), "0123456789abcdef"
-    snapshot = f"studies/{study}/snapshots/{digest}.json"
+    json_files, files = (
+        re.compile(pattern.replace("(?<", "(?P<"))
+        for pattern in re.findall(r'location ~ "(\^/data/[^"]+)"', nginx)
+    )
     assert exact == "/data/catalog.json" and hub == "/data/hub.json"
-    found = passed.search(f"/data/{snapshot}")
-    assert found is not None and found["published"] == snapshot
-    for other in (
-        snapshot.replace("/snapshots/", "/software/"),
-        f"studies/{study}/",
-        f"studies/{study}/../../notes/snapshots/{digest}.json",
-        f"{snapshot}/x",
-        f"x/{snapshot}",
-    ):
-        assert not passed.search(f"/data/{other}"), other
+    digest = "0123456789abcdef"
+    for study in (str(uuid.uuid4()), uuid.uuid4().hex):  # as k4opt made ids, and makes them
+        for kind in ("snapshots", "commands", "software"):
+            published = f"studies/{study}/{kind}/{digest}.json"
+            found = json_files.search(f"/data/{published}")
+            assert found is not None and found["published"] == published
+        found = files.search(f"/data/studies/{study}/files/{digest}")
+        assert found is not None and not json_files.search(f"/data/studies/{study}/files/{digest}")
+        snapshot = f"studies/{study}/snapshots/{digest}.json"
+        for other in (
+            snapshot.replace("/snapshots/", "/notes/"),
+            f"studies/{study}/",
+            f"studies/{study}/../../notes/snapshots/{digest}.json",
+            f"{snapshot}/x",
+            f"x/{snapshot}",
+            f"studies/{study}/files/{digest}.json",
+        ):
+            assert not json_files.search(f"/data/{other}"), other
+            assert not files.search(f"/data/{other}"), other
+    # a published file is always a download, never a page of Studio
+    block = nginx[nginx.index("/files/[0-9a-f]{16})$") :]
+    block = block[: block.index("\n    }")]
+    assert 'Content-Disposition "attachment"' in block and "sandbox" in block
 
 
 @pytest.mark.parametrize(

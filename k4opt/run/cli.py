@@ -28,10 +28,11 @@ from k4opt.run.compare import as_data, compared, line_of, told
 from k4opt.run.describe import described, offered, offers
 from k4opt.run.files import ignored, named
 from k4opt.run.progress import Progress, confirmed_of, told_of
-from k4opt.run.publish import publish
+from k4opt.run.publish import Files, publish
 from k4opt.run.results import OUTCOMES, TABLE, Line, read_results
 from k4opt.run.running import Told, finished
 from k4opt.run.search import best_of, strategy_of
+from k4opt.run.sheet import LARGEST
 from k4opt.run.show import candidate_shown, place_of, study_shown, told_candidate, told_study
 from k4opt.run.study import is_study, recorded, refuse_changed, refuse_used, run
 from k4opt.strategy import Strategy
@@ -128,12 +129,40 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         cmd_publish,
         "put studies where k4Opt Studio shows them",
         "Put the results of studies into a publication, a directory that k4Opt Studio serves as it "
-        "is: each study as a snapshot named by its content, and an entry in the catalog. A study "
-        "published again adds a snapshot if its results changed. Each study needs a title and a "
-        "description.",
+        "is: each study as a snapshot named by its content, its software sheet, the files you "
+        "approve, and an entry in the catalog. A study published again adds a snapshot if its "
+        "results changed. Each study needs a title and a description. What looks like a secret "
+        "is withheld, and paths of this machine are cut to their last part, except in the files "
+        "you approve, which are published as they are.",
     )
     parser.add_argument("studies", nargs="+", metavar="DIR", help="the results of a study")
     parser.add_argument("--to", required=True, metavar="DIR", help="the publication")
+    parser.add_argument(
+        "--files",
+        action="store_true",
+        help="publish the study's own files: the study file, the files it names, its measurement "
+        "classes and the files they import, and its detector files unless Key4hep holds them",
+    )
+    parser.add_argument(
+        "--artifact",
+        action="append",
+        default=[],
+        metavar="NAME[.FILE]",
+        help="publish the files this measurement writes, in every candidate",
+    )
+    parser.add_argument(
+        "--file",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="publish this file too with each study, also one outside it",
+    )
+    parser.add_argument(
+        "--include-large",
+        action="store_true",
+        help=f"publish more than {LARGEST / 1e6:g} MB of files with a study; each file is read "
+        "whole to be checked, about 5 minutes and 1 GB of memory for a 1 GB file",
+    )
     parser.add_argument("--json", action="store_true", help="print it as JSON")
     parser = command(
         "compare",
@@ -442,7 +471,14 @@ def cmd_publish(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     to = Path(args.to).expanduser()
     steps = Steps(err)
     try:
-        done = publish([Path(each).expanduser() for each in args.studies], to, steps.warn, steps)
+        files = Files(
+            own=args.files,
+            artifacts=args.artifact,
+            named=[Path(each).expanduser() for each in args.file],
+            most=None if args.include_large else LARGEST,
+        )
+        studies = [Path(each).expanduser() for each in args.studies]
+        done = publish(studies, to, steps.warn, steps, files)
     except BaseException:
         steps.done(ok=False)
         raise

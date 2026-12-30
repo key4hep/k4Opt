@@ -12,7 +12,7 @@ needs any of it, and developing Studio needs neither the Key4hep stack nor CERN.
 
 | Page | Shows | May connect to |
 | --- | --- | --- |
-| `index.html` | the published studies (Results) and k4OptHub (Hub) | its own server, for the catalog, the snapshots, the commands and the catalog of k4OptHub |
+| `index.html` | the published studies (Results) and k4OptHub (Hub) | its own server, for the catalog, the snapshots, the commands, the software sheets and files, and the catalog of k4OptHub |
 | `local.html` | results someone opens from their disk | nothing, not even its own server |
 
 The browser enforces this: each page has a content security policy of its own, written into it by the
@@ -133,6 +133,13 @@ A publication brings them, and Studio only shows them:
   refuses what could run or write anything else. Studio runs nothing.
 - `tests/commands.json` holds the commands of the study in `tests/fixtures/grid.json`.
 
+## Software sheet
+
+A publication holds it in `software/`, beside the snapshot (`k4opt/run/sheet.py`), read when someone opens
+**Provenance** or **Run this trial yourself**. `src/results/software.ts` reads it; `tests/software.json` is one that
+k4opt wrote. It names the files published with the study by their SHA-256: Studio links to them as downloads under
+their own names, and never shows their content.
+
 ## Parameter effects
 
 k4opt computes the averages (`k4opt/run/effects.py`), and Studio draws them (`src/figure/effects.ts`):
@@ -174,8 +181,10 @@ K4OPT_STUDIO_IMAGE=k4opt-studio python -m pytest tests/unit/test_studio_containe
 Node.js builds the files and an unprivileged Nginx serves them on port 8080, as any user and with
 nothing writable but `/tmp`. `/healthz` answers the probes.
 
-Nginx passes on three kinds of files, below `/data/`: the catalog, the snapshots of studies, and the commands of
-their trials. It asks for
+Nginx passes on the kinds of files k4opt publishes, below `/data/`: the catalog, the snapshots of studies, the
+commands of their trials, their software sheets, and the files their authors published. Those last are always
+downloads (`application/octet-stream`, `Content-Disposition: attachment`, a sandboxing policy), never a page of
+Studio's origin. It asks for
 them by their names alone, without anything of the reader's request, and keeps those it read at hand while
 the publication does not answer. `STUDIO_PUBLICATION` names another publication, by its address.
 

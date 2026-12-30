@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { parameterText, when } from "../results/format";
 import { introOf, type Level } from "../results/levels";
 import { type Fact, type Parameter, type Results, summary } from "../results/read";
@@ -6,6 +6,7 @@ import type { View } from "../useOpening";
 import { Breadcrumbs } from "./Breadcrumbs";
 import { Copy } from "./Copy";
 import { Icon } from "./Icon";
+import { type Sheet, SoftwareFacts, useSoftware } from "./Software";
 
 interface Props {
   level: Level;
@@ -18,11 +19,13 @@ interface Props {
   onView: (view: View) => void;
   /** Why the map of the study cannot be shown, if it cannot. */
   refused: string | null;
+  /** The software sheet of a published study; `null` for a file of the reader's own. */
+  sheet: Sheet | null;
 }
 
 /** What the study asks and what it is made of, as far as its record says. */
 export function Overview(props: Props) {
-  const { level, title, origin, isOpen, onToggle, onGo, view, onView, refused } = props;
+  const { level, title, origin, isOpen, onToggle, onGo, view, onView, refused, sheet } = props;
   const { results } = level;
   const intro = introOf(level);
   const goals = results.objectives.map((o) => `${o.direction} ${o.called}`).join(", ");
@@ -97,17 +100,25 @@ export function Overview(props: Props) {
           ))}
         </dl>
       )}
-      <Provenance results={results} said={origin.whole} />
+      <Provenance results={results} said={origin.whole} sheet={sheet} />
     </section>
   );
 }
 
-function Provenance({ results, said }: { results: Results; said: string }) {
+function Provenance(props: { results: Results; said: string; sheet: Sheet | null }) {
+  const { results, said, sheet } = props;
+  const [isShown, setShown] = useState(false);
+  const software = useSoftware(sheet, isShown);
   const fixed = results.parameters.flatMap((p): Fact[] =>
     p.held === null ? [] : [{ name: `Fixed, ${p.called}`, value: parameterText(p, p.held) }],
   );
   return (
-    <div id="provenance" popover="auto" className="sheet">
+    <div
+      id="provenance"
+      popover="auto"
+      className="sheet"
+      onToggle={(event) => setShown((event.nativeEvent as ToggleEvent).newState === "open")}
+    >
       <div className="heading">
         <h2>Provenance</h2>
         <button
@@ -131,7 +142,6 @@ function Provenance({ results, said }: { results: Results; said: string }) {
           { name: "Started", value: when(results.created) },
           ...fixed,
           ...results.provenance,
-          { name: "Studio", digest: __REVISION__ },
         ].map(({ name, value, digest }: Fact) => (
           <div key={`${name} ${value} ${digest}`}>
             <dt>{name}</dt>
@@ -140,7 +150,18 @@ function Provenance({ results, said }: { results: Results; said: string }) {
             </dd>
           </div>
         ))}
+        {sheet !== null && typeof software === "object" && software !== null && (
+          <SoftwareFacts study={sheet.study} software={software} />
+        )}
+        <div>
+          <dt>Studio</dt>
+          <dd>
+            <Copy name="digest of Studio" text={__REVISION__} />
+          </dd>
+        </div>
       </dl>
+      {sheet !== null && software === null && <p className="note">Loading the software…</p>}
+      {typeof software === "string" && <p className="note">{software}</p>}
     </div>
   );
 }
