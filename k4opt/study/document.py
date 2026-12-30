@@ -259,12 +259,18 @@ class _Join:
         return result
 
     def _agreed(self, keys: Keys, said: list[Given], shape: Shape | None) -> Raw:
-        if maps := _alike(self._spelled_out(keys, said, shape), shape):
+        spelled = self._spelled_out(keys, said, shape)
+        if all(old is None for old, _ in said):
+            self._remove(
+                keys, [old for old, _ in spelled if isinstance(old, Map)], shape, said[-1][1]
+            )
+            return None
+        if maps := _alike(spelled, shape):
             try:
                 return self.over(maps, Map(), cast(Shape, shape), keys)
             except StudyError:
-                if isinstance(shape, Section):  # null for it decides all of it at once
-                    self._check(keys, said)
+                if any(old is None for old, _ in said) and not _independent(keys):
+                    self._check(keys, said)  # null for it decides all of it at once
                 raise
         self._check(keys, said)
         return said[-1][0]
@@ -331,6 +337,11 @@ def _alike(said: list[Given], shape: Shape | None) -> list[Map]:
     if shape is None or not _joins(shape) or len(maps) != len(said):
         return []
     return maps if len(_choices(shape, maps)) <= 1 else []
+
+
+def _independent(keys: Keys) -> bool:
+    """Whether ``keys`` lead to entries that say nothing of each other: one can go alone."""
+    return keys[-1] in ("samples", "parameters", "measurements", "with")
 
 
 def _sample_option(keys: Keys) -> bool:

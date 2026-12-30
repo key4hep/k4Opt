@@ -219,6 +219,60 @@ def test_a_file_removes_only_what_it_included_itself(workspace: Write, order: st
     assert data["simulation"] == {"with": {"x": 3, "y": 2}}
 
 
+SCANS = """\
+scan: {p: [1]}
+parameters: {p: {sets: geometry.x}}
+simulation: {with: {x: 1}}
+samples: {s: {generated: a.hepmc, at: {sqrt_s: 1 GeV}}}
+"""
+
+
+@pytest.mark.parametrize(
+    "own",
+    [
+        "scan: null\noptimize: {parameters: {p: [1, 2]}, objectives: [{minimize: m.x}], "
+        "strategy: grid}",
+        "scan: null",
+        "parameters: null\nscan: null",
+        "simulation: null",
+        "simulation: {with: null}",
+        "samples: null",
+        "samples: {s: null}",
+        "samples: {s: {at: null}}",
+        "samples: {s: {at: {sqrt_s: null}}}",
+    ],
+)
+def test_what_a_file_says_is_the_same_two_files_further_up(workspace: Write, own: str) -> None:
+    text = f"include: base.yaml\n{own}\n"
+    alone = load(workspace(base=SCANS, study=text + MEASURED)).data
+    b, c = "include: a.yaml\n", "include: [b.yaml, base2.yaml]\n"
+    files = {"base": SCANS, "a": text, "b": b, "c": c, "base2": "seed: 1\n"}
+    above = load(workspace(**files, study="include: c.yaml\nseed: null\n" + MEASURED)).data
+    assert above == alone
+    problem = load(workspace(**files, problem=c + MEASURED, study="problem: problem.yaml\n"))
+    assert problem.data == {**alone, "seed": 1}
+
+
+def test_a_conflict_names_the_key_that_differs(workspace: Write) -> None:
+    def error(a: str, b: str) -> StudyError:
+        return refused(
+            workspace(
+                base=SCANS,
+                a=f"include: base.yaml\n{a}\n",
+                b=f"include: base.yaml\n{b}\n",
+                study="include: [a.yaml, b.yaml]\n" + MEASURED,
+            )
+        )
+
+    found = error("parameters: {p: {min: 1}}", "parameters: {p: {min: 2}}")
+    assert found.message == "parameters.p.min is also given at a.yaml:3:18"
+    found = error("samples: {s: {at: null}}", "seed: 1")
+    assert found.message == "samples.s.at is removed at a.yaml:3:15, and given here"
+    # what null for one name would not repair is named as a whole
+    found = error("scan: null", "seed: 1")
+    assert found.message == "scan is removed at a.yaml:3:1, and given here"
+
+
 def test_every_value_that_is_lost_is_kept_with_its_place(workspace: Write) -> None:
     files = {
         "a": "geometry: {use: X, with: {m: 1}}\nseed: 1\n",
