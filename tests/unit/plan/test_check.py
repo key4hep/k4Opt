@@ -255,10 +255,16 @@ def test_a_text_that_is_no_length(refused, text: str, message: str) -> None:  # 
 
 def test_an_expression_of_other_constants(checked: Make) -> None:
     given = f"radius: {{geometry: {R0}}}"
-    found = checked(detector(f"{R1}: 420 mm, {R0}: {R1}/4 + 2*mm", hits=f"events: g, {given}"))
+    given = given.replace(R0, R1)
+    found = checked(detector(f"{R0}: 100 mm, {R1}: 4*{R0} + 2*mm", hits=f"events: g, {given}"))
     [measured] = found.plan.measurements.values()
     settings = settings_with(measured, candidate_of(found.plan, {}), found.catalog)
-    assert settings["radius"] == "107 mm"
+    assert settings["radius"] == "402 mm"
+
+
+def test_an_expression_of_a_constant_that_is_defined_later(refused) -> None:  # type: ignore[no-untyped-def]
+    error = refused(detector(f"{R0}: {R1}/4"))
+    assert error.message.endswith(f"uses {R1}, which the detector defines only after it")
 
 
 def test_a_place_without_a_unit(checked: Make) -> None:
@@ -338,6 +344,33 @@ def test_a_class_that_refuses_some_candidates_is_noted(checked: Make, refused) -
     assert (
         "radius must be below" in refused(study(more.replace("VALUES", "[30 cm]"), given)).message
     )
+
+
+def test_a_unit_that_no_value_of_a_range_makes_right(refused) -> None:  # type: ignore[no-untyped-def]
+    more = search("120 mm", "140 mm", f"geometry.{R0}")
+    given = "events: g, radius: {geometry: Study_window}"
+    assert "takes a value in mm, and Study_window" in refused(study(more, given)).message
+
+
+GAP = f"""parameters:
+  o: {{}}
+  i: {{}}
+  gap: {{formula: o - i, min: 5 mm, max: MAX, sets: geometry.{R0}}}
+optimize:
+  parameters: {{o: {{min: 100 mm, max: 200 mm}}, i: {{min: 100 mm, max: 200 mm}}}}
+  objectives: [{{maximize: m.count}}]
+  strategy: optuna
+  trials: 5
+"""
+
+
+def test_a_formula_that_excludes_the_ends_of_all_ranges(checked: Make, refused) -> None:  # type: ignore[no-untyped-def]
+    more = GAP.replace("MAX", "10 mm")
+    assert not checked(study(more)).notes
+    given = "events: g, radius: {geometry: Study_window}"
+    assert "takes a value in mm" in refused(study(more, given)).message
+    [note] = checked(study(GAP.replace("MAX", "5.0001 mm"))).notes
+    assert note.startswith("no candidate within all limits was found")
 
 
 def test_a_class_that_refuses_the_ends_of_a_range(checked: Make) -> None:

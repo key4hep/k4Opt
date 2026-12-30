@@ -13,7 +13,9 @@ import re
 import sys
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path, PurePosixPath
+from random import Random
 
 from k4opt import event_files, xrootd
 from k4opt.ddsim import DdsimError, output_collections
@@ -48,13 +50,16 @@ from k4opt.study.errors import Code, Place, StudyError
 from k4opt.study.reading import List, Map, Raw
 from k4opt.study.samples import Sample
 from k4opt.study.schema import near, shown
-from k4opt.study.values import NUMBER, UNITS, Interval, Value, value_of
+from k4opt.study.values import NUMBER, UNITS, Interval, Quantity, Value, value_of
 
 MANY = 1000
 """How many combinations of values are tried at most; more are noted."""
 
 LOOKED_AT = 20_000
 """How many combinations are looked at to find those that a formula does not exclude."""
+
+INSIDE = 2_000
+"""How many are looked at inside the ranges, if a formula excludes those of their ends."""
 
 _IN_DDSIM = "|".join(unit for unit in UNITS if unit not in (NUMBER, "%"))
 _QUANTITY = re.compile(rf"\s*(\S+)\s+({_IN_DDSIM})\s*")
@@ -101,6 +106,11 @@ def check(plan: Plan) -> Checked:
     if len(examples) > MANY:
         examples.pop()
         notes.append(f"options and settings are looked at for the first {MANY:,} candidates only")
+    if not examples:
+        notes.append(
+            "no candidate within all limits was found, so options and settings that depend on "
+            "parameters are not checked"
+        )
     candidates = [candidate_of(plan, values) for values in examples]
     _check_options(plan, candidates)
     opened: dict[str, Sequence[EventFile]] = {}
@@ -143,14 +153,39 @@ def _varied(plan: Plan) -> list[str]:
 
 def _examples(plan: Plan, names: Iterable[str]) -> Iterator[Mapping[str, Value]]:
     """The values of all parameters for each combination of what ``names`` are varied over, of a
-    range its ends, and the others at one of theirs. Only of what can be built."""
+    range its ends, and the others at one of theirs. Only of what can be built: if a formula
+    excludes all of these, some from inside the ranges."""
     domains = {name: domain for level in plan.parameters.levels for name, domain in level.items()}
     wanted = set(names)
     tried = [_tried(domain, name in wanted) for name, domain in domains.items()]
+    found = 0
     for chosen in itertools.islice(itertools.product(*tried), LOOKED_AT):
         values, broken = plan.parameters.values(dict(zip(domains, chosen, strict=True)))
         if not broken:
+            found += 1
             yield values
+    if found or not any(isinstance(domain, Interval) for domain in domains.values()):
+        return
+    random = Random(0)
+    for _ in range(INSIDE):
+        inside = {name: _inside(domain, random) for name, domain in domains.items()}
+        values, broken = plan.parameters.values(inside)
+        if not broken:
+            found += 1
+            yield values
+            if found == 10:
+                return
+
+
+def _inside(domain: Domain, random: Random) -> Value:
+    if not isinstance(domain, Interval):
+        return random.choice(domain)
+    if domain.step is not None:
+        return random.choice(domain.values())
+    low, high = domain.min.value, domain.max.value
+    return Quantity(
+        low + (high - low) * Decimal(repr(random.random())), domain.unit, domain.min.written
+    )
 
 
 def _tried(domain: Domain, every: bool) -> tuple[Value, ...]:
@@ -284,7 +319,7 @@ def _check_geometry(plan: Plan, catalog: Catalog) -> None:
             raise _error("value-invalid", message, place)
         found, text = attribute(option, place, False), geometry_text(raw)
         _check_value(catalog, option, found, text, written, raw, place)
-        _check_dimension(catalog, option, found, text, place)
+        _check_dimension(catalog, option, found, text, written, place)
     for name, parameter in plan.parameters.each.items():
         if not parameter.known:
             continue
@@ -300,7 +335,7 @@ def _check_geometry(plan: Plan, catalog: Catalog) -> None:
             for text, value in texts.items():
                 raw = value if isinstance(value, str) else text
                 _check_value(catalog, target.option, found, text, written, raw, target.place)
-                _check_dimension(catalog, target.option, found, text, target.place)
+                _check_dimension(catalog, target.option, found, text, written, target.place)
             now.append((target, nominal.get(reference, found.value)))
         for target, value in now[1:]:
             first = _comes_to(catalog, now[0][1], now[0][0].unit, nominal)
@@ -323,8 +358,12 @@ def _attribute(catalog: Catalog, option: str, place: Place) -> Parameter:
             for each in catalog
             if each.target.startswith("constants.")
         ]
-        if option in there:  # in several files
-            raise _error("place-invalid", str(exc), place) from None
+        if option in there:
+            files = " and ".join(p.file for p in catalog if p.target == f"constants.{option}")
+            uses = [p.target for p in catalog if p.value == option]
+            message = f"{option} is defined in several files, {files}, and cannot be changed"
+            hint = f"change what uses it: {', '.join(uses[:4])}" if uses else None
+            raise _error("place-invalid", message, place, hint) from None
         message = f"the detector has no constant {option}"
         raise _error("place-invalid", message, place, near(option, there)) from None
 
@@ -348,6 +387,10 @@ def _check_value(
     place: Place,
 ) -> None:
     """Raise if the detector has a number there, and ``text``, written as ``raw``, is none."""
+    if (later := catalog.defined_later(found.target, text)) is not None:
+        message = f"geometry.{option} uses {later}, which the detector defines only after it"
+        hint = f"write a value, or a parameter with a formula, in place of {later}"
+        raise _error("value-invalid", message, place, hint)
     try:
         catalog.number(found.value)
     except ExpressionError:
@@ -367,14 +410,19 @@ def _check_value(
 
 
 def _check_dimension(
-    catalog: Catalog, option: str, found: Parameter, text: str, place: Place
+    catalog: Catalog,
+    option: str,
+    found: Parameter,
+    text: str,
+    changed: Mapping[str, str],
+    place: Place,
 ) -> None:
     """Raise if ``text`` is no quantity of the kind the detector has there: DD4hep would read a
     bare number as cm, say."""
     held, given = catalog.dimension(found.value), catalog.dimension(text)
     if not held or given is None or given == held or not text.strip("+-0. "):
         return
-    if angle_by_pi(text, given, held):
+    if not given and angle_by_pi(catalog, text, changed, held):
         return
     message = f"geometry.{option} is {described(held)} in the detector, {found.value}, got {text}"
     if not given:
@@ -389,7 +437,7 @@ def _comes_to(
     try:
         one = 1.0 if unit is None else catalog.number(expression_at(quantity(unit), None))
         return float(f"{catalog.number(text, changed) * one:.9g}")
-    except ExpressionError:
+    except (ExpressionError, StudyError):  # a text, or a unit that no detector has
         return text.strip()
 
 
@@ -672,7 +720,7 @@ def _check_class(plan: Plan, measured: Measured, catalog: Catalog | None) -> Ite
         )
     ]
     errors: list[StudyError] = []
-    works = False
+    works = unreadable = False
     seen = set[str]()
     ranges = [d for level in plan.parameters.levels for n, d in level.items() if n in names]
     every = not any(isinstance(domain, Interval) for domain in ranges)
@@ -680,7 +728,11 @@ def _check_class(plan: Plan, measured: Measured, catalog: Catalog | None) -> Ite
     for values in itertools.islice(_examples(plan, names), MANY):
         candidate = candidate_of(plan, values)
         try:
-            settings = settings_with(measured, candidate, catalog)
+            try:
+                settings = settings_with(measured, candidate, catalog)
+            except StudyError:
+                unreadable = True
+                raise
             if (text := repr(settings)) in seen:
                 continue
             seen.add(text)
@@ -691,9 +743,11 @@ def _check_class(plan: Plan, measured: Measured, catalog: Catalog | None) -> Ite
         except TargetError as exc:
             raise _error("place-invalid", str(exc), measured.place) from None
         except StudyError as exc:
+            if exc.code == "unit-wrong":
+                raise  # whatever the value
             errors.append(exc)
     if errors and not works:
-        if every:
+        if every or unreadable:
             raise errors[0]
         yield f"{measured.name} refuses all candidates that were tried: {errors[0].message}"
     elif errors:

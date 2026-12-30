@@ -7,7 +7,7 @@ import math
 import pytest
 
 from k4opt.geometry import GeometrySource
-from k4opt.geometry.numbers import ExpressionError, number
+from k4opt.geometry.numbers import ExpressionError, UnsupportedError, number
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 
 CONSTANTS = {
@@ -79,3 +79,34 @@ def test_a_constant_that_is_changed_changes_those_made_of_it() -> None:
     assert catalog.number("2*InnerTracker_Barrel_radius_0") / unit == pytest.approx(254)
     changed = {"constants.InnerTracker_Barrel_radius_0": "13*cm"}
     assert catalog.number("2*InnerTracker_Barrel_radius_0", changed) / unit == pytest.approx(260)
+
+
+@pytest.mark.parametrize("text", ["5*mm*-1", "2^-1", "--3", "1_000", "5*mm # wide", "7//2"])
+def test_what_only_python_reads(text: str) -> None:
+    with pytest.raises(ExpressionError, match="has no value"):
+        number(text, lambda name: ())
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("(int) 44", 44),
+        ("2*(int) layers", 6),
+        ("int(3.7)", 3),
+        ("int(-3.7)", -3),
+        ("round(-2.5)", -3),
+        ("2*(-3)", -6),
+        ("1e-3", 0.001),
+        ("layer_1*2", 14),
+        ("2*T", 2e-13),
+    ],
+)
+def test_as_dd4hep_reads_it(text: str, value: float) -> None:
+    constants = {"layers": ["3"], "layer_1": ["7"]}
+    assert number(text, lambda name: constants.get(name, ())) == pytest.approx(value)
+
+
+def test_a_name_that_dd4hep_knows_is_not_said_to_be_missing() -> None:
+    with pytest.raises(UnsupportedError):
+        number("2*volt", lambda name: ())
+    assert number("2*A", lambda name: ["3"]) == 6  # a constant of the detector

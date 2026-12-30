@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import math
 import os
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
@@ -25,7 +24,6 @@ from k4opt.study.reading import List, Map, Raw
 from k4opt.study.samples import Sample
 from k4opt.study.values import NUMBER, UNITS, Quantity, Value, value_of
 
-_PI = re.compile(r"\b(two|half)?pi\b")
 _IN_DD4HEP = {NUMBER: "1", "T": "tesla"} | {
     unit: unit for unit in ("mm", "GeV", "ns", "deg", "rad")
 }
@@ -120,9 +118,11 @@ def expression_at(value: Value, target: Target | None) -> str:
     return str(_bare(value, target))
 
 
-def angle_by_pi(text: str, given: Mapping[str, object], held: Mapping[str, object]) -> bool:
+def angle_by_pi(
+    catalog: Catalog, text: str, changed: Mapping[str, str], held: Mapping[str, object]
+) -> bool:
     """Whether ``text``, which is a bare number, gives an angle: ``pi/4``."""
-    return not given and set(held) == {"angle"} and _PI.search(text) is not None
+    return set(held) == {"angle"} and catalog.names_pi(text, changed)
 
 
 def _bare(value: Value, target: Target) -> bool | str | int | float:
@@ -213,7 +213,7 @@ def _filled(raw: Raw, unit: str, key: str, catalog: Catalog, changed: Mapping[st
     text = changed.get(reference) or catalog.lookup(reference).value
     base = UNITS[unit][0]
     dimension, wanted = catalog.dimension(text), catalog.dimension(_IN_DD4HEP.get(base, ""))
-    by_pi = angle_by_pi(text, dimension or {}, wanted or {})
+    by_pi = not dimension and angle_by_pi(catalog, text, changed, wanted or {})
     if dimension is not None and dimension != wanted and not by_pi:
         takes = "a bare number" if base == NUMBER else f"a value in {unit}"
         message = f"{key} takes {takes}, and {name} of the detector is {described(dimension)}"

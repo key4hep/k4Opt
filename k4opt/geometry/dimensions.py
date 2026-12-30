@@ -12,6 +12,8 @@ import ast
 from collections.abc import Callable, Mapping, Sequence
 from fractions import Fraction
 
+from k4opt.geometry.numbers import without_cast
+
 type Dimension = Mapping[str, Fraction]
 """The power of each base quantity (``length``, ``energy``, ``angle``, ...), none for a number."""
 
@@ -22,7 +24,7 @@ _BASE = {
     "TeV teraelectronvolt PeV petaelectronvolt",
     "angle": "rad radian mrad milliradian deg degree",
     "time": "picosecond ns nanosecond ms millisecond s second",
-    "field": "tesla gauss kilogauss",
+    "field": "tesla T gauss kilogauss",
 }
 _UNITS: dict[str, Dimension] = {
     unit: {base: Fraction(1)} for base, units in _BASE.items() for unit in units.split()
@@ -32,9 +34,10 @@ _UNITS |= {
     for unit in ("mm", "cm", "m", "km")
     for power in (2, 3)
 }
-_UNITS |= {name: {} for name in ("pi", "twopi", "halfpi", "perCent", "perThousand")}
+_UNITS["pi"] = {}
 
-_NUMBER = ("sin", "cos", "tan", "exp", "log", "log10", "sinh", "cosh", "tanh", "floor", "ceil")
+_NUMBER = {"sin", "cos", "tan", "exp", "log", "log10", "sinh", "cosh", "tanh"}
+_NUMBER |= {"floor", "ceil", "int", "round"}
 _SAME = ("abs", "min", "max")
 _NAMES = {
     "length": ("a length", "cm"),
@@ -73,7 +76,7 @@ def _of_text(
     text: str, constants: Callable[[str], Sequence[str]], known: dict[str, Dimension | None]
 ) -> Dimension | None:
     try:
-        tree = ast.parse(text.strip().replace("^", "**"), mode="eval")
+        tree = ast.parse(without_cast(text).replace("^", "**"), mode="eval")
         found = _of(tree.body, constants, known)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return None

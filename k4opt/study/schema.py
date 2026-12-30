@@ -43,6 +43,10 @@ class Shape(ABC):
         return None
 
 
+SHOWN = 20
+"""How many names a hint lists."""
+
+
 def near(name: str, known: Iterable[str]) -> str:
     """A hint for ``name``, which is none of ``known``."""
     names = list(known)
@@ -50,7 +54,8 @@ def near(name: str, known: Iterable[str]) -> str:
     match = longer or difflib.get_close_matches(name, names, 1)
     if len(match) == 1:
         return f"did you mean {match[0]}?"
-    return f"known: {', '.join(names)}" if names else "there is none"
+    more = f", ... ({len(names):,} in all)" if len(names) > SHOWN else ""
+    return f"known: {', '.join(names[:SHOWN])}{more}" if names else "there is none"
 
 
 def shown(raw: Raw) -> str:

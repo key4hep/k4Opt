@@ -330,6 +330,8 @@ def podio_type(name: str) -> str:
     ``podio::Link<edm4hep::Track,edm4hep::MCParticle>``."""
     if (link := _LINK.fullmatch(name)) is not None:
         return f"podio::Link<{podio_type(link['a'])},{podio_type(link['b'])}>"
+    if name == "int":
+        return "int32_t"
     return name if "::" in name or name in _NUMBERS else f"edm4hep::{name}"
 
 

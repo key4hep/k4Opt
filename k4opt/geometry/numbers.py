@@ -36,13 +36,27 @@ _UNITS: dict[str, float] = {
     "tesla": 1e-13,
     "gauss": 1e-17,
     "kilogauss": 1e-14,
+    "T": 1e-13,
     "pi": math.pi,
-    "twopi": 2 * math.pi,
-    "halfpi": math.pi / 2,
 }
 _UNITS |= {
     f"{unit}{power}": _UNITS[unit] ** power for unit in ("mm", "cm", "m", "km") for power in (2, 3)
 }
+_OTHERS = (  # noqa: SIM905
+    "fermi barn millibarn microbarn nanobarn picobarn steradian sr hertz kilohertz megahertz Hz "
+    "kHz MHz coulomb C joule J kilogram gram milligram kg g mg watt W newton N pascal bar mbar "
+    "atmosphere Pa ampere milliampere microampere nanoampere A megavolt kilovolt volt V kV MV "
+    "ohm farad millifarad microfarad nanofarad picofarad F weber Wb henry H kelvin K mole mol "
+    "becquerel curie Bq Ci gray Gy candela lumen lux e gamma liter L cL mL microsecond "
+    "S siemens"
+).split()
+"""Names that DD4hep knows and no number is worked out for."""
+
+
+def _round(value: float) -> float:
+    """As in C++: a half away from zero."""
+    return math.copysign(math.floor(abs(value) + 0.5), value)
+
 
 _FUNCTIONS: Mapping[str, tuple[int, Callable[..., float]]] = {
     "abs": (1, abs),
@@ -50,6 +64,8 @@ _FUNCTIONS: Mapping[str, tuple[int, Callable[..., float]]] = {
     "max": (2, max),
     "pow": (2, math.pow),
     "atan2": (2, math.atan2),
+    "int": (1, math.trunc),
+    "round": (1, _round),
     **{name: (1, getattr(math, name)) for name in ("sqrt", "exp", "log", "log10", "floor", "ceil")},
     **{
         name: (1, getattr(math, name))
@@ -66,6 +82,8 @@ _OPERATORS: Mapping[type[ast.operator], Callable[[float, float], float]] = {
 
 
 _LEADING_ZEROS = re.compile(r"(?<![\w.])0+(?=\d)")
+_PYTHON_ONLY = re.compile(r"[-+*/^]\s*[-+]|//|#|(?<![\w.])\d[\d.]*_")
+"""What Python reads and DD4hep does not: a sign after an operator, a comment, ``1_000``."""
 
 
 class ExpressionError(ValueError):
@@ -74,6 +92,11 @@ class ExpressionError(ValueError):
 
 class UnsupportedError(ExpressionError):
     """An expression of a form that is not understood here."""
+
+
+def without_cast(text: str) -> str:
+    """``text`` without each ``(int)``, which DD4hep leaves out."""
+    return text.replace("(int)", "").strip()
 
 
 def number(expression: str, constants: Callable[[str], Sequence[str]]) -> float:
@@ -85,8 +108,11 @@ def number(expression: str, constants: Callable[[str], Sequence[str]]) -> float:
 def _of_text(
     text: str, constants: Callable[[str], Sequence[str]], known: dict[str, float | None]
 ) -> float:
+    plain = without_cast(text)
+    if _PYTHON_ONLY.search(plain):
+        raise ExpressionError(f"{text!r} has no value")
     try:
-        tree = ast.parse(_LEADING_ZEROS.sub("", text.strip()).replace("^", "**"), mode="eval")
+        tree = ast.parse(_LEADING_ZEROS.sub("", plain).replace("^", "**"), mode="eval")
         found = float(_of(tree.body, constants, known))
     except ExpressionError:
         raise
@@ -125,6 +151,8 @@ def _constant(
     if name not in known:
         known[name] = None  # while it is worked out
         texts = dict.fromkeys(constants(name))
+        if not texts and name in _OTHERS:
+            raise UnsupportedError(f"{name!r} is not understood here")
         if len(texts) != 1:
             how = "is defined more than once" if texts else "is not defined"
             raise ExpressionError(f"the constant {name} {how}")

@@ -280,13 +280,37 @@ class Catalog(Sequence[Parameter]):
         its target. Raises :class:`~k4opt.geometry.numbers.ExpressionError` where it is not
         known."""
 
-        def constants(name: str) -> list[str]:
-            target = f"{CONSTANTS_PREFIX}.{name}"
-            if changed is not None and target in changed:
-                return [changed[target]]
-            return [p.value for p in self._by_target.get(target, ())]
+        return number(expression, lambda name: self._texts(name, changed))
 
-        return number(expression, constants)
+    def _texts(self, name: str, changed: Mapping[str, str] | None) -> list[str]:
+        """The text of every definition of the constant ``name``."""
+        target = f"{CONSTANTS_PREFIX}.{name}"
+        if changed is not None and target in changed:
+            return [changed[target]]
+        return [p.value for p in self._by_target.get(target, ())]
+
+    def names_pi(self, expression: str, changed: Mapping[str, str] | None = None) -> bool:
+        """Whether ``expression`` has ``pi`` in it, or in a constant that it uses."""
+        names, seen = _WORD.findall(expression), set[str]()
+        while names:
+            if (name := names.pop()) == "pi":
+                return True
+            if name not in seen:
+                seen.add(name)
+                for text in self._texts(name, changed):
+                    names += _WORD.findall(text)
+        return False
+
+    def defined_later(self, target: str, expression: str) -> str | None:
+        """The first constant in ``expression`` that the file of the constant ``target`` defines
+        only further down: DD4hep reads constants in order, and does not know it yet."""
+        constants = [p for p in self._parameters if p.target.startswith(f"{CONSTANTS_PREFIX}.")]
+        at = next((i for i, p in enumerate(constants) if p.target == target), len(constants))
+        for name in _WORD.findall(expression):
+            found = [i for i, p in enumerate(constants) if p.target == f"{CONSTANTS_PREFIX}.{name}"]
+            if found and min(found) > at and constants[found[0]].file == constants[at].file:
+                return str(name)
+        return None
 
     def lookup(self, target: str, file: str | None = None) -> Parameter:
         """Resolve ``target`` (optionally restricted to ``file``) to exactly one parameter."""
