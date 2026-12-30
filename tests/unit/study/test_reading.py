@@ -1,0 +1,120 @@
+"""One study file as data with places."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from k4opt.study import List, Map, Place, StudyError, parse, read
+
+
+def refused(text: str) -> StudyError:
+    with pytest.raises(StudyError) as caught:
+        parse(text, "study.yaml")
+    return caught.value
+
+
+@pytest.mark.parametrize(
+    ("written", "value"),
+    [
+        ("true", True),
+        ("null", None),
+        ("~", None),
+        ("", None),
+        ("010", 10),
+        ("-3", -3),
+        ("1e-3", 0.001),
+        (".5", 0.5),
+        # texts in YAML 1.2, or texts because a study needs no other spelling
+        ("yes", "yes"),
+        ("on", "on"),
+        ("True", "True"),
+        ("1:30", "1:30"),
+        ("2026-12-30", "2026-12-30"),
+        ("0x10", "0x10"),
+        ("1_000", "1_000"),
+        (".inf", ".inf"),
+        ("10 GeV", "10 GeV"),
+        ("'10'", "10"),
+        ("'null'", "null"),
+    ],
+)
+def test_a_plain_value_is_read_as_people_mean_it(written: str, value: object) -> None:
+    read_back = parse(f"a: {written}", "study.yaml")["a"]
+    assert (read_back, type(read_back)) == (value, type(value))
+
+
+def test_every_key_and_item_knows_where_it_was_written() -> None:
+    document = parse("a: 1\nb:\n  - {c: 2, d: [3, 4]}\n  - 5\n", "study.yaml")
+    items = document["b"]
+    assert isinstance(items, List) and isinstance(items[0], Map)
+    inner = items[0]["d"]
+    assert isinstance(inner, List)
+    assert document == {"a": 1, "b": [{"c": 2, "d": [3, 4]}, 5]}
+    assert document.places == {"a": Place("study.yaml", 1, 1), "b": Place("study.yaml", 2, 1)}
+    assert [str(place) for place in items.places] == ["study.yaml:3:5", "study.yaml:4:5"]
+    assert str(items[0].places["d"]) == "study.yaml:3:12"
+    assert [place.column for place in inner.places] == [16, 19]
+
+
+@pytest.mark.parametrize(
+    ("text", "code", "line", "column"),
+    [
+        ("a: [1\nb: 2\n", "yaml-invalid", 2, 2),
+        ("a: 1\n\tb: 2\n", "yaml-invalid", 2, 1),
+        ("a: 1\nb: x\x07\n", "yaml-invalid", 2, 5),
+        ("a: 1\n---\nb: 2\n", "yaml-invalid", 2, 1),
+        ("a: 1\nb: 2\na: 3\n", "key-duplicate", 3, 1),
+        ("a: {b: 1, b: 1}\n", "key-duplicate", 1, 11),
+        ("a:\n  1: x\n", "key-invalid", 2, 3),
+        ("true: x\n", "key-invalid", 1, 1),
+        ("? [a]\n: x\n", "key-invalid", 1, 3),
+        ("a: &x 1\n", "yaml-unsupported", 1, 4),
+        ("a: *x\n", "yaml-unsupported", 1, 4),
+        ("a: !include b.yaml\n", "yaml-unsupported", 1, 4),
+        ("a: !!python/name:os.system x\n", "yaml-unsupported", 1, 4),
+        ("a:\n  <<: {b: 1}\n", "yaml-unsupported", 2, 3),
+        ("a: 1e999\n", "number-invalid", 1, 4),
+        ("a: [1, 1e-999]\n", "number-invalid", 1, 8),
+        (f"a: {'9' * 5000}\n", "number-invalid", 1, 4),
+        ("- a\n", "value-invalid", 1, 1),
+        ("", "value-invalid", 1, 1),
+    ],
+)
+def test_what_a_study_file_does_not_use_is_refused_where_it_stands(
+    text: str, code: str, line: int, column: int
+) -> None:
+    error = refused(text)
+    assert (error.code, error.place) == (code, Place("study.yaml", line, column))
+    assert str(error).startswith(f"study.yaml:{line}:{column}: ")
+    assert len(str(error)) < 300
+
+
+def test_a_key_given_twice_names_the_first() -> None:
+    assert str(refused("seed: 1\nseed: 2\n")) == (
+        "study.yaml:2:1: seed is given twice, first at study.yaml:1:1"
+    )
+
+
+def test_a_file_nested_without_end_is_refused() -> None:
+    assert refused("a: " + "[" * 100_000).code == "yaml-invalid"
+
+
+def test_a_file_is_called_as_it_is_referenced(tmp_path: Path) -> None:
+    (tmp_path / "study.yaml").write_text("k4opt: 1\n")
+    document = read(tmp_path / "study.yaml", "studies/study.yaml")
+    assert document == {"k4opt": 1}
+    assert document.places["k4opt"].file == "studies/study.yaml"
+
+
+def test_a_file_that_cannot_be_read_says_why(tmp_path: Path) -> None:
+    (tmp_path / "latin.yaml").write_bytes(b"title: \xe9t\xe9\n")
+    for name, words in [
+        ("none.yaml", "none.yaml does not exist"),
+        ("latin.yaml", "not a text file in UTF-8"),
+        (".", "cannot be read: Is a directory"),
+    ]:
+        with pytest.raises(StudyError, match=words) as caught:
+            read(tmp_path / name, name)
+        assert caught.value.code == "file-unreadable"

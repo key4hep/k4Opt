@@ -1,0 +1,252 @@
+"""Quantities with units, exact in decimal, and intervals of them.
+
+``10 GeV`` and ``10000 MeV`` are one quantity: both are the decimal 10 in GeV. Degrees and radians
+are both angles, but no quantity in degrees equals one in radians, since the conversion is not
+exact.
+"""
+
+from __future__ import annotations
+
+import difflib
+import math
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from decimal import MAX_EMAX, MAX_PREC, MIN_EMIN, Context, Decimal, InvalidOperation
+from fractions import Fraction
+
+from k4opt.study.errors import Place, StudyError
+from k4opt.study.reading import List, Map, Raw
+
+# sums, products and powers of ten are exact in it, whatever decimal.getcontext() is
+_EXACT = Context(prec=MAX_PREC, Emax=MAX_EMAX, Emin=MIN_EMIN)
+
+NUMBER = "1"
+"""The unit of a bare number."""
+
+UNITS: Mapping[str, tuple[str, int]] = {
+    **{u: ("GeV", e) for u, e in {"eV": -9, "keV": -6, "MeV": -3, "GeV": 0, "TeV": 3}.items()},
+    **{u: ("mm", e) for u, e in {"um": -3, "mm": 0, "cm": 1, "m": 3}.items()},
+    **{u: ("ns", e) for u, e in {"ps": -3, "ns": 0}.items()},
+    "deg": ("deg", 0),
+    **{u: ("rad", e) for u, e in {"urad": -6, "mrad": -3, "rad": 0}.items()},
+    "T": ("T", 0),
+    **{u: ("pb", e) for u, e in {"fb": -3, "pb": 0, "nb": 3, "ub": 6, "mb": 9, "b": 12}.items()},
+    **{u: ("1/pb", e) for u, e in {"1/pb": 0, "1/fb": 3, "1/ab": 6}.items()},
+    "%": (NUMBER, -2),
+    NUMBER: (NUMBER, 0),
+}
+"""The base unit of each unit, and the power of ten it is of it."""
+
+MAX_VALUES = 100_000
+"""How many values an interval with a step may stand for."""
+
+_ANGLES = ("deg", "rad")
+_DIGITS_AT_MOST = 280  # before the point or after it: in every unit well inside what a float holds
+_DIGITS = r"[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?"
+_QUANTITY = re.compile(rf"({_DIGITS})(.*)", re.DOTALL)
+_STARTS_AS_NUMBER = re.compile(r"[-+]?\.?[0-9]")
+_SPELLINGS = {"µm": "um", "μm": "um", "°": "deg", "degree": "deg", "degrees": "deg"}
+
+
+@dataclass(frozen=True, slots=True)
+class Quantity:
+    """A number with a unit: ``value`` in the base unit ``unit`` (``1`` for a bare number).
+    ``written`` is the unit it was written in, which makes no difference to what it is."""
+
+    value: Decimal
+    unit: str
+    written: str = field(compare=False)
+
+    def to(self, unit: str) -> float:
+        """The number in ``unit``, one that :func:`require_unit` accepts for it."""
+        base, exponent = UNITS[unit]
+        value = self.value
+        if base != self.unit:
+            if {base, self.unit} != set(_ANGLES):
+                raise ValueError(f"{self} is no quantity in {unit}")
+            convert = math.radians if base == "rad" else math.degrees
+            value = Decimal(convert(float(value)))
+        return float(value.scaleb(-exponent, _EXACT))
+
+    def __str__(self) -> str:
+        number = self.value.scaleb(-UNITS[self.written][1], _EXACT).normalize(_EXACT)
+        plain = number == 0 or -7 < number.adjusted() < 16
+        text = f"{abs(number) if number == 0 else number:{'f' if plain else ''}}"
+        return text if self.written == NUMBER else f"{text} {self.written}"
+
+
+@dataclass(frozen=True, slots=True)
+class Interval:
+    """From ``min`` to ``max``, both of one base unit: every value between them, or, with a
+    ``step``, those that many apart, both ends included."""
+
+    min: Quantity
+    max: Quantity
+    step: Quantity | None = None
+
+    @property
+    def unit(self) -> str:
+        return self.min.unit
+
+    def values(self) -> tuple[Quantity, ...]:
+        """The values an interval with a step stands for."""
+        if self.step is None:
+            raise ValueError(f"{self} is continuous")
+        first, step = self.min, self.step.value
+        count = int(_steps(self.min, self.max, self.step)) + 1
+        return tuple(
+            Quantity(_EXACT.add(first.value, _EXACT.multiply(step, i)), first.unit, first.written)
+            for i in range(count)
+        )
+
+    def __str__(self) -> str:
+        step = "" if self.step is None else f", step: {self.step}"
+        return f"{{min: {self.min}, max: {self.max}{step}}}"
+
+
+type Value = bool | str | Quantity | Interval
+
+
+def value_of(raw: Raw, place: Place) -> Value:
+    """What ``raw``, written at ``place``, stands for: a quantity, an interval
+    (``{min: ..., max: ...}``, with a ``step`` if it is one of steps), or the text or boolean it
+    is. A text that starts like a number but is no quantity is an error."""
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, int | float):
+        return _checked(raw if isinstance(raw, int) else repr(raw), NUMBER, place)
+    if isinstance(raw, str):
+        return _quantity(raw, place) if _STARTS_AS_NUMBER.match(raw) else raw
+    if isinstance(raw, Map):
+        return _interval(raw, place)
+    found = "a list" if isinstance(raw, List) else "nothing"
+    raise StudyError("value-invalid", f"one value belongs here, not {found}", place)
+
+
+def require_unit(value: Value, unit: str, what: str, place: Place) -> Quantity | Interval:
+    """``value``, if it can be given in ``unit``: ``what`` takes a value in that unit. An angle
+    may be in degrees or radians; a bare number is not taken for a percentage."""
+    wanted = "a number" if unit == NUMBER else f"a value in {unit}"
+    if not isinstance(value, Quantity | Interval):
+        shown = str(value).lower() if isinstance(value, bool) else repr(value)
+        raise StudyError("value-invalid", f"{what} takes {wanted}, got {shown}", place)
+    base = UNITS[unit][0]
+    ends = (value,) if isinstance(value, Quantity) else (value.min, value.max)
+    bare = any(end.written == NUMBER for end in ends)
+    if {value.unit, base} == set(_ANGLES) or (value.unit == base and not (bare and unit == "%")):
+        return value
+    if bare:
+        hint = f"write {value} {unit}" if isinstance(value, Quantity) else "give both ends a unit"
+        raise StudyError(
+            "unit-missing", f"{what} takes {wanted}, got {value} without a unit", place, hint
+        )
+    raise StudyError("unit-wrong", f"{what} takes {wanted}, got {value}", place)
+
+
+def limit(raw: Raw, unit: str, what: str, place: Place) -> Decimal:
+    """The number ``raw`` in ``unit``, the unit ``what`` is measured in. One that is not in
+    :data:`UNITS` (``% sqrt(GeV)``) is not converted: ``raw`` has to name it exactly so."""
+    if unit in UNITS:
+        value = require_unit(value_of(raw, place), unit, what, place)
+        if isinstance(value, Interval):
+            raise StudyError("value-invalid", f"{what} takes one value, got {value}", place)
+        base, exponent = UNITS[unit]
+        if value.unit != base:
+            return Decimal(repr(value.to(unit)))
+        return value.value.scaleb(-exponent, _EXACT)
+    found = _QUANTITY.fullmatch(raw) if isinstance(raw, str) else None
+    if found and found[2].startswith(" ") and found[2].strip(" ") == unit:
+        return _checked(found[1], NUMBER, place).value
+    number = found[1] if found else raw if type(raw) in (int, float) else 18
+    message = f"{what} is measured in {unit}, got {raw}"
+    raise StudyError("unit-wrong", message, place, f"write it just so: {number} {unit}")
+
+
+def _checked(written: str | int, unit: str, place: Place) -> Quantity:
+    """The number ``written`` in ``unit``, if it is one that can be computed with."""
+    base, exponent = UNITS[unit]
+    try:
+        number = Decimal(written)
+        if number == 0 or abs(number.adjusted()) < _DIGITS_AT_MOST:
+            return Quantity(number.scaleb(exponent, _EXACT), base, unit)
+    except InvalidOperation:  # an exponent beyond what a Decimal holds
+        pass
+    raise StudyError("number-invalid", "the number is beyond the range of numbers", place)
+
+
+def _quantity(text: str, place: Place) -> Quantity:
+    found = _QUANTITY.fullmatch(text)
+    assert found is not None  # it starts as one
+    number, rest = found[1], found[2]
+    unit = rest.strip(" ")
+    if rest.startswith(" ") and unit in UNITS and unit != NUMBER:
+        return _checked(number, unit, place)
+    if not unit:
+        hint = f"write {number} without quotes"
+        raise StudyError("number-invalid", f"{text!r} is a text, not a number", place, hint)
+    bare = unit.lstrip("* ")
+    if bare in UNITS and bare != NUMBER:
+        message = f"{text!r} is not how a quantity is written"
+        raise StudyError("number-invalid", message, place, f"write {number} {bare}")
+    near = _near(bare)
+    if near is not None:
+        raise StudyError(
+            "unit-unknown",
+            f"unknown unit {bare} in {text!r}",
+            place,
+            f"did you mean {number} {near}?",
+        )
+    known = ", ".join(u for u in UNITS if u != NUMBER)
+    message = f"{text!r} starts with a number, but is no quantity"
+    raise StudyError("number-invalid", message, place, f"known units: {known}")
+
+
+def _near(unit: str) -> str | None:
+    if unit in _SPELLINGS:
+        return _SPELLINGS[unit]
+    known = [u for u in UNITS if u != NUMBER]
+    same = [u for u in known if u.casefold() == unit.casefold()]
+    return next(iter(same or difflib.get_close_matches(unit, known, 1, 0.65)), None)
+
+
+def _interval(raw: Map, place: Place) -> Interval:
+    for key in raw:
+        if key not in ("min", "max", "step"):
+            message = f"an interval has min, max and step, not {key}"
+            raise StudyError("interval-invalid", message, raw.places[key])
+    ends: dict[str, Quantity] = {}
+    for key, item in raw.items():
+        value = value_of(item, raw.places[key])
+        if not isinstance(value, Quantity):
+            message = f"{key} of an interval must be a quantity, got {value}"
+            raise StudyError("interval-invalid", message, raw.places[key])
+        ends[key] = value
+    for key in ("min", "max"):
+        if key not in ends:
+            raise StudyError("interval-invalid", f"the interval has no {key}", place)
+    low, high, step = ends["min"], ends["max"], ends.get("step")
+    for key, value in ends.items():
+        if value.unit != low.unit:
+            message = f"min is {low}, but {key} is {value}"
+            hint = "give min, max and step the same kind of unit"
+            raise StudyError("unit-wrong", message, raw.places[key], hint)
+    if low.value >= high.value:
+        message = f"max, {high}, must be larger than min, {low}"
+        raise StudyError("interval-invalid", message, raw.places["max"])
+    if step is not None:
+        at = raw.places["step"]
+        if step.value <= 0:
+            raise StudyError("interval-invalid", f"step must be larger than 0, got {step}", at)
+        steps = _steps(low, high, step)
+        if steps.denominator != 1:
+            message = f"from {low} to {high} is not a whole number of steps of {step}"
+            raise StudyError("interval-invalid", message, at)
+        if steps >= MAX_VALUES:
+            message = f"{int(steps) + 1:,} values, at most {MAX_VALUES:,}"
+            raise StudyError("interval-invalid", message, at)
+    return Interval(low, high, step)
+
+
+def _steps(low: Quantity, high: Quantity, step: Quantity) -> Fraction:
+    return (Fraction(high.value) - Fraction(low.value)) / Fraction(step.value)
