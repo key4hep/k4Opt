@@ -19,6 +19,7 @@ from k4opt import (
     Interval,
     Measurement,
     Metric,
+    Results,
     Sample,
     Setting,
     Value,
@@ -326,3 +327,46 @@ def test_the_uncertainty_of_a_significance_holds_with_negative_weights(negative:
         )().significance
         pulls.append((found.value - s / math.sqrt(s + b)) / found.uncertainty)
     assert abs(np.mean(pulls)) < 0.5 and 0.75 < np.std(pulls) < 1.3
+
+
+class Toy(Measurement):
+    a = Results("mm", along="theta")
+    b = Results("mm", along="theta", follows=True)
+    ratio = Metric("1", along="theta")
+    noise = Metric("1")
+
+    def check(self) -> None:
+        if self.a[0].value > 5:
+            raise TypeError("too large")
+
+    def measure(self):  # type: ignore[no-untyped-def]
+        ratio = {x: x.value / y.value for x, y in zip(self.a, self.b, strict=True)}
+        return {"ratio": ratio, "noise": self.rng.normal()}
+
+
+def test_equal_results_do_not_become_one_entry_of_a_curve() -> None:
+    with pytest.raises(TypeError, match=r"a has equal entries: give each its theta, axes="):
+        Toy(a=[Value(1), Value(1)], b=[Value(1), Value(2)])()
+    one, two = (Value(1, axes={"theta": f"{angle} deg"}) for angle in (20, 90))
+    found = Toy(a=[one, two], b=[Value(1), Value(2)])()
+    assert [each.value for each in found.ratio.values()] == [1, 0.5]
+
+
+def test_check_is_not_asked_about_a_result_that_is_missing() -> None:
+    found = Toy(a=[Value.missing("no hits")], b=[Value(1)])()
+    assert found.noise.why == "a: no hits"
+    with pytest.raises(TypeError, match="too large"):
+        Toy(a=[Value(6)], b=[Value(1)])
+
+
+def test_random_numbers_cannot_be_replaced_unnoticed() -> None:
+    toy = Toy(a=[Value(1)], b=[Value(1)])
+    with pytest.raises(AttributeError):
+        toy.rng = np.random.default_rng(1)  # type: ignore[misc]
+    assert toy().noise == toy().noise
+
+
+def test_entries_are_a_count() -> None:
+    assert type(Value(1, 2, np.int64(3)).entries) is int  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        Value(1, 2, "many")  # type: ignore[arg-type]

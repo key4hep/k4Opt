@@ -250,6 +250,9 @@ class Measurement(Configured):
         result = PhotonShower(photons=Sample(events), hits="ECal", threshold="70 keV")()
     """
 
+    __rng: np.random.Generator | None
+    __workdir: Path | None
+
     def __init__(self, **given: Any) -> None:
         cls, declared = type(self), type(self).k4opt
         takes = {**declared.taken, **declared.geometry}
@@ -266,19 +269,30 @@ class Measurement(Configured):
             except (TypeError, StudyError) as exc:
                 raise TypeError(f"{cls.__name__}: {_about(name, exc)}") from None
         self.__made = True
-        self.check()
+        self.__new()
+        if not _missing(self):
+            self.check()
 
-    @cached_property
+    @property
     def rng(self) -> np.random.Generator:
         """Random numbers, the same each time this measurement is repeated."""
         import numpy as np
 
-        return np.random.default_rng(0)
+        if self.__rng is None:
+            self.__rng = np.random.default_rng(0)
+        return self.__rng
 
-    @cached_property
+    @property
     def workdir(self) -> Path:
         """An empty directory for the files the class writes."""
-        return Path(tempfile.mkdtemp(prefix="k4opt-"))
+        if self.__workdir is None:
+            self.__workdir = Path(tempfile.mkdtemp(prefix="k4opt-"))
+        return self.__workdir
+
+    def __new(self) -> None:
+        """Start again: the same random numbers, and an empty directory, each time."""
+        self.__rng = None
+        self.__workdir = None
 
     def check(self) -> None:
         """Compare settings with each other; raise :class:`TypeError` for what does not fit."""
@@ -301,8 +315,7 @@ class Measurement(Configured):
         if "_Measurement__made" not in vars(self):
             message = "its __init__ has to call super().__init__(**given); it is no @dataclass"
             raise TypeError(f"{cls.__name__}: {message}")
-        for name in ("rng", "workdir"):
-            vars(self).pop(name, None)  # the same numbers, and an empty directory, each time
+        self.__new()
         if why := _missing(self):
             return SimpleNamespace(
                 {name: _no_value(self, metric, why) for name, metric in declared.metrics.items()}
@@ -375,7 +388,10 @@ def _curve(made: Measurement, value: object, along: str) -> dict[Any, Value]:
     if not isinstance(value, Mapping):
         raise TypeError(f"it is a curve along {along}: return {{entry: value}}")
     names, entries = _entries(made, along)
-    for each in entries:
+    for name, each in zip(names, entries, strict=True):
+        if len(set(each)) < len(each):
+            how = f": give each its {along}, axes={{...}}" if name != along else ""
+            raise TypeError(f"{name} has equal entries{how}")
         if len(set(each)) == len(value) and all(entry in value for entry in each):
             return {entry: _value(value[entry]) for entry in each}
     raise TypeError(

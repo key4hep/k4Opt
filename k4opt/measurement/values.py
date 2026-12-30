@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import operator
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -207,6 +208,8 @@ class Value(_Located):
             if not math.isfinite(number):
                 raise ValueError(f"the {name} is {number}; for no result: Value.missing(why)")
             object.__setattr__(self, name, number)
+        if self.entries is not None:
+            object.__setattr__(self, "entries", operator.index(self.entries))
         if self.uncertainty is not None and self.uncertainty < 0:
             raise ValueError(f"the uncertainty is {self.uncertainty}, below 0")
         if self.value is None and not self.why:
