@@ -157,11 +157,13 @@ class Sample(_Located):
         self,
         events: Iterable[Any] = (),
         name: str = "sample",
-        files: Sequence[str | Path] = (),
+        files: str | Path | Sequence[str | Path] = (),
         **values: object,
     ) -> None:
         self.name = name
-        self.files = tuple(map(Path, files))
+        if isinstance(events, str | Path):
+            raise TypeError(f"takes events, got {str(events)!r}; a file is files={str(events)!r}")
+        self.files = tuple(map(Path, [files] if isinstance(files, str | Path) else files))
         self._events = events if isinstance(events, Sequence) else list(events)
         self._values = _axes_of(values)
 

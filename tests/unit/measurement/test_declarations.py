@@ -372,3 +372,72 @@ def test_the_geometry_and_files_are_declared_too() -> None:
     assert result.worst == Value(3) and result.plot.read_text() == "CLD"
     with pytest.raises(TypeError, match="needs at least 2 values of theta, got 1"):
         Full(detector="CLD", values=[Value(1)])
+
+
+def test_a_class_can_give_its_own_methods_any_name_that_starts_with_an_underscore() -> None:
+    class Lost(Measurement):
+        events = Events("simulation")
+        lost = Metric("1")
+
+        def _missing(self):  # type: ignore[no-untyped-def]
+            return [event < 0 for event in self.events]
+
+        _no_value = _entries = _curve = _made = _missing
+
+        def measure(self):  # type: ignore[no-untyped-def]
+            return {"lost": sum(self._missing())}
+
+    assert Lost(events=Sample([-1, 1, -2]))().lost == Value(2)
+
+
+def test_numbers_of_numpy_are_described_as_numbers() -> None:
+    class Binned(Measurement):
+        edges: Bins = Setting(default=list(np.arange(3)))
+        window: Interval = {"min": np.int64(1), "max": np.int64(4)}  # type: ignore[assignment]
+        weights: list[float] = [np.float32(1), np.float32(4)]  # type: ignore[list-item]
+
+    settings = describe(Binned)["settings"]
+    assert [each["default"] for each in settings.values()] == [  # type: ignore
+        (0, 1, 2),
+        {"min": 1, "max": 4},
+        (1.0, 4.0),
+    ]
+
+
+def test_a_plain_base_cannot_hide_what_k4opt_provides() -> None:
+    class Output:
+        workdir = "out"
+
+    class Checks:
+        def check(self) -> None:
+            raise TypeError("checked")
+
+    with pytest.raises(TypeError, match=r"Output.workdir is k4Opt's own name"):
+        type("Wrong", (Output, Measurement), {"__module__": __name__})
+    type("After", (Measurement, Output), {"__module__": __name__})
+    checked = type("Checked", (Checks, Measurement), {"__module__": __name__})
+    with pytest.raises(TypeError, match="checked"):
+        checked()
+
+
+def test_a_message_names_the_attribute_even_if_its_name_is_one_letter() -> None:
+    with pytest.raises(TypeError, match=r"^Wrong: a: a setting is float"):
+        type("Wrong", (Measurement,), {"__module__": __name__, "__annotations__": {"a": complex}})
+    with pytest.raises(TypeError, match=r"^Hits: hits: takes the name of a collection"):
+        Hits(events=Sample(), hits=3, label="x")
+
+
+def test_a_setting_that_a_subclass_computes_is_not_taken() -> None:
+    class Fixed(Hits):
+        @property
+        def threshold(self) -> float:  # type: ignore[override]
+            return 1.0
+
+    with pytest.raises(TypeError, match="the class computes it itself"):
+        Fixed(events=Sample(), hits="ECal", label="x", threshold="1 GeV")
+
+
+def test_a_sample_takes_one_file_and_no_text_as_events() -> None:
+    assert [str(path) for path in Sample(files="toy.root").files] == ["toy.root"]
+    with pytest.raises(TypeError, match=r"a file is files='toy.root'"):
+        Sample("toy.root")

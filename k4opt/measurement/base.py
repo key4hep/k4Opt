@@ -70,6 +70,11 @@ class Configured:
             cls.k4opt = _declared(cls)
 
 
+def _before(cls: type, base: type) -> bool:
+    """Whether what ``base`` holds comes before what :class:`Measurement` does."""
+    return cls.__mro__.index(base) < cls.__mro__.index(Measurement)
+
+
 def _of(parts: Mapping[str, Part], kind: type[Any]) -> dict[str, Any]:
     return {name: part for name, part in parts.items() if isinstance(part, kind)}
 
@@ -83,6 +88,9 @@ def _declared(cls: type) -> Declared:
     for base in reversed(cls.__mro__):
         if not issubclass(base, Configured):
             for name, value in vars(base).items():
+                hidden = issubclass(cls, Measurement) and _before(cls, base)
+                if name in RESERVED and name not in OWN and hidden:
+                    raise TypeError(f"{cls.__name__}: {base.__name__}.{name} is k4Opt's own name")
                 if name in parts:
                     message = f"{base.__name__}.{name} hides what the class declares"
                     hint = f"make {base.__name__} a Measurement"
@@ -171,7 +179,10 @@ def _is_value(name: str, value: object, annotations: Mapping[str, object]) -> bo
 def _about(name: str, exc: Exception) -> str:
     """The message of ``exc``, which names the attribute ``name``."""
     text = exc.without_place() if isinstance(exc, StudyError) else str(exc)
-    return text if text.startswith(name) else f"{name}: {text}"
+    named = text.startswith(
+        tuple(name + word for word in (":", " is ", " takes ", " needs ", " must "))
+    )
+    return text if named else f"{name}: {text}"
 
 
 def _resolved(part: Part, names: Mapping[int, str]) -> Part:
@@ -179,7 +190,10 @@ def _resolved(part: Part, names: Mapping[int, str]) -> Part:
     if isinstance(part, Events):
         for each in part.given:
             if id(each) not in names:
-                raise TypeError(f"{part.name} reads a collection that is no attribute of the class")
+                raise TypeError(
+                    f"{part.name} reads a collection that is no attribute of the class, "
+                    "or whose name is used again"
+                )
         part.collections = tuple(names[id(each)] for each in part.given)
     elif isinstance(part, Metric) and isinstance(part.given, Results):
         if id(part.given) not in names:
@@ -251,7 +265,7 @@ class Measurement(Configured):
                 self.__dict__[name] = _given(part, value)
             except (TypeError, StudyError) as exc:
                 raise TypeError(f"{cls.__name__}: {_about(name, exc)}") from None
-        self._made = True
+        self.__made = True
         self.check()
 
     @cached_property
@@ -284,14 +298,14 @@ class Measurement(Configured):
     def __call__(self) -> Any:
         """Measure, and return what was measured: each metric as an attribute."""
         cls, declared = type(self), type(self).k4opt
-        if "_made" not in vars(self):
+        if "_Measurement__made" not in vars(self):
             message = "its __init__ has to call super().__init__(**given); it is no @dataclass"
             raise TypeError(f"{cls.__name__}: {message}")
         for name in ("rng", "workdir"):
             vars(self).pop(name, None)  # the same numbers, and an empty directory, each time
-        if why := self._missing():
+        if why := _missing(self):
             return SimpleNamespace(
-                {name: self._no_value(metric, why) for name, metric in declared.metrics.items()}
+                {name: _no_value(self, metric, why) for name, metric in declared.metrics.items()}
                 | dict.fromkeys(declared.artifacts)
             )
         returned = self.measure()
@@ -324,44 +338,50 @@ class Measurement(Configured):
                 elif metric.along is None:
                     setattr(result, name, _value(value))
                 else:
-                    setattr(result, name, self._curve(value, metric.along))
+                    setattr(result, name, _curve(self, value, metric.along))
             except (TypeError, ValueError) as exc:
                 raise type(exc)(f"{cls.__name__}.{name}: {exc}") from None
         return result
 
-    def _missing(self) -> str:
-        """Why nothing can be measured: a result that it reads is missing."""
-        for name, each in type(self).k4opt.inputs.items():
-            if isinstance(each, Results):
-                given = getattr(self, name)
-                for value in given if isinstance(given, list) else [given]:
-                    if value.value is None:
-                        return f"{name}: {value.why}"
-        return ""
 
-    def _no_value(self, metric: Metric, why: str) -> Value | dict[Any, Value]:
-        if metric.along is None:
-            return Value.missing(why)
-        [entries, *_] = self._entries(metric.along)[1]
-        return {entry: Value.missing(why) for entry in entries}
+# These are functions, so that a class can give its own methods any name that starts with _.
 
-    def _entries(self, along: str) -> tuple[list[str], list[list[Any]]]:
-        """The names of what a curve along ``along`` may have as its entries, and these."""
-        declared = type(self).k4opt
-        inputs = [name for name, each in declared.inputs.items() if each.along == along]
-        return inputs or [along], [list(getattr(self, name)) for name in inputs or [along]]
 
-    def _curve(self, value: object, along: str) -> dict[Any, Value]:
-        if not isinstance(value, Mapping):
-            raise TypeError(f"it is a curve along {along}: return {{entry: value}}")
-        names, entries = self._entries(along)
-        for each in entries:
-            if len(set(each)) == len(value) and all(entry in value for entry in each):
-                return {entry: _value(value[entry]) for entry in each}
-        raise TypeError(
-            f"it needs one value for each entry of {' or '.join(names)}, with the "
-            "entry itself as the key; Value.missing(why) for one that cannot be measured"
-        )
+def _missing(made: Measurement) -> str:
+    """Why nothing can be measured: a result that it reads is missing."""
+    for name, each in type(made).k4opt.inputs.items():
+        if isinstance(each, Results):
+            given = getattr(made, name)
+            for value in given if isinstance(given, list) else [given]:
+                if value.value is None:
+                    return f"{name}: {value.why}"
+    return ""
+
+
+def _no_value(made: Measurement, metric: Metric, why: str) -> Value | dict[Any, Value]:
+    if metric.along is None:
+        return Value.missing(why)
+    [entries, *_] = _entries(made, metric.along)[1]
+    return {entry: Value.missing(why) for entry in entries}
+
+
+def _entries(made: Measurement, along: str) -> tuple[list[str], list[list[Any]]]:
+    """The names of what a curve along ``along`` may have as its entries, and these."""
+    inputs = [name for name, each in type(made).k4opt.inputs.items() if each.along == along]
+    return inputs or [along], [list(getattr(made, name)) for name in inputs or [along]]
+
+
+def _curve(made: Measurement, value: object, along: str) -> dict[Any, Value]:
+    if not isinstance(value, Mapping):
+        raise TypeError(f"it is a curve along {along}: return {{entry: value}}")
+    names, entries = _entries(made, along)
+    for each in entries:
+        if len(set(each)) == len(value) and all(entry in value for entry in each):
+            return {entry: _value(value[entry]) for entry in each}
+    raise TypeError(
+        f"it needs one value for each entry of {' or '.join(names)}, with the "
+        "entry itself as the key; Value.missing(why) for one that cannot be measured"
+    )
 
 
 def _no_setting(cls: type, name: str, takes: Mapping[str, Part]) -> str:
@@ -375,6 +395,8 @@ def _no_setting(cls: type, name: str, takes: Mapping[str, Part]) -> str:
         return "it is a ClassVar"
     if not issubclass(owner, Configured):
         return f"it belongs to {owner.__name__}, which is no Measurement"
+    if isinstance(vars(owner)[name], property | cached_property):
+        return "the class computes it itself"
     return f"it has no type: write {name}: float = ..."
 
 
