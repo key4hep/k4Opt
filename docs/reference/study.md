@@ -49,7 +49,7 @@ One of the first four keys is required.
 | `properties` | For files: other facts, such as `{cross_section: 0.2 pb}`. |
 | `skip` | For files: leave out the first events. |
 | `events_per_point` | Events at each point of this sample. |
-| `simulation` | Options of `ddsim` for this sample. |
+| `simulation` | `{with: {OPTION: VALUE}}`: options of `ddsim` for this sample, over those of the study. |
 | `reconstruction` | The reconstruction of this sample. |
 
 ## `reconstruction`

@@ -186,6 +186,49 @@ def test_the_reference_lists_the_keys_of_a_measurement_and_of_what_it_is_given()
     assert named == keys_of(schema.MEASUREMENT) | keys_of(schema.REFERENCE)
 
 
+@pytest.mark.parametrize(
+    ("heading", "sections"),
+    [
+        ("## Top level", (schema.STUDY.keys["geometry"].shape,)),
+        ("## `samples`", (schema.SAMPLE.keys["simulation"].shape,)),
+        (
+            "## `optimize`",
+            (
+                schema.OBJECTIVE,
+                schema.CONSTRAINT,
+                schema.CONFIRM,
+                schema.INNER,
+                schema.INNER.keys["strategy"].shape,
+            ),
+        ),
+    ],
+)
+def test_the_reference_names_the_keys_inside_a_key(
+    heading: str, sections: tuple[schema.Shape, ...]
+) -> None:
+    text = (DOCS / "reference" / "study.md").read_text()
+    start = text.index(f"\n{heading}\n")
+    section = text[start : text.find("\n## ", start + 1)]
+    named = {key for each in sections for key in keys_of(each)}
+    assert [key for key in named if not re.search(rf"[`{{ ]{key}[:`]", section)] == []
+
+
+def test_the_reference_names_everything_measurements_and_strategies_are_written_with() -> None:
+    import k4opt
+    import k4opt.measurement
+    import k4opt.strategy
+
+    text = "".join((DOCS / "reference" / page).read_text() for page in API)
+    public = {*k4opt.__all__, *k4opt.measurement.__all__, *k4opt.strategy.__all__} - SHARED
+    assert [name for name in sorted(public) if not re.search(rf"`{name}[`(]", text)] == []
+
+
+API = ("measurement-api.md", "strategy-api.md")
+SHARED = {"ConfigError", "K4OptError", "__version__", "Configured", "Declared", "configure"}
+"""What is no part of writing a class: the errors of all of k4opt, and what measurements and
+strategies are made of alike."""
+
+
 def test_the_reference_lists_every_unit() -> None:
     text = (DOCS / "reference" / "study.md").read_text()
     section = text[text.index("## Units") :]

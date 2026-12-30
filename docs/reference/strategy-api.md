@@ -3,7 +3,7 @@
 Everything is imported from `k4opt`. [Search for the best design](../guides/search.md#write-your-own-strategy) shows an
 example.
 
-A strategy is a class with one method:
+A strategy is a class that derives from `Strategy`, with one method:
 
 | `propose(self)` | |
 | --- | --- |
@@ -16,7 +16,7 @@ A strategy is a class with one method:
 | Attribute | Meaning |
 | --- | --- |
 | `NAME: TYPE = Setting(...)`, or `NAME: TYPE = DEFAULT` | What a study can choose under `with`, as [in a measurement](measurement-api.md#what-a-class-declares). |
-| `constraints = True` | It can handle constraints. |
+| `constraints = True` | It can handle constraints, and the `min` or `max` of a formula, which are constraints too, at every level of a search. |
 | `several_objectives = True` | It can handle more than one objective. |
 | `discrete = True` | It can handle lists of values, and ranges with a `step`. |
 
@@ -36,8 +36,8 @@ Each entry of `self.trials` and `self.running` is a `Trial`:
 
 | | |
 | --- | --- |
-| `candidate` | `{parameter: value}`, numbers in the unit of the parameter. |
-| `state` | `running`, `complete`, `infeasible`, `invalid`, `inconclusive` or `failed`. |
+| `candidate` | `{parameter: value}`, numbers in the unit of the parameter, texts or booleans: each a `Number`. |
+| `state` | `running`, `complete`, `infeasible`, `invalid`, `inconclusive` or `failed`: a `State`. |
 | `objectives` | The values, in the order of the study. **Smaller is always better**, so one to be maximized has its sign changed. Empty if there are none. |
 | `uncertainties` | One for each objective, or `None`. |
 | `violations` | How far each constraint is missed, in its unit: above 0 it is violated. First the constraints of the study, with one number for each point of `at: every`, then the limits of formulas. |
@@ -51,6 +51,11 @@ only the `violations` of formulas.
 - Each proposal counts as a trial, a repeated one too. It is not measured again.
 - A range includes both ends. A value outside, or between two steps, stops the study.
 - Returning `None` while nothing runs is an error.
+
+## Built in
+
+`optuna` and `grid` in a study are the classes `TPE` of `k4opt.strategy.tpe` and `Grid` of `k4opt.strategy`, which
+proposes every combination of the values, the last parameter first.
 
 ## In a test
 

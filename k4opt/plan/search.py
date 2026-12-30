@@ -170,7 +170,11 @@ def search_of(
             message = "a search inside each candidate has one objective, as one winner goes on"
             raise _error("value-invalid", message, place)
         ranges = parameters.levels[level]
-        strategy, own = _strategy(block, root, ranges, len(objectives), len(limits))
+        # a strategy is told of both, at every level
+        constraints = ["constraints"] * bool(limits) + [
+            f"the min or max of the formula {name}" for name in Formulas(parameters).names
+        ]
+        strategy, own = _strategy(block, root, ranges, len(objectives), constraints)
         trials = block.get("trials")
         assert trials is None or isinstance(trials, int)
         if trials is None and strategy != "grid":
@@ -304,7 +308,7 @@ def _points(
 
 
 def _strategy(
-    block: Map, root: Path, level: Mapping[str, Domain], objectives: int, constraints: int
+    block: Map, root: Path, level: Mapping[str, Domain], objectives: int, constraints: list[str]
 ) -> tuple[str, Own | None]:
     """The strategy as the study names it, and what it is if it is one of its own."""
     given = block["strategy"]
@@ -328,7 +332,7 @@ def _strategy(
     listed = [n for n, d in level.items() if not isinstance(d, Interval) or d.step is not None]
     for flag, needed, what in (
         ("several_objectives", objectives > 1, f"{objectives} objectives"),
-        ("constraints", constraints > 0, "constraints"),
+        ("constraints", bool(constraints), " and ".join(constraints)),
         ("discrete", bool(listed), f"a list or steps for {', '.join(listed)}"),
     ):
         if needed and not getattr(cls, flag):
@@ -390,6 +394,10 @@ class Formulas:
             for each in parameters.each.values()
             if each.formula is not None and each.moves and (each.min or each.max)
         ]
+
+    @property
+    def names(self) -> list[str]:
+        return [each.name for each in self._each]
 
     @property
     def sizes(self) -> list[float]:

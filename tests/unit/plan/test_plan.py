@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -596,6 +597,21 @@ def test_explained_is_plain_data(make: Make) -> None:
         "theta": {"min": "88.5 deg", "max": "89.5 deg"},
         "distribution": "uniform",
     }
+
+
+def test_a_study_of_ten_thousand_points_is_explained_in_seconds(make: Make) -> None:
+    gun = (
+        "{particle: gamma, energy: {min: 1 GeV, max: 100 GeV, step: 1 GeV}, "
+        "theta: {min: 1 deg, max: 100 deg, step: 1 deg}}"
+    )
+    study = BASE.replace(GUN, gun) + measures(a="Hits events: g")
+    start = time.perf_counter()
+    plan = make(study)
+    cost = cost_of(plan)
+    text, data = explain(plan, cost), explained(plan, cost)
+    assert time.perf_counter() - start < 5
+    assert (cost.points, cost.simulations) == (10_000, 10_000)
+    assert "10,000" in text and data["cost"]["points"] == 10_000
 
 
 @pytest.mark.parametrize("last", ["Tracks", "Hits"])

@@ -408,6 +408,15 @@ def test_a_strategy_that_cannot_be_used(
             searching(HIGH, "{metric: a.count, at: every, max: 5}", strategy="s.py:Simple"),
             "constraints",
         ),
+        (  # the limit of a formula reaches the strategy as a constraint
+            searching(
+                HIGH,
+                strategy="s.py:Simple",
+                parameters="parameters:\n  r: {}\n  gap: {formula: 40 mm - r, min: 1 cm, "
+                "sets: geometry.x}\n",
+            ),
+            "the min or max of the formula gap",
+        ),
         (searching(HIGH, varied="r: [1 mm, 5 mm]", strategy="s.py:Simple"), "a list or steps"),
     ],
 )
