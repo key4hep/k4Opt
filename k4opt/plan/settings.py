@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import os
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from itertools import pairwise
+from pathlib import Path
 from typing import Any, get_args, get_origin
 
 from k4opt.measurement.base import Declared
@@ -21,8 +23,8 @@ from k4opt.study.values import NUMBER, UNITS, Interval, Quantity, Value, value_o
 @dataclass(frozen=True, slots=True)
 class Settings:
     """The settings and collections of one measurement: ``known`` as they are written, a file as
-    its path, and ``open``, those that only a candidate or the detector decides. ``geometry``: a
-    dimension of the detector is among them."""
+    its whole path, and ``open``, those that only a candidate or the detector decides.
+    ``geometry``: a dimension of the detector is among them."""
 
     known: Mapping[str, Raw]
     open: frozenset[str]
@@ -53,10 +55,10 @@ class Settings:
 
 
 def settings_of(
-    name: str, declared: Declared, given: Map, place: Place, parameters: Parameters
+    name: str, declared: Declared, given: Map, place: Place, parameters: Parameters, root: Path
 ) -> Settings:
     """What the measurement ``name``, written at ``place``, takes from ``given`` (its ``with:``)
-    and from ``parameters``."""
+    and from ``parameters``. Paths of files start at ``root``."""
     for key in given:
         if key not in declared.taken:
             hint = near(key, declared.taken)
@@ -74,7 +76,7 @@ def settings_of(
             else:
                 known[key] = written(fixed[parameter.name])
         elif key in given:
-            raw, of_detector = _checked(part, given[key], given.places[key])
+            raw, of_detector = _checked(part, given[key], given.places[key], root)
             geometry |= of_detector
             if of_detector:
                 unknown.add(key)
@@ -120,11 +122,11 @@ def _names(key: str, raw: Raw, place: Place) -> Raw:
 # --- a value, a file, or a dimension of the detector ----------------------------------------------
 
 
-def _checked(part: SettingPart, raw: Raw, place: Place) -> tuple[Raw, bool]:
+def _checked(part: SettingPart, raw: Raw, place: Place, root: Path) -> tuple[Raw, bool]:
     """``raw`` with the paths of its files, checked as far as it can be without the detector, and
     whether a dimension of the detector is part of it."""
     if _is_reference(raw):
-        value = _reference(part, raw, place)
+        value = _reference(part, raw, place, root)
         if value is None:
             return raw, True
         part.convert(value, place)
@@ -134,7 +136,7 @@ def _checked(part: SettingPart, raw: Raw, place: Place) -> tuple[Raw, bool]:
         return raw, False
     whole, sure = List(), List()
     for item, at in zip(raw, raw.places, strict=True):
-        given = _reference(part, item, at, True) if _is_reference(item) else item
+        given = _reference(part, item, at, root, True) if _is_reference(item) else item
         whole.put(item if given is None else given, at)
         if given is not None:
             sure.put(given, at)
@@ -148,7 +150,9 @@ def _is_reference(raw: Raw) -> bool:
     return isinstance(raw, Map) and not raw.keys() <= {"min", "max", "step"}
 
 
-def _reference(part: SettingPart, raw: Raw, place: Place, listed: bool = False) -> str | None:
+def _reference(
+    part: SettingPart, raw: Raw, place: Place, root: Path, listed: bool = False
+) -> str | None:
     """The path of ``{file: ...}``, or ``None`` for ``{geometry: ...}``; ``listed``: an item of a
     list."""
     assert isinstance(raw, Map)
@@ -157,7 +161,7 @@ def _reference(part: SettingPart, raw: Raw, place: Place, listed: bool = False) 
             message = f"{part.name} is a setting: it takes a value, no {key}"
             raise _error("input-invalid", message, raw.places[key])
     if "file" in raw:
-        return str(raw["file"])
+        return str(root / os.path.expandvars(str(raw["file"])))
     kind = part.type
     while get_origin(kind) is list:
         (kind,) = get_args(kind)
@@ -226,13 +230,12 @@ def _check_unit(parameter: Parameter, target: Target, part: SettingPart) -> None
 def _check_values(
     parameter: Parameter, target: Target, part: SettingPart, parameters: Parameters
 ) -> None:
-    """Raise if ``part`` does not take a value that the study gives ``parameter``. What a formula
-    gives is known for a candidate only."""
+    """Raise if ``part`` does not take a value that the study gives ``parameter``."""
     levels = parameters.levels
     domain = next((level[parameter.name] for level in levels if parameter.name in level), None)
     if domain is None:
         value = parameters.values({})[0].get(parameter.name)
-        values = [] if value is None or parameter.moves else [value]
+        values = [] if value is None else [value]
     elif isinstance(domain, Interval):
         if part.type is int and domain.step is None:
             message = f"{target} takes whole numbers, and {parameter.name} is varied over all"
@@ -241,12 +244,38 @@ def _check_values(
         values = list(ends if domain.step is None else domain.values())
     else:
         values = list(domain)
+    for error in _refused(parameter.name, values, target, part):
+        raise error
+
+
+def check_computed(
+    name: str, declared: Declared, values: Mapping[str, Iterable[Value]], parameters: Parameters
+) -> Iterator[str]:
+    """Compare what formulas give the settings of the measurement ``name`` in all candidates,
+    ``values`` by parameter, with what the class takes. Raises if none of them works, and says so
+    if some do not."""
+    for key, parameter in _set_by(name, declared, parameters).items():
+        if parameter.name not in values:
+            continue
+        place = f"measurements.{name}.{key}"
+        target = next(target for target in parameter.targets if str(target) == place)
+        given = list(values[parameter.name])
+        errors = list(_refused(parameter.name, given, target, declared.settings[key]))
+        if errors and len(errors) == len(given):
+            raise errors[0]
+        if errors:
+            yield f"{name} refuses some candidates: {errors[0].message}"
+
+
+def _refused(
+    name: str, values: Iterable[Value], target: Target, part: SettingPart
+) -> Iterator[StudyError]:
     for value in values:
         try:
             part.convert(written(value), target.place)
         except StudyError as exc:
-            message = f"{parameter.name} is {_text(value)}, but {exc.message}"
-            raise _error(exc.code, message, target.place, exc.hint) from None
+            message = f"{name} is {_text(value)}, but {exc.message}"
+            yield _error(exc.code, message, target.place, exc.hint)
 
 
 def _text(value: Value) -> str:

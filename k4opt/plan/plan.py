@@ -80,13 +80,12 @@ def plan_of(document: Document, most: int = MAX_POINTS) -> Plan:
     notes: list[str] = []
     for name in _order(given, classes, unknown):
         cls, place, own = classes[name], given.places[name], _section(given, name, "with")
-        settings = settings_of(name, cls.k4opt, own, place, parameters)
+        settings = settings_of(name, cls.k4opt, own, place, parameters, document.root)
         runs, more = runs_of(name, cls.k4opt, own, place, samples, outputs)
         entries = settings.entries(cls.k4opt, name, place)
         outputs |= outputs_of(name, cls.k4opt, runs, own, outputs, entries)
         measurements[name] = Measured(name, place, cls, settings, runs)
-        _check_class(measurements[name])
-        notes += more
+        notes += [*more, *_check_class(measurements[name])]
     jobs = _jobs(samples, measurements.values())
     _check_making(document.data, samples, jobs, measurements.values())
     _check_changes(document.data, samples, parameters, jobs)
@@ -161,13 +160,16 @@ def _read_by(given: Map, cls: type[Measurement]) -> list[str]:
     return list(names)
 
 
-def _check_class(measured: Measured) -> None:
+def _check_class(measured: Measured) -> Iterator[str]:
     """Ask the class itself whether what it is given fits together, with samples that have no
-    events yet. Not if it reads what only a candidate or the detector can say."""
+    events yet. A note if it reads what only a candidate or the detector can say."""
     cls, settings = measured.cls, measured.settings
     declared = cls.k4opt
     reads_results = any(isinstance(each, Results) for each in declared.inputs.values())
-    if cls.check is Measurement.check or settings.open or declared.geometry or reads_results:
+    if cls.check is Measurement.check:
+        return
+    if settings.open or declared.geometry or reads_results:
+        yield f"{measured.name}: whether its settings fit together is not checked here"
         return
     for run in measured.runs:
         inputs = {}
@@ -178,7 +180,11 @@ def _check_class(measured: Measured) -> None:
             cls(**settings.known, **inputs)
         except InconclusiveError:
             continue  # without events nothing can be told
-        except Exception as exc:
+        except ModuleNotFoundError as exc:
+            why = f"it needs {exc.name}, which is not installed here"
+            yield f"{measured.name}: whether its settings fit together is not checked: {why}"
+            return
+        except (Exception, SystemExit) as exc:
             text = str(exc.args[0]) if isinstance(exc, KeyError) and exc.args else str(exc)
             if not isinstance(exc, TypeError | ValueError | InvalidError | KeyError):
                 text = f"{type(exc).__name__}: {text}"
@@ -209,6 +215,14 @@ def _jobs(
     return jobs
 
 
+def _stages(jobs: Mapping[Point, tuple[Stage, ...]]) -> dict[str, tuple[Stage, ...]]:
+    """What is run for any point of each sample."""
+    stages: dict[str, dict[Stage, None]] = {}
+    for point, needed in jobs.items():
+        stages.setdefault(point.sample, {}).update(dict.fromkeys(needed))
+    return {name: tuple(needed) for name, needed in stages.items()}
+
+
 def _check_making(
     data: Map,
     samples: Mapping[str, Sample],
@@ -216,8 +230,9 @@ def _check_making(
     measurements: Iterable[Measured],
 ) -> None:
     """Raise if the study does not say how the events are made that it needs."""
-    for name, stages in {point.sample: stages for point, stages in jobs.items()}.items():
+    for name, stages in _stages(jobs).items():
         sample = samples[name]
+        made = "simulated" if "simulation" in stages else "reconstructed"
         if sample.source == "particle" and sample.events is None:
             message = f"nothing says how many events of {name} are simulated"
             hint = "events_per_point:, at the top or in the sample"
@@ -227,10 +242,10 @@ def _check_making(
             hint = "reconstruction: the options file of k4run"
             raise _error("key-missing", message, sample.place, hint)
         if stages and "geometry" not in data:
-            message = f"events of {name} are made here, and nothing says in which detector"
+            message = f"events of {name} are {made} here, and nothing says in which detector"
             raise _error("key-missing", message, sample.place, "geometry: the compact file")
         if stages and "seed" not in data:
-            message = f"events of {name} are made here with random numbers, and seed: is missing"
+            message = f"events of {name} are {made} here with random numbers, and seed: is missing"
             raise _error("key-missing", message, sample.place, "seed: 1, or any whole number")
     for measured in measurements:
         reads = bool(measured.cls.k4opt.geometry) or measured.settings.geometry
@@ -309,9 +324,7 @@ def _check_effects(
         if parameter.varied and not any(map(matters, parameters.reached(name))):
             place = _varied_at(data, name) or parameter.place
             message = f"{name} is varied, and no measurement depends on it"
-            kinds = {target.kind for target in parameters.reached(name)}
-            hint = f"none reads events of a {kinds.pop()} made here" if len(kinds) == 1 else None
-            raise _error("parameter-invalid", message, place, hint)
+            raise _error("parameter-invalid", message, place)
 
 
 # --- notes ----------------------------------------------------------------------------------------
@@ -335,26 +348,16 @@ def _notes(
     jobs: Mapping[Point, tuple[Stage, ...]],
 ) -> Iterator[str]:
     for name, parameter in parameters.each.items():
-        if parameter.moves:
-            for target in parameter.targets:
-                if target.kind == "measurements":
-                    yield f"{name} changes what {target.of} measures, not only the detector"
+        reached = parameters.reached(name) if parameter.varied else ()
+        only = " only" if any(target.kind != "measurements" for target in reached) else ""
+        for of in dict.fromkeys(t.of for t in reached if t.kind == "measurements"):
+            yield f"{name} changes what {of} measures, not{only} the detector"
     paths = [str(_section(data, "geometry").get("use", ""))] if any(jobs.values()) else []
-    moves = any(
-        parameter.moves and target.kind == "geometry"
-        for parameter in parameters.each.values()
-        for target in parameter.targets
-    )
-    for name, stages in {point.sample: stages for point, stages in jobs.items()}.items():
+    for name, stages in _stages(jobs).items():
         paths += samples[name].files
         if "reconstruction" in stages:
             how = samples[name].reconstruction or Map()
             paths += [str(how.get("use", "")), str(how.get("directory", ""))]
-            if moves and "geometry_option" not in how:
-                yield (
-                    f"the reconstruction of {name} names no geometry_option:, so nothing says that "
-                    "it reads the changed detector"
-                )
     for variable in dict.fromkeys(_VARIABLE.findall(" ".join(paths))):
         if variable not in os.environ:
             yield f"${variable} is not set here"

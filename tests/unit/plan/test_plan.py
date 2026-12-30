@@ -265,7 +265,7 @@ scan: {{cut: [1 MeV, 2 MeV]}}
 """
     plan = make(study)
     assert cost_of(plan).simulations == 1
-    assert "cut changes what a measures, not only the detector" in plan.notes
+    assert "cut changes what a measures, not the detector" in plan.notes
 
 
 def test_generated_events_are_counted_by_their_files(make: Make) -> None:
@@ -283,6 +283,45 @@ scan: {{x: {{min: 1 mm, max: 50 mm, step: 1 mm}}, y: [1 mm, 2 mm, 3 mm]}}
 """
     with pytest.raises(StudyError, match="the scan has 150 candidates, at most 100"):
         cost_of(make(study), most=100)
+
+
+def test_the_same_events_are_simulated_once_for_two_reconstructions(make: Make) -> None:
+    one = GUN.replace("}", ", stream: s, reconstruction: {with: {A.b: 1}}}")
+    study = f"""{GEOMETRY}{RECO}seed: 1
+events_per_point: 100
+samples: {{one: {one}, two: {one.replace("A.b: 1", "A.b: 2")}}}
+{measures(a="Tracks events: one", b="Tracks events: two")}parameters: {{x: {{sets: geometry.x}}}}
+scan: {{x: [1 mm, 2 mm]}}
+"""
+    found = cost(make, study)
+    assert (found.simulations, found.events, found.reconstructions) == (2, 200, 4)
+    other = study.replace("two: {", "two: {simulation: {with: {physics.list: B}}, ")
+    assert cost(make, other).simulations == 4
+    own = study.replace("sets: geometry.x", "sets: samples.two.simulation.part.cut")
+    assert cost(make, own).simulations == 3
+
+
+def test_what_a_formula_gives_a_setting_is_compared_for_each_candidate(make: Make) -> None:
+    study = f"""{BASE}{HITS}parameters:
+  x: {{}}
+  cut: {{formula: x - 1 GeV, sets: measurements.a.threshold}}
+scan: {{x: [VALUES]}}
+"""
+    with pytest.raises(StudyError, match=r"cut is -0\.9 GeV, but threshold must be at least 0"):
+        cost(make, study.replace("VALUES", "0.1 GeV, 0.2 GeV"))
+    assert cost(make, study.replace("VALUES", "2 GeV, 3 GeV")).notes == ()
+    [note] = cost(make, study.replace("VALUES", "0.5 GeV, 3 GeV")).notes
+    assert note.startswith("a refuses some candidates: cut is -0.5 GeV, but threshold must be")
+
+
+def test_a_scan_of_which_nothing_can_be_built_is_refused(make: Make) -> None:
+    study = f"""{BASE}{HITS}parameters:
+  x: {{sets: geometry.x}}
+  gap: {{formula: 10 mm - x, min: 5 mm, sets: geometry.gap}}
+scan: {{x: [6 mm, 7 mm]}}
+"""
+    with pytest.raises(StudyError, match="no candidate can be built: gap is 4 mm, below its min"):
+        cost(make, study)
 
 
 # --- what cannot work -----------------------------------------------------------------------------
@@ -426,9 +465,9 @@ def test_a_fixed_parameter_gives_the_setting_its_value(make: Make) -> None:
     assert "Fixed\n  p  3 GeV  measurements.a.threshold" in explain(plan, cost_of(plan))
 
 
-def test_a_file_is_given_as_its_path(make: Make) -> None:
+def test_a_file_is_given_as_its_whole_path(make: Make, tmp_path: Path) -> None:
     plan = make(BASE + measures(a="Hits events: g, model: {file: models/net.onnx}"))
-    assert plan.measurements["a"].settings.known["model"] == "models/net.onnx"
+    assert plan.measurements["a"].settings.known["model"] == str(tmp_path / "models/net.onnx")
 
 
 def test_the_detector_decides_a_setting(make: Make) -> None:
@@ -468,6 +507,29 @@ def test_a_class_that_needs_what_is_not_installed_leaves_the_rest(
     assert "more for what is not known here" in text
 
 
+def test_a_module_of_the_workspace_is_not_called_missing(make: Make, tmp_path: Path) -> None:
+    (tmp_path / "own").mkdir()
+    (tmp_path / "own" / "calo.py").write_text(CLASSES)
+    error = refused(make, BASE + HITS.replace("m.py:", "own.calo:"))
+    assert error.message == "own.calo needs own, which is no installed module"
+    assert error.hint == "the workspace has own/: a study names a class of it as own/FILE.py:CLASS"
+
+
+@pytest.mark.parametrize("where", ["", "    def check(self):\n        "])
+def test_a_class_cannot_end_the_program(make: Make, tmp_path: Path, where: str) -> None:
+    text = f"{CLASSES}\n\nclass Leaves(Radii):\n    x = 1\n{where}raise SystemExit(1)\n"
+    (tmp_path / "leaves.py").write_text(text)
+    refused(make, "measurements: {a: {use: 'leaves.py:Leaves', with: {radii: [1 mm]}}}\n")
+
+
+def test_a_check_that_waits_for_a_candidate_is_noted(make: Make) -> None:
+    study = BASE.replace("gamma", "pi-") + measures(a="Hadrons events: g, c: x")
+    note = "a: whether its settings fit together is not checked here"
+    assert note not in make(study).notes
+    study += "parameters: {cut: {sets: measurements.a.low}}\nscan: {cut: [1 GeV, 3 GeV]}\n"
+    assert note in make(study).notes
+
+
 def test_a_variable_that_is_not_set_is_noted(make: Make, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("MY_DETECTOR", raising=False)
     study = BASE.replace("detector.xml", "$MY_DETECTOR/a.xml") + HITS
@@ -496,11 +558,17 @@ scan: {{x: [1 mm, 2 mm]}}
         == """study.yaml: scan of 2 candidates
 Two angles
 
+Detector
+  detector.xml
+
 Events
-  g  2 of 2 points (2 x theta)  1,000 events each
+  g           2 points, 1,000 events each
+    particle  gamma
+    energy    10 GeV
+    theta     80 deg; 90 deg
 
 Measured for each candidate
-  a         2x, for each theta
+  a         m.py:Hits, 2x, for each theta
     events  g
 
 Varied
@@ -531,3 +599,13 @@ def test_explained_is_plain_data(make: Make) -> None:
         "theta": {"min": "88.5 deg", "max": "89.5 deg"},
         "distribution": "uniform",
     }
+
+
+@pytest.mark.parametrize("last", ["Tracks", "Hits"])
+def test_every_point_of_a_sample_is_looked_at(make: Make, last: str) -> None:
+    samples = "samples: {g: {particle: mu-, momentum: [1 GeV, 2 GeV], theta: 90 deg}}\n"
+    first = "Hits" if last == "Tracks" else "Tracks"
+    at = "events: {{sample: g, at: {{momentum: {} GeV}}}}"
+    study = f"{GEOMETRY}seed: 1\nevents_per_point: 100\n{samples}"
+    study += measures(a=f"{first} {at.format(1)}", b=f"{last} {at.format(2)}")
+    assert "g is measured after its reconstruction" in str(refused(make, study))

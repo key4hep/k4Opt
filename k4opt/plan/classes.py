@@ -29,9 +29,15 @@ def measurement_class(reference: str, root: Path, place: Place) -> type[Measurem
         reference = str(root / reference)
     try:
         cls = load_class(reference, "measurement")
+    except SystemExit:
+        raise StudyError("class-invalid", f"{where} ends Python when it is loaded", place) from None
     except CodeLoadError as exc:
         if isinstance(exc.__cause__, ModuleNotFoundError):
-            return f"{where} needs {exc.__cause__.name}, which is not installed here"
+            missing = str(exc.__cause__.name)
+            if there := _in_workspace(missing, root):
+                message = f"{where} needs {missing}, which is no installed module"
+                raise StudyError("class-invalid", message, place, there) from None
+            return f"{where} needs {missing}, which is not installed here"
         raise StudyError("class-invalid", str(exc), place) from exc
     if not issubclass(cls, Measurement) or cls is Measurement:
         message = f"{cls.__name__} is no measurement"
@@ -40,3 +46,13 @@ def measurement_class(reference: str, root: Path, place: Place) -> type[Measurem
     if cls.measure is Measurement.measure:
         raise StudyError("class-invalid", f"{cls.__name__} has no measure()", place)
     return cls
+
+
+def _in_workspace(module: str, root: Path) -> str | None:
+    """How to reach ``module`` if it is a file of the workspace, which Python does not search."""
+    path = Path(*module.split("."))
+    if (root / f"{path}.py").is_file():
+        return f"the workspace has {path}.py: a study names a class of it as {path}.py:CLASS"
+    if (root / path).is_dir():
+        return f"the workspace has {path}/: a study names a class of it as {path}/FILE.py:CLASS"
+    return None

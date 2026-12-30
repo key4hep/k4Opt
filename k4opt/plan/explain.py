@@ -9,10 +9,10 @@ from k4opt.measurement.declarations import Input
 from k4opt.plan.cost import Cost
 from k4opt.plan.inputs import Run
 from k4opt.plan.parameters import Domain, Parameter
-from k4opt.plan.plan import Measured, Plan
+from k4opt.plan.plan import Plan
 from k4opt.plan.settings import written
 from k4opt.study.document import Replaced
-from k4opt.study.reading import Raw
+from k4opt.study.reading import List, Map, Raw
 from k4opt.study.samples import DEFAULTS, Coordinate, Point, Sample
 from k4opt.study.schema import shown
 from k4opt.study.values import Interval
@@ -27,13 +27,14 @@ def explain(plan: Plan, cost: Cost) -> str:
     parts = [f"{document.name}: {many}" + (f"\n{title}" if title else "")]
     each = "Measured for each candidate" if scan else "Measured"
     parts += [
+        _part("Detector", _detector(plan)),
         _part("Events", _table(_events(plan))),
         _part(each, _measured(plan)),
         _part("Varied", _table(_varied(plan))),
         _part("Fixed", _table(_fixed(plan))),
         _part("Replaced", (_replaced(replaced) for replaced in document.replaced)),
         _part("Not known here", (f"{name}: {why}" for name, why in plan.unknown.items())),
-        _part("Note", plan.notes),
+        _part("Note", [*plan.notes, *cost.notes]),
         _part("Cost", [_cost(plan, cost)]),
     ]
     return "\n\n".join(filter(None, parts)) + "\n"
@@ -57,20 +58,38 @@ def _count(number: int, what: str) -> str:
     return f"{number:,} {what}{'' if number == 1 else 's'}"
 
 
-def _events(plan: Plan) -> Iterator[tuple[str, str, str]]:
-    used = _used(plan)
-    for name, points in used.items():
+def _detector(plan: Plan) -> Iterator[str]:
+    given = plan.document.data.get("geometry")
+    if isinstance(given, Mapping):
+        yield str(given["use"])
+        options = given.get("with")
+        for key, value in options.items() if isinstance(options, Mapping) else ():
+            yield f"  {key}: {shown(value)}"
+
+
+def _events(plan: Plan) -> Iterator[tuple[str, str]]:
+    for name, points in _used(plan).items():
         sample = plan.samples[name]
-        there = f"{len(points)} of {_count(len(sample.points), 'point')}"
-        if axes := sample.points[0].varied:
-            sizes = (f"{len({p.get(axis) for p in sample.points})} x {axis}" for axis in axes)
-            there += f" ({', '.join(sizes)})"
         events = f"{_count(sample.events, 'event')} each" if sample.events else "all events"
         if sample.source != "particle":
-            events = events.removesuffix(" each") + f" of {sample.source} files"
+            events = events.removesuffix(" each") + f" of {_some(sample.files)}"
             if sample.skip:
                 events += f", after the first {sample.skip:,}"
-        yield name, there, events
+            yield name, events
+        else:
+            there = f"{len(points)} of " * (len(points) < len(sample.points))
+            yield name, f"{there}{_count(len(sample.points), 'point')}, {events}"
+        axes = dict.fromkeys(axis for point in points for axis, _ in point.coordinates)
+        for axis in axes:
+            values = dict.fromkeys(point.get(axis) for point in points)
+            if list(values) != [DEFAULTS.get(axis)]:
+                yield f"  {axis}", _some([_text(value) for value in values if value is not None])
+
+
+def _some(texts: Sequence[str]) -> str:
+    """``texts`` as far as a person reads them."""
+    more = f"; and {len(texts) - 8} more" if len(texts) > 9 else ""
+    return "; ".join(texts[:8] if more else texts) + more
 
 
 def _used(plan: Plan) -> dict[str, list[Point]]:
@@ -83,18 +102,33 @@ def _used(plan: Plan) -> dict[str, list[Point]]:
 def _measured(plan: Plan) -> Iterator[str]:
     rows: list[tuple[str, str]] = []
     for name, measured in plan.measurements.items():
+        entry = _map(_map(plan.document.data, "measurements"), name)
         axes = _and(measured.runs[0].at.varied)
         times = "once" if len(measured.runs) == 1 else f"{len(measured.runs)}x"
-        rows.append((name, times + (f", for each {axes}" if axes else "")))
-        declared = measured.cls.k4opt
-        for key, part in declared.inputs.items():
-            rows.append((f"  {key}", _input(measured, key, part)))
+        rows.append((name, f"{entry['use']}, {times}" + (f", for each {axes}" if axes else "")))
+        for key, raw in _map(entry, "with").items():
+            part = measured.cls.k4opt.inputs.get(key)
+            rows.append((f"  {key}", shown(raw) if part is None else _input(raw, part)))
     yield from _table(rows)
 
 
-def _input(measured: Measured, key: str, part: Input[object]) -> str:
-    names = dict.fromkeys(p.sample for run in measured.runs for p in run.inputs[key])
-    text = ", ".join(names)
+def _map(data: Map, key: str) -> Map:
+    value = data.get(key)
+    return value if isinstance(value, Map) else Map()
+
+
+def _input(raw: Raw, part: Input[object]) -> str:
+    """What an input is given: ``muons at theta: 90 deg, all values of momentum together``."""
+    texts = []
+    for item in raw if isinstance(raw, List) else [raw]:
+        if isinstance(item, Map):
+            at = ", ".join(f"{axis}: {shown(value)}" for axis, value in _map(item, "at").items())
+            texts.append(
+                str(item.get("sample") or item.get("metric")) + (f" at {at}" if at else "")
+            )
+        else:
+            texts.append(str(item))
+    text = "; ".join(texts)
     if part.along is not None:
         text += " together" if part.along == "sample" else f", all values of {part.along} together"
     return text
@@ -120,18 +154,14 @@ def _fixed(plan: Plan) -> Iterator[tuple[str, str, str]]:
 
 
 def _text(value: Coordinate) -> str:
+    if isinstance(value, tuple):
+        return f"[{', '.join(map(str, value))}]"
     return str(value).lower() if isinstance(value, bool) else str(value)
 
 
 def _replaced(each: Replaced) -> str:
-    new = "removed" if each.new is None else _short(each.new)
-    return f"{each.path}: {_short(each.old)} ({each.old_place}), now {new} ({each.new_place})"
-
-
-def _short(raw: Raw) -> str:
-    if isinstance(raw, bool):
-        return str(raw).lower()
-    return shown(raw).strip("'") if isinstance(raw, str) else str(raw)
+    new = "removed" if each.new is None else shown(each.new)
+    return f"{each.path}: {shown(each.old)} ({each.old_place}), now {new} ({each.new_place})"
 
 
 def _cost(plan: Plan, cost: Cost) -> str:
@@ -192,7 +222,7 @@ def explained(plan: Plan, cost: Cost) -> dict[str, Json]:
             for each in document.replaced
         ),
         "unknown": dict(plan.unknown),
-        "notes": plan.notes,
+        "notes": (*plan.notes, *cost.notes),
         "cost": {
             "candidates": cost.candidates,
             "impossible": cost.impossible,
