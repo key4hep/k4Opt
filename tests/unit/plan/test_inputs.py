@@ -111,6 +111,13 @@ class Contributions(Selection):
     contribution = Metric("1", along="sample")
 
 
+class Found(Measurement):
+    p = Collection("Track")
+    events = Events("reconstruction", p)
+    found = Metric("1")
+    lost = Metric("1")
+
+
 class Total(Measurement):
     values = Results("1", along="sample")
     total = Metric("1")
@@ -133,7 +140,7 @@ CLASSES = {
     for each in (
         *(Alone, Fit, Compare, CompareB, TwoCalibrations, OverTheta, Selection, Curve),
         *(Worst, Ratio, Count, FitResults, Calibrated, Response, Contributions, Each, WithResult),
-        Total,
+        *(Total, Found),
     )
 }
 
@@ -251,7 +258,8 @@ def test_what_nobody_measures_would_be_simulated_for_nothing(refused) -> None:  
     assert "cal at particle: gamma, energy: 20 GeV, theta: 20 deg is given to" in error.message
     assert "no showers goes with it" in error.message
     assert error.hint == (
-        "leave it out: name each point that is needed, as {sample: cal, at: {theta: 90 deg}}"
+        "leave it out: name each point that is needed, as "
+        "{sample: cal, at: {theta: 90 deg}, every: energy}"
     )
 
 
@@ -809,3 +817,40 @@ def test_a_value_and_an_interval_of_theta_are_on_one_axis(planned) -> None:  # t
     assert plan.notes == []
     plan = planned("Compare", "{a: s, b: {sample: c, every: theta}}", samples)
     assert len(plan.runs["m"]) == 2
+
+
+@pytest.mark.parametrize("cls", ["OverTheta", "Calibrated"])
+def test_an_interval_filled_in_another_way_is_no_match(refused, cls: str) -> None:  # type: ignore[no-untyped-def]
+    full, inputs = "{min: 10 deg, max: 80 deg}", CLASSES[cls].k4opt.inputs
+    samples = gun("s", "10 GeV", full, ", distribution: uniform")
+    samples += gun("c", "10 GeV", full, ", distribution: eta, stream: c")
+    lead, follower = inputs
+    error = refused(cls, f"{{{lead}: s, {follower}: c}}", samples)
+    assert error.message == f"{lead} has distribution: uniform, but {follower} has eta"
+    assert error.hint == "if c serves all, write it as {sample: c, every: distribution}"
+
+
+def test_the_hint_names_the_axis_that_differs(planned, refused) -> None:  # type: ignore[no-untyped-def]
+    samples = gun("a", "[1 GeV, 5 GeV]", "90 deg")
+    samples += gun("b", "[1 GeV, 5 GeV]", "[90 deg, 40 deg]", ", stream: b")
+    error = refused("Compare", "{a: a, b: b}", samples)
+    needed = "{sample: b, at: {theta: 90 deg}}"
+    assert error.hint == f"leave it out: name each point that is needed, as {needed}"
+    plan = planned("Compare", f"{{a: a, b: {needed}}}", samples)
+    assert [run["b"] for run in plan.of()] == [["b gamma 1 GeV 90 deg"], ["b gamma 5 GeV 90 deg"]]
+
+
+def test_different_metrics_of_one_measurement_are_combined(planned) -> None:  # type: ignore[no-untyped-def]
+    samples = gun("barrel", "10 GeV", "90 deg") + gun("endcap", "10 GeV", "30 deg")
+    more = "  t: {use: 'm.py:Total', with: {values: [m.found, m.lost]}}\n"
+    plan = planned("Found", "{events: [barrel, endcap]}", samples, more)
+    assert len(plan.runs["t"]) == 2
+
+
+def test_what_differs_in_more_than_the_name_is_named(refused) -> None:  # type: ignore[no-untyped-def]
+    samples = "".join(f"  {n}: {{generated: {n}.hepmc}}\n" for n in ("zh", "hnn"))
+    samples += "".join(
+        f"  {n}: {{generated: {n}.hepmc, at: {{sqrt_s: 240 GeV}}}}\n" for n in ("ww", "zz")
+    )
+    error = refused("Selection", "{signal: [zh, hnn], backgrounds: [ww, zz]}", samples)
+    assert error.message == "backgrounds is at sqrt_s: 240 GeV, and signal says no sqrt_s"
