@@ -19,6 +19,15 @@ Code = Literal[
     "unit-wrong",
     "interval-invalid",
     "value-invalid",  # of a kind that does not belong here
+    "name-invalid",
+    "key-unknown",
+    "key-missing",
+    "keys-exclusive",  # keys of which only one may be given
+    "version-unknown",
+    "include-invalid",  # a file that cannot be included, or that includes itself
+    "include-conflict",  # two included files that say different things
+    "removal-empty",  # null, and nothing to remove
+    "problem-fixed",  # a study changes the problem it names
 ]
 """The kinds of mistake, by names that stay the same when a message is worded better."""
 

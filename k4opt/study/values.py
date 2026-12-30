@@ -42,8 +42,8 @@ MAX_VALUES = 100_000
 
 _ANGLES = ("deg", "rad")
 _DIGITS_AT_MOST = 280  # before the point or after it: in every unit well inside what a float holds
-_DIGITS = r"[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?"
-_QUANTITY = re.compile(rf"({_DIGITS})(.*)", re.DOTALL)
+NUMBER_PATTERN = r"[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?"
+_QUANTITY = re.compile(rf"({NUMBER_PATTERN})(.*)", re.DOTALL)
 _STARTS_AS_NUMBER = re.compile(r"[-+]?\.?[0-9]")
 _SPELLINGS = {"°": "deg", "degree": "deg", "degrees": "deg", "percent": "%"}
 _NOT_A_UNIT = re.compile(r"[-+.,_^]|\s*[0-9]")  # after a number, what goes on with it
