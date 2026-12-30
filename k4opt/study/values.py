@@ -230,6 +230,8 @@ def _interval(raw: Map, place: Place) -> Interval:
     for key in raw:
         if key not in ("min", "max", "step"):
             message = f"an interval has min, max and step, not {shown(key)}"
+            if key == "file":
+                message = "this takes a value or a range of values, and no file"
             raise StudyError("interval-invalid", message, raw.places[key])
     ends: dict[str, Quantity] = {}
     for key, item in raw.items():

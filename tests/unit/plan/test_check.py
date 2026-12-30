@@ -272,6 +272,14 @@ def test_a_place_without_a_unit(checked: Make) -> None:
     checked(study(scan("[380 mm, 42 cm]", both)))
 
 
+def test_a_material(checked: Make, refused) -> None:  # type: ignore[no-untyped-def]
+    place = "geometry.InnerTrackers.shape.material"
+    checked(study(scan("[Air, Silicon]", place)))
+    error = refused(study(scan("[Air, Silicium]", place)))
+    assert error.message == f"the detector has no material Silicium, which {place} would be"
+    assert "Silicon" in error.hint
+
+
 def test_a_zero_is_a_length(checked: Make) -> None:
     found = checked(detector(f"{R0}: 0", hits=f"events: g, radius: {{geometry: {R0}}}"))
     [measured] = found.plan.measurements.values()
@@ -334,6 +342,29 @@ def test_a_detector_that_nothing_needs(checked: Make, files: Files) -> None:
 
 
 # --- settings from the detector -------------------------------------------------------------------
+
+
+COUNTS = """
+
+class Counts(Measurement):
+    events = Events("simulation")
+    layers: int = Setting("1", default=1)
+    count = Metric("1")
+
+    def measure(self): ...
+"""
+
+
+def test_a_number_of_layers_is_varied_in_steps(checked: Make, refused, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    (tmp_path / "m.py").write_text(CLASSES + COUNTS)
+    more, step = (search("20", high, "geometry.Study_layers") for high in ("40", "40, step: 1"))
+    given = "events: g, layers: {geometry: Study_layers}"
+    error = refused(study(more, given, cls="Counts"))
+    assert error.message.startswith("m.layers takes whole numbers, and gets all those between")
+    assert error.hint == "add step: 1 where r is varied"
+    assert not checked(study(step, given, cls="Counts")).notes
+    [note] = checked(study(more)).notes
+    assert note.endswith("r is varied over all values: if it counts something, add step: 1")
 
 
 def test_the_settings_of_a_candidate_have_its_dimensions(checked: Make) -> None:
@@ -481,6 +512,16 @@ def test_files_that_are_not_there(refused, monkeypatch, tmp_path: Path) -> None:
     error = refused(study(hits="events: g, model: b.onnx"))
     assert error.message == "b.onnx is a file, and is written as a text"
     assert error.hint == "write {file: b.onnx}"
+
+
+def test_files_are_not_varied(refused, checked: Make, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    (tmp_path / "b.onnx").touch()
+    error = refused(study(scan("[none, b.onnx]", "measurements.m.model")))
+    assert error.message == "b.onnx is a file, and a parameter gives no files"
+    assert error.hint.startswith("write {file: b.onnx} where it is used")
+    error = refused(study(scan("[{file: b.onnx}]", "measurements.m.model")))
+    assert error.message == "this takes a value or a range of values, and no file"
+    checked(study(scan("[none, other]", "measurements.m.model")))
 
 
 def test_a_reconstruction_that_is_not_there(checked: Make, refused, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
