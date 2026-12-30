@@ -77,6 +77,7 @@ def test_every_key_and_item_knows_where_it_was_written() -> None:
         ("a:\n  <<: {b: 1}\n", "yaml-unsupported", 2, 3),
         ("a: 1e999\n", "number-invalid", 1, 4),
         ("a: [1, 1e-999]\n", "number-invalid", 1, 8),
+        ("a: 1e-99999999999999999999\n", "number-invalid", 1, 4),
         (f"a: {'9' * 5000}\n", "number-invalid", 1, 4),
         ("- a\n", "value-invalid", 1, 1),
         ("", "value-invalid", 1, 1),
@@ -89,6 +90,17 @@ def test_what_a_study_file_does_not_use_is_refused_where_it_stands(
     assert (error.code, error.place) == (code, Place("study.yaml", line, column))
     assert str(error).startswith(f"study.yaml:{line}:{column}: ")
     assert len(str(error)) < 300
+
+
+def test_a_mistake_found_late_names_where_it_began() -> None:
+    error = refused('title: "never closed\nseed: 1\nk4opt: 1\n')
+    assert error.place == Place("study.yaml", 4, 1)
+    assert error.hint == "while scanning a quoted scalar, which began at study.yaml:1:8"
+
+
+@pytest.mark.parametrize("text", [r'a: "\UFFFFFFFF"', f"%YAML 1.{'9' * 5000}\n---\na: 1"])
+def test_what_the_yaml_library_fails_on_is_refused(text: str) -> None:
+    assert refused(text).code == "yaml-invalid"
 
 
 def test_a_key_given_twice_names_the_first() -> None:
@@ -114,6 +126,7 @@ def test_a_file_that_cannot_be_read_says_why(tmp_path: Path) -> None:
         ("none.yaml", "none.yaml does not exist"),
         ("latin.yaml", "not a text file in UTF-8"),
         (".", "cannot be read: Is a directory"),
+        ("a\0b", "cannot be read: "),
     ]:
         with pytest.raises(StudyError, match=words) as caught:
             read(tmp_path / name, name)

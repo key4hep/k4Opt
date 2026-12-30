@@ -7,7 +7,6 @@ exact.
 
 from __future__ import annotations
 
-import difflib
 import math
 import re
 from collections.abc import Mapping
@@ -15,7 +14,7 @@ from dataclasses import dataclass, field
 from decimal import MAX_EMAX, MAX_PREC, MIN_EMIN, Context, Decimal, InvalidOperation
 from fractions import Fraction
 
-from k4opt.study.errors import Place, StudyError
+from k4opt.study.errors import Place, StudyError, short, shown
 from k4opt.study.reading import List, Map, Raw
 
 # sums, products and powers of ten are exact in it, whatever decimal.getcontext() is
@@ -46,7 +45,8 @@ _DIGITS_AT_MOST = 280  # before the point or after it: in every unit well inside
 _DIGITS = r"[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?"
 _QUANTITY = re.compile(rf"({_DIGITS})(.*)", re.DOTALL)
 _STARTS_AS_NUMBER = re.compile(r"[-+]?\.?[0-9]")
-_SPELLINGS = {"µm": "um", "μm": "um", "°": "deg", "degree": "deg", "degrees": "deg"}
+_SPELLINGS = {"°": "deg", "degree": "deg", "degrees": "deg", "percent": "%"}
+_NOT_A_UNIT = re.compile(r"[-+.,_^]|\s*[0-9]")  # after a number, what goes on with it
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,8 +129,8 @@ def require_unit(value: Value, unit: str, what: str, place: Place) -> Quantity |
     may be in degrees or radians; a bare number is not taken for a percentage."""
     wanted = "a number" if unit == NUMBER else f"a value in {unit}"
     if not isinstance(value, Quantity | Interval):
-        shown = str(value).lower() if isinstance(value, bool) else repr(value)
-        raise StudyError("value-invalid", f"{what} takes {wanted}, got {shown}", place)
+        got = str(value).lower() if isinstance(value, bool) else shown(value)
+        raise StudyError("value-invalid", f"{what} takes {wanted}, got {got}", place)
     base = UNITS[unit][0]
     ends = (value,) if isinstance(value, Quantity) else (value.min, value.max)
     bare = any(end.written == NUMBER for end in ends)
@@ -138,6 +138,8 @@ def require_unit(value: Value, unit: str, what: str, place: Place) -> Quantity |
         return value
     if bare:
         hint = f"write {value} {unit}" if isinstance(value, Quantity) else "give both ends a unit"
+        if unit == "%" and isinstance(value, Quantity) and abs(value.value) <= 1:
+            hint = f"write {value} %, or {value.to('%'):g} % if it is a share of 1"
         raise StudyError(
             "unit-missing", f"{what} takes {wanted}, got {value} without a unit", place, hint
         )
@@ -158,9 +160,12 @@ def limit(raw: Raw, unit: str, what: str, place: Place) -> Decimal:
     found = _QUANTITY.fullmatch(raw) if isinstance(raw, str) else None
     if found and found[2].startswith(" ") and found[2].strip(" ") == unit:
         return _checked(found[1], NUMBER, place).value
-    number = found[1] if found else raw if type(raw) in (int, float) else 18
-    message = f"{what} is measured in {unit}, got {raw}"
-    raise StudyError("unit-wrong", message, place, f"write it just so: {number} {unit}")
+    given = raw if isinstance(raw, str) else value_of(raw, place)
+    if isinstance(given, bool | Interval):
+        got = str(given).lower() if isinstance(given, bool) else given
+        raise StudyError("value-invalid", f"{what} takes one value in {unit}, got {got}", place)
+    message = f"{what} is measured in {unit}, got {short(str(given))}"
+    raise StudyError("unit-wrong", message, place, f"write a number, a space and {unit}")
 
 
 def _checked(written: str | int, unit: str, place: Place) -> Quantity:
@@ -183,31 +188,30 @@ def _quantity(text: str, place: Place) -> Quantity:
     if rest.startswith(" ") and unit in UNITS and unit != NUMBER:
         return _checked(number, unit, place)
     if not unit:
-        hint = f"write {number} without quotes"
-        raise StudyError("number-invalid", f"{text!r} is a text, not a number", place, hint)
-    bare = unit.lstrip("* ")
-    if bare in UNITS and bare != NUMBER:
-        message = f"{text!r} is not how a quantity is written"
-        raise StudyError("number-invalid", message, place, f"write {number} {bare}")
-    near = _near(bare)
-    if near is not None:
-        raise StudyError(
-            "unit-unknown",
-            f"unknown unit {bare} in {text!r}",
-            place,
-            f"did you mean {number} {near}?",
-        )
+        hint = f"write {short(number)} without quotes"
+        raise StudyError("number-invalid", f"{shown(text)} is a text, not a number", place, hint)
+    if not _NOT_A_UNIT.match(rest):  # the number is right, and what follows it is not
+        bare = unit.lstrip("* ")
+        if bare in UNITS and bare != NUMBER:
+            message = f"{shown(text)} is not how a quantity is written"
+            raise StudyError("number-invalid", message, place, f"write {short(number)} {bare}")
+        if (same := _spelled(bare)) is not None:
+            message = f"unknown unit {short(bare)} in {shown(text)}"
+            hint = f"did you mean {short(number)} {same}?"
+            raise StudyError("unit-unknown", message, place, hint)
     known = ", ".join(u for u in UNITS if u != NUMBER)
-    message = f"{text!r} starts with a number, but is no quantity"
-    raise StudyError("number-invalid", message, place, f"known units: {known}")
+    message = f"{shown(text)} starts with a number, but is no quantity"
+    hint = f"a quantity is a number such as 1.5 or 2e3, a space and one of the units {known}"
+    raise StudyError("number-invalid", message, place, hint)
 
 
-def _near(unit: str) -> str | None:
+def _spelled(unit: str) -> str | None:
+    """The unit that ``unit`` is another way of writing, if it is clear which."""
     if unit in _SPELLINGS:
         return _SPELLINGS[unit]
-    known = [u for u in UNITS if u != NUMBER]
-    same = [u for u in known if u.casefold() == unit.casefold()]
-    return next(iter(same or difflib.get_close_matches(unit, known, 1, 0.65)), None)
+    plain = re.sub("^[µμ]", "u", unit)
+    same = [u for u in UNITS if u.casefold() == plain.casefold()]
+    return plain if plain in UNITS else same[0] if len(same) == 1 else None
 
 
 def _interval(raw: Map, place: Place) -> Interval:
@@ -219,7 +223,7 @@ def _interval(raw: Map, place: Place) -> Interval:
     for key, item in raw.items():
         value = value_of(item, raw.places[key])
         if not isinstance(value, Quantity):
-            message = f"{key} of an interval must be a quantity, got {value}"
+            message = f"{key} of an interval must be a quantity, got {short(str(value))}"
             raise StudyError("interval-invalid", message, raw.places[key])
         ends[key] = value
     for key in ("min", "max"):
@@ -227,7 +231,7 @@ def _interval(raw: Map, place: Place) -> Interval:
             raise StudyError("interval-invalid", f"the interval has no {key}", place)
     low, high, step = ends["min"], ends["max"], ends.get("step")
     for key, value in ends.items():
-        if value.unit != low.unit:
+        if value.unit != low.unit or (value.written == "%") != (low.written == "%"):
             message = f"min is {low}, but {key} is {value}"
             hint = "give min, max and step the same kind of unit"
             raise StudyError("unit-wrong", message, raw.places[key], hint)
@@ -243,7 +247,7 @@ def _interval(raw: Map, place: Place) -> Interval:
             message = f"from {low} to {high} is not a whole number of steps of {step}"
             raise StudyError("interval-invalid", message, at)
         if steps >= MAX_VALUES:
-            message = f"{int(steps) + 1:,} values, at most {MAX_VALUES:,}"
+            message = f"more than {MAX_VALUES:,} values"
             raise StudyError("interval-invalid", message, at)
     return Interval(low, high, step)
 

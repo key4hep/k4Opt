@@ -108,7 +108,20 @@ def test_a_text_and_a_boolean_stay_what_they_are() -> None:
         ("5 µm", "unit-unknown", "did you mean 5 um?"),
         ("90°", "unit-unknown", "did you mean 90 deg?"),
         ("'10'", "number-invalid", "write 10 without quotes"),
+        ("5 µrad", "unit-unknown", "did you mean 5 urad?"),
+        ("5 μb", "unit-unknown", "did you mean 5 ub?"),
+        # nothing is guessed that would change the number or the size of the unit
         ("1.2.3", "number-invalid", None),
+        ("1.2.3 GeV", "number-invalid", None),
+        ("1,5 GeV", "number-invalid", None),
+        ("10^3 GeV", "number-invalid", None),
+        ("5-7 GeV", "number-invalid", None),
+        ("2*5 GeV", "number-invalid", None),
+        ("1 000 mm", "number-invalid", None),
+        ("5 fb-1", "number-invalid", None),
+        ("5 km", "number-invalid", None),
+        ("5 PeV", "number-invalid", None),
+        ("5 mm^2", "number-invalid", None),
         ("2026-12-30", "number-invalid", None),
         ("3 of 4", "number-invalid", None),
         ("5 1", "number-invalid", None),
@@ -128,7 +141,7 @@ def test_what_is_no_quantity_is_refused_with_the_right_form(
         value(written)
     assert (caught.value.code, caught.value.place) == (code, HERE)
     if hint is None:
-        assert (caught.value.hint or "").startswith("known units: eV, keV,")
+        assert (caught.value.hint or "").startswith("a quantity is a number such as 1.5")
     else:
         assert (caught.value.hint or "") == hint
 
@@ -145,12 +158,14 @@ def test_what_is_no_quantity_is_refused_with_the_right_form(
         ("{min: 1, max: 2 mm}", "unit-wrong", 13, "min is 1, but max is 2 mm"),
         ("{min: 1 deg, max: 2 rad}", "unit-wrong", 17, "min is 1 deg, but max is 2 rad"),
         ("{min: 1 mm, max: 2 mm, step: 1}", "unit-wrong", 27, "but step is 1"),
+        ("{min: 0 %, max: 100 %, step: 1}", "unit-wrong", 27, "min is 0 %, but step is 1"),
+        ("{min: 0, max: 5 %}", "unit-wrong", 13, "min is 0, but max is 5 %"),
         ("{min: 2 mm, max: 1 mm}", "interval-invalid", 16, "must be larger than min"),
         ("{min: 1 mm, max: 1000 um}", "interval-invalid", 16, "must be larger than min"),
         ("{min: 1 mm, max: 2 mm, step: 0 mm}", "interval-invalid", 27, "larger than 0"),
         ("{min: 1 mm, max: 2 mm, step: 0.3 mm}", "interval-invalid", 27, "whole number of steps"),
-        ("{min: 0, max: 100000, step: 1}", "interval-invalid", 26, "100,001 values, at most"),
-        ("{min: 0, max: 1e200, step: 1e-200}", "interval-invalid", 25, "at most 100,000"),
+        ("{min: 0, max: 100000, step: 1}", "interval-invalid", 26, "more than 100,000 values"),
+        ("{min: 0, max: 1e200, step: 1e-200}", "interval-invalid", 25, "more than 100,000"),
     ],
 )
 def test_an_interval_that_means_nothing_is_refused(
@@ -196,6 +211,12 @@ def test_a_value_in_another_unit_is_refused(written: str, unit: str, code: str, 
         assert caught.value.hint == f"write {written} {unit}"
 
 
+def test_a_share_without_a_unit_is_not_repaired_by_a_guess() -> None:
+    with pytest.raises(StudyError) as caught:
+        require_unit(value("0.05"), "%", "x", HERE)
+    assert caught.value.hint == "write 0.05 %, or 5 % if it is a share of 1"
+
+
 def test_a_value_in_a_unit_of_the_same_kind_is_taken() -> None:
     for written, unit in [("70 keV", "GeV"), ("90 deg", "rad"), ("5 %", "1"), ("5 %", "%")]:
         assert require_unit(value(written), unit, "x", HERE) == value(written)
@@ -222,9 +243,11 @@ def test_a_limit_is_the_number_in_the_unit_of_the_metric(
 @pytest.mark.parametrize(
     ("raw", "unit", "hint"),
     [
-        (18, "% sqrt(GeV)", "write it just so: 18 % sqrt(GeV)"),
-        ("18 %", "% sqrt(GeV)", "write it just so: 18 % sqrt(GeV)"),
-        ("18% sqrt(GeV)", "% sqrt(GeV)", "write it just so: 18 % sqrt(GeV)"),
+        (18, "% sqrt(GeV)", "write a number, a space and % sqrt(GeV)"),
+        ("18 %", "% sqrt(GeV)", "write a number, a space and % sqrt(GeV)"),
+        ("18% sqrt(GeV)", "% sqrt(GeV)", "write a number, a space and % sqrt(GeV)"),
+        ("1,5 % sqrt(GeV)", "% sqrt(GeV)", "write a number, a space and % sqrt(GeV)"),
+        ("low", "% sqrt(GeV)", "write a number, a space and % sqrt(GeV)"),
         (5, "%", "write 5 %"),
         (5, "mrad", "write 5 mrad"),
         ("5 mm", "mrad", None),
@@ -236,10 +259,21 @@ def test_a_limit_in_another_unit_is_refused(raw: str | int, unit: str, hint: str
     assert caught.value.code.startswith("unit-") and caught.value.hint == hint
 
 
-def test_a_limit_is_one_value() -> None:
-    document = parse("a: {min: 1 mm, max: 2 mm}", "study.yaml")
-    with pytest.raises(StudyError, match="x takes one value"):
-        limit(document["a"], "mm", "x", HERE)
+@pytest.mark.parametrize("unit", ["mm", "% sqrt(GeV)"])
+@pytest.mark.parametrize("written", ["{min: 1 mm, max: 2 mm}", "true", "null", "[1]"])
+def test_a_limit_is_one_value(written: str, unit: str) -> None:
+    document = parse(f"a: {written}", "study.yaml")
+    with pytest.raises(StudyError) as caught:
+        limit(document["a"], unit, "x", HERE)
+    assert caught.value.code == "value-invalid"
+
+
+def test_a_message_stays_short_and_shows_what_cannot_be_seen() -> None:
+    with pytest.raises(StudyError) as caught:
+        value(f"'{'1x' * 10_000}'")
+    assert len(str(caught.value)) < 400
+    with pytest.raises(StudyError, match=r"'10\\xa0GeV' starts with a number"):
+        value("10\u00a0GeV")
 
 
 def test_every_unit_reads_back() -> None:

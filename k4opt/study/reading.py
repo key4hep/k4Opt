@@ -2,7 +2,7 @@
 
 The file is YAML 1.2 without what makes a study hard to read: only ``true`` and ``false`` are
 booleans (``yes``, ``on`` and ``no`` are texts), a date is a text, a key is a text and given once,
-and there are no tags, no anchors and no merge keys.
+and there are no tags, no anchors and no merge keys. A number is an ``int`` or a ``float``.
 """
 
 from __future__ import annotations
@@ -10,13 +10,13 @@ from __future__ import annotations
 import math
 import os
 import re
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, cast
 
 import yaml
 
-from k4opt.study.errors import Place, StudyError
+from k4opt.study.errors import Place, StudyError, short
 
 type Raw = bool | int | float | str | Map | List | None
 """What a study file holds."""
@@ -99,8 +99,8 @@ def read(path: str | os.PathLike[str], name: str | None = None) -> Map:
         raise StudyError("file-unreadable", f"{name} is not a text file in UTF-8: {exc}") from exc
     except FileNotFoundError:
         raise StudyError("file-unreadable", f"{name} does not exist") from None
-    except OSError as exc:
-        reason = exc.strerror or str(exc)
+    except (OSError, ValueError) as exc:  # ValueError: a path with a NUL byte
+        reason = getattr(exc, "strerror", None) or str(exc)
         raise StudyError("file-unreadable", f"{name} cannot be read: {reason}") from exc
     return parse(text, name)
 
@@ -116,14 +116,20 @@ def parse(text: str, name: str) -> Map:
             loader.dispose()
         value = None if node is None else _value(node, name)
     except yaml.MarkedYAMLError as exc:
-        mark = exc.problem_mark or exc.context_mark
+        # what the parser was reading, and where that began, is where most mistakes are
+        mark, began = exc.problem_mark or exc.context_mark, exc.context_mark
+        hint = None
+        if exc.context and began and mark and began.line != mark.line:
+            hint = f"{exc.context}, which began at {_place(name, began)}"
         place = _place(name, mark) if mark else None
-        raise StudyError("yaml-invalid", f"not YAML: {exc.problem}", place) from exc
+        raise StudyError("yaml-invalid", f"not YAML: {exc.problem}", place, hint) from exc
     except yaml.reader.ReaderError as exc:
         before = text[: exc.position]
         place = Place(name, before.count("\n") + 1, exc.position - before.rfind("\n"))
         character = f"the character U+{ord(text[exc.position]):04X} is not allowed"
         raise StudyError("yaml-invalid", f"not YAML: {character}", place) from exc
+    except (ValueError, OverflowError) as exc:  # PyYAML on a character or version that is none
+        raise StudyError("yaml-invalid", f"{name} is not YAML: {exc}") from exc
     except RecursionError:
         raise StudyError("yaml-invalid", f"{name} is nested too deeply") from None
     if not isinstance(value, Map):
@@ -176,10 +182,6 @@ def _number(text: str, whole: bool, place: Place) -> int | float:
         # neither infinite nor 0 for a number that is not
         if whole or (math.isfinite(number) and (number != 0 or Decimal(text) == 0)):
             return number
-    except ValueError:  # an int of more digits than Python reads
+    except (ValueError, InvalidOperation):  # more digits than Python reads
         pass
-    raise StudyError("number-invalid", f"{_short(text)} is beyond the range of numbers", place)
-
-
-def _short(text: str) -> str:
-    return text if len(text) <= 40 else f"{text[:20]}... ({len(text)} characters)"
+    raise StudyError("number-invalid", f"{short(text)} is beyond the range of numbers", place)

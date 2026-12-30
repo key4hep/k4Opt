@@ -23,7 +23,7 @@ Code = Literal[
 """The kinds of mistake, by names that stay the same when a message is worded better."""
 
 
-@dataclass(frozen=True, slots=True, order=True)
+@dataclass(frozen=True, slots=True)
 class Place:
     """Where something was written: the file as it is referenced, line and column from 1."""
 
@@ -49,3 +49,17 @@ class StudyError(ConfigError):
         self.hint = hint
         at = f"{place}: " if place else ""
         super().__init__(f"{at}{message}" + (f"\n    {hint}" if hint else ""))
+
+
+def short(text: str) -> str:
+    """``text`` as far as a message shows it."""
+    return text if len(text) <= 60 else f"{text[:40]}... ({len(text):,} characters)"
+
+
+def shown(text: str) -> str:
+    """``text`` in quotes, with what cannot be seen in it (a tab, a no-break space) written out."""
+    text = short(text)
+    seen = "".join(
+        c if c == " " or c.isprintable() else c.encode("unicode_escape").decode() for c in text
+    )
+    return f"'{seen}'"
