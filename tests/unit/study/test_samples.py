@@ -86,6 +86,7 @@ def test_a_list_of_one_is_that_one(workspace: Write) -> None:
             "particle: gamma, energy: 1 GeV, distribution: eta, theta: {min: 0 deg, max: 2 deg}",
             "eta has no limit",
         ),
+        (f"{GUN}, phi: [1.1 deg, 361.1 deg]", "1.1 deg and 361.1 deg are one"),
         (f"{GUN}, vertex: [1 mm, 2 mm, 3]", "write 3 mm"),
         (f"{GUN}, vertex: [1 mm, 2 mm, 3 mm], at: {{x: 1}}", "at is for files"),
         (f"{GUN}, skip: 5", "skip is for files"),
@@ -101,6 +102,8 @@ def test_a_list_of_one_is_that_one(workspace: Write) -> None:
         (f"{GUN}, simulation: {{with: {{gun.energy: 5}}}}", "the keys of the sample"),
         ("generated: a, simulation: {with: {vertexOffset: abc}}", "takes four numbers"),
         ("generated: a, simulation: {with: {crossingAngleBoost: true}}", "takes a number"),
+        ("generated: a, simulation: {with: {crossingAngleBoost: 15}}", "crossingAngleBoost"),
+        (f"{GUN}, simulation: {{with: {{skipNEvents: 5}}}}", "skip: in a sample"),
         ('generated: "a\\nb"', "takes a path"),
         (f"{GUN}, simulation: {{with: {{steeringFile: x.py}}}}", "not supported"),
         (f"{GUN}, simulation: {{with: {{ui.commandsRun: x}}}}", "runs commands of Geant4"),
@@ -158,6 +161,17 @@ def test_files_are_one_point_with_its_conditions(workspace: Write) -> None:
     assert str(point.get("sqrt_s")) == "240 GeV" and point.get("tune") == "monash"
     assert [name for name, _ in point.properties] == ["cross_section"]
     assert point.get("cross_section") is None
+
+
+def test_a_full_circle_may_start_anywhere(workspace: Write) -> None:
+    [point] = points(workspace, f"{GUN}, phi: {{min: 152.07 deg, max: 512.07 deg}}")
+    assert str(point.get("phi")).startswith("{min: 152.07 deg")
+
+
+def test_reconstructed_events_are_not_reconstructed_again(workspace: Write) -> None:
+    text = "simulated: x", "reconstructed: x"
+    jobs = [sample(workspace, each, "reconstruction: r.py\n").reconstruction for each in text]
+    assert jobs == [{"use": "r.py"}, None]
 
 
 def test_a_sample_has_what_all_have_with_its_own_over_it(workspace: Write) -> None:
@@ -235,6 +249,16 @@ def test_the_events_of_a_gun_never_change(workspace: Write) -> None:
     assert events(workspace, GUN) == 1334444335
     text = "particle: pi-, momentum: 5 GeV, theta: {min: 1 deg, max: 2 deg}, distribution: eta"
     assert events(workspace, f"{text}, stream: s, vertex: [0 mm, 0 mm, 5 cm]", 7) == 1539332442
+    text = "particle: e-, momentum: {min: 1 GeV, max: 2 GeV}, theta: {min: 0.1 rad, max: 0.2 rad}"
+    gun = sample(workspace, f"{text}, phi: 90 deg, distribution: cos(theta)")
+    assert identity(gun, gun.points[0]) == (
+        "",
+        "distribution=cos(theta)",
+        "momentum=1 GeV..2 GeV",
+        "particle=e-",
+        "phi=90 deg",
+        "theta=0.1 rad..0.2 rad",
+    )
     files = sample(workspace, "generated: [b.hepmc, a.hepmc], skip: 5")
     assert identity(files, files.points[0]) == (
         "",
@@ -271,6 +295,16 @@ def test_adding_points_changes_no_other(workspace: Write) -> None:
         ("simulated: [x, y]", "simulated: [y, x]", "in x, y"),
         ("simulated: [x, y]", "simulated: y", "in y"),
         ("simulated: [x, y], events_per_point: 5", "simulated: x", "in x"),
+        ("simulated: [x, y]", "simulated: y, skip: 5", "in y"),
+        ("simulated: [x, y]", "simulated: y, events_per_point: 5", "in y"),
+        (
+            "simulated: x, events_per_point: 10",
+            "simulated: [x, y], skip: 2, events_per_point: 10",
+            "in x",
+        ),
+        ("simulated: [x, y], skip: 7", "simulated: y", "in y"),
+        ("simulated: [w, y], skip: 7", "simulated: [x, y], skip: 5", "in y"),
+        ("simulated: [a, b, c, d, e]", "simulated: [e, d, c, b, a]", "in a, b, c and 2 more"),
         (f"{GUN}, phi: [1 deg, 9 deg]", f"{GUN}, phi: 9 deg", "at particle: gamma, energy: 10 GeV"),
     ],
 )
@@ -291,7 +325,10 @@ def test_the_same_events_by_accident_are_refused(
         ("simulated: x, events_per_point: 5", "simulated: x, skip: 5"),
         ("simulated: x, stream: s", "simulated: x, stream: s"),
         ("simulated: x", "simulated: y"),
-        ("simulated: [x, y], events_per_point: 5", "simulated: y"),  # known when x is opened
+        # known when x is opened
+        ("simulated: [x, y], events_per_point: 5", "simulated: y"),
+        ("simulated: x", "simulated: [x, y], skip: 5"),
+        ("simulated: x, events_per_point: 5", "simulated: [x, y], skip: 5"),
     ],
 )
 def test_other_events_and_the_same_on_purpose_are_allowed(
@@ -309,7 +346,9 @@ def test_two_measurements_may_read_one_sample(workspace: Write) -> None:
 
 def test_advice_for_a_file_read_to_its_end_says_what_has_to_change(workspace: Write) -> None:
     error = refused(workspace, "a: {simulated: x}, b: {simulated: x, skip: 5}")
-    assert "which needs events_per_point: for that; now a reads all" in str(error)
+    assert "give a events_per_point:, for now it reads all, and b a skip: beyond" in str(error)
+    error = refused(workspace, "a: {simulated: [x, y]}, b: {simulated: y, skip: 5}")
+    assert "independent events: give each files of its own" in str(error)
 
 
 def test_files_have_to_last_for_every_use(workspace: Write) -> None:
@@ -319,5 +358,6 @@ def test_files_have_to_last_for_every_use(workspace: Write) -> None:
     )
     used = [point for each in found.values() for point in each.points]
     check_events(found, used, blocks=1)
-    with pytest.raises(StudyError, match="a and b ask for the same events in x"):
-        check_events(found, used, blocks=2)
+    with pytest.raises(StudyError, match="a and b ask for the same events in x") as caught:
+        check_events(found, used, blocks=11)
+    assert "give b skip: 55, because the confirmations of a read that far" in str(caught.value)

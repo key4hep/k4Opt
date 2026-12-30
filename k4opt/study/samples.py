@@ -56,6 +56,7 @@ _BEAM = (*_BEAM_SPOT, CROSSING_ANGLE)
 # what says it in a study file, for an option that k4Opt gives ddsim itself
 _INSTEAD = (
     ("numberOfEvents", "how many events: events_per_point:"),
+    ("skipNEvents", "leave out the first events of files: skip: in a sample"),
     ("random.", "random numbers: seed: at the top, and stream: in a sample"),
     ("compactFile", "the detector: geometry:"),
     ("inputFiles", "files of events: generated: in a sample"),
@@ -97,7 +98,8 @@ class Point:
 @dataclass(frozen=True, slots=True)
 class Sample:
     """One sample: where its events come from (``source``, and ``files`` as they are written, in the
-    order they are read: by name), its points, and how its events are made.
+    order they are read: by name, and the files a pattern stands for in its place), its points, and
+    how its events are made.
 
     ``events`` is the number at each point after the first ``skip``, ``None`` if the study does not
     say: of files that is all they hold, and a gun needs a number. ``simulation``
@@ -172,7 +174,7 @@ def _sample(name: str, study: Map, most: int) -> Sample:
         skip=_whole(given, "skip") or 0,
         events=_whole(given, "events_per_point") or _whole(study, "events_per_point"),
         simulation=_simulation(name, source, study, given),
-        reconstruction=_reconstruction(study, given),
+        reconstruction=None if source == "reconstructed" else _reconstruction(study, given),
     )
 
 
@@ -321,10 +323,10 @@ def _check_phi(phis: Iterable[Coordinate], place: Place) -> None:
     directions: dict[float, Quantity] = {}
     for phi in phis:
         if isinstance(phi, Interval):
-            if phi.max.to("deg") - phi.min.to("deg") > 360:
+            if phi.max.to("deg") - phi.min.to("deg") > 360 + 1e-9:
                 raise _error("sample-invalid", f"phi {phi} is more than a full circle", place)
         elif isinstance(phi, Quantity):
-            same = directions.setdefault(phi.to("deg") % 360, phi)
+            same = directions.setdefault(round(phi.to("deg") % 360, 9) % 360, phi)
             if same is not phi:
                 raise _error("sample-invalid", f"phi {same} and {phi} are one direction", place)
 
@@ -360,19 +362,19 @@ def _simulation(name: str, source: str, study: Map, sample: Map) -> Map:
             if source != "generated":
                 message = f"samples.{name}: {key} changes the events; a gun has vertex:"
                 raise _error("option-refused", message, at)
+            if key == CROSSING_ANGLE and not _is_number(value):
+                raise _error("option-refused", f"{key} takes a number, in rad", at)
             if key in _BEAM_SPOT:
                 if not (
                     isinstance(value, List) and len(value) == 4 and all(map(_is_number, value))
                 ):
                     message = f"{key} takes four numbers, [x, y, z, t] in mm and ns"
                     raise _error("option-refused", message, at)
-            elif not _is_number(value):
-                raise _error("option-refused", f"{key} takes a number, in rad", at)
-            continue
+                continue
         if key.startswith("ui."):
             message = f"{key} runs commands of Geant4, which can change anything k4Opt sets"
             raise _error("option-refused", message, at)
-        if managed_conflict(f"--{key}"):
+        if key == "skipNEvents" or managed_conflict(f"--{key}"):
             message = f"{key} is an option that k4Opt sets itself"
             raise _error("option-refused", message, at, _instead(key))
         try:
@@ -456,14 +458,15 @@ def check_events(samples: Mapping[str, Sample], used: Iterable[Point], blocks: i
                 continue  # the same stream twice says that the same events are meant
             first = guns.setdefault(identity(sample, point), point)
             if first.sample != point.sample:
-                raise _same_events(samples[first.sample], sample, _which(point))
+                raise _same_events(samples[first.sample], sample, _which(point), blocks)
             continue
         if sample.name in files:
             continue
         for other in files.values():
             named = sample.stream is not None and sample.stream == other.stream
             if not named and (shared := _shared(sample, other, blocks)):
-                raise _same_events(other, sample, f"in {', '.join(shared)}")
+                more = f" and {len(shared) - 3} more" if len(shared) > 3 else ""
+                raise _same_events(other, sample, f"in {', '.join(shared[:3])}{more}", blocks)
         files[sample.name] = sample
 
 
@@ -478,27 +481,51 @@ def _which(point: Point) -> str:
 
 def _shared(one: Sample, other: Sample, blocks: int) -> list[str]:
     """The files of which both read the same events, as far as that is certain unopened."""
+    known = set(one.files) & set(other.files)
+    for reader, second in ((one, other), (other, one)):
+        if reader.skip == 0 and reader.events is None:  # every event of its files
+            sure = set(second.files if known == set(second.files) else ())
+            sure |= set(second.files[:1] if second.skip == 0 else ())
+            sure |= set(second.files[-1:] if second.events is None else ())
+            sure |= set(second.files if second.skip == 0 and second.events is None else ())
+            if known & sure:
+                return sorted(known & sure)
+    if one.events is None and other.events is None and one.files[-1] == other.files[-1]:
+        return [one.files[-1]]
+    # while both have read the same files, their events have the same numbers
+    pairs = zip(one.files, other.files, strict=False)
+    alike = [path for path, _ in itertools.takewhile(lambda pair: pair[0] == pair[1], pairs)]
+    start = max(one.skip, other.skip)
+    if not alike or start >= min(_end(one, blocks), _end(other, blocks)):
+        return []
+    if start == 0:
+        return alike[:1] if len(alike) < max(len(one.files), len(other.files)) else alike
+    # the event after start is certainly one of these files if a sample that has no others reads it
+    certain = any(
+        len(each.files) == len(alike) and (each.skip == start or each.events is not None)
+        for each in (one, other)
+    )
+    return alike if certain else []
 
-    def end(sample: Sample) -> float:
-        return math.inf if sample.events is None else sample.skip + sample.events * blocks
 
-    if one.files == other.files:
-        return list(one.files) if one.skip < end(other) and other.skip < end(one) else []
-    common = [path for path in one.files if path in other.files]
-    if one.skip or other.skip:
-        return []  # how far that reaches into the files is not known
-    if one.events is None and other.events is None:
-        return common
-    return common[:1] if one.files[0] == other.files[0] else []
+def _end(sample: Sample, blocks: int) -> float:
+    return math.inf if sample.events is None else sample.skip + sample.events * blocks
 
 
-def _same_events(first: Sample, second: Sample, which: str) -> StudyError:
+def _same_events(first: Sample, second: Sample, which: str, blocks: int) -> StudyError:
     message = f"{first.name} and {second.name} ask for the same events {which}"
     if second.source == "particle":
         own = f"give {second.name} a stream of its own, stream: {second.name}"
+    elif first.files != second.files:
+        own = "give each files of its own"
+    elif first.events is None:
+        own = (
+            f"give {first.name} events_per_point:, for now it reads all, and {second.name} a skip: "
+            "beyond them"
+        )
     else:
-        own = f"give {second.name} a skip: beyond the events of {first.name}"
-        if first.events is None:
-            own += f", which needs events_per_point: for that; now {first.name} reads all"
+        own = f"give {second.name} skip: {_end(first, blocks)}"
+        if blocks > 1:
+            own += f", because the confirmations of {first.name} read that far"
     hint = f"independent events: {own}\n    the same events on purpose: give both the same stream"
     return StudyError("events-shared", message, second.place, hint)
