@@ -49,6 +49,17 @@ def searching(
 HIGH = "{maximize: a.count, at: {energy: 10 GeV}}"
 
 
+BOTH = "parameters:\n" + "".join(f"  {n}: {{sets: {at}}}\n" for n, at in PARAMETERS.items())
+
+
+def inner(varied: str, *more: str, objectives: str = HIGH) -> str:
+    """The section ``inner``, at the end of what :func:`searching` returns."""
+    lines = [f"parameters: {{{varied}}}", f"objectives: [{objectives}]"]
+    return "  inner:\n" + "".join(
+        f"    {line}\n" for line in [*lines, *(more or ["strategy: grid"])]
+    )
+
+
 # --- the example studies --------------------------------------------------------------------------
 
 
@@ -56,6 +67,7 @@ HIGH = "{maximize: a.count, at: {energy: 10 GeV}}"
     ("study", "candidates", "simulations", "events", "reconstructions", "idle"),
     [
         ("04_constrained", 40, 640, 320_000, 0, "44%"),
+        ("05_nested", 8, 16, 3_200, 48, None),
         ("08_background", 30, 3, 270_000, 3, None),
         ("09_independent", 20, 160, 640_000, 0, "62%"),
         ("11_reconstruction", 30, 0, 0, 30, None),
@@ -124,6 +136,44 @@ def test_what_a_search_cannot_do_is_refused(
     assert message in caught.value.message, caught.value
     if hint is not None:
         assert hint in (caught.value.hint or "")
+
+
+@pytest.mark.parametrize(
+    ("study", "message", "hint"),
+    [
+        (
+            inner("n: [1, 2]", objectives=f"{HIGH}, {{maximize: b.count, at: {{energy: 1 GeV}}}}"),
+            "has one objective",
+            None,
+        ),
+        (
+            inner("n: [1, 2]", "strategy: optuna"),
+            "how many candidates",
+            "trials: in optimize.inner",
+        ),
+        (inner("r: [1 mm]"), "r is varied in the search and in the one inside", None),
+        (
+            inner("n: [1, 2]", "strategy: grid", "inner: {}"),
+            "unknown key optimize.inner.inner",
+            None,
+        ),
+    ],
+)
+def test_what_a_search_inside_cannot_do_is_refused(
+    make: Make, study: str, message: str, hint: str | None
+) -> None:
+    text = searching(HIGH, parameters=BOTH)
+    with pytest.raises(StudyError) as caught:
+        cost_of(make(text + study))
+    assert message in caught.value.message, caught.value
+    if hint is not None:
+        assert hint in (caught.value.hint or "")
+
+
+def test_a_search_inside_needs_other_events(make: Make) -> None:
+    search = make(searching(HIGH, parameters=BOTH) + inner("n: [1, 2]")).search
+    assert search is not None
+    assert [use.name for use in search.uses] == ["search", "inner"]
 
 
 def test_what_objectives_and_limits_read_decides(make: Make) -> None:
@@ -201,7 +251,15 @@ def test_more_trials_than_candidates(make: Make) -> None:
 )
 def test_events_that_another_candidate_can_share(make: Make, varied: str, again: bool) -> None:
     plan = make(searching(HIGH, varied=varied))
-    assert needed_again(plan) == ({("g", "simulation")} if again else set())
+    assert needed_again(plan) == [{("g", "simulation")} if again else set()]
+
+
+def test_events_that_candidates_inside_share(make: Make) -> None:
+    plan = make(searching(HIGH, parameters=BOTH) + inner("n: [1, 2]"))
+    assert needed_again(plan) == [set(), {("g", "simulation")}]
+    more = inner("r: {min: 1 mm, max: 5 mm}", "strategy: optuna", "trials: 3")
+    plan = make(searching(HIGH, varied="n: [1, 2]", parameters=BOTH) + more)
+    assert needed_again(plan) == [set(), set()]
 
 
 # --- what a strategy sees -------------------------------------------------------------------------

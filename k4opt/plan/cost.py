@@ -27,12 +27,14 @@ class Cost:
     each of them is measured at, and the runs of ddsim and k4run. The same events in the same
     detector are simulated once, for candidates and for samples that differ only in their
     reconstruction. ``impossible`` candidates are beyond the limit of a formula, and cost nothing.
+    A search inside each candidate measures up to ``inner`` more, on events of their own.
     ``events`` are simulated ones, without those of the samples ``uncounted``, whose number stands
     in their files only. ``notes`` are what is found out by looking at each candidate.
 
     For a search it is the most that it can cost."""
 
     candidates: int
+    inner: int
     impossible: int
     points: int
     simulations: int
@@ -49,61 +51,88 @@ type _Options = frozenset[tuple[str, object]]
 def cost_of(plan: Plan, most: int = MAX_POINTS) -> Cost:
     """The cost of ``plan``, a study of at most ``most`` candidates. Raises :class:`StudyError` if
     none of the candidates can be measured."""
-    wanted = {(point.sample, stage) for point, stages in plan.jobs.items() for stage in stages}
-    changing = {key: _changing(plan, *key) for key in wanted}
-    different: dict[tuple[str, Stage], dict[tuple[Value | None, ...], None]]
-    different = {key: {} for key in wanted}
-    if plan.search is None:
-        count, impossible, notes = _scanned(plan, changing, different, most)
+    stages = {(point.sample, stage) for point, needed in plan.jobs.items() for stage in needed}
+    changing = {key: _changing(plan, *key) for key in stages}
+    inner = impossible = 0
+    if (search := plan.search) is None:
+        count, impossible, different, notes = _scanned(plan, changing, most)
+        used = [_Used(plan.jobs, different)]
     else:
-        count, impossible, notes = _searched(plan, plan.search, changing, different, most)
-    made = {
-        name: _made(plan, plan.samples[name], changing[name, stage], different[name, stage])
-        for name, stage in wanted
-        if stage == "simulation"
-    }
-    asked: dict[tuple[object, ...], dict[str, int]] = {}
-    uncounted: dict[str, None] = {}
-    for point, stages in plan.jobs.items():
-        if "simulation" in stages:
-            sample = plan.samples[point.sample]
-            same = (identity(sample, point), sample.events)
-            asked.setdefault(same, {})[sample.name] = sample.events or 0
-            if sample.events is None:
-                uncounted[sample.name] = None
-    groups = dict.fromkeys(map(tuple, asked.values()))  # one set of options for many points
-    together = {names: len(set().union(*(made[name] for name in names))) for names in groups}
-    simulated = [(together[tuple(names)], *names.values()) for names in asked.values()]
-    if plan.search is not None and (note := _idle(plan, plan.search)):
+        count, inner, notes = _searched(plan, search, most)
+        used = [_Used(plan.jobs, _differences(plan, changing, count, 1))]
+        if search.inner is not None:  # its best is then measured like any other candidate
+            jobs = plan.jobs_of(search.inner.deciding)
+            used.append(_Used(jobs, _differences(plan, changing, count, inner)))
+    simulated = [each for use in used for each in _simulated(plan, use, changing)]
+    if search is not None and (note := _idle(plan, search)):
         notes.append(note)
     return Cost(
         candidates=count,
+        inner=inner,
         impossible=impossible,
         points=len(plan.jobs),
-        simulations=sum(count for count, *_ in simulated),
-        events=sum(count * events for count, events, *_ in simulated),
+        simulations=sum(count for count, _ in simulated),
+        events=sum(count * events for count, events in simulated),
         reconstructions=sum(
-            len(different[point.sample, "reconstruction"])
-            for point, stages in plan.jobs.items()
-            if "reconstruction" in stages
+            len(use.different[point.sample, "reconstruction"])
+            for use in used
+            for point, needed in use.jobs.items()
+            if "reconstruction" in needed
         ),
-        uncounted=tuple(uncounted),
+        uncounted=tuple(
+            dict.fromkeys(
+                point.sample
+                for point, needed in plan.jobs.items()
+                if "simulation" in needed and plan.samples[point.sample].events is None
+            )
+        ),
         notes=tuple(notes),
     )
 
+
+type _Changing = Mapping[tuple[str, Stage], tuple[str, ...]]
+"""The parameters that change each stage of a sample."""
 
 type _Different = Mapping[tuple[str, Stage], dict[tuple[Value | None, ...], None]]
 """The values that parameters have in some candidate, for each stage of a sample they change."""
 
 
+@dataclass(frozen=True, slots=True)
+class _Used:
+    """The events of one use: the ``jobs`` that make them, and what differs between candidates."""
+
+    jobs: Mapping[Point, tuple[Stage, ...]]
+    different: _Different
+
+
+def _simulated(plan: Plan, use: _Used, changing: _Changing) -> Iterator[tuple[int, int]]:
+    """How often each point is simulated for ``use``, and how many events at a time."""
+    made = {
+        name: _made(plan, plan.samples[name], changing[name, "simulation"], found)
+        for (name, stage), found in use.different.items()
+        if stage == "simulation"
+    }
+    asked: dict[tuple[object, ...], dict[str, int]] = {}
+    for point, stages in use.jobs.items():
+        if "simulation" in stages:
+            sample = plan.samples[point.sample]
+            same = (identity(sample, point), sample.events)
+            asked.setdefault(same, {})[sample.name] = sample.events or 0
+    groups = dict.fromkeys(map(tuple, asked.values()))  # one set of options for many points
+    together = {names: len(set().union(*(made[name] for name in names))) for names in groups}
+    for names in asked.values():
+        yield together[tuple(names)], next(iter(names.values()))
+
+
 def _scanned(
     plan: Plan,
-    changing: Mapping[tuple[str, Stage], tuple[str, ...]],
-    different: _Different,
+    changing: _Changing,
     most: int,
-) -> tuple[int, int, list[str]]:
-    """Fill ``different`` from every candidate, and return how many there are, how many of them
-    cannot be built, and what is to be said."""
+) -> tuple[int, int, _Different, list[str]]:
+    """How many candidates there are, how many of them cannot be built, what differs between the
+    others, and what is to be said."""
+    different: dict[tuple[str, Stage], dict[tuple[Value | None, ...], None]]
+    different = {key: {} for key in changing}
     each = plan.parameters.each.values()
     computed: dict[str, dict[Value, None]]
     computed = {p.name: {} for p in each if p.formula is not None and p.moves}
@@ -128,44 +157,68 @@ def _scanned(
         for name, measured in plan.measurements.items()
         for note in check_computed(name, measured.cls.k4opt, computed, plan.parameters)
     ]
-    return count, impossible, notes
+    return count, impossible, different, notes
 
 
-def _searched(
-    plan: Plan,
-    search: Search,
-    changing: Mapping[tuple[str, Stage], tuple[str, ...]],
-    different: _Different,
-    most: int,
-) -> tuple[int, int, list[str]]:
-    """The same for a search, from as many candidates as it may propose, whose values differ as
-    much as they can. A value is not known yet: a text that says which one it is stands for it."""
+def _searched(plan: Plan, search: Search, most: int) -> tuple[int, int, list[str]]:
+    """How many candidates a search may propose, how many the one inside for each of them, and what
+    is to be said."""
     _refuse_later(plan)
-    level = plan.parameters.levels[0]
+    counts, notes = [], list[str]()
     block = plan.document.data["optimize"]
-    assert isinstance(block, Map)
-    varied = block["parameters"]
-    assert isinstance(varied, Map)
-    sizes = {name: combinations({name: each}) for name, each in ranges_of(level).items()}
-    if search.strategy == "grid" and (name := next((n for n in sizes if not sizes[n]), None)):
-        message = f"a grid needs values of {name}, got {level[name]}"
-        hint = "give a list, or add step:"
-        raise StudyError("parameter-invalid", message, varied.places[name], hint)
-    every = _product(sizes.values())
-    count = min(filter(None, (search.trials, every)))
-    if count > most:
-        message = f"the search may measure {count:,} candidates, at most {most:,}"
-        hint = f"if that is meant: --max-points {count}"
+    for each, level in zip(plan.searches, plan.parameters.levels, strict=True):
+        assert isinstance(block, Map)
+        sizes = _sizes(level)
+        if each.strategy == "grid" and (name := next((n for n in sizes if not sizes[n]), None)):
+            varied = block["parameters"]
+            assert isinstance(varied, Map)
+            message = f"a grid needs values of {name}, got {level[name]}"
+            hint = "give a list, or add step:"
+            raise StudyError("parameter-invalid", message, varied.places[name], hint)
+        every = _product(sizes.values())
+        counts.append(min(filter(None, (each.trials, every))))
+        notes += _few(each.trials, every, level, each.strategy)
+        block = block.get("inner")
+    count, inner = (*counts, 0)[:2]
+    if (total := count * (inner + 1)) > most:
+        message = f"the search may measure {total:,} candidates, at most {most:,}"
+        hint = f"if that is meant: --max-points {total}"
         raise StudyError("points-many", message, search.place, hint)
+    return count, inner, notes
+
+
+def _sizes(level: Mapping[str, Domain]) -> dict[str, int | None]:
+    """How many values each parameter of ``level`` can have, ``None`` for any number."""
+    return {name: combinations({name: each}) for name, each in ranges_of(level).items()}
+
+
+def _differences(plan: Plan, changing: _Changing, count: int, inner: int) -> _Different:
+    """What differs between ``count`` candidates of a search, each with ``inner`` values of what
+    the search inside varies, if they differ as much as they can. A value is not known yet: a text
+    that says which one it is stands for it."""
+    sizes = [_sizes(level) for level in plan.parameters.levels]
     behind = {name: _behind(plan, name) for name in plan.parameters.each}
+    different: dict[tuple[str, Stage], dict[tuple[Value | None, ...], None]] = {}
     for key, names in changing.items():
-        roots = {root: sizes[root] for name in names for root in behind[name]}
-        for i in range(min(filter(None, (count, _product(roots.values()))))):
-            at, rest = {}, i
-            for root, size in roots.items():
-                rest, at[root] = divmod(rest, size) if size else (rest, i)
-            different[key][tuple(f"{n} {[at[root] for root in behind[n]]}" for n in names)] = None
-    return count, 0, list(_few(search.trials, every, level, search.strategy))
+        found = different.setdefault(key, {})
+        used = {root for name in names for root in behind[name]}
+        outer, inside = (
+            {n: s for n, s in (*level.items(),) if n in used} for level in (*sizes, {})[:2]
+        )
+        many = min(filter(None, (count, _product(outer.values()))))
+        every = _product(inside.values())
+        for i in range(min(filter(None, (count * inner, every and many * every)))):
+            at = {**_digits(outer, i % many), **_digits(inside, i // many)}
+            found[tuple(f"{n} {[at[root] for root in behind[n]]}" for n in names)] = None
+    return different
+
+
+def _digits(sizes: Mapping[str, int | None], number: int) -> dict[str, int]:
+    """Which value each parameter has in the combination ``number``."""
+    at, rest = {}, number
+    for name, size in sizes.items():
+        rest, at[name] = divmod(rest, size) if size else (rest, number)
+    return at
 
 
 def _few(
@@ -203,22 +256,31 @@ def _behind(plan: Plan, name: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(root for each in used for root in _behind(plan, each)))
 
 
-def needed_again(plan: Plan) -> set[tuple[str, Stage]]:
+def needed_again(plan: Plan) -> list[set[tuple[str, Stage]]]:
     """The events, by sample and stage, that a candidate which a search has not proposed yet may
-    share with one that was measured. Not those that every parameter changes, as none is measured
-    twice, or one of any value, of which Optuna hardly ever proposes the same again."""
-    if plan.search is None:
-        return set()
-    level = plan.parameters.levels[0]
-    ranges = ranges_of(level)
-    any_value = {name for name, each in ranges.items() if combinations({name: each}) is None}
-    once = any_value if plan.search.own is None else set[str]()
-    found = set()
-    for sample, stage in {(p.sample, stage) for p, stages in plan.jobs.items() for stage in stages}:
-        changing = {root for each in _changing(plan, sample, stage) for root in _behind(plan, each)}
-        if changing != set(level) and not changing & once:
-            found.add((sample, stage))
-    return found
+    share with one that was measured; then those that one of the search inside may share with
+    another of the same candidate. Not those that every parameter of the search changes, as none is
+    measured twice, or one of any value, of which Optuna hardly ever proposes the same again."""
+    once = set[str]()
+    for search, level in zip(plan.searches, plan.parameters.levels, strict=False):
+        once |= {name for name, size in _sizes(level).items() if size is None and not search.own}
+    changing = {
+        (sample, stage): {
+            root for each in _changing(plan, sample, stage) for root in _behind(plan, each)
+        }
+        for sample, stage in {
+            (p.sample, stage) for p, stages in plan.jobs.items() for stage in stages
+        }
+    }
+    levels = [set(level) for level in plan.parameters.levels[: len(plan.searches)]]
+    return [
+        {
+            key
+            for key, names in changing.items()
+            if names & level != level and not names & once & set().union(*levels[i:])
+        }
+        for i, level in enumerate(levels)
+    ]
 
 
 def _idle(plan: Plan, search: Search) -> str:
@@ -256,9 +318,6 @@ def _refuse_later(plan: Plan) -> None:
     block = plan.document.data["optimize"]
     assert isinstance(block, Map)
     assert plan.search is not None
-    if "inner" in block:
-        message = "a search inside each candidate cannot be run yet"
-        raise StudyError("key-unknown", message, block.places["inner"])
     confirm = block.get("confirm")
     if isinstance(confirm, Map) and confirm.get("candidates") == 0 and "events_factor" in confirm:
         message = "events_factor says nothing where no candidate is measured again"

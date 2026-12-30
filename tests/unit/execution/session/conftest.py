@@ -4,6 +4,7 @@ fake ddsim, on the mini geometry."""
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -80,6 +81,12 @@ BY_CELLS = Judging(
     Criteria((Objective("test.cell_count", "ecal_barrel.mean_hit_cells", "minimize", "gamma"),))
 )
 """How a study judges a candidate of :func:`problem_file`: by its mean hit cells, minimized."""
+
+
+def requiring(*bindings: str) -> Judging:
+    """:data:`BY_CELLS`, where these evaluators have to succeed as well."""
+    assert BY_CELLS.criteria is not None
+    return Judging(replace(BY_CELLS.criteria, required=bindings))
 
 
 def judged(

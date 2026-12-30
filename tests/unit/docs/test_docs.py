@@ -172,7 +172,7 @@ def keys_of(section: schema.Shape) -> set[str]:
         ("## `samples`", keys_of(schema.SAMPLE)),
         ("## `reconstruction`", keys_of(schema.RECONSTRUCTION)),
         ("## `parameters`", keys_of(schema.PARAMETER)),
-        ("## `optimize`", keys_of(schema.OPTIMIZE) - {"inner"}),  # which cannot be run yet
+        ("## `optimize`", keys_of(schema.OPTIMIZE)),
     ],
 )
 def test_the_reference_lists_exactly_the_keys_of_a_study(heading: str, known: set[str]) -> None:

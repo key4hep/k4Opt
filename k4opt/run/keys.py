@@ -24,6 +24,7 @@ from k4opt.plan.candidate import Candidate, settings_with
 from k4opt.plan.check import Checked, InputFile
 from k4opt.plan.inputs import Run, meant
 from k4opt.plan.plan import Measured
+from k4opt.plan.search import SEARCH, Use
 from k4opt.study.reading import List, Map, Raw
 from k4opt.study.samples import DEFAULTS, Coordinate, Point, Sample, identity
 from k4opt.study.values import Interval, Quantity
@@ -47,8 +48,8 @@ class Keys:
     """The keys of all that a session with ``identity``
     (:meth:`~k4opt.execution.EvaluationSession.identity`) measures for ``problem``."""
 
-    def __init__(self, problem: Problem, identity: Mapping[str, Any], use: str = "search") -> None:
-        self._problem, self._use = problem, use
+    def __init__(self, problem: Problem, identity: Mapping[str, Any]) -> None:
+        self._problem = problem
         self._inputs: Mapping[str, Mapping[str, Any]] = identity["inputs"]
         geometry = identity["geometry"]
         self._detector = {
@@ -63,8 +64,9 @@ class Keys:
             }
         )
 
-    def of(self, candidate: Candidate) -> dict[str, Key]:
-        """The key of each run of a measurement for ``candidate``, by its binding."""
+    def of(self, candidate: Candidate, use: Use = SEARCH) -> dict[str, Key]:
+        """The key of each run of a measurement for ``candidate`` on the events of ``use``, by its
+        binding."""
         found: dict[str, Key] = {}
         checked = self._problem.checked
         detector = digest({**self._detector, "changes": changes_of(checked, candidate)})
@@ -90,7 +92,7 @@ class Keys:
                 key["detector"] = detector
             if processing:
                 key["processing"] = digest(processing)
-            if events := events_part(checked, measured, task.run, self._use):
+            if events := events_part(checked, measured, task.run, use):
                 key["events"] = digest(events)
             key["measurement"] = digest(measurement_part(checked, measured, task.run, settings))
             if results:
@@ -154,8 +156,8 @@ def changes_of(checked: Checked, candidate: Candidate) -> dict[str, str]:
     return changes
 
 
-def events_part(checked: Checked, measured: Measured, run: Run, use: str) -> dict[str, object]:
-    """The events that each input of ``run`` receives."""
+def events_part(checked: Checked, measured: Measured, run: Run, use: Use) -> dict[str, object]:
+    """The events that each input of ``run`` receives for ``use``."""
     found: dict[str, object] = {}
     for name, points in run.inputs.items():
         part = measured.cls.k4opt.inputs[name]
@@ -206,7 +208,7 @@ def order_of(checked: Checked, measured: Measured, run: Run, name: str) -> list[
         return order
 
     def what(i: int) -> tuple[str, str]:  # another seed keeps the order of points that differ
-        events = _events(checked, points[i], part.stage, "") if isinstance(part, Events) else {}
+        events = _events(checked, points[i], part.stage, SEARCH) if isinstance(part, Events) else {}
         return digest(_facts(points[i])), digest(events)
 
     return sorted(order, key=what)
@@ -220,16 +222,23 @@ def number_of_events(checked: Checked, sample: Sample) -> int:
     return sum(each.events or 0 for each in checked.files[sample.name]) - sample.skip
 
 
+def first_event(sample: Sample, use: Use) -> int:
+    """How many events of its files ``sample`` leaves out for ``use``."""
+    before = 0 if sample.source == "particle" else use.after * (sample.events or 0)
+    return sample.skip + before
+
+
 def _jobs(checked: Checked, point: Point, stage: str) -> list[str]:
     """What is run here for the events of ``point``, as far as ``stage``."""
     return [each for each in checked.plan.jobs[point] if stage in (each, "reconstruction")]
 
 
-def _events(checked: Checked, point: Point, stage: str, use: str) -> dict[str, object]:
+def _events(checked: Checked, point: Point, stage: str, use: Use) -> dict[str, object]:
     sample = checked.plan.samples[point.sample]
-    found: dict[str, object] = {"count": number_of_events(checked, sample), "first": sample.skip}
+    found: dict[str, object] = {"count": number_of_events(checked, sample)}
+    found["first"] = first_event(sample, use)
     if _jobs(checked, point, stage):
-        found |= {"which": identity(sample, point), "use": use}
+        found |= {"which": identity(sample, point), "use": use.name}
         found["seed"] = checked.plan.document.data.get("seed")
     if sample.source != "particle":
         root = checked.plan.document.root

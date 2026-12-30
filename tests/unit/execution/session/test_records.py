@@ -21,7 +21,7 @@ from k4opt.evaluation import (
 from k4opt.execution import EvaluationSession, RunError
 from k4opt.problem import load_problem
 from k4opt.problem.candidate import configure
-from k4opt.problem.plan import Kind, Task, TaskId
+from k4opt.problem.plan import Judging, Kind, Task, TaskId
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from k4opt.record.results import TaskResult
 from k4opt.record.write import assemble
@@ -44,6 +44,7 @@ from tests.unit.execution.session.conftest import (
     change,
     declare,
     particle,
+    requiring,
     run_candidate,
     two_samples,
 )
@@ -609,14 +610,10 @@ def test_a_geometry_changed_between_two_samples_simulates_no_further_and_leaves_
 # --- diagnostics: evaluations no objective, constraint or required evaluator reads ----------
 
 
-def diagnosed(problem_file: Path, **binding: Any) -> dict[str, Any]:
+def diagnosed(problem_file: Path) -> None:
     """:func:`two_samples`, judged by the objective on ``gamma`` alone (:data:`BY_CELLS`), so
-    that the evaluation of ``pion`` (with the stages only it reads) is a diagnostic unless
-    ``binding`` says otherwise."""
-    doc = two_samples(problem_file)
-    doc["evaluators"]["test.cell_count"] |= binding
-    problem_file.write_text(yaml.safe_dump(doc))
-    return doc
+    that the evaluation of ``pion`` (with the stages only it reads) is a diagnostic."""
+    problem_file.write_text(yaml.safe_dump(two_samples(problem_file)))
 
 
 def crash_pions(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -638,10 +635,6 @@ def test_a_diagnostic_that_does_not_succeed_is_recorded_and_leaves_the_candidate
         problem_file, {"test.cell_count": cell_count()}, judgings=[BY_CELLS]
     )
     assert session.diagnostics() == ("pion/test.cell_count",)
-    assert session.notice() == (
-        "recorded, but not part of the result: pion/test.cell_count; mark an "
-        "evaluator required: true if its result must count"
-    )
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     record = outcome.candidate
     assert (record.status, record.message) == ("valid", None)
@@ -673,21 +666,21 @@ def test_a_standalone_evaluation_has_no_diagnostics(
     crash_pions(monkeypatch)
     diagnosed(problem_file)
     session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
-    assert (session.diagnostics(), session.notice()) == ((), None)
+    assert session.diagnostics() == ()
     outcome = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
     assert outcome.candidate.status == "failed"
     assert (outcome.candidate.message or "").startswith("pion/simulation failed")
 
 
-def test_an_evaluator_marked_required_decides_the_status_on_every_sample_it_measures(
+def test_a_required_evaluator_decides_the_status_on_every_sample_it_measures(
     tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     crash_pions(monkeypatch)
-    diagnosed(problem_file, required=True)
+    diagnosed(problem_file)
     session = EvaluationSession.open(
-        problem_file, {"test.cell_count": cell_count()}, judgings=[BY_CELLS]
+        problem_file, {"test.cell_count": cell_count()}, judgings=[requiring("test.cell_count")]
     )
-    assert (session.diagnostics(), session.notice()) == ((), None)
+    assert session.diagnostics() == ()
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     record = outcome.candidate
     assert record.status == "failed" and record.diagnostics == ()
@@ -708,9 +701,9 @@ def test_a_stage_supplied_for_a_diagnostic_alone_leaves_the_record_representativ
     events_file.write_bytes(b"fake")
     supplied = {"pion/simulation": events_file}
 
-    def evaluated(output: Path) -> Any:
+    def evaluated(output: Path, judging: Judging = BY_CELLS) -> Any:
         with EvaluationSession.open(
-            problem_file, {"test.cell_count": cell_count()}, judgings=[BY_CELLS], inputs=supplied
+            problem_file, {"test.cell_count": cell_count()}, judgings=[judging], inputs=supplied
         ) as session:
             return session.evaluate({RADIUS: 450.0}, output, statistics(session.spec))
 
@@ -721,8 +714,7 @@ def test_a_stage_supplied_for_a_diagnostic_alone_leaves_the_record_representativ
     written = json.loads(outcome.summary_path.read_text())
     CheckedRecord.from_summary(load_problem(problem_file), written)
     # the same file read by a required evaluation is no evaluation of the candidate
-    diagnosed(problem_file, required=True)
-    outcome = evaluated(tmp_path / "b")
+    outcome = evaluated(tmp_path / "b", requiring("test.cell_count"))
     assert outcome.summary["represents_candidate"] is False
     assert outcome.assessment.feasible is None
 

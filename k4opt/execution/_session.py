@@ -806,21 +806,6 @@ class EvaluationSession:
             if not task.required
         )
 
-    def notice(self) -> str | None:
-        """What to tell someone who starts the session of its :meth:`diagnostics` that decide
-        nothing for any of its judgings either (an inner level may judge by them), ``None``
-        without one: a check meant to veto candidates that is not marked ``required: true`` would
-        otherwise veto nothing, unnoticed."""
-        plans = self._binding.plans.values()
-        decide = {task.id.label for plan in plans for task in plan.tasks if task.required}
-        idle = [label for label in self.diagnostics() if label not in decide]
-        if not idle:
-            return None
-        return (
-            f"recorded, but not part of the result: {', '.join(idle)}; "
-            "mark an evaluator required: true if its result must count"
-        )
-
     def identity(self) -> dict[str, object]:
         """What this session evaluates with, as plain JSON-compatible data.
 

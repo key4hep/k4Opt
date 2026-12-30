@@ -39,9 +39,7 @@ from k4opt.evaluation.settings import declared_settings
 from k4opt.frozen import FrozenMap, Json
 from k4opt.usercode import raised
 
-DECLARED = (
-    "required", "metrics", "artifacts",
-)  # fmt: skip
+DECLARED = ("metrics", "artifacts")
 """What an evaluator class declares, as plain data on the class."""
 
 
@@ -279,9 +277,6 @@ def check_class(cls: object) -> type:
         raise EvaluationContractError(
             f"{label}: remove @dataclass, which would drop the units and limits of its settings"
         )
-    required = getattr(cls, "required", False)
-    if not isinstance(required, bool):
-        raise EvaluationContractError(f"{label}.required must be True or False, got {required!r}")
     return cls
 
 

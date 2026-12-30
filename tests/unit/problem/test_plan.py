@@ -236,17 +236,17 @@ def test_without_diagnostics_a_plan_holds_what_is_required_alone() -> None:
     plan = plan_tasks(GAMMA, evaluators, references=[cost], diagnostics=False)
     assert [task.id.label for task in plan.tasks] == ["geometry", "cost"]
     assert plan.diagnostics == ()
-    # a required entry runs all the same, with what it reads
-    check = replace(ev("calo", "simulation"), required=True)
-    plan = plan_tasks(GAMMA, [check, ev("cost")], references=[cost], diagnostics=False)
+    # a required binding runs all the same, with what it reads
+    plan = plan_tasks(GAMMA, evaluators, references=[cost], required=["calo"], diagnostics=False)
     assert needed(plan) == [task.id.label for task in plan.tasks]
     assert "gamma/calo" in needed(plan)
 
 
-def test_an_evaluator_marked_required_is_required_with_what_it_reads_on_every_sample() -> None:
+def test_a_required_evaluator_is_required_with_what_it_reads_on_every_sample() -> None:
     samples = GAMMA | {"pion": Sample("pion", {"generation": GUN, "simulation": DDSIM})}
-    check = replace(ev("check", "simulation", "gamma", "pion"), required=True)
-    plan = plan_tasks(samples, [ev("cost"), check], references=[MetricRef("cost", "c")])
+    evaluators = [ev("cost"), ev("check", "simulation", "gamma", "pion")]
+    cost = MetricRef("cost", "c")
+    plan = plan_tasks(samples, evaluators, references=[cost], required=["check"])
     assert needed(plan) == [
         "geometry",
         "cost",

@@ -111,6 +111,7 @@ Under `with`, plain values are given to the class as they are. A mapping says wh
 | `constraints` | no | What a design has to meet, a list: `{metric: NAME.METRIC, max: VALUE}`, or `min`, or both. |
 | `strategy` | yes | What proposes the candidates: `optuna`, `grid` for every combination, or [a class of your own](strategy-api.md), `strategies/FILE.py:CLASS`. With settings: `{use: ..., with: {NAME: VALUE}}`. |
 | `trials` | except with `grid` | At most so many candidates. |
+| `inner` | no | A search [inside each candidate](../guides/search.md#tune-each-design), with its own `parameters`, `objectives` (one), `constraints`, `strategy` and `trials`. |
 | `confirm` | yes | `{candidates: 0}`: the best candidates are not measured again. |
 
 A metric with several values needs `at`, such as `{minimize: shower.residual, at: {energy: 10 GeV}}`. A constraint can

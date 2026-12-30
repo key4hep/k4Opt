@@ -40,7 +40,6 @@ _KEYS = (
     "collections",
     "settings",
     "inputs",
-    "required",
     "timeout",
 )
 
@@ -127,7 +126,6 @@ def _binding(
         ),
         samples=_measured(m, path, stage, written, root is not None),
         roles=_roles(m["inputs"], f"{path}.inputs", reads, written) if "inputs" in m else {},
-        required=_required(m["required"], f"{path}.required") if "required" in m else False,
         timeout=_seconds(m["timeout"], f"{path}.timeout") if "timeout" in m else None,
         implementation=implementation,
     )
@@ -204,18 +202,6 @@ def _implementation(value: object, path: str) -> str:
     elif not _MODULE.fullmatch(where):
         raise _fail(path, f"{_show(where)} is neither a .py file nor a module name")
     return reference
-
-
-def _required(value: object, path: str) -> bool:
-    """``required: true``, the one value it takes: an evaluator is required already when an
-    objective or a constraint, or a required evaluator, reads it, and a diagnostic otherwise."""
-    if value is not True:
-        raise _fail(
-            path,
-            f"must be true, got {_show(value)}; an evaluator that no objective, constraint or "
-            "required evaluator reads decides nothing without it",
-        )
-    return True
 
 
 _REFERENCE_KEYS = ("sample", "samples", "evaluator", "stage")

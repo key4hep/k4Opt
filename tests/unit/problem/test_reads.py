@@ -86,7 +86,7 @@ def test_the_stage_is_that_of_the_events_the_class_reads(of: Of, code: str) -> N
 
 
 def test_a_class_that_reads_nothing_measures_the_candidate(of: Of) -> None:
-    it = of("class It(Evaluator):\n    n: int = 1", "required: true")
+    it = of("class It(Evaluator):\n    n: int = 1", "timeout: 5")
     assert (it.stage, it.samples) == (None, ())
     with pytest.raises(ProblemConfigError, match=r"finds no Events in the text.*remove samples"):
         of("class It(Evaluator):\n    n: int = 1")
@@ -111,7 +111,7 @@ def test_the_samples_of_an_input_need_no_stage(of: Of) -> None:
     said = "inputs: {energies: {samples: [a, b], stage: simulation}, size: {evaluator: size}}"
     assert of(unsaid, said).roles == it.roles
     with pytest.raises(ProblemConfigError, match="has the inputs energies, size; say what each"):
-        of(code, "required: true")
+        of(code, "timeout: 5")
 
 
 @pytest.mark.parametrize(

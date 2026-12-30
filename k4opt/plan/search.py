@@ -11,7 +11,7 @@ from pathlib import Path
 
 from k4opt.plan.classes import strategy_class
 from k4opt.plan.inputs import Output, Run, select, some
-from k4opt.plan.parameters import Parameter, Parameters
+from k4opt.plan.parameters import Domain, Parameter, Parameters
 from k4opt.plan.settings import settings_of
 from k4opt.strategy import Strategy
 from k4opt.study.errors import Code, Place, StudyError
@@ -76,11 +76,27 @@ class Own:
 
 
 @dataclass(frozen=True, slots=True)
+class Use:
+    """What events are for. Each use has its own, so that what was selected on some is measured on
+    others: their random numbers follow from its ``name``, and of files it reads those ``after`` so
+    many times the events of a search."""
+
+    name: str
+    after: int = 0
+
+
+SEARCH = Use("search")
+INNER = Use("inner", 1)
+"""The best candidate of an inner search is measured again, for the outer one."""
+
+
+@dataclass(frozen=True, slots=True)
 class Search:
     """A search, written at ``place``: its ``objectives``, its ``limits`` in the order of the study
     (one for each point with ``at: every``), and its ``strategy``, which proposes at most
     ``trials`` candidates (``None``: as many as it has). ``own`` is that strategy if it is none of
-    k4Opt's.
+    k4Opt's. With ``inner``, that search finds the best of the parameters it varies for each
+    candidate of this one, and its limits are also among those of this one.
 
     ``deciding`` are the runs of measurements that must succeed, each by its measurement and its
     number: what objectives and limits read, all that this depends on, and what reads no events at
@@ -94,6 +110,12 @@ class Search:
     trials: int | None
     deciding: frozenset[tuple[str, int]]
     judging: frozenset[str]
+    inner: Search | None = None
+
+    @property
+    def uses(self) -> tuple[Use, ...]:
+        """What the events of a candidate are for, in this order."""
+        return (SEARCH,) if self.inner is None else (SEARCH, INNER)
 
 
 def search_of(
@@ -109,10 +131,47 @@ def search_of(
     """The search of the study ``data``, ``None`` if it is none. ``makes`` says which run of which
     measurement has a value, ``without_events`` names the measurements that read none, and
     ``unknown`` those that cannot be planned here, of which nothing is said."""
-    block = data.get("optimize")
-    if not isinstance(block, Map):
-        return None
-    place = data.places["optimize"]
+
+    def of(data: Map, key: str, level: int) -> Search | None:
+        block = data.get(key)
+        if not isinstance(block, Map):
+            return None
+        inner = of(block, "inner", level + 1)
+        objectives = _objectives(block, outputs, unknown)
+        limits = _limits_of(block, outputs, unknown)
+        limits += [each for each in inner.limits if each not in limits] if inner else []
+        place = block.places["objectives"] if level else data.places[key]
+        if level and len(objectives) > 1:
+            message = "a search inside each candidate has one objective, as one winner goes on"
+            raise _error("value-invalid", message, place)
+        ranges = parameters.levels[level]
+        strategy, own = _strategy(block, root, ranges, len(objectives), len(limits))
+        trials = block.get("trials")
+        assert trials is None or isinstance(trials, int)
+        if trials is None and strategy != "grid":
+            message = "how many candidates may the search measure?"
+            where = f"trials: in {'optimize.' * level}{key}"
+            raise _error("key-missing", message, data.places[key], where)
+        needed = {makes[each.point] for each in objectives} | {makes[each.point] for each in limits}
+        needed |= {(name, i) for name in without_events for i in range(len(runs[name]))}
+        return Search(
+            data.places[key],
+            objectives,
+            tuple(limits),
+            strategy,
+            own,
+            trials,
+            _with_sources(needed, runs, makes),
+            without_events,
+            inner,
+        )
+
+    return of(data, "optimize", 0)
+
+
+def _objectives(
+    block: Map, outputs: Mapping[str, Output], unknown: Mapping[str, str]
+) -> tuple[Objective, ...]:
     objectives: dict[Objective, None] = {}
     for raw, at in _entries(block, "objectives"):
         goal = "minimize" if "minimize" in raw else "maximize"
@@ -121,6 +180,12 @@ def search_of(
             if any(each.point == point for each in objectives):
                 raise _error("points-mixed", f"{named(point)} is given twice as an objective", at)
             objectives[found] = None
+    return tuple(objectives)
+
+
+def _limits_of(
+    block: Map, outputs: Mapping[str, Output], unknown: Mapping[str, str]
+) -> list[Limit]:
     limits: list[Limit] = []
     for raw, at in _entries(block, "constraints"):
         if not {"min", "max"} & raw.keys():
@@ -135,24 +200,7 @@ def search_of(
                 message = f"max of {metric}, {shown(raw['max'])}, is below its min"
                 raise _error("value-outside", message, raw.places["max"])
             limits.append(Limit(metric, point, unit, low, high))
-    strategy, own = _strategy(block, root, parameters, len(objectives), len(limits))
-    trials = block.get("trials")
-    assert trials is None or isinstance(trials, int)
-    if trials is None and strategy != "grid":
-        message = "how many candidates may the search measure?"
-        raise _error("key-missing", message, place, "trials: in optimize")
-    needed = {makes[each.point] for each in objectives} | {makes[each.point] for each in limits}
-    needed |= {(name, i) for name in without_events for i in range(len(runs[name]))}
-    return Search(
-        place,
-        tuple(objectives),
-        tuple(limits),
-        strategy,
-        own,
-        trials,
-        _with_sources(needed, runs, makes),
-        without_events,
-    )
+    return limits
 
 
 def named(point: Point) -> str:
@@ -204,7 +252,7 @@ def _points(
 
 
 def _strategy(
-    block: Map, root: Path, parameters: Parameters, objectives: int, constraints: int
+    block: Map, root: Path, level: Mapping[str, Domain], objectives: int, constraints: int
 ) -> tuple[str, Own | None]:
     """The strategy as the study names it, and what it is if it is one of its own."""
     given = block["strategy"]
@@ -225,7 +273,6 @@ def _strategy(
         name = next(iter(known.open))
         message = f"{name} is a setting of a strategy, which knows no detector"
         raise _error("input-invalid", message, settings.places[name])
-    level = parameters.levels[0]
     listed = [n for n, d in level.items() if not isinstance(d, Interval) or d.step is not None]
     for flag, needed, what in (
         ("several_objectives", objectives > 1, f"{objectives} objectives"),
@@ -298,15 +345,15 @@ class Formulas:
 
     def distances(self, chosen: Mapping[str, Value]) -> list[float]:
         """How far the candidate ``chosen`` is beyond each limit, infinitely far where a formula
-        has no value."""
-        values = self._all.values(chosen)[0]
+        has no value, and 0 where it needs a parameter that is not ``chosen`` yet."""
+        values, broken = self._all.values(chosen)
         found = []
         for each in self._each:
             value = values.get(each.name)
             if isinstance(value, Quantity):
                 found.append(_distance(value.to(_unit(each)), *_limits(each)))
             else:
-                found.append(math.inf)
+                found.append(math.inf if each.name in broken else 0)
         return found
 
 

@@ -23,11 +23,19 @@ from k4opt.plan.candidate import Candidate, reference_of, settings_with
 from k4opt.plan.check import Checked
 from k4opt.plan.inputs import Run, places_of
 from k4opt.plan.plan import Plan, makes_of
+from k4opt.plan.search import SEARCH, Search, Use
 from k4opt.plan.settings import written
-from k4opt.problem import Statistics
+from k4opt.problem import Criteria, Statistics
 from k4opt.problem.models import SCHEMA_VERSION
-from k4opt.problem.plan import RESERVED_NAMES
-from k4opt.run.keys import digest, events_part, measurement_part, number_of_events, order_of
+from k4opt.problem.plan import RESERVED_NAMES, Judging
+from k4opt.run.keys import (
+    digest,
+    events_part,
+    first_event,
+    measurement_part,
+    number_of_events,
+    order_of,
+)
 from k4opt.study.reading import Map, Raw
 from k4opt.study.samples import (
     MASSES,
@@ -59,6 +67,10 @@ class Task:
     run: Run
     points: Mapping[str, tuple[Point, ...]]
 
+    def decides(self, search: Search) -> bool:
+        """Whether a candidate of ``search`` needs it."""
+        return (self.name, self.number) in search.deciding
+
 
 @dataclass(slots=True)
 class Problem:
@@ -72,15 +84,15 @@ class Problem:
     values: dict[Point, Source]
     files: dict[str, tuple[EventFile, ...]]
     checked: Checked = field(repr=False)
-    use: str
     _made: _Making = field(repr=False)
 
-    def chosen(self, candidate: Candidate) -> dict[str, Scalar]:
-        """What ``candidate`` gives the parameters of the definition."""
-        return self._made.chosen(candidate)
+    def chosen(self, candidate: Candidate, use: Use = SEARCH) -> dict[str, Scalar]:
+        """What ``candidate`` gives the parameters of the definition, to be measured on the events
+        of ``use``."""
+        return self._made.chosen(candidate, use)
 
-    def statistics(self) -> Statistics:
-        """How many events each sample has, which ones, and their random numbers."""
+    def statistics(self, use: Use = SEARCH) -> Statistics:
+        """How many events each sample has for ``use``, which ones, and their random numbers."""
         plan = self.checked.plan
         seed = plan.document.data.get("seed")
         events: dict[str, int] = {}
@@ -89,20 +101,29 @@ class Problem:
         for point, name in self.samples.items():
             sample = plan.samples[point.sample]
             events[name] = number_of_events(self.checked, sample)
-            if sample.skip:
-                first[name] = sample.skip
+            if skipped := first_event(sample, use):
+                first[name] = skipped
             for stage in plan.jobs[point]:
                 assert isinstance(seed, int)  # a study that makes events has one
                 seeds[f"{name}/{stage}"] = random_seed(
-                    seed, identity(sample, point), stage, self.use
+                    seed, identity(sample, point), stage, use.name
                 )
         return Statistics(seed if isinstance(seed, int) and seeds else None, events, seeds, first)
 
+    def judging(self, search: Search) -> Judging:
+        """What has to succeed for a candidate of ``search``. One of the search inside another is
+        measured no further than that needs."""
+        plan = self.checked.plan
+        inside = search is not plan.search
+        needed = _needed(plan, self.tasks, self.values, search)
+        deciding = {task.binding for task in self.tasks if task.decides(search)}
+        required = [t.binding for t in self.tasks if t.binding in (deciding if inside else needed)]
+        return Judging(Criteria((), (), tuple(required)), diagnostics=not inside)
 
-def problem_of(checked: Checked, example: Candidate, use: str = "search") -> Problem:
-    """The problem that has the candidates of ``checked``, of which ``example`` is one, measured on
-    the events of ``use``. What the parameters of the study change is a parameter of the problem,
-    with any value."""
+
+def problem_of(checked: Checked, example: Candidate) -> Problem:
+    """The problem that has the candidates of ``checked``, of which ``example`` is one. What the
+    parameters of the study change is a parameter of the problem, with any value."""
     plan = checked.plan
     names: dict[str, None] = {}
     samples: dict[Point, str] = {}
@@ -116,7 +137,7 @@ def problem_of(checked: Checked, example: Candidate, use: str = "search") -> Pro
             if stage in jobs:
                 points.append(name)
     tasks, values = _tasks(plan)
-    made = _Making(checked, tasks, values, use, example)
+    made = _Making(checked, tasks, values, example)
     geometry: dict[str, object] = {"file": NO_DETECTOR}
     if checked.detector is not None:
         geometry = {"file": str(_section(plan.document.data, "geometry")["use"])}
@@ -137,7 +158,6 @@ def problem_of(checked: Checked, example: Candidate, use: str = "search") -> Pro
     for name in plan.measurements:
         bindings = [task.binding for task in tasks if task.name == name]
         given |= dict.fromkeys(bindings, made.fixed("given", name, bindings))
-    needed = _needed(plan, tasks, values)
     evaluators = {
         task.binding: _evaluator(
             checked,
@@ -146,7 +166,6 @@ def problem_of(checked: Checked, example: Candidate, use: str = "search") -> Pro
             values,
             {**given[task.binding], **made.fixed("random", task.binding, [task.binding])},
         )
-        | ({"required": True} if task.binding in needed else {})
         for task in tasks
     }
     definition: dict[str, object] = {
@@ -157,7 +176,7 @@ def problem_of(checked: Checked, example: Candidate, use: str = "search") -> Pro
         **({"samples": entries} if entries else {}),
         "evaluators": evaluators,
     }
-    return Problem(definition, samples, tasks, values, files, checked, use, made)
+    return Problem(definition, samples, tasks, values, files, checked, made)
 
 
 def _section(data: Raw, *keys: str) -> Map:
@@ -178,18 +197,19 @@ class _Making:
         checked: Checked,
         tasks: Sequence[Task],
         values: Mapping[Point, Source],
-        use: str,
         example: Candidate,
     ) -> None:
         self.parameters: dict[str, object] = {}
         self._reads: dict[str, tuple[str, str, str]] = {}  # which place each parameter is
         self._checked, self._tasks, self._values = checked, tasks, values
         plan = checked.plan
+        uses = (SEARCH,) if plan.search is None else plan.search.uses
         self._events = {
-            task.binding: events_part(checked, plan.measurements[task.name], task.run, use)
+            (task.binding, use): events_part(checked, plan.measurements[task.name], task.run, use)
             for task in tasks
+            for use in uses
         }
-        self._example = self._of(example)
+        self._example = self._of(example, SEARCH)
         moving = [
             target
             for each in plan.parameters.each.values()
@@ -215,12 +235,12 @@ class _Making:
         drawn = set[str]()
         for task in tasks:  # each after those it reads
             read = {values[p][0] for of in task.run.inputs.values() for p in of if p in values}
-            if task.name in changed or read & drawn:
+            if len(uses) > 1 or task.name in changed or read & drawn:
                 drawn.add(task.binding)
         self._moving |= {("random", binding, "random") for binding in drawn}
 
-    def _of(self, candidate: Candidate) -> dict[tuple[str, str], Mapping[str, Json]]:
-        """What ``candidate`` writes, by the kind of place and whose it is."""
+    def _of(self, candidate: Candidate, use: Use) -> dict[tuple[str, str], Mapping[str, Json]]:
+        """What ``candidate`` writes for ``use``, by the kind of place and whose it is."""
         plan = self._checked.plan
         settings = {
             name: settings_with(measured, candidate, self._checked.catalog)
@@ -243,7 +263,9 @@ class _Making:
                 for of, metric, entry in sorted(self._values[point] for point in points)
             ]
             what = measurement_part(self._checked, measured, task.run, settings[task.name])
-            seeds[task.binding] = int(digest([self._events[task.binding], what, read])[:15], 16)
+            seeds[task.binding] = int(
+                digest([self._events[task.binding, use], what, read])[:15], 16
+            )
         return found | {("random", of): {"random": seed} for of, seed in seeds.items()}
 
     def fixed(self, kind: str, of: str, targets: Sequence[str] | None) -> dict[str, Json]:
@@ -274,8 +296,8 @@ class _Making:
             }
         return same
 
-    def chosen(self, candidate: Candidate) -> dict[str, Scalar]:
-        written = self._of(candidate)
+    def chosen(self, candidate: Candidate, use: Use) -> dict[str, Scalar]:
+        written = self._of(candidate, use)
         return {
             name: cast(Scalar, written[kind, of][option])
             for name, (kind, of, option) in self._reads.items()
@@ -376,11 +398,11 @@ def _tasks(plan: Plan) -> tuple[tuple[Task, ...], dict[Point, Source]]:
     return tuple(tasks), values
 
 
-def _needed(plan: Plan, tasks: Sequence[Task], values: Mapping[Point, Source]) -> set[str]:
-    """The bindings of the tasks that may reject a candidate before it is simulated: all, but in a
-    search not those that need events which nothing that decides reads."""
-    if plan.search is None:
-        return {task.binding for task in tasks}
+def _needed(
+    plan: Plan, tasks: Sequence[Task], values: Mapping[Point, Source], search: Search
+) -> set[str]:
+    """The bindings of the tasks that may reject a candidate of ``search`` before it is simulated:
+    not those that need events which nothing that decides reads."""
     needs: dict[str, set[tuple[Point, Stage]]] = {}
     for task in tasks:  # each after those whose values it reads
         needs[task.binding] = found = set()
@@ -391,7 +413,7 @@ def _needed(plan: Plan, tasks: Sequence[Task], values: Mapping[Point, Source]) -
                     found |= {(point, stage) for stage in (*plan.jobs[point][:1], part.stage)}
                 else:
                     found |= needs[values[point][0]]
-    deciding = {t.binding for t in tasks if (t.name, t.number) in plan.search.deciding}
+    deciding = {task.binding for task in tasks if task.decides(search)}
     made = set[tuple[Point, Stage]]().union(*(needs[binding] for binding in deciding))
     return {binding for binding, found in needs.items() if binding in deciding or found <= made}
 

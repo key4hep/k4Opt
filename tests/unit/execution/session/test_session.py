@@ -56,6 +56,7 @@ from tests.unit.execution.session.conftest import (
     UNEXPECTED,
     Spy,
     judged,
+    requiring,
     run_candidate,
     spied,
 )
@@ -708,10 +709,12 @@ def test_only_a_required_evaluation_s_check_rejects_its_candidate(
 
     doc = yaml.safe_load(problem_file.read_text())
     veto = {"stage": "simulation", "collections": {"hits": COLLECTION}}
-    doc["evaluators"]["test.veto"] = veto | ({"required": True} if required else {})
+    doc["evaluators"]["test.veto"] = veto
     problem_file.write_text(yaml.safe_dump(doc))
     session = EvaluationSession.open(
-        problem_file, {"test.cell_count": cell_count(), "test.veto": Veto}, judgings=[BY_CELLS]
+        problem_file,
+        {"test.cell_count": cell_count(), "test.veto": Veto},
+        judgings=[requiring("test.veto") if required else BY_CELLS],
     )
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     if required:  # the candidate's status depends on it: its veto rejects the candidate

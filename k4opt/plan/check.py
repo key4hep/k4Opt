@@ -138,9 +138,9 @@ def check(plan: Plan, listed: Mapping[str, Sequence[InputFile]] | None = None) -
                 notes.append(f"{name} has {len(new):,} new files, which are not used")
             paths = _unchanged(sample, listed[name])
         if sample.source == "generated":
-            files[name] = _generated(sample, paths)
+            files[name] = _generated(sample, paths, _needed(plan, sample))
         else:
-            opened[name] = tuple(_opened(sample, paths))
+            opened[name] = tuple(_opened(sample, paths, _needed(plan, sample)))
             files[name] = tuple(InputFile(f.path, f.events, f.stat) for f in opened[name])
         _check_enough(plan, sample, files[name])
     notes += _check_apart(plan, files)
@@ -150,8 +150,9 @@ def check(plan: Plan, listed: Mapping[str, Sequence[InputFile]] | None = None) -
         notes += _check_collections(plan, measured, catalog, opened)
     for measured in plan.measurements.values():
         notes += _check_class(plan, measured, catalog)
-    if plan.search is not None and plan.search.own is not None:
-        _check_strategy(plan, plan.search, plan.search.own)
+    for search, level in zip(plan.searches, plan.parameters.levels, strict=False):
+        if search.own is not None:
+            _check_strategy(search, search.own, level)
     return Checked(plan, source, catalog, files, opened, tuple(dict.fromkeys(notes)))
 
 
@@ -680,10 +681,10 @@ def _real(path: xrootd.Place) -> str:
     return path if isinstance(path, str) else os.path.realpath(path)
 
 
-def _generated(sample: Sample, paths: Iterable[xrootd.Place]) -> tuple[InputFile, ...]:
-    """Files of a generator, as many as are needed. Only those of HepMC are counted."""
+def _generated(sample: Sample, paths: Iterable[xrootd.Place], left: float) -> tuple[InputFile, ...]:
+    """Files of a generator, as many as hold the events ``left`` to find. Only those of HepMC are
+    counted."""
     files: list[InputFile] = []
-    left = _needed(sample)
     for path in paths:
         if left <= 0:
             break
@@ -703,15 +704,16 @@ def _generated(sample: Sample, paths: Iterable[xrootd.Place]) -> tuple[InputFile
     return tuple(files)
 
 
-def _opened(sample: Sample, paths: Sequence[xrootd.Place]) -> list[EventFile]:
+def _opened(sample: Sample, paths: Sequence[xrootd.Place], needed: float) -> list[EventFile]:
     try:
-        return event_files.find(paths, int(min(_needed(sample), sys.maxsize)))
+        return event_files.find(paths, int(min(needed, sys.maxsize)))
     except EventFilesError as exc:
         raise _error("file-missing", str(exc), sample.place) from None
 
 
-def _needed(sample: Sample) -> float:
-    return math.inf if sample.events is None else sample.skip + sample.events
+def _needed(plan: Plan, sample: Sample) -> float:
+    """The number of the last event of ``sample`` that the study can read."""
+    return math.inf if sample.events is None else sample.skip + sample.events * plan.blocks
 
 
 def _check_enough(plan: Plan, sample: Sample, files: Sequence[InputFile]) -> None:
@@ -730,12 +732,16 @@ def _check_enough(plan: Plan, sample: Sample, files: Sequence[InputFile]) -> Non
     }
     name = max(least, key=lambda name: least[name])  # something reads each sample of a job
     wanted, who = (
-        (least[name] or 1, name) if sample.events is None else (sample.events, "the study")
+        (least[name] or 1, name)
+        if sample.events is None
+        else (sample.events * plan.blocks, "the study")
     )
     if total - sample.skip < wanted:
         there = max(0, total - sample.skip)
         message = f"the files of {sample.name} hold {there:,} events{after}, "
         message += f"and {who} needs {wanted:,}"
+        if plan.blocks > 1 and sample.events:
+            message += f": {plan.blocks} times {sample.events:,}, as the best are measured again"
         raise _error("events-few", message, sample.place)
 
 
@@ -745,7 +751,7 @@ def _check_apart(plan: Plan, files: Mapping[str, Sequence[InputFile]]) -> Iterat
         first, second = plan.samples[one], plan.samples[other]
         if first.stream is not None and first.stream == second.stream:
             continue
-        mine, theirs = _read(first, files[one]), _read(second, files[other])
+        mine, theirs = _read(plan, first, files[one]), _read(plan, second, files[other])
         for path in mine.keys() & theirs.keys():
             a, b = mine[path], theirs[path]
             if a is None or b is None:
@@ -759,10 +765,12 @@ def _check_apart(plan: Plan, files: Mapping[str, Sequence[InputFile]]) -> Iterat
                 raise _error("events-shared", message, second.place, hint)
 
 
-def _read(sample: Sample, files: Sequence[InputFile]) -> dict[str, tuple[float, float] | None]:
+def _read(
+    plan: Plan, sample: Sample, files: Sequence[InputFile]
+) -> dict[str, tuple[float, float] | None]:
     """The events of each file that ``sample`` reads, from the first to the one after the last;
     ``None`` where it is not known."""
-    low, high = sample.skip, _needed(sample)
+    low, high = sample.skip, _needed(plan, sample)
     found: dict[str, tuple[float, float] | None] = {}
     start: float | None = 0
     for file in files:
@@ -867,10 +875,10 @@ def _check_collection(
 # --- the classes ----------------------------------------------------------------------------------
 
 
-def _check_strategy(plan: Plan, search: Search, own: Own) -> None:
+def _check_strategy(search: Search, own: Own, level: Mapping[str, Domain]) -> None:
     """Ask the strategy for its first candidate."""
     try:
-        proposed(search, own.cls, plan.parameters.levels[0])
+        proposed(search, own.cls, level)
     except Stop:
         message = f"{own.cls.__name__} raised Stop before it proposed anything"
         raise _error("check-failed", message, own.place) from None

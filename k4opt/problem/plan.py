@@ -19,7 +19,7 @@ from how it runs:
   (:mod:`k4opt.record.write`), and its status and message are derived from them
   (:func:`candidate_status`, :func:`candidate_message`).
 
-A task is ``required`` if an objective, a constraint or a binding marked ``required: true`` needs
+A task is ``required`` if an objective, a constraint or an evaluator the criteria require needs
 it: the evaluation that measures what one names, and every task it reads, transitively. Only the
 required tasks decide the candidate's status; every other task is a diagnostic, run and recorded
 like any other, and one that does not succeed is listed (:func:`diagnostics`) but fails nothing.
@@ -322,6 +322,7 @@ def plan_tasks(
     supplied: Collection[TaskId] = (),
     *,
     references: Collection[MetricRef],
+    required: Collection[str] = (),
     parameters: Sequence[Parameter] = (),
     diagnostics: bool = True,
 ) -> Plan:
@@ -337,9 +338,9 @@ def plan_tasks(
     sample ``s`` writes in ``samples/s/<stage>``, an evaluation in
     ``samples/s/evaluators/<binding>``, or in ``evaluators/<binding>`` for one of the candidate.
 
-    The required tasks are the evaluations that measure a metric of ``references``, those of an
-    entry marked ``required``, and every task these read, transitively. Without ``diagnostics``
-    the plan holds the required tasks alone: what no reference and no required entry reads is not
+    The required tasks are the evaluations that measure a metric of ``references``, those of the
+    bindings ``required``, and every task these read, transitively. Without ``diagnostics``
+    the plan holds the required tasks alone: what no reference and no required binding reads is not
     run (:func:`judged_plan`).
     """
     tasks = [Task(GEOMETRY, directory=GEOMETRY.name)]
@@ -378,7 +379,7 @@ def plan_tasks(
             needs = (GEOMETRY, *(reference_task(item) for item in entry.reads))
             tasks.append(Task(task, needs, f"evaluators/{entry.binding}"))
     needed = {evaluator_task(ref.evaluator, ref.sample) for ref in references}
-    needed |= {task for task, entry in planned if entry.required}
+    needed |= {task for task, entry in planned if entry.binding in required}
     for each in reversed(tasks):  # each after its needs, so a need is reached after its readers
         if each.id in needed:
             needed.update(each.needs)
@@ -425,19 +426,26 @@ def judged_plan(
     spec: ProblemSpec, judging: Judging | None = None, supplied: Collection[TaskId] = ()
 ) -> Plan:
     """The tasks of a candidate of ``spec`` evaluated for ``judging`` (standalone by default),
-    with the stages ``supplied`` by the caller. With criteria, what they and the required entries
-    read is required, and every other evaluation of the problem runs too as a diagnostic if the
+    with the stages ``supplied`` by the caller. With criteria, what they name and read is
+    required, and every other evaluation of the problem runs too as a diagnostic if the
     judging has diagnostics, and is not planned otherwise. Without, every evaluation is
     required."""
     criteria, diagnostics = judging or Judging()
     if criteria is None:
-        every = tuple(replace(entry, required=True) for entry in spec.evaluators)
-        return plan_tasks(spec.samples, every, supplied, references=(), parameters=spec.parameters)
+        return plan_tasks(
+            spec.samples,
+            spec.evaluators,
+            supplied,
+            references=(),
+            required=spec.bindings,
+            parameters=spec.parameters,
+        )
     return plan_tasks(
         spec.samples,
         spec.evaluators,
         supplied,
         references=criteria.references,
+        required=criteria.required,
         parameters=spec.parameters,
         diagnostics=diagnostics,
     )

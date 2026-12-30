@@ -17,7 +17,7 @@ from types import TracebackType
 from typing import Any, TextIO
 
 from k4opt.execution import Activity, StageCount
-from k4opt.run.results import OUTCOMES, Line
+from k4opt.run.results import OUTCOMES, Line, named
 from k4opt.terminal import Style, printable, shorten, step_done, width
 from k4opt.workspace import as_given
 
@@ -50,13 +50,14 @@ def gist(message: str) -> str:
 def line_of(line: Line, *, color: bool = False) -> str:
     """One line for a candidate: its values, how it ended, and what was measured or why not."""
     style, outcome = Style(color), line["outcome"]
-    parts = [f"candidate {line['candidate']}:", _paint(style, outcome, f"{outcome:<12}")]
+    parts = [f"candidate {named(line)}:", _paint(style, outcome, f"{outcome:<12}")]
     parts += [
         style.dim(f"{printable(name)}=") + style.cyan(printable(value))
         for name, value in line["values"].items()
     ]
     if "same_as" in line:
-        parts.append(style.dim(f"the same as candidate {line['same_as']}"))
+        same = named({**line, "candidate": line["same_as"]})
+        parts.append(style.dim(f"the same as candidate {same}"))
     elif outcome == "complete":
         numbers, runs = list(_numbers(line)), line["measured"].values()
         parts += [

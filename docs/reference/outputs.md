@@ -11,13 +11,15 @@ runs/cell_size/
 ├── problem.json      what k4opt made of it
 ├── launch.json       the environment it was started in; it goes on in the same one
 ├── software/         what is needed to know the software again
-└── candidates/
-    └── 000001/
-        ├── geometry/                       the changed detector
-        ├── samples/<sample>/simulation/    events, logs of ddsim
-        ├── samples/<sample>/reconstruction/
-        ├── evaluators/<measurement>/       what a class printed (evaluator.log)
-        └── summary.json                    commands, seeds, times, memory, and files that were read
+├── candidates/
+│   └── 000001/
+│       ├── geometry/                       the changed detector
+│       ├── samples/<sample>/simulation/    events, logs of ddsim
+│       ├── samples/<sample>/reconstruction/
+│       ├── evaluators/<measurement>/       what a class printed (evaluator.log)
+│       └── summary.json                    commands, seeds, times, memory, and files that were read
+└── inner/            with a search inside each candidate
+    └── 000001/       what was tried for candidate 1: its own results, proposals and candidates
 ```
 
 Below `simulation/`, `reconstruction/` and the like, each try has a directory of its own in `attempts/`.
@@ -46,6 +48,8 @@ In a search, a line also has:
 | `objectives` | The value of each objective, with its uncertainty, in the order of the study. |
 | `violations` | How far each limit is missed, in its unit; 0 or less where it is met. First the constraints, then the limits of formulas; for a candidate that a formula excludes, only these. `null` where a formula has no value, such as the root of a negative number. |
 | `same_as` | The candidate whose values the strategy proposed again. It was not measured again, so its numbers are there. |
+| `inner` | With a search inside each candidate: the `candidate` that was the best there, which this one measures again, and the `directory` of that search. `null` if none could be used. |
+| `within` | In the results of such a search: the candidate it belongs to. |
 
 `k4opt run --json` also prints `best`, the numbers of the best candidates.
 

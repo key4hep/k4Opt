@@ -389,10 +389,9 @@ def test_unknown_keys_inside_settings_are_allowed(doc: dict[str, Any]) -> None:
 
 
 def test_several_evaluators_keep_their_order_and_own_settings(doc: dict[str, Any]) -> None:
-    doc["evaluators"]["detector.cost"] = {"required": True}
+    doc["evaluators"]["detector.cost"] = {}
     problem = parse_problem(doc)
     first, second = problem.evaluators
-    assert (first.required, second.required) == (False, True)
     assert first.settings == {"collection": "ECalBarrelCollection"} and second.settings == {}
     assert problem.bindings == ("calo.single_particle_shower", "detector.cost")
     assert parse_problem(problem.to_dict()) == problem
@@ -532,32 +531,6 @@ def test_an_objective_must_name_an_evaluator_of_the_problem(
     raw = optimization()["objectives"]
     raw[0]["evaluator"] = evaluator
     refuse(lambda: objectives(doc, raw), message)
-
-
-def test_an_evaluator_may_be_marked_required_and_keeps_it_through_the_normalized_form(
-    doc: dict[str, Any],
-) -> None:
-    data: Any = parse_problem(doc).to_dict()
-    assert parse_problem(doc).evaluators[0].required is False
-    assert "required" not in data["evaluators"]["calo.single_particle_shower"]
-    doc["evaluators"]["calo.single_particle_shower"]["required"] = True
-    problem = parse_problem(doc)
-    assert problem.evaluators[0].required is True
-    data = problem.to_dict()
-    # so in the problem's identity
-    assert data["evaluators"]["calo.single_particle_shower"]["required"] is True
-    assert parse_problem(problem.to_dict()) == problem
-
-
-@pytest.mark.parametrize("value", [False, "yes", 1, None])
-def test_required_takes_true_alone(doc: dict[str, Any], value: object) -> None:
-    doc["evaluators"]["calo.single_particle_shower"]["required"] = value
-    reject(
-        doc,
-        f"evaluators.calo.single_particle_shower.required: must be true, got {value!r}; an "
-        "evaluator that no objective, constraint or required evaluator reads decides nothing "
-        "without it",
-    )
 
 
 def test_an_objective_names_a_binding_not_an_implementation(doc: dict[str, Any]) -> None:

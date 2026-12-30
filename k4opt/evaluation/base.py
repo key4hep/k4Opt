@@ -3,8 +3,6 @@
 An evaluator is a subclass of :class:`Evaluator` with an ``evaluate`` method. What it declares is on
 its class, read without creating it (:mod:`k4opt.evaluation.declaration`):
 
-* ``required = True`` says that a problem should mark it ``required: true``, as for a check whose
-  failure makes a candidate useless; the problem decides, and k4OptHub shows it with the mark;
 * ``events = Events("simulation", hits="SimCalorimeterHit")`` is an input
   (:mod:`k4opt.evaluation.inputs`): ``for event in self.events`` reads the events of a sample, each
   with its collections as attributes (``event.hits``). ``Results`` reads what other evaluators
@@ -196,7 +194,6 @@ class Evaluator:
     are optional, plain data on the class. What it reads are its inputs, and every other attribute
     with a type is a setting."""
 
-    required: ClassVar[bool] = False
     metrics: ClassVar[Mapping[str, str] | None] = None
     artifacts: ClassVar[Sequence[str] | None] = None
 

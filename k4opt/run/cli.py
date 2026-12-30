@@ -25,9 +25,10 @@ from k4opt.plan.check import InputFile
 from k4opt.run.describe import described, offered, offers
 from k4opt.run.files import ignored, named
 from k4opt.run.progress import Progress, told_of
-from k4opt.run.results import OUTCOMES, TABLE, Line, read_results
+from k4opt.run.results import OUTCOMES, TABLE, Line
+from k4opt.run.running import Told, finished
 from k4opt.run.search import best_of, strategy_of
-from k4opt.run.study import Told, is_study, recorded, refuse_changed, refuse_used, run
+from k4opt.run.study import is_study, recorded, refuse_changed, refuse_used, run
 from k4opt.strategy import Strategy
 from k4opt.study import StudyError, json_schema, load
 from k4opt.study.reading import Map
@@ -185,8 +186,8 @@ def cmd_explain(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 def cmd_check(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     plan, cost = _planned(args)
     checked = check(plan)
-    if plan.search is not None:
-        strategy_of(plan.search)  # says if what it needs is missing
+    for search in plan.searches:
+        strategy_of(search)  # says if what it needs is missing
     notes = [*plan.notes, *cost.notes, *checked.notes, *ignored(plan.document)]
     if args.json:
         files = {name: [str(each.path) for each in found] for name, found in checked.files.items()}
@@ -243,13 +244,10 @@ def cmd_run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     for note in checked.notes:
         print(f"k4opt: note: {printable(note)}", file=err)
     screen = err if quiet else out
-    before = 0
-    if args.resume:
-        finished = read_results(output).values()
-        before = sum(not (args.repeat_failed and x["outcome"] == "failed") for x in finished)
+    before = finished(output, cost.inner, args.repeat_failed) if args.resume else 0
     try:
         with Progress(
-            max(cost.candidates - before, 0),
+            max(cost.candidates * (1 + cost.inner) - before, 0),
             screen,
             err,
             bar=interactive(screen),
@@ -297,8 +295,8 @@ def _allowed(args: argparse.Namespace, output: Path) -> Checked:
             f"{document.name} {'may simulate' if plan.search else 'simulates'} {cost.events:,} "
             f"events, more than the {args.max_events:,} of --max-events"
         )
-    if plan.search is not None:
-        strategy_of(plan.search)  # says if what it needs is missing
+    for search in plan.searches:
+        strategy_of(search)  # says if what it needs is missing
     stages = {stage for jobs in plan.jobs.values() for stage in jobs}
     for stage, program in (("simulation", "ddsim"), ("reconstruction", "k4run")):
         if stage in stages and shutil.which(program) is None:

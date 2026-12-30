@@ -101,12 +101,11 @@ def write_problem(
     path: Path,
     doc: dict[str, Any],
     probes: tuple[str, ...] = (),
-    required: bool = True,
     probed: tuple[str, ...] = ("gamma",),
 ) -> Path:
     """The problem ``doc`` on the mini geometry with the samples ``gamma`` and ``pion``, each
     measured by ``test.cell_count``, and the samples ``probed`` by a ``test.worker_probe`` bound
-    as each of ``probes`` (``required`` or a diagnostic): judged by :data:`GAMMA_CELLS`."""
+    as each of ``probes``."""
     doc = copy.deepcopy(doc)
     doc["geometry"] = MINI_COMPACT
     doc["parameters"] = {
@@ -133,7 +132,6 @@ def write_problem(
                 "samples": list(probed),
                 "settings": {"binding": name},
             }
-            | ({"required": True} if required else {})
             for name in probes
         },
     }
@@ -145,7 +143,7 @@ GAMMA_CELLS = Judging(
     Criteria((Objective("test.cell_count", "ecal_barrel.mean_hit_cells", "minimize", "gamma"),))
 )
 """What the sessions of these tests judge a candidate by: the mean hit cells of ``gamma``, so
-that a probe not ``required`` is a diagnostic."""
+that a probe that they do not require is a diagnostic."""
 
 
 @pytest.fixture
@@ -177,10 +175,17 @@ def session_of(problem: Path) -> Iterator[Opener]:
     opened: list[EvaluationSession] = []
 
     def open_(
-        workers: int | str, path: Path = problem, observe: Observation = "none"
+        workers: int | str,
+        path: Path = problem,
+        observe: Observation = "none",
+        required: bool = True,
     ) -> EvaluationSession:
+        classes = classes_of(path)
+        assert GAMMA_CELLS.criteria is not None
+        probes = tuple(name for name in classes if name != "test.cell_count")
+        judging = Judging(replace(GAMMA_CELLS.criteria, required=probes if required else ()))
         session = EvaluationSession.open(
-            path, classes_of(path), judgings=[GAMMA_CELLS], workers=workers, observe=observe
+            path, classes, judgings=[judging], workers=workers, observe=observe
         )
         opened.append(session)
         return session
@@ -884,9 +889,9 @@ def test_a_process_always_killed_from_outside_stops_its_candidate_without_a_reco
     # no verdict without evidence: a task whose every attempt is killed from outside never
     # fails, not even a diagnostic; its candidate stops without a record, for its caller to
     # evaluate again, and the session goes on
-    problem = write_problem(tmp_path / "probe.yaml", doc, ("p",), required=required)
+    problem = write_problem(tmp_path / "probe.yaml", doc, ("p",))
     _kill(monkeypatch, marks, killed, None)
-    session = session_of(2, problem)
+    session = session_of(2, problem, required=required)
     with pytest.raises(UnexplainedLossError, match="attempt 3; the 2 before it lost too") as raised:
         session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert _KILLS[killed][1] in str(raised.value)

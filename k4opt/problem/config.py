@@ -693,11 +693,15 @@ def objective_of(
 def criteria_of(spec: ProblemSpec, data: object, path: str = "criteria") -> Criteria:
     """The criteria a record holds (:meth:`Criteria.to_dict`), each a metric of an evaluation of
     ``spec``. Raises :class:`ProblemConfigError`."""
-    m = _mapping(data, path, ("objectives", "constraints"), ("objectives", "constraints"))
+    keys = ("objectives", "constraints", "required")
+    m = _mapping(data, path, keys, keys)
     objectives = _objectives(m["objectives"], spec, f"{path}.objectives")
     raw = m["constraints"]
     constraints = _constraints(raw, spec, f"{path}.constraints") if raw else ()
-    return Criteria(objectives, constraints)
+    required = tuple(_sequence(m["required"], f"{path}.required"))
+    if unknown := [name for name in required if name not in spec.bindings]:
+        raise _fail(f"{path}.required", f"the problem has no evaluator {unknown[0]!r}")
+    return Criteria(objectives, constraints, required)
 
 
 def _constraints(raw: object, spec: ProblemSpec, at: str = "constraints") -> tuple[Constraint, ...]:

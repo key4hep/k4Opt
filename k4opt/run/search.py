@@ -63,14 +63,15 @@ def _rng(seed: int) -> Any:
 
 
 class Search:
-    """The search of ``plan``, whose proposals are in the directory ``output``."""
+    """The search ``told`` of ``plan``, whose proposals are in ``directory``."""
 
-    def __init__(self, plan: Plan, output: Path) -> None:
-        assert plan.search is not None
-        self.plan, self.told = plan, plan.search
-        self._strategy = strategy_of(self.told)
-        self._path = output / PROPOSALS
-        self._level = plan.parameters.levels[0]
+    def __init__(self, plan: Plan, told: Told, directory: Path) -> None:
+        self.told = told
+        level = plan.searches.index(told)
+        self._seed = [plan.document.data.get("seed"), *["inner"] * level, "strategy"]
+        self._strategy = strategy_of(told)
+        self._path = directory / PROPOSALS
+        self._level = plan.parameters.levels[level]
         self._ranges = ranges_of(self._level)
         self._formulas = Formulas(plan.parameters)
         self._sizes = [each.size for each in self.told.limits] + self._formulas.sizes
@@ -111,7 +112,6 @@ class Search:
         number = len(self.proposed) + 1
         if self.told.trials is not None and number > self.told.trials:
             return None
-        seed = self.plan.document.data.get("seed")
         try:
             chosen = proposed(
                 self.told,
@@ -120,7 +120,7 @@ class Search:
                 [self._trial(line) for line in ended],
                 [Trial(self._numbers(each), "running") for each in sorted(running)],
                 self._sizes,
-                _rng(int(digest([seed, "strategy", number]), 16)),
+                _rng(int(digest([*self._seed, number]), 16)),
             )
         except Stop:
             return None
@@ -158,6 +158,23 @@ class Search:
             tuple(each.get("uncertainty") for each in found),
             tuple(math.inf if each is None else each for each in beyond),
         )
+
+    def winner(self, lines: Iterable[Line]) -> int | None:
+        """The best candidate of ``lines``, by number: if none is within all limits, the one that
+        misses them least, each limit measured by its size. ``None`` if no candidate was measured
+        in full."""
+        lines = list(lines)
+        if best := best_of([each.minimize for each in self.told.objectives], lines):
+            return best[0]
+        missed = {
+            line["candidate"]: sum(
+                max(each, 0) / (size or 1)
+                for each, size in zip(line["violations"], self._sizes, strict=True)
+            )
+            for line in lines
+            if line["outcome"] == "infeasible" and "same_as" not in line
+        }
+        return min(sorted(missed), key=lambda number: missed[number]) if missed else None
 
     def beyond(self, chosen: Mapping[str, Value]) -> list[float | None]:
         """How far a candidate is beyond the limit of each formula; ``None`` where one has no

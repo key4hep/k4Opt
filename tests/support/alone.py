@@ -28,7 +28,7 @@ def evaluate_alone(
 ) -> RunOutcome:
     """The candidate of the ``NAME=VALUE`` strings ``assignments``, with the problem's defaults for
     the rest, evaluated into ``output`` on ``events`` of each sample. ``inputs`` are
-    ``SAMPLE/STAGE=FILE`` strings, ``warn`` is told the warnings and the notice of the session, and
+    ``SAMPLE/STAGE=FILE`` strings, ``warn`` is told the warnings of the session, and
     ``changes`` are options of :meth:`EvaluationSession.open <k4opt.execution.EvaluationSession>`.
     """
     given = dict(each.split("=", 1) for each in inputs) or None
@@ -37,7 +37,7 @@ def evaluate_alone(
         values = parse_candidate(session.spec, assignments)
         complete = with_defaults(session.spec, values, session.defaults, session.unsettled)
         checked, _ = validate_candidate(session.spec, complete)
-        for message in filter(None, (*session.warnings, session.notice())):
+        for message in session.warnings:
             if warn is not None:
                 warn(message)
         outcome = session.evaluate(

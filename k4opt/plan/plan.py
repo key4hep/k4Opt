@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -65,6 +65,29 @@ class Plan:
     search: Search | None
     notes: tuple[str, ...]
 
+    @property
+    def searches(self) -> tuple[Search, ...]:
+        """The search, and the one inside, if there are any."""
+        if self.search is None:
+            return ()
+        return (self.search,) if self.search.inner is None else (self.search, self.search.inner)
+
+    @property
+    def blocks(self) -> int:
+        """How many times the events of a sample are needed, each time others."""
+        return blocks_of(self.search)
+
+    def jobs_of(self, runs: Collection[tuple[str, int]]) -> dict[Point, tuple[Stage, ...]]:
+        """The ``jobs`` for the events that ``runs`` read, each the number of one of a
+        measurement."""
+        which = ((self.measurements[name].cls, self.measurements[name].runs[i]) for name, i in runs)
+        found = _jobs(self.samples, which)
+        return {point: found[point] for point in self.jobs if point in found}
+
+
+def blocks_of(search: Search | None) -> int:
+    return 1 if search is None else 1 + search.uses[-1].after
+
 
 def plan_of(document: Document, most: int = MAX_POINTS) -> Plan:
     """The plan of ``document``, whose samples have at most ``most`` points each. Raises
@@ -92,13 +115,15 @@ def plan_of(document: Document, most: int = MAX_POINTS) -> Plan:
         outputs |= outputs_of(name, cls.k4opt, runs, own, outputs, entries)
         measurements[name] = Measured(name, place, cls, own, settings, runs)
         notes += [*more, *_check_class(measurements[name])]
-    jobs = _jobs(samples, measurements.values())
+    jobs = _jobs(samples, ((each.cls, run) for each in measurements.values() for run in each.runs))
+    search = _search(document.data, outputs, measurements, unknown, parameters, document.root)
     _check_making(document.data, samples, jobs, measurements.values())
     _check_changes(document.data, samples, parameters, jobs)
     if not unknown:
         _check_effects(document.data, parameters, jobs, measurements.values())
         notes += _unused(samples, jobs)
-    check_events(samples, jobs)
+    _check_blocks(samples, jobs, search)
+    check_events(samples, jobs, blocks_of(search))
     notes += _notes(document.data, samples, parameters, jobs, measurements.values())
     return Plan(
         document,
@@ -108,7 +133,7 @@ def plan_of(document: Document, most: int = MAX_POINTS) -> Plan:
         outputs,
         jobs,
         unknown,
-        _search(document.data, outputs, measurements, unknown, parameters, document.root),
+        search,
         tuple(dict.fromkeys(notes)),
     )
 
@@ -260,16 +285,15 @@ def ask(measured: Measured, settings: Mapping[str, Raw]) -> Iterator[str]:
 
 
 def _jobs(
-    samples: Mapping[str, Sample], measurements: Iterable[Measured]
+    samples: Mapping[str, Sample], runs: Iterable[tuple[type[Measurement], Run]]
 ) -> dict[Point, tuple[Stage, ...]]:
     needed: dict[Point, set[str]] = {}
-    for measured in measurements:
-        for run in measured.runs:
-            for name, points in run.inputs.items():
-                part = measured.cls.k4opt.inputs[name]
-                if isinstance(part, Events):
-                    for point in points:
-                        needed.setdefault(point, set()).add(part.stage)
+    for cls, run in runs:
+        for name, points in run.inputs.items():
+            part = cls.k4opt.inputs[name]
+            if isinstance(part, Events):
+                for point in points:
+                    needed.setdefault(point, set()).add(part.stage)
     jobs: dict[Point, tuple[Stage, ...]] = {}
     for point, stages in needed.items():
         source = samples[point.sample].source
@@ -277,6 +301,19 @@ def _jobs(
         again = "reconstruction" in stages and source != "reconstructed"
         jobs[point] = (*simulated, "reconstruction") if again else simulated
     return jobs
+
+
+def _check_blocks(
+    samples: Mapping[str, Sample], jobs: Iterable[Point], search: Search | None
+) -> None:
+    """Raise if a search leaves no other events to measure what it selected."""
+    for name in dict.fromkeys(point.sample for point in jobs) if blocks_of(search) > 1 else ():
+        if samples[name].events is None:
+            message = f"the best candidate of inner is measured again on new events, and {name} "
+            hint = "events_per_point:, at the top or in the sample; the new ones are those after"
+            raise _error(
+                "key-missing", f"{message}reads all of its files", samples[name].place, hint
+            )
 
 
 def _stages(jobs: Mapping[Point, tuple[Stage, ...]]) -> dict[str, tuple[Stage, ...]]:

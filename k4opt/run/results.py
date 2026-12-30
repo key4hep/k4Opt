@@ -33,6 +33,12 @@ type Line = dict[str, Any]
 ``measured``, each run of a measurement with its ``key`` and ``metrics``."""
 
 
+def named(line: Line) -> str:
+    """The number of a candidate: ``3``, or ``3.2`` for the second one of the search inside it."""
+    number = str(line["candidate"])
+    return f"{line['within']}.{number}" if "within" in line else number
+
+
 class ResultsError(K4OptError):
     """The results of a study cannot be read or written."""
 

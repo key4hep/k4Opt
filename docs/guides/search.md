@@ -101,6 +101,47 @@ design should no longer change towards the end. To go on, raise `trials` in the 
 What was measured counts. Anything else that you change, such as a limit or the number of events, makes it another
 study, with another `--output`.
 
+## Tune each design
+
+A design is judged fairly only if the rest is tuned for it. Pandora's threshold that suits small cells may not suit large
+ones. `inner` is a search inside each design: it finds the best threshold for this cell size, and the outer search
+compares the cell sizes at their best.
+
+```yaml title="studies/tuned_cells.yaml"
+--8<-- "examples/workspace/studies/tuned_cells.yaml"
+```
+
+With `--workers 4` it took 19 minutes on lxplus, for 8 simulations and 16 reconstructions. The share of pions of which
+Pandora found both photons:
+
+| Cell size | Best threshold | On the events that chose it | On new events | Channels of the barrel |
+| --- | --- | --- | --- | --- |
+| 4 mm | 1 MIP | 0.750 ± 0.031 | 0.712 ± 0.033 | 149 million |
+| **6 mm** | **0.5 MIP** | **0.526 ± 0.036** | **0.508 ± 0.036** | **66 million** |
+| 8 mm | 0.5 MIP | 0.182 ± 0.028 | 0.183 ± 0.028 | 37 million |
+| 10 mm | 2 MIP | 0.099 ± 0.022 | 0.073 ± 0.019 | 24 million |
+
+Cells of 6 mm are the largest that meet 0.4. The line of each threshold is reported as it ends, as `candidate 2.1`, the
+first threshold for candidate 2:
+
+```text
+candidate 2.1:  complete      cell_size=6 mm  mip_threshold=0.5  separation.resolved=0.526 ± 0.036  readout.channels=6.63435e+07
+candidate 2.2:  complete      cell_size=6 mm  mip_threshold=1  separation.resolved=0.490 ± 0.036  readout.channels=6.63435e+07
+candidate 2.3:  complete      cell_size=6 mm  mip_threshold=2  separation.resolved=0.443 ± 0.036  readout.channels=6.63435e+07
+candidate 2:  complete      cell_size=6 mm  mip_threshold=0.5  readout.channels=6.63435e+07  separation.resolved=0.508 ± 0.036
+```
+
+- For each cell size, the thresholds are compared on the same events. The best one is then measured again on new events,
+  and only this result counts for the outer search.
+- `inner` has one objective, which may be another than that of the outer search. A constraint of `inner` holds for the
+  design too.
+- If no threshold meets the constraints, the one that misses them least goes on. If none can be measured, the design
+  ends as they did.
+- All that was tried for candidate 3 is in `inner/000003`, with a `results.csv` of its own.
+- Parameters of the detector belong to the outer search, those of the reconstruction and the measurement to `inner`: a
+  simulation then serves all that is tried inside. `k4opt explain` says what it costs.
+- Samples from files need `events_per_point`. The new events are those that follow in the files.
+
 ## Write your own strategy
 
 A strategy is a Python class that looks at the results so far and proposes the next design. This one measures the center

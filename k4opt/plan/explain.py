@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import cast
 
@@ -30,14 +31,19 @@ def explain(plan: Plan, cost: Cost) -> str:
         many = f"scan of {_count(cost.candidates, 'candidate')}"
     if plan.search is not None:
         many = f"search, at most {_count(cost.candidates, 'candidate')}"
+        if cost.inner:
+            many += f", each the best of at most {cost.inner:,}"
     parts = [f"{document.name}: {many}" + (f"\n{title}" if title else "")]
     each = "Measured for each candidate" if several else "Measured"
     parts += [
         _part("Detector", _detector(plan)),
         _part("Events", _table(_events(plan))),
         _part(each, _measured(plan)),
-        _part("Varied", _table(_varied(plan))),
-        _part("Decides", _table(_decides(plan.search))),
+        *(
+            _part(title, _table(rows))
+            for search, level in itertools.zip_longest(plan.searches, plan.parameters.levels)
+            for title, rows in _searched(plan, search, level, inside=search is not plan.search)
+        ),
         _part("Fixed", _table(_fixed(plan))),
         _part("Replaced", (_replaced(replaced) for replaced in document.replaced)),
         _part("Not known here", (f"{name}: {why}" for name, why in plan.unknown.items())),
@@ -154,11 +160,18 @@ def _and(names: Sequence[str]) -> str:
     return " and ".join(filter(None, (", ".join(names[:-1]), *names[-1:])))
 
 
-def _varied(plan: Plan) -> Iterator[tuple[str, str, str]]:
-    for level in plan.parameters.levels:
-        for name, domain in level.items():
-            values = str(domain) if isinstance(domain, Interval) else "; ".join(map(_text, domain))
-            yield name, values, ", ".join(map(str, plan.parameters.reached(name)))
+def _searched(
+    plan: Plan, search: Search | None, level: Mapping[str, Domain], *, inside: bool
+) -> Iterator[tuple[str, Iterable[Sequence[str]]]]:
+    of = " inside each candidate" * inside
+    yield f"Varied{of}", _varied(plan, level)
+    yield f"Decides{of}", _decides(search)
+
+
+def _varied(plan: Plan, level: Mapping[str, Domain]) -> Iterator[tuple[str, str, str]]:
+    for name, domain in level.items():
+        values = str(domain) if isinstance(domain, Interval) else "; ".join(map(_text, domain))
+        yield name, values, ", ".join(map(str, plan.parameters.reached(name)))
 
 
 def _decides(search: Search | None) -> Iterator[tuple[str, str]]:
@@ -256,6 +269,7 @@ def explained(plan: Plan, cost: Cost) -> dict[str, Json]:
         "notes": (*plan.notes, *cost.notes),
         "cost": {
             "candidates": cost.candidates,
+            "inner": cost.inner,
             "impossible": cost.impossible,
             "points": cost.points,
             "simulations": cost.simulations,
@@ -341,6 +355,7 @@ def explained_search(search: Search | None) -> Json:
             }
             for each in search.limits
         ),
+        "inner": explained_search(search.inner),
     }
 
 

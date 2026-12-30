@@ -285,9 +285,7 @@ class EvaluatorSpec:
     ``collections`` names the collection of that stage's file for each role the evaluator declares;
     ``settings`` is owned by that evaluator's contract. A combined evaluator reads no stage either,
     but ``roles``: the items each of its roles reads, by role, in the order the problem gives them.
-    ``required`` makes the candidate's status depend on each of its evaluations, as on one an
-    objective or a constraint names; an evaluation that none of them needs is a diagnostic, recorded
-    but not deciding the status. ``timeout`` is how many seconds each of its evaluations may take,
+    ``timeout`` is how many seconds each of its evaluations may take,
     its instance's creation included (``None``: the problem's ``timeout``, if any): one that takes
     longer is stopped, and fails.
     """
@@ -298,7 +296,6 @@ class EvaluatorSpec:
     collections: Mapping[str, str] = field(default_factory=lambda: FrozenMap({}))
     samples: tuple[str, ...] = ()
     roles: Mapping[str, tuple[Reference, ...]] = field(default_factory=lambda: FrozenMap({}))
-    required: bool = False
     timeout: Number | None = None
     implementation: str | None = None
 
@@ -334,8 +331,6 @@ class EvaluatorSpec:
             }
         if self.settings:
             data["settings"] = thaw(self.settings)
-        if self.required:
-            data["required"] = True
         if self.timeout is not None:
             data["timeout"] = self.timeout
         return data
@@ -596,13 +591,15 @@ class Constraint:
 @dataclass(frozen=True, slots=True)
 class Criteria:
     """How an evaluation of a candidate is judged: the ``objectives`` it is scored by and the
-    ``constraints`` its feasibility is judged by, each a metric of an evaluation of a problem.
-    A study's (:mod:`k4opt.run`), never the problem's: the problem says what is
-    measured, a study what is optimized of it. Without objectives and constraints, an evaluation
-    is judged by those the problem marks as required alone."""
+    ``constraints`` its feasibility is judged by, each a metric of an evaluation of a problem, and
+    the evaluators, by binding, that are ``required`` to succeed besides those that measure these.
+    An evaluation that none of them needs is a diagnostic, recorded but not deciding the status.
+    A study's (:mod:`k4opt.run`), never the problem's: the problem says what is measured, a study
+    what is optimized of it."""
 
     objectives: tuple[Objective, ...]
     constraints: tuple[Constraint, ...] = ()
+    required: tuple[str, ...] = ()
 
     @property
     def references(self) -> tuple[MetricRef, ...]:
@@ -615,6 +612,7 @@ class Criteria:
         return {
             "objectives": [objective.to_dict() for objective in self.objectives],
             "constraints": [constraint.to_dict() for constraint in self.constraints],
+            "required": list(self.required),
         }
 
 
