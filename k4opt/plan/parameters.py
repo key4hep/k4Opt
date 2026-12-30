@@ -1,0 +1,520 @@
+"""The parameters of a study: what they change, their units and limits, and what is varied.
+
+A parameter that nothing varies and that has no value changes nothing: what stands at its places
+stays. So does one whose formula uses only such parameters.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field
+from typing import Literal, cast, get_args
+
+from k4opt.plan.formula import Formula, FormulaError, formula_of
+from k4opt.study.document import Document
+from k4opt.study.errors import Code, Place, StudyError
+from k4opt.study.reading import List, Map, Raw
+from k4opt.study.samples import BEAM, Sample, check_free
+from k4opt.study.schema import near, shown
+from k4opt.study.values import NUMBER, Interval, Quantity, Value, value_of
+
+type Domain = tuple[Value, ...] | Interval
+"""What a parameter is varied over: these values, or all in an interval, with or without a step."""
+
+type Kind = Literal["geometry", "simulation", "reconstruction", "measurements"]
+
+_KINDS = get_args(Kind.__value__)
+
+
+@dataclass(frozen=True, slots=True)
+class Target:
+    """A place that a parameter sets: the ``option`` of the geometry, of a stage (for all samples
+    or for ``of`` alone) or of the measurement ``of``. ``unit``: it takes a bare number in it."""
+
+    kind: Kind
+    of: str | None
+    option: str
+    unit: str | None
+    place: Place = field(compare=False)
+
+    def __str__(self) -> str:
+        if self.kind == "measurements":
+            return f"measurements.{self.of}.{self.option}"
+        return f"{f'samples.{self.of}.' if self.of else ''}{self.kind}.{self.option}"
+
+    def meets(self, other: Target) -> bool:
+        """Whether both set the same thing: an entry of a map property is part of it."""
+        same = (self.kind, self.of) == (other.kind, other.of)
+        return same and _overlap(self.option, other.option)
+
+
+@dataclass(frozen=True, slots=True)
+class Parameter:
+    """One parameter. ``unit`` is the base unit of its quantities, ``None`` if it has texts or
+    booleans. ``varied`` if a scan or a search gives its values, and ``moves`` if they differ from
+    one candidate to the next, which a formula can cause as well."""
+
+    name: str
+    place: Place
+    title: str
+    unit: str | None
+    targets: tuple[Target, ...]
+    min: Quantity | None
+    max: Quantity | None
+    value: Value | None
+    formula: Formula | None
+    varied: bool = False
+    moves: bool = False
+
+    def beyond(self, value: Value) -> str | None:
+        """The limit that ``value`` does not keep, in words."""
+        if isinstance(value, Quantity):
+            if self.min is not None and value.value < self.min.value:
+                return f"below its min, {self.min}"
+            if self.max is not None and value.value > self.max.value:
+                return f"above its max, {self.max}"
+        return None
+
+
+@dataclass(frozen=True, slots=True)
+class Parameters:
+    """All parameters by name, each after those its formula uses, and what is varied: one mapping
+    for a scan or a search, a second for the search inside each candidate."""
+
+    each: Mapping[str, Parameter]
+    levels: tuple[Mapping[str, Domain], ...]
+
+    def values(self, chosen: Mapping[str, Value]) -> tuple[dict[str, Value], dict[str, str]]:
+        """What each parameter is if those that are varied are ``chosen``, and why a candidate with
+        these values cannot be built, by the parameter that says so."""
+        values: dict[str, Value] = {}
+        broken: dict[str, str] = {}
+        for name, parameter in self.each.items():
+            value = chosen.get(name, parameter.value)
+            if (formula := parameter.formula) is not None:
+                used = {n: v for n in formula.names if isinstance(v := values.get(n), Quantity)}
+                if len(used) < len(formula.names):
+                    continue
+                assert parameter.unit is not None
+                try:
+                    value = formula.value(used, parameter.unit)
+                except FormulaError as exc:
+                    broken[name] = str(exc)
+                    continue
+            if value is None:
+                continue
+            values[name] = value
+            if limit := parameter.beyond(value):
+                broken[name] = f"{name} is {value}, {limit}"
+        return values, broken
+
+
+def parameters_of(document: Document, samples: Mapping[str, Sample]) -> Parameters:
+    """The parameters of ``document``, whose samples are ``samples``."""
+    data = document.data
+    given = _section(data, "parameters")
+    blocks = _blocks(data)
+    levels = _levels(blocks, given, "scan" in data)
+    reading = _Reading(given, levels, blocks)
+    each = {name: reading.parameter(name) for name in reading.order()}
+    _check_used(each, blocks)
+    _check_places(data, each)
+    if document.problem is not None:
+        _check_problem(document.problem, each)
+    result = Parameters(each, levels)
+    fixed = {n: p.value for n, p in each.items() if p.value is not None and not p.varied}
+    for name, message in result.values(fixed)[1].items():
+        raise _error("value-outside", message, each[name].place)
+    return result
+
+
+def _error(code: Code, message: str, place: Place, hint: str | None = None) -> StudyError:
+    return StudyError(code, message, place, hint)
+
+
+def _section(data: Raw, *keys: str) -> Map:
+    """The mapping that ``keys`` lead to, empty if there is none."""
+    for key in keys:
+        data = data.get(key) if isinstance(data, Map) else None
+    return data if isinstance(data, Map) else Map()
+
+
+# --- what is varied -------------------------------------------------------------------------------
+
+
+def _blocks(data: Map) -> list[Map]:
+    """Where a study varies parameters: its scan, or its search and the one inside."""
+    if "scan" in data:
+        return [_section(data, "scan")]
+    search = _section(data, "optimize")
+    inner = [_section(search, "inner")] if "inner" in search else []
+    return [_section(level, "parameters") for level in (search, *inner) if level]
+
+
+def _levels(blocks: list[Map], given: Map, scan: bool) -> tuple[dict[str, Domain], ...]:
+    levels: list[dict[str, Domain]] = []
+    for block in blocks:
+        level: dict[str, Domain] = {}
+        for name, raw in block.items():
+            place = block.places[name]
+            if name not in given:
+                hint = near(name, given)
+                raise _error("parameter-invalid", f"there is no parameter {name}", place, hint)
+            if any(name in other for other in levels):
+                message = f"{name} is varied in the search and in the one inside it"
+                raise _error("parameter-invalid", message, place)
+            domain = _domain(raw, place)
+            if scan and isinstance(domain, Interval):
+                if domain.step is None:
+                    message = f"a scan needs values of {name}, got {domain}"
+                    raise _error("parameter-invalid", message, place, "give a list, or add step:")
+                domain = domain.values()
+            level[name] = domain
+        levels.append(level)
+    return tuple(levels)
+
+
+def _domain(raw: Raw, place: Place) -> Domain:
+    if not isinstance(raw, List):
+        value = value_of(raw, place)
+        assert isinstance(value, Interval)  # by the shape of the file
+        return value
+    values: dict[Value, None] = {}
+    for item, at in zip(raw, raw.places, strict=True):
+        value = value_of(item, at)
+        if value in values:
+            raise _error("value-invalid", f"{shown(item)} is given twice", at)
+        values[value] = None
+    return tuple(values)
+
+
+# --- the parameters themselves --------------------------------------------------------------------
+
+
+class _Reading:
+    """Reads the parameters, each after those that its formula uses."""
+
+    def __init__(
+        self, given: Map, levels: tuple[dict[str, Domain], ...], blocks: list[Map]
+    ) -> None:
+        self.given, self.blocks = given, blocks
+        self.domains = {name: domain for level in levels for name, domain in level.items()}
+        self.done: dict[str, Parameter] = {}
+        self.formulas: dict[str, Formula] = {}
+        for name, entry in given.items():
+            text = _section(given, name).get("formula")
+            if isinstance(text, str):
+                assert isinstance(entry, Map)
+                self.formulas[name] = formula_of(text, entry.places["formula"])
+        if "sqrt" in given:
+            message = "sqrt is the root in a formula: give the parameter another name"
+            raise _error("name-invalid", message, given.places["sqrt"])
+
+    def order(self) -> Iterator[str]:
+        """All names, those that a formula uses before the parameter that it gives."""
+        done = set[str]()
+
+        def visit(name: str, chain: tuple[str, ...]) -> Iterator[str]:
+            if name in chain:
+                loop = " > ".join([*chain[chain.index(name) :], name])
+                message = f"parameters follow from each other: {loop}"
+                raise _error("formula-invalid", message, self.formulas[name].place)
+            if name in done:
+                return
+            for used in self.formulas[name].names if name in self.formulas else ():
+                if used not in self.given:
+                    at, hint = self.formulas[name].place, near(used, self.given)
+                    message = f"the formula of {name} uses {used}, which is no parameter"
+                    raise _error("formula-invalid", message, at, hint)
+                yield from visit(used, (*chain, name))
+            done.add(name)
+            yield name
+
+        for name in self.given:
+            yield from visit(name, ())
+
+    def parameter(self, name: str) -> Parameter:
+        entry, place = _section(self.given, name), self.given.places[name]
+        formula, varied = self.formulas.get(name), name in self.domains
+        given = {
+            key: (value_of(entry[key], entry.places[key]), entry.places[key])
+            for key in ("value", "min", "max")
+            if key in entry
+        }
+        if formula is not None:
+            self._check_formula(name, formula, entry, varied)
+        unit, written = self._unit(name, formula, given)
+        ends = {key: value for key, (value, _) in given.items()}
+        for key in ("min", "max"):
+            if key in ends and not isinstance(ends[key], Quantity):
+                message = f"{name} has a {key}, but its values are no quantities"
+                raise _error("value-invalid", message, given[key][1])
+        low, high = (cast(Quantity | None, ends.get(key)) for key in ("min", "max"))
+        if low is not None and high is not None and low.value > high.value:
+            message = f"max of {name}, {high}, is below its min, {low}"
+            raise _error("value-outside", message, given["max"][1])
+        used = [self.done[each] for each in formula.names] if formula else []
+        parameter = Parameter(
+            name=name,
+            place=place,
+            title=str(entry.get("title", name)),
+            unit=unit,
+            targets=tuple(_targets(name, entry, unit is not None and written != NUMBER)),
+            min=low,
+            max=high,
+            value=ends.get("value"),
+            formula=formula,
+            varied=varied,
+            moves=varied or any(each.moves for each in used),
+        )
+        for value, at in self._values(name, given):
+            if limit := parameter.beyond(value):
+                raise _error("value-outside", f"{name}: {value} is {limit}", at)
+        self.done[name] = parameter
+        return parameter
+
+    def _values(
+        self, name: str, given: Mapping[str, tuple[Value, Place]]
+    ) -> Iterator[tuple[Value, Place]]:
+        """The values that the study gives ``name``: its own, and those it is varied over."""
+        if "value" in given:
+            yield given["value"]
+        for block in self.blocks:
+            if name in block:
+                domain = self.domains[name]
+                ends = (domain.min, domain.max) if isinstance(domain, Interval) else domain
+                yield from ((value, block.places[name]) for value in ends)
+
+    def _unit(
+        self,
+        name: str,
+        formula: Formula | None,
+        given: Mapping[str, tuple[Value, Place]],
+    ) -> tuple[str | None, str]:
+        """The base unit of ``name``, and the first unit it is written in."""
+        found = list(self._values(name, given))
+        found += [each for key, each in given.items() if key != "value"]
+        if formula is not None:
+            units = {}
+            for used in formula.names:
+                if (unit := self.done[used].unit) is None:
+                    message = f"{used} is no quantity, so no formula can use it"
+                    raise _error("formula-invalid", message, formula.place)
+                units[used] = unit
+            unit = formula.unit(units)
+            for value, at in found:
+                if not isinstance(value, Quantity) or value.unit != unit:
+                    of = "has no unit" if unit == NUMBER else f"is in {unit}"
+                    raise _error("unit-wrong", f"{name} {of} by its formula, got {value}", at)
+            return unit, unit
+        if not found:
+            return NUMBER, NUMBER
+        first = found[0][0]
+        for value, at in found:
+            if _kind(value) != _kind(first):
+                message = f"{name} is {_kind(first)} in one place, and {_kind(value)} here"
+                raise _error("unit-wrong", f"{message}: {_plain(value)}", at)
+        return (first.unit, first.written) if isinstance(first, Quantity) else (None, NUMBER)
+
+    def _check_formula(self, name: str, formula: Formula, entry: Map, varied: bool) -> None:
+        if not formula.names:
+            hint = f"value: {formula.text}"
+            message = f"the formula of {name} uses no parameter"
+            raise _error("formula-invalid", message, formula.place, hint)
+        if "value" in entry:
+            message = f"{name} has a value and a formula"
+            raise _error("parameter-invalid", message, entry.places["value"])
+        if varied:
+            block = next(block for block in self.blocks if name in block)
+            message = f"{name} follows from its formula"
+            hint = f"vary {', '.join(formula.names)}"
+            raise _error("parameter-invalid", message, block.places[name], hint)
+        known = {each: _is_known(self.done[each], self.done) for each in formula.names}
+        if any(known.values()) and not all(known.values()):
+            missing = next(each for each in formula.names if not known[each])
+            message = f"the formula of {name} uses {missing}, which has no value here"
+            at = self.done[missing].place
+            raise _error("parameter-invalid", message, at, f"give {missing} a value:, or vary it")
+
+
+def _is_known(parameter: Parameter, others: Mapping[str, Parameter]) -> bool:
+    """Whether every candidate has a value of ``parameter``; otherwise its places stay as they
+    are."""
+    if parameter.formula is not None:
+        return any(_is_known(others[name], others) for name in parameter.formula.names)
+    return parameter.varied or parameter.value is not None
+
+
+def _kind(value: Value) -> str:
+    match value:
+        case bool():
+            return "true or false"
+        case str():
+            return "a text"
+        case Quantity() | Interval():
+            written = (value if isinstance(value, Quantity) else value.min).written
+            if value.unit == NUMBER:
+                return "in %" if written == "%" else "without a unit"
+            return f"in {value.unit}"
+
+
+def _plain(value: Value) -> str:
+    return str(value).lower() if isinstance(value, bool) else str(value)
+
+
+# --- where they go --------------------------------------------------------------------------------
+
+
+def _targets(name: str, entry: Map, has_unit: bool) -> Iterator[Target]:
+    if "sets" not in entry:
+        return
+    raw, at = entry["sets"], entry.places["sets"]
+    for item, place in zip(raw, raw.places, strict=True) if isinstance(raw, List) else [(raw, at)]:
+        for text, unit, where in (
+            [(key, str(unit), item.places[key]) for key, unit in item.items()]
+            if isinstance(item, Map)
+            else [(str(item), None, place)]
+        ):
+            target = _target(name, text, unit, where)
+            if target.kind == "reconstruction" and unit is None and has_unit:
+                message = f"{text} takes a bare number, so say in which unit"
+                hint = f"sets: {{{_quoted(text)}: mm}}, with the unit that the algorithm expects"
+                raise _error("unit-missing", message, where, hint)
+            yield target
+
+
+def _target(name: str, text: str, unit: str | None, place: Place) -> Target:
+    kind, _, option = text.partition(".")
+    of = None
+    if kind in ("samples", "measurements"):
+        of, _, option = option.partition(".")
+    if kind == "samples":
+        kind, _, option = option.partition(".")
+        if kind and kind not in ("simulation", "reconstruction"):
+            message = f"{name} would change which events are asked for: {text}"
+            raise _error("place-invalid", message, place, f"list the values in the sample {of}")
+    if kind not in _KINDS or not option or of == "":
+        hint = (
+            "geometry.CONSTANT, simulation.OPTION, reconstruction.ALGORITHM.PROPERTY, "
+            "samples.NAME.simulation.OPTION or measurements.NAME.SETTING"
+        )
+        raise _error("place-invalid", f"{text} is no place that a parameter can set", place, hint)
+    if option.startswith("with."):
+        hint = f"write {text.replace('.with.', '.', 1)}"
+        raise _error("place-invalid", f"{text}: with is not part of a place", place, hint)
+    if kind == "simulation":
+        if option in BEAM:
+            message = f"{name} would change which events are asked for: {text}"
+            raise _error("place-invalid", message, place)
+        check_free(option, place)
+    return Target(cast(Kind, kind), of, option, unit, place)
+
+
+def _quoted(text: str) -> str:
+    return f"'{text}'" if re.search(r"[\[\]{},]", text) else text
+
+
+def _overlap(one: str, other: str) -> bool:
+    return one == other or one.startswith(f"{other}[") or other.startswith(f"{one}[")
+
+
+def _check_used(each: Mapping[str, Parameter], blocks: list[Map]) -> None:
+    """Raise for a parameter that is varied and changes nothing."""
+    for name, parameter in each.items():
+        if not parameter.varied:
+            continue
+        reached = {name}
+        for other in each.values():  # those that a formula uses come first
+            if other.formula is not None and reached & set(other.formula.names):
+                reached.add(other.name)
+        if not any(each[other].targets for other in reached):
+            place = next(block.places[name] for block in blocks if name in block)
+            message = f"{name} is varied, but sets nothing, and no formula uses it for what is set"
+            raise _error("parameter-invalid", message, place, f"add sets: to {name}")
+
+
+def _check_places(data: Map, each: Mapping[str, Parameter]) -> None:
+    """Raise for a place that is given twice, does not exist, or is hidden by a sample's own."""
+    samples = _section(data, "samples")
+    seen: list[tuple[Target, str]] = []
+    for name, parameter in each.items():
+        known = _is_known(parameter, each)
+        for target in parameter.targets:
+            if target.of is not None:
+                section = "measurements" if target.kind == "measurements" else "samples"
+                if target.of not in (there := _section(data, section)):
+                    what = f"there is no {section.removesuffix('s')} {target.of}"
+                    raise _error("reference-unknown", what, target.place, near(target.of, there))
+            for other, owner in seen:
+                if target.meets(other):
+                    both = f"{owner} and {name} both set {target}"
+                    message = both if owner != name else f"{name} sets {target} twice"
+                    raise _error("place-shared", message, target.place)
+            seen.append((target, name))
+            options = _options(data, target)
+            if known and not parameter.varied and target.option in options:
+                message = f"{target} is given here, and by the parameter {name}"
+                at = options.places[target.option]
+                raise _error("place-shared", message, at, "give it once")
+    for target, name in seen:
+        if not each[name].moves or target.of is not None or target.kind == "geometry":
+            continue
+        for sample in samples:
+            own = _section(samples, sample, target.kind)
+            message = f"{name} does not reach the sample {sample}"
+            for option in _section(own, "with"):
+                if _overlap(option, target.option):
+                    at = _section(own, "with").places[option]
+                    raise _error("place-shared", f"{message}, which sets {target} itself", at)
+            for other, owner in seen:
+                if (
+                    other.of == sample
+                    and other.kind == target.kind
+                    and target.option == other.option
+                ):
+                    raise _error("place-shared", f"{message}, where {owner} sets it", other.place)
+            use = own.get("use")
+            if use is not None and use != _section(data, target.kind).get("use"):
+                hint = f"name the samples it is for: samples.NAME.{target}"
+                message += ", which has a reconstruction of its own"
+                raise _error("place-invalid", message, target.place, hint)
+
+
+def _options(data: Map, target: Target) -> Map:
+    """What the study writes itself where ``target`` is."""
+    if target.kind == "measurements":
+        return _section(data, "measurements", str(target.of), "with")
+    if target.of is not None:
+        return _section(data, "samples", target.of, target.kind, "with")
+    return _section(data, target.kind, "with")
+
+
+# --- a study of a problem -------------------------------------------------------------------------
+
+
+def _check_problem(problem: Map, each: Mapping[str, Parameter]) -> None:
+    """Raise if a parameter of the study changes what the problem says, or changes the detector or
+    its reconstruction for every candidate alike: that would be another problem."""
+    theirs = _section(problem, "parameters")
+    for name, parameter in each.items():
+        if name in theirs or not _is_known(parameter, each):
+            continue
+        for target in parameter.targets:
+            if target.of is not None:
+                section = "measurements" if target.kind == "measurements" else "samples"
+                if target.of not in _section(problem, section):
+                    continue  # the study's own
+                message = f"{target} belongs to the problem"
+            elif target.kind == "simulation":
+                message = f"{target} changes the samples of the problem"
+            elif any(_overlap(target.option, key) for key in _options(problem, target)):
+                message = f"{target} is fixed by the problem"
+            elif not parameter.moves:
+                message = f"{name} changes {target} in every candidate, which changes the problem"
+                hint = f"to judge a changed {target.kind}, scan it: scan: {{{name}: [...]}}"
+                raise _error("problem-fixed", message, target.place, hint)
+            else:
+                continue
+            hint = "to ask another question, include: the file instead of naming it as the problem"
+            raise _error("problem-fixed", message, target.place, hint)

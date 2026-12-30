@@ -38,6 +38,11 @@ Code = Literal[
     "points-ambiguous",  # several points where one is needed
     "points-mixed",  # points that cannot be combined
     "points-unmatched",  # an input without the points that go with the leading one
+    "parameter-invalid",  # a parameter that says too little, too much, or changes nothing
+    "place-invalid",  # what no parameter can change
+    "place-shared",  # a place that is given twice
+    "formula-invalid",
+    "value-outside",  # beyond the limits of the parameter
 ]
 """The kinds of mistake, by names that stay the same when a message is worded better."""
 

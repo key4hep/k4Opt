@@ -51,7 +51,7 @@ _OF_GUNS = (*_UNITS, "vertex", "distribution")
 _OF_FILES = ("at", "properties", "skip")
 _CONDITIONS = ("particle", "sqrt_s", *_OF_GUNS)
 _BEAM_SPOT = ("vertexOffset", "vertexSigma")
-_BEAM = (*_BEAM_SPOT, CROSSING_ANGLE)
+BEAM = (*_BEAM_SPOT, CROSSING_ANGLE)
 """Options of ddsim that change generated events."""
 # what says it in a study file, for an option that k4Opt gives ddsim itself
 _INSTEAD = (
@@ -352,7 +352,7 @@ def _over(everyone: Map, own: Map) -> Map:
 
 def _simulation(name: str, source: str, study: Map, sample: Map) -> Map:
     everyone = _section(_section(study, "simulation"), "with")
-    for key in _BEAM:
+    for key in BEAM:
         if key in everyone:
             hint = (
                 "for generated events, put it under simulation: of their sample; a gun has vertex:"
@@ -363,7 +363,7 @@ def _simulation(name: str, source: str, study: Map, sample: Map) -> Map:
         return Map()  # they are what they are
     for key, value in options.items():
         at = options.places[key]
-        if key in _BEAM:
+        if key in BEAM:
             if source != "generated":
                 message = f"samples.{name}: {key} changes the events; a gun has vertex:"
                 raise _error("option-refused", message, at)
@@ -374,17 +374,22 @@ def _simulation(name: str, source: str, study: Map, sample: Map) -> Map:
                     message = f"{key} takes four numbers, [x, y, z, t] in mm and ns"
                     raise _error("option-refused", message, at)
                 continue
-        if key.startswith("ui."):
-            message = f"{key} runs commands of Geant4, which can change anything k4Opt sets"
-            raise _error("option-refused", message, at)
-        if key == "skipNEvents" or managed_conflict(f"--{key}"):
-            message = f"{key} is an option that k4Opt sets itself"
-            raise _error("option-refused", message, at, _instead(key))
+        check_free(key, at)
         try:
             option_args({key: "file" if isinstance(value, Map) else cast(Json, value)})
         except DdsimError as exc:
             raise _error("option-refused", str(exc), at) from None
     return options
+
+
+def check_free(key: str, at: Place) -> None:
+    """Raise if a study cannot give ddsim's option ``key``, written at ``at``."""
+    if key.startswith("ui."):
+        message = f"{key} runs commands of Geant4, which can change anything k4Opt sets"
+        raise _error("option-refused", message, at)
+    if key == "skipNEvents" or managed_conflict(f"--{key}"):
+        message = f"{key} is an option that k4Opt sets itself"
+        raise _error("option-refused", message, at, _instead(key))
 
 
 def _instead(key: str) -> str | None:
