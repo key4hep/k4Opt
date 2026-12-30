@@ -100,7 +100,7 @@ def runs_of(
         if key not in given:
             there = samples if isinstance(part, Events) else outputs
             what = "a sample" if isinstance(part, Events) else "a metric, measurement.metric"
-            hint = f"{what}: {_some(there)}" if there else None
+            hint = f"{what}: {some(there)}" if there else None
             raise StudyError("key-missing", f"{name} needs {key}", place, hint)
         inputs[key] = _given(key, part, given[key], given.places[key], samples, outputs)
     lead = inputs.pop(declared.lead or "")
@@ -269,7 +269,7 @@ def _given(
     seen = set[Point]()
     for point in given.points:
         if point in seen:
-            raise given.error("points-mixed", f"{_shown(point)} is given twice to {name}")
+            raise given.error("points-mixed", f"{told(point)} is given twice to {name}")
         seen.add(point)
         _check_axis(given, point)
     return given
@@ -282,11 +282,12 @@ def select(name: str, points: tuple[Point, ...], at: Map) -> tuple[Point, ...]:
         there = {value: None for point in points if (value := _axis(point, axis)) is not None}
         if not there:
             axes = dict.fromkeys(key for p in points for key, _ in (*p.coordinates, *p.properties))
-            raise StudyError("reference-unknown", f"{name} has no {axis}", place, near(axis, axes))
+            hint = near(axis, axes) if axes else "leave out at:"
+            raise StudyError("reference-unknown", f"{name} has no {axis}", place, hint)
         points = tuple(point for point in points if _axis(point, axis) == wanted)
         if not points:
             message = f"{name} has no {axis}: {shown(raw)}"
-            raise StudyError("reference-unknown", message, place, f"it has {_some(there)}")
+            raise StudyError("reference-unknown", message, place, f"it has {some(there)}")
     return points
 
 
@@ -349,7 +350,8 @@ def _belonging(axis: str | None) -> tuple[str, ...]:
     return ("theta", "distribution") if axis == "theta" else (str(axis),)
 
 
-def _shown(point: Point) -> str:
+def told(point: Point) -> str:
+    """``point`` in a message: ``muons at energy: 5 GeV``, without the defaults of a gun."""
     axes = [(axis, value) for axis, value in point.coordinates if value != DEFAULTS.get(axis)]
     return f"{point.sample} at {_at(axes)}" if axes else point.sample
 
@@ -366,7 +368,7 @@ def _text(value: Coordinate | None) -> str:
     return str(value).lower() if isinstance(value, bool) else str(value)
 
 
-def _some(values: Iterable[Coordinate | None]) -> str:
+def some(values: Iterable[Coordinate | None]) -> str:
     """``values`` as far as a message shows them."""
     found = [_text(each) for each in values]
     more = f" and {len(found) - 8} more" if len(found) > 8 else ""
@@ -402,7 +404,7 @@ def _groups(lead: _Given) -> list[tuple[Key, list[Point]]]:
         groups.setdefault(_same(key), (key, []))[1].append(point)
     for _, group in groups.values():
         if along is None and len(group) > 1:
-            message = f"nothing tells {_shown(group[0])} and {_shown(group[1])} apart"
+            message = f"nothing tells {told(group[0])} and {told(group[1])} apart"
             raise lead.error("points-ambiguous", f"{lead.name}: {message}")
     return list(groups.values())
 
@@ -623,14 +625,14 @@ class _Match:
             if not named or {values for _, values in named} == mine:
                 continue
             wrong = next((item for item, values in named if values not in mine), named[0][0])
-            here = _some(
+            here = some(
                 dict.fromkeys(
                     _axis(point, part)
                     for point in points
                     if (_axis(point, axis), _axis(point, part)) in mine
                 )
             )
-            there = _some(dict.fromkeys(value for _, (_, value) in named))
+            there = some(dict.fromkeys(value for _, (_, value) in named))
             verbs = [
                 "combines" if given.part.along == part else "has"
                 for given in (self.lead, self.follower)
@@ -675,7 +677,7 @@ class _Match:
             message += f"{' and '.join(axes[1:]) or 'other axes'}"
         else:
             message = (
-                f"{lead.name} is at {axis}: {_text(mine_)}, and {follower.name} has {_some(there)}"
+                f"{lead.name} is at {axis}: {_text(mine_)}, and {follower.name} has {some(there)}"
             )
         return follower.error("points-unmatched", message, _serves_all([item], self, *axes))
 
@@ -721,12 +723,12 @@ class _Match:
         axis = next(iter(_varied(keys)), self.follower.kind)
         message = f"{self.follower.name} has {len(points)} for each {self.lead.name}, one is needed"
         if axis == self.follower.kind and axis not in keys[0]:
-            there = _some(dict.fromkeys(point.sample for point in points))
+            there = some(dict.fromkeys(point.sample for point in points))
             return self.follower.error("points-ambiguous", message, f"give one of {there}")
         if isinstance(keys[0].get(axis), tuple):  # at: takes no vertex
             hint = "select one with at: {sample: ...}"
         else:
-            there = _some(dict.fromkeys(key.get(axis) for key in keys))
+            there = some(dict.fromkeys(key.get(axis) for key in keys))
             hint = f"select one with at: {{{axis}: ...}}; it has {there}"
         if any(axis in item.every for item in items) and any(
             axis in dict(p.coordinates) for p in self.lead.points
@@ -740,7 +742,7 @@ class _Match:
                 if point in self.used:
                     continue
                 message = (
-                    f"{_shown(point)} is given to {self.follower.name}, "
+                    f"{told(point)} is given to {self.follower.name}, "
                     f"but no {self.lead.name} goes with it"
                 )
                 hint = "leave it out"
@@ -886,4 +888,4 @@ def _sizes(declared: Declared, runs: list[Run]) -> Iterable[str]:
                 axes = [(a, v) for a in run.at.varied if (v := _axis(run.at, a)) is not None]
                 found.append(f"{len(values)} at {_at(axes) or 'no conditions'}")
             what = f"values of {part.along}" if part.along != SAMPLE else "number of samples"
-            yield f"{name} has not the same {what} everywhere: {_some(found)}"
+            yield f"{name} has not the same {what} everywhere: {some(found)}"

@@ -98,7 +98,8 @@ Cost
   4 simulations (4,000 events), 20 reconstructions
 ```
 
-A study without `scan` measures the detector as it is.
+A study without `scan` measures the detector as it is. To let k4opt look for the best values itself, see
+[Search for the best design](search.md).
 
 ## Share parts between studies
 

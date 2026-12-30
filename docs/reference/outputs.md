@@ -6,6 +6,7 @@
 runs/cell_size/
 ├── results.csv       every value, as a table
 ├── results.jsonl     one line for each candidate, with its values and their keys
+├── proposals.jsonl   in a search: what the strategy proposed, in this order
 ├── study.json        the study as it was started, with the content of its files and the list of event files
 ├── problem.json      what k4opt made of it
 ├── launch.json       the environment it was started in; it goes on in the same one
@@ -37,6 +38,15 @@ finished.
 | `events` | The event files, by sample and stage. With `--delete-events` they are gone once nothing needs them. |
 | `directory` | Where its files are, below the directory of the results. |
 | `seconds`, `ended` | How long it took, and when it ended. |
+
+In a search, a line also has:
+
+| Key | Holds |
+| --- | --- |
+| `objectives` | The value of each objective, with its uncertainty, in the order of the study. |
+| `violations` | How far each limit is missed, in its unit; 0 or less where it is met. First the constraints, then the limits of formulas; for a candidate that a formula excludes, only these. `null` where a formula has no value, such as the root of a negative number. |
+
+`k4opt run --json` also prints `best`, the numbers of the best candidates.
 
 ## Exit status
 

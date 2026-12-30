@@ -83,7 +83,7 @@ OPTIMIZE = "optimize: {parameters: {p: [1, 2]}, strategy: grid, objectives: "
         (USE + "with: {a: {at: {energy: 1 GeV}}}}}", "key-missing", 40, "one of sample, metric"),
         (USE + "with: {a: {sampl: b}}}}", "key-unknown", 44, "did you mean sample?"),
         ("parameters: {p: {sets: {geometry.x: inch}}}", "value-invalid", 25, "one of eV"),
-        ("scan: {p: 5 mm}", "value-invalid", 8, "write [5 mm]"),
+        ("scan: {p: 5 mm}", "value-invalid", 8, "write [1 mm, 2 mm, 5 mm]"),
         ("scan: {p: [1]}\noptimize: {}", "keys-exclusive", 1, "scan or optimize, not both"),
         (OPTIMIZE + "{minimize: a.b}}", "value-invalid", 53, "a list, got"),
         (OPTIMIZE + "[a.b]}", "value-invalid", 66, "minimize"),

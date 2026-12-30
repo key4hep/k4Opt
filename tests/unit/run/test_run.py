@@ -113,7 +113,7 @@ def test_another_order_of_a_scan(root: Path, run: Run) -> None:
     lines = run(f"{ONE}{parameters}scan: {{{first}, {then}}}\n")
     assert all(list(line["events"]) for line in lines)
     message = refused(root, f"{ONE}{parameters}scan: {{{then}, {first}}}\n")
-    assert "since it was started: the order of what it scans" in message
+    assert "since it was started: the order of what is varied" in message
 
 
 def test_candidates_that_share_events_name_them(root: Path, run: Run) -> None:
@@ -179,16 +179,6 @@ def test_a_study_beyond_a_limit_does_not_start(root: Path, run: Run) -> None:
     assert "8 candidates" in refused(root, SCAN, "--max-points", 7)
     assert not (root / "runs").exists()
     run(SCAN, "--max-events", 12)
-
-
-def test_a_search_is_refused_before_anything_starts(root: Path) -> None:
-    search = (
-        f"{ONE}parameters:\n  r: {{sets: geometry.{RADIUS}}}\noptimize:\n"
-        "  parameters: {r: {min: 390 mm, max: 410 mm}}\n"
-        "  objectives: [{maximize: hits.count}]\n  strategy: optuna\n  trials: 5\n"
-    )
-    assert refused(root, search).startswith("a search cannot be run yet")
-    assert not (root / "runs").exists()
 
 
 def test_a_directory_with_something_else_is_left_alone(root: Path) -> None:

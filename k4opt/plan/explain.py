@@ -10,6 +10,7 @@ from k4opt.plan.cost import Cost
 from k4opt.plan.inputs import Run
 from k4opt.plan.parameters import Domain, Parameter
 from k4opt.plan.plan import Plan
+from k4opt.plan.search import Limit, Objective, Search, named
 from k4opt.plan.settings import written
 from k4opt.study.document import Replaced
 from k4opt.study.reading import List, Map, Raw
@@ -22,20 +23,25 @@ def explain(plan: Plan, cost: Cost) -> str:
     """What ``plan`` measures, on which events, and what it costs, as text."""
     document = plan.document
     title = document.data.get("title")
-    scan = "scan" in document.data
-    many = f"scan of {_count(cost.candidates, 'candidate')}" if scan else "one evaluation"
+    several = plan.search is not None or "scan" in document.data
+    many = "one evaluation"
+    if several:
+        many = f"scan of {_count(cost.candidates, 'candidate')}"
+    if plan.search is not None:
+        many = f"search, at most {_count(cost.candidates, 'candidate')}"
     parts = [f"{document.name}: {many}" + (f"\n{title}" if title else "")]
-    each = "Measured for each candidate" if scan else "Measured"
+    each = "Measured for each candidate" if several else "Measured"
     parts += [
         _part("Detector", _detector(plan)),
         _part("Events", _table(_events(plan))),
         _part(each, _measured(plan)),
         _part("Varied", _table(_varied(plan))),
+        _part("Decides", _table(_decides(plan.search))),
         _part("Fixed", _table(_fixed(plan))),
         _part("Replaced", (_replaced(replaced) for replaced in document.replaced)),
         _part("Not known here", (f"{name}: {why}" for name, why in plan.unknown.items())),
         _part("Note", [*plan.notes, *cost.notes]),
-        _part("Cost", [_cost(plan, cost)]),
+        _part("Cost" + ", at most" * (plan.search is not None), [_cost(plan, cost)]),
     ]
     return "\n\n".join(filter(None, parts)) + "\n"
 
@@ -154,6 +160,13 @@ def _varied(plan: Plan) -> Iterator[tuple[str, str, str]]:
             yield name, values, ", ".join(map(str, plan.parameters.reached(name)))
 
 
+def _decides(search: Search | None) -> Iterator[tuple[str, str]]:
+    if search is not None:
+        yield "strategy", search.strategy
+        yield from ((each.goal, named(each.point)) for each in search.objectives)
+        yield from ((each.goal, named(each.point)) for each in search.limits)
+
+
 def _fixed(plan: Plan) -> Iterator[tuple[str, str, str]]:
     """The parameters with the same value in all candidates."""
     for name, value in plan.parameters.values({})[0].items():
@@ -202,7 +215,7 @@ def explained(plan: Plan, cost: Cost) -> dict[str, Json]:
     document = plan.document
     return {
         "study": document.name,
-        "kind": "scan" if "scan" in document.data else "evaluation",
+        "kind": "search" if plan.search else "scan" if "scan" in document.data else "evaluation",
         "samples": {
             name: _sample(plan.samples[name], points) for name, points in _used(plan).items()
         },
@@ -225,6 +238,7 @@ def explained(plan: Plan, cost: Cost) -> dict[str, Json]:
             for name, parameter in plan.parameters.each.items()
             if parameter.known
         },
+        "search": explained_search(plan.search),
         "replaced": tuple(
             {
                 "path": each.path,
@@ -298,6 +312,29 @@ def _parameter(parameter: Parameter, plan: Plan) -> Json:
         "varied": None if varied is None else _domain(varied),
         "value": None if parameter.value is None else _coordinate(parameter.value),
         "formula": parameter.formula.text if parameter.formula else None,
+    }
+
+
+def explained_search(search: Search | None) -> Json:
+    """What decides in ``search``, as data."""
+    if search is None:
+        return None
+
+    def of(each: Objective | Limit) -> dict[str, Json]:
+        return {"metric": each.metric, "at": _at(each.point), "unit": each.unit}
+
+    return {
+        "strategy": search.strategy,
+        "trials": search.trials,
+        "objectives": tuple({**of(each), "goal": each.goal} for each in search.objectives),
+        "constraints": tuple(
+            {
+                **of(each),
+                "min": None if each.min is None else float(each.min),
+                "max": None if each.max is None else float(each.max),
+            }
+            for each in search.limits
+        ),
     }
 
 

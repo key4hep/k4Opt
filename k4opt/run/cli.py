@@ -13,6 +13,7 @@ import json
 import os
 import shutil
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -23,10 +24,12 @@ from k4opt.plan import Checked, Cost, Plan, check, cost_of, explain, explained, 
 from k4opt.plan.check import InputFile
 from k4opt.run.describe import described, offered, offers
 from k4opt.run.files import ignored, named
-from k4opt.run.progress import Progress
+from k4opt.run.progress import Progress, told_of
 from k4opt.run.results import OUTCOMES, TABLE, Line, read_results
+from k4opt.run.search import best_of, strategy_of
 from k4opt.run.study import Told, is_study, recorded, refuse_changed, refuse_used, run
 from k4opt.study import StudyError, json_schema, load
+from k4opt.study.reading import Map
 from k4opt.study.samples import MAX_POINTS
 from k4opt.terminal import Style, color, interactive, printable, say_notes
 from k4opt.usercode import load_class
@@ -34,6 +37,9 @@ from k4opt.workspace import copied_from, find_root
 
 RUNS = "runs"
 """Where the results of a study go, in its workspace, if nothing else is said."""
+
+MOST_BEST = 5
+"""So many of the best candidates are listed at the end."""
 
 type Command = Callable[[argparse.Namespace, TextIO, TextIO], int]
 
@@ -66,7 +72,8 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         "run",
         cmd_run,
         "check a study and run it, or go on with it",
-        "Check a study and run it: one detector, or every one of a scan. The same command goes on "
+        "Check a study and run it: one detector, every one of a scan, or a search for the best. "
+        "The same command goes on "
         "with a study that was stopped; what is finished is not repeated.",
     )
     _study(parser)
@@ -89,6 +96,8 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         action="store_true",
         help="measure again what failed when the study ran before",
     )
+    # what the study says now, for one that goes on from its copy; 0: as many as the strategy has
+    parser.add_argument("--trials", type=int, help=argparse.SUPPRESS)
     add_placement(parser, "default 1")
     parser = command(
         "describe",
@@ -175,6 +184,8 @@ def cmd_explain(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 def cmd_check(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     plan, cost = _planned(args)
     checked = check(plan)
+    if plan.search is not None:
+        strategy_of(plan.search.strategy)  # says if what it needs is missing
     notes = [*plan.notes, *cost.notes, *checked.notes, *ignored(plan.document)]
     if args.json:
         files = {name: [str(each.path) for each in found] for name, found in checked.files.items()}
@@ -194,8 +205,21 @@ def cmd_run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     output = Path(os.path.abspath(Path(given).expanduser()))
     args.output = str(output)
     args.resume = is_study(output)
+    goes_on = ""
     if args.resume:  # before it goes on from the copy of what it was started with
-        refuse_changed(recorded(output), load(args.study))
+        document = load(args.study)
+        refuse_changed(recorded(output), document)
+        search = document.data.get("optimize")
+        if isinstance(search, Map):
+            if args.trials is None:  # else this is the copy, which holds the study as it was
+                args.trials = search.get("trials") or 0
+            if args.trials != (then := recorded(output)["search"]["trials"] or 0):
+                now, before_ = (
+                    f"{n} trials" if n else "every combination" for n in (args.trials, then)
+                )
+                more = not args.trials or (then and args.trials > then)
+                verb = "goes on to" if more else "proposes no new candidates after"
+                goes_on = f"k4opt: the search {verb} {now} (it had {before_})"
     else:
         refuse_used(output)
         document = load(args.study)
@@ -208,6 +232,8 @@ def cmd_run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
     where = placed(args, 1, err, check=settled)
     checked = settled()
+    if goes_on:
+        print(goes_on, file=err)
     plan = checked.plan
     cost = cost_of(plan, args.max_points)
     quiet = args.json
@@ -244,27 +270,34 @@ def cmd_run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         if quiet:
             _print({"error": {"code": "stopped", "message": "stopped"}}, out)
         return 1
+    best = (
+        None
+        if plan.search is None
+        else best_of([each.minimize for each in plan.search.objectives], lines)
+    )
     if quiet:
-        _print({"study": plan.document.name, "output": str(output), "candidates": lines}, out)
+        found = {} if best is None else {"best": best}
+        named_ = {"study": plan.document.name, "output": str(output)}
+        _print({**named_, **found, "candidates": lines}, out)
     else:
-        _ended(lines, output, out)
+        _ended(lines, best, output, out)
     return 0 if any(line["outcome"] == "complete" for line in lines) else 1
 
 
 def _allowed(args: argparse.Namespace, output: Path) -> Checked:
     """The study, if it can run and may."""
     document = load(args.study)
-    if "optimize" in document.data:
-        place = document.data.places["optimize"]
-        message = "a search cannot be run yet; k4opt run measures one detector, or a scan"
-        raise StudyError("key-unknown", message, place)
     plan = plan_of(document, args.max_points)
+    if plan.search is not None and args.trials is not None:
+        plan = replace(plan, search=replace(plan.search, trials=args.trials or None))
     cost = cost_of(plan, args.max_points)
     if args.max_events is not None and cost.events > args.max_events:
         raise ConfigError(
-            f"{document.name} simulates {cost.events:,} events, more than the {args.max_events:,} "
-            "of --max-events"
+            f"{document.name} {'may simulate' if plan.search else 'simulates'} {cost.events:,} "
+            f"events, more than the {args.max_events:,} of --max-events"
         )
+    if plan.search is not None:
+        strategy_of(plan.search.strategy)  # says if what it needs is missing
     stages = {stage for jobs in plan.jobs.values() for stage in jobs}
     for stage, program in (("simulation", "ddsim"), ("reconstruction", "k4run")):
         if stage in stages and shutil.which(program) is None:
@@ -282,14 +315,33 @@ def _place(path: str) -> Any:
     return path if "://" in path else Path(path)
 
 
-def _ended(lines: list[Line], output: Path, out: TextIO) -> None:
+def _ended(lines: list[Line], best: list[int] | None, output: Path, out: TextIO) -> None:
     style = Style(color(out))
     counts = {name: sum(line["outcome"] == name for line in lines) for name in OUTCOMES}
     told = ", ".join(f"{count} {name}" for name, count in counts.items() if count)
     print(f"{style.dim('candidates:')} {told}", file=out)
+    if best is not None:
+        print(f"{style.dim('best:')}       {_best(lines, best)}", file=out)
+        if best:
+            chose = "it" if len(best) == 1 else "them"
+            print(f"{' ' * 12}measured only on the events that selected {chose}", file=out)
     table, here = output / TABLE, _here()
     where = table.relative_to(here) if table.is_relative_to(here) else table
     print(f"{style.dim('results:')}    {printable(where)}", file=out)
+
+
+def _best(lines: list[Line], best: list[int]) -> str:
+    if not best:
+        missed = any(line["outcome"] == "infeasible" for line in lines)
+        return "none meets all constraints" if missed else "none could be measured"
+    found = {line["candidate"]: line for line in lines}
+    if len(best) == 1:
+        return told_of(found[best[0]])
+    rows = [told_of(found[number]) for number in best[:MOST_BEST]]
+    if len(best) > MOST_BEST:
+        rows.append(f"and {len(best) - MOST_BEST} more; --json names all")
+    head = f"{len(best)} candidates, none of which is worse than another in every objective"
+    return "\n".join((head, *(f"{' ' * 12}{row}" for row in rows)))
 
 
 def _here() -> Path:

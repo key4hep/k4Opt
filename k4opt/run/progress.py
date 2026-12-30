@@ -14,7 +14,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from types import TracebackType
-from typing import TextIO
+from typing import Any, TextIO
 
 from k4opt.execution import Activity, StageCount
 from k4opt.run.results import OUTCOMES, Line
@@ -72,16 +72,29 @@ def line_of(line: Line, *, color: bool = False) -> str:
     return "  ".join(parts)
 
 
+def told_of(line: Line) -> str:
+    """The values and the objectives of a candidate of a search."""
+    values = [f"{printable(name)}={printable(value)}" for name, value in line["values"].items()]
+    goals = [f"{each['name']}={_number(each, each['unit'])}" for each in line["objectives"]]
+    return "  ".join((f"candidate {line['candidate']}", *values, *goals))
+
+
 def _numbers(line: Line) -> Iterator[tuple[str, str]]:
-    """The metrics of ``line`` that have one value."""
+    """The objectives of ``line``, then its other metrics that have one value."""
+    first = {each["name"]: _number(each, each["unit"]) for each in line.get("objectives", ())}
+    yield from first.items()
     times = Counter(run["measurement"] for run in line["measured"].values())
     for run in line["measured"].values():
         for metric, found in run["metrics"].items():
-            if times[run["measurement"]] == 1 and len(found["values"]) == 1:
-                unit = "" if found["unit"] == "1" else f" {found['unit']}"
-                (value,) = found["values"]
-                text = _rounded(value["value"], value.get("uncertainty"))
-                yield f"{run['measurement']}.{metric}", f"{text}{unit}"
+            name, value = f"{run['measurement']}.{metric}", found["values"][0]
+            single = times[run["measurement"]] == 1 and len(found["values"]) == 1
+            if single and name not in first and "value" in value:
+                yield name, _number(value, found["unit"])
+
+
+def _number(entry: Mapping[str, Any], unit: str) -> str:
+    text = _rounded(entry["value"], entry.get("uncertainty"))
+    return text if unit == "1" else f"{text} {unit}"
 
 
 def _rounded(value: float, uncertainty: float | None) -> str:

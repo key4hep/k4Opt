@@ -214,7 +214,7 @@ def placed(
         if profile.memory is None and not before.batch:
             profile = replace(profile, memory=_placement.asked_memory(stdin, err))
         _admitted(profile)
-        copy = _recorded_copy(recorded, err)
+        copy = _recorded_copy(recorded, args.study, err)
     else:
         # what refuses the command is said before anything is asked; a resume of a study killed
         # before its study.json was written is set up as a new start is
@@ -386,7 +386,7 @@ def _started_here(
             steps.warn(said)
             if not _where.container():  # in one, the host saw to them
                 _placement.ensure_credentials(afs=str(before.directory).startswith("/afs/"))
-        copy = _recorded_copy(recorded, err)
+        copy = _recorded_copy(recorded, args.study, err)
         profile = replace(profile, environment=before.environment)
         kept = recorded["environment"]
     else:
@@ -492,20 +492,23 @@ def _verified(launch: Mapping[str, Any]) -> None:
         _snapshot.verified(Path(said["root"]) / name)
 
 
-def _recorded_copy(launch: Mapping[str, Any], err: TextIO) -> Any:
+def _recorded_copy(launch: Mapping[str, Any], study: str, err: TextIO) -> Any:
     """The copy of its code a study was started with, as its launch says, which must still be
-    there; says on ``err`` if the workspace it was taken from changed since."""
+    there; says on ``err`` if the workspace it was taken from changed since, apart from the
+    ``study`` itself, whose changes the command looks at."""
     from k4opt.execution import _placement, _snapshot
     from k4opt.revision import Checkout
 
     said = launch["snapshot"]
     root, origin = Path(said["root"]), Path(said["origin"])
     counts: dict[str, tuple[int, int]] = {}
+    given = os.path.realpath(Path(study).expanduser())
     _verified(launch)
     differ = 0
     if origin.is_dir():
         with contextlib.suppress(OSError, RunError):  # only said: it cannot be compared now
-            differ = _snapshot.changed(root / said["workspace"], origin)
+            others = _snapshot.changed(root / said["workspace"], origin)
+            differ = sum(os.path.realpath(each) != given for each in others)
         if differ:
             print(
                 f"k4opt: going on with the files the study was started with; {differ} of "

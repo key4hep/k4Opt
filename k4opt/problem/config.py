@@ -598,6 +598,8 @@ def objectives_of(
 ) -> tuple[Objective, ...]:
     """The objectives ``raw`` lists at ``path`` (a study's), each a metric of an evaluation of
     ``spec``, none twice. Raises :class:`ProblemConfigError`."""
+    if raw == []:
+        raise _fail(path, "must list at least one objective")
     return _objectives(raw, spec, path)
 
 
@@ -612,8 +614,6 @@ def constraints_of(
 
 def _objectives(raw: object, spec: ProblemSpec, at: str = "objectives") -> tuple[Objective, ...]:
     items = _sequence(raw, at)
-    if not items:
-        raise _fail(at, "must list at least one objective")
     objectives: list[Objective] = []
     first: dict[MetricRef, int] = {}
     for index, item in enumerate(items):

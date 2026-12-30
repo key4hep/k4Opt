@@ -7,7 +7,6 @@ import copy
 import dataclasses
 import re
 import time
-from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -1175,57 +1174,6 @@ def test_two_bindings_of_one_implementation_read_one_simulation_with_their_own_s
         "t1",
         "test.threshold",
     ]
-
-
-@pytest.mark.parametrize(
-    ("first", "second", "warned"),
-    [
-        ({"min_hits": 1}, {"min_hits": 1}, True),
-        ({}, {"min_hits": 1}, True),  # the default filled in
-        ({"min_hits": 1}, {"min_hits": 3}, False),
-    ],
-)
-def test_two_bindings_that_measure_the_same_are_a_warning(
-    doc: dict[str, Any],
-    tmp_path: Path,
-    geometry: Path,
-    log: list[str],
-    first: dict[str, Any],
-    second: dict[str, Any],
-    warned: bool,
-) -> None:
-    spec = thresholds(doc, first, second)
-    candidate = evaluate(spec, bound(spec, Threshold), tmp_path, geometry)
-    assert candidate.status is Status.VALID  # both are evaluated all the same
-    expected = (
-        "evaluators 'test.threshold' and 't1' bind Threshold with the same settings and "
-        "collections on gamma; each is evaluated separately"
-    )
-    assert candidate.warnings == ((expected,) if warned else ())
-
-
-class CutThreshold(Threshold):
-    """:class:`Threshold` with a mapping setting too."""
-
-    cuts: Mapping[str, int] = Setting({})
-
-
-@pytest.mark.parametrize(
-    ("second", "warned"),
-    [({"high": 2, "low": 1}, True), ({"low": 1, "high": 3}, False)],
-)
-def test_bindings_with_a_mapping_setting_are_the_same_whatever_its_key_order(
-    doc: dict[str, Any],
-    tmp_path: Path,
-    geometry: Path,
-    log: list[str],
-    second: dict[str, Any],
-    warned: bool,
-) -> None:
-    spec = thresholds(doc, {"cuts": {"low": 1, "high": 2}}, {"cuts": second})
-    candidate = evaluate(spec, bound(spec, CutThreshold), tmp_path, geometry)
-    assert candidate.status is Status.VALID
-    assert len(candidate.warnings) == (1 if warned else 0)
 
 
 def test_an_objective_on_the_metric_of_a_binding_needs_its_binding_to_measure_it(

@@ -23,7 +23,7 @@ examples. Paths start at the [workspace](../guides/study-file.md#paths), and can
 | `seed` | for events made here | A whole number that decides all random numbers. |
 | `events_per_point` | for events made here | The number of events at each point. |
 | `scan` | no | The values to try: `{PARAMETER: [VALUES]}` or `{PARAMETER: {min: A, max: B, step: C}}`. Every combination is measured. |
-| `optimize` | no | *Planned:* a search for the best values. `k4opt run` refuses it. |
+| `optimize` | no | A [search](#optimize) for the best values, instead of `scan`. |
 
 A name is made of letters, digits and `_`. `null` removes what an included file says. Text, lists and quantities are
 YAML 1.2: only `true` and `false` are booleans, and a key given twice is an error.
@@ -99,6 +99,22 @@ Under `with`, plain values are given to the class as they are. A mapping says wh
 | `file` | A file the class reads. It receives the path. |
 | `at` | Only the points with these values: `{energy: 10 GeV}`. |
 | `every` | The axes for all of whose values the same events are used. |
+
+## `optimize`
+
+[Search for the best design](../guides/search.md) explains it with an example.
+
+| Key | Required | Meaning |
+| --- | --- | --- |
+| `parameters` | yes | What the search may change: `{PARAMETER: {min: A, max: B}}`, with `step:` for whole steps, or a list of values. |
+| `objectives` | yes | What to improve, a list: `{minimize: NAME.METRIC}` or `{maximize: NAME.METRIC}`. |
+| `constraints` | no | What a design has to meet, a list: `{metric: NAME.METRIC, max: VALUE}`, or `min`, or both. |
+| `strategy` | yes | What proposes the candidates: `optuna`, or `grid` for every combination. |
+| `trials` | with `optuna` | At most so many candidates. |
+| `confirm` | yes | `{candidates: 0}`: the best candidates are not measured again. |
+
+A metric with several values needs `at`, such as `{minimize: shower.residual, at: {energy: 10 GeV}}`. A constraint can
+have `at: every`: each of the values has to meet it.
 
 ## Units
 

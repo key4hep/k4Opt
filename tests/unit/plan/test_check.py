@@ -453,8 +453,8 @@ def test_a_formula_that_excludes_the_ends_of_all_ranges(checked: Make, refused) 
     assert not checked(study(more)).notes
     given = "events: g, radius: {geometry: Study_window}"
     assert "takes a value in mm" in refused(study(more, given)).message
-    [note] = checked(study(GAP.replace("MAX", "5.0001 mm"))).notes
-    assert note.startswith("no candidate within all limits was found")
+    found = refused(study(GAP.replace("MAX", "5.0001 mm")))
+    assert "none is within the limits of all formulas" in found.message
 
 
 @pytest.mark.parametrize("outer", ["[100 mm, 400 mm]", "[400 mm, 100 mm]"])

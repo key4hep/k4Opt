@@ -65,7 +65,10 @@ def test_every_yaml_example_is_a_part_of_a_study_or_a_profile(
     # in place of the files it takes over, one that says what the examples change
     for name in re.findall(r"\w+/\w+\.yaml", body):
         (tmp_path / name).parent.mkdir(exist_ok=True)
-        (tmp_path / name).write_text("k4opt: 1\nsimulation: {with: {physics.list: FTFP_BERT}}\n")
+        removed = "optimize: {trials: 1}\n" if "optimize: null" in body else ""
+        (tmp_path / name).write_text(
+            f"k4opt: 1\nsimulation: {{with: {{physics.list: FTFP_BERT}}}}\n{removed}"
+        )
     load(file, whole=False)
 
 
@@ -169,6 +172,7 @@ def keys_of(section: schema.Shape) -> set[str]:
         ("## `samples`", keys_of(schema.SAMPLE)),
         ("## `reconstruction`", keys_of(schema.RECONSTRUCTION)),
         ("## `parameters`", keys_of(schema.PARAMETER)),
+        ("## `optimize`", keys_of(schema.OPTIMIZE) - {"inner"}),  # which cannot be run yet
     ],
 )
 def test_the_reference_lists_exactly_the_keys_of_a_study(heading: str, known: set[str]) -> None:
@@ -177,7 +181,7 @@ def test_the_reference_lists_exactly_the_keys_of_a_study(heading: str, known: se
 
 def test_the_reference_lists_the_keys_of_a_measurement_and_of_what_it_is_given() -> None:
     text = (DOCS / "reference" / "study.md").read_text()
-    section = text[text.index("## `measurements`") : text.index("## Units")]
+    section = text[text.index("## `measurements`") : text.index("## `optimize`")]
     named = set(re.findall(r"^\| `(\w+)`", section, re.M))
     assert named == keys_of(schema.MEASUREMENT) | keys_of(schema.REFERENCE)
 

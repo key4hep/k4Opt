@@ -19,31 +19,42 @@ from typing import cast
 from k4opt.event_files import EventFile
 from k4opt.frozen import Json
 from k4opt.measurement.declarations import Events
-from k4opt.plan.candidate import Candidate, settings_with
+from k4opt.plan.candidate import Candidate, reference_of, settings_with
 from k4opt.plan.check import Checked
-from k4opt.plan.inputs import Run, outputs_of, places_of
-from k4opt.plan.plan import Measured
+from k4opt.plan.inputs import Run, places_of
+from k4opt.plan.plan import Plan, makes_of
 from k4opt.plan.settings import written
 from k4opt.problem import Statistics
 from k4opt.problem.models import SCHEMA_VERSION
 from k4opt.problem.plan import RESERVED_NAMES
 from k4opt.run.keys import digest, events_part, measurement_part, number_of_events, order_of
 from k4opt.study.reading import Map, Raw
-from k4opt.study.samples import MASSES, Coordinate, Point, Sample, identity, random_seed
+from k4opt.study.samples import (
+    MASSES,
+    Coordinate,
+    Point,
+    Sample,
+    Stage,
+    identity,
+    random_seed,
+)
 from k4opt.study.values import Interval, Quantity
 
 NO_DETECTOR = "no-detector/none.xml"
 """The compact file of a study that has no detector, beside the problem."""
 
 type Scalar = str | bool | int | float
+type Source = tuple[str, str, int]
+"""Who measures a value: which evaluator, as which entry of which metric."""
 
 
 @dataclass(frozen=True, slots=True)
 class Task:
-    """One run of the measurement ``name``: the evaluator ``binding``, and for each metric the
-    points of its values, in their order."""
+    """One run of the measurement ``name``, the one with this ``number``: the evaluator
+    ``binding``, and for each metric the points of its values, in their order."""
 
     name: str
+    number: int
     binding: str
     run: Run
     points: Mapping[str, tuple[Point, ...]]
@@ -53,19 +64,23 @@ class Task:
 class Problem:
     """What a session needs: the ``definition``, as its file holds it, the ``samples`` of the
     points and the ``tasks`` of the measurements, who measures each of the ``values`` (which
-    evaluator, as which entry of which metric), what each of the ``candidates`` sets, and the
-    files of the samples that read some."""
+    evaluator, as which entry of which metric), and the files of the samples that read some."""
 
     definition: dict[str, object]
     samples: dict[Point, str]
     tasks: tuple[Task, ...]
-    values: dict[Point, tuple[str, str, int]]
-    candidates: tuple[dict[str, Scalar], ...]
+    values: dict[Point, Source]
     files: dict[str, tuple[EventFile, ...]]
     checked: Checked = field(repr=False)
+    use: str
+    _made: _Making = field(repr=False)
 
-    def statistics(self, use: str = "search") -> Statistics:
-        """How many events each sample has for ``use``, which ones, and their random numbers."""
+    def chosen(self, candidate: Candidate) -> dict[str, Scalar]:
+        """What ``candidate`` gives the parameters of the definition."""
+        return self._made.chosen(candidate)
+
+    def statistics(self) -> Statistics:
+        """How many events each sample has, which ones, and their random numbers."""
         plan = self.checked.plan
         seed = plan.document.data.get("seed")
         events: dict[str, int] = {}
@@ -78,15 +93,17 @@ class Problem:
                 first[name] = sample.skip
             for stage in plan.jobs[point]:
                 assert isinstance(seed, int)  # a study that makes events has one
-                seeds[f"{name}/{stage}"] = random_seed(seed, identity(sample, point), stage, use)
+                seeds[f"{name}/{stage}"] = random_seed(
+                    seed, identity(sample, point), stage, self.use
+                )
         return Statistics(seed if isinstance(seed, int) and seeds else None, events, seeds, first)
 
 
-def problem_of(checked: Checked, candidates: Sequence[Candidate], use: str = "search") -> Problem:
-    """The problem whose candidates are ``candidates``, those of ``checked`` that can be built,
-    measured on the events of ``use``."""
+def problem_of(checked: Checked, example: Candidate, use: str = "search") -> Problem:
+    """The problem that has the candidates of ``checked``, of which ``example`` is one, measured on
+    the events of ``use``. What the parameters of the study change is a parameter of the problem,
+    with any value."""
     plan = checked.plan
-    made = _Places(candidates)
     names: dict[str, None] = {}
     samples: dict[Point, str] = {}
     of: dict[str, dict[str, list[str]]] = {}
@@ -98,22 +115,15 @@ def problem_of(checked: Checked, candidates: Sequence[Candidate], use: str = "se
         for stage, points in makes.items():
             if stage in jobs:
                 points.append(name)
+    tasks, values = _tasks(plan)
+    made = _Making(checked, tasks, values, use, example)
     geometry: dict[str, object] = {"file": NO_DETECTOR}
     if checked.detector is not None:
         geometry = {"file": str(_section(plan.document.data, "geometry")["use"])}
-        if fixed := made.fixed([each.geometry for each in candidates], ("geometry", None)):
+        if fixed := made.fixed("geometry", "", None):
             geometry["set"] = fixed
     stages = {
-        name: {
-            "simulation": made.fixed(
-                [each.simulation[name] for each in candidates],
-                ("simulation", tuple(makes["simulation"])),
-            ),
-            "reconstruction": made.fixed(
-                [each.reconstruction[name] for each in candidates],
-                ("reconstruction", tuple(makes["reconstruction"])),
-            ),
-        }
+        name: {kind: made.fixed(kind, name, points) for kind, points in makes.items()}
         for name, makes in of.items()
     }
     files = {}
@@ -123,8 +133,22 @@ def problem_of(checked: Checked, candidates: Sequence[Candidate], use: str = "se
         entries[name] = _stages(checked, sample, point, plan.jobs[point], stages[point.sample])
         if sample.source in ("simulated", "reconstructed"):
             files[name] = checked.opened[point.sample]
-    values: dict[Point, tuple[str, str, int]] = {}
-    tasks, evaluators = _tasks(checked, candidates, samples, values, made, use)
+    given: dict[str, dict[str, Json]] = {}
+    for name in plan.measurements:
+        bindings = [task.binding for task in tasks if task.name == name]
+        given |= dict.fromkeys(bindings, made.fixed("given", name, bindings))
+    needed = _needed(plan, tasks, values)
+    evaluators = {
+        task.binding: _evaluator(
+            checked,
+            task,
+            samples,
+            values,
+            {**given[task.binding], **made.fixed("random", task.binding, [task.binding])},
+        )
+        | ({"required": True} if task.binding in needed else {})
+        for task in tasks
+    }
     definition: dict[str, object] = {
         "schema_version": SCHEMA_VERSION,
         "name": _plain(plan.document.name.removesuffix(".yaml").replace("/", "_")),
@@ -133,7 +157,7 @@ def problem_of(checked: Checked, candidates: Sequence[Candidate], use: str = "se
         **({"samples": entries} if entries else {}),
         "evaluators": evaluators,
     }
-    return Problem(definition, samples, tasks, values, tuple(made.chosen), files, checked)
+    return Problem(definition, samples, tasks, values, files, checked, use, made)
 
 
 def _section(data: Raw, *keys: str) -> Map:
@@ -143,48 +167,118 @@ def _section(data: Raw, *keys: str) -> Map:
     return data if isinstance(data, Map) else Map()
 
 
-class _Places:
-    """What the candidates write into places: the same for all, or a parameter of the problem."""
+class _Making:
+    """What candidates write into places, of which there are four kinds: ``geometry``, by attribute;
+    ``simulation`` and ``reconstruction`` of a sample, by option; and what the evaluators of a
+    measurement are ``given``, and their ``random`` numbers. A place that some parameter of the
+    study changes is a parameter of the problem; the others hold what the example has."""
 
-    def __init__(self, candidates: Sequence[Candidate]) -> None:
-        self.parameters: dict[str, object] = {}
-        self.chosen: list[dict[str, Scalar]] = [{} for _ in candidates]
-
-    def fixed(
+    def __init__(
         self,
-        given: Sequence[Mapping[str, Json]],
-        where: tuple[str, tuple[str, ...] | None],
-    ) -> dict[str, Json]:
-        """Of what each candidate is ``given`` at ``where``, by option, that which is the same for
-        all. Each other option becomes a parameter."""
+        checked: Checked,
+        tasks: Sequence[Task],
+        values: Mapping[Point, Source],
+        use: str,
+        example: Candidate,
+    ) -> None:
+        self.parameters: dict[str, object] = {}
+        self._reads: dict[str, tuple[str, str, str]] = {}  # which place each parameter is
+        self._checked, self._tasks, self._values = checked, tasks, values
+        plan = checked.plan
+        self._events = {
+            task.binding: events_part(checked, plan.measurements[task.name], task.run, use)
+            for task in tasks
+        }
+        self._example = self._of(example)
+        moving = [
+            target
+            for each in plan.parameters.each.values()
+            if each.moves
+            for target in each.targets
+        ]
+        self._moving: set[tuple[str, str | None, str]] = {
+            (target.kind, target.of, reference_of(target.option))
+            if target.kind == "geometry"
+            else (target.kind, target.of, target.option)
+            for target in moving
+        }
+        changed = {
+            name
+            for name, measured in plan.measurements.items()
+            if any(
+                target.of == name if target.kind == "measurements" else measured.settings.open
+                for target in moving
+                if target.kind in ("measurements", "geometry")
+            )
+        }
+        self._moving |= {("given", name, "given") for name in changed}
+        drawn = set[str]()
+        for task in tasks:  # each after those it reads
+            read = {values[p][0] for of in task.run.inputs.values() for p in of if p in values}
+            if task.name in changed or read & drawn:
+                drawn.add(task.binding)
+        self._moving |= {("random", binding, "random") for binding in drawn}
+
+    def _of(self, candidate: Candidate) -> dict[tuple[str, str], Mapping[str, Json]]:
+        """What ``candidate`` writes, by the kind of place and whose it is."""
+        plan = self._checked.plan
+        settings = {
+            name: settings_with(measured, candidate, self._checked.catalog)
+            for name, measured in plan.measurements.items()
+        }
+        found: dict[tuple[str, str], Mapping[str, Json]] = {("geometry", ""): candidate.geometry}
+        found |= {("simulation", name): each for name, each in candidate.simulation.items()}
+        found |= {("reconstruction", name): each for name, each in candidate.reconstruction.items()}
+        found |= {
+            ("given", name): {"given": json.dumps(each, sort_keys=True)}
+            for name, each in settings.items()
+        }
+        seeds: dict[str, int] = {}
+        for task in self._tasks:
+            measured = plan.measurements[task.name]
+            read = [
+                [seeds[of], metric, entry]
+                for key, points in task.run.inputs.items()
+                if not isinstance(measured.cls.k4opt.inputs[key], Events)
+                for of, metric, entry in sorted(self._values[point] for point in points)
+            ]
+            what = measurement_part(self._checked, measured, task.run, settings[task.name])
+            seeds[task.binding] = int(digest([self._events[task.binding], what, read])[:15], 16)
+        return found | {("random", of): {"random": seed} for of, seed in seeds.items()}
+
+    def fixed(self, kind: str, of: str, targets: Sequence[str] | None) -> dict[str, Json]:
+        """What is the same for all candidates at the places of ``kind`` that are ``of`` something,
+        by option. Each other place becomes a parameter that sets the ``targets``."""
         same: dict[str, Json] = {}
-        kind, targets = where
-        for option in given[0]:
-            values = [each[option] for each in given]
-            texts = dict.fromkeys(map(repr, values))
-            if len(texts) == 1:
-                same[option] = values[0]
+        for option, value in self._example[kind, of].items():
+            whose = {of or None, None} if kind in ("simulation", "reconstruction") else {of or None}
+            if not any((kind, each, option) in self._moving for each in whose):
+                same[option] = value
                 continue
-            if targets == ():  # no events of the sample are made this way
+            if targets is not None and not targets:  # no events of the sample are made this way
                 continue
             target: object = {"option": option, "samples": list(targets or ())}
             if kind == "geometry":
                 target = option
-            elif kind == "evaluators":
+            elif kind in ("given", "random"):
                 target = dict.fromkeys(targets or (), option)
-            self._parameter(f"{kind}_{(targets or ('',))[0]}_{option}", kind, target, values)
+            name = _plain(f"{kind}_{of}_{option}")[:50]
+            name = _free(name, dict.fromkeys(self.parameters), False)
+            assert isinstance(value, str | bool | int | float)  # what a parameter sets
+            self._reads[name] = kind, of, option
+            self.parameters[name] = {
+                "type": "categorical",
+                "choices": [value],
+                "open": True,
+                "targets": {"evaluators" if kind in ("given", "random") else kind: target},
+            }
         return same
 
-    def _parameter(self, name: str, kind: str, target: object, values: list[Json]) -> None:
-        name = _free(_plain(name)[:50], dict.fromkeys(self.parameters), False)
-        choices: dict[object, Scalar] = {}
-        for value, chosen in zip(values, self.chosen, strict=True):
-            assert isinstance(value, str | bool | int | float)  # what a parameter sets
-            chosen[name] = choices.setdefault(value, value)
-        self.parameters[name] = {
-            "type": "categorical",
-            "choices": list(choices.values()),
-            "targets": {kind: target},
+    def chosen(self, candidate: Candidate) -> dict[str, Scalar]:
+        written = self._of(candidate)
+        return {
+            name: cast(Scalar, written[kind, of][option])
+            for name, (kind, of, option) in self._reads.items()
         }
 
 
@@ -264,61 +358,54 @@ def _ends(value: Coordinate, unit: str) -> list[float]:
 # --- measurements ---------------------------------------------------------------------------------
 
 
-def _tasks(
-    checked: Checked,
-    candidates: Sequence[Candidate],
-    samples: Mapping[Point, str],
-    values: dict[Point, tuple[str, str, int]],
-    made: _Places,
-    use: str,
-) -> tuple[tuple[Task, ...], dict[str, object]]:
-    plan = checked.plan
+def _tasks(plan: Plan) -> tuple[tuple[Task, ...], dict[Point, Source]]:
+    """The runs of the measurements, and who measures each value."""
     taken = dict.fromkeys(RESERVED_NAMES)  # a measurement called geometry is geometry.1
     tasks: list[Task] = []
-    evaluators: dict[str, object] = {}
-    drawn: list[dict[str, int]] = [{} for _ in candidates]
+    values: dict[Point, Source] = {}
     for name, measured in plan.measurements.items():
-        declared = measured.cls.k4opt
-        bindings = tuple(
+        bindings = [
             _free(name.strip("_") or "x", taken, len(measured.runs) > 1, ".") for _ in measured.runs
-        )
-        settings = [settings_with(measured, each, checked.catalog) for each in candidates]
-        texts: list[Mapping[str, Json]]
-        texts = [{"given": json.dumps(each, sort_keys=True)} for each in settings]
-        fixed = made.fixed(texts, ("evaluators", bindings))
-        for binding, run in zip(bindings, measured.runs, strict=True):
-            events = events_part(checked, measured, run, use)
-            for each, seeds in zip(settings, drawn, strict=True):
-                read = [
-                    [seeds[of], metric, entry]
-                    for key, points_ in run.inputs.items()
-                    if not isinstance(declared.inputs[key], Events)
-                    for of, metric, entry in sorted(values[point] for point in points_)
-                ]
-                what = [events, measurement_part(checked, measured, run, each), read]
-                seeds[binding] = int(digest(what)[:15], 16)
-            random = made.fixed([{"random": s[binding]} for s in drawn], ("evaluators", (binding,)))
-            entries = measured.settings.entries(declared, name, measured.place)
-            found = outputs_of(name, declared, (run,), measured.given, plan.outputs, entries)
-            points = {key: found[f"{name}.{key}"].points for key in declared.metrics}
-            for key, there in points.items():
-                values.update({point: (binding, key, i) for i, point in enumerate(there)})
-            tasks.append(Task(name, binding, run, points))
-            given = {**fixed, **random}
-            evaluators[binding] = _evaluator(checked, measured, run, samples, values, given)
-    return tuple(tasks), evaluators
+        ]
+        points: list[dict[str, tuple[Point, ...]]] = [{} for _ in bindings]
+        for key, there, i in makes_of(measured, plan.outputs):
+            points[i][key] = there
+            values.update({point: (bindings[i], key, n) for n, point in enumerate(there)})
+        numbered = range(len(bindings))
+        tasks += map(Task, itertools.repeat(name), numbered, bindings, measured.runs, points)
+    return tuple(tasks), values
+
+
+def _needed(plan: Plan, tasks: Sequence[Task], values: Mapping[Point, Source]) -> set[str]:
+    """The bindings of the tasks that may reject a candidate before it is simulated: all, but in a
+    search not those that need events which nothing that decides reads."""
+    if plan.search is None:
+        return {task.binding for task in tasks}
+    needs: dict[str, set[tuple[Point, Stage]]] = {}
+    for task in tasks:  # each after those whose values it reads
+        needs[task.binding] = found = set()
+        for key, points in task.run.inputs.items():
+            part = plan.measurements[task.name].cls.k4opt.inputs[key]
+            for point in points:
+                if isinstance(part, Events):
+                    found |= {(point, stage) for stage in (*plan.jobs[point][:1], part.stage)}
+                else:
+                    found |= needs[values[point][0]]
+    deciding = {t.binding for t in tasks if (t.name, t.number) in plan.search.deciding}
+    made = set[tuple[Point, Stage]]().union(*(needs[binding] for binding in deciding))
+    return {binding for binding, found in needs.items() if binding in deciding or found <= made}
 
 
 def _evaluator(
     checked: Checked,
-    measured: Measured,
-    run: Run,
+    task: Task,
     samples: Mapping[Point, str],
-    values: Mapping[Point, tuple[str, str, int]],
+    values: Mapping[Point, Source],
     settings: Mapping[str, Json],
 ) -> dict[str, object]:
-    """The evaluator that makes one ``run`` of ``measured``: what it reads, and which points these
-    are (:mod:`k4opt.evaluation.hosted`)."""
+    """The evaluator that makes the ``task``: what it reads, and which points these are
+    (:mod:`k4opt.evaluation.hosted`)."""
+    measured, run = checked.plan.measurements[task.name], task.run
     inputs: dict[str, object] = {}
     points: dict[str, object] = {}
     for key, given in run.inputs.items():

@@ -24,9 +24,9 @@ from k4opt.study.values import NUMBER, Interval, Quantity, Value, value_of
 
 RESULTS = "results.jsonl"
 TABLE = "results.csv"
-OUTCOMES = ("complete", "inconclusive", "invalid", "failed")
-"""How a candidate can end: everything was measured; something could not be told; the detector is
-wrong, or cannot be built; something went wrong."""
+OUTCOMES = ("complete", "infeasible", "inconclusive", "invalid", "failed")
+"""How a candidate can end: everything was measured; so it was, and a constraint is not met;
+something could not be told; the detector is wrong, or cannot be built; something went wrong."""
 
 type Line = dict[str, Any]
 """What is known of one candidate: ``candidate`` (its number), ``values``, ``outcome``, ``why``, and
@@ -38,7 +38,8 @@ class ResultsError(K4OptError):
 
 
 def read_results(directory: Path) -> dict[int, Line]:
-    """The last line of each candidate of the study in ``directory``, by its number."""
+    """The last line of each candidate of the study in ``directory``, by its number, in the order in
+    which they were written."""
     path = directory / RESULTS
     try:
         text = path.read_text(encoding="utf-8")
@@ -53,12 +54,13 @@ def read_results(directory: Path) -> dict[int, Line]:
             data = json.loads(line)
             if not data.keys() >= {"values", "outcome", "why", "measured"}:
                 raise ValueError
+            found.pop(int(data["candidate"]), None)
             found[int(data["candidate"])] = data
         except (ValueError, KeyError, TypeError, AttributeError):
             raise ResultsError(
                 f"{path}:{number} is damaged: it is no result of a candidate"
             ) from None
-    return dict(sorted(found.items()))
+    return found
 
 
 class ResultsFile:

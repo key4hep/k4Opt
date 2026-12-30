@@ -50,3 +50,13 @@ parameters:
 scan:
   cell_size: [5.1 mm, 20 mm]  # Idea 3: see the trend, {min: 5 mm, max: 20 mm, step: 5 mm}
   # core: [5 mrad, 10 mrad, 20 mrad]
+
+# Idea 5: let k4opt search for the answer. What is the coarsest calorimeter that still sees the
+# direction to 0.6 mrad? Use this in place of "scan:" and its lines above, with more photons.
+# optimize:
+#   parameters: {cell_size: {min: 5 mm, max: 20 mm}}
+#   objectives: [{minimize: shower.cells_hit}]
+#   constraints: [{metric: shower.direction_error, max: 0.6 mrad}]
+#   strategy: optuna
+#   trials: 15
+#   confirm: {candidates: 0}  # do not measure the best ones again on new photons

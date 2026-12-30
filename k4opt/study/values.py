@@ -75,6 +75,12 @@ class Quantity:
             f"{abs(self.value) if self.value == 0 else self.value.normalize(_EXACT):f} {self.unit}"
         )
 
+    def rounded(self) -> Quantity:
+        """With as many digits as a person may want to see, for one that was computed."""
+        base, exponent = UNITS[self.written]
+        number = Decimal(f"{self.to(self.written):.12g}")
+        return Quantity(number.scaleb(exponent), base, self.written)
+
     def __str__(self) -> str:
         number = self.value.scaleb(-UNITS[self.written][1], _EXACT).normalize(_EXACT)
         plain = number == 0 or -7 < number.adjusted() < 16

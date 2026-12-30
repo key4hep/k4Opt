@@ -119,19 +119,16 @@ def test_several_evaluators_measure_on_one_simulation(
     assert list(summary["samples"]["gamma"]["stages"]) == ["generation", "simulation"]
 
 
-def test_two_bindings_of_one_implementation_are_told_and_recorded(
+def test_two_bindings_of_one_implementation_are_recorded(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     doc = yaml.safe_load(problem_file.read_text())
     doc["evaluators"]["cells_again"] = doc["evaluators"]["test.cell_count"]
     problem_file.write_text(yaml.safe_dump(doc, sort_keys=False))  # in this order
     output = tmp_path / "a"
-    told: list[str] = []
     both = {"test.cell_count": cell_count(), "cells_again": cell_count()}
-    run_candidate(problem_file, [f"{RADIUS}=450"], output, evaluators=both, warn=told.append)
+    run_candidate(problem_file, [f"{RADIUS}=450"], output, evaluators=both)
     assert len(fake.calls) == 1
-    # two bindings that measure the same twice are worth a word, not a refusal
-    assert "evaluators 'test.cell_count' and 'cells_again' bind CellCount" in "\n".join(told)
     summary = json.loads((output / SUMMARY_NAME).read_text())
     assert list(summary["samples"]["gamma"]["evaluations"]) == ["test.cell_count", "cells_again"]
     assert sorted(p.name for p in (output / "samples" / "gamma" / "evaluators").iterdir()) == [

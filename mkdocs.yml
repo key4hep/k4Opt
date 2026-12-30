@@ -76,6 +76,7 @@ nav:
       - Simulation and reconstruction: guides/simulation-and-reconstruction.md
       - Write a measurement: guides/measurements.md
       - Combine several samples: guides/several-samples.md
+      - Search for the best design: guides/search.md
       - Read the results: guides/results.md
       - Run large studies: guides/large-studies.md
       - Run on HTCondor: guides/run-on-htcondor.md

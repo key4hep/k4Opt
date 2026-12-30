@@ -412,7 +412,7 @@ def root(tmp_path: Path) -> Path:
 
 def test_every_idea_is_one_tested_here(root: Path) -> None:
     text = "".join((root / name).read_text(encoding="utf-8") for name in FILES)
-    assert sorted(re.findall(r"Idea (\d)", text)) == ["1", "2", "3", "4"]
+    assert sorted(re.findall(r"Idea (\d)", text)) == ["1", "2", "3", "4", "5"]
 
 
 def test_idea_1_several_energies(root: Path) -> None:
@@ -430,6 +430,15 @@ def test_idea_2_a_setting_of_the_measurement(root: Path) -> None:
 def test_idea_3_a_trend(root: Path) -> None:
     replace(root / STUDY, "cell_size: [5.1 mm, 20 mm]", f"cell_size: {suggested(root / STUDY, 3)}")
     check_usable(root, "scan of 4 candidates")
+
+
+def test_idea_5_a_search(root: Path) -> None:
+    path = root / STUDY
+    text = path.read_text(encoding="utf-8")
+    scan, search = text.index("scan:\n"), text.index("# optimize:")
+    lines = [line.removeprefix("# ") for line in text[search:].splitlines()]
+    path.write_text("\n".join([text[:scan], *lines, ""]), encoding="utf-8")
+    check_usable(root, "search, at most 15 candidates")
 
 
 def photon_shower(root: Path) -> Any:

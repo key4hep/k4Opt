@@ -35,6 +35,14 @@ errors.plot(x="cell_size [mm]", y="value", yerr="uncertainty", marker="o")
 
 A value that is missing is empty, never 0.
 
+After a search, this lists the designs that meet all constraints, the one with the fewest channels first:
+
+```python
+results = pd.read_csv("runs/fewest_channels/results.csv")
+complete = results[results.outcome == "complete"]
+complete[complete.metric == "channels"].sort_values("value")
+```
+
 For your own scripts, `k4opt run STUDY --json` prints the results as JSON at the end. `results.jsonl` holds the same,
 one line for each candidate, written as soon as it ends.
 
@@ -43,9 +51,13 @@ one line for each candidate, written as soon as it ends.
 | Outcome | Meaning | What you can do |
 | --- | --- | --- |
 | `complete` | Everything was measured. | |
+| `infeasible` | In a search: everything was measured, and a constraint is not met. | Nothing: this is a result. |
 | `inconclusive` | A measurement could not tell, for example with too few events. | Read `why`; use more events. |
 | `invalid` | The detector is wrong: layers overlap, or a formula is beyond its limits. | Nothing: this is a result. |
 | `failed` | Something went wrong: an error in a class, an option the reconstruction does not know, or `ddsim` stopped. | Read `why`. Correct the study or the class and start again with another `--output`. If the cause was elsewhere, use `--repeat-failed`. |
+
+In a search only what decides has to succeed: the measurements that the objectives and constraints read, and those that
+read no events. If another one fails, the candidate is still `complete`. `invalid` counts wherever it is said.
 
 What the machine breaks is no result: a simulation that was killed, or a batch job that was lost, runs again.
 

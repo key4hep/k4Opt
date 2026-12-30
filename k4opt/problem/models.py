@@ -145,7 +145,8 @@ class Parameter:
     ``name`` identifies it in the problem: candidates, records and optimizers key its value by
     it. Its ``kind`` says what values it takes: any number (``continuous``), any integer
     (``integer``) or one of its ``choices`` (``categorical``: the values that exist, which also
-    fix their type). Which values a study searches is the study's (:class:`Domain`), never the
+    fix their type; for one that is ``open`` they are examples, and any value of their type may
+    be given). Which values a study searches is the study's (:class:`Domain`), never the
     problem's. ``default`` is its reference value, if it has one: what a candidate that gives it
     no value, and a study that neither searches nor fixes it, takes; with ``geometry_default``
     (``default: geometry``), the value the geometry it starts from holds where the parameter sets
@@ -166,6 +167,7 @@ class Parameter:
     title: str | None = None
     default: str | bool | Number | None = None
     geometry_default: bool = False
+    open: bool = False
     _members: frozenset[str | bool | Number] = field(
         init=False, repr=False, compare=False, default=frozenset()
     )  # the choices: a long list is asked for every value
@@ -175,8 +177,9 @@ class Parameter:
         object.__setattr__(self, "_members", frozenset(self.choices or ()))
 
     def offers(self, value: str | bool | Number) -> bool:
-        """Whether ``value``, of the kind of its choices, is one of them: 1 and 1.0 are one."""
-        return value in self._members
+        """Whether ``value``, of the kind of its choices, is one of them (1 and 1.0 are one), or
+        may be another."""
+        return self.open or value in self._members
 
     def to_dict(self) -> dict[str, object]:
         """Everything but the name, which keys it in the problem's ``parameters``; ``targets`` in
@@ -186,6 +189,8 @@ class Parameter:
         data = _titled(self.title) | {"type": self.kind}
         if self.choices is not None:
             data["choices"] = list(self.choices)
+        if self.open:
+            data["open"] = True
         if self.unit is not None:
             data["unit"] = self.unit
         if self.geometry_default:
@@ -593,7 +598,8 @@ class Criteria:
     """How an evaluation of a candidate is judged: the ``objectives`` it is scored by and the
     ``constraints`` its feasibility is judged by, each a metric of an evaluation of a problem.
     A study's (:mod:`k4opt.run`), never the problem's: the problem says what is
-    measured, a study what is optimized of it."""
+    measured, a study what is optimized of it. Without objectives and constraints, an evaluation
+    is judged by those the problem marks as required alone."""
 
     objectives: tuple[Objective, ...]
     constraints: tuple[Constraint, ...] = ()

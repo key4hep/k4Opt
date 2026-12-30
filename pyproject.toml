@@ -45,16 +45,20 @@ k4opt = ["py.typed", "init/template/*"]
 
 # Supported development-tool minimums; hook and bootstrap versions are pinned separately.
 [project.optional-dependencies]
+# strategy: optuna of a study; everything else works without it
+optimize = ["optuna>=5.0,<6"]
 test = [
     "pytest>=9.1",
     "pytest-cov>=7.1",
     "pytest-xdist>=3.8",
+    "optuna>=5.0,<6",
     "jsonschema>=4.23",
 ]
 dev = [
     "pytest>=9.1",
     "pytest-cov>=7.1",
     "pytest-xdist>=3.8",
+    "optuna>=5.0,<6",
     "jsonschema>=4.23",
     "ruff>=0.17.2",
     "mypy>=2.4",

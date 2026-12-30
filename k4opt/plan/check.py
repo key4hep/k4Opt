@@ -42,6 +42,7 @@ from k4opt.plan.candidate import (
     path_of,
     quantity,
     reference_of,
+    refused,
     settings_with,
 )
 from k4opt.plan.parameters import Domain, Target
@@ -111,7 +112,9 @@ def check(plan: Plan, listed: Mapping[str, Sequence[InputFile]] | None = None) -
     if len(examples) > MANY:
         examples.pop()
         notes.append(f"options and settings are looked at for the first {MANY:,} candidates only")
-    if not examples:
+    if plan.search is not None:
+        example_of(plan, catalog)
+    elif not examples:
         notes.append(
             "no candidate within all limits was found, so options and settings that depend on "
             "parameters are not checked"
@@ -177,6 +180,25 @@ def _short(text: str) -> str:
         return f"{float(text):.4g}"
     except ValueError:
         return text
+
+
+def example_of(plan: Plan, catalog: Catalog | None) -> Candidate:
+    """A candidate of a search that can be measured. Raises :class:`StudyError` if none is found."""
+    assert plan.search is not None
+    why = "none is within the limits of all formulas"
+    for values in _some(plan):
+        candidate = candidate_of(plan, values)
+        if not (why := refused(plan, candidate, catalog)):
+            return candidate
+    message = f"no candidate that can be measured was found: {why}"
+    raise _error("value-outside", message, plan.search.place)
+
+
+def _some(plan: Plan) -> Iterator[Mapping[str, Value]]:
+    """The values of all parameters for some candidates that can be built, always the same: at the
+    ends of the ranges, then inside."""
+    yield from _examples(plan, _varied(plan))
+    yield from _inside(plan)
 
 
 def _examples(plan: Plan, names: Iterable[str]) -> Iterator[Mapping[str, Value]]:

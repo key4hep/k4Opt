@@ -174,6 +174,24 @@ def test_files_that_git_ignores_are_found(tmp_path: Path, slurm: FakeSlurm) -> N
     assert first.returncode == 0, said
 
 
+def test_a_search_with_more_trials_goes_on_from_its_copy(tmp_path: Path, slurm: FakeSlurm) -> None:
+    scan = Scan(tmp_path, slurm)
+    study = scan.workspace / "studies" / "scan.yaml"
+    text = study.read_text().split("scan:")[0] + (
+        "optimize:\n  parameters: {x: {min: 1 mm, max: 3 mm, step: 1 mm}}\n"
+        "  objectives: [{minimize: it.a}]\n  strategy: grid\n"
+        "  trials: 2\n  confirm: {candidates: 0}\n"
+    )
+    study.write_text(text)
+    said, _ = (first := scan.start("local")).communicate(timeout=120)
+    assert first.returncode == 0, said
+    study.write_text(text.replace("trials: 2", "trials: 3"))
+    said, _ = (again := scan.start("local")).communicate(timeout=120)
+    assert again.returncode == 0 and len(scan.ran()) == 3, said
+    assert "the search goes on to 3 trials (it had 2 trials)" in said
+    assert "changed since" not in said
+
+
 def test_a_study_that_changed_is_refused_and_not_run_from_its_copy(
     tmp_path: Path, slurm: FakeSlurm
 ) -> None:

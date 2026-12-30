@@ -68,6 +68,14 @@ def test_several_values_are_counted() -> None:
     assert line_of(line).endswith("x=5 mm  n.a=0.333 ± 0.012 mm  9 more values")
 
 
+def test_objectives_come_first_and_a_value_that_is_missing_is_left_out() -> None:
+    objective = {"name": "n.b at energy: 1 GeV", "unit": "1", "value": 7.0}
+    line = ended(1, objectives=[objective])
+    found = line["measured"]["m"]["metrics"]
+    found["c"] = {"unit": "1", "values": [{"why": "too few"}]}
+    assert line_of(line).endswith("x=5 mm  n.b at energy: 1 GeV=7  m.a=0.333 ± 0.012 mm")
+
+
 def test_a_candidate_is_one_line() -> None:
     failed = ended(12, "failed", why="ddsim exited with status 1", directory="candidates/000012")
     assert line_of(ended(1)) == "candidate 1:  complete      x=5 mm  m.a=0.333 ± 0.012 mm"

@@ -19,6 +19,7 @@ from k4opt.measurement.values import sample_at
 from k4opt.plan.classes import measurement_class
 from k4opt.plan.inputs import Output, Run, outputs_of, runs_of
 from k4opt.plan.parameters import Parameters, Target, parameters_of
+from k4opt.plan.search import Search, search_of
 from k4opt.plan.settings import Settings, settings_of
 from k4opt.study.document import Document
 from k4opt.study.errors import Code, Place, StudyError
@@ -49,7 +50,8 @@ class Plan:
     ``measurements`` are in an order in which each comes after those it reads. ``jobs`` holds, for
     each point of a sample that something reads, the stages that k4Opt runs for it: none if its
     files hold all. ``unknown`` names the measurements that cannot be planned here, because their
-    classes need what is not installed, and why. ``notes`` are what a reader may not expect.
+    classes need what is not installed, and why. ``search`` says what decides, if the study is one.
+    ``notes`` are what a reader may not expect.
     """
 
     document: Document
@@ -59,6 +61,7 @@ class Plan:
     outputs: Mapping[str, Output]
     jobs: Mapping[Point, tuple[Stage, ...]]
     unknown: Mapping[str, str]
+    search: Search | None
     notes: tuple[str, ...]
 
 
@@ -104,6 +107,7 @@ def plan_of(document: Document, most: int = MAX_POINTS) -> Plan:
         outputs,
         jobs,
         unknown,
+        _search(document.data, outputs, measurements, unknown),
         tuple(dict.fromkeys(notes)),
     )
 
@@ -160,6 +164,46 @@ def _read_by(given: Map, cls: type[Measurement]) -> list[str]:
                 metric = item.get("metric") if isinstance(item, Map) else item
                 names[str(metric).partition(".")[0]] = None
     return list(names)
+
+
+def makes_of(
+    measured: Measured, outputs: Mapping[str, Output]
+) -> Iterator[tuple[str, tuple[Point, ...], int]]:
+    """Each metric of ``measured``, with the points of the values that one run makes, and which
+    run that is."""
+    declared = measured.cls.k4opt
+    entries = measured.settings.entries(declared, measured.name, measured.place)
+    for i, run in enumerate(measured.runs):
+        found = outputs_of(measured.name, declared, (run,), measured.given, outputs, entries)
+        for key in declared.metrics:
+            yield key, found[f"{measured.name}.{key}"].points, i
+
+
+def _search(
+    data: Map,
+    outputs: Mapping[str, Output],
+    measurements: Mapping[str, Measured],
+    unknown: Mapping[str, str],
+) -> Search | None:
+    if "optimize" not in data:
+        return None
+    runs, makes = {}, {}
+    without_events = set[str]()
+    for name, measured in measurements.items():  # each after those it reads
+        runs[name] = measured.runs
+        for _, points, i in makes_of(measured, outputs):
+            makes.update(dict.fromkeys(points, (name, i)))
+        inputs = measured.cls.k4opt.inputs
+        read = {
+            makes[p][0]
+            for run in measured.runs
+            for of in run.inputs.values()
+            for p in of
+            if p in makes
+        }
+        if not any(isinstance(each, Events) for each in inputs.values()) and read <= without_events:
+            without_events.add(name)
+    return search_of(data, outputs, runs, makes, frozenset(without_events), unknown)
 
 
 def _check_class(measured: Measured) -> Iterator[str]:

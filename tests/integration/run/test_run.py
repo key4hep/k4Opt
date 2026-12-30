@@ -108,6 +108,19 @@ def test_the_same_command_repeats_nothing(
     assert before == {p: p.stat().st_mtime_ns for p in output.rglob("events.edm4hep.root")}
 
 
+def test_a_search_proposes_detectors_and_judges_them(workspace: Path) -> None:
+    study = few(workspace, "fewest_channels", 4)
+    limit = [{"metric": "shower.direction_error", "max": "100 mrad"}]
+    edit(study, lambda s: s["optimize"].update(trials=3, constraints=limit))
+    output, lines = run(study, "--workers", "3")
+    assert [line["outcome"] for line in lines] == ["complete"] * 3
+    channels = [line["objectives"][0]["value"] for line in lines]
+    sizes = [float(line["values"]["cell_size"].removesuffix(" mm")) for line in lines]
+    assert len(set(sizes)) == 3
+    assert np.multiply(channels, np.square(sizes)) == pytest.approx([40 * 5.971e7] * 3, rel=1e-3)
+    assert len((output / "proposals.jsonl").read_text().splitlines()) == 3
+
+
 def test_a_resolution_is_fitted_over_energies(workspace: Path) -> None:
     study = few(workspace, "energy_resolution", 100)
     edit(study, lambda s: s["samples"]["photons"].update(energy=["1 GeV", "2 GeV", "5 GeV"]))

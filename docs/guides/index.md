@@ -12,6 +12,7 @@
 
 - [Write a measurement](measurements.md): a Python class that turns events into numbers with uncertainties.
 - [Combine several samples](several-samples.md): a fit over energies, a calibration, backgrounds.
+- [Search for the best design](search.md): objectives, constraints, and an optimizer that chooses the values.
 - [Read the results](results.md): the table, what each result records, and what happens if something fails.
 
 **Run**

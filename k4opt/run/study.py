@@ -12,9 +12,8 @@ import json
 import os
 import re
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -34,8 +33,12 @@ from k4opt.hashing import sha256_of
 from k4opt.jsonio import replace, staged_for
 from k4opt.plan import Candidate, Checked, Plan, candidate_of, candidates_of
 from k4opt.plan.candidate import refused
+from k4opt.plan.check import example_of
+from k4opt.plan.cost import needed_again
+from k4opt.plan.explain import explained_search
 from k4opt.plan.settings import written
-from k4opt.problem.plan import ATTEMPTS
+from k4opt.problem import Criteria
+from k4opt.problem.plan import ATTEMPTS, Judging
 from k4opt.program import Observation
 from k4opt.record.write import SUMMARY_NAME, unused_local
 from k4opt.revision import origin_of
@@ -44,11 +47,12 @@ from k4opt.run.keep import Keeper
 from k4opt.run.keys import Key, Keys, changed, digest, number_of_events
 from k4opt.run.lock import LOCK_NAME, Lock, now, terminate_as_interrupt
 from k4opt.run.problem import NO_DETECTOR, Problem, Task, places, problem_of, written_at
-from k4opt.run.results import Line, ResultsFile, read_results, write_table
+from k4opt.run.results import RESULTS, Line, ResultsFile, read_results, write_table
+from k4opt.run.search import PROPOSALS, Search
 from k4opt.study import Document
 from k4opt.study.reading import Map, Raw
-from k4opt.study.samples import DEFAULTS, MAX_POINTS, identity
-from k4opt.study.values import UNITS, Quantity, Value
+from k4opt.study.samples import DEFAULTS, MAX_POINTS, Point, identity
+from k4opt.study.values import Quantity, Value
 from k4opt.terminal import homed
 from k4opt.usercode import source_of
 from k4opt.workspace import as_given
@@ -65,12 +69,14 @@ STOPS_AFTER = 5
 @dataclass(frozen=True, slots=True)
 class Row:
     """One candidate: its ``number``, from 1, the ``values`` of its parameters, and what they make
-    of it (``None`` for one that cannot be built or measured, and ``why``)."""
+    of it (``None`` for one that cannot be built or measured, and ``why``; ``beyond``: a formula is
+    beyond its limits)."""
 
     number: int
     values: Mapping[str, Raw]
     candidate: Candidate | None
     why: str = ""
+    beyond: bool = False
 
 
 @dataclass(slots=True)
@@ -86,22 +92,25 @@ class Told:
 
 def rows_of(checked: Checked, most: int = MAX_POINTS) -> list[Row]:
     """The candidates of the study, in the order in which they are measured."""
-    plan, rows = checked.plan, []
-    varied = [name for level in plan.parameters.levels for name in level]
-    for number, chosen in enumerate(candidates_of(plan, most), 1):
-        values, broken = plan.parameters.values(chosen)
-        shown = {name: _shown(values.get(name, chosen.get(name))) for name in varied}
-        shown |= {
-            name: _computed(values[name])
-            for name, parameter in plan.parameters.each.items()
-            if parameter.formula is not None and parameter.moves and name in values
-        }
-        why, candidate = next(iter(broken.values()), ""), None
-        if not why:
-            candidate = candidate_of(plan, values)
-            why = refused(plan, candidate, checked.catalog)
-        rows.append(Row(number, shown, None if why else candidate, why))
-    return rows
+    every = candidates_of(checked.plan, most)
+    return [_row(checked, number, chosen) for number, chosen in enumerate(every, 1)]
+
+
+def _row(checked: Checked, number: int, chosen: Mapping[str, Value]) -> Row:
+    """The candidate ``number``, whose varied parameters are ``chosen``."""
+    plan = checked.plan
+    values, broken = plan.parameters.values(chosen)
+    shown = {name: _shown(value) for name, value in chosen.items()}
+    shown |= {
+        name: _computed(values[name])
+        for name, parameter in plan.parameters.each.items()
+        if parameter.formula is not None and parameter.moves and name in values
+    }
+    why, candidate = next(iter(broken.values()), ""), None
+    if not why:
+        candidate = candidate_of(plan, values)
+        why = refused(plan, candidate, checked.catalog)
+    return Row(number, shown, None if why else candidate, why, bool(broken))
 
 
 def _shown(value: Value | None) -> Raw:
@@ -109,12 +118,8 @@ def _shown(value: Value | None) -> Raw:
 
 
 def _computed(value: Value | None) -> Raw:
-    """The value of a formula, with as many digits as a person may want to see."""
-    if isinstance(value, Quantity):
-        base, exponent = UNITS[value.written]
-        number = Decimal(f"{value.to(value.written):.12g}")
-        value = Quantity(number.scaleb(exponent), base, value.written)
-    return _shown(value)
+    """The value of a formula."""
+    return _shown(value.rounded() if isinstance(value, Quantity) else value)
 
 
 def is_study(directory: Path) -> bool:
@@ -129,7 +134,10 @@ def recorded(directory: Path) -> dict[str, Any]:
         found = json.loads(path.read_text(encoding="utf-8"))
         if found["schema"] != SCHEMA:
             raise ValueError(f"it is a {found['schema']}, and this k4opt reads {SCHEMA}")
-        if lost := {"id", "document", "files", "code", "contents", "definition"} - found.keys():
+        if (
+            lost := {"id", "document", "files", "code", "contents", "definition", "search"}
+            - found.keys()
+        ):
             raise ValueError(f"it is damaged, without {', '.join(sorted(lost))}")
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise RunError(f"{path} cannot be read: {exc}") from None
@@ -154,11 +162,8 @@ def run(
     ``repeat_failed`` also what failed. ``delete_events`` deletes events that were made here as soon
     as everything that reads them has finished."""
     told = told or Told()
-    rows = rows_of(checked, most)
-    built = [row.candidate for row in rows if row.candidate is not None]
-    if not built:
-        raise RunError(f"no candidate can be measured; the first: {rows[0].why}")
-    problem = problem_of(checked, built)
+    rows = [] if checked.plan.search else rows_of(checked, most)
+    problem = problem_of(checked, _example(checked, rows))
     if not is_study(output):
         refuse_used(output)
         try:
@@ -172,6 +177,8 @@ def run(
         if going_on:
             study = recorded(output)
             _same_study(study, checked, problem, rows)
+            if study["search"] is not None:  # it may go on to more trials
+                study["search"]["trials"] = checked.plan.search and checked.plan.search.trials
         else:
             refuse_used(output, held=True)
             study = _new(checked, problem, rows, command)
@@ -191,10 +198,11 @@ def run(
                 event_files=problem.files,
                 workers=workers,
                 observe=observe,
+                judgings=() if checked.plan.search is None else (Judging(Criteria(())),),
             )
         )
         session.check_limits()
-        for message in filter(None, (*session.warnings, session.notice())):
+        for message in session.warnings:
             told.warn(message)
         running = _Running(
             output, study, checked, problem, rows, session, told, delete_events=delete_events
@@ -207,8 +215,18 @@ def run(
         )
         if not going_on:
             _keep_launch(output)
-            replace(output / STUDY, json.dumps(study, indent=2, ensure_ascii=False) + "\n")
+        replace(output / STUDY, json.dumps(study, indent=2, ensure_ascii=False) + "\n")
         return running.finish(lines, repeat_failed)
+
+
+def _example(checked: Checked, rows: Sequence[Row]) -> Candidate:
+    """A candidate that can be built."""
+    if checked.plan.search is None:
+        found = next((row.candidate for row in rows if row.candidate is not None), None)
+        if found is None:
+            raise RunError(f"no candidate can be measured; the first: {rows[0].why}")
+        return found
+    return example_of(checked.plan, checked.catalog)
 
 
 def _keep_launch(output: Path) -> None:
@@ -261,7 +279,8 @@ def _new(
         },
         "code": _code(plan),
         "contents": contents(plan.document),
-        "candidates": len(rows),
+        "candidates": len(rows) or None,  # of a search it is not known
+        "search": explained_search(plan.search),
         "definition": digest(_plain([problem.definition, [dict(row.values) for row in rows]])),
     }
 
@@ -322,13 +341,14 @@ def refuse_changed(study: Mapping[str, Any], document: Document) -> None:
         if then[name] != there.get(name)
     ]
     if not changes and _varied(study["document"]) != _varied(document.data):
-        changes = ["the order of what it scans"]  # which that of its candidates follows
+        changes = ["the order of what is varied"]  # which that of its candidates follows
     if changes:
         raise _changed(list(dict.fromkeys(changes)))
 
 
 def _varied(document: Mapping[str, Any]) -> list[str]:
-    return list(document.get("scan") or ())
+    search = document.get("optimize") or {}
+    return list(document.get("scan") or search.get("parameters") or ())
 
 
 def _changed(changes: Sequence[str]) -> RunError:
@@ -359,7 +379,8 @@ def _differences(then: object, current: object, keys: tuple[str, ...]) -> Iterat
     if isinstance(then, dict) and isinstance(current, dict):
         for key in dict.fromkeys((*then, *current)):
             told = not keys or (keys[0] == "parameters" and len(keys) == 2)
-            if not (told and key in _FOR_PEOPLE):
+            more = keys == ("optimize",) and key == "trials"  # a search may go on
+            if not (more or (told and key in _FOR_PEOPLE)):
                 yield from _differences(then.get(key), current.get(key), (*keys, key))
     elif then != current:
         yield f"{'.'.join(keys)} was {_short(then)}, and is {_short(current)}"
@@ -392,18 +413,39 @@ class _Running:
         delete_events: bool,
     ) -> None:
         self.output, self.study, self.checked, self.problem = output, study, checked, problem
-        self.rows, self.session, self.told = rows, session, told
+        self.rows, self.session, self.told = list(rows), session, told
+        self.search = Search(checked.plan, output) if checked.plan.search is not None else None
+        if self.search is not None:
+            proposed = enumerate(self.search.proposed, 1)
+            self.rows = [_row(checked, number, chosen) for number, chosen in proposed]
         self.statistics = problem.statistics()
         self._unused = set[str]()
+        self._failures = 0  # in a row
         self.keys = Keys(problem, session.identity())
-        chosen = iter(problem.candidates)
-        self.chosen = {row.number: next(chosen) for row in rows if row.candidate is not None}
+        self._deciding = {
+            task.binding
+            for task in problem.tasks
+            if self.search is None or (task.name, task.number) in self.search.told.deciding
+        }
+        # the values that must be there, each by its metric and number: None for all of a run
+        self._wanted: dict[str, set[tuple[str, int]] | None] = {}
+        for point in self.search.points if self.search is not None else ():
+            binding, metric, entry = problem.values[point]
+            self._wanted.setdefault(binding, set()).add((metric, entry))  # type: ignore[union-attr]
+        for task in problem.tasks:
+            if self.search is None or task.name in self.search.told.judging:
+                self._wanted[task.binding] = None
         self.events = _Events(output, checked, problem) if delete_events else None
         self.made = places({name: (at.sample, at) for at, name in problem.samples.items()})
         self.ran = places({task.binding: (task.name, task.run.at) for task in problem.tasks})
 
     def check(self, lines: Mapping[int, Line]) -> None:
         """Raise if what is finished was not measured with what is there now."""
+        if lines and max(lines) > len(self.rows):  # of a search
+            raise RunError(
+                f"{self.output / PROPOSALS} does not hold all candidates of {RESULTS}, so the "
+                "search cannot go on: start again with another --output"
+            )
         for row in self.rows:
             line = lines.get(row.number)
             if line is None or row.candidate is None:
@@ -421,22 +463,17 @@ class _Running:
         """Measure what ``lines`` lack."""
         keeper = Keeper(self.output, self.told.warn)
         keeper.open(self.session.identity())
-        missing = [row for row in self.rows if row.number not in lines]
+        missing = {row.number: None for row in self.rows if row.number not in lines}
         if repeat_failed:
-            failed = {number for number, line in lines.items() if line["outcome"] == "failed"}
-            missing = [row for row in self.rows if row.number in failed or row in missing]
+            missing |= {n: None for n, line in lines.items() if line["outcome"] == "failed"}
         self._go_on(lines)
         if self.events is not None:
-            self.events.wanted(row for row in missing if row.candidate is not None)
+            self.events.wanted(self.rows[number - 1] for number in missing)
             for line in lines.values():
                 self.events.made(self.rows[line["candidate"] - 1], line, waited=False)
         results = ResultsFile(self.output)
         try:
-            for row in missing:
-                if row.candidate is None:
-                    self._ended(results, lines, _line(row, "invalid", row.why))
-            requests = [self._request(row) for row in missing if row.candidate is not None]
-            failures = 0
+            requests = self._requests(results, lines, missing)
             with self.session.evaluate_each(requests, activity=self.told.activity) as evaluations:
                 for request, outcome in evaluations:
                     run_ = request.run
@@ -454,13 +491,14 @@ class _Running:
                         self._say_unused(outcome.run_dir)
                         keeper.trial(outcome.run_dir)
                     self._ended(results, lines, line)
+                    del missing[row.number]
                     if self.events is not None:
                         self.events.made(row, line)
-                    failures = failures + 1 if line["outcome"] == "failed" else 0
-                    if failures == STOPS_AFTER:
+                    if self._failures == STOPS_AFTER:
                         raise RunError(
-                            f"{failures} candidates in a row failed, so the study stops; the last: "
-                            f"{line['why']}\nWhat failed is measured again with --repeat-failed"
+                            f"{STOPS_AFTER} candidates in a row failed, so the study stops; "
+                            f"the last: {line['why']}\n"
+                            "What failed is measured again with --repeat-failed"
                         )
             if self.events is not None:
                 self.events.all_measured()
@@ -482,9 +520,41 @@ class _Running:
                 self._unused.add(path)
                 self.told.warn(f"nothing that ran used your local build {homed(path)}")
 
+    def _requests(
+        self, results: ResultsFile, lines: dict[int, Line], missing: dict[int, None]
+    ) -> Iterator[RunRequest]:
+        """What is measured next: the candidates that are ``missing``, by number, then what a search
+        proposes. One that cannot be built ends at once."""
+        rows = iter([self.rows[number - 1] for number in sorted(missing)])
+        while (row := next(rows, None) or self._proposed(lines, missing)) is not None:
+            if row.candidate is not None:
+                yield self._request(row)
+                continue
+            line = _line(row, "invalid", row.why)
+            if self.search is not None and row.beyond:
+                line["violations"] = self.search.beyond(self.search.proposed[row.number - 1])
+            self._ended(results, lines, line)
+            del missing[row.number]
+
+    def _proposed(self, lines: Mapping[int, Line], missing: dict[int, None]) -> Row | None:
+        """What the search measures next, if there is one and it is not at its end."""
+        if self.search is None:
+            return None
+        ended = [line for number, line in lines.items() if number not in missing]
+        if (chosen := self.search.propose(ended, missing)) is None:
+            return None
+        row = _row(self.checked, len(self.search.proposed), chosen)
+        self.rows.append(row)
+        missing[row.number] = None
+        if self.events is not None:
+            self.events.wanted(iter([row]))
+        return row
+
     def _ended(self, results: ResultsFile, lines: dict[int, Line], line: Line) -> None:
         results.add(line)
+        lines.pop(line["candidate"], None)  # they are in the order in which they ended
         lines[line["candidate"]] = line
+        self._failures = self._failures + 1 if line["outcome"] == "failed" else 0
         self.told.ended(line)
 
     def _go_on(self, lines: Mapping[int, Line]) -> None:
@@ -504,13 +574,14 @@ class _Running:
         return {"study": self.study["id"], "candidate": int(directory.name.partition("-")[0])}
 
     def _request(self, row: Row) -> RunRequest:
+        assert row.candidate is not None
         first = self.output / CANDIDATES / f"{row.number:06}"
         directory, again = first, 1
         while (directory / SUMMARY_NAME).exists():  # it was measured, and is measured again
             again += 1
             directory = first.with_name(f"{first.name}-{again}")
         return RunRequest(
-            self.chosen[row.number],
+            self.problem.chosen(row.candidate),
             directory,
             self.statistics,
             run=self._made_for(directory),
@@ -526,28 +597,21 @@ class _Running:
             task.binding: self._run(task, summary["evaluations"][task.binding], directory, keys)
             for task in self.problem.tasks
         }
-        ended = {run_["outcome"] for run_ in measured.values()}
-        # a detector that is wrong is no failure, whatever else went wrong with it
-        outcome = "invalid" if "invalid" in ended else summary["status"]
-        reasons = [
-            f"{self.ran[binding]}: {run_['why']}"
-            for binding, run_ in measured.items()
-            if run_["outcome"] == outcome
-        ]
-        if outcome == "valid":
-            reasons = [
-                f"{self.ran[binding]}: {each['why']}"
-                for binding, run_ in measured.items()
-                for each in _missing(run_)
-            ]
-            outcome = "inconclusive" if reasons else "complete"
+        outcome, reasons = self._outcome(measured)
+        extra: dict[str, Any] = {}
+        if self.search is not None and outcome == "complete":
+            chosen = self.search.proposed[row.number - 1]
+            objectives, distances, reasons = self.search.decided(self._values(measured))
+            outcome = "infeasible" if reasons else "complete"
+            violations = [*distances, *self.search.beyond(chosen)]
+            extra = {"objectives": objectives, "violations": violations}
         if outcome == "failed":
             reasons = [*self._broken(summary), *reasons]
         more = f" (and {len(reasons) - 1} more)" if len(reasons) > 1 else ""
         why = f"{reasons[0]}{more}" if reasons else ""
         if not why and outcome != "complete":
             why = self._told(summary["message"] or "")
-        line = _line(row, outcome, why)
+        line = _line(row, outcome, why) | extra
         line["measured"] = measured
         line["directory"] = directory.relative_to(self.output).as_posix()
         line["seconds"] = round(summary["elapsed_seconds"], 1)
@@ -558,6 +622,39 @@ class _Running:
             if (path := _events_of(part)) is not None
         }
         return line
+
+    def _outcome(self, measured: Mapping[str, Mapping[str, Any]]) -> tuple[str, list[str]]:
+        """How a candidate ended of which this was ``measured``, and why. In a search only what
+        decides has to succeed; what is invalid is so wherever it is said."""
+
+        def of(ends: Callable[[str], bool], bindings: Collection[str]) -> list[str]:
+            return [
+                f"{self.ran[binding]}: {run_['why']}"
+                for binding, run_ in measured.items()
+                if binding in bindings and ends(run_["outcome"])
+            ]
+
+        # a detector that is wrong is no failure, whatever else went wrong with it
+        if reasons := of(lambda outcome: outcome == "invalid", measured):
+            return "invalid", reasons
+        if any(measured[binding]["outcome"] != "valid" for binding in self._deciding):
+            return "failed", of(lambda outcome: outcome == "failed", self._deciding)
+        missing = [
+            f"{self.ran[binding]}: {each['why']}"
+            for binding, run_ in measured.items()
+            if binding in self._wanted
+            for each in _missing(run_, self._wanted[binding])
+        ]
+        return ("inconclusive" if missing else "complete"), missing
+
+    def _values(self, measured: Mapping[str, Mapping[str, Any]]) -> dict[Point, Mapping[str, Any]]:
+        """What was measured at each point that decides."""
+        assert self.search is not None
+        found = {}
+        for point in self.search.points:
+            binding, metric, entry = self.problem.values[point]
+            found[point] = measured[binding]["metrics"][metric]["values"][entry]
+        return found
 
     def _broken(self, summary: Mapping[str, Any]) -> Iterator[str]:
         """What k4opt could not make for a candidate, and why."""
@@ -633,9 +730,15 @@ def _at(point: Any) -> dict[str, Any]:
     }
 
 
-def _missing(run_: Mapping[str, Any]) -> Iterator[Mapping[str, Any]]:
-    for metric in run_["metrics"].values():
-        yield from (each for each in metric["values"] if each.get("value") is None)
+def _missing(
+    run_: Mapping[str, Any], wanted: Collection[tuple[str, int]] | None
+) -> Iterator[Mapping[str, Any]]:
+    """The entries of ``run_`` that have no value, of those ``wanted`` (``None``: of all), each by
+    its metric and number."""
+    for name, metric in run_["metrics"].items():
+        for i, each in enumerate(metric["values"]):
+            if each.get("value") is None and (wanted is None or (name, i) in wanted):
+                yield each
 
 
 def _line(row: Row, outcome: str, why: str) -> Line:
@@ -665,11 +768,19 @@ class _Events:
         self.output, self.checked, self.problem = output, checked, problem
         self._waiting: Counter[str] = Counter()
         self._files: dict[str, set[str]] = {}
+        again = needed_again(checked.plan)  # by a candidate that a search did not propose yet
+        self._kept = {
+            f"{name}/{stage}"
+            for point, name in problem.samples.items()
+            for stage in checked.plan.jobs[point]
+            if (point.sample, stage) in again
+        }
 
     def wanted(self, rows: Iterator[Row]) -> None:
-        """The candidates ``rows`` are still to be measured."""
+        """The candidates ``rows`` are still to be measured, but for those that cannot be built."""
         for row in rows:
-            self._waiting.update(self._of(row).values())
+            if row.candidate is not None:
+                self._waiting.update(self._of(row).values())
 
     def made(self, row: Row, line: Line, waited: bool = True) -> None:
         """``row`` has ended, as ``line`` says; ``waited``: it was one of those wanted."""
@@ -679,7 +790,7 @@ class _Events:
             if name in line.get("events", {}):
                 self._files.setdefault(what, set()).add(line["events"][name])
             self._waiting[what] -= waited
-            if self._waiting[what] <= 0:
+            if self._waiting[what] <= 0 and name not in self._kept:
                 for path in self._files.pop(what, ()):
                     (self.output / path).unlink(missing_ok=True)
 

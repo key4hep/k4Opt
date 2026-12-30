@@ -87,7 +87,7 @@ k4opt check [-h] [--max-points N] [--json] STUDY
 
 ## `k4opt run`
 
-Check a study and run it: one detector, or every one of a scan. The same command goes on with a study that was stopped; what is finished is not repeated.
+Check a study and run it: one detector, every one of a scan, or a search for the best. The same command goes on with a study that was stopped; what is finished is not repeated.
 
 ```text
 k4opt run [-h] [--max-points N] [--json] [--output DIR] [--max-events N] [--delete-events] [--repeat-failed] [--on PROFILE] [--workers N|auto|inline] [--jobs N] [--runtime TIME] [--memory SIZE] STUDY

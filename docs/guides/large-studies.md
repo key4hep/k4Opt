@@ -23,8 +23,9 @@ k4opt run studies/cell_size.yaml --workers 4
 ```
 
 `--workers 4` runs up to four simulations, reconstructions or measurements at once. The results are the same for any
-number. Each simulation needs memory of its own, about 2.2 GB for CLD. `--workers auto` uses every core you
-may use; on a machine you share, such as lxplus, give a number.
+number, but a search goes another way: its strategy knows less when several candidates run at once. Each simulation
+needs memory of its own, about 2.2 GB for CLD. `--workers auto` uses every core you may use; on a machine you share,
+such as lxplus, give a number.
 
 If one machine is not enough, the same study runs on [HTCondor](run-on-htcondor.md) or [Slurm](run-on-slurm.md):
 
@@ -38,7 +39,7 @@ Ctrl-C stops a study. **The same command goes on with it**, also after a crash o
 is not repeated: each simulation, reconstruction and measurement is kept as soon as it ends.
 
 - A study goes on only as it was started. If you changed the study file or a class, k4opt says what changed. Give
-  the changed study another `--output`.
+  the changed study another `--output`. Only the `trials` of a search may change, to go on for longer.
 - `--repeat-failed` measures again what failed, for example after a full disk.
 - Five candidates in a row that fail stop a study, since the cause is then most likely not the detector.
 
@@ -73,7 +74,8 @@ Simulated events need the most space: 1,000 photons of 10 GeV in CLD take 40 MB.
 k4opt run studies/cell_size.yaml --delete-events
 ```
 
-The results and the logs stay.
+The results and the logs stay. If you raise the `trials` of a search later, events that its designs share are simulated
+once more.
 
 Events of existing files take space as well. The first candidate copies those that the study reads, all of them unless
 `events_per_point` says how many. `k4opt explain` names them under Cost.

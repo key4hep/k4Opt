@@ -173,17 +173,18 @@ def _values() -> Json:
 @dataclass(frozen=True)
 class Some(Shape):
     """A list of ``item``, or, if ``single``, one ``item`` without the brackets. ``count``: exactly
-    as many; at least one otherwise."""
+    as many; at least one otherwise. ``example``: one, for a message."""
 
     item: Shape
     single: bool = False
     count: int | None = None
+    example: str = ""
 
     def read(self, raw: Raw, place: Place, where: str, whole: bool) -> Raw:
         if not isinstance(raw, List):
             if self.single:
                 return self.item.read(raw, place, where, True)
-            raise _wrong(where, "a list", raw, place, f"write [{shown(raw)}]")
+            raise _wrong(where, "a list", raw, place, f"write {self.example or f'[{shown(raw)}]'}")
         if len(raw) != (self.count or len(raw)) or not raw:
             wanted = f"a list of {self.count}" if self.count else "at least one"
             raise _wrong(where, wanted, raw, place)
@@ -265,17 +266,18 @@ class Setting(Shape):
 class Entries(Shape):
     """A mapping of names to ``item`` each, joined key by key. ``name`` is a pattern the names
     match, ``called`` what one is called in a message. ``null``: a value may also be ``null`` when
-    all files are joined. ``least``: with fewer names it says nothing."""
+    all files are joined. ``least``: with fewer names it says nothing. ``hint``: for a message."""
 
     item: Shape
     name: str = NAME
     called: str = "a name of letters, digits and _"
     null: bool = False
     least: int = 0
+    hint: str | None = None
 
     def read(self, raw: Raw, place: Place, where: str, whole: bool) -> Raw:
         if not isinstance(raw, Map) or len(raw) < self.least:
-            raise _wrong(where, "names, each with a value", raw, place)
+            raise _wrong(where, "names, each with a value", raw, place, self.hint)
         result = Map()
         for key, item in raw.items():
             at = raw.places[key]
@@ -320,7 +322,8 @@ class Section(Shape):
 
     ``short``: a text alone stands for this key. ``one_of``: at most one of these keys is given,
     and one is needed if ``needs_one``. ``choice``: the keys that say what the entry is; if a file
-    changes what they say, nothing given for the old choice is kept.
+    changes what they say, nothing given for the old choice is kept. ``example``: one, for a
+    message.
     """
 
     keys: Mapping[str, Key]
@@ -328,13 +331,16 @@ class Section(Shape):
     one_of: tuple[str, ...] = ()
     needs_one: bool = False
     choice: tuple[str, ...] = ()
+    example: str = ""
 
     def read(self, raw: Raw, place: Place, where: str, whole: bool) -> Raw:
         if self.short is not None and isinstance(raw, str):
             short, raw = raw, Map()
             raw.put(self.short, short, place)
         if not isinstance(raw, Map):
-            raise _wrong(where or "the file", f"the keys {', '.join(self.keys)}", raw, place)
+            hint = f"write {self.example}" if self.example else None
+            wanted = f"the keys {', '.join(self.keys)}"
+            raise _wrong(where or "the file", wanted, raw, place, hint)
         result = Map()
         for key, item in raw.items():
             at, path = raw.places[key], f"{where}.{key}" if where else key
@@ -354,7 +360,8 @@ class Section(Shape):
         if whole:
             for key, about in self.keys.items():
                 if about.needed and not result.get(key):
-                    raise StudyError("key-missing", f"{where or 'the study'} needs {key}", place)
+                    message = f"{where or 'the study'} needs {key}"
+                    raise StudyError("key-missing", message, place, about.about)
             if self.needs_one and not given:
                 message = f"{where} needs one of {', '.join(self.one_of)}"
                 raise StudyError("key-missing", message, place)
@@ -509,16 +516,21 @@ MEASUREMENT = Section(
     short="use",
     choice=("use",),
 )
-DOMAIN = Entries(Either(Span(), Some(VALUE)), least=1)
+_VALUES = "[1 mm, 2 mm, 5 mm], or {min: 1 mm, max: 5 mm}"
+DOMAIN = Entries(Either(Span(), Some(VALUE, example=_VALUES)), least=1)
 METRIC = Text(pattern=rf"{NAME}\.{NAME}", wanted="measurement.metric")
 OBJECTIVE = Section(
     {
         "minimize": Key(METRIC, "the metric to make small, as measurement.metric"),
         "maximize": Key(METRIC, "the metric to make large, as measurement.metric"),
-        "at": Key(AT, "at which point, if it is measured at several"),
+        "at": Key(
+            replace(AT, hint="{energy: 10 GeV}, for example; only a constraint has at: every"),
+            "at which point, if it is measured at several",
+        ),
     },
     one_of=("minimize", "maximize"),
     needs_one=True,
+    example="{minimize: MEASUREMENT.METRIC}",
 )
 CONSTRAINT = Section(
     {
@@ -526,13 +538,21 @@ CONSTRAINT = Section(
         "at": Key(Either(AT, Text(("every",))), "at which point, or every for all of them"),
         "min": Key(Limit(), "the smallest value allowed, in the unit of the metric"),
         "max": Key(Limit(), "the largest value allowed, in the unit of the metric"),
-    }
+    },
+    example="{metric: MEASUREMENT.METRIC, max: 5 mm}",
 )
 INNER = Section(
     {
         "parameters": Key(DOMAIN, "what is varied, and between which values", needed=True),
-        "objectives": Key(Some(OBJECTIVE), "what is made small or large", needed=True),
-        "constraints": Key(Some(CONSTRAINT), "limits that a candidate has to meet"),
+        "objectives": Key(
+            Some(OBJECTIVE, example=f"[{OBJECTIVE.example}]"),
+            "what is made small or large",
+            needed=True,
+        ),
+        "constraints": Key(
+            Some(CONSTRAINT, example=f"[{CONSTRAINT.example}]"),
+            "limits that a candidate has to meet",
+        ),
         "strategy": Key(
             Section(
                 {
@@ -542,7 +562,7 @@ INNER = Section(
                 short="use",
                 choice=("use",),
             ),
-            "how the candidates are chosen",
+            "how the candidates are chosen: optuna, grid, or a class",
             needed=True,
         ),
         "trials": Key(Whole(1), "at most this many candidates"),
@@ -552,7 +572,8 @@ CONFIRM = Section(
     {
         "candidates": Key(Whole(0), "how many of the best are measured again, on new events"),
         "events_factor": Key(Whole(1), "with how many times the events"),
-    }
+    },
+    example="{candidates: 0} to leave it out",
 )
 OPTIMIZE = replace(
     INNER,

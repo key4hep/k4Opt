@@ -445,9 +445,9 @@ def _raise(error: OSError) -> None:
     raise error
 
 
-def changed(part: Path, workspace: Path) -> int:
-    """How many files differ between the part in ``part`` and the ``workspace`` it was made from, as
-    it is now: other bytes, added or gone."""
+def changed(part: Path, workspace: Path) -> list[Path]:
+    """The files of the ``workspace`` as it is now that differ from the ``part`` made from it: other
+    bytes, added or gone."""
     then, files = recorded(part), workspace_files(workspace)
     for name in then:  # one the command named is copied though git ignores it
         if (workspace / name).is_file():
@@ -455,7 +455,7 @@ def changed(part: Path, workspace: Path) -> int:
     if ROOT_MARKER not in files:  # every copy has one
         then.pop(ROOT_MARKER, None)
     _, now, _ = digest_of(files)
-    return sum(1 for name in {*then, *now} if then.get(name) != now.get(name))
+    return [workspace / name for name in {*then, *now} if then.get(name) != now.get(name)]
 
 
 def _too_large(files: Mapping[str, Path], size: int, limit: int) -> str:

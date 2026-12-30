@@ -127,7 +127,8 @@ class Parameters:
                 continue
             values[name] = value
             if limit := parameter.beyond(value):
-                broken[name] = f"{name} is {value}, {limit}"
+                shown = value.rounded() if isinstance(value, Quantity) else value
+                broken[name] = f"{name} is {shown}, {limit}"
         return values, broken
 
 
