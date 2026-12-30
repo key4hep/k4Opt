@@ -472,7 +472,10 @@ def _study_geometry(
     }
 
 
-_RESUMES = "a study that reused another's outputs goes on while they are there"
+_RESUMES = (
+    "a study that reused another's outputs goes on while they are there: bring that study back, "
+    "or start again with another --output"
+)
 _OWN = "a study goes on with every candidate's files as they were made"
 
 
@@ -904,6 +907,10 @@ class EvaluationSession:
         sources = self._reuse.made_in(runs)
         if not sources:
             return f"nothing to reuse in {directory}: its runs made no simulation or reconstruction"
+        if not any(source.path.exists() for source in sources):
+            return (
+                f"nothing of {directory} can be reused: its events were deleted (--delete-events)"
+            )
         process = self._baseline.process
         software, k4opt = process["software"], process["k4opt"]
         assert isinstance(software, Mapping)

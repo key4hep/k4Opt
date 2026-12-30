@@ -96,6 +96,14 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         "finished; results and logs stay",
     )
     parser.add_argument(
+        "--reuse",
+        action="append",
+        default=[],
+        metavar="DIR",
+        help="take over what another study made where everything it depends on is the same: "
+        "simulations and reconstructions",
+    )
+    parser.add_argument(
         "--repeat-failed",
         action="store_true",
         help="measure again what failed when the study ran before",
@@ -221,6 +229,13 @@ def cmd_run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     output = Path(os.path.abspath(Path(given).expanduser()))
     args.output = str(output)
     args.resume = is_study(output)
+    for other in args.reuse:
+        if os.path.realpath(Path(other).expanduser()) == os.path.realpath(output):
+            raise ConfigError(f"--reuse {other} is this study itself, which goes on anyway")
+        if not is_study(Path(other).expanduser()):
+            raise ConfigError(f"--reuse {other} holds no study")
+    # also where it goes on from the copy of its workspace
+    args.reuse = [os.path.abspath(Path(other).expanduser()) for other in args.reuse]
     goes_on = ""
     if args.resume:  # before it goes on from the copy of what it was started with
         document = load(args.study)
@@ -273,6 +288,7 @@ def cmd_run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
                 workers=where,
                 most=args.max_points,
                 delete_events=args.delete_events,
+                reuse=[Path(each).expanduser() for each in args.reuse],
                 repeat_failed=args.repeat_failed,
                 command=args.argv,
                 told=Told(progress.warning, progress.candidate, progress.activity, progress.status),

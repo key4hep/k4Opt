@@ -73,7 +73,9 @@ class Events:
     def _delete(self, what: str) -> None:
         if self._waiting[what] <= 0:
             for path in self._files.pop(what, ()):
-                (self.output / path).unlink(missing_ok=True)
+                file = (self.output / path).resolve()
+                if file.is_relative_to(self.output.resolve()):  # never those of another study
+                    file.unlink(missing_ok=True)
 
     def all_measured(self) -> None:
         """Delete what is left, such as the events of a simulation that was stopped."""

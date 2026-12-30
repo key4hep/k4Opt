@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from k4opt.run.compare import compared
+from tests.support.geometry import MINI_COMPACT
 from tests.unit.run.conftest import HEAD, RADIUS, command, results, workspace
 from tests.unit.run.test_files import from_copies
 
@@ -222,3 +223,92 @@ def test_what_compare_says(root: Path, run: Run) -> None:
     assert code == 1 and "has no candidate 7" in err
     code, _, err = command("compare", root, two)
     assert code == 1 and "holds no results of a study" in err
+
+
+def made_here(directory: Path) -> dict[str, list[str]]:
+    """What a study simulated or reconstructed itself, by sample, and did not take over."""
+    found: dict[str, list[str]] = {}
+    for summary in directory.rglob("summary.json"):
+        for name, sample in json.loads(summary.read_text())["samples"].items():
+            for stage, part in sample["stages"].items():
+                if stage != "generation" and not part.get("reused"):
+                    found.setdefault(name, []).append(stage)
+    return found
+
+
+EVERY = {name: ["simulation"] for name in ("g_1", "g_2", "g_3", "zh", "zz", "ww")}
+GUN = {name: ["simulation"] for name in ("g_1", "g_2", "g_3")}
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        ("cross_section: 2 pb", "cross_section: 3 pb", {}),
+        ("{signal: zh, backgrounds: [zz, ww]}", "{signal: zz, backgrounds: [zh, ww]}", {}),
+        ("threshold: 70 keV", "threshold: 80 keV", {}),
+        ("title: One", "title: Two", {}),
+        ("seed: 1", "seed: 2", EVERY),
+        ("events_per_point: 3", "events_per_point: 4", EVERY),
+        ("[1 GeV, 2 GeV, 3 GeV]", "[1 GeV, 2 GeV]", {}),
+        ("theta: 90 deg}\n  zh", "theta: 90 deg, phi: {min: 0 deg, max: 360 deg}}\n  zh", {}),
+        ("zh: {generated", "higgs: {generated", {}),
+        ("energy: [1 GeV, 2 GeV, 3 GeV]", "energy: [1000 MeV, 2 GeV, 3 GeV]", {}),
+        (
+            f"geometry: {MINI_COMPACT}\n",
+            f"geometry: {{use: {MINI_COMPACT}, with: {{world_side: 7 m}}}}\n",
+            EVERY,
+        ),
+    ],
+)
+def test_another_study_serves_where_everything_is_the_same(
+    root: Path, run: Run, old: str, new: str, expected: dict[str, list[str]]
+) -> None:
+    run(STUDY, name="first")
+    assert STUDY.count(old) == 1
+    text = STUDY.replace(old, new).replace(
+        "signal: zh", "signal: higgs" if "higgs" in new else "signal: zh"
+    )
+    [line] = run(text, "--reuse", root / "runs/first", name="second")
+    assert line["outcome"] == "complete", line["why"]
+    assert made_here(root / "runs/second") == expected
+
+
+def test_the_content_of_a_file_of_the_simulation_counts_for_reuse(root: Path, run: Run) -> None:
+    run(STUDY, name="first")
+    (root / "table.txt").write_text("22 photon\n")
+    run(STUDY, "--reuse", root / "runs/first", name="second")
+    assert made_here(root / "runs/second") == EVERY
+
+
+def test_deleting_events_leaves_those_of_the_other_study(root: Path, run: Run) -> None:
+    run(STUDY, name="first")
+    events = sorted((root / "runs/first").rglob("events.edm4hep.root"))
+    text = STUDY.replace("threshold: 70 keV", "threshold: 80 keV")
+    run(text, "--reuse", root / "runs/first", "--delete-events", name="second")
+    assert events and sorted((root / "runs/first").rglob("events.edm4hep.root")) == events
+
+
+def test_a_study_whose_events_were_deleted_serves_nothing_and_says_so(root: Path, run: Run) -> None:
+    run(STUDY, "--delete-events", name="first")
+    (root / "a.yaml").write_text(STUDY)
+    code, _, err = command(
+        "run", root / "a.yaml", "--workers", "inline", "--reuse", root / "runs/first"
+    )
+    assert code == 0 and "its events were deleted (--delete-events)" in err
+
+
+def test_what_is_no_other_study_is_refused(root: Path, run: Run) -> None:
+    run(STUDY, name="first")
+    (root / "a.yaml").write_text(STUDY)
+    for other, said in ((root, "holds no study"), (root / "runs/first", "is this study itself")):
+        code, _, err = command(
+            "run",
+            root / "a.yaml",
+            "--workers",
+            "inline",
+            "--output",
+            root / "runs/first",
+            "--reuse",
+            other,
+        )
+        assert code == 1 and said in err

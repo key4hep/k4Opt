@@ -80,8 +80,23 @@ once more.
 Events of existing files take space as well. The first candidate copies those that the study reads, all of them unless
 `events_per_point` says how many. `k4opt explain` names them under Cost.
 
-A study does not use the events of another one. If you change a class and start again, everything is simulated again. To
-work on a class without that, keep the events of one study, and measure them in a second one:
+## Use what another study made
+
+If you change a class or a threshold and start again with another `--output`, the events are the same. Name the study
+that made them:
+
+```bash
+k4opt run studies/cell_size.yaml --output runs/cell_size_new_class --reuse runs/cell_size
+```
+
+A simulation or reconstruction of the other study is taken over where it was made from the same things: the same
+detector, options, files, seed and number of events, on the same Key4hep build with the same k4opt. Everything else
+runs. The measurements always run again, so their results come from the class as it is now. `--reuse` can be given
+several times. The events taken over stay in the other study: keep it as long as the new one, and do not run it with
+`--delete-events`, whose events cannot be taken over.
+
+After an update of Key4hep or of k4opt nothing is taken over. To measure the events of an older study all the same,
+name its files as a sample:
 
 ```yaml
 samples:

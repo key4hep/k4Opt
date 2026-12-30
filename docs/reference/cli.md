@@ -90,7 +90,7 @@ k4opt check [-h] [--max-points N] [--json] STUDY
 Check a study and run it: one detector, every one of a scan, or a search for the best. The same command goes on with a study that was stopped; what is finished is not repeated.
 
 ```text
-k4opt run [-h] [--max-points N] [--json] [--output DIR] [--max-events N] [--delete-events] [--repeat-failed] [--on PROFILE] [--workers N|auto|inline] [--jobs N] [--runtime TIME] [--memory SIZE] STUDY
+k4opt run [-h] [--max-points N] [--json] [--output DIR] [--max-events N] [--delete-events] [--reuse DIR] [--repeat-failed] [--on PROFILE] [--workers N|auto|inline] [--jobs N] [--runtime TIME] [--memory SIZE] STUDY
 ```
 
 | Argument | Meaning |
@@ -101,6 +101,7 @@ k4opt run [-h] [--max-points N] [--json] [--output DIR] [--max-events N] [--dele
 | `--output DIR` | where the results go (default: runs/ of the workspace, by the name of the study) |
 | `--max-events N` | refuse to simulate more events than this |
 | `--delete-events` | delete simulated and reconstructed events once everything that reads them has finished; results and logs stay |
+| `--reuse DIR` | take over what another study made where everything it depends on is the same: simulations and reconstructions (repeatable) |
 | `--repeat-failed` | measure again what failed when the study ran before |
 | `--on PROFILE` | the execution profile the tasks run on (~/.config/k4opt/profiles.yaml): 'local', this machine (default), or one of the file's, such as a batch system. It is not part of the study: the same study gives the same records on every profile |
 | `--workers N\|auto\|inline` | on this machine, run up to N tasks at once, in worker processes; 'auto': one per usable core; 'inline': in this process, one after another (default 1) |

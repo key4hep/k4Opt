@@ -86,6 +86,7 @@ def run(
     workers: Workers = "inline",
     most: int = MAX_POINTS,
     delete_events: bool = False,
+    reuse: Sequence[Path] = (),
     repeat_failed: bool = False,
     observe: Observation = "files",
     command: Sequence[str] = (),
@@ -94,7 +95,8 @@ def run(
     """Measure every candidate of ``checked`` into the directory ``output``, and return what is
     known of each. A study that is there already goes on: only what is missing is measured, and with
     ``repeat_failed`` also what failed. ``delete_events`` deletes events that were made here as soon
-    as everything that reads them has finished."""
+    as everything that reads them has finished. What the studies in the directories ``reuse`` made
+    is taken over where everything it depends on is the same."""
     told = told or Told()
     rows = [] if checked.plan.search else rows_of(checked, most)
     problem = problem_of(checked, _example(checked, rows))
@@ -147,6 +149,7 @@ def run(
             session,
             told,
             delete_events=delete_events,
+            reuse=reuse,
             repeat_failed=repeat_failed,
         )
         running.check()

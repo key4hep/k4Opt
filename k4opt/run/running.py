@@ -102,6 +102,7 @@ class Running:
         told: Told,
         *,
         delete_events: bool,
+        reuse: Sequence[Path] = (),
         repeat_failed: bool,
     ) -> None:
         self.output, self.study, self.checked, self.problem = output, study, checked, problem
@@ -115,6 +116,7 @@ class Running:
         self.keys = Keys(problem, session.identity())
         self.reader = Reader(output, checked, problem, self.keys)
         self.events = Events(output, checked, problem) if delete_events else None
+        self._others = reuse
         self.confirmations = None
         if search is not None and search.told.confirm is not None:
             self.confirmations = Confirmations(output / CONFIRM, search, ended=self.told.ended)
@@ -218,6 +220,11 @@ class Running:
             for each in sorted(self.output.glob(f"{where}/*"))
             if each.is_dir()
         ]
+        said = len(self.session.warnings)
+        for other in self._others:  # the stages of another study serve only where they are equal
+            self.session.reuse([other])
+        for warning in self.session.warnings[said:]:
+            self.told.warn(warning)
         if not there:
             return
         whole = [each for each in there if (each / SUMMARY_NAME).is_file()]
