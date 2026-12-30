@@ -13,6 +13,9 @@ from dataclasses import dataclass, field, replace
 from decimal import Context, Decimal
 from typing import Literal, cast, get_args
 
+from k4opt.ddsim import DdsimError
+from k4opt.ddsim.command import option_args, settable_option
+from k4opt.frozen import Json
 from k4opt.plan.formula import Formula, FormulaError, formula_of
 from k4opt.study.document import ANOTHER_QUESTION, Document
 from k4opt.study.errors import Code, Place, StudyError
@@ -139,6 +142,9 @@ def parameters_of(document: Document) -> Parameters:
         for value, at in reading.values(name):
             if limit := parameter.beyond(value):
                 raise _error("value-outside", f"{name}: {value} is {limit}", at)
+            for target in parameter.targets:
+                if target.kind == "simulation":
+                    _check_option(target, value, at)
     if document.problem is not None:
         _check_problem(document.problem, each, blocks)
     result = Parameters(each, levels)
@@ -468,7 +474,22 @@ def _target(name: str, text: str, unit: str | None, place: Place) -> Target:
             message = f"{name} would change which events are asked for: {text}"
             raise _error("place-invalid", message, place)
         check_free(option, place)
+        try:
+            settable_option(option)
+        except DdsimError as exc:
+            raise _error("option-refused", str(exc), place) from None
     return Target(cast(Kind, kind), of, option, unit, place)
+
+
+def _check_option(target: Target, value: Value, at: Place) -> None:
+    """Raise if ddsim cannot be given ``value`` for its option ``target``."""
+    given: Json = value if isinstance(value, bool | str) else str(value)
+    if isinstance(value, Quantity) and (target.unit is not None or value.unit == NUMBER):
+        given = value.to(target.unit or NUMBER)
+    try:
+        option_args({target.option: given})
+    except DdsimError as exc:
+        raise _error("option-refused", str(exc), at) from None
 
 
 def _quoted(text: str) -> str:

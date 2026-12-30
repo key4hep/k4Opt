@@ -205,6 +205,28 @@ def test_what_no_formula_has(text: str, message: str) -> None:
             "random numbers: seed: at the top, and stream: in a sample",
         ),
         (
+            "parameters: {a: {sets: simulation.enableDetailedShowerMode}}\n"
+            "scan: {a: [true, false]}",
+            "option-refused",
+            "simulation.enableDetailedShowerMode: a parameter cannot set it: it is a flag, which "
+            "ddsim cannot switch off on its command line",
+            None,
+        ),
+        (
+            "parameters: {a: {sets: samples.s.simulation.steeringFile, value: x.py}}",
+            "option-refused",
+            "simulation.steeringFile: --steeringFile is not supported: ddsim executes it as "
+            "Python, which can change anything k4opt sets",
+            None,
+        ),
+        (
+            "parameters: {a: {sets: simulation.physics.list}}\nscan: {a: [1, 2]}",
+            "option-refused",
+            "simulation.physics.list: must be the name of a physics list, such as FTFP_BERT, "
+            "got 1.0",
+            None,
+        ),
+        (
             "parameters: {a: {sets: samples.t.simulation.x, value: 1}}",
             "reference-unknown",
             "there is no sample t",
