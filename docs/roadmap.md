@@ -9,11 +9,11 @@
 - Particle guns at several energies and angles, and files of generated, simulated or reconstructed events.
 - Measurements in Python, also over several samples and with calibrations of their own.
 - Runs on one machine, on HTCondor and on Slurm, also in a container. A stopped study goes on.
-- A complete record of every result.
+- A complete record of every result, and `k4opt compare`, which says why two results differ.
 
 ## Next
 
-- **Comparing studies**, and using the results of one in another.
+- **Results of one study used in another**, where everything they depend on is the same.
 - **Studies in the browser** with [k4Opt Studio](https://k4opt-dashboard.app.cern.ch/), and a shared library of studies
   and measurements in [k4OptHub](https://github.com/key4hep/k4OptHub).
 

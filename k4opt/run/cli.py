@@ -23,6 +23,7 @@ from k4opt.measurement import Measurement, describe
 from k4opt.plan import Checked, Cost, Plan, check, cost_of, explain, explained, plan_of
 from k4opt.plan.check import InputFile
 from k4opt.run.candidates import CONFIRM
+from k4opt.run.compare import as_data, compared, line_of, told
 from k4opt.run.describe import described, offered, offers
 from k4opt.run.files import ignored, named
 from k4opt.run.progress import Progress, confirmed_of, told_of
@@ -110,6 +111,18 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         "parameters a YAML file offers to a study that includes it.",
     )
     parser.add_argument("what", metavar="CLASS|FILE", help="FILE.py:CLASS, or a YAML file")
+    parser.add_argument("--json", action="store_true", help="print it as JSON")
+    parser = command(
+        "compare",
+        cmd_compare,
+        "why the results of two candidates differ",
+        "Say for each result of two candidates, of one study or of two, which parts of its key "
+        "are the same and which differ: detector, simulation or reconstruction, events, class or "
+        "settings, results read, software. A candidate is DIR:N, the directory of a study and "
+        "its number; DIR alone for a study of one candidate.",
+    )
+    parser.add_argument("first", metavar="A", help="a candidate: runs/STUDY:N")
+    parser.add_argument("second", metavar="B", help="another, of the same study or another")
     parser.add_argument("--json", action="store_true", help="print it as JSON")
     command(
         "schema",
@@ -381,6 +394,16 @@ def cmd_describe(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     of_class = describe(cls)
     text = json.dumps(of_class, indent=2, ensure_ascii=False) + "\n"
     out.write(text if args.json else described(of_class))
+    return 0
+
+
+def cmd_compare(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    lines = line_of(args.first), line_of(args.second)
+    comparison = compared(*lines, (args.first, args.second))
+    if args.json:
+        _print(as_data(comparison), out)
+    else:
+        out.write(told(comparison))
     return 0
 
 

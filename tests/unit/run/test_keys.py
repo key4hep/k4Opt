@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tests.unit.run.conftest import HEAD, RADIUS, results, workspace
+from k4opt.run.compare import compared
+from tests.unit.run.conftest import HEAD, RADIUS, command, results, workspace
+from tests.unit.run.test_files import from_copies
 
 type Run = Callable[..., list[dict[str, Any]]]
 
@@ -36,14 +39,11 @@ def keys(line: dict[str, Any]) -> dict[str, dict[str, str]]:
 
 
 def changes(then: dict[str, Any], now: dict[str, Any]) -> dict[str, set[str]]:
-    """The parts that differ, by measurement; a run that only one of them has is ``added``."""
-    before, after = keys(then), keys(now)
+    """The parts that differ, by measurement, as ``k4opt compare`` finds them."""
     found: dict[str, set[str]] = {}
-    for binding in before.keys() & after.keys():
-        parts = before[binding].keys() | after[binding].keys()
-        differ = {p for p in parts if before[binding].get(p) != after[binding].get(p)}
-        if differ:
-            found.setdefault(binding.partition(".")[0], set()).update(differ)
+    for each in compared(then, now).both.values():
+        if each.different:
+            found.setdefault(each.measurement, set()).update(each.different)
     return found
 
 
@@ -157,3 +157,68 @@ def test_the_code_of_a_class(root: Path, first: dict[str, Any], run: Run) -> Non
     (root / "m2.py").write_text((root / "m.py").read_text().replace("radius / 5", "radius / 4"))
     [line] = run(STUDY.replace("m.py:Channels", "m2.py:Channels"), name="second")
     assert changes(first, line) == {"channels": {"measurement"}}
+
+
+def test_a_module_that_a_class_imports(root: Path, run: Run) -> None:
+    (root / "divisor.py").write_text("DIVISOR = 5\n")
+    text = (root / "m.py").read_text().replace("radius / 5", "radius / divisor.DIVISOR")
+    (root / "m3.py").write_text("import divisor\n" + text)
+    study = (
+        f"{HEAD}measurements:\n  channels: {{use: 'm3.py:Channels', "
+        f"with: {{radius: {{geometry: {RADIUS}}}}}}}\n  same: {{use: 'm.py:Channels', "
+        f"with: {{radius: {{geometry: {RADIUS}}}}}}}\n"
+    )
+    run(study, name="before")
+    (root / "divisor.py").write_text("DIVISOR = 5  # the same, written otherwise\n")
+    ran = from_copies(root, study)  # in a new process, which imports it anew
+    assert ran.returncode == 0, ran.stderr
+    code, out, err = command("compare", root / "runs/before", root / "runs/a", "--json")
+    assert code == 0, err
+    found = json.loads(out)["results"]  # the software of the tests differs between processes
+    assert "measurement" in found["channels"]["different"]
+    assert "measurement" in found["same"]["same"]
+
+
+def test_what_compare_says(root: Path, run: Run) -> None:
+    run(STUDY, name="one")
+    run(STUDY.replace("threshold: 70 keV", "threshold: 80 keV"), name="two")
+    one, two = root / "runs/one", root / "runs/two"
+    code, out, _ = command("compare", f"{one}:1", two)
+    assert code == 0
+    assert f"{one}:1 and {two}\n" in out
+    assert "  hits at energy 2 GeV  differs in the class or its settings\n" in out
+    assert "  largest" in out and "differs in a result that is read" in out
+    assert "  yield" in out and "the same" in out
+    _, out, _ = command("compare", one, two, "--json")
+    found = json.loads(out)["results"]
+    assert found["hits.2"]["different"] == ["measurement"] and found["yield"]["different"] == []
+    assert found["hits.2"]["at"]["energy"] == "2 GeV"
+    run(STUDY.replace("[1 GeV, 2 GeV, 3 GeV]", "[3 GeV, 2 GeV]"), name="three")
+    _, out, _ = command("compare", one, root / "runs/three")
+    assert "  hits at energy 1 GeV  only in" in out
+    assert (
+        "  hits at energy 2 GeV  the same\n" in out and "  hits at energy 3 GeV  the same\n" in out
+    )
+    _, out, _ = command("compare", one, root / "runs/three", "--json")
+    [only] = json.loads(out)["only_first"]
+    assert only["binding"] == "hits.1" and only["at"]["energy"] == "1 GeV"
+    run(STUDY.replace("[1 GeV, 2 GeV, 3 GeV]", "[4 GeV, 5 GeV]"), name="four")
+    _, out, _ = command("compare", one, root / "runs/four")
+    hits = [line for line in out.splitlines() if line.startswith("  hits at")]
+    assert len(hits) == 5 and all("only in" in line for line in hits)
+    [first] = (one / "results.jsonl").read_text().splitlines()
+    line = json.loads(first)
+    again = {**line, "candidate": 2, "same_as": 1, "measured": {}}
+    beyond = {**line, "candidate": 3, "outcome": "invalid", "why": "beyond", "measured": {}}
+    (root / "made").mkdir()
+    (root / "made/results.jsonl").write_text(
+        "\n".join([first, *(json.dumps(each) for each in (again, beyond))]) + "\n"
+    )
+    code, out, _ = command("compare", f"{root / 'made'}:2", f"{one}:1")
+    assert code == 0 and "only in" not in out  # the first, proposed again
+    code, _, err = command("compare", f"{root / 'made'}:3", one)
+    assert code == 1 and "candidate 3 of" in err and "measured nothing (invalid: beyond)" in err
+    code, _, err = command("compare", f"{one}:7", two)
+    assert code == 1 and "has no candidate 7" in err
+    code, _, err = command("compare", root, two)
+    assert code == 1 and "holds no results of a study" in err

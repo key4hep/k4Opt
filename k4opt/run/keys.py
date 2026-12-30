@@ -34,6 +34,15 @@ if TYPE_CHECKING:
     from k4opt.run.problem import Problem
 
 PARTS = ("detector", "processing", "events", "measurement", "results", "software")
+TOLD: Mapping[str, str] = {
+    "detector": "the detector",
+    "processing": "the simulation or reconstruction",
+    "events": "the events",
+    "measurement": "the class or its settings",
+    "results": "a result that is read",
+    "software": "the software",
+}
+"""Each part in words."""
 
 type Key = dict[str, str]
 """The parts of a key, each as the digest of what it holds."""
@@ -331,4 +340,4 @@ def changed(then: Mapping[str, str], now: Mapping[str, str]) -> Iterable[str]:
     return [part for part in PARTS if then.get(part) != now.get(part)]
 
 
-__all__: Sequence[str] = ("PARTS", "Key", "Keys", "changed", "digest")
+__all__: Sequence[str] = ("PARTS", "TOLD", "Key", "Keys", "changed", "digest")

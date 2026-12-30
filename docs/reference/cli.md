@@ -121,6 +121,20 @@ k4opt describe [-h] [--json] CLASS|FILE
 | `CLASS\|FILE` | FILE.py:CLASS, or a YAML file |
 | `--json` | print it as JSON |
 
+## `k4opt compare`
+
+Say for each result of two candidates, of one study or of two, which parts of its key are the same and which differ: detector, simulation or reconstruction, events, class or settings, results read, software. A candidate is DIR:N, the directory of a study and its number; DIR alone for a study of one candidate.
+
+```text
+k4opt compare [-h] [--json] A B
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `A` | a candidate: runs/STUDY:N |
+| `B` | another, of the same study or another |
+| `--json` | print it as JSON |
+
 ## `k4opt schema`
 
 Print the JSON Schema of a study file. An editor that knows it completes keys and marks mistakes.

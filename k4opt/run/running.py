@@ -10,7 +10,7 @@ from __future__ import annotations
 import contextlib
 import json
 import math
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -43,7 +43,7 @@ from k4opt.run.candidates import (
 )
 from k4opt.run.events import Events
 from k4opt.run.keep import Keeper
-from k4opt.run.keys import Keys, changed
+from k4opt.run.keys import TOLD, Keys, changed
 from k4opt.run.measured import Reader
 from k4opt.run.problem import Problem
 from k4opt.run.results import Line, named, read_results
@@ -152,7 +152,7 @@ class Running:
         now = self.keys.of(row.candidate, use)
         for binding, run_ in line["measured"].items():
             if parts := list(changed(run_["key"], now[binding])):
-                told = " and ".join(_PARTS[part] for part in parts)
+                told = " and ".join(TOLD[part] for part in parts)
                 raise RunError(
                     f"{told} changed since {run_['measurement']} was measured for candidate "
                     f"{named(line)}: start again with another --output, or undo the change"
@@ -455,16 +455,6 @@ class Running:
             if path not in self._unused:
                 self._unused.add(path)
                 self.told.warn(f"nothing that ran used your local build {homed(path)}")
-
-
-_PARTS: Mapping[str, str] = {
-    "detector": "the detector",
-    "processing": "the simulation or reconstruction",
-    "events": "the events",
-    "measurement": "the class or its settings",
-    "results": "a result that is read",
-    "software": "the software",
-}
 
 
 def _missed(violations: Sequence[float]) -> float:

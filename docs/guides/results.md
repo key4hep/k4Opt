@@ -78,8 +78,22 @@ Every result also has a **key**, which says what it depends on, in parts:
 | `results` | The results it reads. |
 | `software` | The Key4hep build, k4opt and the Python packages. |
 
-If two results differ, compare their keys in `results.jsonl`: the parts that differ are the reasons there can be. A
-part is there only if the result depends on it. Titles, the order of the candidates and the machine are in none. Names
+If two results differ, `k4opt compare` says which parts differ: these are the reasons there can be. It compares two
+candidates, of one study or of two, each named by the directory of its results and its number. Here the cell size of
+6 mm of the [tuned search](search.md#tune-each-design), as it was measured again for the outer search, and as it was
+tried inside:
+
+```bash
+k4opt compare runs/tuned_cells:2 runs/tuned_cells/inner/000002:1
+```
+
+```text
+runs/tuned_cells:2 and runs/tuned_cells/inner/000002:1
+  separation  differs in the events
+  readout     the same
+```
+
+A part is there only if the result depends on it. Titles, the order of the candidates and the machine are in none. Names
 are in none either, except where a class is given them, to tell its samples or its values apart.
 
 ## Repeat a study
