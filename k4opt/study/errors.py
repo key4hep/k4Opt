@@ -43,6 +43,8 @@ Code = Literal[
     "place-shared",  # a place that is given twice
     "formula-invalid",
     "value-outside",  # beyond the limits of the parameter
+    "class-invalid",  # a class that cannot be loaded, or is no measurement
+    "check-failed",  # what the check of a class refuses
 ]
 """The kinds of mistake, by names that stay the same when a message is worded better."""
 

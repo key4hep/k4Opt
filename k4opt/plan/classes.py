@@ -1,0 +1,42 @@
+"""The class that a measurement names: loaded, and checked to be one."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from k4opt.errors import CodeLoadError, ConfigError
+from k4opt.measurement import Measurement
+from k4opt.study.errors import Place, StudyError
+from k4opt.usercode import load_class
+from k4opt.workspace import check_belongs, check_reference
+
+
+def measurement_class(reference: str, root: Path, place: Place) -> type[Measurement] | str:
+    """The class ``reference``, written at ``place`` in a study of the workspace ``root``. A text
+    says which module it needs that is not installed here: the rest of the study can still be
+    explained."""
+    where, _, _ = reference.rpartition(":")
+    if where.endswith(".py") or "/" in where:
+        if problem := check_reference(where, external=False):
+            raise StudyError("class-invalid", f"{where} {problem}", place)
+        if not (root / where).is_file():
+            hint = f"paths start at the workspace, {root}"
+            raise StudyError("class-invalid", f"{where} does not exist", place, hint)
+        try:
+            check_belongs(root, root / where, where)
+        except ConfigError as exc:
+            raise StudyError("class-invalid", str(exc), place) from None
+        reference = str(root / reference)
+    try:
+        cls = load_class(reference, "measurement")
+    except CodeLoadError as exc:
+        if isinstance(exc.__cause__, ModuleNotFoundError):
+            return f"{where} needs {exc.__cause__.name}, which is not installed here"
+        raise StudyError("class-invalid", str(exc), place) from exc
+    if not issubclass(cls, Measurement) or cls is Measurement:
+        message = f"{cls.__name__} is no measurement"
+        hint = f"class {cls.__name__}(Measurement), from k4opt import Measurement"
+        raise StudyError("class-invalid", message, place, hint)
+    if cls.measure is Measurement.measure:
+        raise StudyError("class-invalid", f"{cls.__name__} has no measure()", place)
+    return cls

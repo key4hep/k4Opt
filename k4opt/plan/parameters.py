@@ -102,6 +102,10 @@ class Parameters:
     each: Mapping[str, Parameter]
     levels: tuple[Mapping[str, Domain], ...]
 
+    def reached(self, name: str) -> tuple[Target, ...]:
+        """The places that change with ``name``, also through formulas."""
+        return tuple(_reached(name, self.each))
+
     def values(self, chosen: Mapping[str, Value]) -> tuple[dict[str, Value], dict[str, str]]:
         """What each parameter is if those that are varied are ``chosen``, and why a candidate with
         these values cannot be built, by the parameter that says so."""

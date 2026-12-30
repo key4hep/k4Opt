@@ -11,7 +11,7 @@ from typing import Any, Self, cast
 
 from k4opt.study.errors import Place, StudyError
 from k4opt.study.reading import List, Map, Raw
-from k4opt.study.samples import MASSES, Coordinate
+from k4opt.study.samples import MASSES, Coordinate, Point
 from k4opt.study.values import NUMBER, Quantity, require_unit, value_of
 from k4opt.study.values import Interval as Span
 from k4opt.study.values import Value as Value_
@@ -136,7 +136,8 @@ def _axes_of(values: Mapping[str, object]) -> tuple[tuple[str, Coordinate], ...]
     axes: list[tuple[str, Coordinate]] = []
     for axis, value in values.items():
         if axis == "vertex" and isinstance(value, list | tuple) and len(value) == 3:
-            axes.append((axis, tuple(_parsed(each) for each in value)))  # type: ignore[arg-type]
+            lengths = (each if isinstance(each, Quantity) else _parsed(each) for each in value)
+            axes.append((axis, tuple(lengths)))  # type: ignore[arg-type]
         elif isinstance(value, list | tuple):
             raise TypeError(f"{axis} takes one value: this is one point, not several")
         else:
@@ -179,6 +180,13 @@ class Sample(_Located):
 
     def _axes(self) -> tuple[tuple[str, Coordinate], ...]:
         return self._values
+
+
+def sample_at(point: Point, events: Sequence[Any] = (), files: Sequence[Path] = ()) -> Sample:
+    """The ``events`` of ``point`` of a study, as a class receives them."""
+    sample = Sample(events, point.sample, files)
+    sample._values = (*point.coordinates, *point.properties)
+    return sample
 
 
 @dataclass(frozen=True, slots=True)
