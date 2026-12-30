@@ -78,6 +78,14 @@ def test_units_are_carried_into_the_expressions() -> None:
     assert "--gun.phiMin=-1*rad" in generated
 
 
+def test_a_range_of_momentum_is_filled_evenly() -> None:
+    gun = GENERATOR | {"energy": {"min": 1, "max": 2.5, "unit": "GeV"}}
+    assert {"--gun.momentumMin=1*GeV", "--gun.momentumMax=2.5*GeV"} <= set(args(gun))
+    for wrong in ({"min": 0, "max": 1}, {"min": 2, "max": 1}, {"min": 1}):
+        with pytest.raises(DdsimError, match=r"generation\.energy"):
+            args(GENERATOR | {"energy": {**wrong, "unit": "GeV"}})
+
+
 def test_a_particle_with_a_mass_is_fired_by_its_momentum() -> None:
     """ddsim's own ``--gun.energy`` is a momentum: with an energy, a proton would have another."""
     gun = GENERATOR | {"particle": "proton"}
@@ -122,7 +130,7 @@ def edit(path: str, value: object) -> dict[str, Any]:
 @pytest.mark.parametrize(
     ("path", "value", "message"),
     [
-        ("direction.distribution", "eta", "cos"),
+        ("direction.distribution", "ffbar", "cos"),
         ("direction.distribution", "uniform_solid_angle", "cos"),
         ("direction.distribution", KeyError, "missing"),
         ("direction.unit", "grad", "unit"),

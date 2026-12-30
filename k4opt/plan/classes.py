@@ -37,7 +37,9 @@ def measurement_class(reference: str, root: Path, place: Place) -> type[Measurem
             if there := _in_workspace(missing, root, where):
                 message = f"{where} needs {missing}, which is no installed module"
                 raise StudyError("class-invalid", message, place, there) from None
-            return f"{where} needs {missing}, which is not installed here"
+            file = f"{missing.replace('.', '/')}.py"
+            beside = Path(where).parent / file if where.endswith(".py") else Path(file)
+            return f"{where} needs {missing}: it is not installed here, and there is no {beside}"
         raise StudyError("class-invalid", str(exc), place) from exc
     if not issubclass(cls, Measurement) or cls is Measurement:
         message = f"{cls.__name__} is no measurement"

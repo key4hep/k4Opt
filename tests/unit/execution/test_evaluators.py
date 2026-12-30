@@ -514,7 +514,7 @@ def test_an_independent_evaluator_keeps_its_result_when_the_simulation_fails(
         geometry,
     )
     assert len(fake.calls) == 1
-    cells, echo = candidate.records
+    echo, cells = candidate.records
     # the stage carries the failure; its reader is blocked, never called
     assert cells.result.status is Status.BLOCKED and cells.elapsed_seconds is None
     assert cells.result.message == "not run: gamma/simulation failed"
@@ -972,7 +972,7 @@ def test_a_collection_missing_from_the_output_fails_the_evaluator_before_it_is_c
         tmp_path,
         geometry,
     )
-    counted, echo = candidate.records
+    echo, counted = candidate.records
     assert counted.result.status is Status.FAILED and counted.result.message == message
     assert cells.evaluated == [] and counted.elapsed_seconds is None
     # a scientific verdict is the evaluator's to give; the evaluator that needs no file still ran
@@ -1060,7 +1060,7 @@ def test_collections_of_a_file_podio_cannot_read_are_refused_before_anything_run
         generation_file="zh.hepmc",
     )
     inputs = {"geometry": geometry}
-    if supplied:  # k4opt evaluate --input generation=zh.hepmc, with the gun in the problem
+    if supplied:  # the session is given the file, with the gun in the problem
         spec = problem(hepmc_doc, "test.cell_count", "test.truth")
         inputs["gamma/generation"] = tmp_path / "zh.hepmc"
     with pytest.raises(

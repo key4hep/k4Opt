@@ -115,8 +115,6 @@ class _Declared:
 def _parameters(raw: object) -> list[_Declared]:
     """The ``parameters`` mapping in the document's order, each read on its own."""
     m = _mapping(raw, "parameters", tuple(raw) if isinstance(raw, Mapping) else ())
-    if not m:
-        raise _fail("parameters", "must name at least one parameter")
     declared = []
     for name, value in m.items():
         if not _NAME.fullmatch(name):
@@ -149,7 +147,7 @@ def _parameter(name: str, raw: object, path: str) -> _Declared:
                 f"'choices' are the values a categorical parameter takes; "
                 f"{'an' if kind == 'integer' else 'a'} {kind} parameter takes any "
                 f"{'integer' if kind == 'integer' else 'number'}; "
-                "what a study searches of it is the study's (optimization.parameters)",
+                "what a study searches of it is the study's (optimize: parameters)",
             )
         declared = _Declared(name, kind, None, unit, targets, title)
     if "default" not in m:

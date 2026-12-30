@@ -48,17 +48,20 @@ class Replaced:
 @dataclass(frozen=True, slots=True)
 class Document:
     """All a study says: ``data``, its files joined; ``replaced``, what they took back of one
-    another; and ``problem``, the content of the problem it names, already part of ``data``."""
+    another; and ``problem``, the content of the problem it names, already part of ``data``.
+    ``files`` are the names of all files it was read from, the study first."""
 
     name: str
     root: Path
     data: Map
     replaced: tuple[Replaced, ...] = ()
     problem: Map | None = None
+    files: tuple[str, ...] = ()
 
 
-def load(study: str | os.PathLike[str]) -> Document:
-    """The study file ``study``, joined with all it includes. Raises :class:`StudyError`."""
+def load(study: str | os.PathLike[str], whole: bool = True) -> Document:
+    """The study file ``study``, joined with all it includes. Raises :class:`StudyError`. If it is
+    not ``whole``, but a file that studies include, it may lack what a study needs."""
     try:
         path = Path(study).expanduser()
         real = os.path.realpath(path)
@@ -77,8 +80,8 @@ def load(study: str | os.PathLike[str]) -> Document:
     elif own.empty:
         raise nothing_to_remove(".".join(own.empty[0][0]), own.empty[0][1])
     data = _options(_unmarked(data, files.removed), name, files.taken)
-    whole = read_keys(data, Place(name, 1, 1), whole=True)
-    return Document(name, root, whole, tuple(files.replaced), problem)
+    data = read_keys(data, Place(name, 1, 1), whole=whole)
+    return Document(name, root, data, tuple(files.replaced), problem, tuple(files.names))
 
 
 type Given = tuple[Raw, Place]
@@ -100,6 +103,7 @@ class _Files:
 
     def __init__(self, root: Path) -> None:
         self.root = root
+        self.names: list[str] = []
         self.replaced: list[Replaced] = []
         self.taken: set[Place] = set()
         self.removed: dict[tuple[Place, Keys], Map] = {}
@@ -137,6 +141,7 @@ class _Files:
         real = os.path.realpath(path)
         if real in self._composed:
             return self._composed[real]
+        self.names.append(name)
         own = _part(read(path, name), name)
         if named is not None and "problem" in own:
             message = "only the study itself names a problem"

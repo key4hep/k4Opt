@@ -238,8 +238,7 @@ def copy_events(files: Sequence[tuple[Place, int, int]], output: Path) -> int | 
             raise EventFilesError(f"writing {output} failed: {failed}")
         raise EventFilesError(
             f"copying from {said[-1]['reading']} to {output} failed: {failed}. If the first is "
-            "damaged, replace it and start a new study, with --reuse to keep what this one has "
-            "simulated"
+            "damaged, replace it and start the study again with another --output"
         )
     memory: int | None = said[-1]["memory"]
     return memory

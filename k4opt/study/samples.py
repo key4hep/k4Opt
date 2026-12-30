@@ -7,6 +7,7 @@ the values in the file: the name of a sample means nothing.
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import itertools
 import math
@@ -21,7 +22,7 @@ from k4opt.frozen import Json
 from k4opt.study.document import Document
 from k4opt.study.errors import Code, Place, StudyError
 from k4opt.study.reading import List, Map, Raw
-from k4opt.study.schema import SOURCES, near
+from k4opt.study.schema import SOURCES
 from k4opt.study.values import Interval, Quantity, Value, require_unit, value_of
 
 MASSES: Mapping[str, float] = {
@@ -37,6 +38,18 @@ MASSES: Mapping[str, float] = {
     **dict.fromkeys(("neutron", "anti_neutron"), 0.93956542194),
 }
 """The particles a gun fires, by their Geant4 names, and their masses in GeV."""
+
+_COMMON_NAMES = {
+    "photon": "gamma",
+    "electron": "e-",
+    "positron": "e+",
+    "muon": "mu-",
+    "antimuon": "mu+",
+    "pion": "pi-, pi+ or pi0",
+    "kaon": "kaon-, kaon+, kaon0L or kaon0S",
+    "antiproton": "anti_proton",
+    "antineutron": "anti_neutron",
+}
 
 MAX_POINTS = 100_000
 """How many points a sample may have, unless the person who starts the study allows more."""
@@ -212,6 +225,16 @@ def _condition(name: str, key: str, raw: Raw, place: Place) -> Value:
     return value if unit is None else require_unit(value, unit, f"samples.{name}.at.{key}", place)
 
 
+def _meant(particle: str) -> str:
+    """A hint for ``particle``, which is none that a gun fires. Only a slip of one letter is
+    guessed from the spelling: photon is most like proton."""
+    if known := _COMMON_NAMES.get(particle.lower()):
+        return f"write {known}"
+    if close := difflib.get_close_matches(particle, MASSES, 1, 0.85):
+        return f"did you mean {close[0]}?"
+    return f"known: {', '.join(MASSES)}"
+
+
 def _gun_points(name: str, given: Map, place: Place, most: int) -> tuple[Point, ...]:
     where = f"samples.{name}"
     if ("energy" in given) == ("momentum" in given):
@@ -227,7 +250,7 @@ def _gun_points(name: str, given: Map, place: Place, most: int) -> tuple[Point, 
     for particle in axes["particle"]:
         if particle not in MASSES:
             at = given.places["particle"]
-            hint = near(str(particle), MASSES)
+            hint = _meant(str(particle))
             raise _error("sample-invalid", f"unknown particle {particle}", at, hint)
     if "energy" in axes:
         _check_energies(axes, given.places["energy"])

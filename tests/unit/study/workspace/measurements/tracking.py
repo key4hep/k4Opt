@@ -5,6 +5,11 @@ import numpy as np
 from k4opt import Bins, Collection, Events, Measurement, Metric, Results, Setting, Value
 
 
+def xyz(vector):
+    """A vector of EDM4hep as a tuple."""
+    return vector.x, vector.y, vector.z
+
+
 class TrackingEfficiency(Measurement):
     """Share of the generated muons that have a track."""
 
@@ -26,7 +31,7 @@ class EfficiencyCurve(Measurement):
     efficiency = Metric("1", "generated muons with a track", along="true_momentum")
 
     def measure(self):
-        p = np.array([np.linalg.norm(e.particles[0].momentum) for e in self.muons])
+        p = np.array([np.linalg.norm(xyz(e.particles[0].getMomentum())) for e in self.muons])
         found = np.array([len(e.tracks) > 0 for e in self.muons])
         return {
             "efficiency": {

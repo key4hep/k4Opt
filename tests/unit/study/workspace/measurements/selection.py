@@ -21,7 +21,7 @@ class Significance(Measurement):
         """Expected events after the cut, and the variance from the size of the sample."""
         kept, weight = np.array(
             [
-                (sum(p.energy for p in e.pfos) > self.min_visible, e.header[0].weight)
+                (sum(p.getEnergy() for p in e.pfos) > self.min_visible, e.header[0].getWeight())
                 for e in sample
             ],
             float,

@@ -133,7 +133,10 @@ def resolve_geometry(
             raise SourceError(f"geometry {compact_text!r} escapes the root {root_real}")
     compact_rel = PurePosixPath(relative).as_posix()
     if not is_file(root_real / compact_rel):
-        raise SourceError(f"geometry {compact_rel!r} not found below {root_real}")
+        raise SourceError(
+            f"geometry {compact_rel!r} not found below {root_real}; one that lies elsewhere is "
+            "given by its absolute path"
+        )
     return root_real, compact_rel
 
 

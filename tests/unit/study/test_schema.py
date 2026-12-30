@@ -65,6 +65,7 @@ OPTIMIZE = "optimize: {parameters: {p: [1, 2]}, strategy: grid, objectives: "
         ("title: 5", "value-invalid", 1, 'write "5"'),
         ("samples: photons", "value-invalid", 1, "samples takes names"),
         ("samples: {a.b: {particle: e-}}", "name-invalid", 11, "'a.b' is not a name"),
+        ("scan: {a.b: [1]}", "name-invalid", 8, "parameters: {NAME: {sets: a.b}}"),
         ("seed: random", "value-invalid", 1, "a whole number, at least 0, got random"),
         ("seed: -1", "value-invalid", 1, "at least 0, got -1"),
         ("seed: true", "value-invalid", 1, "got true"),

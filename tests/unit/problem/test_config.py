@@ -29,13 +29,7 @@ from k4opt.problem.models import essential
 from tests.support.problems import optimization
 
 Write = Callable[..., Path]
-EXAMPLE = (
-    Path(__file__).resolve().parents[3]
-    / "examples"
-    / "workspace"
-    / "problems"
-    / "cld-ecal-granularity.yaml"
-)
+EXAMPLE = Path(__file__).parents[2] / "fixtures" / "problem" / "cld.yaml"
 
 
 @pytest.fixture
@@ -77,8 +71,7 @@ def refuse(call: Callable[[], object], message: str) -> None:
 # --- happy paths -----------------------------------------------------------------------
 
 
-def test_loads_the_checked_in_example() -> None:
-    # the CLD geometry is not part of the repository, so only the parse is checked
+def test_everything_a_problem_says() -> None:
     problem = read_problem(EXAMPLE)
     assert problem.name == "cld-ecal-granularity"
     assert problem.geometry == "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml"
@@ -91,7 +84,7 @@ def test_loads_the_checked_in_example() -> None:
     assert (parameter.kind, parameter.unit, parameter.default) == ("continuous", "mm", None)
     assert parameter.geometry_default  # CLD's own value, read when loaded with its geometry
     assert [(e.binding, e.implementation, e.stage) for e in problem.evaluators] == [
-        ("calo.photon", "evaluators/calo_photon.py:CaloPhoton", "simulation")
+        ("calo.photon", "evaluators/photons.py:Photons", "simulation")
     ]
     assert problem.evaluators[0].collections == {"hits": "ECalBarrelCollection"}
     assert problem.evaluators[0].settings == {"threshold": {"value": 70, "unit": "keV"}}
@@ -107,13 +100,6 @@ def test_loads_the_checked_in_example() -> None:
     assert (simulation.executor, simulation.events, simulation.seed) == ("ddsim", None, None)
     assert simulation.options == {"physics.list": "FTFP_BERT"}
     assert parse_problem(problem.to_dict()) == problem
-    # what to optimize of it is its study's: the problem holds no domains and no criteria
-    study = yaml.safe_load((EXAMPLE.parents[1] / "studies" / EXAMPLE.name).read_text())
-    found = objectives_of(problem, study["optimization"]["objectives"])
-    assert [(o.sample, o.evaluator, o.metric, o.direction) for o in found] == [
-        ("gamma_10gev", "calo.photon", "ecal_barrel.angular_residual", "minimize"),
-        ("gamma_10gev", "calo.photon", "ecal_barrel.fired_cells", "minimize"),
-    ]
 
 
 def test_a_problem_holds_no_domains_and_no_criteria(doc: dict[str, Any]) -> None:
@@ -594,10 +580,9 @@ def test_an_objective_names_a_binding_not_an_implementation(doc: dict[str, Any])
             "geometry",
             {"entry": "a.xml"},
             "geometry: unknown key(s) ['entry']; allowed: ['changes', 'description', 'file', "
-            "'set']",
+            "'root', 'set']",
         ),
         ("parameters", [], "parameters: must be a mapping, got list"),
-        ("parameters", {}, "parameters: must name at least one parameter"),
         ("parameters", {"x": "y"}, "parameters.x: must be a mapping, got str"),
         ("parameters", {"X": {}}, "parameter name 'X' must start with a lowercase letter"),
         ("parameters", {"a.b": {}}, "parameter name 'a.b' must start with a lowercase letter"),

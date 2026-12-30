@@ -435,8 +435,8 @@ def verified(part: Path) -> dict[str, str]:
         named = ", ".join(differ[:3]) or "whether files can be executed"
         raise RunError(
             f"{part} was changed since it was made ({named}{', ...' if len(differ) > 3 else ''})"
-            ": undo that, or remove the copy and start a new study (those that run from it can "
-            "then not be resumed)"
+            ": undo that, or remove the copy and start again with another --output (a study that "
+            "runs from it can then not go on)"
         )
     return then
 

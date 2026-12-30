@@ -592,7 +592,7 @@ class Constraint:
 class Criteria:
     """How an evaluation of a candidate is judged: the ``objectives`` it is scored by and the
     ``constraints`` its feasibility is judged by, each a metric of an evaluation of a problem.
-    A study's (:mod:`k4opt.optimization`), never the problem's: the problem says what is
+    A study's (:mod:`k4opt.run`), never the problem's: the problem says what is
     measured, a study what is optimized of it."""
 
     objectives: tuple[Objective, ...]
@@ -646,7 +646,7 @@ class ProblemSpec:
     A problem says what can be evaluated and how it is measured: its parameters (what values
     exist, where they go, their reference values), its samples and their stages, and the
     evaluators that measure them. What to optimize (search domains, objectives, constraints) is a
-    study's (:mod:`k4opt.optimization`). Built by :func:`k4opt.problem.load_problem`, which also
+    study's (:mod:`k4opt.run`). Built by :func:`k4opt.problem.load_problem`, which also
     checks that its geometry targets resolve, or by :func:`k4opt.problem.parse_problem`, which
     only validates the document. Nothing here claims that an evaluator or metric is defined.
     """
@@ -660,6 +660,7 @@ class ProblemSpec:
     # seconds each stage that runs and each evaluation may take, unless it sets its own
     timeout: Number | None = None
     # what the author says of the detector the problem studies
+    geometry_root: str | None = None
     geometry_description: str | None = None
     # what the problem writes into the geometry for every candidate, as its file gives it: the text
     # of each attribute by reference (``geometry.set``), or the same explained in groups, in the
@@ -763,6 +764,8 @@ class ProblemSpec:
         if self.timeout is not None:
             data["timeout"] = self.timeout
         geometry: dict[str, object] = {"file": self.geometry}
+        if self.geometry_root is not None:
+            geometry["root"] = self.geometry_root
         if self.geometry_description is not None:
             geometry["description"] = self.geometry_description
         if self.geometry_changes:

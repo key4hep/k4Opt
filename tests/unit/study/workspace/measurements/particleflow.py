@@ -14,6 +14,6 @@ class PhotonPairs(Measurement):
     def measure(self):
         return {
             "resolved": Value.fraction(
-                [sum(p.energy >= self.min_energy for p in e.pfos) == 2 for e in self.pions]
+                [sum(p.getEnergy() >= self.min_energy for p in e.pfos) == 2 for e in self.pions]
             )
         }

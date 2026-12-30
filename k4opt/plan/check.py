@@ -6,6 +6,7 @@ for any candidate, and notes what is only known later.
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import math
 import os
@@ -51,6 +52,7 @@ from k4opt.study.reading import List, Map, Raw
 from k4opt.study.samples import Sample
 from k4opt.study.schema import near, shown
 from k4opt.study.values import NUMBER, UNITS, Interval, Quantity, Value, value_of
+from k4opt.workspace import as_given, copied_from
 
 MANY = 1000
 """How many combinations of values are tried at most; more are noted."""
@@ -81,17 +83,20 @@ class Checked:
     """A study that can run: its ``plan``, the ``detector`` with its ``catalog`` (``None`` for a
     study without one), and the ``files`` of each sample that reads some, in the order in which
     they are read and as far as they are needed. These are the files of the study from now on,
-    whatever a pattern matches later. ``notes`` are what a reader may not expect."""
+    whatever a pattern matches later. ``opened`` are those of them that hold events of EDM4hep, as
+    they were found. ``notes`` are what a reader may not expect."""
 
     plan: Plan
     detector: GeometrySource | None
     catalog: Catalog | None
     files: Mapping[str, tuple[InputFile, ...]]
+    opened: Mapping[str, tuple[EventFile, ...]]
     notes: tuple[str, ...]
 
 
-def check(plan: Plan) -> Checked:
-    """Look at all that ``plan`` needs. Raises :class:`StudyError` for what cannot work."""
+def check(plan: Plan, listed: Mapping[str, Sequence[InputFile]] | None = None) -> Checked:
+    """Look at all that ``plan`` needs. Raises :class:`StudyError` for what cannot work. ``listed``
+    are the files of a study that was started before, which are still those of its samples."""
     if plan.unknown:
         name, why = next(iter(plan.unknown.items()))
         place = _section(plan.document.data, "measurements").places[name]
@@ -113,17 +118,23 @@ def check(plan: Plan) -> Checked:
         )
     candidates = [candidate_of(plan, values) for values in examples]
     _check_options(plan, candidates)
-    opened: dict[str, Sequence[EventFile]] = {}
+    opened: dict[str, tuple[EventFile, ...]] = {}
     files: dict[str, tuple[InputFile, ...]] = {}
     for name in dict.fromkeys(point.sample for point in plan.jobs):
         sample = plan.samples[name]
         if sample.source == "particle":
             continue
         paths = _listed(plan, sample)
+        if listed is not None:
+            known = {as_given(str(each.path)) for each in listed[name]}
+            new = {as_given(str(each)) for each in paths} - known
+            if new and sample.events is None:  # else it never read all of them
+                notes.append(f"{name} has {len(new):,} new files, which are not used")
+            paths = _unchanged(sample, listed[name])
         if sample.source == "generated":
             files[name] = _generated(sample, paths)
         else:
-            opened[name] = _opened(sample, paths)
+            opened[name] = tuple(_opened(sample, paths))
             files[name] = tuple(InputFile(f.path, f.events, f.stat) for f in opened[name])
         _check_enough(plan, sample, files[name])
     notes += _check_apart(plan, files)
@@ -133,7 +144,7 @@ def check(plan: Plan) -> Checked:
         notes += _check_collections(plan, measured, catalog, opened)
     for measured in plan.measurements.values():
         notes += _check_class(plan, measured, catalog)
-    return Checked(plan, source, catalog, files, tuple(dict.fromkeys(notes)))
+    return Checked(plan, source, catalog, files, opened, tuple(dict.fromkeys(notes)))
 
 
 def _error(code: Code, message: str, place: Place, hint: str | None = None) -> StudyError:
@@ -598,7 +609,7 @@ def _listed(plan: Plan, sample: Sample) -> list[xrootd.Place]:
     try:
         if sample.source != "generated":
             event_files.checker(f"samples.{sample.name}")({event_files.FILES: written}, ())
-        found = event_files.listed(written, lambda path: plan.document.root / path)
+        found = _in_workspace(written, plan.document.root)
     except (EventFilesError, ProgramError) as exc:
         raise _error("file-missing", str(exc), sample.place) from None
     real: dict[str, xrootd.Place] = {}
@@ -608,6 +619,34 @@ def _listed(plan: Plan, sample: Sample) -> list[xrootd.Place]:
             message = f"{sample.name} would read one file twice: {first} and {path} are the same"
             raise _error("events-shared", message, sample.place)
     return found
+
+
+def _in_workspace(written: tuple[str, ...], root: Path) -> list[xrootd.Place]:
+    """The files that ``written`` stand for. A study runs from a copy of its workspace without
+    what git ignores, as data often is: if the workspace itself has others, they are read there."""
+    found, problem = [], None
+    try:
+        found = event_files.listed(written, lambda path: root / path)
+    except EventFilesError as exc:
+        problem = exc
+    if (origin := copied_from(root)) is not None:
+        with contextlib.suppress(EventFilesError):
+            there = event_files.listed(written, lambda path: origin / path)
+            if len(there) != len(found):
+                return there
+    if problem is not None:
+        raise problem
+    return found
+
+
+def _unchanged(sample: Sample, files: Sequence[InputFile]) -> list[xrootd.Place]:
+    """The paths of ``files``, which are those that they were."""
+    for file in files:
+        there = None if xrootd.is_url(str(file.path)) else stat_of(file.path)
+        if there is not None and file.stat is not None and there[:2] != tuple(file.stat[:2]):
+            message = f"{file.path}, a file of {sample.name}, changed since the study was started"
+            raise _error("file-missing", message, sample.place)
+    return [file.path for file in files]
 
 
 def _real(path: xrootd.Place) -> str:
@@ -623,11 +662,17 @@ def _generated(sample: Sample, paths: Iterable[xrootd.Place]) -> tuple[InputFile
             break
         if isinstance(path, Path) and path.is_dir():
             raise _error("file-missing", f"{path} is a directory", sample.place)
-        there = None
-        if isinstance(path, Path) and sample.events is not None:
-            there = event_files.held(path, sys.maxsize)
+        there = event_files.held(path, sys.maxsize) if isinstance(path, Path) else None
         files.append(InputFile(path, there, stat_of(path)))
         left -= there or 0
+    if len(files) > 1:
+        message = f"{sample.name} needs {len(files)} files, and ddsim reads one"
+        hint = "give each file a sample of its own, or put their events into one file"
+        raise _error("sample-invalid", message, sample.place, hint)
+    if sample.events is None and any(file.events is None for file in files):
+        message = f"nothing says how many events of {sample.name} are simulated"
+        hint = "events_per_point:, at the top or in the sample; only HepMC text files are counted"
+        raise _error("key-missing", message, sample.place, hint)
     return tuple(files)
 
 

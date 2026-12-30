@@ -182,6 +182,11 @@ def _cost(plan: Plan, cost: Cost) -> str:
         parts.append(f"{_count(cost.simulations, 'simulation')} ({events})")
     if cost.reconstructions:
         parts.append(_count(cost.reconstructions, "reconstruction"))
+    for name in dict.fromkeys(point.sample for point in plan.jobs):
+        sample = plan.samples[name]
+        if sample.source in ("simulated", "reconstructed"):
+            many = "all" if sample.events is None else f"{sample.events:,}"
+            parts.append(f"a copy of {many} events of {name}")
     text = ", ".join(parts) or "no simulation, no reconstruction"
     if cost.impossible:
         text += f"; {cost.impossible:,} of {_count(cost.candidates, 'candidate')} cannot be built"

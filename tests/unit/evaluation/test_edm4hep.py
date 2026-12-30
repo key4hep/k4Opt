@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gc
 import weakref
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +17,6 @@ from k4opt.evaluation import (
     collection_types,
     count_events,
     edm4hep,
-    read_collection,
     read_events,
 )
 from k4opt.event_files import type_name
@@ -33,6 +33,12 @@ from tests.support.simulation import (
 )
 
 PATH = Path("events.edm4hep.root")
+
+
+def read_collection(path: Path, collection: str, value_type: str) -> Iterator[Any]:
+    """The elements of ``collection`` of each event of ``path``."""
+    for event in read_events(path, {"elements": (collection, value_type)}):
+        yield event.elements
 
 
 class CppException(Exception):  # noqa: N818 - stands for cppyy's std::runtime_error

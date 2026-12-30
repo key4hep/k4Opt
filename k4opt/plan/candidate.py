@@ -199,6 +199,18 @@ def settings_with(
     return found
 
 
+def refused(plan: Plan, candidate: Candidate, catalog: Catalog | None) -> str:
+    """Why a class of ``plan`` does not take what ``candidate`` gives it, empty if all do."""
+    for measured in plan.measurements.values():
+        try:
+            for key, raw in settings_with(measured, candidate, catalog).items():
+                if (part := measured.cls.k4opt.settings.get(key)) is not None:
+                    part.convert(raw, measured.given.places.get(key, measured.place))
+        except StudyError as exc:
+            return f"{measured.name}: {exc.message}"
+    return ""
+
+
 def _held(catalog: Catalog, reference: str, name: str, place: Place) -> str:
     """The text of ``reference`` in the detector, also of a constant that several files define."""
     found = {each.value: each.file for each in catalog if each.target == reference}

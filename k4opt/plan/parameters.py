@@ -187,7 +187,11 @@ def _levels(blocks: list[Map], given: Map, scan: bool) -> tuple[dict[str, Domain
         for name, raw in block.items():
             place = block.places[name]
             if name not in given:
-                hint = near(name, given)
+                hint = (
+                    near(name, given)
+                    if given
+                    else "give it under parameters:, or include: a file that has it"
+                )
                 raise _error("parameter-invalid", f"there is no parameter {name}", place, hint)
             if any(name in other for other in levels):
                 message = f"{name} is varied in the search and in the one inside it"
@@ -466,6 +470,8 @@ def _target(name: str, text: str, unit: str | None, place: Place) -> Target:
             "geometry.CONSTANT, simulation.OPTION, reconstruction.ALGORITHM.PROPERTY, "
             "samples.NAME.simulation.OPTION or measurements.NAME.SETTING"
         )
+        if kind == "constants" and option:
+            hint = f"write geometry.{option}"
         raise _error("place-invalid", f"{text} is no place that a parameter can set", place, hint)
     if option.startswith("with."):
         hint = f"write {text.replace('.with.', '.', 1)}"

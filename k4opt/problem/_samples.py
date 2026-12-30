@@ -462,8 +462,7 @@ def _check_sample(
                 places[name].key(FILES if stage.is_source else "file"),
                 f"{', '.join(f'parameters.{p}' for p in varies)} reach this stage, but its files "
                 "were not made from a candidate's values, so every candidate would measure the "
-                f"same events; let an executor run the stage (to try an evaluator on an existing "
-                f"file, use k4opt evaluate --input {sample.name}/{name}=FILE)",
+                f"same events; let an executor run the stage",
             )
     if not evaluators and not read:
         raise _fail(

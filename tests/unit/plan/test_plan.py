@@ -276,6 +276,14 @@ scan: {{cut: [1 MeV, 2 MeV]}}
     assert "cut changes what a measures, not the detector" in plan.notes
 
 
+def test_events_of_existing_files_are_copied(make: Make) -> None:
+    text = "samples: {g: {simulated: a.root}}\n" + HITS
+    plan = make(text)
+    assert "a copy of all events of g" in explain(plan, cost_of(plan))
+    plan = make(text + "events_per_point: 2000\n")
+    assert "a copy of 2,000 events of g" in explain(plan, cost_of(plan))
+
+
 def test_generated_events_are_counted_by_their_files(make: Make) -> None:
     study = f"{GEOMETRY}seed: 1\nsamples: {{z: {{generated: z.hepmc}}}}\n"
     plan = make(study + measures(a="Hits events: z"))
@@ -563,12 +571,19 @@ def test_a_class_that_needs_what_is_not_installed_leaves_the_rest(
     plan = make(BASE + HITS + more)
     assert list(plan.measurements) == ["a"]
     assert plan.unknown == {
-        "far": "other.py needs not_installed_here, which is not installed here",
+        "far": "other.py needs not_installed_here: it is not installed here, "
+        "and there is no not_installed_here.py",
         "reads": "it reads far",
     }
     text = explain(plan, cost_of(plan))
     assert "far: other.py needs not_installed_here" in text
     assert "more for what is not known here" in text
+
+
+def test_a_missing_part_of_a_package_that_is_there(make: Make, tmp_path: Path) -> None:
+    (tmp_path / "other.py").write_text("import numpy.not_there\n")
+    plan = make(BASE + HITS + "  far: {use: 'other.py:X', with: {events: g}}\n")
+    assert plan.unknown["far"].endswith("and there is no numpy/not_there.py")
 
 
 def test_a_module_of_the_workspace_is_not_called_missing(make: Make, tmp_path: Path) -> None:

@@ -252,6 +252,9 @@ class Measurement(Configured):
 
     __rng: np.random.Generator | None
     __workdir: Path | None
+    __seed = 0
+    __place: Path | None = None  # where a study lets it write
+    __lists: dict[str, list[Any]]  # as they were given, whatever the class does with its own
 
     def __init__(self, **given: Any) -> None:
         cls, declared = type(self), type(self).k4opt
@@ -268,6 +271,9 @@ class Measurement(Configured):
                 self.__dict__[name] = _given(part, value)
             except (TypeError, StudyError) as exc:
                 raise TypeError(f"{cls.__name__}: {_about(name, exc)}") from None
+        along = {metric.along for metric in declared.metrics.values()}
+        along |= {name for name, each in declared.inputs.items() if each.along}
+        self.__lists = {name: list(getattr(self, name)) for name in takes if name in along}
         self.__made = True
         self.__new()
         if not _missing(self):
@@ -279,14 +285,14 @@ class Measurement(Configured):
         import numpy as np
 
         if self.__rng is None:
-            self.__rng = np.random.default_rng(0)
+            self.__rng = np.random.default_rng(self.__seed)
         return self.__rng
 
     @property
     def workdir(self) -> Path:
         """An empty directory for the files the class writes."""
         if self.__workdir is None:
-            self.__workdir = Path(tempfile.mkdtemp(prefix="k4opt-"))
+            self.__workdir = self.__place or Path(tempfile.mkdtemp(prefix="k4opt-"))
         return self.__workdir
 
     def __new(self) -> None:
@@ -357,15 +363,32 @@ class Measurement(Configured):
         return result
 
 
+def measured(made: Measurement, seed: int, workdir: Path) -> Any:
+    """What ``made`` measures in a study, with random numbers of ``seed`` and files in
+    ``workdir``."""
+    vars(made).update(_Measurement__seed=seed, _Measurement__place=workdir)
+    return made()
+
+
+def entries_of(part: SettingPart, value: Any) -> list[Any]:
+    """What a class goes along that is given ``value`` for the list ``part``."""
+    return list(_given(part, part.default if value is None else value))
+
+
 # These are functions, so that a class can give its own methods any name that starts with _.
+
+
+def _lists(made: Measurement) -> dict[str, list[Any]]:
+    """What ``made`` was given to go along, by attribute, also if it has sorted or cut its own."""
+    given: dict[str, list[Any]] = vars(made)["_Measurement__lists"]
+    return given
 
 
 def _missing(made: Measurement) -> str:
     """Why nothing can be measured: a result that it reads is missing."""
     for name, each in type(made).k4opt.inputs.items():
         if isinstance(each, Results):
-            given = getattr(made, name)
-            for value in given if isinstance(given, list) else [given]:
+            for value in _lists(made)[name] if each.along else [getattr(made, name)]:
                 if value.value is None:
                     return f"{name}: {value.why}"
     return ""
@@ -380,8 +403,10 @@ def _no_value(made: Measurement, metric: Metric, why: str) -> Value | dict[Any, 
 
 def _entries(made: Measurement, along: str) -> tuple[list[str], list[list[Any]]]:
     """The names of what a curve along ``along`` may have as its entries, and these."""
-    inputs = [name for name, each in type(made).k4opt.inputs.items() if each.along == along]
-    return inputs or [along], [list(getattr(made, name)) for name in inputs or [along]]
+    declared = type(made).k4opt
+    inputs = [name for name, each in declared.inputs.items() if each.along == along]
+    inputs.sort(key=lambda name: name != declared.lead)  # whose points a curve has
+    return inputs or [along], [_lists(made)[name] for name in inputs or [along]]
 
 
 def _curve(made: Measurement, value: object, along: str) -> dict[Any, Value]:
@@ -395,7 +420,7 @@ def _curve(made: Measurement, value: object, along: str) -> dict[Any, Value]:
         if len(set(each)) == len(value) and all(entry in value for entry in each):
             return {entry: _value(value[entry]) for entry in each}
     raise TypeError(
-        f"it needs one value for each entry of {' or '.join(names)}, with the "
+        f"it needs one value for each entry of {' or '.join(names)} as it was given, with the "
         "entry itself as the key; Value.missing(why) for one that cannot be measured"
     )
 
@@ -417,6 +442,8 @@ def _no_setting(cls: type, name: str, takes: Mapping[str, Part]) -> str:
 
 
 def _value(value: object) -> Value:
+    if isinstance(value, tuple | list) and len(value) == 2:
+        raise TypeError(f"for a value and its uncertainty return Value{tuple(value)!r}")
     return value if isinstance(value, Value) else Value(value)
 
 

@@ -5,18 +5,15 @@ own public API, errors and command group:
 
 * :mod:`k4opt.geometry` - discover and override parameters in DD4hep XML detector
   descriptions and materialize modified geometries.
-* :mod:`k4opt.problem` - load and validate the declarative definition of an optimization
-  problem, and evaluate its candidates (:class:`k4opt.execution.EvaluationSession`).
-* :mod:`k4opt.study` and :mod:`k4opt.measurement` - the study file of version 1 and the classes it
-  names, which no command uses yet.
-* :mod:`k4opt.evaluation` - the contract an evaluator implements: request, result,
-  measurements.
-* :mod:`k4opt.ddsim` - run Key4hep's ``ddsim`` on a prepared geometry.
-* :mod:`k4opt.optimization` - search a problem's parameters with an optimizer
-  (``k4opt optimize``), and read a study's results back (``k4opt study``).
-* :mod:`k4opt.publication` - publish a study as a portable snapshot (``k4opt publish``), and
-  read publications from a directory or over HTTP(S).
-* :mod:`k4opt.visualization` - Plotly figures of a study's results.
+* :mod:`k4opt.study` - read a study file: its samples, parameters, units and what it includes.
+* :mod:`k4opt.measurement` - what a class that measures something says of itself, and receives.
+* :mod:`k4opt.plan` - what a study measures on which events, what that costs (``k4opt explain``),
+  and whether it can run (``k4opt check``).
+* :mod:`k4opt.run` - run a study and keep its results (``k4opt run``), and the commands.
+* :mod:`k4opt.problem`, :mod:`k4opt.evaluation` and :mod:`k4opt.execution` - run the simulations,
+  reconstructions and measurements of candidates, here or as batch jobs.
+* :mod:`k4opt.ddsim` and :mod:`k4opt.k4run` - run Key4hep's programs on a prepared geometry.
+* :mod:`k4opt.record` and :mod:`k4opt.software` - what is kept of a candidate and of the software.
 
 k4Opt Studio, which shows studies in a browser, lives outside the package, in ``studio/``.
 

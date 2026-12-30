@@ -701,3 +701,22 @@ def test_two_samples_that_read_the_same_events(checked: Make, refused, files: Fi
     refused(two(half, f"{half}, skip: 49"))
     # the first file is all that the first sample needs
     checked(two("[a.root, b.root], events_per_point: 100", "b.root"))
+
+
+def test_files_of_a_generator(checked: Make, refused, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    for name in "ab":
+        (tmp_path / f"{name}.hepmc").write_text("E 0 1 2\n" * 5)
+    (tmp_path / "c.stdhep").write_text("binary")
+
+    def of(files: str, events: str = "") -> str:
+        text = study(samples=f"samples: {{g: {{generated: {files}}}}}\n")
+        return text.replace("events_per_point: 100\n", events)
+
+    [file] = checked(of("a.hepmc")).files["g"]
+    assert file.events == 5
+    assert len(checked(of("'*.hepmc'", "events_per_point: 4\n")).files["g"]) == 1
+    for events in ("", "events_per_point: 8\n"):
+        assert "needs 2 files, and ddsim reads one" in refused(of("'*.hepmc'", events)).message
+    error = refused(of("c.stdhep"))
+    assert error.message == "nothing says how many events of g are simulated"
+    assert error.hint is not None and "events_per_point" in error.hint

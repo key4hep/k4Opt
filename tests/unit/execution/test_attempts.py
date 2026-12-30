@@ -211,7 +211,7 @@ def test_reading_an_outcome_imports_no_module_not_even_one_of_k4opt() -> None:
         "STAGE_SPEC = TaskSpec(sys.argv[3], stage, attempt=sys.argv[4])\n"
         "held = json.loads(sys.argv[1])\n"
         "before = set(sys.modules)\n"
-        "for name in ('k4opt.__main__.Nothing', 'k4opt.publication.write.Nothing'):\n"
+        "for name in ('k4opt.__main__.Nothing', 'k4opt.run.study.Nothing'):\n"
         "    held['error']['type'] = name\n"
         "    raised, _ = decode(held, STAGE_SPEC)\n"
         "    assert type(raised) is TaskError, raised\n"

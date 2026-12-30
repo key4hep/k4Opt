@@ -141,8 +141,7 @@ def outputs_of(
     result = {}
     for key, metric in declared.metrics.items():
         metric_name = f"{name}.{key}"
-        combined = [n for n, each in declared.inputs.items() if each.along == metric.along]
-        source = declared.lead if declared.lead in combined else next(iter(combined), None)
+        source = _source(declared, metric.along)
         points = []
         for run in runs:
             at = Point(metric_name, run.at.coordinates, run.at.properties, run.at.varied)
@@ -163,7 +162,7 @@ def outputs_of(
                 raise StudyError("input-invalid", message, place, hint)
             found: list[tuple[Coordinate, Key]] = (
                 [
-                    (_axis(point, metric.along) or point.sample, _filling(point, metric.along))
+                    (_place(point, metric.along), _filling(point, metric.along))
                     for point in run.inputs[source]
                 ]
                 if source
@@ -189,6 +188,23 @@ def outputs_of(
             ]
         result[metric_name] = Output(_unit(declared, metric, given, outputs), tuple(points))
     return result
+
+
+def _source(declared: Declared, along: str | None) -> str | None:
+    """The input whose points a curve ``along`` an axis has: the leading one, or the first."""
+    combined = [name for name, each in declared.inputs.items() if each.along == along]
+    return declared.lead if declared.lead in combined else next(iter(combined), None)
+
+
+def places_of(declared: Declared, run: Run, name: str) -> list[int | None]:
+    """The place that each point of the input ``name`` has in a curve along its axis. Samples that
+    go with those of another input, and are none of them, have none."""
+    along = declared.inputs[name].along
+    if along is None:
+        return [None] * len(run.inputs[name])
+    source = run.inputs[_source(declared, along) or name]
+    there = {_place(point, along): i for i, point in enumerate(source)}
+    return [there.get(_place(point, along)) for point in run.inputs[name]]
 
 
 def _unit(declared: Declared, metric: Metric, given: Map, outputs: Mapping[str, Output]) -> str:
@@ -308,6 +324,12 @@ def _check_axis(given: _Given, point: Point) -> None:
     if energies and isinstance(value, Interval):
         message = f"{given.name} is combined along {along}, so each point needs one value"
         raise given.error("points-mixed", f"{message}; {point.sample} has {value}")
+
+
+def _place(point: Point, along: str) -> Coordinate:
+    """Where ``point`` is on a curve ``along`` an axis, or along the samples."""
+    value = _axis(point, along)
+    return point.sample if value is None else value
 
 
 def _axis(point: Point, axis: str) -> Coordinate | None:

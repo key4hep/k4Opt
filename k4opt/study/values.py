@@ -144,6 +144,8 @@ def require_unit(value: Value, unit: str, what: str, place: Place) -> Quantity |
         return value
     if bare:
         hint = f"write {value} {unit}" if isinstance(value, Quantity) else "give both ends a unit"
+        if unit == "deg" and isinstance(value, Quantity) and 0 < abs(value.value) < 7:
+            hint = f"write {value} deg, or {value} rad"
         if unit == "%" and isinstance(value, Quantity) and 0 < abs(value.value) <= 1:
             hint = f"write {value} %, or {replace(value, written='%')} if it is a share of 1"
         raise StudyError(

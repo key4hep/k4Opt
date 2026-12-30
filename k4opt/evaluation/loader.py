@@ -6,6 +6,8 @@ from __future__ import annotations
 from k4opt.errors import CodeLoadError
 from k4opt.evaluation.base import Evaluator
 from k4opt.evaluation.errors import EvaluatorLoadError, Verdict
+from k4opt.evaluation.hosted import hosted
+from k4opt.measurement import Measurement
 from k4opt.usercode import load_class
 
 
@@ -23,6 +25,9 @@ def load_evaluator(reference: str) -> type[Evaluator]:
     evaluators you trust. Raises :class:`EvaluatorLoadError`.
     """
     try:
+        cls = load_class(reference, "evaluator")
+        if issubclass(cls, Measurement):
+            return hosted(cls)  # type: ignore[arg-type]  # a class can be hashed
         cls = load_class(reference, "evaluator", ("evaluate",))
     except CodeLoadError as exc:
         raise EvaluatorLoadError(str(exc)) from exc

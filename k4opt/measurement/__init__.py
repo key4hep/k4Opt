@@ -10,12 +10,11 @@
         count = Metric("1", "hits above threshold, per event")
 
         def measure(self):
-            above = [sum(h.energy > self.threshold for h in e.hits) for e in self.events]
+            above = [sum(h.getEnergy() > self.threshold for h in e.hits) for e in self.events]
             return {"count": Value.mean(above)}
 
 The declaration is read once: it decides what the constructor takes, what a study writes under
-``with:``, and what :func:`describe` says. No command uses these classes yet; ``k4opt optimize``
-and ``k4opt run`` use those of :mod:`k4opt.evaluation`.
+``with:``, and what :func:`describe` says.
 """
 
 from k4opt.measurement.base import Declared, Measurement

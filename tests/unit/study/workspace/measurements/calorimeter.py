@@ -5,6 +5,11 @@ import numpy as np
 from k4opt import Collection, Events, Measurement, Metric, Setting, Value
 
 
+def xyz(vector):
+    """A vector of EDM4hep as a tuple."""
+    return vector.x, vector.y, vector.z
+
+
 class PhotonShower(Measurement):
     """Direction and size of a photon shower."""
 
@@ -19,12 +24,12 @@ class PhotonShower(Measurement):
     def measure(self):
         angles, cells = [], []
         for event in self.photons:
-            hits = [h for h in event.hits if h.energy > self.threshold]
+            hits = [h for h in event.hits if h.getEnergy() > self.threshold]
             cells.append(len(hits))
             if hits:
-                weight = np.array([h.energy for h in hits])
-                position = np.average([h.position for h in hits], axis=0, weights=weight)
-                true = np.asarray(event.particles[0].momentum)
+                weight = np.array([h.getEnergy() for h in hits])
+                position = np.average([xyz(h.getPosition()) for h in hits], axis=0, weights=weight)
+                true = np.asarray(xyz(event.particles[0].getMomentum()))
                 cosine = position @ true / np.linalg.norm(position) / np.linalg.norm(true)
                 angles.append(1e3 * np.arccos(np.clip(cosine, -1, 1)))
         return {"residual": Value.mean(angles), "cells": Value.mean(cells)}
@@ -42,7 +47,7 @@ class EnergyResolution(Measurement):
 
     def visible(self, sample):
         """Energy sum of every event."""
-        return np.array([sum(h.energy for h in event.hits) for event in sample])
+        return np.array([sum(h.getEnergy() for h in event.hits) for event in sample])
 
     def measure(self):
         energies, sigma, error = [], [], []
@@ -76,5 +81,7 @@ class SamplingFraction(Measurement):
     def measure(self):
         true = self.electrons.at("energy", "GeV")
         return {
-            "fraction": Value.mean([sum(h.energy for h in e.hits) / true for e in self.electrons])
+            "fraction": Value.mean(
+                [sum(h.getEnergy() for h in e.hits) / true for e in self.electrons]
+            )
         }

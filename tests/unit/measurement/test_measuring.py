@@ -30,6 +30,17 @@ CLASSES = Path(__file__).parents[1] / "study" / "workspace" / "measurements"
 Event = SimpleNamespace
 
 
+def element(**values: float | tuple[float, float, float]) -> SimpleNamespace:
+    """An element of a collection as EDM4hep has it: ``getEnergy()``, and vectors with x, y, z."""
+    given = {
+        name: SimpleNamespace(**dict(zip("xyz", value, strict=True)))
+        if isinstance(value, tuple)
+        else value
+        for name, value in values.items()
+    }
+    return SimpleNamespace(**{f"get{k.capitalize()}": lambda v=v: v for k, v in given.items()})
+
+
 def example(name: str) -> ModuleType:
     spec = util.spec_from_file_location(f"example_{name}", CLASSES / f"{name}.py")
     assert spec is not None and spec.loader is not None
@@ -122,6 +133,7 @@ def RETURNED(self: Returns) -> Any:  # noqa: N802
     ("change", "error", "words"),
     [
         ({"one": None}, TypeError, "Returns does not return one"),
+        ({"one": (1.0, 0.1)}, TypeError, r"return Value\(1.0, 0.1\)"),
         ({"two": 2}, TypeError, "returns two, which it does not declare"),
         ({"one": float("nan")}, ValueError, r"Returns\.one: the value is nan"),
         ({"one": "x"}, TypeError, r"Returns\.one: the value is the text"),
@@ -150,6 +162,20 @@ def test_what_a_class_returns_is_what_it_declares(
     changes = change
     with pytest.raises(error, match=words):
         Returns(points=points, numbers="N")()
+
+
+def test_a_class_may_sort_its_lists(monkeypatch: pytest.MonkeyPatch) -> None:
+    def returned(self: Returns) -> Any:
+        self.points.sort(key=lambda sample: sample.at("energy", "GeV"))
+        self.edges = sorted(self.edges)
+        curve = {sample: sample.at("energy", "GeV") for sample in self.points}
+        return {"one": 1, "curve": curve, "listed": {edge: edge for edge in self.edges}}
+
+    monkeypatch.setitem(globals(), "RETURNED", returned)
+    points = [Sample(energy="50 GeV"), Sample(energy="1 GeV")]
+    result = Returns(points=points, numbers="N", edges=["2 mm", "1 mm"])()
+    assert list(result.curve.items()) == [(points[0], Value(50)), (points[1], Value(1))]
+    assert list(result.listed) == [2.0, 1.0]
 
 
 def test_the_random_numbers_are_the_same_each_time() -> None:
@@ -197,7 +223,7 @@ def shower(rng: np.random.Generator, energy: float, count: int) -> Sample:
     """Photons in a calorimeter with 10 % / sqrt(E) and 0.7 %."""
     width = energy * math.hypot(0.10 / math.sqrt(energy), 0.007)
     sums = rng.normal(energy, width, count)
-    return Sample([Event(hits=[Event(energy=x)]) for x in sums], energy=f"{energy} GeV")
+    return Sample([Event(hits=[element(energy=x)]) for x in sums], energy=f"{energy} GeV")
 
 
 def test_the_energy_resolution_is_found_and_its_uncertainty_is_right() -> None:
@@ -227,7 +253,7 @@ def test_an_efficiency_in_bins_keeps_the_empty_one() -> None:
     rng = np.random.default_rng(3)
     muons = [
         Event(
-            particles=[Event(momentum=(p, 0, 0))],
+            particles=[element(momentum=(p, 0, 0))],
             tracks=[1] * (rng.random() < (0.8 if p < 5 else 0.99)),
         )
         for p in rng.uniform(1, 20, 4000)
@@ -241,15 +267,15 @@ def test_an_efficiency_in_bins_keeps_the_empty_one() -> None:
 
 
 def test_the_classes_that_count_and_compare() -> None:
-    hits = [Event(energy=2.0, position=(100, 0, 0)), Event(energy=0.001, position=(0, 100, 0))]
-    photon = Event(hits=hits, particles=[Event(momentum=(5, 0, 0))])
+    hits = [element(energy=2.0, position=(100, 0, 0)), element(energy=0.001, position=(0, 100, 0))]
+    photon = Event(hits=hits, particles=[element(momentum=(5, 0, 0))])
     calorimeter, tracking = example("calorimeter"), example("tracking")
     shower = calorimeter.PhotonShower(photons=Sample([photon] * 3), hits="E", threshold="1 MeV")()
     assert (shower.residual.value, shower.cells.value) == (0, 1)
-    tilted = Event(hits=[Event(energy=2.0, position=(100, 1, 0))], particles=photon.particles)
+    tilted = Event(hits=[element(energy=2.0, position=(100, 1, 0))], particles=photon.particles)
     shower = calorimeter.PhotonShower(photons=Sample([tilted]), hits="E", threshold="0 GeV")()
     assert shower.residual.value == pytest.approx(10, abs=0.01)
-    electrons = Sample([Event(hits=[Event(energy=x)]) for x in (1.0, 3.0)], energy="10 GeV")
+    electrons = Sample([Event(hits=[element(energy=x)]) for x in (1.0, 3.0)], energy="10 GeV")
     fraction = calorimeter.SamplingFraction(electrons=electrons, hits="E")().fraction
     assert fraction.value == pytest.approx(0.2) and fraction.uncertainty == pytest.approx(0.1)
     muons = Sample([Event(tracks=[1]), Event(tracks=[]), Event(tracks=[1, 1]), Event(tracks=[1])])
@@ -262,7 +288,7 @@ def test_the_classes_that_count_and_compare() -> None:
 
 
 def test_the_classes_of_pairs_and_channels() -> None:
-    pions = [Event(pfos=[Event(energy=e) for e in found]) for found in ([5, 4], [9], [5, 4, 0.1])]
+    pions = [Event(pfos=[element(energy=e) for e in found]) for found in ([5, 4], [9], [5, 4, 0.1])]
     pairs = example("particleflow").PhotonPairs
     assert pairs(pions=Sample(pions), pfos="P", min_energy="1 GeV")().resolved.value == 2 / 3
     channels = example("geometry").CylinderChannels
@@ -276,7 +302,7 @@ def pions(rng: np.random.Generator, count: int, ecal: float = 2.0, particle: str
     first = rng.normal(share, 0.1 * np.sqrt(share)) / ecal
     second = rng.normal(50 - share, 0.5 * np.sqrt(50 - share)) / 5
     events = [
-        Event(ecal=[Event(energy=x)], hcal=[Event(energy=y)])
+        Event(ecal=[element(energy=x)], hcal=[element(energy=y)])
         for x, y in zip(first, second, strict=True)
     ]
     return Sample(events, energy="50 GeV", particle=particle)
@@ -305,8 +331,8 @@ def test_the_uncertainty_of_a_significance_holds_with_negative_weights(negative:
         return Sample(
             [
                 Event(
-                    pfos=[Event(energy=200.0 if k else 10.0)],
-                    header=[Event(weight=-1.0 if b else 1.0)],
+                    pfos=[element(energy=200.0 if k else 10.0)],
+                    header=[element(weight=-1.0 if b else 1.0)],
                 )
                 for k, b in zip(kept, below, strict=True)
             ],

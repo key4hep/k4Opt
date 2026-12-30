@@ -6,13 +6,14 @@ import math
 import operator
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Self, cast
 
 from k4opt.study.errors import Place, StudyError
 from k4opt.study.reading import List, Map, Raw
 from k4opt.study.samples import MASSES, Coordinate, Point
-from k4opt.study.values import NUMBER, Quantity, require_unit, value_of
+from k4opt.study.values import NUMBER, UNITS, Quantity, require_unit, value_of
 from k4opt.study.values import Interval as Span
 from k4opt.study.values import Value as Value_
 
@@ -180,6 +181,35 @@ class Sample(_Located):
 
     def _axes(self) -> tuple[tuple[str, Coordinate], ...]:
         return self._values
+
+
+def sample_of(
+    name: str, axes: Mapping[str, object], events: Sequence[Any], files: Sequence[Path]
+) -> Sample:
+    """The ``events`` of a sample at ``axes``, written as in a study."""
+    sample = Sample(events, name, files)
+    sample._values = _axes_of(axes)
+    return sample
+
+
+def value_of_point(
+    axes: Mapping[str, object],
+    value: float | None,
+    uncertainty: float | None = None,
+    entries: int | None = None,
+    why: str = "",
+) -> Value:
+    """A value that was measured at ``axes``, written as in a study."""
+    return Value(value, uncertainty, entries, why, axes)
+
+
+def converted(number: float, unit: str, to: str) -> float:
+    """``number`` of ``unit`` in the unit ``to``, one of the same kind; units that k4Opt does not
+    know are the same one."""
+    if unit == to:
+        return number
+    base, exponent = UNITS[unit]
+    return Quantity(Decimal(repr(float(number))).scaleb(exponent), base, unit).to(to)
 
 
 def sample_at(point: Point, events: Sequence[Any] = (), files: Sequence[Path] = ()) -> Sample:

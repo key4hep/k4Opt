@@ -69,6 +69,8 @@ def test_a_list_of_one_is_that_one(workspace: Write) -> None:
         (f"{GUN}, momentum: 5 GeV", "has both energy and momentum"),
         ("particle: gamma, energy: 1 GeV", "samples.a needs theta"),
         ("particle: gama, energy: 1 GeV, theta: 9 deg", "did you mean gamma?"),
+        ("particle: photon, energy: 1 GeV, theta: 9 deg", "write gamma"),
+        ("particle: Pion, energy: 1 GeV, theta: 9 deg", "write pi-, pi+ or pi0"),
         ("particle: gamma, energy: 1, theta: 9 deg", "write 1 GeV"),
         ("particle: gamma, energy: 1 mm, theta: 9 deg", "takes a value in GeV, got 1 mm"),
         ("particle: gamma, energy: 0 GeV, theta: 9 deg", "must be larger than 0"),

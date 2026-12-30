@@ -280,7 +280,10 @@ class Entries(Shape):
         for key, item in raw.items():
             at = raw.places[key]
             if not re.fullmatch(self.name, key):
-                raise StudyError("name-invalid", f"{where}: {key!r} is not {self.called}", at)
+                hint = None
+                if where.rpartition(".")[2] in ("scan", "parameters") and "." in key:
+                    hint = f"give it a name first: parameters: {{NAME: {{sets: {key}}}}}"
+                raise StudyError("name-invalid", f"{where}: {key!r} is not {self.called}", at, hint)
             if item is None and whole and not self.null:
                 raise nothing_to_remove(f"{where}.{key}", at)
             read = None if item is None else self.item.read(item, at, f"{where}.{key}", whole)

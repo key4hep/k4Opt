@@ -28,7 +28,10 @@ class HadronResolution(Measurement):
     def visible(self, sample):
         """One row for each event: energy seen in the ECAL and in the HCAL."""
         return np.array(
-            [[sum(h.energy for h in e.ecal), sum(h.energy for h in e.hcal)] for e in sample]
+            [
+                [sum(h.getEnergy() for h in e.ecal), sum(h.getEnergy() for h in e.hcal)]
+                for e in sample
+            ]
         )
 
     def measure(self):

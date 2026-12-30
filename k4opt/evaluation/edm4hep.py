@@ -18,6 +18,7 @@ from typing import Any
 
 from k4opt.evaluation.errors import EvaluationFailed, FileUnread, ReaderUnavailable
 from k4opt.event_files import type_name
+from k4opt.study.schema import near
 
 
 def _frames(path: Path) -> Any:
@@ -134,7 +135,8 @@ def read_events(path: Path, collections: Mapping[str, tuple[str, str]]) -> Itera
             for role, (name, value_type) in wanted.items():
                 if name not in available:
                     raise EvaluationFailed(
-                        f"collection {name!r} is missing in event {index} of {path.name}"
+                        f"collection {name!r} is missing in event {index} of {path.name}; "
+                        f"{near(name, sorted(available))}"
                     )
                 elements = event.get(name)
                 held = type_name(elements.getValueTypeName())
@@ -149,15 +151,6 @@ def read_events(path: Path, collections: Mapping[str, tuple[str, str]]) -> Itera
         # file can stop earlier without raising
         if read != entries:  # as the reader stops where the filesystem fails it, too
             raise FileUnread(f"{path.name} records {entries} events, but {read} were read", path)
-
-
-def read_collection(path: Path, collection: str, value_type: str) -> Iterator[Any]:
-    """The collection ``collection`` of each event of ``path`` as a list, in file order.
-
-    The one-collection form of :func:`read_events`, with the same rules.
-    """
-    for event in read_events(path, {"elements": (collection, value_type)}):
-        yield event.elements
 
 
 def available_collections(path: Path) -> tuple[str, ...]:

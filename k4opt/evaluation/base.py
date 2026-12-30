@@ -24,9 +24,6 @@ its class, read without creating it (:mod:`k4opt.evaluation.declaration`):
 An instance is created with the settings of a candidate, and its ``check`` called, in the
 session's own process, before anything of the candidate is created. Another one is created where the
 evaluation runs (a worker process, or that same process), and its ``evaluate`` called once.
-
-What all of it is in words stands in a Markdown file beside the Python file
-(:mod:`k4opt.evaluation.description`).
 """
 
 from __future__ import annotations
