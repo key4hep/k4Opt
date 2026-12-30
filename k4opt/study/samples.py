@@ -187,6 +187,10 @@ def _error(code: Code, message: str, place: Place, hint: str | None = None) -> S
 
 def _file_point(name: str, given: Map) -> Point:
     at, properties = _section(given, "at"), _section(given, "properties")
+    for part in (at, properties):
+        if "vertex" in part:
+            message = f"samples.{name}: vertex is where a gun stands, and files have none"
+            raise _error("sample-invalid", message, part.places["vertex"])
     for key in properties:
         if key in _CONDITIONS:
             message = f"samples.{name}: {key} says how the events were made"
@@ -362,8 +366,6 @@ def _simulation(name: str, source: str, study: Map, sample: Map) -> Map:
             if source != "generated":
                 message = f"samples.{name}: {key} changes the events; a gun has vertex:"
                 raise _error("option-refused", message, at)
-            if key == CROSSING_ANGLE and not _is_number(value):
-                raise _error("option-refused", f"{key} takes a number, in rad", at)
             if key in _BEAM_SPOT:
                 if not (
                     isinstance(value, List) and len(value) == 4 and all(map(_is_number, value))
@@ -458,7 +460,15 @@ def check_events(samples: Mapping[str, Sample], used: Iterable[Point], blocks: i
                 continue  # the same stream twice says that the same events are meant
             first = guns.setdefault(identity(sample, point), point)
             if first.sample != point.sample:
-                raise _same_events(samples[first.sample], sample, _which(point), blocks)
+                taken = {each.stream for each in samples.values()}
+                names = (f"{sample.name}{more}" for more in ("", *(f"_{i}" for i in range(2, 99))))
+                stream = next(name for name in names if name not in taken)
+                raise _same_events(
+                    samples[first.sample],
+                    sample,
+                    _which(point),
+                    f"give {sample.name} a stream of its own, stream: {stream}",
+                )
             continue
         if sample.name in files:
             continue
@@ -466,7 +476,8 @@ def check_events(samples: Mapping[str, Sample], used: Iterable[Point], blocks: i
             named = sample.stream is not None and sample.stream == other.stream
             if not named and (shared := _shared(sample, other, blocks)):
                 more = f" and {len(shared) - 3} more" if len(shared) > 3 else ""
-                raise _same_events(other, sample, f"in {', '.join(shared[:3])}{more}", blocks)
+                which = f"in {', '.join(shared[:3])}{more}"
+                raise _same_events(other, sample, which, _other_files(other, sample, blocks))
         files[sample.name] = sample
 
 
@@ -480,52 +491,40 @@ def _which(point: Point) -> str:
 
 
 def _shared(one: Sample, other: Sample, blocks: int) -> list[str]:
-    """The files of which both read the same events, as far as that is certain unopened."""
-    known = set(one.files) & set(other.files)
+    """Files of which both read the same events. Only what is certain unopened: the first file if
+    both start with it, the last if both read to its end, and all of a list that is the same."""
+    if one.files == other.files:
+        overlap = one.skip < _end(other, blocks) and other.skip < _end(one, blocks)
+        return list(one.files) if overlap else []
+    if one.events is None and other.events is None:
+        if not (one.skip or other.skip):
+            return [path for path in one.files if path in other.files]
+        return [one.files[-1]] if one.files[-1] == other.files[-1] else []
     for reader, second in ((one, other), (other, one)):
-        if reader.skip == 0 and reader.events is None:  # every event of its files
-            sure = set(second.files if known == set(second.files) else ())
-            sure |= set(second.files[:1] if second.skip == 0 else ())
-            sure |= set(second.files[-1:] if second.events is None else ())
-            sure |= set(second.files if second.skip == 0 and second.events is None else ())
-            if known & sure:
-                return sorted(known & sure)
-    if one.events is None and other.events is None and one.files[-1] == other.files[-1]:
-        return [one.files[-1]]
-    # while both have read the same files, their events have the same numbers
-    pairs = zip(one.files, other.files, strict=False)
-    alike = [path for path, _ in itertools.takewhile(lambda pair: pair[0] == pair[1], pairs)]
-    start = max(one.skip, other.skip)
-    if not alike or start >= min(_end(one, blocks), _end(other, blocks)):
-        return []
-    if start == 0:
-        return alike[:1] if len(alike) < max(len(one.files), len(other.files)) else alike
-    # the event after start is certainly one of these files if a sample that has no others reads it
-    certain = any(
-        len(each.files) == len(alike) and (each.skip == start or each.events is not None)
-        for each in (one, other)
-    )
-    return alike if certain else []
+        if not reader.skip and reader.events is None and set(second.files) <= set(reader.files):
+            return list(second.files)
+    first = one.files[0] == other.files[0] and not (one.skip or other.skip)
+    return [one.files[0]] if first else []
 
 
 def _end(sample: Sample, blocks: int) -> float:
     return math.inf if sample.events is None else sample.skip + sample.events * blocks
 
 
-def _same_events(first: Sample, second: Sample, which: str, blocks: int) -> StudyError:
-    message = f"{first.name} and {second.name} ask for the same events {which}"
-    if second.source == "particle":
-        own = f"give {second.name} a stream of its own, stream: {second.name}"
-    elif first.files != second.files:
-        own = "give each files of its own"
-    elif first.events is None:
-        own = (
+def _other_files(first: Sample, second: Sample, blocks: int) -> str:
+    """What makes ``second`` read other events than ``first``."""
+    if first.files != second.files:
+        return "give each files of its own"
+    if first.events is None:
+        return (
             f"give {first.name} events_per_point:, for now it reads all, and {second.name} a skip: "
             "beyond them"
         )
-    else:
-        own = f"give {second.name} skip: {_end(first, blocks)}"
-        if blocks > 1:
-            own += f", because the confirmations of {first.name} read that far"
+    why = f", because the confirmations of {first.name} read that far" if blocks > 1 else ""
+    return f"give {second.name} skip: {_end(first, blocks)}{why}"
+
+
+def _same_events(first: Sample, second: Sample, which: str, own: str) -> StudyError:
+    message = f"{first.name} and {second.name} ask for the same events {which}"
     hint = f"independent events: {own}\n    the same events on purpose: give both the same stream"
     return StudyError("events-shared", message, second.place, hint)

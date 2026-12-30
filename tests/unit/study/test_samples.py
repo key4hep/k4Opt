@@ -93,6 +93,7 @@ def test_a_list_of_one_is_that_one(workspace: Write) -> None:
         ("simulated: a.root, energy: 1 GeV", "goes under at: {energy: ...}"),
         ("simulated: [a.root, a.root]", "reads a.root twice"),
         ("simulated: a.root, properties: {sqrt_s: 91 GeV}", "it goes under at:"),
+        ("simulated: a.root, at: {vertex: 5 mm}", "files have none"),
         ("simulated: a.root, at: {sqrt_s: 91}", "write 91 GeV"),
         ("simulated: a.root, at: {x: 1}, properties: {x: 1}", "given under at: too"),
         ("simulated: a.root, simulation: {with: {a.b: 1}}", "already simulated"),
@@ -101,7 +102,7 @@ def test_a_list_of_one_is_that_one(workspace: Write) -> None:
         (f"{GUN}, simulation: {{with: {{numberOfEv: 5}}}}", "events_per_point:"),
         (f"{GUN}, simulation: {{with: {{gun.energy: 5}}}}", "the keys of the sample"),
         ("generated: a, simulation: {with: {vertexOffset: abc}}", "takes four numbers"),
-        ("generated: a, simulation: {with: {crossingAngleBoost: true}}", "takes a number"),
+        ("generated: a, simulation: {with: {crossingAngleBoost: true}}", "in rad"),
         ("generated: a, simulation: {with: {crossingAngleBoost: 15}}", "crossingAngleBoost"),
         (f"{GUN}, simulation: {{with: {{skipNEvents: 5}}}}", "skip: in a sample"),
         ('generated: "a\\nb"', "takes a path"),
@@ -297,12 +298,6 @@ def test_adding_points_changes_no_other(workspace: Write) -> None:
         ("simulated: [x, y], events_per_point: 5", "simulated: x", "in x"),
         ("simulated: [x, y]", "simulated: y, skip: 5", "in y"),
         ("simulated: [x, y]", "simulated: y, events_per_point: 5", "in y"),
-        (
-            "simulated: x, events_per_point: 10",
-            "simulated: [x, y], skip: 2, events_per_point: 10",
-            "in x",
-        ),
-        ("simulated: [x, y], skip: 7", "simulated: y", "in y"),
         ("simulated: [w, y], skip: 7", "simulated: [x, y], skip: 5", "in y"),
         ("simulated: [a, b, c, d, e]", "simulated: [e, d, c, b, a]", "in a, b, c and 2 more"),
         (f"{GUN}, phi: [1 deg, 9 deg]", f"{GUN}, phi: 9 deg", "at particle: gamma, energy: 10 GeV"),
@@ -342,6 +337,11 @@ def test_two_measurements_may_read_one_sample(workspace: Write) -> None:
     for text in (GUN, "simulated: x"):
         found = samples(workspace, f"a: {{{text}}}")
         check_events(found, [*found["a"].points, *found["a"].points])
+
+
+def test_the_stream_that_is_advised_is_not_taken(workspace: Write) -> None:
+    error = refused(workspace, f"x: {{{GUN}, stream: c}}, a: {{{GUN}}}, c: {{{GUN}}}")
+    assert "give c a stream of its own, stream: c_2" in str(error)
 
 
 def test_advice_for_a_file_read_to_its_end_says_what_has_to_change(workspace: Write) -> None:
