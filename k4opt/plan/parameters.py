@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field, replace
-from decimal import Context
+from decimal import Context, Decimal
 from typing import Literal, cast, get_args
 
 from k4opt.plan.formula import Formula, FormulaError, formula_of
@@ -46,6 +46,11 @@ class Target:
         if self.kind == "measurements":
             return f"measurements.{self.of}.{self.option}"
         return f"{f'samples.{self.of}.' if self.of else ''}{self.kind}.{self.option}"
+
+    def holds_for(self, other: Target) -> bool:
+        """Whether ``other`` is the same place, or that of one sample."""
+        same = (self.kind, self.option) == (other.kind, other.option)
+        return same and (self.of == other.of or (self.of is None and self.kind != "measurements"))
 
     def meets(self, other: Target) -> bool:
         """Whether both set the same thing: an entry of a map property is part of it."""
@@ -267,9 +272,11 @@ class _Reading:
             message = f"max of {name}, {high}, is below its min, {low}"
             raise _error("value-outside", message, given["max"][1])
         used = [self.done[each] for each in formula.names] if formula else []
-        targets = tuple(_targets(name, entry, unit, written))
+        block = next((block for block in self.blocks if name in block), None)
+        where = block.places[name] if block is not None and not given else None
+        targets = tuple(_targets(name, entry, unit, written, where))
         if name not in self.unsure:
-            _check_units(name, targets, unit, written, formula is not None)
+            _check_units(name, targets, unit, written, formula is not None, where)
         parameter = Parameter(
             name=name,
             place=place,
@@ -305,8 +312,11 @@ class _Reading:
         given: Mapping[str, tuple[Value, Place]],
     ) -> tuple[str | None, str]:
         """The base unit of ``name``, and the first unit it is written in."""
-        found = list(self.values(name))
+        varied = list(self.values(name))[len([key for key in given if key == "value"]) :]
+        found = [*(each for key, each in given.items() if key == "value"), *varied]
         found += [each for key, each in given.items() if key != "value"]
+        if len({at.file for _, at in found}) > 1:  # what another file offers is taken as right
+            found = [*given.values(), *varied]
         if formula is not None and not self.unsure.intersection(formula.names):
             units = {}
             for used in formula.names:
@@ -379,7 +389,11 @@ def _plain(value: Value) -> str:
 # --- where they go --------------------------------------------------------------------------------
 
 
-def _targets(name: str, entry: Map, of_unit: str | None, written: str) -> Iterator[Target]:
+def _targets(
+    name: str, entry: Map, of_unit: str | None, written: str, varied: Place | None
+) -> Iterator[Target]:
+    """The places that the parameter ``name`` sets. ``varied``: where it is, if only that says its
+    unit."""
     if "sets" not in entry:
         return
     raw, at = entry["sets"], entry.places["sets"]
@@ -395,12 +409,17 @@ def _targets(name: str, entry: Map, of_unit: str | None, written: str) -> Iterat
                 message = f"{text} takes a bare number, so say in which unit"
                 inside = f"{_quoted(text)}: {_quoted(written)}"
                 hint = f"sets: {{{inside}}}, if the algorithm expects {written}"
-                raise _error("unit-missing", message, where, hint)
+                raise _error("unit-missing", message, _nearer(where, varied), hint)
             yield target
 
 
 def _check_units(
-    name: str, targets: tuple[Target, ...], unit: str | None, written: str, formula: bool
+    name: str,
+    targets: tuple[Target, ...],
+    unit: str | None,
+    written: str,
+    formula: bool,
+    varied: Place | None,
 ) -> None:
     """Raise for a place that is given ``name`` in a unit it cannot be converted to."""
     for target in targets:
@@ -412,7 +431,12 @@ def _check_units(
             continue
         what = "has no unit" if unit == NUMBER else f"is in {unit}" if unit else "is no quantity"
         message = f"{target} is given in {target.unit}, and {name} {what}"
-        raise _error("unit-wrong", message, target.place)
+        raise _error("unit-wrong", message, _nearer(target.place, varied))
+
+
+def _nearer(place: Place, varied: Place | None) -> Place:
+    """Where a mistake is: at ``place``, or where the parameter is ``varied`` in another file."""
+    return varied if varied is not None and varied.file != place.file else place
 
 
 def _target(name: str, text: str, unit: str | None, place: Place) -> Target:
@@ -425,7 +449,7 @@ def _target(name: str, text: str, unit: str | None, place: Place) -> Target:
         if kind and kind not in ("simulation", "reconstruction"):
             message = f"{name} would change which events are asked for: {text}"
             raise _error("place-invalid", message, place, f"list the values in the sample {of}")
-    if kind not in _KINDS or not option or of == "":
+    if kind not in _KINDS or option in ("", "with") or of == "":
         hint = (
             "geometry.CONSTANT, simulation.OPTION, reconstruction.ALGORITHM.PROPERTY, "
             "samples.NAME.simulation.OPTION or measurements.NAME.SETTING"
@@ -434,7 +458,7 @@ def _target(name: str, text: str, unit: str | None, place: Place) -> Target:
     if option.startswith("with."):
         hint = f"write {text.replace('.with.', '.', 1)}"
         raise _error("place-invalid", f"{text}: with is not part of a place", place, hint)
-    if option in ("use", "with") or (kind == "reconstruction" and option in _OF_JOBS):
+    if option == "use" or (kind == "reconstruction" and option in _OF_JOBS):
         message = f"{text} is no option, so no parameter can change it"
         raise _error("place-invalid", message, place, "write a study for each, and compare them")
     if kind == "simulation":
@@ -459,19 +483,38 @@ def _limited(parameter: Parameter, each: Mapping[str, Parameter]) -> Parameter:
     for other in each.values():
         if not parameter.known or other.known or (other.min is other.max is None):
             continue
-        if not set(map(str, parameter.targets)) & set(map(str, other.targets)):
+        pairs = ((t, its) for t in parameter.targets for its in other.targets if its.holds_for(t))
+        target, its = next(pairs, (None, None))
+        if target is None or its is None:
             continue
-        if parameter.unit != other.unit:
-            message = f"{parameter.name} sets what {other.name} does, but not in the same unit"
-            raise _error("unit-wrong", message, parameter.place)
-        low = [each for each in (parameter.min, other.min) if each is not None]
-        high = [each for each in (parameter.max, other.max) if each is not None]
-        parameter = replace(
-            parameter,
-            min=max(low, key=lambda end: end.value, default=None),
-            max=min(high, key=lambda end: end.value, default=None),
-        )
+        ends: dict[str, Quantity | None] = {}
+        for key, pick in (("min", max), ("max", min)):
+            own, limit = getattr(parameter, key), getattr(other, key)
+            if limit is not None:
+                limit = _as_given(limit, its, target, parameter.unit)
+                if limit is None:
+                    message = f"{parameter.name} sets {target} as {other.name} does, which has "
+                    message += f"the {key} {getattr(other, key)}: they do not fit together"
+                    raise _error("unit-wrong", message, target.place)
+            found = [end for end in (own, limit) if end is not None]
+            ends[key] = pick(found, key=lambda end: end.value, default=None)
+        parameter = replace(parameter, min=ends["min"], max=ends["max"])
     return parameter
+
+
+def _as_given(limit: Quantity, by: Target, to: Target, unit: str | None) -> Quantity | None:
+    """The value in ``unit`` with which ``to`` receives what ``by`` does for ``limit``."""
+    if by.unit is not None:
+        limit = Quantity(Decimal(repr(limit.to(by.unit))), NUMBER, NUMBER)
+    if to.unit is not None:
+        if limit.unit != NUMBER:
+            return None
+        base, exponent = UNITS[to.unit]
+        limit = Quantity(limit.value.scaleb(exponent), base, to.unit)
+    if {limit.unit, unit} == {"deg", "rad"}:
+        assert unit is not None
+        limit = Quantity(Decimal(repr(limit.to(unit))), unit, unit)
+    return limit if limit.unit == unit else None
 
 
 def _reached(name: str, each: Mapping[str, Parameter]) -> Iterator[Target]:
@@ -559,7 +602,8 @@ def _check_problem(problem: Map, each: Mapping[str, Parameter], blocks: list[Map
         if name in theirs:
             if parameter.varied and name not in varied:
                 place = next(block.places[name] for block in blocks if name in block)
-                _check_offered(problem, parameter, each, place)
+                offered = {other: each[other] for other in each if other in theirs}
+                _check_offered(problem, parameter, offered, place)
             continue
         if not parameter.known:
             continue
@@ -576,7 +620,8 @@ def _check_problem(problem: Map, each: Mapping[str, Parameter], blocks: list[Map
                 message = f"{target} is fixed by the problem"
             elif not parameter.moves:
                 message = f"{name} changes {target} in every candidate, which changes the problem"
-                hint = f"to judge a changed {target.kind}, scan it: scan: {{{name}: [...]}}"
+                which = parameter.formula.names[0] if parameter.formula else name
+                hint = f"to judge a changed {target.kind}, scan it: scan: {{{which}: [...]}}"
             else:
                 continue
             raise _error("problem-fixed", message, target.place, hint)
@@ -585,9 +630,9 @@ def _check_problem(problem: Map, each: Mapping[str, Parameter], blocks: list[Map
 def _check_offered(
     problem: Map, parameter: Parameter, each: Mapping[str, Parameter], place: Place
 ) -> None:
-    """Raise if a study varies ``parameter`` of the problem, at ``place``, and changes with it what
-    the problem says: an option it writes, or a value that is not of the detector or of the
-    reconstruction, but only of its events and measurements."""
+    """Raise if a study varies ``parameter``, one of ``each`` of the problem, at ``place``, and
+    changes with it what the problem says: an option it writes, or a value that is not of the
+    detector or of the reconstruction, but only of its events and measurements."""
     reached = [target for target in _reached(parameter.name, each) if not _is_own(problem, target)]
     stated = "value" in _section(problem, "parameters", parameter.name)
     stated &= all(target.kind in ("simulation", "measurements") for target in reached)

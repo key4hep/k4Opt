@@ -505,6 +505,11 @@ def test_a_study_of_a_problem_may(workspace: Callable[..., Path], given: str) ->
             "threshold changes measurements.shower.threshold, which the problem says",
         ),
         ("scan: {range: [5 mm]}", "range changes simulation.range, which the problem says"),
+        (
+            "parameters: {d: {formula: 1 * cut, sets: {reconstruction.D.P: GeV}}}\n"
+            "scan: {cut: [2 keV]}",
+            "cut changes measurements.shower.cut, which the problem says",
+        ),
         ("scan: {layers: [30]}", "layers changes geometry.Layers, which the problem says"),
     ],
 )
@@ -608,4 +613,39 @@ def test_the_limits_of_a_place_hold_for_every_parameter(refused, parameters: Rea
     error = refused(
         f"parameters: {{{offered}, c: {{sets: geometry.cell}}}}\nscan: {{c: [2 deg]}}\n"
     )
-    assert error.message == "c sets what cell does, but not in the same unit"
+    assert error.message == (
+        "c sets geometry.cell as cell does, which has the min 0.5 mm: they do not fit together"
+    )
+
+
+def test_limits_are_those_of_what_the_place_receives(refused, parameters: Read) -> None:  # type: ignore[no-untyped-def]
+    offered = "res: {sets: reconstruction.V.R, min: 5, max: 50}"
+    um = f"parameters: {{{offered}, p: {{sets: {{reconstruction.V.R: um}}}}}}\n"
+    um += "scan: {p: [VALUES]}\n"
+    found = parameters(um.replace("VALUES", "0.01 mm, 50 um")).each["p"]
+    assert (str(found.min), str(found.max)) == ("5 um", "50 um")
+    assert refused(um.replace("VALUES", "4 um")).message == "p: 4 um is below its min, 5 um"
+    percent = um.replace(": um", ": '%'")
+    assert len(parameters(percent.replace("VALUES", "20 %")).levels[0]["p"]) == 1  # type: ignore[arg-type]
+    assert refused(percent.replace("VALUES", "70 %")).message == "p: 70 % is above its max, 50 %"
+    of_one = "a: {sets: simulation.cut, min: 1 mm}, b: {sets: samples.s.simulation.cut}"
+    error = refused(f"parameters: {{{of_one}}}\nscan: {{b: [0.1 mm]}}\n")
+    assert error.message == "b: 0.1 mm is below its min, 1 mm"
+
+
+@pytest.mark.parametrize(
+    ("offered", "scan", "message"),
+    [
+        ("sets: reconstruction.D.P, min: 0", "0.1 GeV", "without a unit in one place, and in GeV"),
+        ("sets: geometry.a, min: 0.5 mm", "1", "in mm in one place, and without a unit here: 1"),
+        ("sets: reconstruction.D.P", "1 mm", "takes a bare number"),
+        ("sets: {reconstruction.D.P: mm}", "1", "is given in mm, and a has no unit"),
+    ],
+)
+def test_a_wrong_unit_is_found_where_the_study_says_it(  # type: ignore[no-untyped-def]
+    refused, offered: str, scan: str, message: str
+) -> None:
+    base = f"parameters: {{a: {{{offered}}}}}\n"
+    error = refused(f"include: base.yaml\nscan: {{a: [{scan}]}}\n", base=base)
+    assert message in error.message
+    assert error.place.file == "study.yaml"
