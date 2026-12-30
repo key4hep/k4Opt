@@ -33,9 +33,7 @@ Studio reads `results.json`, which `k4opt run` writes beside the results of ever
 candidate with what it measured, what ran for it, what was tried inside it and what it was measured again as. Its
 reader is `src/results/read.ts`, and the two change together.
 
-It also holds the parameter effects (`effects`, below). The commands to run a trial again need data that
-`results.json` does not hold yet: `commands`. Studio reads them if a file has them, and otherwise says that the
-view is not available for this study.
+It also holds the parameter effects (`effects`) and the commands to run a trial again (`commands`), both below.
 
 ## The list of studies
 

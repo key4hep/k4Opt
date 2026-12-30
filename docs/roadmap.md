@@ -16,7 +16,6 @@
 ## Next
 
 - **Results of one study used in another**, where everything they depend on is the same.
-- **More of a study in Studio:** the commands to run a candidate again.
 - **A shared library** of studies and measurements in [k4OptHub](https://github.com/key4hep/k4OptHub).
 
 ## Directions

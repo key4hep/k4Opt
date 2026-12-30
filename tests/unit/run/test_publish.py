@@ -41,7 +41,8 @@ def test_a_scan_and_a_search_are_published(root: Path, run: Run, tmp_path: Path)
     for name, entry in entries.items():
         snapshot = entry["snapshot"]["sha256"][:16]
         held = to / "studies" / entry["id"] / "snapshots" / f"{snapshot}.json"
-        assert held.read_bytes() == (root / "runs" / name / "results.json").read_bytes()
+        written = json.loads((root / "runs" / name / "results.json").read_text())
+        assert json.loads(held.read_text()) == {k: v for k, v in written.items() if k != "commands"}
         assert held.name in out
     scan, search = entries["scan"], entries["search"]
     assert (scan["trials"], scan["levels"][0]["strategy"]) == (8, "scan")

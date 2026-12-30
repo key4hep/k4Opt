@@ -1,6 +1,7 @@
 """All results of a study in one file, ``results.json``, for k4Opt Studio and other programs: what
 the study is, what it varies and decides, and each candidate with what was measured, tried inside it
-and measured again.
+and measured again, and the commands to run each candidate's simulation and reconstruction again
+by hand (:mod:`k4opt.run.commands`).
 
 It is made from the records of the study alone, written at the end of each run, and so needs
 neither the classes nor Key4hep. Values of parameters are numbers in the unit of the first value the
@@ -19,6 +20,8 @@ from k4opt.jsonio import replace
 from k4opt.measurement.values import NOWHERE
 from k4opt.record.write import SUMMARY_NAME
 from k4opt.run.candidates import CONFIRM, INSIDE
+from k4opt.run.commands import MOST_BYTES as MOST_COMMAND_BYTES
+from k4opt.run.commands import commands_of, fitting
 from k4opt.run.effects import MOST_BYTES, effects_of, reusable, size_of
 from k4opt.run.results import OUTCOMES, Line, read_results
 from k4opt.run.search import best_of
@@ -36,10 +39,11 @@ def write_export(
     warn: Callable[[str], None] = lambda message: None,
     effects: bool = True,
     status: Callable[[str], None] = lambda message: None,
+    commands: bool = True,
 ) -> Path:
     """Write ``results.json`` of the study in ``output``, as :func:`exported` has it."""
     path = output / EXPORT
-    found = exported(output, warn, effects, status)
+    found = exported(output, warn, effects, status, commands)
     replace(path, json.dumps(found, ensure_ascii=False, separators=(",", ":")) + "\n")
     return path
 
@@ -49,11 +53,17 @@ def exported(
     warn: Callable[[str], None] = lambda message: None,
     effects: bool = True,
     status: Callable[[str], None] = lambda message: None,
+    commands: bool = True,
 ) -> dict[str, Any]:
     """What ``results.json`` of the study in ``output`` holds. Its parameter effects are those of
     the ``results.json`` there if they are made from the same; otherwise they are made, and
-    ``status`` told so, or left out (``null``) without ``effects``. ``warn`` is told what they
-    lack."""
+    ``status`` told so, or left out (``null``) without ``effects``. The commands to run a candidate
+    again are made, or left out without ``commands``. ``warn`` is told what they and the effects
+    lack.
+
+    Both stay within :data:`LARGEST`, the effects first: ``k4opt publish`` moves the commands out
+    of the snapshot into a file of their own, so neither the snapshot nor ``results.json`` is
+    larger."""
     study = json.loads((output / "study.json").read_text(encoding="utf-8"))
     document: Mapping[str, Any] = study["document"]
     search: Mapping[str, Any] | None = study["search"]
@@ -86,17 +96,39 @@ def exported(
         "map": study.get("map"),
     }
     found |= _level(output, output, search, units, 0, confirmed)
-    found["effects"] = None
-    room = min(MOST_BYTES, LARGEST - size_of(found) - 2**10)
-    found["effects"] = reusable(_effects_in(output / EXPORT), found, room)
-    if found["effects"] is not None or not effects:
-        return found
-    status(f"computing the parameter effects of {study['id']}")
-    try:
-        found["effects"] = effects_of(found, warn, max(room, 0))
-    except Exception as exc:  # the results are written without them
-        warn(f"no parameter effects of {study['id']}: {type(exc).__name__}: {exc}")
+    found["commands"] = None
+    found["effects"] = _effects(output, found, effects, warn, status)
+    if commands:
+        name = study["id"]
+        try:
+            made = commands_of(output)
+        except Exception as exc:  # the results are written without them
+            made = None
+            warn(f"no commands to run a candidate of {name} again: {type(exc).__name__}: {exc}")
+        room = min(MOST_COMMAND_BYTES, LARGEST - size_of(found) - 2**10)
+        found["commands"] = fitting(made, max(room, 0), lambda message: warn(f"{name}: {message}"))
     return found
+
+
+def _effects(
+    output: Path,
+    found: dict[str, Any],
+    effects: bool,
+    warn: Callable[[str], None],
+    status: Callable[[str], None],
+) -> dict[str, Any] | None:
+    """The parameter effects of ``found``, which holds no commands nor effects yet."""
+    room = min(MOST_BYTES, LARGEST - size_of(found) - 2**10)
+    held = reusable(_effects_in(output / EXPORT), found, room)
+    if held is not None or not effects:
+        return held
+    name = found["study"]["id"]
+    status(f"computing the parameter effects of {name}")
+    try:
+        return effects_of(found, warn, max(room, 0))
+    except Exception as exc:  # the results are written without them
+        warn(f"no parameter effects of {name}: {type(exc).__name__}: {exc}")
+        return None
 
 
 def _effects_in(path: Path) -> object:

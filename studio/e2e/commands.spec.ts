@@ -6,6 +6,7 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url)).toSt
 const grid = JSON.parse(read("../tests/fixtures/grid.json"));
 const nested = JSON.parse(read("../tests/fixtures/nested.json"));
 const commands = JSON.parse(read("../tests/commands.json"));
+const again = JSON.parse(read("../tests/fixtures/run-again.json"));
 const [listed] = JSON.parse(read("../tests/catalog.json")).studies;
 const { id } = grid.study;
 
@@ -30,11 +31,7 @@ async function open(page: Page, content: unknown, number = 0) {
     buffer: Buffer.from(JSON.stringify(content)),
   });
   await page.getByRole("button", { name: "Results" }).click();
-  await page
-    .locator("tbody tr")
-    .filter({ hasText: new RegExp(`^${number}\\D`) })
-    .first()
-    .click();
+  await page.locator(`tbody tr[data-trial="${number}"]`).click();
   await expect(page.getByRole("heading", { name: `Trial ${number}`, exact: true })).toBeVisible();
 }
 
@@ -58,6 +55,21 @@ test("the steps of a trial, each to copy as it is shown", async ({ page, context
   expect(copied).toMatch(/^ddsim \\\n {2}--compactFile=geometry\//);
   expect(await simulate.locator("pre").textContent()).toBe(copied);
   await expect(simulate.locator("[data-part=name]")).toHaveText("ddsim");
+});
+
+test("the commands k4opt wrote, with a file of the study to copy by hand", async ({ page }) => {
+  await open(page, again, 2);
+  await unfold(page);
+  await expect(section(page)).toContainText("The simulation was reused from trial 1.");
+  await expect(steps(page).getByRole("heading")).toHaveText([
+    "Prepare a folder",
+    "Add the changed files",
+    "Simulate",
+    "Reconstruct",
+  ]);
+  await expect(steps(page).nth(1)).toContainText("Copy it from the study into the folder.");
+  await expect(steps(page).nth(1).locator("pre")).toContainText("reco.py");
+  await expect(steps(page).nth(3).locator("pre")).toContainText("k4run reco.py k4opt.opts.py");
 });
 
 test("a changed file is downloaded as it ran", async ({ page }) => {
@@ -84,19 +96,16 @@ test("values are named where a changed file is not there", async ({ page }) => {
   for (const file of Object.values<{ text: string | null; check: string }>(
     left.runs[id]["0"].pi0_50gev.files,
   ))
-    if ("values" in file) Object.assign(file, { text: null, check: "left_out" });
+    if ("values" in file) Object.assign(file, { text: null, check: "withheld" });
   await open(page, { ...grid, commands: left });
   await unfold(page);
-  await expect(section(page)).toContainText("Not here (not published). Set by hand");
+  await expect(section(page)).toContainText("what looks like a secret). Set by hand");
   await expect(section(page)).toContainText("ECal_cell_size: 5.1*mm → 2.5*mm");
 
   for (const file of Object.values<{ check: string; values?: unknown }>(
     left.runs[id]["0"].pi0_50gev.files,
   ))
-    if (file.check === "left_out") {
-      file.check = "withheld";
-      delete file.values;
-    }
+    delete file.values;
   await open(page, { ...grid, commands: left });
   await unfold(page);
   await expect(section(page)).toContainText("Ask the author which values k4Opt set in it.");
@@ -226,16 +235,12 @@ test.describe("of a published study", () => {
     const left = structuredClone(commands);
     const files = left.runs[id]["0"].pi0_50gev.files;
     for (const [path, file] of Object.entries<object>(files))
-      Object.assign(
-        file,
-        path === "k4opt.opts.py" ? { check: "unverified" } : { text: null, check: "left_out" },
-      );
+      if (path !== "k4opt.opts.py") Object.assign(file, { text: null, check: "withheld" });
     const held = JSON.stringify({ format: "k4opt.commands/1", snapshot, ...left });
     await publish(page, held, digest(held));
     await unfold(page);
     await expect(steps(page)).toHaveCount(4);
     await expect(steps(page).first()).toContainText("Downloads what k4Opt changed: k4opt.opts.py.");
-    await expect(steps(page).first()).toContainText("k4opt.opts.py: This run did not record");
     await expect(steps(page).nth(1)).toContainText("Set by hand before you run");
     await expect(page.getByRole("button", { name: /^Download k4opt/ })).toHaveCount(0);
   });

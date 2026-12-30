@@ -171,22 +171,26 @@ def run(
         try:
             ended = running.finish()
         except BaseException:
-            _export(output, told, effects=False)  # at once: what stopped it is told
+            _export(output, told, full=False)  # at once: what stopped it is told
             raise
         study["ended"] = True  # every candidate measured, and confirmed where it is asked
         replace(output / STUDY, json.dumps(study, indent=2, ensure_ascii=False) + "\n")
-        _export(output, told, effects=False)
+        _export(output, told, full=False)
         try:
-            _export(output, told, effects=True)
+            _export(output, told, full=True)
         except KeyboardInterrupt:  # every candidate was measured: the run ends as it would have
-            told.warn("parameter effects skipped; the same k4opt run command computes them")
+            told.warn(
+                "parameter effects and commands skipped; the same k4opt run command makes them"
+            )
         return ended
 
 
-def _export(output: Path, told: Told, effects: bool) -> None:
-    """Write ``results.json``; the results are kept whatever goes wrong with it."""
+def _export(output: Path, told: Told, full: bool) -> None:
+    """Write ``results.json``; the results are kept whatever goes wrong with it. Not ``full``, it
+    is written at once: without the parameter effects and the commands to run a candidate again,
+    which take long, the commands on EOS above all."""
     try:
-        write_export(output, told.warn, effects, told.status or (lambda message: None))
+        write_export(output, told.warn, full, told.status or (lambda message: None), commands=full)
     except Exception as exc:
         told.warn(f"{output}/results.json could not be written: {exc!r}")
 

@@ -112,9 +112,30 @@ and a `description` in its study file, which the list of studies shows:
 k4opt publish runs/cell_size runs/fewest_channels --to /path/served/by/studio
 ```
 
-Each study becomes a snapshot named by its content, and an entry of the catalog that the list of studies shows. A study
-published again adds a snapshot if its results changed; links to the old one keep showing what they showed. Studio
-shows no commands to run a candidate of a published study again.
+Each study becomes a snapshot named by its content, and an entry of the catalog that the list of studies shows. Beside
+the snapshot is a file with the commands to run each candidate again and the detector and job files k4opt changed. A
+study published again adds a snapshot if its results changed; links to the old one keep showing what they showed.
+
+## Run a candidate again by hand
+
+Under **Run this trial yourself** in a candidate's details, Studio shows the `ddsim` and `k4run` commands of each
+sample point, with the same seeds and settings, to run without k4opt in a new folder. For a published study it is one
+command to paste: it sets up the Key4hep build of the run, copies the detector from that build, downloads the files
+k4opt changed and checks their SHA-256, then simulates and reconstructs. In a file of your own the changed files are
+downloads, and a `sha256sum --check` command checks them.
+
+A file of your own that the reconstruction read, such as its options file, keeps the name you gave it in the study:
+copy it into the folder. The steps are then shown one by one, and its SHA-256 is checked.
+
+A command is left out, with the reason, if a file k4opt wrote or changed for it differs from the run's or is gone, if a
+file of your own changed since the run, if it names a path of your machine outside the study, or if the detector or
+the job's directory is not of the Key4hep build. A file of your own that is not there, as when you publish on another
+machine, is checked when the command is run.
+
+The commands take at most 16 MiB of `results.json`. Beyond that the texts of the files k4opt changed are left out
+first, and the values it changed in each are named, to set by hand; if that is still too large, the commands are left
+out. `k4opt run` and `k4opt publish` say which. The results depend
+also on the software: a nightly build may have been replaced since.
 
 ## Parameter effects
 

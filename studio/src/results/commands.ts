@@ -1,4 +1,4 @@
-// The commands to run a trial again by hand, which k4opt made (k4opt/optimization/commands.py), and the
+// The commands to run a trial again by hand, which k4opt made (k4opt/run/commands.py), and the
 // text a shell takes for them. A file may come from anyone: whatever of it goes into a command is
 // quoted, and what could be more than it looks is refused. Nothing is run here.
 
@@ -12,20 +12,19 @@ const REASONS = {
   arguments: "k4Opt cannot tell which of its arguments are the study's own paths",
   detector: "its detector is not only of the Key4hep release",
   events: "the simulation it reads has no command here",
+  changed: "a file it reads changed since the run, or is gone",
   job: "its job directory is the author's own",
-  options: "its options file, k4opt.opts.py, is missing or was changed since",
   path: "it names a private path",
+  record: "its record is not as this k4Opt writes it",
   secret: "it holds what looks like a secret",
   setup: "its Key4hep setup is not a public one",
   unknown: "it reused a run that is not in this study",
 };
 const CHECKS = {
   verified: null,
-  unverified: "This run did not record the file's checksum.",
-  left_out: "not published",
-  modified: "changed since the run",
-  missing: "no longer in the study",
   withheld: "holds a private path or what looks like a secret",
+  own: "a file of the study, not published",
+  left_out: "left out: the files are too large to add; set its values by hand",
 };
 
 /** The commands of the trials of a file, of any of its studies. */
@@ -41,6 +40,7 @@ export interface ChangedFile {
   path: string;
   /** `null` where it is not there, for the reason in `said`. */
   content: string | null;
+  /** `null` where it is not there and only its changed values are known. */
   sha256: string | null;
   said: string | null;
   values: { name: string; old: string; new: string }[];
@@ -71,7 +71,8 @@ export interface Run {
   files: ChangedFile[];
   /** Whether `prepare` downloads those of the files that are there. */
   isFetching: boolean;
-  /** Checks the files that are to be added by hand; `null` if there are none. */
+  /** Checks the files that are to be added by hand and whose checksum is known; `null` if there
+   * are none. */
   check: string | null;
   steps: Step[];
 }
@@ -150,6 +151,9 @@ function runOf(
     const commands = steps.map((step) => step.command);
     const isWhole = commands.length > 0 && !commands.includes(null);
     const isByHand = files.some((file) => !isFetching || file.content === null);
+    const byHand = files.filter(
+      (file) => file.sha256 !== null && (!isFetching || file.content === null),
+    );
     return {
       ...run,
       whole: isWhole && !isByHand ? [prepare, ...commands].join(" &&\n\n") : null,
@@ -157,10 +161,9 @@ function runOf(
       isNightly: /^\/cvmfs\/\w+-nightlies\./.test(String(folder.setup)),
       files,
       isFetching,
-      check:
-        added.length && !isFetching
-          ? `sha256sum --check <<'END'\n${added.map((f) => `${f.sha256}  ${f.path}\n`).join("")}END`
-          : null,
+      check: byHand.length
+        ? `sha256sum --check <<'END'\n${byHand.map((f) => `${f.sha256}  ${f.path}\n`).join("")}END`
+        : null,
       steps,
     };
   } catch (error) {
@@ -193,15 +196,19 @@ function stepOf(all: Commands, value: unknown): Step {
 
 function fileOf(all: Commands, path: string, value: unknown): ChangedFile {
   const held = fields(value, `the file ${path}`);
-  const sha256 = optional(held.text, `the text of ${path}`, text);
   const check = text(held.check, `the check of ${path}`);
   const said = own(CHECKS, check);
   if (said === undefined) throw new ReadError(`the check of ${path} is unknown`);
+  // the study's own file is not there, and named by its checksum; another by that of its text
+  const isOwn = check === "own";
+  const sha256 = isOwn
+    ? text(held.sha256, `the checksum of ${path}`)
+    : optional(held.text, `the text of ${path}`, text);
   if (sha256 !== null && !/^[0-9a-f]{64}$/.test(sha256))
     throw new ReadError(`the text of ${path} is named by no checksum`);
   return {
     path: within(path),
-    content: sha256 === null ? null : text(own(all.files, sha256), `the text of ${path}`),
+    content: sha256 === null || isOwn ? null : text(own(all.files, sha256), `the text of ${path}`),
     sha256,
     said,
     values: list(held.values ?? [], `the values of ${path}`).map((item) => {

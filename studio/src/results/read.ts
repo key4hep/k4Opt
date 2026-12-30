@@ -328,8 +328,8 @@ function level(held: Fields, place: Place): Results {
     events: eventsOf(events),
     strategy: optional(study.strategy, "study.strategy", text) ?? "scan",
     provenance: provenance(study, place.id),
-    // what k4opt does not write yet: the commands to run trials again; none of an inner
-    // search
+    // the map, the averages and the commands to run trials again are the study's: none of an
+    // inner search
     plan:
       place.level > 0 || held.map === undefined || held.map === null
         ? null

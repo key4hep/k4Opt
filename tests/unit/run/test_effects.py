@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from k4opt.run import effects
+from k4opt.run import effects, export
 from k4opt.run.effects import Axis, Samples, analyzed, effects_of, reusable
 from k4opt.run.export import write_export
 from tests.unit.run.conftest import HEAD, RADIUS, SAMPLE, command
@@ -251,6 +251,26 @@ def test_effects_made_from_the_same_are_kept(
     assert made and status == ["computing the parameter effects of " + data["study"]["id"]]
 
 
+def test_the_commands_take_no_room_of_the_effects(
+    root: Path, run: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with (root / "m.py").open("a") as file:
+        file.write(SHAPE)
+    run(SCAN)
+    path = root / "runs" / "a" / "results.json"
+    data = json.loads(path.read_text())
+    assert data["effects"] is not None
+    large = {"commands": [], "folders": [], "files": {"a": "x" * 2**20}, "runs": {}}
+    monkeypatch.setattr(export, "commands_of", lambda output: large)
+    monkeypatch.setattr(export, "LARGEST", effects.size_of(data) + 2**11)
+    told: list[str] = []
+    write_export(path.parent, told.append)
+    again = json.loads(path.read_text())
+    # the effects keep their room, as in the snapshot k4opt publish makes without the commands
+    assert again["effects"] == data["effects"] and again["commands"]["files"] == {}
+    assert path.stat().st_size <= export.LARGEST and len(told) == 1
+
+
 def test_effects_made_without_scikit_learn_are_made_again_with_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -280,7 +300,7 @@ def test_a_run_stopped_while_its_effects_are_made_ends_without_them(
     (root / "a.yaml").write_text(SCAN)
     code, _, err = command("run", root / "a.yaml", "--workers", "inline")
     assert code == 0, err
-    assert "parameter effects skipped; the same k4opt run command computes them" in err
+    assert "parameter effects and commands skipped; the same k4opt run command makes them" in err
     data = json.loads((root / "runs" / "a" / "results.json").read_text())
     assert data["effects"] is None and len(data["candidates"]) == 9
 

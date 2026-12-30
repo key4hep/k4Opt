@@ -4,11 +4,14 @@
 
     catalog.json                                     k4opt.catalog/1, the one file rewritten
     studies/<study id>/snapshots/<sha256[:16]>.json  results.json of a study, never changed
+    studies/<study id>/commands/<sha256[:16]>.json   k4opt.commands/1, to run a candidate again
 
-A snapshot is named by its content, so a name stands for one content forever, and a study published
-again adds a snapshot and changes its entry in the catalog. The catalog has an entry for each study,
-with all that a list of studies shows, searches and sorts by, so that nobody opens a study to find
-it, and a small plot of its results (``preview``).
+The commands to run a candidate again by hand, with the detector and job files k4opt changed, are a
+file of their own beside the snapshot, read only when someone opens them; a shell downloads the
+changed files from it. A snapshot is named by its content, so a name stands for one content
+forever, and a study published again adds a snapshot and changes its entry in the catalog. The
+catalog has an entry for each study, with all that a list of studies shows, searches and sorts by,
+so that nobody opens a study to find it, and a small plot of its results (``preview``).
 """
 
 from __future__ import annotations
@@ -37,6 +40,7 @@ from k4opt.software.identity import Build
 
 CATALOG = "catalog.json"
 FORMAT = "k4opt.catalog/1"
+COMMANDS = "k4opt.commands/1"
 _ID = re.compile(r"[0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
@@ -107,7 +111,7 @@ def publish(
         lock.unlink(missing_ok=True)
 
 
-type _Made = tuple[bytes, dict[str, Any], str | None]
+type _Made = tuple[bytes, dict[str, Any], bytes | None, str | None]
 
 
 def _study(directory: Path) -> dict[str, Any]:
@@ -145,16 +149,24 @@ def _export(
     warn: Callable[[str], None],
     status: Callable[[str], None],
 ) -> _Made:
-    """The study in ``directory``: its ``results.json`` as bytes, its entry in the catalog, and
-    what is to be said of it."""
+    """The study in ``directory``: its ``results.json`` without the commands, as bytes, its entry
+    in the catalog, its commands as bytes (``None`` if it has none), and what is to be said of
+    it."""
     try:
         data = exported(directory, warn, status=status)
     except OSError as exc:
         raise PublicationError(f"{directory} cannot be read: {exc.strerror or exc}") from None
     except (KeyError, TypeError, ValueError):
         raise PublicationError(f"{directory} was not run by this k4opt: run it again") from None
+    commands = data.pop("commands", None)
     text = (json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
-    entry = entry_of(data, study, directory, hashlib.sha256(text).hexdigest(), len(text))
+    digest = hashlib.sha256(text).hexdigest()
+    entry = entry_of(data, study, directory, digest, len(text))
+    held = None
+    if commands is not None:
+        found = {"format": COMMANDS, "snapshot": digest, **commands}
+        held = (json.dumps(found, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
+        entry["commands"] = hashlib.sha256(held).hexdigest()
     measured = len(data["candidates"])
     warning = (
         None
@@ -162,19 +174,18 @@ def _export(
         else f"{directory} has not ended: {measured} candidate{'' if measured == 1 else 's'} "
         "measured; k4opt run on it again finishes it"
     )
-    return text, entry, warning
+    return text, entry, held, warning
 
 
 def _publish(made: Sequence[_Made], to: Path) -> list[Published]:
     entries = {entry["id"]: entry for entry in _catalog(to)["studies"]}
     done = []
-    for text, entry, warning in made:
+    for text, entry, commands, warning in made:
         identity, digest = entry["id"], entry["snapshot"]["sha256"]
         path = f"studies/{identity}/snapshots/{digest[:16]}.json"
-        target = to / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if not target.is_file():
-            replace(target, text)
+        _write_once(to / path, text)
+        if commands is not None:  # before the catalog that names them
+            _write_once(to / f"studies/{identity}/commands/{entry['commands'][:16]}.json", commands)
         before = entries.get(identity) or {}
         same = (before.get("snapshot") or {}).get("sha256") == digest  # nothing new
         entries[identity] = {**entry, "published": before["published"] if same else now()}
@@ -182,6 +193,13 @@ def _publish(made: Sequence[_Made], to: Path) -> list[Published]:
     ordered = sorted(entries.values(), key=lambda e: e["published"], reverse=True)
     replace(to / CATALOG, json.dumps({"format": FORMAT, "studies": ordered}, indent=1) + "\n")
     return done
+
+
+def _write_once(target: Path, content: bytes) -> None:
+    """``content`` at ``target``, which is named by it: once there, it is never written again."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not target.is_file():
+        replace(target, content)
 
 
 def _catalog(to: Path) -> dict[str, Any]:
