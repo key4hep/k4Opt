@@ -45,6 +45,7 @@ In a search, a line also has:
 | --- | --- |
 | `objectives` | The value of each objective, with its uncertainty, in the order of the study. |
 | `violations` | How far each limit is missed, in its unit; 0 or less where it is met. First the constraints, then the limits of formulas; for a candidate that a formula excludes, only these. `null` where a formula has no value, such as the root of a negative number. |
+| `same_as` | The candidate whose values the strategy proposed again. It was not measured again, so its numbers are there. |
 
 `k4opt run --json` also prints `best`, the numbers of the best candidates.
 

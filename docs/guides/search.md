@@ -94,11 +94,53 @@ A design that cannot be built should cost no simulation:
 | --- | --- |
 | `strategy: optuna` | Learns from the results, with the sampler TPE of [Optuna](https://optuna.org). Designs are drawn at random until ten have finished; with `--workers 5` these are about the first 14. It proposes no design twice. |
 | `strategy: grid` | Every combination, for parameters with a list of values or a `step`. Unlike `scan`, it judges the results by the objectives. |
+| `strategy: {use: FILE.py:CLASS}` | [Your own](#write-your-own-strategy). |
 
 As a start, give Optuna about 20 trials for each parameter. Whether that was enough shows in `results.csv`: the best
 design should no longer change towards the end. To go on, raise `trials` in the study and give the same command again.
 What was measured counts. Anything else that you change, such as a limit or the number of events, makes it another
 study, with another `--output`.
+
+## Write your own strategy
+
+A strategy is a Python class that looks at the results so far and proposes the next design. This one measures the center
+of the range and one step to each side, moves to the best of these, and halves the step where the center is the best:
+
+```python title="strategies/compass.py"
+--8<-- "examples/workspace/strategies/compass.py"
+```
+
+A study names it like a measurement, and gives its settings under `with`:
+
+```yaml title="studies/compass.yaml"
+--8<-- "examples/workspace/studies/compass.yaml"
+```
+
+With `--workers 3` it measured 9 designs in 12 minutes and stopped by itself. Optuna found nearly the same size, 11.37 mm, with 20:
+
+```text
+$ k4opt run studies/compass.yaml --workers 3
+...
+candidate 7:  infeasible    cell_size=12.34375 mm  shower.direction_error is 0.525982 mrad, max 0.5 mrad
+candidate 8:  complete      cell_size=10.703125 mm  readout.channels=2.08487e+07  shower.direction_error=0.462 ± 0.011 mrad  shower.cells_hit=245.34 ± 0.75
+candidate 9:  infeasible    cell_size=11.796875 mm  shower.direction_error is 0.515409 mrad, max 0.5 mrad
+candidates: 5 complete, 4 infeasible
+best:       candidate 1  cell_size=11.25 mm  readout.channels=1.8871e+07
+            measured only on the events that selected it
+results:    runs/compass/results.csv
+```
+
+What to know when you write one:
+
+- `propose` returns one design, `None` to wait for those that are still measured, or raises `Stop` when it is done.
+- The object is made anew for each proposal. All it knows is in `self.trials` and `self.running`, so a search that was
+  stopped goes on as if it had not been.
+- Smaller objectives are always better. For `maximize`, the strategy sees the value with the other sign.
+- `constraints = True` promises that the class looks at the constraints. A study with constraints is refused without it,
+  as it is for lists of values (`discrete`) and for more than one objective (`several_objectives`).
+
+`k4opt check` asks the class for its first design. All that it can see is in the
+[reference](../reference/strategy-api.md).
 
 ## Do not trust the best result too much
 

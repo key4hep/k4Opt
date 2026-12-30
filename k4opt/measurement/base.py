@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import inspect
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -31,11 +31,6 @@ from k4opt.study.schema import near
 if TYPE_CHECKING:
     import numpy as np
 
-RESERVED = ("k4opt", "rng", "workdir", "check", "measure", "invalid", "inconclusive")
-"""The names that belong to k4Opt in every class."""
-OWN = ("check", "measure")
-"""Those of them that a class writes itself."""
-
 
 @dataclass(frozen=True)
 class Declared:
@@ -60,19 +55,49 @@ class Declared:
 
 
 class Configured:
-    """A class whose attributes say what it takes; the constructor takes exactly that."""
+    """A class whose attributes say what it takes; the constructor takes exactly that. A kind of
+    such classes, a direct subclass, names what is ``reserved`` for k4Opt in all of them, and what
+    of k4Opt's a class writes as its ``own``."""
 
     k4opt: ClassVar[Declared]
 
-    def __init_subclass__(cls, **kwargs: Any) -> None:
+    def __init_subclass__(
+        cls, reserved: Sequence[str] = (), own: Sequence[str] = (), **kwargs: Any
+    ) -> None:
         super().__init_subclass__(**kwargs)
-        if cls.__module__ != __name__:
+        if _is_kind(cls):
+            _KINDS[cls] = _Kind(frozenset(reserved), frozenset(own))
+        else:
             cls.k4opt = _declared(cls)
 
 
+@dataclass(frozen=True, slots=True)
+class _Kind:
+    """The names that belong to k4Opt in each class of a kind: ``reserved`` ones, and those that a
+    class writes as its ``own``."""
+
+    reserved: frozenset[str]
+    own: frozenset[str]
+
+    def __contains__(self, name: str) -> bool:
+        return name in self.reserved or name in self.own
+
+
+_KINDS: dict[type, _Kind] = {}
+
+
+def _is_kind(cls: type) -> bool:
+    return Configured in cls.__bases__
+
+
+def _kind_of(cls: type) -> type:
+    """The kind of ``cls``, such as :class:`Measurement`."""
+    return next(each for each in cls.__mro__ if _is_kind(each))
+
+
 def _before(cls: type, base: type) -> bool:
-    """Whether what ``base`` holds comes before what :class:`Measurement` does."""
-    return cls.__mro__.index(base) < cls.__mro__.index(Measurement)
+    """Whether what ``base`` holds comes before what the kind of ``cls`` does."""
+    return cls.__mro__.index(base) < cls.__mro__.index(_kind_of(cls))
 
 
 def _of(parts: Mapping[str, Part], kind: type[Any]) -> dict[str, Any]:
@@ -85,24 +110,22 @@ def _declared(cls: type) -> Declared:
     parts: dict[str, Part] = {}
     kinds: dict[str, Any] = {}
     names: dict[int, str] = {}  # of the inputs and collections, by the object the class body holds
+    kind, k4opts = _kind_of(cls).__name__, _KINDS[_kind_of(cls)]
     for base in reversed(cls.__mro__):
         if not issubclass(base, Configured):
             for name, value in vars(base).items():
-                hidden = issubclass(cls, Measurement) and _before(cls, base)
-                if name in RESERVED and name not in OWN and hidden:
+                if name in k4opts.reserved and _before(cls, base):
                     raise TypeError(f"{cls.__name__}: {base.__name__}.{name} is k4Opt's own name")
                 if name in parts:
                     message = f"{base.__name__}.{name} hides what the class declares"
-                    hint = f"make {base.__name__} a Measurement"
+                    hint = f"make {base.__name__} a {kind}"
                     raise TypeError(f"{cls.__name__}: {message}; {hint}")
                 if isinstance(value, Part):
-                    message = (
-                        f"{base.__name__}.{name} is only read if {base.__name__} is a Measurement"
-                    )
+                    message = f"{base.__name__}.{name} is only read if {base.__name__} is a {kind}"
                     raise TypeError(f"{cls.__name__}: {message}")
-        elif base.__module__ != __name__:
+        elif base is not Configured and not _is_kind(base):
             try:
-                _read(base, parts, kinds, names)
+                _read(base, parts, kinds, names, k4opts)
             except TypeError as exc:
                 raise TypeError(f"{base.__name__}: {exc}") from None
     for name, part in parts.items():
@@ -126,7 +149,13 @@ def _declared(cls: type) -> Declared:
     return declared
 
 
-def _read(base: type, parts: dict[str, Part], kinds: dict[str, Any], names: dict[int, str]) -> None:
+def _read(
+    base: type,
+    parts: dict[str, Part],
+    kinds: dict[str, Any],
+    names: dict[int, str],
+    k4opts: _Kind,
+) -> None:
     """Add what ``base`` itself declares, over what the classes before it do."""
     try:
         annotations = inspect.get_annotations(base, eval_str=True)
@@ -134,11 +163,11 @@ def _read(base: type, parts: dict[str, Part], kinds: dict[str, Any], names: dict
         raise TypeError(f"an annotation cannot be read: {exc}") from exc
     own = {name: value for name, value in vars(base).items() if not name.startswith("_")}
     for name in annotations:
-        if name in RESERVED:
+        if name in k4opts:
             raise TypeError(f"{name} is k4Opt's own name")
     for name, value in own.items():
-        may = isinstance(value, Declared) or (name in OWN and not isinstance(value, Part))
-        if name in RESERVED and not may:
+        may = isinstance(value, Declared) or (name in k4opts.own and not isinstance(value, Part))
+        if name in k4opts and not may:
             raise TypeError(f"{name} is k4Opt's own name")
         if isinstance(value, Input | Collection) and names.setdefault(id(value), name) != name:
             if own.get(names[id(value)]) is value:
@@ -243,7 +272,11 @@ def _check(declared: Declared) -> None:
             raise TypeError(f"{name} has the unit of {metric.unit_of}, which is no input any more")
 
 
-class Measurement(Configured):
+class Measurement(
+    Configured,
+    reserved=("k4opt", "rng", "workdir", "invalid", "inconclusive"),
+    own=("check", "measure"),
+):
     """A measurement: what it reads, its settings and its metrics are attributes of the class, and
     :meth:`measure` returns the metrics. A test makes one as a study does, and calls it::
 
@@ -257,20 +290,9 @@ class Measurement(Configured):
     __lists: dict[str, list[Any]]  # as they were given, whatever the class does with its own
 
     def __init__(self, **given: Any) -> None:
-        cls, declared = type(self), type(self).k4opt
+        declared = type(self).k4opt
         takes = {**declared.taken, **declared.geometry}
-        for name in given:
-            if name not in takes:
-                raise TypeError(f"{cls.__name__} takes no {name}; {_no_setting(cls, name, takes)}")
-        for name, part in takes.items():
-            default = getattr(part, "default", None)
-            value = given.get(name, default)
-            if name not in given and (default is None or default is NEEDED):
-                raise TypeError(f"{cls.__name__} needs {name}")
-            try:
-                self.__dict__[name] = _given(part, value)
-            except (TypeError, StudyError) as exc:
-                raise TypeError(f"{cls.__name__}: {_about(name, exc)}") from None
+        configure(self, takes, given)
         along = {metric.along for metric in declared.metrics.values()}
         along |= {name for name, each in declared.inputs.items() if each.along}
         self.__lists = {name: list(getattr(self, name)) for name in takes if name in along}
@@ -384,6 +406,23 @@ def _lists(made: Measurement) -> dict[str, list[Any]]:
     return given
 
 
+def configure(made: Configured, takes: Mapping[str, Part], given: Mapping[str, Any]) -> None:
+    """Set each attribute of ``made`` that it ``takes`` to what is ``given``, or its default."""
+    cls = type(made)
+    for name in given:
+        if name not in takes:
+            raise TypeError(f"{cls.__name__} takes no {name}; {_no_setting(cls, name, takes)}")
+    for name, part in takes.items():
+        default = getattr(part, "default", None)
+        value = given.get(name, default)
+        if name not in given and (default is None or default is NEEDED):
+            raise TypeError(f"{cls.__name__} needs {name}")
+        try:
+            vars(made)[name] = _given(part, value)
+        except (TypeError, StudyError) as exc:
+            raise TypeError(f"{cls.__name__}: {_about(name, exc)}") from None
+
+
 def _missing(made: Measurement) -> str:
     """Why nothing can be measured: a result that it reads is missing."""
     for name, each in type(made).k4opt.inputs.items():
@@ -428,14 +467,15 @@ def _curve(made: Measurement, value: object, along: str) -> dict[Any, Value]:
 def _no_setting(cls: type, name: str, takes: Mapping[str, Part]) -> str:
     """Why a class with an attribute ``name`` does not take it, or which name was meant."""
     owner = next((each for each in cls.__mro__ if name in vars(each)), None)
-    if owner is None or name in RESERVED or callable(getattr(cls, name)):
+    kind = _kind_of(cls)
+    if owner is None or name in _KINDS[kind] or callable(getattr(cls, name)):
         return near(name, takes)
     if isinstance(vars(owner)[name], Part):
         return "it is what the class returns"
     if name in inspect.get_annotations(owner):
         return "it is a ClassVar"
     if not issubclass(owner, Configured):
-        return f"it belongs to {owner.__name__}, which is no Measurement"
+        return f"it belongs to {owner.__name__}, which is no {kind.__name__}"
     if isinstance(vars(owner)[name], property | cached_property):
         return "the class computes it itself"
     return f"it has no type: write {name}: float = ..."

@@ -7,16 +7,18 @@ import math
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
+from pathlib import Path
 
-from k4opt.measurement.values import NOWHERE
+from k4opt.plan.classes import strategy_class
 from k4opt.plan.inputs import Output, Run, select, some
-from k4opt.plan.parameters import Domain, Parameter, Parameters
-from k4opt.strategy import Choice, Number, Range
+from k4opt.plan.parameters import Parameter, Parameters
+from k4opt.plan.settings import settings_of
+from k4opt.strategy import Strategy
 from k4opt.study.errors import Code, Place, StudyError
-from k4opt.study.reading import List, Map
+from k4opt.study.reading import List, Map, Raw
 from k4opt.study.samples import DEFAULTS, Point
 from k4opt.study.schema import near, shown
-from k4opt.study.values import NUMBER, Interval, Quantity, Value, limit, value_of
+from k4opt.study.values import NUMBER, Interval, Quantity, Value, limit
 
 STRATEGIES = ("optuna", "grid")
 """The strategies that k4Opt brings."""
@@ -63,10 +65,22 @@ class Limit:
 
 
 @dataclass(frozen=True, slots=True)
+class Own:
+    """A strategy of one's own: its class, the ``settings`` that the study gives it, and those of
+    them that are ``files``."""
+
+    cls: type[Strategy]
+    settings: Mapping[str, Raw]
+    files: Mapping[str, str]
+    place: Place = field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
 class Search:
     """A search, written at ``place``: its ``objectives``, its ``limits`` in the order of the study
     (one for each point with ``at: every``), and its ``strategy``, which proposes at most
-    ``trials`` candidates (``None``: as many as it has).
+    ``trials`` candidates (``None``: as many as it has). ``own`` is that strategy if it is none of
+    k4Opt's.
 
     ``deciding`` are the runs of measurements that must succeed, each by its measurement and its
     number: what objectives and limits read, all that this depends on, and what reads no events at
@@ -76,6 +90,7 @@ class Search:
     objectives: tuple[Objective, ...]
     limits: tuple[Limit, ...]
     strategy: str
+    own: Own | None
     trials: int | None
     deciding: frozenset[tuple[str, int]]
     judging: frozenset[str]
@@ -88,6 +103,8 @@ def search_of(
     makes: Mapping[Point, tuple[str, int]],
     without_events: frozenset[str],
     unknown: Mapping[str, str],
+    parameters: Parameters,
+    root: Path,
 ) -> Search | None:
     """The search of the study ``data``, ``None`` if it is none. ``makes`` says which run of which
     measurement has a value, ``without_events`` names the measurements that read none, and
@@ -118,7 +135,8 @@ def search_of(
                 message = f"max of {metric}, {shown(raw['max'])}, is below its min"
                 raise _error("value-outside", message, raw.places["max"])
             limits.append(Limit(metric, point, unit, low, high))
-    strategy, trials = _strategy(block), block.get("trials")
+    strategy, own = _strategy(block, root, parameters, len(objectives), len(limits))
+    trials = block.get("trials")
     assert trials is None or isinstance(trials, int)
     if trials is None and strategy != "grid":
         message = "how many candidates may the search measure?"
@@ -130,6 +148,7 @@ def search_of(
         tuple(objectives),
         tuple(limits),
         strategy,
+        own,
         trials,
         _with_sources(needed, runs, makes),
         without_events,
@@ -184,20 +203,44 @@ def _points(
         yield metric, point
 
 
-def _strategy(block: Map) -> str:
+def _strategy(
+    block: Map, root: Path, parameters: Parameters, objectives: int, constraints: int
+) -> tuple[str, Own | None]:
+    """The strategy as the study names it, and what it is if it is one of its own."""
     given = block["strategy"]
     assert isinstance(given, Map)
-    use, place = str(given["use"]), given.places["use"]
-    if use not in STRATEGIES:
-        if ":" in use:
-            return use
-        message = f"there is no strategy {use}"
-        raise _error("reference-unknown", message, place, f"one of {', '.join(STRATEGIES)}")
-    settings = given.get("with")
-    if isinstance(settings, Map) and settings:
-        name = next(iter(settings))
-        raise _error("key-unknown", f"{use} has no setting {name}", settings.places[name])
-    return use
+    use, place, settings = str(given["use"]), given.places["use"], given.get("with")
+    settings = settings if isinstance(settings, Map) else Map()
+    if ":" not in use:
+        if use not in STRATEGIES:
+            message = f"there is no strategy {use}"
+            hint = f"one of {', '.join(STRATEGIES)}, or a class: strategies/FILE.py:CLASS"
+            raise _error("reference-unknown", message, place, hint)
+        for name in settings:
+            raise _error("key-unknown", f"{use} has no setting {name}", settings.places[name])
+        return use, None
+    cls = strategy_class(use, root, place)
+    known = settings_of(cls.__name__, cls.k4opt, settings, place, None, root)
+    if known.open:
+        name = next(iter(known.open))
+        message = f"{name} is a setting of a strategy, which knows no detector"
+        raise _error("input-invalid", message, settings.places[name])
+    level = parameters.levels[0]
+    listed = [n for n, d in level.items() if not isinstance(d, Interval) or d.step is not None]
+    for flag, needed, what in (
+        ("several_objectives", objectives > 1, f"{objectives} objectives"),
+        ("constraints", constraints > 0, "constraints"),
+        ("discrete", bool(listed), f"a list or steps for {', '.join(listed)}"),
+    ):
+        if needed and not getattr(cls, flag):
+            message = f"{cls.__name__} does not say that it can handle {what}"
+            raise _error("class-invalid", message, place, f"if it can: {flag} = True in the class")
+    files = {
+        name: str(known.known[name])
+        for name, each in settings.items()
+        if isinstance(each, Map) and "file" in each
+    }
+    return use, Own(cls, known.known, files, place)
 
 
 def _with_sources(
@@ -235,48 +278,7 @@ def _size(low: Decimal | None, high: Decimal | None) -> float:
     return max(abs(float(end)) for end in (low, high) if end is not None)
 
 
-# --- what a strategy sees -------------------------------------------------------------------------
-
-
-def ranges_of(level: Mapping[str, Domain]) -> dict[str, Range | Choice]:
-    """What each parameter of ``level`` may be, as a strategy sees it: numbers in the unit in
-    which the study writes the first."""
-    found: dict[str, Range | Choice] = {}
-    for name, domain in level.items():
-        if isinstance(domain, Interval):
-            unit, step = domain.min.written, domain.step
-            ends = domain.min.to(unit), domain.max.to(unit)
-            found[name] = Range(unit, *ends, None if step is None else step.to(unit))
-        else:
-            first = domain[0]
-            unit_ = first.written if isinstance(first, Quantity) else None
-            found[name] = Choice(unit_, tuple(number_of(each, unit_) for each in domain))
-    return found
-
-
-def number_of(value: Value, unit: str | None) -> Number:
-    """``value`` as a strategy sees it."""
-    if isinstance(value, Quantity):
-        assert unit is not None
-        return value.to(unit)
-    assert not isinstance(value, Interval)
-    return value
-
-
-def value_at(domain: Domain, number: Number) -> Value:
-    """What the study means with ``number``, which a strategy proposed for ``domain``."""
-    if not isinstance(domain, Interval):
-        first = domain[0]
-        unit = first.written if isinstance(first, Quantity) else None
-        return next(each for each in domain if number_of(each, unit) == number)
-    assert isinstance(number, float | int)
-    unit = domain.min.written
-    if domain.step is not None:
-        return domain.values()[round((number - domain.min.to(unit)) / domain.step.to(unit))]
-    for end in (domain.min, domain.max):
-        if end.to(unit) == number:
-            return end
-    return value_of(number if unit == NUMBER else f"{number!r} {unit}", NOWHERE)
+# --- the limits of formulas -----------------------------------------------------------------------
 
 
 class Formulas:

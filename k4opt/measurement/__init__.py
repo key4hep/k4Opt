@@ -17,7 +17,7 @@ The declaration is read once: it decides what the constructor takes, what a stud
 ``with:``, and what :func:`describe` says.
 """
 
-from k4opt.measurement.base import Declared, Measurement
+from k4opt.measurement.base import Configured, Declared, Measurement, configure
 from k4opt.measurement.declarations import (
     Artifact,
     Collection,
@@ -35,6 +35,7 @@ __all__ = [
     "Artifact",
     "Bins",
     "Collection",
+    "Configured",
     "Declared",
     "Events",
     "Geometry",
@@ -47,5 +48,6 @@ __all__ = [
     "Sample",
     "Setting",
     "Value",
+    "configure",
     "describe",
 ]

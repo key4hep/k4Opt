@@ -7,6 +7,7 @@ own public API, errors and command group:
   descriptions and materialize modified geometries.
 * :mod:`k4opt.study` - read a study file: its samples, parameters, units and what it includes.
 * :mod:`k4opt.measurement` - what a class that measures something says of itself, and receives.
+* :mod:`k4opt.strategy` - what proposes the candidates of a search, with Optuna or a grid.
 * :mod:`k4opt.plan` - what a study measures on which events, what that costs (``k4opt explain``),
   and whether it can run (``k4opt check``).
 * :mod:`k4opt.run` - run a study and keep its results (``k4opt run``), and the commands.
@@ -42,6 +43,7 @@ if TYPE_CHECKING:
         Setting,
         Value,
     )
+    from k4opt.strategy import Choice, Range, Stop, Strategy, Trial
 
 try:
     __version__ = version("k4opt")
@@ -51,6 +53,7 @@ except PackageNotFoundError:  # pragma: no cover - source checkout without insta
 __all__ = [
     "Artifact",
     "Bins",
+    "Choice",
     "Collection",
     "ConfigError",
     "Events",
@@ -59,19 +62,25 @@ __all__ = [
     "K4OptError",
     "Measurement",
     "Metric",
+    "Range",
     "Results",
     "Sample",
     "Setting",
+    "Stop",
+    "Strategy",
+    "Trial",
     "Value",
     "__version__",
 ]
 
 
 def __getattr__(name: str) -> Any:
-    """What a measurement is written with, imported when it is first asked for: most commands do
-    without it."""
+    """What measurements and strategies are written with, imported when it is first asked for: most
+    commands do without it."""
     if name in __all__:
         import k4opt.measurement
+        import k4opt.strategy
 
-        return getattr(k4opt.measurement, name)
+        found = k4opt.strategy if name in k4opt.strategy.__all__ else k4opt.measurement
+        return getattr(found, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

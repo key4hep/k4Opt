@@ -6,7 +6,7 @@ import inspect
 from typing import get_args, get_origin
 
 from k4opt.frozen import Json
-from k4opt.measurement.base import Declared, Measurement
+from k4opt.measurement.base import Configured, Declared
 from k4opt.measurement.declarations import (
     NEEDED,
     Events,
@@ -17,7 +17,7 @@ from k4opt.measurement.declarations import (
 )
 
 
-def describe(cls: type[Measurement]) -> dict[str, Json]:
+def describe(cls: type[Configured]) -> dict[str, Json]:
     """What ``cls`` declares. A key is left out if there is nothing to say."""
     declared = cls.k4opt
     return _filled(

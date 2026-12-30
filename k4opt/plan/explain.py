@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from typing import cast
 
-from k4opt.frozen import Json
+from k4opt.frozen import Json, freeze, thaw
 from k4opt.measurement.declarations import Input
 from k4opt.plan.cost import Cost
 from k4opt.plan.inputs import Run
@@ -162,7 +163,9 @@ def _varied(plan: Plan) -> Iterator[tuple[str, str, str]]:
 
 def _decides(search: Search | None) -> Iterator[tuple[str, str]]:
     if search is not None:
-        yield "strategy", search.strategy
+        settings = search.own.settings if search.own is not None else {}
+        given = ", ".join(f"{name}: {shown(value)}" for name, value in settings.items())
+        yield "strategy", f"{search.strategy} ({given})" if given else search.strategy
         yield from ((each.goal, named(each.point)) for each in search.objectives)
         yield from ((each.goal, named(each.point)) for each in search.limits)
 
@@ -325,6 +328,9 @@ def explained_search(search: Search | None) -> Json:
 
     return {
         "strategy": search.strategy,
+        "settings": {}
+        if search.own is None
+        else cast(Json, thaw(freeze(dict(search.own.settings), "settings", ValueError))),
         "trials": search.trials,
         "objectives": tuple({**of(each), "goal": each.goal} for each in search.objectives),
         "constraints": tuple(

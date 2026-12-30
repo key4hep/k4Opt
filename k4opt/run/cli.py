@@ -28,6 +28,7 @@ from k4opt.run.progress import Progress, told_of
 from k4opt.run.results import OUTCOMES, TABLE, Line, read_results
 from k4opt.run.search import best_of, strategy_of
 from k4opt.run.study import Told, is_study, recorded, refuse_changed, refuse_used, run
+from k4opt.strategy import Strategy
 from k4opt.study import StudyError, json_schema, load
 from k4opt.study.reading import Map
 from k4opt.study.samples import MAX_POINTS
@@ -103,8 +104,8 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         "describe",
         cmd_describe,
         "what a class takes and returns, or what a configuration offers",
-        "Say what a class of measurements takes and returns, or which samples and parameters a "
-        "YAML file offers to a study that includes it.",
+        "Say what a class of measurements or a strategy takes and returns, or which samples and "
+        "parameters a YAML file offers to a study that includes it.",
     )
     parser.add_argument("what", metavar="CLASS|FILE", help="FILE.py:CLASS, or a YAML file")
     parser.add_argument("--json", action="store_true", help="print it as JSON")
@@ -185,7 +186,7 @@ def cmd_check(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     plan, cost = _planned(args)
     checked = check(plan)
     if plan.search is not None:
-        strategy_of(plan.search.strategy)  # says if what it needs is missing
+        strategy_of(plan.search)  # says if what it needs is missing
     notes = [*plan.notes, *cost.notes, *checked.notes, *ignored(plan.document)]
     if args.json:
         files = {name: [str(each.path) for each in found] for name, found in checked.files.items()}
@@ -297,7 +298,7 @@ def _allowed(args: argparse.Namespace, output: Path) -> Checked:
             f"events, more than the {args.max_events:,} of --max-events"
         )
     if plan.search is not None:
-        strategy_of(plan.search.strategy)  # says if what it needs is missing
+        strategy_of(plan.search)  # says if what it needs is missing
     stages = {stage for jobs in plan.jobs.values() for stage in jobs}
     for stage, program in (("simulation", "ddsim"), ("reconstruction", "k4run")):
         if stage in stages and shutil.which(program) is None:
@@ -358,9 +359,9 @@ def cmd_describe(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         found = offered(args.what)
         out.write(json.dumps(found, indent=2) + "\n" if args.json else offers(found))
         return 0
-    cls = load_class(args.what, "measurement")
-    if not issubclass(cls, Measurement):
-        raise ConfigError(f"{args.what} is no measurement")
+    cls = load_class(args.what, "class")
+    if not issubclass(cls, Measurement | Strategy):
+        raise ConfigError(f"{args.what} is neither a Measurement nor a Strategy")
     of_class = describe(cls)
     text = json.dumps(of_class, indent=2, ensure_ascii=False) + "\n"
     out.write(text if args.json else described(of_class))

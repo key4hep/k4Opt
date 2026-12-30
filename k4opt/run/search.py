@@ -11,14 +11,16 @@ import math
 import os
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path
-from random import Random
 from typing import Any, cast
 
 from k4opt.errors import ConfigError
+from k4opt.execution import WAIT, Wait
 from k4opt.jsonio import compact
 from k4opt.measurement.values import NOWHERE
 from k4opt.plan import Plan
-from k4opt.plan.search import Formulas, named, number_of, ranges_of, value_at
+from k4opt.plan.proposals import number_of, proposed, ranges_of
+from k4opt.plan.search import Formulas, named
+from k4opt.plan.search import Search as Told
 from k4opt.plan.settings import written
 from k4opt.run.keys import digest
 from k4opt.run.results import Line, ResultsError
@@ -30,10 +32,12 @@ PROPOSALS = "proposals.jsonl"
 """The candidates that the strategy proposed, in their order: a line for each."""
 
 
-def strategy_of(name: str) -> type[Strategy]:
-    """The strategy ``name`` of a study. Raises :class:`ConfigError` if what it needs is not
+def strategy_of(search: Told) -> type[Strategy]:
+    """The strategy of ``search``. Raises :class:`ConfigError` if what it needs is not
     installed."""
-    if name == "grid":
+    if search.own is not None:
+        return search.own.cls
+    if search.strategy == "grid":
         return Grid
     install = "python -m pip install 'optuna>=5.0,<6'"
     try:
@@ -51,13 +55,20 @@ def strategy_of(name: str) -> type[Strategy]:
     return TPE
 
 
+def _rng(seed: int) -> Any:
+    """The random numbers of a strategy; NumPy is imported only where a search runs."""
+    import numpy as np
+
+    return np.random.default_rng(seed)
+
+
 class Search:
     """The search of ``plan``, whose proposals are in the directory ``output``."""
 
     def __init__(self, plan: Plan, output: Path) -> None:
         assert plan.search is not None
         self.plan, self.told = plan, plan.search
-        self._strategy = strategy_of(self.told.strategy)
+        self._strategy = strategy_of(self.told)
         self._path = output / PROPOSALS
         self._level = plan.parameters.levels[0]
         self._ranges = ranges_of(self._level)
@@ -85,28 +96,38 @@ class Search:
             os.truncate(self._path, len(text.encode()) - len(rest.encode()))
         return found
 
-    def propose(self, ended: Iterable[Line], running: Collection[int]) -> dict[str, Value] | None:
+    def first(self, number: int) -> int:
+        """The first candidate with the values of the candidate ``number``: itself, unless the
+        strategy proposed them again."""
+        return self.proposed.index(self.proposed[number - 1]) + 1
+
+    def propose(
+        self, ended: Iterable[Line], running: Collection[int]
+    ) -> dict[str, Value] | Wait | None:
         """The next candidate, which is written down. ``None`` if there is none any more: the
-        strategy has nothing left, or as many as were asked for were proposed. ``ended`` are the
-        results in the order in which they came, and ``running`` the numbers of those that are
-        measured now."""
+        strategy has nothing left, or as many as were asked for were proposed; ``WAIT`` if it
+        decides once another candidate ended. ``ended`` are the results in the order in which they
+        came, and ``running`` the numbers of those that are measured now."""
         number = len(self.proposed) + 1
         if self.told.trials is not None and number > self.told.trials:
             return None
         seed = self.plan.document.data.get("seed")
-        strategy = self._strategy(
-            self._ranges,
-            count=len(self.told.objectives),
-            sizes=self._sizes,
-            trials=[self._trial(line) for line in ended],
-            running=[Trial(self._numbers(each), "running") for each in sorted(running)],
-            rng=Random(digest([seed, "strategy", number])),
-        )
         try:
-            numbers = strategy.propose()
+            chosen = proposed(
+                self.told,
+                self._strategy,
+                self._level,
+                [self._trial(line) for line in ended],
+                [Trial(self._numbers(each), "running") for each in sorted(running)],
+                self._sizes,
+                _rng(int(digest([seed, "strategy", number]), 16)),
+            )
         except Stop:
             return None
-        chosen = {name: value_at(domain, numbers[name]) for name, domain in self._level.items()}
+        if chosen is None:
+            return WAIT
+        if chosen in self.proposed and self.proposed.index(chosen) + 1 in running:
+            return WAIT  # it is the same as one still measured: what that gives may change it
         line = {"candidate": number, "values": {n: written(v) for n, v in chosen.items()}}
         try:
             with self._path.open("ab") as file:
@@ -122,7 +143,7 @@ class Search:
     def _numbers(self, number: int) -> dict[str, str | bool | float]:
         """The candidate ``number`` as a strategy sees it."""
         return {
-            name: number_of(value, self._ranges[name].unit)
+            name: number_of(value, self._ranges[name])
             for name, value in self.proposed[number - 1].items()
         }
 
@@ -178,7 +199,7 @@ def best_of(minimize: Sequence[bool], lines: Iterable[Line]) -> list[int]:
     found = {
         line["candidate"]: [s * o["value"] for s, o in zip(signs, line["objectives"], strict=True)]
         for line in lines
-        if line["outcome"] == "complete"
+        if line["outcome"] == "complete" and "same_as" not in line
     }
     if len(signs) == 1:
         return [min(sorted(found), key=lambda number: found[number])] if found else []

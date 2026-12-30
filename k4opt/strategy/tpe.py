@@ -22,7 +22,7 @@ from optuna.samplers import TPESampler
 from optuna.trial import FrozenTrial, TrialState, create_trial
 
 from k4opt.strategy.base import Choice, Number, Range, Stop, Strategy, Trial
-from k4opt.strategy.grid import combinations, values_of
+from k4opt.strategy.grid import combinations
 
 STARTUP = 10
 """So many candidates are drawn at random before Optuna learns from them."""
@@ -39,6 +39,8 @@ class TPE(Strategy):
     counts by its distance, a candidate that is invalid as worse than any other, and one that
     failed or was inconclusive says nothing. No candidate is proposed twice."""
 
+    several_objectives = constraints = discrete = True
+
     def propose(self) -> Mapping[str, Number]:
         space = {name: _distribution(domain) for name, domain in self.parameters.items()}
         seen = {_which(self._params(t.candidate)) for t in (*self.trials, *self.running)}
@@ -54,15 +56,15 @@ class TPE(Strategy):
             optuna.logging.set_verbosity(level)
 
     def _proposed(self, space: dict[str, BaseDistribution], seen: set[Any]) -> _Params:
-        learned = any(
-            trial.objectives or any(0 < each < math.inf for each in trial.violations)
-            for trial in self.trials
+        measured = next((len(trial.objectives) for trial in self.trials if trial.objectives), 0)
+        learned = measured or any(
+            0 < each < math.inf for trial in self.trials for each in trial.violations
         )  # else it would take the first candidate for the best
         startup = STARTUP if learned else len(self.trials) + ATTEMPTS + 1
         sampler = TPESampler(
-            seed=self.rng.getrandbits(32), n_startup_trials=startup, constant_liar=True
+            seed=int(self.rng.integers(2**32)), n_startup_trials=startup, constant_liar=True
         )
-        study = optuna.create_study(directions=["minimize"] * self.count, sampler=sampler)
+        study = optuna.create_study(directions=["minimize"] * max(measured, 1), sampler=sampler)
         study.add_trials([self._told(trial, space) for trial in (*self.trials, *self.running)])
         for _ in range(ATTEMPTS):
             trial = study.ask(space)
@@ -77,11 +79,11 @@ class TPE(Strategy):
 
     def _drawn(self, domain: BaseDistribution) -> Any:
         if isinstance(domain, CategoricalDistribution):
-            return self.rng.choice(domain.choices)
+            return domain.choices[self.rng.integers(len(domain.choices))]
         if isinstance(domain, IntDistribution):
-            return self.rng.randint(domain.low, domain.high)
+            return int(self.rng.integers(domain.low, domain.high + 1))
         assert isinstance(domain, FloatDistribution)
-        return self.rng.uniform(domain.low, domain.high)
+        return float(self.rng.uniform(domain.low, domain.high))
 
     def _told(self, trial: Trial, space: dict[str, BaseDistribution]) -> FrozenTrial:
         state, constraints = TrialState.FAIL, {}  # it learns nothing
@@ -89,9 +91,9 @@ class TPE(Strategy):
             state = TrialState.RUNNING
         elif trial.objectives or trial.state == "invalid":
             state = TrialState.COMPLETE if trial.objectives else TrialState.PRUNED
-            first = len(self.sizes) - len(trial.violations)
+            first = len(self.limit_sizes) - len(trial.violations)
             constraints = {
-                f"limit {i}": distance / (self.sizes[i] or 1)
+                f"limit {i}": distance / (self.limit_sizes[i] or 1)
                 for i, distance in enumerate(trial.violations, first)
             }
             if trial.state == "invalid" and not any(each > 0 for each in trial.violations):
@@ -127,7 +129,7 @@ class TPE(Strategy):
                 ordered = _ordered(domain)
                 found[name] = value if ordered is None else ordered[value]
             elif domain.step is not None:
-                found[name] = values_of(domain)[value]
+                found[name] = domain.values[value]
             else:
                 found[name] = _rounded(value, domain)
         return found

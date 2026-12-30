@@ -87,6 +87,7 @@ nav:
       - Command line: reference/cli.md
       - Study file: reference/study.md
       - Measurement API: reference/measurement-api.md
+      - Strategy API: reference/strategy-api.md
       - Outputs: reference/outputs.md
       - Execution profiles: reference/profiles.md
       - Environment: reference/environment.md

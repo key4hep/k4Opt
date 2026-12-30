@@ -109,8 +109,8 @@ Under `with`, plain values are given to the class as they are. A mapping says wh
 | `parameters` | yes | What the search may change: `{PARAMETER: {min: A, max: B}}`, with `step:` for whole steps, or a list of values. |
 | `objectives` | yes | What to improve, a list: `{minimize: NAME.METRIC}` or `{maximize: NAME.METRIC}`. |
 | `constraints` | no | What a design has to meet, a list: `{metric: NAME.METRIC, max: VALUE}`, or `min`, or both. |
-| `strategy` | yes | What proposes the candidates: `optuna`, or `grid` for every combination. |
-| `trials` | with `optuna` | At most so many candidates. |
+| `strategy` | yes | What proposes the candidates: `optuna`, `grid` for every combination, or [a class of your own](strategy-api.md), `strategies/FILE.py:CLASS`. With settings: `{use: ..., with: {NAME: VALUE}}`. |
+| `trials` | except with `grid` | At most so many candidates. |
 | `confirm` | yes | `{candidates: 0}`: the best candidates are not measured again. |
 
 A metric with several values needs `at`, such as `{minimize: shower.residual, at: {energy: 10 GeV}}`. A constraint can

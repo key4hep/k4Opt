@@ -110,7 +110,7 @@ k4opt run [-h] [--max-points N] [--json] [--output DIR] [--max-events N] [--dele
 
 ## `k4opt describe`
 
-Say what a class of measurements takes and returns, or which samples and parameters a YAML file offers to a study that includes it.
+Say what a class of measurements or a strategy takes and returns, or which samples and parameters a YAML file offers to a study that includes it.
 
 ```text
 k4opt describe [-h] [--json] CLASS|FILE

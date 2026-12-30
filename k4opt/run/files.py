@@ -111,6 +111,11 @@ def _texts(data: Map) -> Iterator[str]:
         if where.endswith(".py"):
             yield where
         yield from files_in(_map(measurements, name).get("with"))
+    strategy = _map(_map(data, "optimize"), "strategy")
+    where, _, _ = str(strategy.get("use", "")).rpartition(":")
+    if where.endswith(".py"):
+        yield where
+    yield from files_in(strategy.get("with"))
     for how in [data, *(_map(samples, name) for name in samples)]:
         yield from files_in(_map(_map(how, "simulation"), "with"))
         job = _map(how, "reconstruction")

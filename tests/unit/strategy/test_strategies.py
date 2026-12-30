@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from random import Random
 
+import numpy as np
 import pytest
 
 from k4opt.strategy import Choice, Grid, Number, Range, State, Stop, Strategy, Trial
@@ -26,15 +26,14 @@ def searched(
     judge: Callable[[Candidate], Trial],
     trials: int,
     sizes: tuple[float, ...] = (),
-    count: int = 1,
     seed: str = "a",
 ) -> list[Trial]:
     """The trials of a search that measures one candidate at a time."""
     found: list[Trial] = []
     for i in range(trials):
-        rng = Random(f"{seed} {i}")
+        rng = np.random.default_rng([i, *seed.encode()])
         try:
-            one = strategy(space, count, sizes, trials=found, rng=rng).propose()
+            one = strategy(space, found, rng=rng, limit_sizes=sizes).propose()
         except Stop:
             break
         found.append(judge(one))
@@ -106,11 +105,11 @@ def test_nothing_is_proposed_twice_and_it_ends() -> None:
 def test_what_runs_is_not_proposed_again() -> None:
     space = {"size": SPACE["size"]}
     running = [Trial({"size": 5.0}, "running")]
-    assert TPE(space, running=running, rng=Random(1)).propose() == {"size": 20}
+    assert TPE(space, running=running, rng=np.random.default_rng(1)).propose() == {"size": 20}
     both = [*running, Trial({"size": 20.0}, "running")]
     for strategy in (TPE, Grid):
         with pytest.raises(Stop):
-            strategy(space, running=both, rng=Random(1)).propose()
+            strategy(space, running=both, rng=np.random.default_rng(1)).propose()
 
 
 @pytest.mark.parametrize("state", ["failed", "inconclusive", "invalid"])
@@ -124,7 +123,7 @@ def test_several_objectives() -> None:
         x = float(one["x"])
         return ended("complete", (x - 3) ** 2, (x - 5) ** 2)(one)
 
-    trials = searched(TPE, {"x": SPACE["x"]}, judge, 40, count=2)
+    trials = searched(TPE, {"x": SPACE["x"]}, judge, 40)
     late = [float(trial.candidate["x"]) for trial in trials[20:]]
     assert sum(2 <= x <= 6 for x in late) > len(late) / 2  # at random 2 in 5
 

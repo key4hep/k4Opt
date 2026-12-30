@@ -4,16 +4,19 @@ from __future__ import annotations
 
 from dataclasses import replace
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
-from k4opt.plan import cost_of, plan_of
+from k4opt.plan import Plan, cost_of, plan_of
 from k4opt.plan.cost import needed_again
 from k4opt.plan.explain import explain, explained
-from k4opt.plan.search import Formulas, number_of, ranges_of, value_at
+from k4opt.plan.proposals import number_of, proposed, ranges_of
+from k4opt.plan.search import Formulas
 from k4opt.strategy import Choice, Range
 from k4opt.study import StudyError, load
 from k4opt.study.reading import Map
+from k4opt.study.values import Value
 from tests.unit.plan.conftest import BASE, Make, measures
 from tests.unit.study.conftest import WORKSPACE
 
@@ -111,7 +114,6 @@ def test_the_example_searches_cost_at_most(
         (searching(HIGH, "a.count < 5"), "takes the keys", "{metric: MEASUREMENT.METRIC, max:"),
         (searching("{minimize: a.count, at: every}"), "takes names", "only a constraint has"),
         (searching(HIGH, varied="r: 1 - 5 mm"), "a list", "{min: 1 mm, max: 5 mm}"),
-        (searching(HIGH, strategy="s.py:Own"), "a strategy of one's own", "optuna or grid"),
     ],
 )
 def test_what_a_search_cannot_do_is_refused(
@@ -209,13 +211,12 @@ def test_a_strategy_sees_numbers_in_the_unit_of_the_study(make: Make) -> None:
     varied = "r: {min: 1 cm, max: 50 mm, step: 5 mm}"
     level = make(searching(HIGH, varied=varied)).parameters.levels[0]
     assert ranges_of(level) == {"r": Range("cm", 1, 5, 0.5)}
-    assert str(value_at(level["r"], 1.5)) == "1.5 cm"
+    assert [number_of(value, ranges_of(level)["r"]) for value in level["r"].values()] == [
+        *(1 + 0.5 * i for i in range(9))
+    ]
     level = make(searching(HIGH, varied="r: [1 cm, 5 mm]")).parameters.levels[0]
     assert ranges_of(level) == {"r": Choice("cm", (1, 0.5))}
-    assert [str(value_at(level["r"], number)) for number in (1, 0.5)] == ["1 cm", "5 mm"]
-    level = make(searching(HIGH, varied="r: {min: 1 cm, max: 5 cm}")).parameters.levels[0]
-    value = value_at(level["r"], 1.234567)
-    assert number_of(value, "cm") == 1.234567
+    assert [number_of(value, ranges_of(level)["r"]) for value in level["r"]] == [1, 0.5]
 
 
 def test_how_far_a_candidate_is_beyond_a_formula(make: Make) -> None:
@@ -223,5 +224,134 @@ def test_how_far_a_candidate_is_beyond_a_formula(make: Make) -> None:
     plan = make(searching(HIGH, varied="r: [20 mm, 35 mm]", parameters=kept))
     formulas, domain = Formulas(plan.parameters), plan.parameters.levels[0]["r"]
     assert formulas.sizes == [1]
-    distances = [formulas.distances({"r": value_at(domain, r)})[0] for r in (20, 35)]
+    distances = [formulas.distances({"r": r})[0] for r in domain]
     assert distances == pytest.approx([-1, 0.5])
+
+
+# --- strategies of one's own ----------------------------------------------------------------------
+
+OWN = """
+from k4opt import Stop, Strategy
+
+class Given(Strategy):
+    \"\"\"Proposes what it is told to.\"\"\"
+    constraints = True
+    discrete = True
+    x: float = 1.0
+    kind: str = "value"
+
+    def propose(self):
+        print("what a class prints is no result")
+        kinds = {
+            "value": lambda: {"r": self.x},
+            "wait": lambda: None,
+            "stop": self.stop,
+            "nothing": lambda: {},
+            "more": lambda: {"r": self.x, "rr": 1},
+            "text": lambda: {"r": "a"},
+            "number": lambda: self.x,
+            "slip": lambda: {"r": 1 / 0},
+        }
+        return kinds[self.kind]()
+
+    def stop(self):
+        raise Stop
+
+class Simple(Strategy):
+    def propose(self):
+        return {name: each.min for name, each in self.parameters.items()}
+"""
+READS = """
+from k4opt import Results, Strategy
+
+class Reads(Strategy):
+    values = Results()
+"""
+
+
+@pytest.fixture
+def own(tmp_path: Path) -> None:
+    (tmp_path / "s.py").write_text(OWN)
+    (tmp_path / "reads.py").write_text(READS)
+
+
+def first(plan: Plan) -> dict[str, Value] | None:
+    """What the strategy proposes first."""
+    assert plan.search is not None and plan.search.own is not None
+    return proposed(plan.search, plan.search.own.cls, plan.parameters.levels[0])
+
+
+def with_(settings: str, cls: str = "Given") -> str:
+    return f"{{use: 's.py:{cls}', with: {{{settings}}}}}"
+
+
+@pytest.mark.usefixtures("own")
+@pytest.mark.parametrize(
+    ("varied", "x", "value"),
+    [
+        ("{min: 1 cm, max: 5 cm}", 1.234567, "1.234567 cm"),
+        ("{min: 1 cm, max: 5 cm}", 5.00000001, "5 cm"),  # as rounding makes it
+        ("{min: 1 cm, max: 50 mm, step: 5 mm}", 1.5000000001, "1.5 cm"),
+        ("[1 cm, 5 mm]", 0.5, "5 mm"),
+        ("{min: 1 cm, max: 5 cm}", 5.1, "r = 5.1 cm, outside of 1 to 5 cm"),
+        ("{min: 1 cm, max: 5 cm, step: 1 cm}", 1.5, "r = 1.5 cm, between two steps of 1 cm"),
+        ("[1 cm, 5 mm]", 2, "r = 2.0, which is none of 1.0, 0.5 cm"),
+    ],
+)
+def test_what_a_strategy_proposes_is_a_value_of_the_study(
+    make: Make, varied: str, x: float, value: str
+) -> None:
+    plan = make(searching(HIGH, varied=f"r: {varied}", strategy=with_(f"x: {x}")))
+    if value[0].isdigit():
+        chosen = first(plan)
+        assert chosen is not None and str(chosen["r"]) == value
+        return
+    with pytest.raises(StudyError, match="Given proposed") as caught:
+        first(plan)
+    assert value in caught.value.message
+
+
+@pytest.mark.usefixtures("own")
+@pytest.mark.parametrize(
+    ("strategy", "message", "hint"),
+    [
+        (with_("kind: wait"), "waits (it returned None), and no trial is running", "raise Stop"),
+        (with_("kind: nothing"), "proposed no value for r", None),
+        (with_("kind: more"), "a value for rr, which is not searched; did you mean r?", None),
+        (with_("kind: text"), "proposed r = 'a', which is no number", None),
+        (with_("kind: number"), "proposed 1.0, which is no value for each parameter", None),
+        (with_("kind: slip"), "Given: ZeroDivisionError: ", None),
+        (with_("y: 1"), "Given takes no y", "known: x, kind"),
+        (with_("x: a"), "x takes a number, got 'a'", None),
+        (with_("x: {geometry: x}"), "x is a setting of a strategy, which knows no detector", None),
+        ("s.py:Gone", "s.py has no 'Gone'", None),
+        ("reads.py:Reads", "values is no setting, all that a strategy has", None),
+        ("no.py:Gone", "no.py does not exist", "paths start at"),
+    ],
+)
+def test_a_strategy_that_cannot_be_used(
+    make: Make, strategy: str, message: str, hint: str | None
+) -> None:
+    with pytest.raises(StudyError) as caught:
+        first(make(searching(HIGH, strategy=strategy)))
+    assert message in caught.value.message
+    assert hint is None or hint in str(caught.value.hint)
+
+
+@pytest.mark.usefixtures("own")
+@pytest.mark.parametrize(
+    ("study", "what"),
+    [
+        (searching(f"{HIGH}, {HIGH.replace('10', '1')}", strategy="s.py:Simple"), "2 objectives"),
+        (
+            searching(HIGH, "{metric: a.count, at: every, max: 5}", strategy="s.py:Simple"),
+            "constraints",
+        ),
+        (searching(HIGH, varied="r: [1 mm, 5 mm]", strategy="s.py:Simple"), "a list or steps"),
+    ],
+)
+def test_a_strategy_says_what_it_can_handle(make: Make, study: str, what: str) -> None:
+    with pytest.raises(StudyError) as caught:
+        make(study)
+    assert f"Simple does not say that it can handle {what}" in caught.value.message
+    assert "= True in the class" in str(caught.value.hint)

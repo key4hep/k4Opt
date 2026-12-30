@@ -24,6 +24,7 @@ from k4opt.execution import (
     Rejected,
     RunError,
     RunRequest,
+    Wait,
     Workers,
     launched_with,
 )
@@ -134,10 +135,8 @@ def recorded(directory: Path) -> dict[str, Any]:
         found = json.loads(path.read_text(encoding="utf-8"))
         if found["schema"] != SCHEMA:
             raise ValueError(f"it is a {found['schema']}, and this k4opt reads {SCHEMA}")
-        if (
-            lost := {"id", "document", "files", "code", "contents", "definition", "search"}
-            - found.keys()
-        ):
+        needed = {"id", "document", "files", "code", "strategy", "contents", "definition", "search"}
+        if lost := needed - found.keys():
             raise ValueError(f"it is damaged, without {', '.join(sorted(lost))}")
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise RunError(f"{path} cannot be read: {exc}") from None
@@ -278,6 +277,7 @@ def _new(
             for sample, files in checked.files.items()
         },
         "code": _code(plan),
+        "strategy": _strategy(plan),
         "contents": contents(plan.document),
         "candidates": len(rows) or None,  # of a search it is not known
         "search": explained_search(plan.search),
@@ -289,8 +289,9 @@ def _origin(plan: Plan) -> dict[str, Any] | None:
     """The commit that the files of the study are of, ``None`` if they are of none."""
     root = str(plan.document.root)
     files = [*plan.document.files]
-    for measured in plan.measurements.values():
-        source = str(source_of(measured.cls).get("path"))
+    own = [plan.search.own.cls] if plan.search is not None and plan.search.own is not None else []
+    for cls in [*(each.cls for each in plan.measurements.values()), *own]:
+        source = str(source_of(cls).get("path"))
         files += [  # named in the copy the study runs from, or where the person has it
             os.path.relpath(source, base)
             for base in {root, as_given(root)}
@@ -323,7 +324,7 @@ def refuse_changed(study: Mapping[str, Any], document: Document) -> None:
             f"give {document.name} another --output"
         )
     changes = list(_differences(study["document"], _plain(document.data), ()))
-    for code in study["code"].values():
+    for code in filter(None, (*study["code"].values(), study["strategy"])):
         where = code["class"].rpartition(":")[0]
         if where.endswith(".py"):  # else it is installed: software, which the study keeps
             file = document.root / where
@@ -370,6 +371,15 @@ def _code(plan: Plan) -> dict[str, Any]:
         files = {key: source.get(key) for key in ("sha256", "helpers")}
         found[name] = {"class": str(how["use"]), **files}
     return found
+
+
+def _strategy(plan: Plan) -> dict[str, Any] | None:
+    """The same of a strategy of one's own."""
+    if plan.search is None or plan.search.own is None:
+        return None
+    source = source_of(plan.search.own.cls)
+    files = {key: source.get(key) for key in ("sha256", "helpers")}
+    return {"class": plan.search.strategy, **files}
 
 
 _FOR_PEOPLE = ("title", "description", "topics", "authors")
@@ -462,13 +472,15 @@ class _Running:
     def finish(self, lines: dict[int, Line], repeat_failed: bool) -> list[Line]:
         """Measure what ``lines`` lack."""
         keeper = Keeper(self.output, self.told.warn)
-        keeper.open(self.session.identity())
+        keeper.open(self.session.identity(), self._own())
         missing = {row.number: None for row in self.rows if row.number not in lines}
         if repeat_failed:
             missing |= {n: None for n, line in lines.items() if line["outcome"] == "failed"}
         self._go_on(lines)
         if self.events is not None:
-            self.events.wanted(self.rows[number - 1] for number in missing)
+            self.events.wanted(
+                row for row in self.rows if row.number in missing and self._first(row) == row.number
+            )
             for line in lines.values():
                 self.events.made(self.rows[line["candidate"] - 1], line, waited=False)
         results = ResultsFile(self.output)
@@ -490,11 +502,10 @@ class _Running:
                         line = self._measured(row, outcome.run_dir)
                         self._say_unused(outcome.run_dir)
                         keeper.trial(outcome.run_dir)
-                    self._ended(results, lines, line)
-                    del missing[row.number]
+                    self._ended(results, lines, missing, line)
                     if self.events is not None:
                         self.events.made(row, line)
-                    if self._failures == STOPS_AFTER:
+                    if self._failures >= STOPS_AFTER:
                         raise RunError(
                             f"{STOPS_AFTER} candidates in a row failed, so the study stops; "
                             f"the last: {line['why']}\n"
@@ -511,6 +522,15 @@ class _Running:
             write_table(self.output, lines.values())
         return list(lines.values())
 
+    def _own(self) -> dict[int, dict[str, Any]]:
+        """The strategy of one's own, whose code is kept with the study."""
+        if self.search is None or (own := self.search.told.own) is None:
+            return {}
+        given = own.files
+        return {
+            1: {"name": self.search.told.strategy, "source": source_of(own.cls), "files": given}
+        }
+
     def _say_unused(self, directory: Path) -> None:
         """Warn, once, of a local build that no simulation or reconstruction read: the study
         measures the one of the software in its place."""
@@ -522,40 +542,77 @@ class _Running:
 
     def _requests(
         self, results: ResultsFile, lines: dict[int, Line], missing: dict[int, None]
-    ) -> Iterator[RunRequest]:
+    ) -> Iterator[RunRequest | Wait]:
         """What is measured next: the candidates that are ``missing``, by number, then what a search
         proposes. One that cannot be built ends at once."""
         rows = iter([self.rows[number - 1] for number in sorted(missing)])
         while (row := next(rows, None) or self._proposed(lines, missing)) is not None:
+            if isinstance(row, Wait):
+                yield row
+                continue
+            if (first := self._first(row)) != row.number:  # proposed again, and not measured again
+                if first not in missing:
+                    self._again(results, lines, missing, row, lines[first])
+                continue  # else it ends with the first
             if row.candidate is not None:
                 yield self._request(row)
                 continue
             line = _line(row, "invalid", row.why)
             if self.search is not None and row.beyond:
                 line["violations"] = self.search.beyond(self.search.proposed[row.number - 1])
-            self._ended(results, lines, line)
-            del missing[row.number]
+            self._ended(results, lines, missing, line)
 
-    def _proposed(self, lines: Mapping[int, Line], missing: dict[int, None]) -> Row | None:
+    def _first(self, row: Row) -> int:
+        return row.number if self.search is None else self.search.first(row.number)
+
+    def _proposed(self, lines: Mapping[int, Line], missing: dict[int, None]) -> Row | Wait | None:
         """What the search measures next, if there is one and it is not at its end."""
         if self.search is None:
             return None
         ended = [line for number, line in lines.items() if number not in missing]
-        if (chosen := self.search.propose(ended, missing)) is None:
-            return None
+        chosen = self.search.propose(ended, missing)
+        if chosen is None or isinstance(chosen, Wait):
+            return chosen
         row = _row(self.checked, len(self.search.proposed), chosen)
         self.rows.append(row)
         missing[row.number] = None
-        if self.events is not None:
+        if self.events is not None and self._first(row) == row.number:
             self.events.wanted(iter([row]))
         return row
 
-    def _ended(self, results: ResultsFile, lines: dict[int, Line], line: Line) -> None:
+    def _ended(
+        self,
+        results: ResultsFile,
+        lines: dict[int, Line],
+        missing: dict[int, None],
+        line: Line,
+    ) -> None:
+        """The candidate of ``line`` ended, and with it those that were the same."""
+        number = line["candidate"]
         results.add(line)
-        lines.pop(line["candidate"], None)  # they are in the order in which they ended
-        lines[line["candidate"]] = line
-        self._failures = self._failures + 1 if line["outcome"] == "failed" else 0
+        lines.pop(number, None)  # they are in the order in which they ended
+        lines[number] = line
+        del missing[number]
+        if "same_as" not in line:  # what was not measured again neither fails nor succeeds
+            self._failures = self._failures + 1 if line["outcome"] == "failed" else 0
         self.told.ended(line)
+        for other in sorted(missing):
+            if other != number and self._first(self.rows[other - 1]) == number:
+                self._again(results, lines, missing, self.rows[other - 1], line)
+
+    def _again(
+        self,
+        results: ResultsFile,
+        lines: dict[int, Line],
+        missing: dict[int, None],
+        row: Row,
+        first: Line,
+    ) -> None:
+        """``row`` is what the candidate of the line ``first`` was, and ends as that did."""
+        line = _line(row, first["outcome"], first["why"])
+        line |= {key: first[key] for key in ("objectives", "violations") if key in first}
+        line["same_as"] = first["candidate"]
+        self._ended(results, lines, missing, line)
 
     def _go_on(self, lines: Mapping[int, Line]) -> None:
         """Let what was made before serve again."""

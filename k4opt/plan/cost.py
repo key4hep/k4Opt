@@ -11,7 +11,8 @@ from typing import cast
 from k4opt.plan.inputs import meant, received, some
 from k4opt.plan.parameters import Domain, Parameter, Target
 from k4opt.plan.plan import Plan
-from k4opt.plan.search import Search, named, ranges_of
+from k4opt.plan.proposals import ranges_of
+from k4opt.plan.search import Search, named
 from k4opt.plan.settings import check_computed
 from k4opt.strategy.grid import combinations
 from k4opt.study.errors import StudyError
@@ -204,13 +205,14 @@ def _behind(plan: Plan, name: str) -> tuple[str, ...]:
 
 def needed_again(plan: Plan) -> set[tuple[str, Stage]]:
     """The events, by sample and stage, that a candidate which a search has not proposed yet may
-    share with one that was measured. Not those that every parameter changes, or one of any value:
-    no candidate is proposed twice, and hardly ever such a value."""
+    share with one that was measured. Not those that every parameter changes, as none is measured
+    twice, or one of any value, of which Optuna hardly ever proposes the same again."""
     if plan.search is None:
         return set()
     level = plan.parameters.levels[0]
     ranges = ranges_of(level)
-    once = {name for name, each in ranges.items() if combinations({name: each}) is None}
+    any_value = {name for name, each in ranges.items() if combinations({name: each}) is None}
+    once = any_value if plan.search.own is None else set[str]()
     found = set()
     for sample, stage in {(p.sample, stage) for p, stages in plan.jobs.items() for stage in stages}:
         changing = {root for each in _changing(plan, sample, stage) for root in _behind(plan, each)}
@@ -257,9 +259,6 @@ def _refuse_later(plan: Plan) -> None:
     if "inner" in block:
         message = "a search inside each candidate cannot be run yet"
         raise StudyError("key-unknown", message, block.places["inner"])
-    if ":" in plan.search.strategy:
-        message = "a strategy of one's own cannot be used yet"
-        raise StudyError("reference-unknown", message, block.places["strategy"], "optuna or grid")
     confirm = block.get("confirm")
     if isinstance(confirm, Map) and confirm.get("candidates") == 0 and "events_factor" in confirm:
         message = "events_factor says nothing where no candidate is measured again"

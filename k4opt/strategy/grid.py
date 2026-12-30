@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 
 from k4opt.strategy.base import Choice, Number, Range, Stop, Strategy
 
@@ -11,25 +11,17 @@ from k4opt.strategy.base import Choice, Number, Range, Stop, Strategy
 class Grid(Strategy):
     """Proposes every combination of the values, the last parameter first. It learns nothing."""
 
+    several_objectives = constraints = discrete = True
+
     def propose(self) -> Mapping[str, Number]:
         index = len(self.trials) + len(self.running)
         found: dict[str, Number] = {}
         for name, domain in reversed(list(self.parameters.items())):
-            values = values_of(domain)
-            index, at = divmod(index, len(values))
-            found[name] = values[at]
+            index, at = divmod(index, len(domain.values))
+            found[name] = domain.values[at]
         if index:
             raise Stop
         return {name: found[name] for name in self.parameters}
-
-
-def values_of(domain: Range | Choice) -> Sequence[Number]:
-    """The values of ``domain``, one of which there are finitely many."""
-    if isinstance(domain, Choice):
-        return domain.values
-    assert domain.step is not None
-    assert domain.count is not None
-    return [domain.min + i * domain.step for i in range(domain.count)]
 
 
 def combinations(parameters: Mapping[str, Range | Choice]) -> int | None:

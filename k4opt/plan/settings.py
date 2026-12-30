@@ -56,16 +56,22 @@ class Settings:
 
 
 def settings_of(
-    name: str, declared: Declared, given: Map, place: Place, parameters: Parameters, root: Path
+    name: str,
+    declared: Declared,
+    given: Map,
+    place: Place,
+    parameters: Parameters | None,
+    root: Path,
 ) -> Settings:
     """What the measurement ``name``, written at ``place``, takes from ``given`` (its ``with:``)
-    and from ``parameters``. Paths of files start at ``root``."""
+    and from ``parameters`` (``None`` for a strategy, of which none is a setting). Paths of files
+    start at ``root``."""
     for key in given:
         if key not in declared.taken:
             hint = near(key, declared.taken)
             raise _error("key-unknown", f"{name} takes no {key}", given.places[key], hint)
-    set_by = _set_by(name, declared, parameters)
-    fixed = parameters.values({})[0]
+    set_by = {} if parameters is None else _set_by(name, declared, parameters)
+    fixed = {} if parameters is None else parameters.values({})[0]
     known: dict[str, Raw] = {}
     unknown: set[str] = set()
     geometry = False

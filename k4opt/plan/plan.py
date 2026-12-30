@@ -11,6 +11,7 @@ import os
 import re
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 
 from k4opt.measurement import Measurement
 from k4opt.measurement.declarations import Events, Results
@@ -107,7 +108,7 @@ def plan_of(document: Document, most: int = MAX_POINTS) -> Plan:
         outputs,
         jobs,
         unknown,
-        _search(document.data, outputs, measurements, unknown),
+        _search(document.data, outputs, measurements, unknown, parameters, document.root),
         tuple(dict.fromkeys(notes)),
     )
 
@@ -184,6 +185,8 @@ def _search(
     outputs: Mapping[str, Output],
     measurements: Mapping[str, Measured],
     unknown: Mapping[str, str],
+    parameters: Parameters,
+    root: Path,
 ) -> Search | None:
     if "optimize" not in data:
         return None
@@ -203,7 +206,9 @@ def _search(
         }
         if not any(isinstance(each, Events) for each in inputs.values()) and read <= without_events:
             without_events.add(name)
-    return search_of(data, outputs, runs, makes, frozenset(without_events), unknown)
+    return search_of(
+        data, outputs, runs, makes, frozenset(without_events), unknown, parameters, root
+    )
 
 
 def _check_class(measured: Measured) -> Iterator[str]:

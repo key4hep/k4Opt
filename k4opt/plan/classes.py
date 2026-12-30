@@ -1,4 +1,4 @@
-"""The class that a measurement names: loaded, and checked to be one."""
+"""The class that a measurement or a strategy names: loaded, and checked to be one."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from pathlib import Path
 
 from k4opt.errors import CodeLoadError, ConfigError
 from k4opt.measurement import Measurement
+from k4opt.strategy import Strategy
 from k4opt.study.errors import Place, StudyError
 from k4opt.usercode import load_class
 from k4opt.workspace import check_belongs, check_reference
@@ -15,6 +16,20 @@ def measurement_class(reference: str, root: Path, place: Place) -> type[Measurem
     """The class ``reference``, written at ``place`` in a study of the workspace ``root``. A text
     says which module it needs that is not installed here: the rest of the study can still be
     explained."""
+    return _class_of(reference, root, place, Measurement, "measure")
+
+
+def strategy_class(reference: str, root: Path, place: Place) -> type[Strategy]:
+    """The same for a strategy, without which nothing can be said of the search."""
+    cls = _class_of(reference, root, place, Strategy, "propose")
+    if isinstance(cls, str):
+        raise StudyError("class-invalid", cls, place)
+    return cls
+
+
+def _class_of[T](
+    reference: str, root: Path, place: Place, kind: type[T], method: str
+) -> type[T] | str:
     where, _, _ = reference.rpartition(":")
     if where.endswith(".py") or "/" in where:
         if problem := check_reference(where, external=False):
@@ -28,7 +43,7 @@ def measurement_class(reference: str, root: Path, place: Place) -> type[Measurem
             raise StudyError("class-invalid", str(exc), place) from None
         reference = str(root / reference)
     try:
-        cls = load_class(reference, "measurement")
+        cls = load_class(reference, kind.__name__.lower())
     except SystemExit:
         raise StudyError("class-invalid", f"{where} ends Python when it is loaded", place) from None
     except CodeLoadError as exc:
@@ -41,12 +56,12 @@ def measurement_class(reference: str, root: Path, place: Place) -> type[Measurem
             beside = Path(where).parent / file if where.endswith(".py") else Path(file)
             return f"{where} needs {missing}: it is not installed here, and there is no {beside}"
         raise StudyError("class-invalid", str(exc), place) from exc
-    if not issubclass(cls, Measurement) or cls is Measurement:
-        message = f"{cls.__name__} is no measurement"
-        hint = f"class {cls.__name__}(Measurement), from k4opt import Measurement"
+    if not issubclass(cls, kind) or cls is kind:
+        message = f"{cls.__name__} is no {kind.__name__.lower()}"
+        hint = f"class {cls.__name__}({kind.__name__}), from k4opt import {kind.__name__}"
         raise StudyError("class-invalid", message, place, hint)
-    if cls.measure is Measurement.measure:
-        raise StudyError("class-invalid", f"{cls.__name__} has no measure()", place)
+    if getattr(cls, method) is getattr(kind, method):
+        raise StudyError("class-invalid", f"{cls.__name__} has no {method}()", place)
     return cls
 
 

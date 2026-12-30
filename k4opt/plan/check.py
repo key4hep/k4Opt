@@ -47,7 +47,10 @@ from k4opt.plan.candidate import (
 )
 from k4opt.plan.parameters import Domain, Target
 from k4opt.plan.plan import MADE_HERE, Measured, Plan, ask, can_ask, files_in, unset
+from k4opt.plan.proposals import proposed
+from k4opt.plan.search import Own, Search
 from k4opt.program import ProgramError
+from k4opt.strategy import Stop
 from k4opt.study.errors import Code, Place, StudyError
 from k4opt.study.reading import List, Map, Raw
 from k4opt.study.samples import Sample
@@ -147,6 +150,8 @@ def check(plan: Plan, listed: Mapping[str, Sequence[InputFile]] | None = None) -
         notes += _check_collections(plan, measured, catalog, opened)
     for measured in plan.measurements.values():
         notes += _check_class(plan, measured, catalog)
+    if plan.search is not None and plan.search.own is not None:
+        _check_strategy(plan, plan.search, plan.search.own)
     return Checked(plan, source, catalog, files, opened, tuple(dict.fromkeys(notes)))
 
 
@@ -860,6 +865,15 @@ def _check_collection(
 
 
 # --- the classes ----------------------------------------------------------------------------------
+
+
+def _check_strategy(plan: Plan, search: Search, own: Own) -> None:
+    """Ask the strategy for its first candidate."""
+    try:
+        proposed(search, own.cls, plan.parameters.levels[0])
+    except Stop:
+        message = f"{own.cls.__name__} raised Stop before it proposed anything"
+        raise _error("check-failed", message, own.place) from None
 
 
 def _check_class(plan: Plan, measured: Measured, catalog: Catalog | None) -> Iterator[str]:

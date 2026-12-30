@@ -55,7 +55,9 @@ def line_of(line: Line, *, color: bool = False) -> str:
         style.dim(f"{printable(name)}=") + style.cyan(printable(value))
         for name, value in line["values"].items()
     ]
-    if outcome == "complete":
+    if "same_as" in line:
+        parts.append(style.dim(f"the same as candidate {line['same_as']}"))
+    elif outcome == "complete":
         numbers, runs = list(_numbers(line)), line["measured"].values()
         parts += [
             style.dim(f"{printable(name)}=") + style.bold(text) for name, text in numbers[:SHOWN]
