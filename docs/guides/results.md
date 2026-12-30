@@ -114,7 +114,33 @@ k4opt publish runs/cell_size runs/fewest_channels --to /path/served/by/studio
 
 Each study becomes a snapshot named by its content, and an entry of the catalog that the list of studies shows. A study
 published again adds a snapshot if its results changed; links to the old one keep showing what they showed. Studio
-shows no effects of the parameters of a published study and no commands to run a candidate again.
+shows no commands to run a candidate of a published study again.
+
+## Parameter effects
+
+The tab **Parameter effects** in Studio shows how each objective, or in a scan each measured value, changes with one
+parameter, and with each pair of them, averaged over all the other parameters that varied. It is there when more than one
+parameter varied.
+
+- **Exact averages**: every combination was measured, as in a scan or a grid search. Each average is the mean of the
+  measurements, at every value measured. The band around a curve holds the middle 68% of the values as the other
+  parameters change (all of them, for fewer than seven): a wide band means that they matter.
+- **Predicted averages**: only some combinations were measured, as in most searches or a scan with missing candidates.
+  A model fitted to the candidates predicts the rest, and the averages are shown only where it predicts candidates it
+  was not fitted to well, at up to 32 values of a range along a curve and 16 along a surface. Regions with few
+  candidates nearby are marked as weakly supported.
+- **Predicted, limited evidence**: the model is weak, or few candidates support it. Use it to choose what to measure
+  next, not to rule out designs.
+- **Measurements only**: no averages, with the reason, such as too few combinations measured, or a file that would
+  be too large to open with them.
+
+`k4opt run` computes them at the end of a run and stores them in the study's `results.json`. `k4opt publish` computes
+them if the study's `results.json` does not hold them for these candidates. Predicted averages need scikit-learn;
+without it, `k4opt run` and `k4opt publish` warn, and only complete grids have averages:
+
+```bash
+pip install scikit-learn
+```
 
 A study that `k4opt run` still works on is refused. One that was stopped is published as far as it got, with a warning
 that it has not ended. The small plot of a search shows its objectives. That of a scan shows its first measured value:

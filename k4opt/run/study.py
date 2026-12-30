@@ -169,15 +169,26 @@ def run(
         study["ended"] = False
         replace(output / STUDY, json.dumps(study, indent=2, ensure_ascii=False) + "\n")
         try:
-            lines = running.finish()
-            study["ended"] = True  # every candidate measured, and confirmed where it is asked
-            replace(output / STUDY, json.dumps(study, indent=2, ensure_ascii=False) + "\n")
-            return lines
-        finally:
-            try:
-                write_export(output)
-            except Exception as exc:  # the results are kept; what ended the run is told
-                told.warn(f"{output}/results.json could not be written: {exc!r}")
+            ended = running.finish()
+        except BaseException:
+            _export(output, told, effects=False)  # at once: what stopped it is told
+            raise
+        study["ended"] = True  # every candidate measured, and confirmed where it is asked
+        replace(output / STUDY, json.dumps(study, indent=2, ensure_ascii=False) + "\n")
+        _export(output, told, effects=False)
+        try:
+            _export(output, told, effects=True)
+        except KeyboardInterrupt:  # every candidate was measured: the run ends as it would have
+            told.warn("parameter effects skipped; the same k4opt run command computes them")
+        return ended
+
+
+def _export(output: Path, told: Told, effects: bool) -> None:
+    """Write ``results.json``; the results are kept whatever goes wrong with it."""
+    try:
+        write_export(output, told.warn, effects, told.status or (lambda message: None))
+    except Exception as exc:
+        told.warn(f"{output}/results.json could not be written: {exc!r}")
 
 
 def _example(checked: Checked, rows: Sequence[Row]) -> Candidate:

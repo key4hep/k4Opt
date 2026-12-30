@@ -35,6 +35,7 @@ def test_a_scan(root: Path, run: Run) -> None:
         "kind": "number",
         "values": [390.0, 410.0],
         "range": None,
+        "step": None,
         "value": None,
     }
     assert parameters["t"]["unit"] == "keV" and parameters["t"]["values"][1] == 1000000.0
@@ -94,3 +95,10 @@ def test_a_formula_has_the_unit_of_its_values() -> None:
         "number",
         "formula",
     )
+
+
+def test_a_range_with_steps_has_its_step() -> None:
+    document = {"parameters": {"r": {}}}
+    levels = [{"r": {"min": "39 cm", "max": "41 cm", "step": "10 mm"}}]
+    [r] = _parameters(document, levels, {})
+    assert (r["unit"], r["range"], r["step"]) == ("cm", [39.0, 41.0], 1.0)

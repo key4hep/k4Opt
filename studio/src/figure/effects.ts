@@ -103,6 +103,12 @@ export function inputsOf(results: Results, effect: Effect | null): Parameter[] {
   return varied.filter((p) => !effect.held.has(p.name));
 }
 
+/** What the effects are shown of: the objectives, or in a scan, which has none, each value it measured. */
+export function goalsOf(quantities: Quantity[]): Quantity[] {
+  const objectives = quantities.filter(({ kind }) => kind === "objective");
+  return objectives.length > 0 ? objectives : quantities.filter(({ kind }) => kind === "measured");
+}
+
 /** `inputs` as the reader chose them, by their names and in that order, or the first ones. */
 export function chosenOf(inputs: Parameter[], names: string[] | null): Parameter[] {
   const chosen = (names ?? []).flatMap((name) => inputs.find((p) => p.name === name) ?? []);
@@ -502,7 +508,7 @@ export interface Reading {
   nearby: Mark[];
 }
 
-export const NEARBY = 1 / 8; // as in k4opt/optimization/effects.py
+export const NEARBY = 1 / 8; // as in k4opt/run/effects.py
 
 /** What there is to say of `cell`: its average, or that at the very place in it, how the trials support
  * it, and the nearest of them. */
@@ -564,7 +570,7 @@ const bandText = (band: Band, matrix: Matrix) =>
   `${bandCalled(matrix)}: ${number(band[0], matrix.unit)} to ${number(band[1], matrix.unit)}`;
 
 /** How far two values are from each other, as a share of what is searched. Listed numbers are equally far
- * apart, as in k4opt/optimization/effects.py. */
+ * apart, as in k4opt/run/effects.py. */
 function distance({ listed, low, high }: Axis, one: Scalar | undefined, two: Scalar): number {
   if (typeof one !== "number" || typeof two !== "number") return Number.POSITIVE_INFINITY;
   if (listed) {

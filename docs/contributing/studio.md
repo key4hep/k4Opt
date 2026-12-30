@@ -12,7 +12,7 @@ needs any of it, and developing Studio needs neither the Key4hep stack nor CERN.
 
 | Page | Shows | May connect to |
 | --- | --- | --- |
-| `index.html` | the published studies (Results) and k4OptHub (Hub) | its own server, for the catalog, the snapshots, the parameter effects, the commands and the catalog of k4OptHub |
+| `index.html` | the published studies (Results) and k4OptHub (Hub) | its own server, for the catalog, the snapshots, the commands and the catalog of k4OptHub |
 | `local.html` | results someone opens from their disk | nothing, not even its own server |
 
 The browser enforces this: each page has a content security policy of its own, written into it by the
@@ -21,9 +21,9 @@ second.
 
 A published study is shown only if its bytes have the checksum the catalog names. `?study=ID` opens its latest
 results. With the snapshot, a link keeps showing what it showed:
-`?study=ID&snapshot=DIGITS&inner=ID&trial=N&effects=DIGITS&view=study`. `inner` is there for a trial of an inner
-study alone, and names the study that holds it. `effects` is there while the parameter effects are shown, and
-names the averages. `view` is there only where it differs from what the link shows by itself: the map without a
+`?study=ID&snapshot=DIGITS&inner=ID&trial=N&effects=1&view=study`. `inner` is there for a trial of an inner
+study alone, and names the study that holds it. `effects=1` is there while the parameter effects are shown; the
+snapshot holds them. `view` is there only where it differs from what the link shows by itself: the map without a
 trial, `inner` or `effects`, the results with one.
 
 ## What it reads
@@ -33,9 +33,9 @@ Studio reads `results.json`, which `k4opt run` writes beside the results of ever
 candidate with what it measured, what ran for it, what was tried inside it and what it was measured again as. Its
 reader is `src/results/read.ts`, and the two change together.
 
-The parameter effects and the commands to run a trial again need data that `results.json` does not hold yet:
-`effects` and `commands`. Studio reads them if a file has them, and otherwise says that the view is not available
-for this study.
+It also holds the parameter effects (`effects`, below). The commands to run a trial again need data that
+`results.json` does not hold yet: `commands`. Studio reads them if a file has them, and otherwise says that the
+view is not available for this study.
 
 ## The list of studies
 
@@ -137,10 +137,17 @@ A publication brings them, and Studio only shows them:
 
 ## Parameter effects
 
-A publication brings the averages, and Studio draws them (`src/figure/effects.ts`):
+k4opt computes the averages (`k4opt/run/effects.py`), and Studio draws them (`src/figure/effects.ts`):
 
-- An export holds the averages as `effects`. A publication holds them in a file of its own, `effects/`, since they
-  can be made again for the same snapshot. The page asks for that file once the tab is opened.
+- `results.json` holds them as `effects`, and so does each published snapshot. They are of the objectives of a
+  search, or of each value a scan measured. `tests/fixtures/scan-effects.json` is written by
+  `tests/unit/run/test_effects.py` (`K4OPT_STUDIO_FIXTURES=1`).
+- They take at most 8 MiB (`MOST_BYTES`), and no more than leaves the file below the 50 MB Studio opens. Beyond
+  that the averages by two parameters inside candidates go first, then all averages inside candidates, then the
+  study's own averages by two parameters, each with the reason `size`.
+- `effects.made_from` is a digest of what they are made from: the parameters, the candidates and the settings,
+  not the software. `k4opt run` and `k4opt publish` keep those of the `results.json` there while it matches, and
+  make them again otherwise.
 - `src/results/effects.ts` checks them against the study before they are drawn. If they do not fit, they are refused
   alone, and the trials are shown.
 - `src/figure/effectsText.ts` holds what is said of them, for the page and for the image alike.
@@ -169,8 +176,8 @@ K4OPT_STUDIO_IMAGE=k4opt-studio python -m pytest tests/unit/test_studio_containe
 Node.js builds the files and an unprivileged Nginx serves them on port 8080, as any user and with
 nothing writable but `/tmp`. `/healthz` answers the probes.
 
-Nginx passes on three kinds of files, below `/data/`: the catalog, the snapshots of studies, and their parameter
-effects. It asks for
+Nginx passes on three kinds of files, below `/data/`: the catalog, the snapshots of studies, and the commands of
+their trials. It asks for
 them by their names alone, without anything of the reader's request, and keeps those it read at hand while
 the publication does not answer. `STUDIO_PUBLICATION` names another publication, by its address.
 

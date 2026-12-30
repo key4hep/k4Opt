@@ -19,7 +19,7 @@ import math
 import os
 import re
 import socket
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path, PurePosixPath
@@ -54,45 +54,65 @@ class Published:
     warning: str | None
 
 
-def publish(studies: Iterable[Path], to: Path) -> list[Published]:
+def publish(
+    studies: Iterable[Path],
+    to: Path,
+    warn: Callable[[str], None] = lambda message: None,
+    status: Callable[[str], None] = lambda message: None,
+) -> list[Published]:
     """Publish the ``studies``, directories of results, in the publication ``to``. Raises
     :class:`PublicationError` for one that is no study, whose lock is held, that lacks a title or
-    a description or that has the id of another, before anything is written. The studies are
-    only read; one publication is changed by one command at a time."""
-    made: list[_Made] = []
+    a description or that has the id of another, and for a publication that cannot be written,
+    that another k4opt publish writes to or whose catalog cannot be read, before any study is
+    exported. The studies are only read; one publication is changed by one command at a time, and
+    held from the first check to the end. ``warn`` is told what the parameter effects of a study
+    lack, each thing once, and ``status`` which ones are made: those of a ``results.json`` made
+    from the same are kept."""
+    said: set[str] = set()
+
+    def once(message: str) -> None:
+        if message not in said:
+            said.add(message)
+            warn(message)
+
+    read = [(directory, _study(directory)) for directory in studies]
     where: dict[str, Path] = {}
-    for directory in studies:
-        made.append(_export(directory))
-        identity = made[-1][1]["id"]
-        if identity in where:
+    for directory, study in read:
+        if study["id"] in where:
             raise PublicationError(
-                f"{where[identity]} and {directory} are the same study: publish one of them"
+                f"{where[study['id']]} and {directory} are the same study: publish one of them"
             )
-        where[identity] = directory
+        where[study["id"]] = directory
     lock = to / LOCK_NAME
     owner = {"host": socket.gethostname(), "pid": os.getpid(), "started": now()}
     try:
         to.mkdir(parents=True, exist_ok=True)
-        try:
-            create(lock, json.dumps(owner) + "\n")
-        except FileExistsError:
-            raise PublicationError(
-                f"another k4opt publish writes to {to}; once none does, remove {lock}"
-            ) from None
-        try:
-            return _publish(made, to)
-        finally:
-            lock.unlink(missing_ok=True)
+        create(lock, json.dumps(owner) + "\n")
+    except FileExistsError:
+        if not to.is_dir():
+            raise PublicationError(f"cannot write to {to}: it is no directory") from None
+        raise PublicationError(
+            f"another k4opt publish writes to {to}; once none does, remove {lock}"
+        ) from None
     except OSError as exc:
         raise PublicationError(f"cannot write to {to}: {exc.strerror or exc}") from None
+    try:
+        _catalog(to)
+        made = [_export(directory, study, once, status) for directory, study in read]
+        try:
+            return _publish(made, to)
+        except OSError as exc:
+            raise PublicationError(f"cannot write to {to}: {exc.strerror or exc}") from None
+    finally:
+        lock.unlink(missing_ok=True)
 
 
 type _Made = tuple[bytes, dict[str, Any], str | None]
 
 
-def _export(directory: Path) -> _Made:
-    """The study in ``directory``: its ``results.json`` as bytes, its entry in the catalog, and
-    what is to be said of it."""
+def _study(directory: Path) -> dict[str, Any]:
+    """The ``study.json`` in ``directory``, if the study can be published: before anything slow
+    is done for any study."""
     if not (directory / "study.json").is_file():
         raise PublicationError(f"{directory} holds no study: give the directory of its results")
     lock = directory / LOCK_NAME
@@ -102,26 +122,43 @@ def _export(directory: Path) -> _Made:
             f"that ends, or remove {lock} if nothing runs"
         )
     try:
-        data = exported(directory)
-        study = json.loads((directory / "study.json").read_text(encoding="utf-8"))
-        ended = study["ended"]
+        study: dict[str, Any] = json.loads((directory / "study.json").read_text(encoding="utf-8"))
+        document = study["document"]
+        if "ended" not in study:  # of a k4opt that did not say whether it ended
+            raise KeyError("ended")
+        if not _ID.fullmatch(str(study["id"])):
+            raise PublicationError(f"{directory}: {study['id']!r} is no id of a study")
+        if not document.get("title") or not document.get("description"):
+            raise PublicationError(
+                f"{directory}: give the study a title and a description to publish it"
+            )
+    except OSError as exc:
+        raise PublicationError(f"{directory} cannot be read: {exc.strerror or exc}") from None
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise PublicationError(f"{directory} was not run by this k4opt: run it again") from None
+    return study
+
+
+def _export(
+    directory: Path,
+    study: Mapping[str, Any],
+    warn: Callable[[str], None],
+    status: Callable[[str], None],
+) -> _Made:
+    """The study in ``directory``: its ``results.json`` as bytes, its entry in the catalog, and
+    what is to be said of it."""
+    try:
+        data = exported(directory, warn, status=status)
     except OSError as exc:
         raise PublicationError(f"{directory} cannot be read: {exc.strerror or exc}") from None
     except (KeyError, TypeError, ValueError):
         raise PublicationError(f"{directory} was not run by this k4opt: run it again") from None
-    about = data["study"]
-    if not _ID.fullmatch(str(about["id"])):
-        raise PublicationError(f"{directory}: {about['id']!r} is no id of a study")
-    if not about.get("title") or not about.get("description"):
-        raise PublicationError(
-            f"{directory}: give the study a title and a description to publish it"
-        )
     text = (json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
     entry = entry_of(data, study, directory, hashlib.sha256(text).hexdigest(), len(text))
     measured = len(data["candidates"])
     warning = (
         None
-        if ended is True
+        if study["ended"] is True
         else f"{directory} has not ended: {measured} candidate{'' if measured == 1 else 's'} "
         "measured; k4opt run on it again finishes it"
     )
@@ -256,7 +293,6 @@ def entry_of(
         "preview": preview(data),
         "snapshot": {"sha256": digest, "bytes": size},
         "software": None,
-        "effects": None,
         "commands": None,
     }
 

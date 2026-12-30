@@ -16,7 +16,6 @@ import type { Shelf } from "../map/trials";
 import {
   addressOfCommands,
   fetchCommands,
-  fetchEffects,
   fetchStudy,
   type Link,
   linkTo,
@@ -24,55 +23,13 @@ import {
   type Snapshot,
 } from "../publication";
 import type { Commands } from "../results/commands";
-import { type Averages, refused } from "../results/effects";
-import { ReadError, shortName, type TrialRef } from "../results/read";
-import {
-  type Opened,
-  placeOf,
-  selectedOf,
-  useOpening,
-  type View,
-  type Wanted,
-} from "../useOpening";
+import { averagesIn } from "../results/effects";
+import { shortName, type TrialRef } from "../results/read";
+import { placeOf, selectedOf, useOpening, type View, type Wanted } from "../useOpening";
 
-/** The snapshot shown, and the averages of it that are: those the link to it names, or else the latest
- * of the catalog. */
+/** The snapshot shown, and what the link followed asks for, if one was. */
 interface About extends Snapshot {
-  effects: string | null;
-  /** What the link followed asks for, if one was. */
   asked: Asked | null;
-}
-
-/** `averages` of the study shown, asked for once they are wanted, and checked with the checksum `sha256` of
- * the catalog's; of others only the digits that name them are known. */
-function useAverages(
-  shown: Opened<About> | null,
-  isWanted: boolean,
-  newer: string | null,
-  sha256: string | null,
-): Averages {
-  const [held, setHeld] = useState<{ of: string; averages: Averages } | null>(null);
-  const { about, levels } = shown ?? {};
-  const name = about?.effects ? [about.id, about.snapshot, about.effects].join("/") : null;
-  const isThere = held !== null && held.of === name && held.averages.state === "there";
-  // biome-ignore lint/correctness/useExhaustiveDependencies: those that could not be read are asked for again when they are wanted again, not because they could not be read
-  useEffect(() => {
-    if (!isWanted || isThere || !about?.effects || !levels || name === null) return;
-    const request = new AbortController();
-    const put = (averages: Averages) => {
-      if (!request.signal.aborted) setHeld({ of: name, averages });
-    };
-    setHeld(null); // on their way, also after they could not be read
-    fetchEffects(about, sha256 ?? about.effects, levels, request.signal).then(
-      (effects) => put({ state: "there", effects, newer: null }),
-      (error) =>
-        put(refused(error instanceof ReadError ? error : new ReadError("they could not be read"))),
-    );
-    return () => request.abort();
-  }, [isWanted, name, levels]);
-  if (name === null) return { state: "none", said: "No averages for this study." };
-  if (held?.of !== name) return { state: "loading" };
-  return held.averages.state === "there" ? { ...held.averages, newer } : held.averages;
 }
 
 /** The commands of a published study, asked for once, when someone opens them; again if they could not be
@@ -149,8 +106,7 @@ export function Study(props: Props) {
     useOpening<About>();
   const hasFailed = useRef(false); // also once its message is put away
   if (problem !== null) hasFailed.current = true;
-  const [wantedFor, setWantedFor] = useState<number | null>(null); // the opening that shows averages
-  const isWanted = useRef(false); // whether they are shown, also between two drawings of the page
+  const isWanted = useRef(false); // whether averages are shown, also between two drawings of the page
 
   const entryOf = useCallback(
     (id: string | undefined) => studies.find(({ entry }) => entry.id === id)?.entry,
@@ -171,7 +127,7 @@ export function Study(props: Props) {
   const linkShown = useCallback((): string | null => {
     const at = now();
     if (at === null) return null;
-    const effects = at.view === "results" && isWanted.current ? at.about.effects : null;
+    const effects = at.view === "results" && isWanted.current;
     return linkTo({ ...at.about, ...placeOf(at), effects, view: at.view });
   }, [now]);
 
@@ -196,12 +152,7 @@ export function Study(props: Props) {
    * it is shown, by its map or its results. */
   const show = useCallback(
     async (entry: Entry) => {
-      const about = {
-        id: entry.id,
-        snapshot: entry.snapshot,
-        effects: entry.effects?.slice(0, 16) ?? null,
-        asked: null,
-      };
+      const about = { id: entry.id, snapshot: entry.snapshot, asked: null };
       const view = now()?.view ?? "study";
       const went = await open((signal) => fetchStudy(about, entry.sha256, signal), about, {
         inner: null,
@@ -212,7 +163,7 @@ export function Study(props: Props) {
         history.pushState(
           null,
           "",
-          linkTo({ id: entry.id, snapshot: null, inner: null, trial: null, effects: null, view }),
+          linkTo({ id: entry.id, snapshot: null, inner: null, trial: null, effects: false, view }),
         );
         onAddress();
       } else if (went === "failed") nameShown(); // as after a Back whose study did not come
@@ -243,16 +194,12 @@ export function Study(props: Props) {
     const about = {
       id,
       snapshot,
-      effects: link.effects ?? current?.effects?.slice(0, 16) ?? null,
       // the map says nothing of the figure, which stays as it was left
-      asked:
-        link.view === "study"
-          ? null
-          : { view: link.effects === null ? null : ("effects" as const) },
+      asked: link.view === "study" ? null : { view: link.effects ? ("effects" as const) : null },
     };
     const shown = now()?.about;
     if (shown?.id === id && shown.snapshot === snapshot) {
-      // it is here already: another study or trial of it, or other averages
+      // it is here already: another study or trial of it
       if (!go(link.inner ?? id, trial, link.view, about)) close();
       return;
     }
@@ -314,10 +261,9 @@ export function Study(props: Props) {
   const seeFigure = useCallback(
     (view: Figure) => {
       isWanted.current = view === "effects";
-      setWantedFor(view === "effects" ? (now()?.opening ?? null) : null);
       if (isNamed()) nameShown();
     },
-    [now, isNamed, nameShown],
+    [isNamed, nameShown],
   );
 
   const current = entryOf(shown?.about.id);
@@ -334,18 +280,8 @@ export function Study(props: Props) {
   const shelf = useShelf(onGo);
   const isLatest = current?.snapshot === shown?.about.snapshot;
   const rerun = useRerun(current, isLatest);
-  const newest = (isLatest ? current?.effects?.slice(0, 16) : null) ?? null;
-  const newer =
-    shown === null || newest === null || newest === shown.about.effects
-      ? null
-      : linkTo({ ...shown.about, ...placeOf(shown), effects: newest, view: "results" });
-  const isCatalogs = isLatest && newest !== null && newest === shown?.about.effects;
-  const averages = useAverages(
-    shown,
-    shown !== null && shown.opening === wantedFor,
-    newer,
-    isCatalogs ? (current?.effects ?? null) : null,
-  );
+  const [top, levels] = [shown?.top, shown?.levels];
+  const averages = useMemo(() => top && levels && averagesIn(top, levels), [top, levels]);
   return (
     <PublishedPage
       sections={sections}
@@ -355,7 +291,7 @@ export function Study(props: Props) {
       problem={problem}
       onDismiss={() => setProblem(null)}
     >
-      {shown && (
+      {shown && averages && (
         <StudyView
           top={shown.top}
           levels={shown.levels}

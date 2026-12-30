@@ -47,11 +47,15 @@ k4opt = ["py.typed", "init/template/*"]
 [project.optional-dependencies]
 # strategy: optuna of a study; everything else works without it
 optimize = ["optuna>=5.0,<6"]
+# effects: parameter effects of searches that did not measure every combination; without it, only
+# those of complete grids
+effects = ["scikit-learn>=1.7"]
 test = [
     "pytest>=9.1",
     "pytest-cov>=7.1",
     "pytest-xdist>=3.8",
     "optuna>=5.0,<6",
+    "scikit-learn>=1.7",
     "jsonschema>=4.23",
 ]
 dev = [
@@ -59,6 +63,7 @@ dev = [
     "pytest-cov>=7.1",
     "pytest-xdist>=3.8",
     "optuna>=5.0,<6",
+    "scikit-learn>=1.7",
     "jsonschema>=4.23",
     "ruff>=0.17.2",
     "mypy>=2.4",
@@ -119,7 +124,7 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 # types where installed
-module = ["numpy", "numpy.*"]
+module = ["numpy", "numpy.*", "scipy", "scipy.*", "sklearn", "sklearn.*", "threadpoolctl"]
 ignore_missing_imports = true
 follow_imports = "skip"
 

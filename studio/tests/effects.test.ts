@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { quantitiesOf } from "../src/figure/draw";
 import {
   cellAt,
@@ -7,6 +7,7 @@ import {
   dot,
   FIRST,
   flatOf,
+  goalsOf,
   inputsOf,
   labelOf,
   type Matrix,
@@ -26,13 +27,14 @@ import {
 import { keyOf, rampEnds } from "../src/figure/effectsImage";
 import { explained, notesOf, reasonOf, statusOf } from "../src/figure/effectsText";
 import { contoursOf, valuesAt } from "../src/figure/smooth";
-import { fetchEffects } from "../src/publication";
 import { type Averages, averagesIn, type Effect, readEffects } from "../src/results/effects";
 import { levelsOf } from "../src/results/levels";
 import { readResults } from "../src/results/read";
 import exact from "./effects.json";
 import grid from "./fixtures/grid.json";
 import nested from "./fixtures/nested.json";
+// written by tests/unit/run/test_effects.py: K4OPT_STUDIO_FIXTURES=1 pytest tests/unit/run/test_effects.py
+import scan from "./fixtures/scan-effects.json";
 import { averages, LABEL, made } from "./made";
 
 // biome-ignore lint/suspicious/noExplicitAny: a test changes any part of an export
@@ -95,13 +97,13 @@ describe("the averages k4opt makes of a complete grid", () => {
 describe("averages that are not of the study they are with", () => {
   const change = (how: (objective: Any, all: Any) => void) => {
     const all: Any = averages(grid.study.id);
-    how(all.studies[0].objectives[0], all);
+    how(all.studies[0].quantities[0], all);
     return all;
   };
   it.each<[string, (objective: Any, all: Any) => void, RegExp]>([
     ["of another study", (_, all) => Object.assign(all.studies[0], { id: "x" }), /no study here/],
     ["of a study twice", (_, all) => all.studies.push(all.studies[0]), /there twice/],
-    ["of another objective", (o) => Object.assign(o, { label: "x" }), /no objective here/],
+    ["of another objective", (o) => Object.assign(o, { label: "x" }), /no quantity here/],
     ["by another parameter", (o) => Object.assign(o.one[0], { parameter: "x" }), /not search/],
     ["by one parameter twice", (o) => o.one.push(o.one[0]), /twice for the same/],
     ["by a parameter and itself", (o) => (o.two[0].parameters[1] = "size"), /by which parameters/],
@@ -487,7 +489,7 @@ describe("the surfaces of a model", () => {
       { range: [10, 13] },
     );
     for (const each of few.candidates) each.values.layers = 10 + (each.number % 4);
-    for (const { one, two } of few.effects.studies[0].objectives) {
+    for (const { one, two } of few.effects.studies[0].quantities) {
       for (const each of one) if (each.parameter === "layers") each.grid = [10, 11, 12, 13];
       for (const each of two)
         each.parameters.forEach((name: string, i: number) => {
@@ -589,7 +591,7 @@ describe("the surfaces of a model", () => {
 });
 
 describe("the band of the other parameters", () => {
-  const curveOf = (data: Any) => data.effects.studies[0].objectives[0].one[0];
+  const curveOf = (data: Any) => data.effects.studies[0].quantities[0].one[0];
   /** A band at a value of `curve` that is made one of the support `state`. */
   const addTo = (curve: Any, state: string) => {
     curve.support = curve.support.slice(0, -1) + state;
@@ -642,16 +644,10 @@ describe("the band of the other parameters", () => {
     expect(said(null)).toBe("about 68% of predictions: 25 k to 50 k");
   });
 
-  it("is missing with limited evidence, and in a file made before there was one", () => {
+  it("is missing with limited evidence", () => {
     const limited = of(made(averages(grid.study.id, "limited")));
     expect(keyOf(limited.matrix, placesOf(limited.matrix, 900, 700), null).band).toBeNull();
     expect(notesOf(limited, [], false).join()).toMatch(/No band/);
-    const old = made();
-    delete curveOf(old).low;
-    delete curveOf(old).high;
-    const read = of(old);
-    expect(read.averages.state).toBe("there");
-    expect(panelOf(read.matrix, 0, 0).average?.band).toBeUndefined();
   });
 
   it.each([
@@ -660,6 +656,7 @@ describe("the band of the other parameters", () => {
     ["is too short", (curve: Any) => curve.high.pop()],
     ["has no upper ends", (curve: Any) => delete curve.high],
     ["has no lower ends", (curve: Any) => delete curve.low],
+    ["has no ends at all", (curve: Any) => delete curve.low && delete curve.high],
     ["is where the trials support little", (curve: Any) => addTo(curve, "w")],
     ["is where no trial is", (curve: Any) => addTo(curve, "n")],
     ["is where designs were invalid", (curve: Any) => addTo(curve, "x")],
@@ -671,7 +668,7 @@ describe("the band of the other parameters", () => {
     ],
   ])("is refused if it %s", (_, change) => {
     const data = made();
-    change(curveOf(data), data.effects.studies[0].objectives[0]);
+    change(curveOf(data), data.effects.studies[0].quantities[0]);
     expect(of(data).averages).toMatchObject({ state: "none" });
   });
 });
@@ -777,7 +774,7 @@ describe("what is said of the averages", () => {
 
   it("shows the parameters of a study of which one configuration was measured", () => {
     const data = averages(grid.study.id, "measured");
-    const [effect] = data.studies[0]?.objectives ?? [];
+    const [effect] = data.studies[0]?.quantities ?? [];
     const held = { size: 0, layers: 10, thickness: 1.4, material: "W" };
     Object.assign(effect ?? {}, { reason: "few", held, one: [], two: [] });
     const { inputs, matrix } = of(made(data));
@@ -787,7 +784,7 @@ describe("what is said of the averages", () => {
 
   it("shows a parameter that varied in invalid trials alone, where there are no averages", () => {
     const data = averages(grid.study.id, "measured");
-    const [effect] = data.studies[0]?.objectives ?? [];
+    const [effect] = data.studies[0]?.quantities ?? [];
     Object.assign(effect ?? {}, { reason: "one", held: { size: 0 }, one: [], two: [] });
     const { inputs, averages: held, effect: read, results } = of(made(data));
     expect(inputs.map((p) => p.name)).toContain("size");
@@ -810,6 +807,13 @@ describe("what is said of the averages", () => {
     expect(notes).not.toMatch(/two-parameter plots/);
   });
 
+  it("says that the averages by two parameters were left out for size", () => {
+    const { effect } = of(made());
+    const curves = effect?.averages.filter((a) => a.parameters.length === 1) ?? [];
+    const notes = notesOf(said({ averages: curves, reason: "size" }), [], false).join();
+    expect(notes).toMatch(/No averages by two parameters: the file would be too large/);
+  });
+
   it("names a parameter that never changed, and a part of the trials that was used", () => {
     const notes = notesOf(
       said({ held: new Map([["thickness", 1.9]]), configurations: 12400, used: 5000 }),
@@ -822,50 +826,31 @@ describe("what is said of the averages", () => {
 
   it("tells a file without averages how to get them", () => {
     const none = of(made(null));
-    expect(reasonOf(none)).toMatch(/Export the study again/);
-    expect(statusOf({ ...none, averages: { state: "loading" } })).toBeNull();
+    expect(reasonOf(none)).toBe("No averages in this file: run or publish the study again.");
+    expect(statusOf(none)).toBe("measured");
   });
 });
 
-describe("published averages", () => {
-  afterEach(() => void vi.unstubAllGlobals());
-  const levels = levelsOf(readResults(made(null)));
-  const { id } = grid.study;
-  const snapshot = "ab".repeat(8);
-  const file = (part: object = {}) =>
-    JSON.stringify({
-      format: "k4opt.effects/1",
-      snapshot: "ab".repeat(32),
-      ...averages(id),
-      ...part,
-    });
-  const digest = async (text: string) =>
-    Buffer.from(await crypto.subtle.digest("SHA-256", Buffer.from(text))).toString("hex");
-  const ask = async (text: string, name?: string) => {
-    const asked = vi.fn(async () => new Response(text));
-    vi.stubGlobal("fetch", asked);
-    const effects = name ?? (await digest(text));
-    return { asked, found: fetchEffects({ id, snapshot }, effects, levels) };
-  };
+describe("the effects k4opt writes into results.json of a scan", () => {
+  const results = readResults(scan);
+  const levels = levelsOf(results);
+  const held = averagesIn(results, levels);
+  const goals = goalsOf(quantitiesOf(results));
 
-  it("are asked for by their names alone, and read once their checksum holds", async () => {
-    const text = file();
-    const { asked, found } = await ask(text);
-    expect((await found).studies.get(id)?.get(LABEL)?.averages).toHaveLength(10);
-    const name = (await digest(text)).slice(0, 16);
-    expect(asked).toHaveBeenCalledWith(
-      `data/studies/${id}/effects/${name}.json`,
-      expect.anything(),
-    );
-  });
-
-  it("are refused if they are others", async () => {
-    const other = await ask(file(), "00".repeat(8));
-    await expect(other.found).rejects.toThrow("checksum differs");
-    const snapshots = await ask(file({ snapshot: "cd".repeat(32) }));
-    await expect(snapshots.found).rejects.toThrow("another version of the study");
-    const format = await ask(file({ format: "k4opt.effects/2" }));
-    await expect(format.found).rejects.toThrow("format");
-    await expect((await ask("<html>")).found).rejects.toThrow("not JSON");
+  it("are of each value the scan measured, exact means of the grid", () => {
+    expect(goals.map((q) => q.key)).toEqual(["measured:shape.size", "measured:channels.channels"]);
+    expect(inputsOf(results, null).map((p) => p.name)).toEqual(["r", "w"]);
+    const effect =
+      held.state === "there" ? held.effects.studies.get(results.id)?.get("shape.size") : null;
+    expect(effect?.status).toBe("exact");
+    const [goal] = goals;
+    if (!goal || !effect) throw new Error("no effects");
+    const matrix = matrixOf(results, goal, inputsOf(results, effect), effect);
+    const curve = panelOf(matrix, 0, 0).average;
+    expect(curve?.grids[0]).toEqual([390, 400, 410]);
+    for (const [i, mean] of (curve?.mean ?? []).entries())
+      expect(mean).toBeCloseTo(3.9 + 0.1 * i + 7, 12);
+    expect(matrix.hasSurfaces).toBe(true);
+    expect(statusOf({ averages: held, effect, inputs: [], results })).toBe("exact");
   });
 });

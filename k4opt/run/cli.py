@@ -36,7 +36,7 @@ from k4opt.strategy import Strategy
 from k4opt.study import StudyError, json_schema, load
 from k4opt.study.reading import Map
 from k4opt.study.samples import MAX_POINTS
-from k4opt.terminal import Style, color, interactive, printable, say_notes
+from k4opt.terminal import Steps, Style, color, interactive, printable, say_notes
 from k4opt.usercode import load_class
 from k4opt.workspace import copied_from, find_root
 
@@ -428,7 +428,13 @@ def cmd_describe(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 def cmd_publish(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     to = Path(args.to).expanduser()
-    done = publish([Path(each).expanduser() for each in args.studies], to)
+    steps = Steps(err)
+    try:
+        done = publish([Path(each).expanduser() for each in args.studies], to, steps.warn, steps)
+    except BaseException:
+        steps.done(ok=False)
+        raise
+    steps.done()
     for each in done:
         if each.warning is not None:
             print(f"k4opt: warning: {printable(each.warning)}", file=err)

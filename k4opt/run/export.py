@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +19,7 @@ from k4opt.jsonio import replace
 from k4opt.measurement.values import NOWHERE
 from k4opt.record.write import SUMMARY_NAME
 from k4opt.run.candidates import CONFIRM, INSIDE
+from k4opt.run.effects import MOST_BYTES, effects_of, reusable, size_of
 from k4opt.run.results import OUTCOMES, Line, read_results
 from k4opt.run.search import best_of
 from k4opt.study.errors import StudyError
@@ -26,17 +27,33 @@ from k4opt.study.values import NUMBER, Interval, Quantity, value_of
 
 FORMAT = "k4opt.results/1"
 EXPORT = "results.json"
+LARGEST = 50 * 2**20
+"""The largest file k4Opt Studio opens (``LARGEST`` in ``studio/src/results/read.ts``)."""
 
 
-def write_export(output: Path) -> Path:
-    """Write ``results.json`` of the study in ``output``."""
+def write_export(
+    output: Path,
+    warn: Callable[[str], None] = lambda message: None,
+    effects: bool = True,
+    status: Callable[[str], None] = lambda message: None,
+) -> Path:
+    """Write ``results.json`` of the study in ``output``, as :func:`exported` has it."""
     path = output / EXPORT
-    replace(path, json.dumps(exported(output), ensure_ascii=False, separators=(",", ":")) + "\n")
+    found = exported(output, warn, effects, status)
+    replace(path, json.dumps(found, ensure_ascii=False, separators=(",", ":")) + "\n")
     return path
 
 
-def exported(output: Path) -> dict[str, Any]:
-    """What ``results.json`` of the study in ``output`` holds."""
+def exported(
+    output: Path,
+    warn: Callable[[str], None] = lambda message: None,
+    effects: bool = True,
+    status: Callable[[str], None] = lambda message: None,
+) -> dict[str, Any]:
+    """What ``results.json`` of the study in ``output`` holds. Its parameter effects are those of
+    the ``results.json`` there if they are made from the same; otherwise they are made, and
+    ``status`` told so, or left out (``null``) without ``effects``. ``warn`` is told what they
+    lack."""
     study = json.loads((output / "study.json").read_text(encoding="utf-8"))
     document: Mapping[str, Any] = study["document"]
     search: Mapping[str, Any] | None = study["search"]
@@ -48,7 +65,7 @@ def exported(output: Path) -> dict[str, Any]:
     parameters = _parameters(document, levels, seen)
     units = {each["name"]: each["unit"] for each in parameters}
     confirmed = read_results(output / CONFIRM) if search else {}
-    found = {
+    found: dict[str, Any] = {
         "format": FORMAT,
         "study": {
             "id": study["id"],
@@ -69,7 +86,26 @@ def exported(output: Path) -> dict[str, Any]:
         "map": study.get("map"),
     }
     found |= _level(output, output, search, units, 0, confirmed)
+    found["effects"] = None
+    room = min(MOST_BYTES, LARGEST - size_of(found) - 2**10)
+    found["effects"] = reusable(_effects_in(output / EXPORT), found, room)
+    if found["effects"] is not None or not effects:
+        return found
+    status(f"computing the parameter effects of {study['id']}")
+    try:
+        found["effects"] = effects_of(found, warn, max(room, 0))
+    except Exception as exc:  # the results are written without them
+        warn(f"no parameter effects of {study['id']}: {type(exc).__name__}: {exc}")
     return found
+
+
+def _effects_in(path: Path) -> object:
+    """The parameter effects ``path``, a ``results.json``, holds; ``None`` if it holds none, or
+    cannot be read."""
+    try:
+        return json.loads(path.read_bytes()).get("effects")
+    except (OSError, ValueError, AttributeError):
+        return None
 
 
 def _level(
@@ -282,6 +318,9 @@ def _parameters(
                 "values": [_number(v, unit) for v in values] if isinstance(domain, list) else None,
                 "range": [_number(v, unit) for v in values]
                 if isinstance(domain, Mapping)
+                else None,
+                "step": _number(domain["step"], unit)
+                if isinstance(domain, Mapping) and "step" in domain
                 else None,
                 "value": None if entry.get("value") is None else _number(entry["value"], unit),
             }

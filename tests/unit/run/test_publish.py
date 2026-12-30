@@ -125,6 +125,43 @@ def test_what_is_no_study_or_no_catalog_is_refused(root: Path, run: Run, tmp_pat
         assert code == 1 and said in err and "Traceback" not in err
 
 
+def test_every_study_is_checked_before_the_effects_of_one_are_made(
+    root: Path, run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run(SCAN + ABOUT, name="scan")
+    run(SCAN + "title: A study\n", name="bare")
+
+    def exported(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("made before every study was checked")
+
+    monkeypatch.setattr(k4opt.run.publish, "exported", exported)
+    code, _, err = command(
+        "publish", root / "runs/scan", root / "runs/bare", "--to", tmp_path / "p"
+    )
+    assert code == 1 and "give the study a title and a description" in err, err
+
+
+def test_the_publication_is_checked_before_the_effects_of_one_are_made(
+    root: Path, run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run(SCAN + ABOUT, name="scan")
+
+    def exported(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("made before the publication was checked")
+
+    monkeypatch.setattr(k4opt.run.publish, "exported", exported)
+    to = tmp_path / "p"
+    to.mkdir()
+    (to / "catalog.json").write_text('{"format": "other"}')
+    code, _, err = command("publish", root / "runs/scan", "--to", to)
+    assert code == 1 and "is no catalog of k4opt" in err, err
+    assert not (to / ".lock").exists()
+    (to / "catalog.json").unlink()
+    (to / ".lock").write_text("{}")
+    code, _, err = command("publish", root / "runs/scan", "--to", to)
+    assert code == 1 and "another k4opt publish writes to" in err, err
+
+
 def test_a_study_shares_the_files_it_includes_but_not_its_own_or_its_problem(
     root: Path, run: Run, tmp_path: Path
 ) -> None:

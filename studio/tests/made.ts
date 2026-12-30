@@ -34,7 +34,6 @@ export function averages(id: string, status = "predicted") {
   const of = (name: string) => [...(GRIDS[name] ?? [])];
   const objective = {
     label: LABEL,
-    direction: "maximize",
     left_out: { invalid: 4 },
     status,
     reason: null,
@@ -63,9 +62,9 @@ export function averages(id: string, status = "predicted") {
     ),
   };
   return {
-    made_with: { k4opt: "0.1.0", code: { sha256: "ab".repeat(32) }, "scikit-learn": "1.9.0" },
+    made_with: { k4opt: "0.1.0", "scikit-learn": "1.9.0" },
     settings: { model: "Gaussian process, squared exponential", starts: 2, nearby: 0.125 },
-    studies: [{ id, level: 0, objectives: [objective] }],
+    studies: [{ id, level: 0, quantities: [objective] }],
   };
 }
 
