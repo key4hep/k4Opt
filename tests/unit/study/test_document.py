@@ -152,10 +152,10 @@ def test_a_decision_names_all_it_was_taken_against(workspace: Write) -> None:
     study = workspace(
         a="seed: 1\n", b="seed: 2\n", study=f"include: [a.yaml, b.yaml]\nseed: 3\n{MEASURED}"
     )
-    assert {(each.path, each.old, each.new) for each in load(study).replaced} == {
+    assert [(each.path, each.old, each.new) for each in load(study).replaced] == [
         ("seed", 1, 3),
         ("seed", 2, 3),
-    }
+    ]
 
 
 def test_one_included_file_removes_what_the_other_keeps(workspace: Write) -> None:
@@ -166,6 +166,65 @@ def test_one_included_file_removes_what_the_other_keeps(workspace: Write) -> Non
         study="include: [a.yaml, b.yaml]\n" + MEASURED,
     )
     assert refused(study).code == "include-conflict"
+
+
+@pytest.mark.parametrize(
+    ("base", "own", "joined"),
+    [
+        ("seed: 1\n", "seed: null\n", {}),
+        ("seed: 1\n", "seed: 1\n", {"seed": 1}),
+        (
+            "parameters: {p: {sets: geometry.x, min: 1 mm}}\n",
+            "parameters: {p: {sets: geometry.x, max: 5 mm}}\n",
+            {"parameters": {"p": {"sets": "geometry.x", "max": "5 mm"}}},
+        ),
+        (
+            "simulation: {with: {x: 1}}\n",
+            "simulation: {with: {y: 2}}\n",
+            {"simulation": {"with": {"y": 2}}},
+        ),
+    ],
+)
+def test_what_one_included_file_removed_the_study_decides(
+    workspace: Write, base: str, own: str, joined: dict[str, object]
+) -> None:
+    for order in ("[a.yaml, b.yaml]", "[b.yaml, a.yaml]"):
+        [key] = base.split(":")[:1]
+        inner = "{p: null}" if key == "parameters" else "null"
+        study = workspace(
+            base=base,
+            a=f"include: base.yaml\n{key}: {inner}\n",
+            b="include: base.yaml\n",
+            study=f"include: {order}\n{own}{MEASURED}",
+        )
+        document = load(study)
+        assert {key: document.data[key] for key in joined} == joined
+        assert (key in document.data) == (key in joined)
+
+
+def test_a_scan_becomes_a_search_when_the_study_takes_it_back(workspace: Write) -> None:
+    optimize = "optimize: {parameters: {p: [1]}, objectives: [{minimize: m.x}], strategy: grid}\n"
+    study = workspace(
+        base="scan: {p: [1]}\n", study=f"include: base.yaml\nscan: null\n{optimize}{MEASURED}"
+    )
+    data = load(study).data
+    assert "scan" not in data and "optimize" in data
+    error = refused(workspace(study=f"include: base.yaml\n{optimize}{MEASURED}"))
+    assert (error.code, str(error.place)) == ("keys-exclusive", "study.yaml:3:1")
+    assert error.hint == "scan: null leaves out what an included file says"
+
+
+def test_the_old_source_of_a_sample_may_be_taken_back_by_name(workspace: Write) -> None:
+    study = workspace(
+        base="samples: {a: {particle: e-, energy: 1 GeV}}\n",
+        study="include: base.yaml\nsamples: {a: {particle: null, simulated: x.root}}\n" + MEASURED,
+    )
+    assert load(study).data["samples"] == {"a": {"simulated": "x.root"}}
+
+
+def test_a_study_needs_something_to_measure(workspace: Write) -> None:
+    error = refused(workspace(base=MEASURED, study="include: base.yaml\nmeasurements: {m: null}\n"))
+    assert (error.code, str(error.place)) == ("key-missing", "study.yaml:1:1")
 
 
 def test_a_file_included_twice_says_it_once(workspace: Write) -> None:
@@ -265,6 +324,32 @@ def test_a_study_adds_to_its_problem(workspace: Write) -> None:
     assert isinstance(measurements, dict) and list(measurements) == ["m", "n"]
     assert (document.data["title"], document.data["seed"]) == ("The study", 5)
     assert document.problem is not None and document.problem["title"] == "The problem"
+
+
+def test_what_a_problem_takes_back_is_left_to_the_study(workspace: Write) -> None:
+    study = workspace(
+        base="seed: 3\nparameters: {p: {sets: geometry.x}}\n",
+        problem="include: base.yaml\nseed: null\nparameters: {p: null}\n" + MEASURED,
+        study="problem: problem.yaml\nseed: 5\nparameters: {p: {sets: geometry.y}}\n",
+    )
+    document = load(study)
+    assert document.data["seed"] == 5
+    assert document.problem is not None
+    assert "seed" not in document.problem and "include" not in document.problem
+
+
+def test_a_study_and_its_problem_may_include_the_same_file(workspace: Write) -> None:
+    study = workspace(
+        base="samples: {s: {particle: e-}, t: {particle: mu-}}\n",
+        problem="include: base.yaml\n" + MEASURED,
+        study="problem: problem.yaml\ninclude: base.yaml\n",
+    )
+    assert load(study).data["samples"] == {"s": {"particle": "e-"}, "t": {"particle": "mu-"}}
+
+
+def test_the_title_of_a_problem_is_not_the_study_s(workspace: Write) -> None:
+    study = workspace(problem=PROBLEM, study="problem: problem.yaml\ntitle: null\n")
+    assert refused(study).code == "removal-empty"
 
 
 def test_a_file_can_be_read_through_a_link(workspace: Write, tmp_path: Path) -> None:

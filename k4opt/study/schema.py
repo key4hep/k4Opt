@@ -66,6 +66,12 @@ def shown(raw: Raw) -> str:
     return str(raw)
 
 
+def nothing_to_remove(where: str, place: Place) -> StudyError:
+    """``null`` at ``place``, as the value of ``where``, where no other file says anything."""
+    message = f"{where}: null removes something, and there is nothing to remove"
+    return StudyError("removal-empty", message, place, "leave out the key, or give it a value")
+
+
 def _wrong(where: str, wanted: str, raw: Raw, place: Place, hint: str | None = None) -> StudyError:
     return StudyError("value-invalid", f"{where} takes {wanted}, got {shown(raw)}", place, hint)
 
@@ -81,7 +87,9 @@ class Text(Shape):
     def read(self, raw: Raw, place: Place, where: str, whole: bool) -> Raw:
         if self.choices and raw not in self.choices:
             wanted = f"one of {', '.join(self.choices)}"
-            raise _wrong(where, wanted, raw, place, near(shown(raw), self.choices))
+            meant = shown(raw)  # maybe the number 1, where the text "1" is one of them
+            advice = f'write "{meant}"' if meant in self.choices else near(meant, self.choices)
+            raise _wrong(where, wanted, raw, place, advice)
         if not isinstance(raw, str):
             hint = None if isinstance(raw, Map | List) or raw is None else f'write "{shown(raw)}"'
             raise _wrong(where, self.wanted, raw, place, hint)
@@ -144,7 +152,7 @@ class Span(Shape):
 def _values() -> Json:
     """What the JSON Schemas of :class:`One` and :class:`Span` refer to."""
     units = "|".join(re.escape(unit) for unit in UNITS if unit != NUMBER)
-    quantity = {"type": "string", "pattern": rf"^{NUMBER_PATTERN} +(?:{units})$"}
+    quantity = {"type": "string", "pattern": rf"^{NUMBER_PATTERN} +(?:{units}) *$"}
     text = {"type": "string", "pattern": r"^(?![-+]?\.?[0-9])"}
     end = {"anyOf": [{"type": "number"}, quantity]}
     interval = {
@@ -251,11 +259,13 @@ class Setting(Shape):
 @dataclass(frozen=True)
 class Entries(Shape):
     """A mapping of names to ``item`` each, joined key by key. ``name`` is a pattern the names
-    match, ``called`` what one is called in a message."""
+    match, ``called`` what one is called in a message. ``null``: a value may also be ``null`` when
+    all files are joined."""
 
     item: Shape
     name: str = NAME
     called: str = "a name of letters, digits and _"
+    null: bool = False
 
     def read(self, raw: Raw, place: Place, where: str, whole: bool) -> Raw:
         if not isinstance(raw, Map):
@@ -265,15 +275,20 @@ class Entries(Shape):
             at = raw.places[key]
             if not re.fullmatch(self.name, key):
                 raise StudyError("name-invalid", f"{where}: {key!r} is not {self.called}", at)
+            if item is None and whole and not self.null:
+                raise nothing_to_remove(f"{where}.{key}", at)
             read = None if item is None else self.item.read(item, at, f"{where}.{key}", whole)
             result.put(key, read, at)
         return result
 
     def json(self, whole: bool) -> Json:
+        item = self.item.json(whole)
         return {
             "type": "object",
             "propertyNames": {"pattern": f"^(?:{self.name})$"},
-            "additionalProperties": {"anyOf": [self.item.json(whole), {"type": "null"}]},
+            "additionalProperties": item
+            if whole and not self.null
+            else {"anyOf": [item, {"type": "null"}]},
         }
 
     def inner(self, key: str) -> Shape | None:
@@ -315,15 +330,20 @@ class Section(Shape):
             at, path = raw.places[key], f"{where}.{key}" if where else key
             if key not in self.keys:
                 raise StudyError("key-unknown", f"unknown key {path}", at, self._hint(key))
+            if item is None and whole:
+                raise nothing_to_remove(path, at)
             shape = self.keys[key].shape
             result.put(key, None if item is None else shape.read(item, at, path, whole), at)
-        given = [key for key in self.one_of if key in result]
+        given = [key for key in self.one_of if result.get(key) is not None]
         if len(given) > 1:
             message = f"{where or 'a study'} has {' or '.join(given)}, not both"
-            raise StudyError("keys-exclusive", message, result.places[given[1]])
+            taken = [key for key in given if result.places[key].file != place.file]
+            at = next((result.places[key] for key in given[::-1] if key not in taken), place)
+            hint = f"{taken[0]}: null leaves out what an included file says" if taken else None
+            raise StudyError("keys-exclusive", message, at, hint)
         if whole:
             for key, about in self.keys.items():
-                if about.needed and result.get(key) is None:
+                if about.needed and not result.get(key):
                     raise StudyError("key-missing", f"{where or 'the study'} needs {key}", place)
             if self.needs_one and not given:
                 message = f"{where} needs one of {', '.join(self.one_of)}"
@@ -350,8 +370,11 @@ class Section(Shape):
             result["oneOf"] = [{"required": [key]} for key in self.one_of]
         elif self.one_of:
             pairs = [(a, b) for i, a in enumerate(self.one_of) for b in self.one_of[i + 1 :]]
-            result["allOf"] = [{"not": {"required": list(pair)}} for pair in pairs]
-        return {"anyOf": [{"type": "string"}, result]} if self.short else result
+            said: Json = {"not": {"type": "null"}}
+            result["allOf"] = [
+                {"not": {"required": [a, b], "properties": {a: said, b: said}}} for a, b in pairs
+            ]
+        return {"anyOf": [{"type": "string", "minLength": 1}, result]} if self.short else result
 
     def inner(self, key: str) -> Shape | None:
         return self.keys[key].shape if key in self.keys else None
@@ -360,7 +383,7 @@ class Section(Shape):
 # --- the table -------------------------------------------------------------------------------
 
 TEXT = Text()
-PATH = Text(wanted="a path")
+PATH = Text(pattern=r"[^\x00-\x1f\x7f]+", wanted="a path")
 PATHS = Some(PATH, single=True)
 VALUE = One()
 VALUE_OR_SPAN = Either(Span(), VALUE)
@@ -412,6 +435,8 @@ RECONSTRUCTION = Section(
     short="use",
     choice=("use",),
 )
+# null for an option of one sample also takes back what all samples are given
+OWN_OPTIONS = replace(OPTIONS, null=True)
 EVENTS = Key(Whole(1), "events of each point")
 SOURCES = ("particle", "generated", "simulated", "reconstructed")
 SAMPLE = Section(
@@ -436,8 +461,20 @@ SAMPLE = Section(
         "properties": Key(CONDITIONS, "other facts about the files, such as cross_section"),
         "skip": Key(Whole(0), "leave out the first events of the files"),
         "events_per_point": EVENTS,
-        "simulation": Key(SIMULATION, "options of ddsim for this sample only"),
-        "reconstruction": Key(RECONSTRUCTION, "reconstruction of this sample only"),
+        "simulation": Key(
+            Section({"with": Key(OWN_OPTIONS, SIMULATION.keys["with"].about)}),
+            "options of ddsim for this sample only",
+        ),
+        "reconstruction": Key(
+            replace(
+                RECONSTRUCTION,
+                keys={
+                    **RECONSTRUCTION.keys,
+                    "with": Key(OWN_OPTIONS, RECONSTRUCTION.keys["with"].about),
+                },
+            ),
+            "reconstruction of this sample only",
+        ),
     },
     one_of=SOURCES,
     needs_one=True,
@@ -562,11 +599,11 @@ STUDY = Section(
 )
 
 
-def read(document: Map, whole: bool = False) -> Map:
-    """``document``, the content of one file, or all of a study if ``whole``, with short forms
-    written out. Raises :class:`StudyError` for what does not belong in it."""
-    first = next(iter(document.places.values()), Place("", 1, 1))
-    return cast(Map, STUDY.read(document, Place(first.file, 1, 1), "", whole))
+def read(document: Map, start: Place, whole: bool = False) -> Map:
+    """``document``, the content of the file that begins at ``start``, or, if ``whole``, of all
+    files of the study that begins there, with short forms written out. Raises
+    :class:`StudyError` for what does not belong in it."""
+    return cast(Map, STUDY.read(document, start, "", whole))
 
 
 def json_schema() -> Json:

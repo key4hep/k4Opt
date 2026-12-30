@@ -8,11 +8,16 @@ import jsonschema
 import pytest
 
 from k4opt.study import Map, Raw, StudyError, json_schema, parse, read
-from k4opt.study.schema import read as read_keys
+from k4opt.study.errors import Place
+from k4opt.study.schema import read as read_whole
 from tests.unit.study.conftest import WORKSPACE
 
 SCHEMA = jsonschema.Draft202012Validator(json_schema())
 FILES = sorted(WORKSPACE.glob("*/*.yaml"))
+
+
+def read_keys(document: Map) -> Map:
+    return read_whole(document, Place("study.yaml", 1, 1))
 
 
 def plain(raw: Raw) -> object:
@@ -47,6 +52,13 @@ OPTIMIZE = "optimize: {parameters: {p: [1, 2]}, strategy: grid, objectives: "
         ("simulation: {physics.list: QGSP}", "key-unknown", 14, "with: {physics.list: ...}"),
         (USE + "threshold: 7 keV}}", "key-unknown", 33, "with: {threshold: ...}"),
         ("simulation: {with: {physics: {list: Q}}}", "key-unknown", 31, "list"),
+        (USE + "with: {a: {sample: b, at: null}}}}", "removal-empty", 55, "nothing to remove"),
+        (USE + "with: {a: {sample: b, at: {energy: null}}}}}", "removal-empty", 60, "at.energy"),
+        ("parameters: {p: {sets: {geometry.x: null}}}", "removal-empty", 25, "nothing to remove"),
+        (OPTIMIZE + "[{minimize: null}]}", "removal-empty", 67, "nothing to remove"),
+        ("parameters: {p: {sets: {geometry.x: 1}}}", "value-invalid", 25, 'write "1"'),
+        ('geometry: ""', "value-invalid", 1, "a path"),
+        ('include: "a\\0b.yaml"', "value-invalid", 1, "a path"),
         ("geometry: 5", "value-invalid", 1, "geometry takes the keys use, with, got 5"),
         ("title: 5", "value-invalid", 1, 'write "5"'),
         ("samples: photons", "value-invalid", 1, "samples takes names"),
@@ -102,6 +114,9 @@ def test_a_mistake_is_one_for_both(text: str, code: str, column: int, words: str
     "text",
     [
         "events_per_point: 1e4",
+        "scan: null\noptimize: {trials: 3}",
+        "samples: {a: {particle: null, simulated: x.root}}",
+        'samples: {a: {energy: "10 GeV "}}',
         "simulation: {with: {physics.list: null, part.minimalKineticEnergy: 1*MeV}}",
         "reconstruction: {with: {A.b: [1, [x, true]], C.net: {file: models/net.onnx}}}",
         "samples: {a: {particle: [e-, mu-], theta: [9 deg, {min: 1 deg, max: 2 deg}]}}",
