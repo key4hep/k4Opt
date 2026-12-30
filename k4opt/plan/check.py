@@ -1,0 +1,608 @@
+"""Whether a study can run here: its detector, its files and its collections are looked at.
+
+:func:`check` opens what the study names and starts no simulation. It raises for what cannot work
+for any candidate, and notes what is only known later.
+"""
+
+from __future__ import annotations
+
+import itertools
+import math
+import os
+import re
+import sys
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+
+from k4opt import event_files, xrootd
+from k4opt.ddsim import DdsimError, output_collections
+from k4opt.ddsim.command import option_args
+from k4opt.ddsim.command import settable_option as settable_in_ddsim
+from k4opt.event_files import EventFile, EventFilesError
+from k4opt.geometry import Catalog, GeometryError, GeometrySource, Parameter, TargetError
+from k4opt.geometry.dimensions import described, read_in
+from k4opt.geometry.numbers import ExpressionError
+from k4opt.hashing import Stat, stat_of
+from k4opt.k4run import K4runError
+from k4opt.k4run.command import check_options as check_job
+from k4opt.k4run.command import settable_option as settable_in_k4run
+from k4opt.measurement import Measurement
+from k4opt.measurement.declarations import Collection, Events
+from k4opt.plan.candidate import (
+    Candidate,
+    candidate_of,
+    geometry_text,
+    path_of,
+    reference_of,
+    settings_with,
+)
+from k4opt.plan.parameters import Domain
+from k4opt.plan.plan import MADE_HERE, Measured, Plan, ask, can_ask, files_in, unset
+from k4opt.program import ProgramError
+from k4opt.study.errors import Code, Place, StudyError
+from k4opt.study.reading import List, Map, Raw
+from k4opt.study.samples import Sample
+from k4opt.study.schema import near, shown
+from k4opt.study.values import UNITS, Interval, Value
+
+MANY = 1000
+"""How many combinations of values are tried at most; more are noted."""
+
+_QUANTITY = re.compile(rf"\s*(\S+)\s+({'|'.join(map(re.escape, UNITS))})\s*")
+
+
+@dataclass(frozen=True, slots=True)
+class InputFile:
+    """A file of a sample: where it is, how many ``events`` it holds (``None``: not counted), and
+    what it was when it was looked at."""
+
+    path: xrootd.Place
+    events: int | None
+    stat: Stat | None
+
+
+@dataclass(frozen=True, slots=True)
+class Checked:
+    """A study that can run: its ``plan``, the ``detector`` with its ``catalog`` (``None`` for a
+    study without one), and the ``files`` of each sample that reads some, in the order in which
+    they are read and as far as they are needed. These are the files of the study from now on,
+    whatever a pattern matches later. ``notes`` are what a reader may not expect."""
+
+    plan: Plan
+    detector: GeometrySource | None
+    catalog: Catalog | None
+    files: Mapping[str, tuple[InputFile, ...]]
+    notes: tuple[str, ...]
+
+
+def check(plan: Plan) -> Checked:
+    """Look at all that ``plan`` needs. Raises :class:`StudyError` for what cannot work."""
+    if plan.unknown:
+        name, why = next(iter(plan.unknown.items()))
+        place = _section(plan.document.data, "measurements").places[name]
+        raise _error("class-invalid", f"{name} cannot be measured here: {why}", place)
+    _check_variables(plan)
+    _check_files(plan)
+    notes: list[str] = []
+    source, catalog = _detector(plan)
+    if catalog is not None:
+        _check_geometry(plan, catalog)
+    examples = list(itertools.islice(_examples(plan, _varied(plan)), MANY + 1))
+    if len(examples) > MANY:
+        examples.pop()
+        notes.append(f"options and settings are looked at for the first {MANY:,} candidates only")
+    candidates = [candidate_of(plan, values) for values in examples]
+    _check_options(plan, candidates)
+    opened: dict[str, Sequence[EventFile]] = {}
+    files: dict[str, tuple[InputFile, ...]] = {}
+    for name in dict.fromkeys(point.sample for point in plan.jobs):
+        sample = plan.samples[name]
+        if sample.source == "particle":
+            continue
+        paths = _listed(plan, sample)
+        if sample.source == "generated":
+            files[name] = _generated(sample, paths)
+        else:
+            opened[name] = _opened(sample, paths)
+            files[name] = tuple(InputFile(f.path, f.events, f.stat) for f in opened[name])
+        _check_enough(plan, sample, files[name])
+    notes += _check_apart(plan, files)
+    if source is not None:
+        notes += _made_with(plan, source, opened)
+    for measured in plan.measurements.values():
+        notes += _check_collections(plan, measured, catalog, opened)
+    for measured in plan.measurements.values():
+        notes += _check_class(plan, measured, catalog)
+    return Checked(plan, source, catalog, files, tuple(dict.fromkeys(notes)))
+
+
+def _error(code: Code, message: str, place: Place, hint: str | None = None) -> StudyError:
+    return StudyError(code, message, place, hint)
+
+
+def _section(data: Raw, *keys: str) -> Map:
+    """The mapping that ``keys`` lead to, empty if there is none."""
+    for key in keys:
+        data = data.get(key) if isinstance(data, Map) else None
+    return data if isinstance(data, Map) else Map()
+
+
+def _varied(plan: Plan) -> list[str]:
+    return [name for level in plan.parameters.levels for name in level]
+
+
+def _examples(plan: Plan, names: Iterable[str]) -> Iterator[Mapping[str, Value]]:
+    """The values of all parameters for each combination of what ``names`` are varied over, of a
+    range its ends, and the others at one of theirs. Only of what can be built."""
+    domains = {name: domain for level in plan.parameters.levels for name, domain in level.items()}
+    wanted = set(names)
+    tried = [_tried(domain, name in wanted) for name, domain in domains.items()]
+    for chosen in itertools.product(*tried):
+        values, broken = plan.parameters.values(dict(zip(domains, chosen, strict=True)))
+        if not broken:
+            yield values
+
+
+def _tried(domain: Domain, every: bool) -> tuple[Value, ...]:
+    values = (domain.min, domain.max) if isinstance(domain, Interval) else domain
+    return values if every else values[:1]
+
+
+# --- files that the study names -------------------------------------------------------------------
+
+
+def _check_variables(plan: Plan) -> None:
+    """Raise if a path has a variable that is not set here."""
+
+    def paths() -> Iterator[tuple[str, Place]]:
+        geometry = _section(plan.document.data, "geometry")
+        if "use" in geometry:
+            yield str(geometry["use"]), geometry.places["use"]
+        for name, stages in _stages(plan).items():
+            sample = plan.samples[name]
+            yield from ((path, sample.place) for path in sample.files)
+            if "simulation" in stages:
+                yield from _named(sample.simulation)
+            if "reconstruction" in stages:
+                how = sample.reconstruction or Map()
+                keys = [key for key in ("use", "directory") if key in how]
+                yield from ((str(how[key]), how.places[key]) for key in keys)
+                yield from _named(_section(how, "with"))
+        for measured in plan.measurements.values():
+            yield from _named(measured.given)
+
+    for path, place in paths():
+        for variable in unset([path]):
+            raise _error("file-missing", f"${variable} is not set here, in {path}", place)
+
+
+def _named(options: Map) -> Iterator[tuple[str, Place]]:
+    return ((path, options.places[key]) for key, raw in options.items() for path in files_in(raw))
+
+
+def _check_files(plan: Plan) -> None:
+    """Raise for a file that is not there, and for a text that is the path of one: as a text it
+    would be no part of what the results are known by."""
+    root = plan.document.root
+    for name, stages in _stages(plan).items():
+        sample, how = plan.samples[name], plan.samples[name].reconstruction or Map()
+        used = [sample.simulation] if "simulation" in stages else []
+        used += [_section(how, "with")] if "reconstruction" in stages else []
+        for options in used:
+            for key, raw in options.items():
+                _check_file(raw, options.places[key], root)
+        if "reconstruction" in stages:
+            folder = path_of(how["directory"], root) if "directory" in how else root
+            if not folder.is_dir():
+                message = f"there is no directory {folder}"
+                raise _error("file-missing", message, how.places["directory"])
+            if not (folder / os.path.expandvars(str(how["use"]))).is_file():
+                message = f"there is no {how['use']} in {folder}"
+                raise _error("file-missing", message, how.places["use"])
+    for measured in plan.measurements.values():
+        for key, raw in measured.given.items():
+            if key in measured.cls.k4opt.settings:
+                _check_file(raw, measured.given.places[key], root)
+
+
+def _check_file(raw: Raw, place: Place, root: Path) -> None:
+    if isinstance(raw, List):
+        for item, at in zip(raw, raw.places, strict=True):
+            _check_file(item, at, root)
+    elif isinstance(raw, Map) and "file" in raw:
+        path = path_of(raw["file"], root)
+        if not path.exists():
+            hint = f"paths start at the workspace, {root}"
+            raise _error("file-missing", f"there is no file {raw['file']}", place, hint)
+    elif isinstance(raw, str) and _is_file(raw, root):
+        message = f"{raw} is a file, and is written as a text"
+        raise _error("value-invalid", message, place, f"write {{file: {raw}}}")
+
+
+def _is_file(text: str, root: Path) -> bool:
+    if "/" not in text and not PurePosixPath(text).suffix:
+        return False  # a word, which a file may happen to be called
+    try:
+        return path_of(text, root).is_file()
+    except (OSError, ValueError):  # too long for a path, say
+        return False
+
+
+# --- the detector ---------------------------------------------------------------------------------
+
+
+def _detector(plan: Plan) -> tuple[GeometrySource | None, Catalog | None]:
+    given = _section(plan.document.data, "geometry")
+    needed = any(plan.jobs.values()) or any(
+        each.cls.k4opt.geometry or each.settings.geometry for each in plan.measurements.values()
+    )
+    if not needed or "use" not in given:
+        return None, None
+    try:
+        source = GeometrySource(str(given["use"]))
+        return source, source.discover()
+    except GeometryError as exc:
+        raise _error("detector-invalid", str(exc), given.places["use"]) from None
+
+
+def _check_geometry(plan: Plan, catalog: Catalog) -> None:
+    """Raise if the detector does not have what the study changes, or not in that unit."""
+    given = _section(plan.document.data, "geometry", "with")
+    seen: dict[tuple[str, str, str], str] = {}
+
+    def attribute(option: str, place: Place) -> Parameter:
+        found = _attribute(catalog, option, place)
+        key = (found.file, found.locator, found.attribute)
+        if key in seen:
+            message = f"geometry.{option} is also given as geometry.{seen[key]}"
+            raise _error("place-shared", message, place)
+        seen[key] = option
+        return found
+
+    for option, raw in given.items():
+        if isinstance(raw, Map | List):
+            message = f"geometry.{option} takes a value, got {shown(raw)}"
+            raise _error("value-invalid", message, given.places[option])
+        found = attribute(option, given.places[option])
+        _check_dimension(catalog, option, found, geometry_text(raw), given.places[option])
+    example = next(_examples(plan, ()), None) or next(_examples(plan, _varied(plan)), {})
+    written = candidate_of(plan, example).geometry
+    for name, parameter in plan.parameters.each.items():
+        if not parameter.known:
+            continue
+        now = []
+        for target in parameter.targets:
+            if target.kind == "geometry":
+                found = attribute(target.option, target.place)
+                if (text := written.get(reference_of(target.option))) is not None:
+                    _check_dimension(catalog, target.option, found, text, target.place)
+                now.append((target, found.value))
+        for target, value in now[1:]:
+            if _comes_to(catalog, value) != _comes_to(catalog, now[0][1]):
+                message = f"{name} gives two places one value, and now they differ: "
+                message += f"{now[0][0].option} is {now[0][1]}, {target.option} is {value}"
+                hint = "to keep their relation, give the second a parameter with a formula"
+                raise _error("place-shared", message, target.place, hint)
+
+
+def _attribute(catalog: Catalog, option: str, place: Place) -> Parameter:
+    reference = reference_of(option)
+    try:
+        return catalog.lookup(reference)
+    except TargetError as exc:
+        if "." in option:
+            raise _error("place-invalid", str(exc), place) from None
+        there = [
+            each.target.removeprefix("constants.")
+            for each in catalog
+            if each.target.startswith("constants.")
+        ]
+        if option in there:  # in several files
+            raise _error("place-invalid", str(exc), place) from None
+        message = f"the detector has no constant {option}"
+        raise _error("place-invalid", message, place, near(option, there)) from None
+
+
+def _check_dimension(
+    catalog: Catalog, option: str, found: Parameter, text: str, place: Place
+) -> None:
+    """Raise if ``text`` is no quantity of the kind the detector has there: DD4hep would read a
+    bare number as cm, say."""
+    held, given = catalog.dimension(found.value), catalog.dimension(text)
+    if not held or given is None or given == held or not text.strip("+-0. "):
+        return
+    message = f"geometry.{option} is {described(held)} in the detector, {found.value}, got {text}"
+    if not given:
+        message += f", which would be read in {read_in(held)}"
+    raise _error("unit-wrong", message, place)
+
+
+def _comes_to(catalog: Catalog, text: str) -> float | str:
+    try:
+        return float(f"{catalog.number(text):.9g}")
+    except ExpressionError:
+        return text.strip()
+
+
+# --- options of ddsim and k4run -------------------------------------------------------------------
+
+
+def _check_options(plan: Plan, candidates: Iterable[Candidate]) -> None:
+    """Raise if ddsim or k4run cannot be given what the study and its parameters say."""
+    for parameter in plan.parameters.each.values():
+        for target in parameter.targets if parameter.known else ():
+            try:
+                if target.kind == "simulation":
+                    settable_in_ddsim(target.option)
+                elif target.kind == "reconstruction":
+                    settable_in_k4run(target.option)
+            except ProgramError as exc:
+                raise _error("place-invalid", str(exc), target.place) from None
+    for name in dict.fromkeys(point.sample for point in plan.jobs):
+        options = plan.samples[name].simulation
+        for key, raw in options.items():
+            if isinstance(raw, str) and (found := _QUANTITY.fullmatch(raw)):
+                hint = f"write {found[1]}*{found[2]}"
+                message = f"simulation.{key}: ddsim cannot read {raw}"
+                raise _error("option-refused", message, options.places[key], hint)
+    done = set[str]()
+    for candidate in candidates:
+        for name, stages in _stages(plan).items():
+            simulated, job = candidate.simulation[name], candidate.reconstruction[name]
+            if (text := repr((name, simulated, job))) in done:
+                continue
+            done.add(text)
+            try:
+                if "simulation" in stages:
+                    option_args(simulated)
+                if "reconstruction" in stages:
+                    check_job(job)
+            except (DdsimError, K4runError) as exc:
+                raise _error("option-refused", str(exc), plan.samples[name].place) from None
+
+
+def _stages(plan: Plan) -> dict[str, set[str]]:
+    stages: dict[str, set[str]] = {}
+    for point, needed in plan.jobs.items():
+        stages.setdefault(point.sample, set()).update(needed)
+    return stages
+
+
+# --- files of events ------------------------------------------------------------------------------
+
+
+def _listed(plan: Plan, sample: Sample) -> list[xrootd.Place]:
+    """The files of ``sample``, in the order in which they are read."""
+    written = tuple(os.path.expandvars(path) for path in sample.files)
+    try:
+        if sample.source != "generated":
+            event_files.checker(f"samples.{sample.name}")({event_files.FILES: written}, ())
+        return event_files.listed(written, lambda path: plan.document.root / path)
+    except (EventFilesError, ProgramError) as exc:
+        raise _error("file-missing", str(exc), sample.place) from None
+
+
+def _generated(sample: Sample, paths: Iterable[xrootd.Place]) -> tuple[InputFile, ...]:
+    """Files of a generator, as many as are needed. Only those of HepMC are counted."""
+    files: list[InputFile] = []
+    left = _needed(sample)
+    for path in paths:
+        if left <= 0:
+            break
+        there = None
+        if isinstance(path, Path) and sample.events is not None:
+            there = event_files.held(path, sys.maxsize)
+        files.append(InputFile(path, there, stat_of(path)))
+        left -= there or 0
+    return tuple(files)
+
+
+def _opened(sample: Sample, paths: Sequence[xrootd.Place]) -> list[EventFile]:
+    try:
+        return event_files.find(paths, int(min(_needed(sample), sys.maxsize)))
+    except EventFilesError as exc:
+        raise _error("file-missing", str(exc), sample.place) from None
+
+
+def _needed(sample: Sample) -> float:
+    return math.inf if sample.events is None else sample.skip + sample.events
+
+
+def _check_enough(plan: Plan, sample: Sample, files: Sequence[InputFile]) -> None:
+    """Raise if ``files`` hold fewer events than the study or a class needs."""
+    counts = [file.events for file in files if file.events is not None]
+    if len(counts) < len(files):
+        return
+    total = sum(counts)
+    after = f" after the first {sample.skip:,}" if sample.skip else ""
+    least = {
+        name: part.min_events
+        for name, measured in plan.measurements.items()
+        for key, part in measured.cls.k4opt.inputs.items()
+        if isinstance(part, Events)
+        and any(point.sample == sample.name for run in measured.runs for point in run.inputs[key])
+    }
+    name = max(least, key=lambda name: least[name])  # something reads each sample of a job
+    wanted, who = (
+        (least[name] or 1, name) if sample.events is None else (sample.events, "the study")
+    )
+    if total - sample.skip < wanted:
+        there = max(0, total - sample.skip)
+        message = f"the files of {sample.name} hold {there:,} events{after}, "
+        message += f"and {who} needs {wanted:,}"
+        raise _error("events-few", message, sample.place)
+
+
+def _check_apart(plan: Plan, files: Mapping[str, Sequence[InputFile]]) -> Iterator[str]:
+    """Raise if two samples read the same events of a file and do not say so."""
+    for one, other in itertools.combinations(files, 2):
+        first, second = plan.samples[one], plan.samples[other]
+        if first.stream is not None and first.stream == second.stream:
+            continue
+        mine, theirs = _read(first, files[one]), _read(second, files[other])
+        for path in mine.keys() & theirs.keys():
+            a, b = mine[path], theirs[path]
+            if a is None or b is None:
+                yield f"whether {one} and {other} read the same events of {path} is not checked"
+            elif max(a[0], b[0]) < min(a[1], b[1]):
+                message = f"{one} and {other} read the same events of {path}"
+                hint = (
+                    f"independent events: give {other} other files, or a skip: beyond those of "
+                    f"{one}\n    the same events on purpose: give both the same stream"
+                )
+                raise _error("events-shared", message, second.place, hint)
+
+
+def _read(sample: Sample, files: Sequence[InputFile]) -> dict[str, tuple[float, float] | None]:
+    """The events of each file that ``sample`` reads, from the first to the one after the last;
+    ``None`` where it is not known."""
+    low, high = sample.skip, _needed(sample)
+    found: dict[str, tuple[float, float] | None] = {}
+    start: float | None = 0
+    for file in files:
+        path = str(file.path) if xrootd.is_url(str(file.path)) else os.path.realpath(file.path)
+        if low == 0 and high == math.inf:
+            found[path] = (0, math.inf)
+        elif start is None or (file.events is None and len(files) > 1):
+            found[path] = start = None
+        else:
+            there = math.inf if file.events is None else file.events
+            found[path] = (max(0, low - start), min(there, high - start))
+            start += there
+    return found
+
+
+def _made_with(
+    plan: Plan, source: GeometrySource, opened: Mapping[str, Sequence[EventFile]]
+) -> Iterator[str]:
+    """Compare the detector that the files name with that of the study. Raises if they are
+    reconstructed here with another."""
+    ours = PurePosixPath(source.compact).name
+    for name, files in opened.items():
+        said = dict.fromkeys(
+            None if compact is None else PurePosixPath(compact).name
+            for file in files
+            for compact in file.compacts or (None,)
+        )
+        if other := next((each for each in said if each not in (None, ours)), None):
+            message = f"{name} was simulated with {other}, and the detector of the study is {ours}"
+            if "reconstruction" in _stages(plan)[name]:
+                raise _error("sample-invalid", message, plan.samples[name].place)
+            yield message
+        elif None in said:
+            yield f"the files of {name} do not say with which detector they were simulated"
+
+
+# --- collections ----------------------------------------------------------------------------------
+
+
+def _check_collections(
+    plan: Plan,
+    measured: Measured,
+    catalog: Catalog | None,
+    opened: Mapping[str, Sequence[EventFile]],
+) -> Iterator[str]:
+    """Raise if the events do not have what ``measured`` reads."""
+    declared = measured.cls.k4opt
+    for key, part in declared.inputs.items():
+        if not isinstance(part, Events):
+            continue
+        for name in dict.fromkeys(p.sample for run in measured.runs for p in run.inputs[key]):
+            sample = plan.samples[name]
+            made = part.stage == "reconstruction" and sample.source != "reconstructed"
+            if made:
+                names = ", ".join(_names(measured, part))
+                yield (
+                    f"{measured.name}: whether the reconstruction of {name} writes {names} is not "
+                    "checked: only its first event shows it"
+                )
+                continue
+            if sample.source in MADE_HERE:
+                assert catalog is not None  # what is simulated has a detector
+                expected = output_collections(catalog.readouts)
+                there: Mapping[str, str | None] = dict.fromkeys(sorted(expected))
+            else:
+                there = opened[name][0].collections
+            for collection in part.collections:
+                yield from _check_collection(
+                    measured, declared.collections[collection], sample, there
+                )
+
+
+def _names(measured: Measured, part: Events[object]) -> list[str]:
+    names: list[str] = []
+    for key in part.collections:
+        given = measured.settings.known.get(key, measured.cls.k4opt.collections[key].default)
+        names += map(str, given) if isinstance(given, list) else [str(given)]
+    return names
+
+
+def _check_collection(
+    measured: Measured, collection: Collection, sample: Sample, there: Mapping[str, str | None]
+) -> Iterator[str]:
+    key = collection.name
+    place = measured.given.places.get(key, measured.place)
+    given = measured.settings.known.get(key, collection.default)
+    for name in map(str, given) if isinstance(given, list) else [str(given)]:
+        if name not in there:
+            message = f"{measured.name} reads {name}, which is not in the events of {sample.name}"
+            if any(option.startswith("action.") for option in sample.simulation):
+                yield f"{message}, unless an action of its simulation writes it"
+                continue
+            names = [each for each in there if not each.endswith("Contributions")]
+            raise _error("collection-missing", message, place, near(name, names))
+        kind = there[name]
+        wanted = collection.type if "::" in collection.type else f"edm4hep::{collection.type}"
+        if kind is not None and kind != wanted:
+            message = f"{measured.name} reads {name} as {collection.type}, and in the events of "
+            message += f"{sample.name} it is a {kind.removeprefix('edm4hep::')}"
+            raise _error("collection-missing", message, place)
+
+
+# --- the classes ----------------------------------------------------------------------------------
+
+
+def _check_class(plan: Plan, measured: Measured, catalog: Catalog | None) -> Iterator[str]:
+    """Convert the settings of ``measured`` for the values that its parameters take, and ask the
+    class. Raises if it refuses all of them, and says so if it refuses some."""
+    if not measured.settings.open:
+        return
+    asked = measured.cls.check is not Measurement.check and can_ask(measured)
+    names = [
+        name
+        for name in _varied(plan)
+        if any(
+            (target.kind == "measurements" and target.of == measured.name)
+            or (target.kind == "geometry" and measured.settings.geometry)
+            for target in plan.parameters.reached(name)
+        )
+    ]
+    errors: list[StudyError] = []
+    works = False
+    seen = set[str]()
+    for values in itertools.islice(_examples(plan, names), MANY):
+        candidate = candidate_of(plan, values)
+        try:
+            settings = settings_with(measured, candidate, catalog)
+            if (text := repr(settings)) in seen:
+                continue
+            seen.add(text)
+            _convert(measured, settings)
+            if asked:
+                yield from ask(measured, settings)
+            works = True
+        except TargetError as exc:
+            raise _error("place-invalid", str(exc), measured.place) from None
+        except StudyError as exc:
+            errors.append(exc)
+    if errors and not works:
+        raise errors[0]
+    if errors:
+        yield f"{measured.name} refuses some candidates: {errors[0].message}"
+
+
+def _convert(measured: Measured, settings: Mapping[str, Raw]) -> None:
+    for key, raw in settings.items():
+        if (part := measured.cls.k4opt.settings.get(key)) is not None:
+            part.convert(raw, measured.given.places.get(key, measured.place))

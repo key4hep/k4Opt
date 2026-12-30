@@ -37,6 +37,7 @@ from lxml import etree
 from k4opt.geometry.dimensions import Dimension, dimension
 from k4opt.geometry.errors import AmbiguousTargetError, UnknownTargetError
 from k4opt.geometry.includes import ExternalInclude, IncludeEdge, walk_includes
+from k4opt.geometry.numbers import number
 from k4opt.geometry.references import CONSTANTS_PREFIX, Step, is_name, is_value, parse_reference
 from k4opt.geometry.xmlio import (
     element_locator,
@@ -272,6 +273,20 @@ class Catalog(Sequence[Parameter]):
             expression,
             lambda name: [p.value for p in self._by_target.get(f"{CONSTANTS_PREFIX}.{name}", ())],
         )
+
+    def number(self, expression: str, changed: Mapping[str, str] | None = None) -> float:
+        """What ``expression`` comes to in this geometry, in the units of DD4hep
+        (:mod:`k4opt.geometry.numbers`), if its constants are ``changed``: the new text of each, by
+        its target. Raises :class:`~k4opt.geometry.numbers.ExpressionError` where it is not
+        known."""
+
+        def constants(name: str) -> list[str]:
+            target = f"{CONSTANTS_PREFIX}.{name}"
+            if changed is not None and target in changed:
+                return [changed[target]]
+            return [p.value for p in self._by_target.get(target, ())]
+
+        return number(expression, constants)
 
     def lookup(self, target: str, file: str | None = None) -> Parameter:
         """Resolve ``target`` (optionally restricted to ``file``) to exactly one parameter."""

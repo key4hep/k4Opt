@@ -165,21 +165,34 @@ def _read_by(given: Map, cls: type[Measurement]) -> list[str]:
 def _check_class(measured: Measured) -> Iterator[str]:
     """Ask the class itself whether what it is given fits together, with samples that have no
     events yet. A note if it reads what only a candidate or the detector can say."""
-    cls, settings = measured.cls, measured.settings
-    declared = cls.k4opt
-    reads_results = any(isinstance(each, Results) for each in declared.inputs.values())
-    if cls.check is Measurement.check:
+    if measured.cls.check is Measurement.check:
         return
-    if settings.open or declared.geometry or reads_results or any(_unset(_files(measured.given))):
+    if measured.settings.open or not can_ask(measured) or any(unset(files_in(measured.given))):
         yield f"{measured.name}: whether its settings fit together is not checked here"
         return
+    yield from ask(measured, measured.settings.known)
+
+
+def can_ask(measured: Measured) -> bool:
+    """Whether the class can be asked before anything is measured: not if it reads results, or the
+    description of the detector."""
+    declared = measured.cls.k4opt
+    return not declared.geometry and not any(
+        isinstance(each, Results) for each in declared.inputs.values()
+    )
+
+
+def ask(measured: Measured, settings: Mapping[str, Raw]) -> Iterator[str]:
+    """Raise if the class refuses ``settings`` at a point where it is measured. A note if it needs
+    what is not installed here."""
+    cls, declared = measured.cls, measured.cls.k4opt
     for run in measured.runs:
         inputs = {}
         for name, points in run.inputs.items():
             samples = [sample_at(point) for point in points]
             inputs[name] = samples if declared.inputs[name].along else samples[0]
         try:
-            cls(**settings.known, **inputs)
+            cls(**settings, **inputs)
         except InconclusiveError:
             continue  # without events nothing can be told
         except ModuleNotFoundError as exc:
@@ -356,29 +369,29 @@ def _notes(
         for of in dict.fromkeys(t.of for t in reached if t.kind == "measurements"):
             yield f"{name} changes what {of} measures, not{only} the detector"
     detector = _section(data, "geometry") if any(jobs.values()) else Map()
-    paths = [str(detector.get("use", "")), *_files(_section(detector, "with"))]
-    paths += [path for measured in measurements for path in _files(measured.given)]
+    paths = [str(detector.get("use", "")), *files_in(_section(detector, "with"))]
+    paths += [path for measured in measurements for path in files_in(measured.given)]
     for name, stages in _stages(jobs).items():
         paths += samples[name].files
         if "simulation" in stages:
-            paths += _files(samples[name].simulation)
+            paths += files_in(samples[name].simulation)
         if "reconstruction" in stages:
             how = samples[name].reconstruction or Map()
-            paths += [str(how.get("use", "")), str(how.get("directory", "")), *_files(how)]
-    for variable in _unset(paths):
+            paths += [str(how.get("use", "")), str(how.get("directory", "")), *files_in(how)]
+    for variable in unset(paths):
         yield f"${variable} is not set here"
 
 
-def _files(raw: Raw) -> Iterator[str]:
+def files_in(raw: Raw) -> Iterator[str]:
     """The paths of all ``{file: ...}`` in ``raw``."""
     if isinstance(raw, Map) and raw.keys() == {"file"}:
         yield str(raw["file"])
     elif isinstance(raw, Map | List):
         for each in raw.values() if isinstance(raw, Map) else raw:
-            yield from _files(each)
+            yield from files_in(each)
 
 
-def _unset(paths: Iterable[str]) -> list[str]:
+def unset(paths: Iterable[str]) -> list[str]:
     """The variables in ``paths`` that are not set here."""
     names = dict.fromkeys(_VARIABLE.findall(" ".join(paths)))
     return [name for name in names if name not in os.environ]

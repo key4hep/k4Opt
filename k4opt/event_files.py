@@ -10,17 +10,21 @@ the stage reads those events and no others. Both run in a process of their own."
 
 from __future__ import annotations
 
+import bz2
 import fnmatch
+import gzip
 import json
+import lzma
 import os
 import re
 import resource
 import subprocess
 import sys
+import zlib
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import IO, Any
 
 from k4opt import xrootd
 from k4opt.errors import K4OptError
@@ -35,6 +39,8 @@ INPUT = re.compile(r"samples\.(?P<sample>[^.]+)\.[^.]+\.files\[(?P<index>\d+)\]"
 SUFFIXES = (".root", ".sio")
 """What the files podio reads are called."""
 
+_PACKED = {".gz": gzip, ".bz2": bz2, ".xz": lzma}
+_TEXT = (".hepmc", ".hepmc3")
 _PATTERN = re.compile(r"[*?\[]")
 _COMPACT = re.compile(r"[^'\"\[\],]+\.xml")
 
@@ -49,12 +55,14 @@ class EventFile:
     ``compacts``, the paths of the compact files its runs were simulated with, each once (``None``
     for a run that does not say). ``stat`` is its :data:`~k4opt.hashing.Stat` before it was opened,
     by which a session tells whether the file it identifies is the one that was looked into
-    (``None``: not known)."""
+    (``None``: not known). ``collections`` are those of its first event, each with the type of its
+    elements (``edm4hep::Track``)."""
 
     path: Place
     events: int
     compacts: tuple[str | None, ...] = ()
     stat: Stat | None = field(default=None, compare=False)
+    collections: Mapping[str, str] = field(default_factory=dict, compare=False)
 
 
 def texts(options: Mapping[str, Json]) -> tuple[str, ...]:
@@ -181,19 +189,41 @@ def find(paths: Sequence[Place], enough: int) -> list[EventFile]:
     for path, each in zip(paths, said, strict=False):
         if "error" in each:
             raise EventFilesError(f"{path} {each['error']}")
-        if others := set(each["collections"]) ^ set(said[0]["collections"]):
+        held = each["collections"]
+        if others := set(held) ^ set(said[0]["collections"]):
             raise EventFilesError(
                 f"{path} and {paths[0]} do not hold the same collections: only one of them has "
                 f"{', '.join(sorted(others))}"
             )
         size, mtime, ctime, inode = each["stat"]
         stat = (size, mtime, ctime, inode)
-        found.append(EventFile(path, each["events"], tuple(each["compacts"]), stat))
+        found.append(EventFile(path, each["events"], tuple(each["compacts"]), stat, held))
     if failed and len(found) < len(paths) and sum(file.events for file in found) < enough:
         raise EventFilesError(f"{paths[len(found)]} cannot be read: {failed}")
     if failed:
         raise EventFilesError(f"after {found[-1].path} was read, {failed}")
     return found
+
+
+def held(path: Path, enough: int) -> int | None:
+    """How many events the HepMC text file ``path`` holds, counted up to ``enough``; ``None`` for
+    a file of another format, one without any event as HepMC writes them, or one that cannot be
+    read."""
+    packed = path.suffix if path.suffix in _PACKED else ""
+    if not path.name.removesuffix(packed).endswith(_TEXT):
+        return None
+    opened: Callable[..., IO[bytes]] = _PACKED[packed].open if packed else open
+    count = 0
+    try:
+        with opened(path, "rb") as lines:
+            for line in lines:
+                if line.startswith(b"E "):
+                    count += 1
+                    if count == enough:
+                        break
+    except (OSError, EOFError, lzma.LZMAError, zlib.error):
+        return None
+    return count or None
 
 
 def copy_events(files: Sequence[tuple[Place, int, int]], output: Path) -> int | None:
@@ -280,9 +310,14 @@ def _look(paths: Sequence[str], enough: int) -> Iterator[dict[str, Any]]:
             return
 
 
+def type_name(name: Any) -> str:
+    """The text of a podio type name, which is a C++ ``string_view`` (not a ``str``) in PyROOT."""
+    return name if isinstance(name, str) else str(name.data())[: int(name.size())]
+
+
 def _opened(path: str) -> dict[str, Any]:
-    """How many events ``path`` holds, the first one read whole, the names of its collections, and
-    the compact files of the detectors."""
+    """How many events ``path`` holds, the first one read whole, its collections with the types of
+    their elements, and the compact files of the detectors."""
     from podio.reading import get_reader
 
     _strict()
@@ -291,9 +326,11 @@ def _opened(path: str) -> dict[str, Any]:
     events: Any = reader.get("events") if "events" in categories else ()
     if not len(events):
         return {"error": "holds no events; move it away, or list the others"}
-    collections = [str(name) for name in events[0].getAvailableCollections()]
-    for name in collections:
-        len(events[0].get(name))
+    collections = {}
+    for name in map(str, events[0].getAvailableCollections()):
+        collection = events[0].get(name)
+        len(collection)
+        collections[name] = type_name(collection.getValueTypeName())
     compacts: dict[str | None, None] = {}  # a file merged from others has the runs of each
     for run in reader.get("runs") if "runs" in categories else ():
         # ddsim writes the list of its compact files as text: "['/path/of/CLD_o2_v07.xml']"

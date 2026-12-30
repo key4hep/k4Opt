@@ -19,6 +19,7 @@ from k4opt.evaluation import (
     read_collection,
     read_events,
 )
+from k4opt.event_files import type_name
 from tests.support import simulation
 from tests.support.simulation import (
     COLLECTION,
@@ -180,8 +181,8 @@ def test_a_podio_type_name_may_be_a_string_view() -> None:
         def size(self) -> int:
             return len("edm4hep::SimCalorimeterHit")
 
-    assert edm4hep._type_name(StringView()) == HIT_TYPE
-    assert edm4hep._type_name(HIT_TYPE) == HIT_TYPE
+    assert type_name(StringView()) == HIT_TYPE
+    assert type_name(HIT_TYPE) == HIT_TYPE
 
 
 def test_without_podio_reading_fails_with_a_hint(monkeypatch: pytest.MonkeyPatch) -> None:

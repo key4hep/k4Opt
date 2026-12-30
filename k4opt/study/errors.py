@@ -45,6 +45,9 @@ Code = Literal[
     "value-outside",  # beyond the limits of the parameter
     "class-invalid",  # a class that cannot be loaded, or is no measurement
     "check-failed",  # what the check of a class refuses
+    "file-missing",  # a file, or a variable of its path, that is not there
+    "detector-invalid",  # a detector that cannot be read
+    "collection-missing",  # what the events do not hold, or hold as another type
 ]
 """The kinds of mistake, by names that stay the same when a message is worded better."""
 
