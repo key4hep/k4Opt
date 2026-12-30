@@ -49,6 +49,8 @@ class Formula:
         powers = self._unit(self._tree, units)
         if not powers:
             return NUMBER
+        if powers == {"pb": -1}:
+            return "1/pb"
         [(unit, power), *more] = powers.items()
         if more or power != 1:
             raise self._error(f"{self.text} is in {_text(powers)}, which is no known unit")
@@ -69,7 +71,8 @@ class Formula:
         match node:
             case ast.Name(name):
                 unit = units[name] if name in units else self._number(name).unit
-                return {} if unit == NUMBER else {unit: Fraction(1)}
+                _, inverse, of = unit.rpartition("1/")
+                return {} if unit == NUMBER else {of: Fraction(-1 if inverse else 1)}
             case ast.UnaryOp(operand=inner):
                 return self._unit(inner, units)
             case ast.Call(args=[inner]):
@@ -114,6 +117,14 @@ class Formula:
 
 def formula_of(text: str, place: Place) -> Formula:
     """The formula ``text``, written at ``place``."""
+    if "#" in text:
+        message = "a formula has no comments"
+        raise StudyError(
+            "formula-invalid",
+            message,
+            place,
+            "write it above the parameter, as a comment of the file",
+        )
     held: list[Quantity] = []
 
     def hold(found: re.Match[str]) -> str:
@@ -126,16 +137,19 @@ def formula_of(text: str, place: Place) -> Formula:
         return f" {_HELD}{len(held) - 1} "
 
     try:
+        if _HELD in text:
+            raise ValueError
         tree = ast.parse(" ".join(_NUMBER.sub(hold, text).split()), mode="eval").body
+        names: dict[str, None] = {}
+        _check(tree, names, held, place)
+    except RecursionError:
+        raise _refused(f"{shown(text)} is too long", place) from None
     except (SyntaxError, ValueError):
         if word := next(filter(keyword.iskeyword, re.findall(r"\w+", text)), None):
             message = f"{word} means something else in a formula"
-            raise StudyError(
-                "formula-invalid", message, place, "give the parameter another name"
-            ) from None
+            hint = "if it is a parameter, give it another name"
+            raise StudyError("formula-invalid", message, place, hint) from None
         raise _refused(f"cannot read {shown(text)}", place) from None
-    names: dict[str, None] = {}
-    _check(tree, names, held, place)
     return Formula(text, place, tuple(names), tree, tuple(held))
 
 

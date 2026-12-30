@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Context
 from typing import Literal, cast, get_args
 
@@ -26,6 +26,7 @@ type Domain = tuple[Value, ...] | Interval
 type Kind = Literal["geometry", "simulation", "reconstruction", "measurements"]
 
 _KINDS = get_args(Kind.__value__)
+_OF_JOBS = ("directory", "geometry_option", "input_option")
 _COMPARED = Context(prec=20)
 """What a formula gives is compared with fewer digits than it is computed with."""
 
@@ -56,7 +57,8 @@ class Target:
 class Parameter:
     """One parameter. ``unit`` is the base unit of its quantities, ``None`` if it has texts or
     booleans. ``varied`` if a scan or a search gives its values, and ``moves`` if they differ from
-    one candidate to the next, which a formula can cause as well."""
+    one candidate to the next, which a formula can cause as well. ``known`` if every candidate has
+    a value of it; otherwise what stands at its places stays."""
 
     name: str
     place: Place
@@ -69,6 +71,7 @@ class Parameter:
     formula: Formula | None
     varied: bool = False
     moves: bool = False
+    known: bool = False
 
     def beyond(self, value: Value) -> str | None:
         """The limit that ``value`` does not keep, in words."""
@@ -275,6 +278,7 @@ class _Reading:
             formula=formula,
             varied=varied,
             moves=varied or any(each.moves for each in used),
+            known=varied or "value" in ends or any(each.known for each in used),
         )
         for value, at in self._values(name, given):
             if limit := parameter.beyond(value):
@@ -325,8 +329,11 @@ class _Reading:
                 message = f"{name} is {_kind(first)} in one place, and {_kind(value)} here"
                 seen = {each.written for each, _ in found if isinstance(each, Quantity)}
                 bare = isinstance(value, Quantity) and value.written == NUMBER
-                other = next(iter(seen - {NUMBER}), None)
-                hint = f"write {value} {other}" if bare and other else None
+                others = seen - {NUMBER}
+                hint = f"write {value} {others.pop()}" if bare and len(others) == 1 else None
+                if hint and hint.endswith("%"):
+                    assert isinstance(value, Quantity)
+                    hint += f", or {replace(value, written='%')} if it is a share of 1"
                 raise _error("unit-wrong", f"{message}: {_plain(value)}", at, hint)
         return (first.unit, first.written) if isinstance(first, Quantity) else (None, NUMBER)
 
@@ -343,20 +350,12 @@ class _Reading:
             message = f"{name} follows from its formula"
             hint = f"vary {', '.join(formula.names)}"
             raise _error("parameter-invalid", message, block.places[name], hint)
-        known = {each: _is_known(self.done[each], self.done) for each in formula.names}
+        known = {each: self.done[each].known for each in formula.names}
         if any(known.values()) and not all(known.values()):
             missing = next(each for each in formula.names if not known[each])
             message = f"the formula of {name} uses {missing}, which has no value here"
             at = self.done[missing].place
             raise _error("parameter-invalid", message, at, f"give {missing} a value:, or vary it")
-
-
-def _is_known(parameter: Parameter, others: Mapping[str, Parameter]) -> bool:
-    """Whether every candidate has a value of ``parameter``; otherwise its places stay as they
-    are."""
-    if parameter.formula is not None:
-        return any(_is_known(others[name], others) for name in parameter.formula.names)
-    return parameter.varied or parameter.value is not None
 
 
 def _kind(value: Value) -> str:
@@ -393,7 +392,8 @@ def _targets(name: str, entry: Map, of_unit: str | None, written: str) -> Iterat
             has_unit = of_unit is not None and written != NUMBER
             if target.kind == "reconstruction" and unit is None and has_unit:
                 message = f"{text} takes a bare number, so say in which unit"
-                hint = f"sets: {{{_quoted(text)}: {written}}}, if the algorithm expects {written}"
+                inside = f"{_quoted(text)}: {_quoted(written)}"
+                hint = f"sets: {{{inside}}}, if the algorithm expects {written}"
                 raise _error("unit-missing", message, where, hint)
             yield target
 
@@ -433,6 +433,9 @@ def _target(name: str, text: str, unit: str | None, place: Place) -> Target:
     if option.startswith("with."):
         hint = f"write {text.replace('.with.', '.', 1)}"
         raise _error("place-invalid", f"{text}: with is not part of a place", place, hint)
+    if kind != "measurements" and option in ("use", *_OF_JOBS):
+        message = f"{text} says which {kind} it is, which no parameter can change"
+        raise _error("place-invalid", message, place, "write a study for each, and compare them")
     if kind == "simulation":
         if option in BEAM:
             message = f"{name} would change which events are asked for: {text}"
@@ -442,11 +445,21 @@ def _target(name: str, text: str, unit: str | None, place: Place) -> Target:
 
 
 def _quoted(text: str) -> str:
-    return f"'{text}'" if re.search(r"[\[\]{},]", text) else text
+    return f"'{text}'" if re.search(r"[\[\]{},%]", text) else text
 
 
 def _overlap(one: str, other: str) -> bool:
     return one == other or one.startswith(f"{other}[") or other.startswith(f"{one}[")
+
+
+def _reached(name: str, each: Mapping[str, Parameter]) -> Iterator[Target]:
+    """The places that change with ``name``: its own, and those of the formulas that use it."""
+    reached = {name}
+    for other in each.values():  # those that a formula uses come first
+        if other.formula is not None and reached & set(other.formula.names):
+            reached.add(other.name)
+        if other.name in reached:
+            yield from other.targets
 
 
 def _check_used(each: Mapping[str, Parameter], blocks: list[Map]) -> None:
@@ -454,11 +467,7 @@ def _check_used(each: Mapping[str, Parameter], blocks: list[Map]) -> None:
     for name, parameter in each.items():
         if not parameter.varied:
             continue
-        reached = {name}
-        for other in each.values():  # those that a formula uses come first
-            if other.formula is not None and reached & set(other.formula.names):
-                reached.add(other.name)
-        if not any(each[other].targets for other in reached):
+        if not any(True for _ in _reached(name, each)):
             place = next(block.places[name] for block in blocks if name in block)
             message = f"{name} is varied, but sets nothing, and no formula uses it for what is set"
             raise _error("parameter-invalid", message, place, f"add sets: to {name}")
@@ -469,26 +478,26 @@ def _check_places(data: Map, each: Mapping[str, Parameter]) -> None:
     samples = _section(data, "samples")
     seen: list[tuple[Target, str]] = []
     for name, parameter in each.items():
-        known = _is_known(parameter, each)
         for target in parameter.targets:
             if target.of is not None:
                 section = "measurements" if target.kind == "measurements" else "samples"
-                if target.of not in (there := _section(data, section)):
+                if parameter.known and target.of not in (there := _section(data, section)):
                     what = f"there is no {section.removesuffix('s')} {target.of}"
                     raise _error("reference-unknown", what, target.place, near(target.of, there))
             for other, owner in seen:
-                if target.meets(other):
+                used = owner == name or (parameter.known and each[owner].known)
+                if used and target.meets(other):
                     both = f"{owner} and {name} both set {target}"
                     message = both if owner != name else f"{name} sets {target} twice"
                     raise _error("place-shared", message, target.place)
             seen.append((target, name))
             options = _options(data, target)
-            if known and not parameter.moves and target.option in options:
+            if parameter.known and not parameter.moves and target.option in options:
                 message = f"{target} is given here, and by the parameter {name}"
                 at = options.places[target.option]
                 raise _error("place-shared", message, at, "give it once")
     for target, name in seen:
-        if target.of is not None or target.kind == "geometry" or not _is_known(each[name], each):
+        if target.of is not None or target.kind == "geometry" or not each[name].known:
             continue
         for sample in samples:
             own = _section(samples, sample, target.kind)
@@ -499,7 +508,7 @@ def _check_places(data: Map, each: Mapping[str, Parameter]) -> None:
                     raise _error("place-shared", f"{message}, which sets {target} itself", at)
             for other, owner in seen:
                 same = other.of == sample and other.kind == target.kind
-                if same and _overlap(target.option, other.option) and _is_known(each[owner], each):
+                if same and _overlap(target.option, other.option) and each[owner].known:
                     raise _error("place-shared", f"{message}, where {owner} sets it", other.place)
             use = own.get("use")
             if use is not None and use != _section(data, target.kind).get("use"):
@@ -523,9 +532,13 @@ def _options(data: Map, target: Target) -> Map:
 def _check_problem(problem: Map, each: Mapping[str, Parameter]) -> None:
     """Raise if a parameter of the study changes what the problem says, or changes the detector or
     its reconstruction for every candidate alike: that would be another problem."""
-    theirs = _section(problem, "parameters")
+    theirs, their_blocks = _section(problem, "parameters"), _blocks(problem)
     for name, parameter in each.items():
-        if name in theirs or not _is_known(parameter, each):
+        if name in theirs:
+            if parameter.varied and not any(name in block for block in their_blocks):
+                _check_offered(problem, parameter, each)
+            continue
+        if not parameter.known:
             continue
         for target in parameter.targets:
             if target.of is not None:
@@ -547,3 +560,18 @@ def _check_problem(problem: Map, each: Mapping[str, Parameter]) -> None:
                 continue
             hint = "to ask another question, include: the file instead of naming it as the problem"
             raise _error("problem-fixed", message, target.place, hint)
+
+
+def _check_offered(problem: Map, parameter: Parameter, each: Mapping[str, Parameter]) -> None:
+    """Raise if a study varies ``parameter`` of the problem, and with it what the problem says of
+    its events or measurements."""
+    stated = "value" in _section(problem, "parameters", parameter.name)
+    for target in _reached(parameter.name, each):
+        section = "measurements" if target.kind == "measurements" else "samples"
+        ours = target.of is not None and target.of not in _section(problem, section)
+        if ours or (target.of is None and target.kind != "simulation"):
+            continue
+        if stated or any(_overlap(target.option, key) for key in _options(problem, target)):
+            message = f"{parameter.name} changes {target}, which the problem says"
+            hint = "to ask another question, include: the file instead of naming it as the problem"
+            raise _error("problem-fixed", message, parameter.place, hint)

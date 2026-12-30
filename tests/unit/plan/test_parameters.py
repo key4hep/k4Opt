@@ -105,6 +105,8 @@ def test_a_formula_is_exact_and_knows_units() -> None:
     assert result("a / b", "1", a="1 m", b="1 mm") == "1000"
     assert result("sqrt(a * a)", "mm", a="3 mm") == "3 mm"
     assert result("a * 50 %", "mm", a="3 mm") == "1.5 mm"
+    assert result("a * b", "1", a="2 1/ab", b="3 fb") == "6000"
+    assert result("a / b", "1/pb", a=6, b="2 pb") == "3 1/pb"
     assert formula_of("1e-3 * x1 + r2d2", HERE).names == ("x1", "r2d2")
 
 
@@ -121,6 +123,8 @@ def test_a_formula_is_exact_and_knows_units() -> None:
         ("a +", "cannot read 'a +'"),
         ("a.real", "cannot compute 'a.real'"),
         ("'a'", "cannot compute ''a''"),
+        ("a + ξ0", "cannot read 'a + ξ0'"),
+        (" + ".join(["a"] * 5000), f"'{'a + ' * 10}... (19,997 characters)' is too long"),
     ],
 )
 def test_what_no_formula_has(text: str, message: str) -> None:
@@ -163,13 +167,14 @@ def test_what_no_formula_has(text: str, message: str) -> None:
             None,
         ),
         (
-            "parameters: {a: {sets: geometry.x}, b: {sets: geometry.x}}",
+            "parameters: {a: {sets: geometry.x, value: 1 mm}, b: {sets: geometry.x, value: 1 mm}}",
             "place-shared",
             "a and b both set geometry.x",
             None,
         ),
         (
-            "parameters: {a: {sets: 'reconstruction.D.P'}, b: {sets: ['reconstruction.D.P[x]']}}",
+            "parameters: {a: {sets: 'reconstruction.D.P', value: 1}, "
+            "b: {sets: ['reconstruction.D.P[x]'], value: 1}}",
             "place-shared",
             "a and b both set reconstruction.D.P[x]",
             None,
@@ -200,7 +205,7 @@ def test_what_no_formula_has(text: str, message: str) -> None:
             "random numbers: seed: at the top, and stream: in a sample",
         ),
         (
-            "parameters: {a: {sets: samples.t.simulation.x}}",
+            "parameters: {a: {sets: samples.t.simulation.x, value: 1}}",
             "reference-unknown",
             "there is no sample t",
             "known: s",
@@ -331,7 +336,37 @@ def test_what_no_formula_has(text: str, message: str) -> None:
             "parameters: {lambda: {}, b: {formula: 2 * lambda, sets: geometry.b}}",
             "formula-invalid",
             "lambda means something else in a formula",
-            "give the parameter another name",
+            "if it is a parameter, give it another name",
+        ),
+        (
+            "parameters: {a: {sets: geometry.a, min: 0.05}}\nscan: {a: [1 %, 10 %]}",
+            "unit-wrong",
+            "a is in % in one place, and without a unit here: 0.05",
+            "write 0.05 %, or 5 % if it is a share of 1",
+        ),
+        (
+            "parameters: {a: {sets: geometry.a, min: 5}}\nscan: {a: [1 mm, 10 um]}",
+            "unit-wrong",
+            "a is in mm in one place, and without a unit here: 5",
+            None,
+        ),
+        (
+            "parameters: {a: {value: 1 mm}, b: {sets: geometry.b, formula: 'a # + 2 mm'}}",
+            "formula-invalid",
+            "a formula has no comments",
+            "write it above the parameter, as a comment of the file",
+        ),
+        (
+            "parameters: {a: {sets: reconstruction.D.P}}\nscan: {a: [1 %]}",
+            "unit-missing",
+            "reconstruction.D.P takes a bare number, so say in which unit",
+            "sets: {reconstruction.D.P: '%'}, if the algorithm expects %",
+        ),
+        (
+            "parameters: {a: {sets: reconstruction.use}}\nscan: {a: [one.py, two.py]}",
+            "place-invalid",
+            "reconstruction.use says which reconstruction it is, which no parameter can change",
+            "write a study for each, and compare them",
         ),
         (
             "parameters: {sqrt: {sets: geometry.a}}",
@@ -401,7 +436,12 @@ def test_texts_and_booleans_can_be_varied(parameters: Read) -> None:
 
 PROBLEM = """\
 geometry: {use: X.xml, with: {Layers: 40}}
-parameters: {cell: {sets: geometry.cell, min: 1 mm}}
+parameters:
+  cell: {sets: geometry.cell, min: 1 mm}
+  open: {sets: measurements.shower.open}
+  cut: {sets: measurements.shower.cut, value: 1 keV}
+  threshold: {sets: measurements.shower.threshold}
+  range: {sets: simulation.range, value: 1 mm}
 measurements: {shower: {use: 'm.py:M', with: {threshold: 1 keV}}}
 samples: {photons: {particle: gamma, energy: 1 GeV, theta: 90 deg}}
 """
@@ -415,6 +455,8 @@ samples: {more: {particle: e-, energy: 1 GeV, theta: 90 deg}}
     "given",
     [
         "scan: {cell: [2 mm]}",
+        "scan: {open: [2 keV]}",
+        "parameters: {n: {}, c: {formula: 100 mm / n, sets: geometry.cell}}\nscan: {n: [10, 20]}",
         "parameters: {gap: {sets: geometry.gap}}\nscan: {gap: [3 mm]}",
         "parameters: {t: {sets: reconstruction.D.P}}\nscan: {t: [1, 2]}",
         "parameters: {t: {sets: measurements.mine.cut, value: 1 keV}}",
@@ -453,6 +495,12 @@ def test_a_study_of_a_problem_may(workspace: Callable[..., Path], given: str) ->
             "parameters: {t: {sets: simulation.cut}}\nscan: {t: [1 mm]}",
             "simulation.cut changes the samples of the problem",
         ),
+        ("scan: {cut: [5 keV]}", "cut changes measurements.shower.cut, which the problem says"),
+        (
+            "scan: {threshold: [5 keV]}",
+            "threshold changes measurements.shower.threshold, which the problem says",
+        ),
+        ("scan: {range: [5 mm]}", "range changes simulation.range, which the problem says"),
     ],
 )
 def test_a_study_of_a_problem_may_not(refused, given: str, message: str) -> None:  # type: ignore[no-untyped-def]
@@ -476,6 +524,7 @@ def test_many_values_are_exact(parameters: Read) -> None:
         "r1: {min: 1 mm}, gap: {}, r2: {formula: r1 + gap, sets: geometry.r2}",
         "r1: {}, r2: {formula: 2 * r1, min: 10 mm, sets: {reconstruction.D.P: mm}}",
         "r1: {}, r2: {formula: r1 + 1 mm}, r3: {formula: r2 + 1 mm, sets: geometry.r3}",
+        "r1: {sets: geometry.x}, r2: {sets: geometry.x}, r3: {sets: samples.gone.simulation.cut}",
     ],
 )
 def test_what_a_study_does_not_use_needs_no_unit(parameters: Read, unused: str) -> None:
