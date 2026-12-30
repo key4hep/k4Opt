@@ -20,6 +20,7 @@ geometry, ddsim, k4run, software, evaluation      the tools: geometry copies, pr
 | `software` | Identify the software a stage runs on, and observe the files it reads. |
 | `evaluation` | What an evaluator is: its inputs, settings, metrics, description and results; reading EDM4hep. |
 | `study` | Read the study files of version 1: join them, check their keys, and know where each value was written. No command uses it yet. |
+| `measurement` | The class a measurement of version 1 is made from, and what it declares. No command uses it yet. |
 | `problem` | Read and validate problem files; plan a candidate's tasks. |
 | `record` | A candidate's `summary.json`: written, read back and checked. |
 | `execution` | Evaluate candidates: schedule tasks on workers, reuse stages, write records. |

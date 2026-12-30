@@ -22,6 +22,7 @@ ORDER = (
     "software",
     "evaluation",
     "study",
+    "measurement",
     "problem",
     "record",
     "execution",

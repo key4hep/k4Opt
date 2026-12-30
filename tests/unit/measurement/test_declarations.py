@@ -1,0 +1,229 @@
+"""What a class declares, and what its constructor takes."""
+
+from __future__ import annotations
+
+from typing import ClassVar
+
+import pytest
+
+from k4opt import (
+    Artifact,
+    Bins,
+    Collection,
+    Events,
+    Geometry,
+    Interval,
+    Measurement,
+    Metric,
+    Results,
+    Sample,
+    Setting,
+    Value,
+)
+from k4opt.measurement import describe
+
+
+class Hits(Measurement):
+    """Hits above a threshold."""
+
+    hits = Collection("SimCalorimeterHit")
+    particles = Collection("MCParticle", default="MCParticles")
+    events = Events("simulation", hits, particles)
+    threshold: float = Setting("GeV", "smallest energy", default="70 keV", min=0, max="1 GeV")
+    layers: int = 40
+    label: str
+    _cache: ClassVar[dict[str, int]] = {}
+    size: ClassVar[int] = 2
+    count = Metric("1", "hits per event")
+
+    def measure(self):  # type: ignore[no-untyped-def]
+        return {"count": 1}
+
+
+class Shape(Measurement):
+    edges: list[float] = Setting("mm", default=["1 mm", "2 cm"])
+    window: Interval = Setting("GeV", default={"min": "80 GeV", "max": "0.1 TeV"})
+    momentum: Bins = Setting("GeV", default=["1 GeV", "5 GeV", "20 GeV"])
+    names: list[str] = ["a"]
+    on: bool = True
+
+
+def test_values_are_written_as_in_a_study_and_arrive_as_numbers() -> None:
+    hits = Hits(events=Sample(), hits="ECal", threshold="0.5 MeV", label="x")
+    assert (hits.threshold, hits.layers, hits.hits, hits.particles) == (
+        0.0005,
+        40,
+        "ECal",
+        "MCParticles",
+    )
+    assert Hits(events=Sample(), hits=["A", "B"], label="x").threshold == 70e-6
+    shape = Shape()
+    assert shape.edges == [1.0, 20.0] and shape.window == Interval(80.0, 100.0)
+    assert shape.momentum == (Interval(1.0, 5.0), Interval(5.0, 20.0))
+    assert shape.names == ["a"] and shape.on is True
+    assert Shape(edges="3 mm").edges == [3.0]
+
+
+@pytest.mark.parametrize(
+    ("given", "words"),
+    [
+        ({"threshold": 70}, "threshold takes a value in GeV, got 70 without a unit; write 70 GeV"),
+        ({"threshold": "70 mm"}, "threshold takes a value in GeV, got 70 mm"),
+        ({"threshold": "2 GeV"}, "threshold must be at most 1 GeV, got 2 GeV"),
+        ({"threshold": "-1 keV"}, "threshold must be at least 0, got -1 keV"),
+        ({"threshold": {"min": "1 GeV", "max": "2 GeV"}}, "threshold takes one value"),
+        ({"layers": 2.5}, "layers takes a whole number, got 2.5"),
+        ({"layers": True}, "layers takes a number, got true"),
+        ({"label": 5}, "label takes a text, got 5"),
+        ({"hits": 5}, "hits: takes the name of a collection"),
+        ({"events": [Sample()]}, "events: takes one Sample, got list"),
+        ({"thresh": "1 keV"}, "takes no thresh; did you mean threshold?"),
+        ({"count": 1}, "takes no count"),
+    ],
+)
+def test_what_does_not_fit_is_a_type_error(given: dict[str, object], words: str) -> None:
+    with pytest.raises(TypeError) as caught:
+        Hits(**{"events": Sample(), "hits": "ECal", "label": "x", **given})
+    assert str(caught.value).startswith("Hits") and words in str(caught.value)
+
+
+def test_what_is_needed_is_asked_for() -> None:
+    with pytest.raises(TypeError, match="Hits needs events"):
+        Hits(hits="ECal", label="x")
+    with pytest.raises(TypeError, match="Hits needs label"):
+        Hits(events=Sample(), hits="ECal")
+    with pytest.raises(TypeError, match="momentum takes bin edges in rising order"):
+        Shape(momentum=["5 GeV", "1 GeV"])
+
+
+def test_a_setting_without_a_type_is_explained() -> None:
+    class Untyped(Measurement):
+        threshold = 0.07
+
+    with pytest.raises(TypeError, match="it has no type: write threshold: float"):
+        Untyped(threshold="70 keV")
+
+
+def test_a_subclass_changes_a_default_and_keeps_unit_and_limits() -> None:
+    class Higher(Hits):
+        threshold = "100 keV"
+        layers: int = 20
+
+    class Typed(Hits):
+        threshold: float = "200 keV"  # type: ignore[assignment]
+
+    higher = Higher(events=Sample(), hits="ECal", label="x")
+    assert (higher.threshold, higher.layers) == (100e-6, 20)
+    assert Typed(events=Sample(), hits="ECal", label="x").threshold == 200e-6
+    with pytest.raises(TypeError, match="at most 1 GeV"):
+        Higher(events=Sample(), hits="ECal", label="x", threshold="2 GeV")
+    with pytest.raises(TypeError, match=r"Bad\.threshold: threshold must be at most 1 GeV"):
+
+        class Bad(Hits):
+            threshold = "2 GeV"
+
+
+def test_a_setting_of_a_base_that_is_no_measurement_would_be_lost() -> None:
+    class Plain:
+        log: object = None  # its own affair
+
+    class Lost:
+        cut = Setting("GeV")
+
+    class Fine(Plain, Measurement):
+        pass
+
+    assert not Fine.k4opt.settings
+    with pytest.raises(TypeError, match=r"Lost\.cut is only read if Lost is a Measurement"):
+
+        class Wrong(Lost, Measurement):
+            pass
+
+
+H = Collection("SimCalorimeterHit")
+
+
+@pytest.mark.parametrize(
+    ("body", "words"),
+    [
+        (lambda: {"h": H, "a": Events("simulation", H), "b": Events("simulation", H)}, "a and b"),
+        (lambda: {"h": H, "a": Events("simulation", H, follows=True)}, "all of them say"),
+        (lambda: {"a": Events("simulation", Collection("Track"))}, "no attribute of the class"),
+        (lambda: {"curve": Metric("%", along="energy")}, "no input is combined along energy"),
+        (lambda: {"m": Metric(Results())}, "the unit of an input that is no attribute"),
+        (lambda: {"rng": Metric("1")}, "rng is k4Opt's own name"),
+        (lambda: {"cut": Setting("GeV")}, "cut needs a type"),
+        (lambda: {"__annotations__": {"cut": dict}}, "a setting is float, int, str"),
+        (lambda: {"__annotations__": {"cut": str}, "cut": Setting("GeV")}, "which has no unit"),
+        (lambda: {"__annotations__": {"cut": float}, "cut": Setting("inch")}, "unknown unit"),
+        (lambda: {"__annotations__": {"cut": float}, "cut": Setting("GeV", default=5)}, "write"),
+        (
+            lambda: {
+                "__annotations__": {"energy": float},
+                "energy": 1.0,
+                "a": Events("simulation", along="energy"),
+            },
+            "energy is an axis of a",
+        ),
+        (lambda: {"a": Events("digitization")}, "'simulation' or 'reconstruction'"),  # type: ignore[call-overload]
+        (lambda: {"a": Events("simulation", min_points=3)}, "needs along="),  # type: ignore[call-overload]
+        (lambda: {"m": Metric("")}, "a metric needs a unit"),
+    ],
+)
+def test_a_class_that_cannot_work_is_refused_when_python_reads_it(body, words: str) -> None:  # type: ignore[no-untyped-def]
+    with pytest.raises(TypeError, match=words):
+        type("Wrong", (Measurement,), {"__module__": __name__, **body()})
+
+
+def test_the_description_says_what_a_class_takes_and_returns() -> None:
+    assert describe(Hits) == {
+        "name": "Hits",
+        "text": "Hits above a threshold.",
+        "inputs": {
+            "events": {
+                "leads": True,
+                "reads": "simulation",
+                "collections": ("hits", "particles"),
+            }
+        },
+        "collections": {
+            "hits": {"type": "SimCalorimeterHit"},
+            "particles": {"type": "MCParticle", "default": "MCParticles"},
+        },
+        "settings": {
+            "threshold": {
+                "type": "float",
+                "unit": "GeV",
+                "text": "smallest energy",
+                "default": "70 keV",
+                "min": 0,
+                "max": "1 GeV",
+            },
+            "layers": {"type": "int", "unit": "1", "default": 40},
+            "label": {"type": "str", "unit": "1"},
+        },
+        "metrics": {"count": {"unit": "1", "text": "hits per event"}},
+    }
+
+
+def test_the_geometry_and_files_are_declared_too() -> None:
+    class Full(Measurement):
+        detector = Geometry()
+        values = Results("mrad", along="theta", min_points=2)
+        worst = Metric(values)
+        plot = Artifact("what was fitted")
+
+        def measure(self):  # type: ignore[no-untyped-def]
+            (self.workdir / "a.txt").write_text(self.detector)
+            return {
+                "worst": max(self.values, key=lambda v: v.value),
+                "plot": self.workdir / "a.txt",
+            }
+
+    found = describe(Full)
+    assert found["reads_geometry"] is True
+    assert found["metrics"] == {"worst": {"unit": "mrad"}}
+    result = Full(detector="CLD", values=[Value(1), Value(3), Value(2)])()
+    assert result.worst == Value(3) and result.plot.read_text() == "CLD"
+    with pytest.raises(TypeError, match="needs at least 2 values of theta, got 1"):
+        Full(detector="CLD", values=[Value(1)])

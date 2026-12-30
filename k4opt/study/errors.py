@@ -63,6 +63,10 @@ class StudyError(ConfigError):
         at = f"{place}: " if place else ""
         super().__init__(f"{at}{message}" + (f"\n    {hint}" if hint else ""))
 
+    def without_place(self) -> str:
+        """The message on one line, for a value that Python code gave."""
+        return self.message + (f"; {self.hint}" if self.hint else "")
+
 
 def short(text: str) -> str:
     """``text`` as far as a message shows it."""
