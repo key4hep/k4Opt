@@ -360,8 +360,8 @@ def _option_text(value: Json, path: str) -> str:
         return "True" if value else "False"
     if isinstance(value, (int, float)):
         return repr(_number(value, path))
-    if isinstance(value, str) and value.strip():
-        return value
+    if isinstance(value, str) and (value.strip() or not value):
+        return value  # an empty text switches the user particle handler off
     if isinstance(value, Mapping):
         raise _fail(path, _NESTED)
     raise _fail(path, f"must be a text, a number or a boolean, got {value!r}")

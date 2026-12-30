@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import math
 import operator
+import re
 from collections.abc import Callable, Mapping, Sequence
 
 _UNITS: dict[str, float] = {
@@ -64,8 +65,15 @@ _OPERATORS: Mapping[type[ast.operator], Callable[[float, float], float]] = {
 }
 
 
+_LEADING_ZEROS = re.compile(r"(?<![\w.])0+(?=\d)")
+
+
 class ExpressionError(ValueError):
     """An expression whose number is not known here: a text, or a name nothing defines."""
+
+
+class UnsupportedError(ExpressionError):
+    """An expression of a form that is not understood here."""
 
 
 def number(expression: str, constants: Callable[[str], Sequence[str]]) -> float:
@@ -78,7 +86,7 @@ def _of_text(
     text: str, constants: Callable[[str], Sequence[str]], known: dict[str, float | None]
 ) -> float:
     try:
-        tree = ast.parse(text.strip().replace("^", "**"), mode="eval")
+        tree = ast.parse(_LEADING_ZEROS.sub("", text.strip()).replace("^", "**"), mode="eval")
         found = float(_of(tree.body, constants, known))
     except ExpressionError:
         raise
@@ -100,13 +108,15 @@ def _of(
         case ast.UnaryOp(op=ast.UAdd() | ast.USub() as op, operand=operand):
             value = _of(operand, constants, known)
             return -value if isinstance(op, ast.USub) else value
+        case ast.BinOp(op=ast.Pow(), right=ast.BinOp(op=ast.Pow())):
+            pass  # DD4hep starts from the left, Python from the right
         case ast.BinOp(left=left, op=op, right=right) if type(op) in _OPERATORS:
             return _OPERATORS[type(op)](_of(left, constants, known), _of(right, constants, known))
         case ast.Call(func=ast.Name(id=name), args=arguments, keywords=[]):
             count, function = _FUNCTIONS.get(name, (-1, abs))
             if len(arguments) == count:
                 return function(*(_of(each, constants, known) for each in arguments))
-    raise ExpressionError(f"{ast.unparse(node)!r} is not understood here")
+    raise UnsupportedError(f"{ast.unparse(node)!r} is not understood here")
 
 
 def _constant(

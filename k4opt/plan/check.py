@@ -22,18 +22,22 @@ from k4opt.ddsim.command import settable_option as settable_in_ddsim
 from k4opt.event_files import EventFile, EventFilesError
 from k4opt.geometry import Catalog, GeometryError, GeometrySource, Parameter, TargetError
 from k4opt.geometry.dimensions import described, read_in
-from k4opt.geometry.numbers import ExpressionError
+from k4opt.geometry.numbers import ExpressionError, UnsupportedError
 from k4opt.hashing import Stat, stat_of
 from k4opt.k4run import K4runError
+from k4opt.k4run.command import EXECUTOR_KEYS
 from k4opt.k4run.command import check_options as check_job
 from k4opt.k4run.command import settable_option as settable_in_k4run
 from k4opt.measurement import Measurement
 from k4opt.measurement.declarations import Collection, Events
 from k4opt.plan.candidate import (
     Candidate,
+    angle_by_pi,
     candidate_of,
+    expression_at,
     geometry_text,
     path_of,
+    quantity,
     reference_of,
     settings_with,
 )
@@ -44,12 +48,17 @@ from k4opt.study.errors import Code, Place, StudyError
 from k4opt.study.reading import List, Map, Raw
 from k4opt.study.samples import Sample
 from k4opt.study.schema import near, shown
-from k4opt.study.values import UNITS, Interval, Value
+from k4opt.study.values import NUMBER, UNITS, Interval, Value, value_of
 
 MANY = 1000
 """How many combinations of values are tried at most; more are noted."""
 
-_QUANTITY = re.compile(rf"\s*(\S+)\s+({'|'.join(map(re.escape, UNITS))})\s*")
+LOOKED_AT = 20_000
+"""How many combinations are looked at to find those that a formula does not exclude."""
+
+_IN_DDSIM = "|".join(unit for unit in UNITS if unit not in (NUMBER, "%"))
+_QUANTITY = re.compile(rf"\s*(\S+)\s+({_IN_DDSIM})\s*")
+_QUANTITY_LIKE = re.compile(r"\s*[-+]?\.?[0-9][0-9.eE+-]*\s*[A-Za-z%]+\s*$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,7 +147,7 @@ def _examples(plan: Plan, names: Iterable[str]) -> Iterator[Mapping[str, Value]]
     domains = {name: domain for level in plan.parameters.levels for name, domain in level.items()}
     wanted = set(names)
     tried = [_tried(domain, name in wanted) for name, domain in domains.items()]
-    for chosen in itertools.product(*tried):
+    for chosen in itertools.islice(itertools.product(*tried), LOOKED_AT):
         values, broken = plan.parameters.values(dict(zip(domains, chosen, strict=True)))
         if not broken:
             yield values
@@ -157,7 +166,7 @@ def _check_variables(plan: Plan) -> None:
 
     def paths() -> Iterator[tuple[str, Place]]:
         geometry = _section(plan.document.data, "geometry")
-        if "use" in geometry:
+        if "use" in geometry and _needs_detector(plan):
             yield str(geometry["use"]), geometry.places["use"]
         for name, stages in _stages(plan).items():
             sample = plan.samples[name]
@@ -232,12 +241,15 @@ def _is_file(text: str, root: Path) -> bool:
 # --- the detector ---------------------------------------------------------------------------------
 
 
-def _detector(plan: Plan) -> tuple[GeometrySource | None, Catalog | None]:
-    given = _section(plan.document.data, "geometry")
-    needed = any(plan.jobs.values()) or any(
+def _needs_detector(plan: Plan) -> bool:
+    return any(plan.jobs.values()) or any(
         each.cls.k4opt.geometry or each.settings.geometry for each in plan.measurements.values()
     )
-    if not needed or "use" not in given:
+
+
+def _detector(plan: Plan) -> tuple[GeometrySource | None, Catalog | None]:
+    given = _section(plan.document.data, "geometry")
+    if not _needs_detector(plan) or "use" not in given:
         return None, None
     try:
         source = GeometrySource(str(given["use"]))
@@ -249,37 +261,50 @@ def _detector(plan: Plan) -> tuple[GeometrySource | None, Catalog | None]:
 def _check_geometry(plan: Plan, catalog: Catalog) -> None:
     """Raise if the detector does not have what the study changes, or not in that unit."""
     given = _section(plan.document.data, "geometry", "with")
-    seen: dict[tuple[str, str, str], str] = {}
+    seen: dict[tuple[str, str, str], tuple[str, bool]] = {}
 
-    def attribute(option: str, place: Place) -> Parameter:
+    def attribute(option: str, place: Place, varied: bool) -> Parameter:
         found = _attribute(catalog, option, place)
         key = (found.file, found.locator, found.attribute)
-        if key in seen:
-            message = f"geometry.{option} is also given as geometry.{seen[key]}"
+        before, was_varied = seen.get(key, (option, not varied))
+        # a parameter may vary what the study gives a value
+        if reference_of(before) != reference_of(option) or varied == was_varied:
+            message = f"geometry.{option} is also given as geometry.{before}"
             raise _error("place-shared", message, place)
-        seen[key] = option
+        seen[key] = option, varied
         return found
 
-    for option, raw in given.items():
-        if isinstance(raw, Map | List):
-            message = f"geometry.{option} takes a value, got {shown(raw)}"
-            raise _error("value-invalid", message, given.places[option])
-        found = attribute(option, given.places[option])
-        _check_dimension(catalog, option, found, geometry_text(raw), given.places[option])
     example = next(_examples(plan, ()), None) or next(_examples(plan, _varied(plan)), {})
     written = candidate_of(plan, example).geometry
+    nominal = {reference_of(option): geometry_text(raw) for option, raw in given.items()}
+    for option, raw in given.items():
+        place = given.places[option]
+        if isinstance(raw, Map | List):
+            message = f"geometry.{option} takes a value, got {shown(raw)}"
+            raise _error("value-invalid", message, place)
+        found, text = attribute(option, place, False), geometry_text(raw)
+        _check_value(catalog, option, found, text, written, raw, place)
+        _check_dimension(catalog, option, found, text, place)
     for name, parameter in plan.parameters.each.items():
         if not parameter.known:
             continue
         now = []
         for target in parameter.targets:
-            if target.kind == "geometry":
-                found = attribute(target.option, target.place)
-                if (text := written.get(reference_of(target.option))) is not None:
-                    _check_dimension(catalog, target.option, found, text, target.place)
-                now.append((target, found.value))
+            if target.kind != "geometry":
+                continue
+            found = attribute(target.option, target.place, True)
+            reference = reference_of(target.option)
+            texts = {expression_at(value, target): value for value in _own(plan, name)}
+            if reference in written:
+                texts.setdefault(written[reference], written[reference])
+            for text, value in texts.items():
+                raw = value if isinstance(value, str) else text
+                _check_value(catalog, target.option, found, text, written, raw, target.place)
+                _check_dimension(catalog, target.option, found, text, target.place)
+            now.append((target, nominal.get(reference, found.value)))
         for target, value in now[1:]:
-            if _comes_to(catalog, value) != _comes_to(catalog, now[0][1]):
+            first = _comes_to(catalog, now[0][1], now[0][0].unit, nominal)
+            if _comes_to(catalog, value, target.unit, nominal) != first:
                 message = f"{name} gives two places one value, and now they differ: "
                 message += f"{now[0][0].option} is {now[0][1]}, {target.option} is {value}"
                 hint = "to keep their relation, give the second a parameter with a formula"
@@ -304,6 +329,43 @@ def _attribute(catalog: Catalog, option: str, place: Place) -> Parameter:
         raise _error("place-invalid", message, place, near(option, there)) from None
 
 
+def _own(plan: Plan, name: str) -> tuple[Value, ...]:
+    """The values that the study gives the parameter ``name``, of a range its ends."""
+    for level in plan.parameters.levels:
+        if name in level:
+            return _tried(level[name], True)
+    value = plan.parameters.each[name].value
+    return () if value is None else (value,)
+
+
+def _check_value(
+    catalog: Catalog,
+    option: str,
+    found: Parameter,
+    text: str,
+    changed: Mapping[str, str],
+    raw: Raw,
+    place: Place,
+) -> None:
+    """Raise if the detector has a number there, and ``text``, written as ``raw``, is none."""
+    try:
+        catalog.number(found.value)
+    except ExpressionError:
+        return
+    try:
+        catalog.number(text, changed)
+    except UnsupportedError:
+        return  # DD4hep may know it
+    except ExpressionError as exc:
+        try:
+            value_of(raw, place)
+        except StudyError as wrong:
+            if not isinstance(raw, str) or _QUANTITY_LIKE.match(raw):
+                raise wrong from None
+        message = f"geometry.{option} is {found.value} in the detector, and {exc}"
+        raise _error("value-invalid", message, place) from None
+
+
 def _check_dimension(
     catalog: Catalog, option: str, found: Parameter, text: str, place: Place
 ) -> None:
@@ -312,20 +374,34 @@ def _check_dimension(
     held, given = catalog.dimension(found.value), catalog.dimension(text)
     if not held or given is None or given == held or not text.strip("+-0. "):
         return
+    if angle_by_pi(text, given, held):
+        return
     message = f"geometry.{option} is {described(held)} in the detector, {found.value}, got {text}"
     if not given:
         message += f", which would be read in {read_in(held)}"
     raise _error("unit-wrong", message, place)
 
 
-def _comes_to(catalog: Catalog, text: str) -> float | str:
+def _comes_to(
+    catalog: Catalog, text: str, unit: str | None, changed: Mapping[str, str]
+) -> float | str:
+    """What ``text`` is, a bare number of ``unit`` if there is one."""
     try:
-        return float(f"{catalog.number(text):.9g}")
+        one = 1.0 if unit is None else catalog.number(expression_at(quantity(unit), None))
+        return float(f"{catalog.number(text, changed) * one:.9g}")
     except ExpressionError:
         return text.strip()
 
 
 # --- options of ddsim and k4run -------------------------------------------------------------------
+
+
+_INSTEAD = {
+    "geometry": "the argument of the job that takes the detector is geometry_option:",
+    "input": "the argument of the job that takes the events is input_option:",
+    "options": "the options file is use:",
+    "directory": "directory: stands beside use:",
+}
 
 
 def _check_options(plan: Plan, candidates: Iterable[Candidate]) -> None:
@@ -346,6 +422,11 @@ def _check_options(plan: Plan, candidates: Iterable[Candidate]) -> None:
                 hint = f"write {found[1]}*{found[2]}"
                 message = f"simulation.{key}: ddsim cannot read {raw}"
                 raise _error("option-refused", message, options.places[key], hint)
+        how = _section(plan.samples[name].reconstruction or Map(), "with")
+        for key in EXECUTOR_KEYS:
+            if key in how:
+                message = f"{key} is a name of k4Opt's own, so no option of the job can have it"
+                raise _error("option-refused", message, how.places[key], _INSTEAD.get(key))
     done = set[str]()
     for candidate in candidates:
         for name, stages in _stages(plan).items():
@@ -378,9 +459,20 @@ def _listed(plan: Plan, sample: Sample) -> list[xrootd.Place]:
     try:
         if sample.source != "generated":
             event_files.checker(f"samples.{sample.name}")({event_files.FILES: written}, ())
-        return event_files.listed(written, lambda path: plan.document.root / path)
+        found = event_files.listed(written, lambda path: plan.document.root / path)
     except (EventFilesError, ProgramError) as exc:
         raise _error("file-missing", str(exc), sample.place) from None
+    real: dict[str, xrootd.Place] = {}
+    for path in found:
+        first = real.setdefault(_real(path), path)
+        if first is not path:
+            message = f"{sample.name} would read one file twice: {first} and {path} are the same"
+            raise _error("events-shared", message, sample.place)
+    return found
+
+
+def _real(path: xrootd.Place) -> str:
+    return path if isinstance(path, str) else os.path.realpath(path)
 
 
 def _generated(sample: Sample, paths: Iterable[xrootd.Place]) -> tuple[InputFile, ...]:
@@ -390,6 +482,8 @@ def _generated(sample: Sample, paths: Iterable[xrootd.Place]) -> tuple[InputFile
     for path in paths:
         if left <= 0:
             break
+        if isinstance(path, Path) and path.is_dir():
+            raise _error("file-missing", f"{path} is a directory", sample.place)
         there = None
         if isinstance(path, Path) and sample.events is not None:
             there = event_files.held(path, sys.maxsize)
@@ -461,7 +555,7 @@ def _read(sample: Sample, files: Sequence[InputFile]) -> dict[str, tuple[float, 
     found: dict[str, tuple[float, float] | None] = {}
     start: float | None = 0
     for file in files:
-        path = str(file.path) if xrootd.is_url(str(file.path)) else os.path.realpath(file.path)
+        path = _real(file.path)
         if low == 0 and high == math.inf:
             found[path] = (0, math.inf)
         elif start is None or (file.events is None and len(files) > 1):
@@ -553,10 +647,9 @@ def _check_collection(
             names = [each for each in there if not each.endswith("Contributions")]
             raise _error("collection-missing", message, place, near(name, names))
         kind = there[name]
-        wanted = collection.type if "::" in collection.type else f"edm4hep::{collection.type}"
-        if kind is not None and kind != wanted:
+        if kind is not None and kind != event_files.podio_type(collection.type):
             message = f"{measured.name} reads {name} as {collection.type}, and in the events of "
-            message += f"{sample.name} it is a {kind.removeprefix('edm4hep::')}"
+            message += f"{sample.name} it is a {kind.replace('edm4hep::', '')}"
             raise _error("collection-missing", message, place)
 
 
@@ -581,6 +674,9 @@ def _check_class(plan: Plan, measured: Measured, catalog: Catalog | None) -> Ite
     errors: list[StudyError] = []
     works = False
     seen = set[str]()
+    ranges = [d for level in plan.parameters.levels for n, d in level.items() if n in names]
+    every = not any(isinstance(domain, Interval) for domain in ranges)
+    every &= math.prod(len(d) for d in ranges if not isinstance(d, Interval)) <= MANY
     for values in itertools.islice(_examples(plan, names), MANY):
         candidate = candidate_of(plan, values)
         try:
@@ -597,8 +693,10 @@ def _check_class(plan: Plan, measured: Measured, catalog: Catalog | None) -> Ite
         except StudyError as exc:
             errors.append(exc)
     if errors and not works:
-        raise errors[0]
-    if errors:
+        if every:
+            raise errors[0]
+        yield f"{measured.name} refuses all candidates that were tried: {errors[0].message}"
+    elif errors:
         yield f"{measured.name} refuses some candidates: {errors[0].message}"
 
 

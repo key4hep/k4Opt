@@ -3,6 +3,7 @@ constants are ``InnerTracker_Barrel_radius_0`` (127 mm) and ``_radius_1`` (400 m
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -54,6 +55,27 @@ class Ratio(Measurement):
 
     def measure(self): ...
 '''
+LINKS = """
+
+class Links(Measurement):
+    links = Collection("Link<Track,MCParticle>", default="L")
+    weights = Collection("float", default="W")
+    events = Events("reconstruction", links, weights)
+    count = Metric("1")
+
+    def measure(self): ...
+"""
+SHARES = """
+
+class Shares(Measurement):
+    events = Events("simulation")
+    angle: float = Setting("rad", default="1 rad")
+    tilt: float = Setting("rad", default="1 rad")
+    share: float = Setting("%", default="1 %")
+    count = Metric("1")
+
+    def measure(self): ...
+"""
 GEOMETRY = f"geometry: {MINI_COMPACT}\n"
 GUN = "samples: {g: {particle: mu-, energy: 10 GeV, theta: 90 deg}}\n"
 R0, R1 = "InnerTracker_Barrel_radius_0", "InnerTracker_Barrel_radius_1"
@@ -179,6 +201,101 @@ def test_a_detector_that_is_not_there(refused: Callable[..., StudyError]) -> Non
     assert error.code == "detector-invalid" and error.place.line == 2
 
 
+def detector(given: str, more: str = "", hits: str = "events: g") -> str:
+    changed = f"geometry: {{use: {MINI_COMPACT}, with: {{{given}}}}}\n"
+    return study(more, hits).replace(GEOMETRY, changed)
+
+
+def scan(values: str, sets: str = f"geometry.{R0}") -> str:
+    return f"parameters: {{r: {{sets: {sets}}}}}\nscan: {{r: {values}}}\n"
+
+
+def search(low: str, high: str, sets: str = f"geometry.{R0}") -> str:
+    return (
+        f"parameters: {{r: {{sets: {sets}}}}}\noptimize:\n"
+        f"  parameters: {{r: {{min: {low}, max: {high}}}}}\n"
+        "  objectives: [{maximize: m.count}]\n  strategy: optuna\n  trials: 5\n"
+    )
+
+
+def test_a_scan_around_a_value_of_the_study(checked: Make, refused) -> None:  # type: ignore[no-untyped-def]
+    found = checked(detector(f"{R0}: 130 mm", scan("[120 mm, 140 mm]")))
+    values = found.plan.parameters.values({"r": _quantity("120 mm")})[0]
+    assert candidate_of(found.plan, {}).geometry == {f"constants.{R0}": "130*mm"}
+    assert candidate_of(found.plan, values).geometry == {f"constants.{R0}": "120*mm"}
+    both = scan("[120 mm, 140 mm]", f"[geometry.{R0}, geometry.{R1}]")
+    checked(detector(f"{R0}: 130 mm, {R1}: 13 cm", both))
+    assert "now they differ" in refused(detector(f"{R0}: 130 mm", both)).message
+
+
+@pytest.mark.parametrize("more", [scan("[0, 5]"), search("0", "5"), search("-5", "0")])
+def test_every_value_of_a_length_needs_a_unit(
+    refused: Callable[..., StudyError], more: str
+) -> None:
+    assert "which would be read in cm" in refused(study(more)).message
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("5 mmm", "is no quantity"),
+        ("10mm", "'10mm' is not how a quantity is written"),
+        ("5*mm+", "'5*mm+' has no value"),
+        ("true", "is 127*mm in the detector, and the constant true is not defined"),
+        ("''", "'' has no value"),
+        ("2*unknown", "the constant unknown is not defined"),
+        ("5 pb", "5 pb is in no unit that a detector or a simulation has"),
+    ],
+)
+def test_a_text_that_is_no_length(refused, text: str, message: str) -> None:  # type: ignore[no-untyped-def]
+    error = refused(detector(f"{R0}: {text}"))
+    assert message in error.message
+    assert error.place is not None and error.place.line == 2
+
+
+def test_an_expression_of_other_constants(checked: Make) -> None:
+    given = f"radius: {{geometry: {R0}}}"
+    found = checked(detector(f"{R1}: 420 mm, {R0}: {R1}/4 + 2*mm", hits=f"events: g, {given}"))
+    [measured] = found.plan.measurements.values()
+    settings = settings_with(measured, candidate_of(found.plan, {}), found.catalog)
+    assert settings["radius"] == "107 mm"
+
+
+def test_a_place_without_a_unit(checked: Make) -> None:
+    both = f"[geometry.{R1}, {{geometry.Study_radius: mm}}]"  # 400*mm and 400
+    checked(study(scan("[380 mm, 42 cm]", both)))
+
+
+def test_angles_and_shares(checked: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    geo = tmp_path / "geo"
+    shutil.copytree(MINI_GEO, geo)
+    compact = geo / MINI_COMPACT
+    more = '<constant name="tilt" value="45*deg"/><constant name="phi" value="pi/8"/>'
+    more += '<constant name="share" value="0.2"/>'
+    text = compact.read_text()
+    compact.write_text(
+        text.replace('<constant name="world_side"', f'{more}<constant name="world_side"')
+    )
+    monkeypatch.setenv("K4GEO", str(geo))
+    with (tmp_path / "m.py").open("a") as file:
+        file.write(SHARES)
+    given = "events: g, angle: {geometry: phi}, tilt: {geometry: tilt}, share: {geometry: share}"
+    written = detector("tilt: pi/4", hits=given)
+    found = checked(written.replace("m.py:Hits", "m.py:Shares"))
+    [measured] = found.plan.measurements.values()
+    settings = settings_with(measured, candidate_of(found.plan, {}), found.catalog)
+    assert settings == {
+        "angle": "0.392699081699 rad",
+        "tilt": "0.785398163397 rad",
+        "share": "20 %",
+    }
+
+
+def test_a_detector_that_nothing_needs(checked: Make, files: Files) -> None:
+    files(a=50)
+    checked("geometry: $NOT_SET_HERE/x.xml\n" + of_files("a.root").replace(GEOMETRY, ""))
+
+
 # --- settings from the detector -------------------------------------------------------------------
 
 
@@ -223,6 +340,24 @@ def test_a_class_that_refuses_some_candidates_is_noted(checked: Make, refused) -
     )
 
 
+def test_a_class_that_refuses_the_ends_of_a_range(checked: Make) -> None:
+    sets = "measurements.m.radius"
+    [note] = checked(study(search("0 mm", "300 mm", sets), "events: g, outer: 0 mm")).notes
+    assert note.startswith("m refuses all candidates that were tried: ")
+    [note] = checked(study(search("0 mm", "300 mm", sets), "events: g, outer: 20 cm")).notes
+    assert note.startswith("m refuses some candidates: ")
+
+
+def test_a_search_with_many_parameters_is_checked_quickly(checked: Make) -> None:
+    more = "parameters:\n  o: {}\n  i: {}\n"
+    more += f"  gap: {{formula: o - i, min: 5 mm, sets: geometry.{R0}}}\n"
+    more += "".join(f"  p{k}: {{sets: simulation.x{k}}}\n" for k in range(22))
+    more += "optimize:\n  objectives: [{maximize: m.count}]\n  strategy: optuna\n  trials: 5\n"
+    more += "  parameters:\n    i: {min: 98 mm, max: 150 mm}\n    o: {min: 100 mm, max: 200 mm}\n"
+    more += "".join(f"    p{k}: {{min: 1, max: 2}}\n" for k in range(22))
+    checked(study(more))
+
+
 # --- files and options ----------------------------------------------------------------------------
 
 
@@ -243,6 +378,27 @@ def test_a_reconstruction_that_is_not_there(checked: Make, refused, tmp_path: Pa
     (tmp_path / "reco.py").touch()
     [note] = checked(text).notes
     assert note.startswith("m: whether the reconstruction of g writes Tracks is not checked")
+
+
+def test_the_options_of_a_reconstruction(checked: Make, refused, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    for name in ("reco.py", "a.xml", "b.xml"):
+        (tmp_path / name).touch()
+
+    def job(given: str) -> str:
+        return study(f"reconstruction: {{use: reco.py, with: {{{given}}}}}\n", cls="Tracks")
+
+    a, b = str(tmp_path / "a.xml"), str(tmp_path / "b.xml")
+    given = "'Pan.Parameters[Settings]': {file: a.xml}, one: {file: b.xml}, more: [{file: b.xml}]"
+    found = candidate_of(checked(job(given)).plan, {}).reconstruction["g"]
+    assert found == {
+        "options": str(tmp_path / "reco.py"),
+        "data": {"one": b},
+        "Pan.Parameters[Settings]": a,
+        "more": (b,),
+    }
+    error = refused(job("geometry: a"))
+    assert error.message.startswith("geometry is a name of k4Opt's own")
+    assert error.hint is not None and "geometry_option:" in error.hint
 
 
 @pytest.mark.parametrize(
@@ -314,6 +470,19 @@ def test_the_collections_of_a_file(checked: Make, refused, files: Files) -> None
     assert error.hint is not None and "Tracks" in error.hint
     error = refused(text.replace("tracks: Track", "tracks: MCParticles"))
     assert error.message.endswith("as Track, and in the events of a it is a MCParticle")
+
+
+def test_associations_and_numbers_of_a_file(checked: Make, files: Files, tmp_path: Path) -> None:
+    files({"L": "podio::Link<edm4hep::Track,edm4hep::MCParticle>", "W": "float"}, a=50)
+    with (tmp_path / "m.py").open("a") as file:
+        file.write(LINKS)
+    assert checked(of_files("a.root", cls="Links")).notes == ()
+
+
+def test_one_file_twice(refused, files: Files, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    files(a=50)
+    (tmp_path / "b.root").symlink_to(tmp_path / "a.root")
+    assert "a would read one file twice" in refused(of_files("'*.root'")).message
 
 
 def test_the_collections_of_a_simulation(checked: Make, refused) -> None:  # type: ignore[no-untyped-def]

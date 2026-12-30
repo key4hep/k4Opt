@@ -5,25 +5,27 @@ from __future__ import annotations
 
 import math
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
-from typing import cast
 
 from k4opt.frozen import Json
 from k4opt.geometry import Catalog
 from k4opt.geometry.dimensions import described
 from k4opt.geometry.numbers import ExpressionError
+from k4opt.k4run.command import is_map_key
 from k4opt.measurement.values import NOWHERE
 from k4opt.plan.parameters import Target
 from k4opt.plan.plan import Measured, Plan
 from k4opt.plan.settings import written
-from k4opt.study.errors import StudyError
+from k4opt.study.errors import Place, StudyError
 from k4opt.study.reading import List, Map, Raw
 from k4opt.study.samples import Sample
 from k4opt.study.values import NUMBER, UNITS, Quantity, Value, value_of
 
+_PI = re.compile(r"\b(two|half)?pi\b")
 _IN_DD4HEP = {NUMBER: "1", "T": "tesla"} | {
     unit: unit for unit in ("mm", "GeV", "ns", "deg", "rad")
 }
@@ -46,8 +48,9 @@ class Candidate:
 def candidate_of(plan: Plan, values: Mapping[str, Value]) -> Candidate:
     """The candidate with ``values``, one for each parameter that has one
     (:meth:`~k4opt.plan.parameters.Parameters.values`)."""
+    options = _options(plan, "geometry")
     geometry = {
-        reference_of(key): geometry_text(raw) for key, raw in _options(plan, "geometry").items()
+        reference_of(key): geometry_text(raw, options.places[key]) for key, raw in options.items()
     }
     samples = dict.fromkeys(point.sample for point in plan.jobs)
     root = plan.document.root
@@ -60,17 +63,17 @@ def candidate_of(plan: Plan, values: Mapping[str, Value]) -> Candidate:
         for target in parameter.targets:
             value = values[name]
             if target.kind == "geometry":
-                geometry[reference_of(target.option)] = _expression(value, target)
+                geometry[reference_of(target.option)] = expression_at(value, target)
             elif target.kind == "measurements":
                 if target.of in settings:
                     settings[target.of][target.option] = written(value)
             else:
                 simulated = target.kind == "simulation"
-                options = simulation if simulated else reconstruction
+                jobs = simulation if simulated else reconstruction
                 for sample in samples if target.of is None else (target.of,):
-                    if sample in options:
-                        options[sample][target.option] = (
-                            _expression(value, target) if simulated else _bare(value, target)
+                    if sample in jobs:
+                        jobs[sample][target.option] = (
+                            expression_at(value, target) if simulated else _bare(value, target)
                         )
     return Candidate(values, geometry, simulation, reconstruction, settings)
 
@@ -81,30 +84,45 @@ def reference_of(option: str) -> str:
     return option if "." in option else f"constants.{option}"
 
 
-def geometry_text(raw: Raw) -> str:
+def geometry_text(raw: Raw, place: Place = NOWHERE) -> str:
     """What a study writes for an attribute of the detector, as the detector is written: ``5 mm``
     is ``5*mm``, and an expression stays as it is."""
     try:
-        value = value_of(raw, NOWHERE)
+        value = value_of(raw, place)
     except StudyError:
         return str(raw)  # 5*mm + 2*gap
-    return str(raw) if isinstance(value, str) else expression(value)
+    return str(raw) if isinstance(value, str) else expression(value, place)
 
 
-def expression(value: Value) -> str:
-    """``value`` as DD4hep reads it, in its base unit: equal quantities have one text."""
+def quantity(unit: str) -> Value:
+    """One ``unit``."""
+    return value_of(f"1 {unit}", NOWHERE) if unit != NUMBER else value_of(1, NOWHERE)
+
+
+def expression(value: Value, place: Place = NOWHERE) -> str:
+    """``value``, written at ``place``, as DD4hep reads it, in its base unit: equal quantities have
+    one text."""
     if isinstance(value, bool):
         return "true" if value else "false"
     if not isinstance(value, Quantity):
         return str(value)
     number = str(_number(value.value))
     if value.unit not in _IN_DD4HEP:
-        raise ValueError(f"{value} is in no unit that a detector or a simulation has")
+        message = f"{value} is in no unit that a detector or a simulation has"
+        raise StudyError("unit-wrong", message, place)
     return number if value.unit == NUMBER else f"{number}*{_IN_DD4HEP[value.unit]}"
 
 
-def _expression(value: Value, target: Target) -> str:
-    return expression(value) if target.unit is None else str(_bare(value, target))
+def expression_at(value: Value, target: Target | None) -> str:
+    """``value`` as DD4hep reads it at ``target``: without its unit, if that names one."""
+    if target is None or target.unit is None:
+        return expression(value, NOWHERE if target is None else target.place)
+    return str(_bare(value, target))
+
+
+def angle_by_pi(text: str, given: Mapping[str, object], held: Mapping[str, object]) -> bool:
+    """Whether ``text``, which is a bare number, gives an angle: ``pi/4``."""
+    return not given and set(held) == {"angle"} and _PI.search(text) is not None
 
 
 def _bare(value: Value, target: Target) -> bool | str | int | float:
@@ -132,10 +150,13 @@ def path_of(written: Raw, root: Path) -> Path:
 
 def _given(options: Mapping[str, Raw], root: Path) -> dict[str, Json]:
     """``options`` as they are passed on: a file by its path."""
-    return {
-        key: str(path_of(raw["file"], root)) if isinstance(raw, Map) else cast(Json, raw)
-        for key, raw in options.items()
-    }
+
+    def given(raw: Raw) -> Json:
+        if isinstance(raw, Map):
+            return str(path_of(raw["file"], root))
+        return tuple(map(given, raw)) if isinstance(raw, List) else raw
+
+    return {key: given(raw) for key, raw in options.items()}
 
 
 def _job(sample: Sample, root: Path) -> dict[str, Json]:
@@ -154,7 +175,7 @@ def _job(sample: Sample, root: Path) -> dict[str, Json]:
             job[key] = str(how[f"{key}_option"])
     options = how.get("with")
     options = options if isinstance(options, Map) else Map()
-    if files := {key: raw for key, raw in options.items() if isinstance(raw, Map)}:
+    if files := {k: r for k, r in options.items() if isinstance(r, Map) and not is_map_key(k)}:
         job["data"] = _given(files, root)
     return job | _given({key: raw for key, raw in options.items() if key not in files}, root)
 
@@ -192,7 +213,8 @@ def _filled(raw: Raw, unit: str, key: str, catalog: Catalog, changed: Mapping[st
     text = changed.get(reference) or catalog.lookup(reference).value
     base = UNITS[unit][0]
     dimension, wanted = catalog.dimension(text), catalog.dimension(_IN_DD4HEP.get(base, ""))
-    if dimension is not None and dimension != wanted:
+    by_pi = angle_by_pi(text, dimension or {}, wanted or {})
+    if dimension is not None and dimension != wanted and not by_pi:
         takes = "a bare number" if base == NUMBER else f"a value in {unit}"
         message = f"{key} takes {takes}, and {name} of the detector is {described(dimension)}"
         raise StudyError("unit-wrong", message, place)
@@ -200,8 +222,12 @@ def _filled(raw: Raw, unit: str, key: str, catalog: Catalog, changed: Mapping[st
         number = catalog.number(text, changed) / catalog.number(_IN_DD4HEP[base])
     except ExpressionError as exc:
         raise StudyError("value-invalid", f"{name} of the detector: {exc}", place) from None
+    if unit == "%":
+        number *= 100
     rounded = float(f"{number:.12g}")  # 60*mm is 6.000000000000001 of 10*mm
     if not math.isclose(rounded, number, rel_tol=1e-9):
         rounded = number
     plain = int(rounded) if rounded.is_integer() and abs(rounded) < 1e15 else rounded
+    if unit == "%":
+        return f"{plain} %"
     return plain if base == NUMBER else f"{plain} {base}"

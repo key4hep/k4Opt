@@ -39,6 +39,8 @@ CONSTANTS = {
         ("180*deg", "rad", math.pi),
         ("tan(45*deg)", "1", 1),
         ("6*mm2", "mm2", 6),
+        ("007 + 100", "1", 107),
+        ("1.05*0.5", "1", 0.525),
     ],
 )
 def test_the_number_of_an_expression(expression: str, unit: str, expected: float) -> None:
@@ -56,6 +58,7 @@ def test_the_number_of_an_expression(expression: str, unit: str, expected: float
         ("loop", "the constant loop is defined by itself"),
         ("readout", "has no value"),
         ("1/0", "has no value"),
+        ("2^3^2", "is not understood here"),
         ("sqrt(-1)", "has no value"),
         ("1e400", "has no value"),
         ("", "has no value"),

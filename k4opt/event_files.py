@@ -310,6 +310,29 @@ def _look(paths: Sequence[str], enough: int) -> Iterator[dict[str, Any]]:
             return
 
 
+_ELEMENT = r"[A-Za-z_]\w*(?:::[A-Za-z_]\w*)?"
+# EDM4hep's associations: podio::Link<From, To> (ReconstructedParticle to MCParticle, say)
+_LINK = re.compile(rf"(?:podio::)?Link<\s*(?P<a>{_ELEMENT})\s*,\s*(?P<b>{_ELEMENT})\s*>")
+# what a collection of plain numbers holds
+_NUMBERS = {"float", "double", "int", "bool"} | {
+    f"{sign}int{bits}_t" for sign in ("", "u") for bits in (8, 16, 32, 64)
+}
+
+
+def is_type(name: str) -> bool:
+    """Whether ``name`` can be the type of the elements of a collection."""
+    return bool(re.fullmatch(_ELEMENT, name) or _LINK.fullmatch(name))
+
+
+def podio_type(name: str) -> str:
+    """The type ``name`` of a collection's elements as podio writes it: ``Track`` is
+    ``edm4hep::Track``, and ``Link<Track,MCParticle>``
+    ``podio::Link<edm4hep::Track,edm4hep::MCParticle>``."""
+    if (link := _LINK.fullmatch(name)) is not None:
+        return f"podio::Link<{podio_type(link['a'])},{podio_type(link['b'])}>"
+    return name if "::" in name or name in _NUMBERS else f"edm4hep::{name}"
+
+
 def type_name(name: Any) -> str:
     """The text of a podio type name, which is a C++ ``string_view`` (not a ``str``) in PyROOT."""
     return name if isinstance(name, str) else str(name.data())[: int(name.size())]
