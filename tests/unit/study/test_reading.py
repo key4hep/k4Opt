@@ -79,6 +79,8 @@ def test_every_key_and_item_knows_where_it_was_written() -> None:
         ("a: [1, 1e-999]\n", "number-invalid", 1, 8),
         ("a: 1e-99999999999999999999\n", "number-invalid", 1, 4),
         (f"a: {'9' * 5000}\n", "number-invalid", 1, 4),
+        (f"{'k' * 900}: 1\n{'k' * 900}: 2\n", "key-duplicate", 2, 1),
+        ('a: "\\uD800"\n', "yaml-invalid", 1, 4),
         ("- a\n", "value-invalid", 1, 1),
         ("", "value-invalid", 1, 1),
     ],
@@ -100,12 +102,13 @@ def test_a_mistake_found_late_names_where_it_began() -> None:
 
 @pytest.mark.parametrize("text", [r'a: "\UFFFFFFFF"', f"%YAML 1.{'9' * 5000}\n---\na: 1"])
 def test_what_the_yaml_library_fails_on_is_refused(text: str) -> None:
-    assert refused(text).code == "yaml-invalid"
+    error = refused(text)
+    assert error.code == "yaml-invalid" and error.place is not None and error.place.line == 1
 
 
 def test_a_key_given_twice_names_the_first() -> None:
     assert str(refused("seed: 1\nseed: 2\n")) == (
-        "study.yaml:2:1: seed is given twice, first at study.yaml:1:1"
+        "study.yaml:2:1: 'seed' is given twice, first at study.yaml:1:1"
     )
 
 

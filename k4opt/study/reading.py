@@ -16,7 +16,7 @@ from typing import Any, cast
 
 import yaml
 
-from k4opt.study.errors import Place, StudyError, short
+from k4opt.study.errors import Place, StudyError, short, shown
 
 type Raw = bool | int | float | str | Map | List | None
 """What a study file holds."""
@@ -70,7 +70,7 @@ class _Loader(yaml.SafeLoader):
         if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None) is not None:
             kind = "anchors (&name) and aliases (*name) are"
         elif getattr(event, "tag", None) is not None:
-            kind = f"the tag {event.tag} is"
+            kind = f"the tag {short(event.tag)} is"
         if kind is not None:
             raise StudyError(
                 "yaml-unsupported",
@@ -121,6 +121,8 @@ def parse(text: str, name: str) -> Map:
         hint = None
         if exc.context and began and mark and began.line != mark.line:
             hint = f"{exc.context}, which began at {_place(name, began)}"
+        if exc.context == "expected a single document in the stream":
+            exc.problem, hint = "a second document begins", "a study file is one document"
         place = _place(name, mark) if mark else None
         raise StudyError("yaml-invalid", f"not YAML: {exc.problem}", place, hint) from exc
     except yaml.reader.ReaderError as exc:
@@ -129,7 +131,8 @@ def parse(text: str, name: str) -> Map:
         character = f"the character U+{ord(text[exc.position]):04X} is not allowed"
         raise StudyError("yaml-invalid", f"not YAML: {character}", place) from exc
     except (ValueError, OverflowError) as exc:  # PyYAML on a character or version that is none
-        raise StudyError("yaml-invalid", f"{name} is not YAML: {exc}") from exc
+        message = "not YAML: a character or number that does not exist"
+        raise StudyError("yaml-invalid", message, _place(name, loader.get_mark())) from exc
     except RecursionError:
         raise StudyError("yaml-invalid", f"{name} is nested too deeply") from None
     if not isinstance(value, Map):
@@ -145,7 +148,7 @@ def _value(node: yaml.Node, file: str) -> Raw:
         for item in node.value:
             items.put(_value(item, file), _place(file, item.start_mark))
         return items
-    text: str = node.value
+    text = _text(node, file)
     match node.tag.removeprefix(_TAG):
         case "null":
             return None
@@ -162,16 +165,19 @@ def _mapping(node: yaml.MappingNode, file: str) -> Map:
         place = _place(file, key.start_mark)
         if not isinstance(key, yaml.ScalarNode):
             raise StudyError("key-invalid", "a key must be a text", place)
-        text: str = key.value
+        text = _text(key, file)
         if key.tag != _TAG + "str":
-            hint = f'quote it: "{text}"' if text else None
-            raise StudyError("key-invalid", f"the key {text or 'before :'} is no text", place, hint)
+            hint = f'quote it: "{short(text)}"' if text else None
+            message = f"the key {short(text) or 'before :'} is no text"
+            raise StudyError("key-invalid", message, place, hint)
         if text == "<<" and key.style is None:
             message = "the merge key << is not used in a study file"
             raise StudyError("yaml-unsupported", message, place, "write the keys themselves")
         if text in result:
             first = result.places[text]
-            raise StudyError("key-duplicate", f"{text} is given twice, first at {first}", place)
+            raise StudyError(
+                "key-duplicate", f"{shown(text)} is given twice, first at {first}", place
+            )
         result.put(text, _value(item, file), place)
     return result
 
@@ -185,3 +191,11 @@ def _number(text: str, whole: bool, place: Place) -> int | float:
     except (ValueError, InvalidOperation):  # more digits than Python reads
         pass
     raise StudyError("number-invalid", f"{short(text)} is beyond the range of numbers", place)
+
+
+def _text(node: yaml.Node, file: str) -> str:
+    text: str = node.value
+    if any("\ud800" <= character <= "\udfff" for character in text):
+        message = "not YAML: half of a pair of characters, which no file can hold"
+        raise StudyError("yaml-invalid", message, _place(file, node.start_mark))
+    return text

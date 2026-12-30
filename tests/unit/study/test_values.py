@@ -120,6 +120,8 @@ def test_a_text_and_a_boolean_stay_what_they_are() -> None:
         ("1 000 mm", "number-invalid", None),
         ("5 fb-1", "number-invalid", None),
         ("5 km", "number-invalid", None),
+        ("5 Mm", "number-invalid", None),
+        ("5 PB", "number-invalid", None),
         ("5 PeV", "number-invalid", None),
         ("5 mm^2", "number-invalid", None),
         ("2026-12-30", "number-invalid", None),
@@ -151,8 +153,8 @@ def test_what_is_no_quantity_is_refused_with_the_right_form(
     [
         ("{min: 1 mm}", "interval-invalid", 1, "has no max"),
         ("{}", "interval-invalid", 1, "has no min"),
-        ("{min: 1 mm, max: 2 mm, steps: 3}", "interval-invalid", 27, "not steps"),
-        ("{min: 1 mm, max: many}", "interval-invalid", 16, "must be a quantity, got many"),
+        ("{min: 1 mm, max: 2 mm, steps: 3}", "interval-invalid", 27, "not 'steps'"),
+        ("{min: 1 mm, max: many}", "interval-invalid", 16, "must be a quantity, got 'many'"),
         ("{min: 1 mm, max: {min: 1, max: 2}}", "interval-invalid", 16, "must be a quantity"),
         ("{min: 1 mm, max: 2mm}", "number-invalid", 16, "2mm"),
         ("{min: 1, max: 2 mm}", "unit-wrong", 13, "min is 1, but max is 2 mm"),
@@ -212,9 +214,10 @@ def test_a_value_in_another_unit_is_refused(written: str, unit: str, code: str, 
 
 
 def test_a_share_without_a_unit_is_not_repaired_by_a_guess() -> None:
-    with pytest.raises(StudyError) as caught:
-        require_unit(value("0.05"), "%", "x", HERE)
-    assert caught.value.hint == "write 0.05 %, or 5 % if it is a share of 1"
+    for written, share in [("0.05", "5 %"), ("0.9999999", "99.99999 %")]:
+        with pytest.raises(StudyError) as caught:
+            require_unit(value(written), "%", "x", HERE)
+        assert caught.value.hint == f"write {written} %, or {share} if it is a share of 1"
 
 
 def test_a_value_in_a_unit_of_the_same_kind_is_taken() -> None:

@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import MAX_EMAX, MAX_PREC, MIN_EMIN, Context, Decimal, InvalidOperation
 from fractions import Fraction
 
@@ -138,8 +138,8 @@ def require_unit(value: Value, unit: str, what: str, place: Place) -> Quantity |
         return value
     if bare:
         hint = f"write {value} {unit}" if isinstance(value, Quantity) else "give both ends a unit"
-        if unit == "%" and isinstance(value, Quantity) and abs(value.value) <= 1:
-            hint = f"write {value} %, or {value.to('%'):g} % if it is a share of 1"
+        if unit == "%" and isinstance(value, Quantity) and 0 < abs(value.value) <= 1:
+            hint = f"write {value} %, or {replace(value, written='%')} if it is a share of 1"
         raise StudyError(
             "unit-missing", f"{what} takes {wanted}, got {value} without a unit", place, hint
         )
@@ -164,7 +164,8 @@ def limit(raw: Raw, unit: str, what: str, place: Place) -> Decimal:
     if isinstance(given, bool | Interval):
         got = str(given).lower() if isinstance(given, bool) else given
         raise StudyError("value-invalid", f"{what} takes one value in {unit}, got {got}", place)
-    message = f"{what} is measured in {unit}, got {short(str(given))}"
+    got = shown(given) if isinstance(given, str) else short(str(given))
+    message = f"{what} is measured in {unit}, got {got}"
     raise StudyError("unit-wrong", message, place, f"write a number, a space and {unit}")
 
 
@@ -177,7 +178,8 @@ def _checked(written: str | int, unit: str, place: Place) -> Quantity:
             return Quantity(number.scaleb(exponent, _EXACT), base, unit)
     except InvalidOperation:  # an exponent beyond what a Decimal holds
         pass
-    raise StudyError("number-invalid", "the number is beyond the range of numbers", place)
+    message = f"{short(str(written))} is beyond the range of numbers"
+    raise StudyError("number-invalid", message, place)
 
 
 def _quantity(text: str, place: Place) -> Quantity:
@@ -210,20 +212,25 @@ def _spelled(unit: str) -> str | None:
     if unit in _SPELLINGS:
         return _SPELLINGS[unit]
     plain = re.sub("^[µμ]", "u", unit)
+    if plain in UNITS:
+        return plain
     same = [u for u in UNITS if u.casefold() == plain.casefold()]
-    return plain if plain in UNITS else same[0] if len(same) == 1 else None
+    # Mm is no slip of the pen for mm, nor PB for pb: another first letter is another size
+    sized = len(plain) > 1 and same and plain[0] in "mMpP" and plain[0] != same[0][0]
+    return same[0] if len(same) == 1 and not sized else None
 
 
 def _interval(raw: Map, place: Place) -> Interval:
     for key in raw:
         if key not in ("min", "max", "step"):
-            message = f"an interval has min, max and step, not {key}"
+            message = f"an interval has min, max and step, not {shown(key)}"
             raise StudyError("interval-invalid", message, raw.places[key])
     ends: dict[str, Quantity] = {}
     for key, item in raw.items():
         value = value_of(item, raw.places[key])
         if not isinstance(value, Quantity):
-            message = f"{key} of an interval must be a quantity, got {short(str(value))}"
+            got = shown(value) if isinstance(value, str) else str(value).lower()
+            message = f"{key} of an interval must be a quantity, got {got}"
             raise StudyError("interval-invalid", message, raw.places[key])
         ends[key] = value
     for key in ("min", "max"):
