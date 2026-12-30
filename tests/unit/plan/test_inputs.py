@@ -844,6 +844,21 @@ def test_the_hint_names_the_axis_that_differs(planned, refused) -> None:  # type
     assert [run["b"] for run in plan.of()] == [["b gamma 1 GeV 90 deg"], ["b gamma 5 GeV 90 deg"]]
 
 
+def test_a_hint_names_the_sample_where_the_vertex_differs(planned, refused) -> None:  # type: ignore[no-untyped-def]
+    samples = gun("prompt", "[1 GeV, 10 GeV]", "90 deg")
+    samples += gun("displaced", "[1 GeV, 10 GeV]", "90 deg", ", vertex: [20 mm, 0 mm, 0 mm]")
+    more = "  n: {use: 'm.py:Alone', with: {events: [prompt, displaced]}}\n"
+    ratio = "  r: {{use: 'm.py:Ratio', with: {{x: m.size, y: {}}}}}\n"
+    error = refused("Alone", "{events: prompt}", samples, more + ratio.format("n.size"))
+    wanted = "{metric: n.size, at: {sample: prompt}}"
+    assert error.hint == f"leave it out: write {wanted}"
+    plan = planned("Alone", "{events: prompt}", samples, more + ratio.format(wanted))
+    assert len(plan.runs["r"]) == 2
+    every = ratio.format("{metric: n.size, every: vertex}")
+    error = refused("Alone", "{events: prompt}", samples, more + every)
+    assert "at: {sample: ...}" in error.hint
+
+
 def test_different_metrics_of_one_measurement_are_combined(planned) -> None:  # type: ignore[no-untyped-def]
     samples = gun("barrel", "10 GeV", "90 deg") + gun("endcap", "10 GeV", "30 deg")
     more = "  t: {use: 'm.py:Total', with: {values: [m.found, m.lost]}}\n"

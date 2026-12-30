@@ -644,8 +644,11 @@ class _Match:
         if axis == self.follower.kind and axis not in keys[0]:
             there = _some(dict.fromkeys(point.sample for point in points))
             return self.follower.error("points-ambiguous", message, f"give one of {there}")
-        there = _some(dict.fromkeys(key.get(axis) for key in keys))
-        hint = f"select one with at: {{{axis}: ...}}; it has {there}"
+        if isinstance(keys[0].get(axis), tuple):  # at: takes no vertex
+            hint = "select one with at: {sample: ...}"
+        else:
+            there = _some(dict.fromkeys(key.get(axis) for key in keys))
+            hint = f"select one with at: {{{axis}: ...}}; it has {there}"
         if any(axis in item.every for item in items) and any(
             axis in dict(p.coordinates) for p in self.lead.points
         ):
@@ -662,8 +665,8 @@ class _Match:
                     f"but no {self.lead.name} goes with it"
                 )
                 hint = "leave it out"
-                if needed := [_key(each) for each in item.points if each in self.used]:
-                    hint += self._only(item, _key(point), needed)
+                if needed := [each for each in item.points if each in self.used]:
+                    hint += self._only(item, point, needed)
                     raise self.follower.error("points-unmatched", message, hint)
                 own = self._nameless(self._named(point), item)
                 some = [self._compared(key, item) for key, _ in self.groups]
@@ -672,14 +675,19 @@ class _Match:
                     hint += f", or write it as {as_} to use it for all"
                 raise self.follower.error("points-unmatched", message, hint)
 
-    def _only(self, item: _Item, unused: Key, needed: list[Key]) -> str:
+    def _only(self, item: _Item, unused: Point, needed: list[Point]) -> str:
         """How ``item`` is written without the point ``unused``, if one axis tells it from all that
         are ``needed``."""
+        keys = [_key(point) for point in needed]
         values = {
-            axis: list(dict.fromkeys(key.get(axis) for key in needed))
-            for axis, value in unused.items()
-            if all(key.get(axis) not in (None, value) for key in needed)
+            axis: list(dict.fromkeys(key.get(axis) for key in keys))
+            for axis, value in _key(unused).items()
+            if not isinstance(value, tuple)  # at: takes no vertex
+            and all(key.get(axis) not in (None, value) for key in keys)
         }
+        if not values and (name := _axis(unused, SAMPLE)):
+            names = dict.fromkeys(_axis(point, SAMPLE) for point in needed)
+            values = {SAMPLE: list(names)} if names.keys().isdisjoint((name, None)) else {}
         if not values:
             return ""
         axis = min(values, key=lambda axis: len(values[axis]))
