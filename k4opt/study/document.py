@@ -72,7 +72,7 @@ def load(study: str | os.PathLike[str]) -> Document:
     if (reference := own.data.get("problem")) is not None:
         problem = files.included(str(reference), own.data.places["problem"], (real,)).data
         problem = _unmarked(_without(problem, NAMES))
-        data = _under(_without(problem, OWN), own, name)
+        data = _under(_without(problem, OWN), own, name, files.removed)
         problem = _options(problem, str(reference), files.taken)
     elif own.empty:
         raise nothing_to_remove(".".join(own.empty[0][0]), own.empty[0][1])
@@ -91,6 +91,8 @@ class _Composed:
 
     data: Map
     empty: list[tuple[Keys, Place]] = field(default_factory=list)
+    included: list[tuple[str, Place, set[str]]] = field(default_factory=list)
+    """The files it names: as it is written, where, and the names of all files read for it."""
 
 
 class _Files:
@@ -100,6 +102,7 @@ class _Files:
         self.root = root
         self.replaced: list[Replaced] = []
         self.taken: set[Place] = set()
+        self.removed: dict[tuple[Place, Keys], Map] = {}
         self._composed: dict[str, _Composed] = {}
 
     def included(self, reference: str, at: Place, chain: tuple[str, ...]) -> _Composed:
@@ -140,14 +143,17 @@ class _Files:
             raise StudyError("include-invalid", message, own.places["problem"])
 
         given: list[Map] = []
+        included: list[tuple[str, Place, set[str]]] = []
         includes = own.get("include")
         places = includes.places if isinstance(includes, List) else [own.places.get("include")]
         for reference, at in zip(
             includes if isinstance(includes, List) else [includes], places, strict=True
         ):
             if reference is not None and at is not None:
-                data = self.included(str(reference), at, (*chain, real)).data
-                given.append(_without(data, (*OWN, *NAMES)))
+                file = self.included(str(reference), at, (*chain, real))
+                given.append(_without(file.data, (*OWN, *NAMES)))
+                names = {str(reference)}.union(*(names for _, _, names in file.included))
+                included.append((str(reference), at, names))
 
         def disagree(keys: Keys, first: Given, second: Given) -> StudyError:
             message = f"{'.'.join(keys)} is also given at {first[1]}"
@@ -155,12 +161,12 @@ class _Files:
             for one, other in ((first, second), (second, first)):
                 if one[0] is None:
                     message = f"{'.'.join(keys)} is removed at {one[1]}, and given here"
-                    hint = f"to leave it out, write null for it in {name}"
+                    hint = f"in {name}, write null to leave it out, or write it out to keep it"
                     return StudyError("include-conflict", message, other[1], hint)
             return StudyError("include-conflict", message, second[1], hint)
 
-        join = _Join(disagree)
-        composed = _Composed(join.over(given, own, STUDY, ()), join.empty)
+        join = _Join(disagree, self.removed)
+        composed = _Composed(join.over(given, own, STUDY, ()), join.empty, included)
         self.replaced += join.replaced
         self.taken |= join.taken
         self._composed[real] = composed
@@ -191,10 +197,15 @@ def _without(data: Map, keys: Container[str]) -> Map:
     return result
 
 
+def _choice(shape: Shape) -> tuple[str, ...]:
+    """The keys that say what an entry is."""
+    return shape.choice if isinstance(shape, Section) else ()
+
+
 def _choices(shape: Shape, entries: Iterable[Raw]) -> set[object]:
     """What ``entries`` say they are (their class, their file, or for a sample its kind of source):
     nothing if none says so."""
-    keys = shape.choice if isinstance(shape, Section) else ()
+    keys = _choice(shape)
     return {
         entry[key] if len(keys) == 1 else key
         for entry in entries
@@ -219,6 +230,9 @@ class _Join:
     it is known what the file decides."""
 
     disagree: Callable[[Keys, Given, Given], StudyError]
+    removed: dict[tuple[Place, Keys], Map]
+    """For ``null`` in the place of a mapping, by where it is written and the keys that lead to it:
+    ``null`` for each of the keys that were there. It does not speak of what another file has."""
     replaced: list[Replaced] = field(default_factory=list)
     empty: list[tuple[Keys, Place]] = field(default_factory=list)
     taken: set[Place] = field(default_factory=set)
@@ -245,15 +259,39 @@ class _Join:
         return result
 
     def _agreed(self, keys: Keys, said: list[Given], shape: Shape | None) -> Raw:
-        if maps := _alike(said, shape):
-            return self.over(maps, Map(), cast(Shape, shape), keys)
+        if maps := _alike(self._spelled_out(keys, said, shape), shape):
+            try:
+                return self.over(maps, Map(), cast(Shape, shape), keys)
+            except StudyError:
+                if isinstance(shape, Section):  # null for it decides all of it at once
+                    self._check(keys, said)
+                raise
         self._check(keys, said)
         return said[-1][0]
 
     def _check(self, keys: Keys, said: list[Given]) -> None:
-        for each in said[1:]:
-            if not _same(said[0][0], each[0]):
-                raise self.disagree(keys, said[0], each)
+        # one that was removed is the first to name, whatever the order of the files
+        one = next((at for at, each in enumerate(said) if each[0] is None), 0)
+        for other, each in enumerate(said):
+            if not _same(said[one][0], each[0]):
+                raise self.disagree(keys, said[min(one, other)], said[max(one, other)])
+
+    def _spelled_out(self, keys: Keys, said: list[Given], shape: Shape | None) -> list[Given]:
+        """``said``, with ``null`` for a mapping that is joined key by key written as ``null`` for
+        each of its keys."""
+        if shape is None or not _joins(shape) or _choice(shape):
+            return said
+        return [(self.removed.get((at, keys)) if old is None else old, at) for old, at in said]
+
+    def _remove(self, keys: Keys, maps: list[Map], shape: Shape | None, at: Place) -> None:
+        """Note what ``null``, written at ``at``, removes of ``maps``, which are joined."""
+        if shape is None or not _joins(shape) or _choice(shape) or not maps:
+            return
+        nulls = self.removed[at, keys] = Map()
+        for key in dict.fromkeys(key for each in maps for key in each):
+            nulls.put(key, None, at)
+            below = [value for each in maps if isinstance(value := each.get(key), Map)]
+            self._remove((*keys, key), below, shape.inner(key), at)
 
     def _decided(
         self,
@@ -266,7 +304,8 @@ class _Join:
     ) -> Raw:
         """``new``, over what the included files say in its place."""
         if isinstance(new, Map) and shape is not None and _joins(shape):
-            maps, kind = _alike(said, shape), _choices(shape, [new])
+            maps = _alike(self._spelled_out(keys, said, shape), shape)
+            kind = _choices(shape, [new])
             if maps and (not kind or _choices(shape, maps) <= kind):
                 return self.over(maps, new, shape, keys)
             if not kind:  # an option more does not say which of the entries it belongs to
@@ -276,6 +315,8 @@ class _Join:
         elif new is None:
             if gone or any(old is not None for old, _ in said):
                 self.taken.add(at)
+                spelled = self._spelled_out(keys, said, shape)
+                self._remove(keys, [old for old, _ in spelled if isinstance(old, Map)], shape, at)
             elif not _sample_option(keys):
                 self.empty.append((keys, at))
         for old, old_at in said:
@@ -337,29 +378,33 @@ def _options(
 _ASK = "to ask another question, include: the file instead of naming it as the problem"
 
 
-def _under(problem: Map, own: _Composed, name: str) -> Map:
+def _under(problem: Map, own: _Composed, name: str, removed: dict[tuple[Place, Keys], Map]) -> Map:
     """What the study ``name`` adds to ``problem``, joined with it; raises for what it changes."""
     study = _without(own.data, NAMES)
+
+    def fixed(keys: Keys, given: Place | None, at: Place) -> StudyError:
+        what = ".".join(keys)
+        if at.file == name:
+            where = f", at {given}" if given else ", which leaves it as it is"
+            message = f"{what} is fixed by the problem{where}"
+            return StudyError("problem-fixed", message, at, _ASK)
+        file, place = next((file, at_) for file, at_, names in own.included if at.file in names)
+        message = f"{at} says {what}, which is fixed by the problem"
+        return StudyError("problem-fixed", message, place, f"leave {file} out of include:")
+
     for key in FIXED:
         if study.get(key) is not None:
-            at = study.places[key]
-            if at.file != name:
-                message = f"{at} says {key}, which is fixed by the problem"
-                hint = f"leave {at.file} out of include:"
-                raise StudyError("problem-fixed", message, own.data.places["include"], hint)
-            given = (
-                f", at {problem.places[key]}" if key in problem else ", which leaves it as it is"
-            )
-            raise StudyError("problem-fixed", f"{key} is fixed by the problem{given}", at, _ASK)
+            raise fixed((key,), problem.places.get(key), study.places[key])
     for ours, theirs in (("scan", "optimize"), ("optimize", "scan")):
         if study.get(ours) is not None and theirs in problem:
-            raise _fixed((theirs,), problem.places[theirs], study.places[ours])
+            raise fixed((theirs,), problem.places[theirs], study.places[ours])
+    entries = _unmarked(study)
     for section in ("samples", "parameters", "measurements"):
-        added, fixed = study.get(section), problem.get(section)
-        if isinstance(added, Map) and isinstance(fixed, Map):
+        added, given = entries.get(section), problem.get(section)
+        if isinstance(added, Map) and isinstance(given, Map):
             for entry in added:
-                if entry in fixed and not _same(added[entry], fixed[entry]):
-                    raise _fixed((section, entry), fixed.places[entry], added.places[entry])
+                if entry in given and not _same(added[entry], given[entry]):
+                    raise fixed((section, entry), given.places[entry], added.places[entry])
     for keys, at in own.empty:
         found: Raw = problem
         place = at
@@ -367,11 +412,6 @@ def _under(problem: Map, own: _Composed, name: str) -> Map:
             if not isinstance(found, Map) or key not in found:
                 raise nothing_to_remove(".".join(keys), at)
             place, found = found.places[key], found[key]
-        raise _fixed(keys, place, at)
-    join = _Join(lambda keys, first, second: _fixed(keys, first[1], second[1]))
+        raise fixed(keys, place, at)
+    join = _Join(lambda keys, first, second: fixed(keys, first[1], second[1]), removed)
     return join.over((problem, study), Map(), STUDY, ())
-
-
-def _fixed(keys: Keys, given: Place, at: Place) -> StudyError:
-    message = f"{'.'.join(keys)} is fixed by the problem, at {given}"
-    return StudyError("problem-fixed", message, at, _ASK)
