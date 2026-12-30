@@ -75,17 +75,26 @@ export function buildOf({ key4hep: { kind, date, label } }: Entry): string {
   return kind === "release" ? `Release ${date}` : kind === "nightly" ? `Nightly ${date}` : label;
 }
 
+const STRATEGIES: Record<string, string> = {
+  optuna: "Optuna",
+  grid: "Grid",
+  scan: "Scan",
+  evaluation: "One evaluation",
+};
+
 /** How the trials of a level are proposed; a strategy of one's own by its class. */
 export const strategiesOf = (entry: Entry) =>
   distinct(
-    entry.levels.map((level) =>
-      level.class !== null ? level.class : level.strategy === "optuna" ? "Optuna" : "Grid",
-    ),
+    entry.levels.map((level) => level.class ?? STRATEGIES[level.strategy] ?? level.strategy),
   );
 
+/** What stands where a study has no plot, such as one of a single trial. */
+export const unplotted = ({ trials }: Entry) => (trials === 0 ? "No results yet" : "No plot");
+
 /** What the plot of a study says, for who does not see it. */
-export function spoken({ preview, trials }: Entry): string {
-  if (preview === null) return "No results yet";
+export function spoken(entry: Entry): string {
+  const { preview, trials } = entry;
+  if (preview === null) return `${unplotted(entry)}: ${count(trials, "trial")}`;
   const { kind, axes, front } = preview;
   const [first, last] = [axes[0], axes.at(-1)];
   const isOfSeveral = kind === "front" || axes.length > 2 || (kind === "strips" && axes.length > 1);
@@ -96,6 +105,7 @@ export function spoken({ preview, trials }: Entry): string {
         ? `${first?.title} and ${last?.title}`
         : last?.title;
   const end = last?.ends?.[last.direction === "maximize" ? 1 : 0];
+  if (last?.direction === null) return `${what}: ${count(trials, "trial")}`; // a scan has no best
   const best =
     front === 0
       ? "none feasible"

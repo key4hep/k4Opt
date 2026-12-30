@@ -1,5 +1,7 @@
 k4opt: 1
 title: How few readout channels does the barrel of the CLD ECAL need to see where a photon went?
+description: The cell size with the fewest readout channels of the barrel that still gives the
+  direction of a 10 GeV photon to 0.5 mrad, found by Optuna in 20 trials.
 include: configurations/cld.yaml
 
 samples:

@@ -10,12 +10,14 @@
 - Measurements in Python, also over several samples and with calibrations of their own.
 - Runs on one machine, on HTCondor and on Slurm, also in a container. A stopped study goes on.
 - A complete record of every result, and `k4opt compare`, which says why two results differ.
+- Results in the browser with [k4Opt Studio](https://k4opt-dashboard.app.cern.ch/), private or published with
+  `k4opt publish`.
 
 ## Next
 
 - **Results of one study used in another**, where everything they depend on is the same.
-- **Studies in the browser** with [k4Opt Studio](https://k4opt-dashboard.app.cern.ch/), and a shared library of studies
-  and measurements in [k4OptHub](https://github.com/key4hep/k4OptHub).
+- **More of a study in Studio:** its map, the effects of its parameters, and the commands to run a candidate again.
+- **A shared library** of studies and measurements in [k4OptHub](https://github.com/key4hep/k4OptHub).
 
 ## Directions
 

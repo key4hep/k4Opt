@@ -1,5 +1,7 @@
 k4opt: 1
 title: How large can the cells be if Pandora is tuned for each size?
+description: The largest cells with which Pandora, tuned by its MIP threshold for each cell size,
+  still finds both photons of 40 % of the neutral pions.
 include: studies/pion_separation.yaml
 scan: null
 

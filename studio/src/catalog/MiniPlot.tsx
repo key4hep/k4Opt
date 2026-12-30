@@ -2,7 +2,7 @@ import { memo, type ReactNode } from "react";
 import { count, exact, number, shownUnit } from "../results/format";
 import type { Entry } from "./entry";
 import { type Axis, type Marks, type Preview, positions } from "./preview";
-import { arrow, spoken } from "./words";
+import { arrow, spoken, unplotted } from "./words";
 
 const percent = (share: number) => `${(share * 100).toFixed(2)}%`;
 /** Where a share of an axis is: a little in from the edges, so that no mark is cut. */
@@ -29,7 +29,7 @@ export const MiniPlot = memo(function MiniPlot({ entry, isBare = false }: Props)
       data-bare={isBare}
     >
       {preview === null ? (
-        <p>No results yet</p>
+        <p>{unplotted(entry)}</p>
       ) : preview.kind === "strips" ? (
         <Strips entry={entry} preview={preview} />
       ) : preview.kind === "dots" ? (
@@ -270,7 +270,9 @@ export function Outcome({ entry, isNamed = false }: { entry: Entry; isNamed?: bo
   const of = isNamed || infeasible > 0 ? String(trials) : count(trials, "trial"); // where it is tight
   return (
     <span className="mini-key">
-      {preview === null && <span>{isNamed ? trials : count(trials, "trial")}</span>}
+      {(preview === null || (front === 0 && infeasible === 0)) && ( // a scan has no best
+        <span>{isNamed ? trials : count(trials, "trial")}</span>
+      )}
       {front > 0 && (
         <span>
           <svg viewBox="-5 -5 10 10" aria-hidden="true">

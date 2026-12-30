@@ -27,6 +27,7 @@ from k4opt.run.compare import as_data, compared, line_of, told
 from k4opt.run.describe import described, offered, offers
 from k4opt.run.files import ignored, named
 from k4opt.run.progress import Progress, confirmed_of, told_of
+from k4opt.run.publish import publish
 from k4opt.run.results import OUTCOMES, TABLE, Line, read_results
 from k4opt.run.running import Told, finished
 from k4opt.run.search import best_of, strategy_of
@@ -119,6 +120,18 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         "parameters a YAML file offers to a study that includes it.",
     )
     parser.add_argument("what", metavar="CLASS|FILE", help="FILE.py:CLASS, or a YAML file")
+    parser.add_argument("--json", action="store_true", help="print it as JSON")
+    parser = command(
+        "publish",
+        cmd_publish,
+        "put studies where k4Opt Studio shows them",
+        "Put the results of studies into a publication, a directory that k4Opt Studio serves as it "
+        "is: each study as a snapshot named by its content, and an entry in the catalog. A study "
+        "published again adds a snapshot if its results changed. Each study needs a title and a "
+        "description.",
+    )
+    parser.add_argument("studies", nargs="+", metavar="DIR", help="the results of a study")
+    parser.add_argument("--to", required=True, metavar="DIR", help="the publication")
     parser.add_argument("--json", action="store_true", help="print it as JSON")
     parser = command(
         "compare",
@@ -410,6 +423,20 @@ def cmd_describe(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     of_class = describe(cls)
     text = json.dumps(of_class, indent=2, ensure_ascii=False) + "\n"
     out.write(text if args.json else described(of_class))
+    return 0
+
+
+def cmd_publish(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    to = Path(args.to).expanduser()
+    done = publish([Path(each).expanduser() for each in args.studies], to)
+    for each in done:
+        if each.warning is not None:
+            print(f"k4opt: warning: {printable(each.warning)}", file=err)
+    if args.json:
+        _print({"published": [{"id": each.id, "snapshot": each.snapshot} for each in done]}, out)
+    else:
+        for each in done:
+            print(f"{each.id}  {printable(str(to / each.snapshot))}", file=out)
     return 0
 
 

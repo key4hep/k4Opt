@@ -88,7 +88,8 @@ def _running(pid: int) -> bool:
     return True
 
 
-def _in_use(path: Path) -> str:
+def holder(path: Path) -> str:
+    """Who the lock ``path`` names, and on this machine whether it still runs."""
     try:
         owner = json.loads(path.read_text(encoding="utf-8"))
         host, pid, started = owner["host"], owner["pid"], owner["started"]
@@ -101,8 +102,12 @@ def _in_use(path: Path) -> str:
                 state = ", which is also the id of this process"
             else:
                 state = ", which is still running" if _running(pid) else ", which no longer runs"
+    return who + state
+
+
+def _in_use(path: Path) -> str:
     return (
-        f"the study is in use: {path} names {who}{state}. Once nothing works on the study any "
+        f"the study is in use: {path} names {holder(path)}. Once nothing works on the study any "
         f"more, remove {path} and start again (the batch jobs the study "
         "still has are then removed before any is submitted)"
     )

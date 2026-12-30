@@ -1,5 +1,6 @@
 k4opt: 1
 title: Energy resolution of the CLD ECAL for photons
+description: How widely the measured energy of photons of 1 to 50 GeV spreads in the CLD ECAL.
 include: configurations/cld.yaml
 
 samples:

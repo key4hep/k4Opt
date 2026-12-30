@@ -8,7 +8,7 @@ runs/cell_size/
 ├── results.jsonl     one line for each candidate, with its values and their keys
 ├── results.json      all of it in one file, for k4Opt Studio and other programs
 ├── proposals.jsonl   in a search: what the strategy proposed, in this order
-├── study.json        the study as it was started, with the content of its files and the list of event files
+├── study.json        the study as it was started: the text of its files, its event files; whether it ended
 ├── problem.json      what k4opt made of it
 ├── launch.json       the environment it was started in; it goes on in the same one
 ├── software/         what is needed to know the software again

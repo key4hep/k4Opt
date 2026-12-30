@@ -122,6 +122,20 @@ k4opt describe [-h] [--json] CLASS|FILE
 | `CLASS\|FILE` | FILE.py:CLASS, or a YAML file |
 | `--json` | print it as JSON |
 
+## `k4opt publish`
+
+Put the results of studies into a publication, a directory that k4Opt Studio serves as it is: each study as a snapshot named by its content, and an entry in the catalog. A study published again adds a snapshot if its results changed. Each study needs a title and a description.
+
+```text
+k4opt publish [-h] --to DIR [--json] DIR [DIR ...]
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `DIR` | the results of a study |
+| `--to DIR` | the publication (required) |
+| `--json` | print it as JSON |
+
 ## `k4opt compare`
 
 Say for each result of two candidates, of one study or of two, which parts of its key are the same and which differ: detector, simulation or reconstruction, events, class or settings, results read, software. A candidate is DIR:N, the directory of a study and its number; DIR alone for a study of one candidate.

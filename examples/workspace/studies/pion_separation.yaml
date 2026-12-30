@@ -1,5 +1,7 @@
 k4opt: 1
 title: How often does Pandora find both photons of a neutral pion in CLD?
+description: Two cell sizes and three MIP thresholds of Pandora, each measured by how often both
+  photons of a 40 GeV neutral pion are found.
 include: configurations/cld.yaml
 
 samples:

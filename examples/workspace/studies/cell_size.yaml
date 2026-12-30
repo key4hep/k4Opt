@@ -1,5 +1,7 @@
 k4opt: 1
 title: How does the size of the ECAL cells change how well CLD sees where a photon went?
+description: Four sizes of the ECAL cells, each measured by how well the showers of 10 GeV photons
+  give their direction.
 include: configurations/cld.yaml
 
 samples:

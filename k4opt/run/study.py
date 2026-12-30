@@ -1,10 +1,10 @@
 """Runs a study: every candidate of a scan, those of a search, or the one of a study that varies
 nothing.
 
-The directory of a study holds ``study.json`` (what was asked for, and what it runs with),
-``results.jsonl`` and ``results.csv`` (:mod:`k4opt.run.results`), ``candidates/``, what was made
-for each of them, and with a search inside each candidate ``inner/``, the same for each of these. A
-study that was stopped goes on where it was: what is finished is not repeated.
+The directory of a study holds ``study.json`` (what was asked for, what it runs with, and whether
+it ended), ``results.jsonl`` and ``results.csv`` (:mod:`k4opt.run.results`), ``candidates/``, what
+was made for each of them, and with a search inside each candidate ``inner/``, the same for each of
+these. A study that was stopped goes on where it was: what is finished is not repeated.
 """
 
 from __future__ import annotations
@@ -160,9 +160,13 @@ def run(
         )
         if not going_on:
             _keep_launch(output)
+        study["ended"] = False
         replace(output / STUDY, json.dumps(study, indent=2, ensure_ascii=False) + "\n")
         try:
-            return running.finish()
+            lines = running.finish()
+            study["ended"] = True  # every candidate measured, and confirmed where it is asked
+            replace(output / STUDY, json.dumps(study, indent=2, ensure_ascii=False) + "\n")
+            return lines
         finally:
             try:
                 write_export(output)
