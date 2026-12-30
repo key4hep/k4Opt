@@ -1,4 +1,5 @@
-"""The commands for studies: ``k4opt explain``, ``check``, ``run``, ``describe`` and ``schema``.
+"""The commands for studies: ``k4opt explain``, ``check``, ``run``, ``describe``, ``publish``,
+``compare``, ``show`` and ``schema``.
 
 Each is a thin wrapper: :mod:`k4opt.study` and :mod:`k4opt.plan` read a study, and
 :mod:`k4opt.run.study` runs it. With ``--json`` a command prints data for other programs, also for
@@ -31,6 +32,7 @@ from k4opt.run.publish import publish
 from k4opt.run.results import OUTCOMES, TABLE, Line, read_results
 from k4opt.run.running import Told, finished
 from k4opt.run.search import best_of, strategy_of
+from k4opt.run.show import candidate_shown, place_of, study_shown, told_candidate, told_study
 from k4opt.run.study import is_study, recorded, refuse_changed, refuse_used, run
 from k4opt.strategy import Strategy
 from k4opt.study import StudyError, json_schema, load
@@ -144,6 +146,16 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
     )
     parser.add_argument("first", metavar="A", help="a candidate: runs/STUDY:N")
     parser.add_argument("second", metavar="B", help="another, of the same study or another")
+    parser.add_argument("--json", action="store_true", help="print it as JSON")
+    parser = command(
+        "show",
+        cmd_show,
+        "a study as it stands, or one of its candidates",
+        "Show a study as it stands: how its candidates ended, the best, what is left to do and "
+        "where its files are. DIR:N shows one candidate: its values, every value it measured, its "
+        "tasks and its files. Reads only the directory of the study; Key4hep is not needed.",
+    )
+    parser.add_argument("what", metavar="DIR|DIR:N", help="the results of a study, or runs/STUDY:N")
     parser.add_argument("--json", action="store_true", help="print it as JSON")
     command(
         "schema",
@@ -453,6 +465,20 @@ def cmd_compare(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         _print(as_data(comparison), out)
     else:
         out.write(told(comparison))
+    return 0
+
+
+def cmd_show(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    _, colon, number = args.what.rpartition(":")
+    one = bool(colon) and number.isdigit()
+    place = place_of(args.what)
+    found = candidate_shown(args.what) if one else study_shown(Path(place).expanduser())
+    if args.json:
+        _print(found, out)
+    elif one:
+        out.write(told_candidate(found, place, color=color(out)))
+    else:
+        out.write(told_study(found, place, color=color(out)))
     return 0
 
 

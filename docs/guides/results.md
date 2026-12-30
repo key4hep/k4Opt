@@ -96,6 +96,49 @@ runs/tuned_cells:2 and runs/tuned_cells/inner/000002:1
 A part is there only if the result depends on it. Titles, the order of the candidates and the machine are in none. Names
 are in none either, except where a class is given them, to tell its samples or its values apart.
 
+## Look at a study in the terminal
+
+`k4opt show` reads the directory of a study and says how it stands. It needs neither Key4hep nor the classes of the
+study, so it also works on a laptop that the directory was copied to, and while the study still runs:
+
+```bash
+k4opt show runs/fewest_channels
+```
+
+```text
+study:      fewest_channels, a search (optuna), started 2026-12-30T15:51:11+00:00
+title:      How few readout channels does the barrel of the CLD ECAL need to see where a photon went?
+candidates: 20 of 20 ended: 12 complete, 8 infeasible
+best:       candidate 17  cell_size=11.0536 mm  readout.channels=1.95476e+07
+again:      candidate 17  readout.channels=1.95476e+07  shower.direction_error=0.4733 ± 0.0040 mrad, 6.7 σ within max 0.5 mrad
+to finish:  nothing
+files:      runs/fewest_channels/results.csv
+            runs/fewest_channels/results.json
+            runs/fewest_channels/candidates
+            runs/fewest_channels/confirm/results.csv
+k4opt show runs/fewest_channels:N shows one of the candidates
+```
+
+`to finish` counts the candidates and confirmations that are still missing; the same `k4opt run` goes on with them. A
+search without `trials` ends when its strategy has nothing more to propose, so how many are left is not known. Failed
+candidates are listed with their numbers, and `running` says which process works on the study now.
+
+`k4opt show runs/fewest_channels:17` shows one candidate:
+
+| Line | Holds |
+| --- | --- |
+| `values`, `outcome` | Its values, how it ended and why. |
+| `objectives`, `limits` | In a search: what decides. |
+| `measured` | Every value with its uncertainty, unit and where it was measured, and each measurement that gave none, with why. |
+| `tasks` | Each simulation, reconstruction and measurement: how it ended, how long it took, or which candidate's it took over. |
+| `inside` | With a search inside each candidate: which of its candidates was the best. |
+| `again` | Its confirmation on new events. |
+| `files` | Its directory, its record `summary.json`, the changed detector and the event files. |
+
+A candidate of a search inside one is named by its directory, `runs/tuned_cells/inner/000002:3`, and a confirmation by
+`runs/fewest_channels/confirm:17`. With `--json`, both print data for your own scripts; paths in it start at the directory
+of the study.
+
 ## Look at it in k4Opt Studio
 
 `results.json` beside the results holds all of a study in one file. Open it in
@@ -175,3 +218,8 @@ The same study file on the same software shoots the same particles again. Two th
   Finish it within that week, or start again on the new build with another `--output`.
 - For an independent check of a result, use another `seed`. A value that was picked because it was the best of many is
   on average a little too good.
+
+To measure one design on its own, for example a candidate that was not the best, or a value you want to try once, copy
+the study file and give each parameter its value with `value:` instead of varying it; leave out `scan` or `optimize`.
+For new events, change `seed`, or `skip` for events read from files, and run the copy with its own `--output`. The best
+candidates of a search are measured again on new events by [`confirm`](search.md#measure-the-best-again).

@@ -150,6 +150,19 @@ k4opt compare [-h] [--json] A B
 | `B` | another, of the same study or another |
 | `--json` | print it as JSON |
 
+## `k4opt show`
+
+Show a study as it stands: how its candidates ended, the best, what is left to do and where its files are. DIR:N shows one candidate: its values, every value it measured, its tasks and its files. Reads only the directory of the study; Key4hep is not needed.
+
+```text
+k4opt show [-h] [--json] DIR|DIR:N
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `DIR\|DIR:N` | the results of a study, or runs/STUDY:N |
+| `--json` | print it as JSON |
+
 ## `k4opt schema`
 
 Print the JSON Schema of a study file. An editor that knows it completes keys and marks mistakes.

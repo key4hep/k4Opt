@@ -88,6 +88,14 @@ def _running(pid: int) -> bool:
     return True
 
 
+def alive(host: object, pid: object) -> bool | None:
+    """Whether the process ``pid`` on ``host`` still runs; ``None`` where that cannot be told:
+    on another machine, or by an id that is not one."""
+    if host != socket.gethostname() or not isinstance(pid, int) or isinstance(pid, bool):
+        return None
+    return pid != os.getpid() and _running(pid)
+
+
 def holder(path: Path) -> str:
     """Who the lock ``path`` names, and on this machine whether it still runs."""
     try:

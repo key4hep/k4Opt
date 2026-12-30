@@ -44,8 +44,9 @@ class Comparison:
     points: Mapping[str, Mapping[str, Any]]
 
 
-def line_of(given: str) -> Line:
-    """The line of the candidate ``given`` as ``DIR`` or ``DIR:N``."""
+def named_line(given: str) -> tuple[Path, int, dict[int, Line]]:
+    """The directory of results that ``given``, ``DIR`` or ``DIR:N``, names, the number of its
+    candidate (the only one for ``DIR``), and the lines of all its candidates."""
     place, colon, number = given.rpartition(":")
     if not colon or not number.isdigit():
         place, number = given, ""
@@ -65,7 +66,14 @@ def line_of(given: str) -> Line:
         number = str(next(iter(lines)))
     if int(number) not in lines:
         raise ConfigError(f"{place} has no candidate {number}")
-    line = lines[int(number)]
+    return directory, int(number), lines
+
+
+def line_of(given: str) -> Line:
+    """The line of the candidate ``given`` as ``DIR`` or ``DIR:N``."""
+    _, number, lines = named_line(given)
+    place = given.rpartition(":")[0] if given.rpartition(":")[2].isdigit() else given
+    line = lines[number]
     if line.get("same_as") in lines:  # proposed again: its results are those of the first
         line = lines[line["same_as"]]
     if not line["measured"]:
@@ -217,4 +225,12 @@ def as_data(comparison: Comparison) -> dict[str, object]:
     }
 
 
-__all__: Sequence[str] = ("Compared", "Comparison", "as_data", "compared", "line_of", "told")
+__all__: Sequence[str] = (
+    "Compared",
+    "Comparison",
+    "as_data",
+    "compared",
+    "line_of",
+    "named_line",
+    "told",
+)

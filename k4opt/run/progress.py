@@ -78,7 +78,7 @@ def line_of(line: Line, *, color: bool = False) -> str:
 def told_of(line: Line) -> str:
     """The values and the objectives of a candidate of a search."""
     values = [f"{printable(name)}={printable(value)}" for name, value in line["values"].items()]
-    goals = [f"{each['name']}={_number(each, each['unit'])}" for each in line["objectives"]]
+    goals = [f"{each['name']}={with_unit(each, each['unit'])}" for each in line["objectives"]]
     return "  ".join((f"candidate {line['candidate']}", *values, *goals))
 
 
@@ -88,9 +88,9 @@ def confirmed_of(line: Line) -> str:
     head = f"candidate {line['candidate']}"
     if line["outcome"] != "complete":
         return f"{head}  {line['outcome']}: {gist(as_given(line['why']))}"
-    goals = [f"{each['name']}={_number(each, each['unit'])}" for each in line["objectives"]]
+    goals = [f"{each['name']}={with_unit(each, each['unit'])}" for each in line["objectives"]]
     for each in line["limits"]:
-        said = f"{each['name']}={_number(each, each['unit'])}"
+        said = f"{each['name']}={with_unit(each, each['unit'])}"
         if (sigmas := each["sigmas"]) is not None:
             side = "beyond" if sigmas > 0 else "within"
             said += f", {abs(sigmas):.1f} σ {side} {each['goal']}"
@@ -100,7 +100,7 @@ def confirmed_of(line: Line) -> str:
 
 def _numbers(line: Line) -> Iterator[tuple[str, str]]:
     """The objectives of ``line``, then its other metrics that have one value."""
-    first = {each["name"]: _number(each, each["unit"]) for each in line.get("objectives", ())}
+    first = {each["name"]: with_unit(each, each["unit"]) for each in line.get("objectives", ())}
     yield from first.items()
     times = Counter(run["measurement"] for run in line["measured"].values())
     for run in line["measured"].values():
@@ -108,10 +108,11 @@ def _numbers(line: Line) -> Iterator[tuple[str, str]]:
             name, value = f"{run['measurement']}.{metric}", found["values"][0]
             single = times[run["measurement"]] == 1 and len(found["values"]) == 1
             if single and name not in first and "value" in value:
-                yield name, _number(value, found["unit"])
+                yield name, with_unit(value, found["unit"])
 
 
-def _number(entry: Mapping[str, Any], unit: str) -> str:
+def with_unit(entry: Mapping[str, Any], unit: str) -> str:
+    """The value of ``entry`` with its uncertainty, to the digits that supports, and ``unit``."""
     text = _rounded(entry["value"], entry.get("uncertainty"))
     return text if unit == "1" else f"{text} {unit}"
 
