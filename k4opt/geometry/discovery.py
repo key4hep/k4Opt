@@ -313,12 +313,12 @@ class Catalog(Sequence[Parameter]):
                 return str(name)
         return None
 
-    def unit_beside(self, parameter: Parameter) -> str | None:
+    def unit_beside(self, parameter: Parameter) -> Parameter | None:
         """The attribute that says the unit of ``parameter`` in its element, ``unit="mm"``."""
         for each in self._parameters:
             beside = (each.file, each.locator) == (parameter.file, parameter.locator)
             if beside and each.attribute in _UNIT_OF.get(parameter.attribute, ("unit",)):
-                return f'{each.attribute}="{each.value}"'
+                return each
         return None
 
     def lookup(self, target: str, file: str | None = None) -> Parameter:

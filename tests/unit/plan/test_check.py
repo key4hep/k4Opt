@@ -296,6 +296,9 @@ def test_a_quantity_beside_a_unit_of_the_detector(
     error = refused(detector("step.value: 2 mm"))
     assert error.code == "unit-wrong" and 'which says unit="mm" beside it' in error.message
     assert not checked(detector("step.value: 2")).notes
+    assert not checked(study(scan("[1 mm, 0.2 cm]", "{geometry.step.value: mm}"))).notes
+    error = refused(study(scan("[1 mm, 0.2 cm]", "{geometry.step.value: cm}")))
+    assert "gets a number in cm" in error.message and "{geometry.step.value: mm}" in str(error.hint)
     [note] = checked(detector("Study_radius: 30 mm")).notes
     assert "is 400 in the detector, without a unit" in note and "in cm" in note
 
@@ -409,6 +412,43 @@ def test_a_formula_that_excludes_the_first_values_of_lists(refused, outer: str) 
     assert "takes a value in mm" in refused(study(more, given)).message
     given = f"events: g, radius: {{geometry: {R1}}}, outer: 300 mm"
     assert "radius must be below outer" in refused(study(more, given)).message
+
+
+@pytest.mark.parametrize("cell", ["[10 mm, 2 mm]", "[2 mm, 10 mm]"])
+def test_a_formula_that_excludes_what_the_class_takes(checked: Make, cell: str) -> None:
+    more = "parameters:\n  window: {sets: measurements.m.radius}\n"
+    more += f"  cell: {{sets: geometry.{R0}}}\n  ratio: {{formula: window / cell, min: 2}}\n"
+    more += f"scan: {{window: [5 mm, 20 mm, 50 mm], cell: {cell}}}\n"
+    [note] = checked(study(more, "events: g, outer: 15 mm")).notes
+    assert note.startswith("m refuses some candidates: ")
+
+
+def test_a_constant_that_two_files_define(
+    checked: Make,
+    refused: Callable[..., StudyError],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    geo = tmp_path / "geo"
+    shutil.copytree(MINI_GEO, geo)
+    monkeypatch.setenv("K4GEO", str(geo))
+    compact = geo / MINI_COMPACT
+    text = compact.read_text()
+    include = compact.with_name("more.xml")
+    more = '<include ref="more.xml"/>\n  <define><constant name="twice" value="3*cm"/>'
+    assert "<define>" in text
+    compact.write_text(text.replace("<define>", more, 1))
+    given = "events: g, radius: {geometry: twice}"
+    for value, message in (("3*cm", ""), ("4*cm", "twice is 3*cm in ")):
+        constant = f'<constant name="twice" value="{value}"/>'
+        include.write_text(f"<lccdd><define>{constant}</define></lccdd>")
+        if message:
+            assert message in refused(study(hits=given)).message
+            continue
+        found = checked(study(hits=given))
+        [measured] = found.plan.measurements.values()
+        settings = settings_with(measured, candidate_of(found.plan, {}), found.catalog)
+        assert settings["radius"] == "30 mm"
 
 
 def test_a_class_that_refuses_the_ends_of_a_range(checked: Make) -> None:

@@ -12,7 +12,7 @@ import os
 import re
 import sys
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
 from random import Random
@@ -24,7 +24,7 @@ from k4opt.ddsim.command import settable_option as settable_in_ddsim
 from k4opt.event_files import EventFile, EventFilesError
 from k4opt.geometry import Catalog, GeometryError, GeometrySource, Parameter, TargetError
 from k4opt.geometry.dimensions import described, read_in
-from k4opt.geometry.numbers import ExpressionError, UnsupportedError
+from k4opt.geometry.numbers import ExpressionError, UnsupportedError, number
 from k4opt.hashing import Stat, stat_of
 from k4opt.k4run import K4runError
 from k4opt.k4run.command import EXECUTOR_KEYS
@@ -43,7 +43,7 @@ from k4opt.plan.candidate import (
     reference_of,
     settings_with,
 )
-from k4opt.plan.parameters import Domain
+from k4opt.plan.parameters import Domain, Target
 from k4opt.plan.plan import MADE_HERE, Measured, Plan, ask, can_ask, files_in, unset
 from k4opt.program import ProgramError
 from k4opt.study.errors import Code, Place, StudyError
@@ -164,7 +164,8 @@ def _examples(plan: Plan, names: Iterable[str]) -> Iterator[Mapping[str, Value]]
         if not broken:
             found += 1
             yield values
-    if found or not any(isinstance(domain, Interval) for domain in domains.values()):
+    lists = not any(isinstance(domain, Interval) for domain in domains.values())
+    if found or (lists and math.prod(map(len, tried)) <= LOOKED_AT and wanted.issuperset(domains)):
         return
     random = Random(0)
     domains = {  # the steps of a range once, not for every try
@@ -298,7 +299,7 @@ def _detector(plan: Plan) -> tuple[GeometrySource | None, Catalog | None]:
 def _check_geometry(plan: Plan, catalog: Catalog) -> list[str]:
     """Raise if the detector does not have what the study changes, or not in that unit. Returns
     what may be wrong."""
-    notes: list[str | None] = []
+    notes: dict[str, str | None] = {}
     given = _section(plan.document.data, "geometry", "with")
     seen: dict[tuple[str, str, str], tuple[str, bool]] = {}
 
@@ -323,7 +324,7 @@ def _check_geometry(plan: Plan, catalog: Catalog) -> list[str]:
             raise _error("value-invalid", message, place)
         found, text = attribute(option, place, False), geometry_text(raw)
         _check_value(catalog, option, found, text, written, raw, place)
-        notes.append(_check_dimension(catalog, option, found, text, written, place))
+        notes[option] = _check_dimension(catalog, option, found, text, written, place)
     for name, parameter in plan.parameters.each.items():
         if not parameter.known:
             continue
@@ -332,6 +333,7 @@ def _check_geometry(plan: Plan, catalog: Catalog) -> list[str]:
             if target.kind != "geometry":
                 continue
             found = attribute(target.option, target.place, True)
+            _check_unit_beside(catalog, target, found)
             reference = reference_of(target.option)
             texts = {expression_at(value, target): value for value in _own(plan, name)}
             if reference in written:
@@ -339,9 +341,8 @@ def _check_geometry(plan: Plan, catalog: Catalog) -> list[str]:
             for text, value in texts.items():
                 raw = value if isinstance(value, str) else text
                 _check_value(catalog, target.option, found, text, written, raw, target.place)
-                notes.append(
-                    _check_dimension(catalog, target.option, found, text, written, target.place)
-                )
+                note = _check_dimension(catalog, target.option, found, text, written, target.place)
+                notes[target.option] = notes.get(target.option) or note
             now.append((target, nominal.get(reference, found.value)))
         for target, value in now[1:]:
             first = _comes_to(catalog, now[0][1], now[0][0].unit, nominal)
@@ -350,7 +351,7 @@ def _check_geometry(plan: Plan, catalog: Catalog) -> list[str]:
                 message += f"{now[0][0].option} is {now[0][1]}, {target.option} is {value}"
                 hint = "to keep their relation, give the second a parameter with a formula"
                 raise _error("place-shared", message, target.place, hint)
-    return [note for note in notes if note is not None]
+    return [note for note in notes.values() if note is not None]
 
 
 def _attribute(catalog: Catalog, option: str, place: Place) -> Parameter:
@@ -435,9 +436,10 @@ def _check_dimension(
     held, given = catalog.dimension(found.value), catalog.dimension(text)
     if held == {} and given and given.keys() != {"angle"}:
         if (unit := catalog.unit_beside(found)) is not None:
-            message = f"geometry.{option} is {found.value} in the detector, which says {unit}"
-            message += f" beside it, so {text} would be multiplied by that unit"
-            raise _error("unit-wrong", message, place, "write a number without a unit")
+            message = f"geometry.{option} is {found.value} in the detector, which says "
+            message += f'{unit.attribute}="{unit.value}" beside it, so {text} would be multiplied '
+            hint = f"write a number without a unit, or for a parameter {{geometry.{option}: "
+            raise _error("unit-wrong", f"{message}by that unit", place, f"{hint}{unit.value}}}")
         if found.value.strip("+-0. "):
             return (
                 f"geometry.{option} is {found.value} in the detector, without a unit, and {text} "
@@ -451,6 +453,18 @@ def _check_dimension(
     if not given:
         message += f", which would be read in {read_in(held)}"
     raise _error("unit-wrong", message, place)
+
+
+def _check_unit_beside(catalog: Catalog, target: Target, found: Parameter) -> None:
+    """Raise if a parameter gives ``found`` a number in another unit than the detector says."""
+    unit = None if target.unit is None else catalog.unit_beside(found)
+    if unit is None or target.unit is None:
+        return
+    if _comes_to(catalog, "1", target.unit, {}) != _comes_to(catalog, f"1*{unit.value}", None, {}):
+        message = f"geometry.{target.option} gets a number in {target.unit}, and the detector says "
+        message += f'{unit.attribute}="{unit.value}" beside it'
+        hint = f"write {{geometry.{target.option}: {unit.value}}}"
+        raise _error("unit-wrong", message, target.place, hint)
 
 
 def _comes_to(
@@ -490,7 +504,7 @@ def _check_options(plan: Plan, candidates: Iterable[Candidate]) -> None:
         options = plan.samples[name].simulation
         for key, raw in options.items():
             if isinstance(raw, str) and (found := _QUANTITY.fullmatch(raw)):
-                hint = f"write {found[1]}*{found[2]}"
+                hint = f"write {found[1]}*{found[2]}" if _known(found[2]) else None
                 message = f"simulation.{key}: ddsim cannot read {raw}"
                 raise _error("option-refused", message, options.places[key], hint)
         how = _section(plan.samples[name].reconstruction or Map(), "with")
@@ -512,6 +526,14 @@ def _check_options(plan: Plan, candidates: Iterable[Candidate]) -> None:
                     check_job(job)
             except (DdsimError, K4runError) as exc:
                 raise _error("option-refused", str(exc), plan.samples[name].place) from None
+
+
+def _known(unit: str) -> bool:
+    """Whether DD4hep, and so ddsim, knows ``unit``."""
+    try:
+        return number(unit, lambda name: ()) > 0
+    except ExpressionError:
+        return False
 
 
 def _stages(plan: Plan) -> dict[str, set[str]]:
@@ -732,7 +754,6 @@ def _check_class(plan: Plan, measured: Measured, catalog: Catalog | None) -> Ite
     class. Raises if it refuses all of them, and says so if it refuses some."""
     if not measured.settings.open:
         return
-    asked = measured.cls.check is not Measurement.check and can_ask(measured)
     names = [
         name
         for name in _varied(plan)
@@ -742,41 +763,61 @@ def _check_class(plan: Plan, measured: Measured, catalog: Catalog | None) -> Ite
             for target in plan.parameters.reached(name)
         )
     ]
-    if next(_examples(plan, names), None) is None:  # a formula excludes the others at one value
-        names = _varied(plan)
-    errors: list[StudyError] = []
-    works = unreadable = False
-    seen = set[str]()
-    ranges = [d for level in plan.parameters.levels for n, d in level.items() if n in names]
-    every = not any(isinstance(domain, Interval) for domain in ranges)
-    every &= math.prod(len(d) for d in ranges if not isinstance(d, Interval)) <= MANY
+    asked = _ask(plan, measured, catalog, names)
+    if not asked.works and asked.excluded:  # by a formula, at the first value of another parameter
+        asked = _ask(plan, measured, catalog, _varied(plan))
+    yield from asked.notes
+    if asked.errors and not asked.works:
+        if asked.every:
+            raise asked.errors[0]
+        yield f"{measured.name} refuses all candidates that were tried: {asked.errors[0].message}"
+    elif asked.errors:
+        yield f"{measured.name} refuses some candidates: {asked.errors[0].message}"
+
+
+@dataclass(slots=True)
+class _Asked:
+    """What a class said of the candidates it was asked about: whether these were ``every`` one that
+    there is, and whether a formula ``excluded`` some."""
+
+    every: bool
+    excluded: bool = False
+    works: bool = False
+    errors: list[StudyError] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+
+def _ask(plan: Plan, measured: Measured, catalog: Catalog | None, names: Sequence[str]) -> _Asked:
+    asks = measured.cls.check is not Measurement.check and can_ask(measured)
+    domains = [d for level in plan.parameters.levels for n, d in level.items() if n in names]
+    combinations = math.prod(len(_tried(domain, True)) for domain in domains)
+    lists = not any(isinstance(domain, Interval) for domain in domains)
+    result = _Asked(every=lists and combinations <= MANY)
+    seen, count = set[str](), 0
     for values in itertools.islice(_examples(plan, names), MANY):
+        count += 1
         candidate = candidate_of(plan, values)
         try:
             try:
                 settings = settings_with(measured, candidate, catalog)
             except StudyError:
-                unreadable = True
+                result.every = True  # the detector does not have it, whatever the candidate
                 raise
             if (text := repr(settings)) in seen:
                 continue
             seen.add(text)
             _convert(measured, settings)
-            if asked:
-                yield from ask(measured, settings)
-            works = True
+            if asks:
+                result.notes += ask(measured, settings)
+            result.works = True
         except TargetError as exc:
             raise _error("place-invalid", str(exc), measured.place) from None
         except StudyError as exc:
             if exc.code == "unit-wrong":
                 raise  # whatever the value
-            errors.append(exc)
-    if errors and not works:
-        if every or unreadable:
-            raise errors[0]
-        yield f"{measured.name} refuses all candidates that were tried: {errors[0].message}"
-    elif errors:
-        yield f"{measured.name} refuses some candidates: {errors[0].message}"
+            result.errors.append(exc)
+    result.excluded = count < min(combinations, MANY)
+    return result
 
 
 def _convert(measured: Measured, settings: Mapping[str, Raw]) -> None:

@@ -199,6 +199,17 @@ def settings_with(
     return found
 
 
+def _held(catalog: Catalog, reference: str, name: str, place: Place) -> str:
+    """The text of ``reference`` in the detector, also of a constant that several files define."""
+    found = {each.value: each.file for each in catalog if each.target == reference}
+    if len(found) > 1:
+        (first, there), (second, elsewhere), *_ = found.items()
+        message = f"{name} is {first} in {there} and {second} in {elsewhere}"
+        hint = "read what uses it, an attribute of the detector"
+        raise StudyError("place-invalid", message, place, hint)
+    return next(iter(found), None) or catalog.lookup(reference).value
+
+
 def _filled(raw: Raw, unit: str, key: str, catalog: Catalog, changed: Mapping[str, str]) -> Raw:
     """``raw`` with the numbers in place of the dimensions of the detector."""
     if isinstance(raw, List):
@@ -210,10 +221,13 @@ def _filled(raw: Raw, unit: str, key: str, catalog: Catalog, changed: Mapping[st
         return raw
     name, place = str(raw["geometry"]), raw.places["geometry"]
     reference = reference_of(name)
-    text = changed.get(reference) or catalog.lookup(reference).value
+    text = changed.get(reference) or _held(catalog, reference, name, place)
     base = UNITS[unit][0]
     if base != NUMBER and not text.strip("+-0. "):
         return f"0 {base}"  # of any unit
+    if base not in _IN_DD4HEP:
+        message = f"{key} takes a value in {unit}, and no dimension of a detector has that unit"
+        raise StudyError("unit-wrong", message, place)
     dimension, wanted = catalog.dimension(text), catalog.dimension(_IN_DD4HEP.get(base, ""))
     by_pi = not dimension and angle_by_pi(catalog, text, changed, wanted or {})
     if dimension is not None and dimension != wanted and not by_pi:
