@@ -27,13 +27,23 @@ pre-commit run --all-files                            # ruff, mypy (strict), cod
 | `tests/fixtures/` | small realistic inputs, such as a mini geometry |
 | `tests/support/` | shared helpers, including fake `ddsim` and `k4run` |
 
-On a Slurm cluster, one integration test compares a CLD study run as jobs with the same study on
-two local workers. It needs an [execution profile](../reference/profiles.md) and a scratch
-directory, and submits about ten jobs (1 h and 4 GB each, two at once):
+On a Slurm or HTCondor cluster, one integration test compares a CLD study run as jobs with the
+same study on two local workers. It needs an [execution profile](../reference/profiles.md) and a
+directory that the machines share, and submits about ten jobs (1 h and 4 GB each, two at once):
 
 ```bash
 K4OPT_SLURM_PROFILE=perlmutter K4OPT_SLURM_DIR=$SCRATCH/k4opt-smoke \
     pytest tests/integration/execution/test_batch_cld.py -m "integration and slurm"
+K4OPT_HTCONDOR_PROFILE=condor K4OPT_HTCONDOR_DIR=/afs/cern.ch/work/u/user/k4opt-smoke \
+    pytest tests/integration/execution/test_batch_cld.py -m "integration and htcondor"
+```
+
+Another reads the first 20 events of a file of simulated events over XRootD, and compares the
+result with that of the same file on disk:
+
+```bash
+K4OPT_XROOTD_FILE=root://eospublic.cern.ch//eos/PATH/events.edm4hep.root \
+    pytest tests/integration/run/test_xrootd.py -m integration
 ```
 
 k4Opt Studio has tests of its own ([k4Opt Studio](studio.md)).
