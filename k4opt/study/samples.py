@@ -71,7 +71,7 @@ def _exact(number: int, unit: str) -> Quantity:
 
 # what a gun does unless a sample says otherwise. It says nothing about which events they are, so
 # that writing it out changes none: these values never change
-_DEFAULTS: Mapping[str, Coordinate] = {
+DEFAULTS: Mapping[str, Coordinate] = {
     "phi": Interval(_exact(0, "deg"), _exact(360, "deg")),
     "vertex": (_exact(0, "mm"), _exact(0, "mm"), _exact(0, "mm")),
 }
@@ -251,7 +251,7 @@ def _gun_points(name: str, given: Map, place: Place, most: int) -> tuple[Point, 
         raise _error("points-many", f"{where} has {count:,} points, at most {most:,}", place, hint)
 
     varied = tuple(axis for axis, values in axes.items() if len(values) > 1)
-    full = {**axes, **{axis: [value] for axis, value in _DEFAULTS.items() if axis not in axes}}
+    full = {**axes, **{axis: [value] for axis, value in DEFAULTS.items() if axis not in axes}}
     points = []
     for values in itertools.product(*full.values()):
         coordinates = dict(zip(full, values, strict=True))
@@ -425,7 +425,7 @@ def identity(sample: Sample, point: Point) -> tuple[str, ...]:
         first = (f"first={sample.skip}",) if sample.skip else ()
         return (stream, *first, *(f"{sample.source}={path}" for path in sample.files))
     written = {
-        axis: _canonical(value) for axis, value in point.coordinates if value != _DEFAULTS.get(axis)
+        axis: _canonical(value) for axis, value in point.coordinates if value != DEFAULTS.get(axis)
     }
     return (stream, *(f"{axis}={written[axis]}" for axis in sorted(written)))
 
@@ -484,7 +484,7 @@ def check_events(samples: Mapping[str, Sample], used: Iterable[Point], blocks: i
 def _which(point: Point) -> str:
     shown = []
     for axis, value in point.coordinates:
-        if value != _DEFAULTS.get(axis):
+        if value != DEFAULTS.get(axis):
             text = f"[{', '.join(map(str, value))}]" if isinstance(value, tuple) else str(value)
             shown.append(f"{axis}: {text}")
     return f"at {', '.join(shown)}"

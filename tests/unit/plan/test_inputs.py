@@ -1,0 +1,544 @@
+"""How often a measurement is made, and on which points."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from k4opt import Bins, Collection, Events, Measurement, Metric, Results, Setting
+from k4opt.plan import Output, Run, outputs_of, runs_of
+from k4opt.study import StudyError, load
+from k4opt.study.reading import Map
+from k4opt.study.samples import samples_of
+from k4opt.study.values import value_of
+
+type Write = Callable[..., Path]
+FULL = "{min: 0 deg, max: 360 deg}"
+
+
+class Alone(Measurement):
+    p = Collection("Track")
+    events = Events("reconstruction", p)
+    size = Metric("mm")
+
+
+class Fit(Measurement):
+    p = Collection("Track")
+    showers = Events("simulation", p, along="energy", min_points=2, min_events=100)
+    calibration = Events("simulation", p, follows=True)
+    term = Metric("%")
+    curve = Metric("%", along="energy")
+
+
+class Compare(Measurement):
+    p = Collection("Track")
+    a = Events("reconstruction", p)
+    b = Events("reconstruction", p, follows=True)
+    difference = Metric("1")
+
+
+class CompareB(Compare):
+    a = Events("reconstruction", Compare.p, follows=True)
+    b = Events("reconstruction", Compare.p)
+
+
+class TwoCalibrations(Measurement):
+    p = Collection("Track")
+    jets = Events("simulation", p, along="energy", min_points=2)
+    em = Events("simulation", p, follows=True)
+    had = Events("simulation", p, along="energy", follows=True)
+    term = Metric("%")
+
+
+class OverTheta(Measurement):
+    p = Collection("Track")
+    s = Events("simulation", p, along="theta")
+    c = Events("simulation", p, follows=True)
+    worst = Metric("%")
+
+
+class Selection(Measurement):
+    p = Collection("ReconstructedParticle")
+    signal = Events("reconstruction", p)
+    backgrounds = Events("reconstruction", p, along="sample", follows=True)
+    significance = Metric("1")
+
+
+class Curve(Measurement):
+    p = Collection("Track")
+    events = Events("reconstruction", p)
+    momentum: Bins = Setting("GeV")
+    efficiency = Metric("%", along="momentum")
+
+
+class Worst(Measurement):
+    values = Results(along="theta")
+    worst = Metric(values)
+
+
+class Ratio(Measurement):
+    x = Results("mm")
+    y = Results("mm", follows=True)
+    ratio = Metric("1")
+
+
+class Count(Measurement):
+    channels = Metric("1")
+
+
+CLASSES = {
+    each.__name__: each
+    for each in (
+        *(Alone, Fit, Compare, CompareB, TwoCalibrations, OverTheta, Selection, Curve),
+        *(Worst, Ratio, Count),
+    )
+}
+
+
+class Planned:
+    """A study's measurements, planned one after another."""
+
+    def __init__(self, study: Path) -> None:
+        document = load(study)
+        self.samples = samples_of(document)
+        self.runs: dict[str, tuple[Run, ...]] = {}
+        self.outputs: dict[str, Output] = {}
+        self.notes: list[str] = []
+        measurements = document.data["measurements"]
+        assert isinstance(measurements, Map)
+        for name, entry in measurements.items():
+            assert isinstance(entry, Map)
+            declared = CLASSES[str(entry["use"]).rpartition(":")[2]].k4opt
+            given = entry.get("with", Map())
+            assert isinstance(given, Map)
+            place = measurements.places[name]
+            runs, notes = runs_of(name, declared, given, place, self.samples, self.outputs)
+            lists = {}
+            if "momentum" in given:
+                lists["momentum"] = (value_of("1 GeV", place), value_of("5 GeV", place))
+            self.outputs |= outputs_of(name, declared, runs, given, self.outputs, lists)
+            self.runs[name] = runs
+            self.notes += notes
+
+    def of(self, name: str = "m") -> list[dict[str, list[str]]]:
+        return [
+            {key: [show(point) for point in points] for key, points in run.inputs.items()}
+            for run in self.runs[name]
+        ]
+
+
+def show(point) -> str:  # type: ignore[no-untyped-def]
+    axes = [str(point.get(axis)) for axis in ("particle", "energy", "theta", "phi")]
+    return " ".join([point.sample, *(x for x in axes if x not in ("None", FULL))])
+
+
+@pytest.fixture
+def planned(workspace: Write) -> Callable[..., Planned]:
+    def plan(cls: str, given: str, samples: str, more: str = "") -> Planned:
+        text = f"seed: 1\nevents_per_point: 1000\nsamples:\n{samples}"
+        text += f"measurements:\n  m: {{use: 'm.py:{cls}', with: {given}}}\n{more}"
+        return Planned(workspace(study=text))
+
+    return plan
+
+
+@pytest.fixture
+def refused(planned: Callable[..., Planned]) -> Callable[..., StudyError]:
+    def refuse(*args: str) -> StudyError:
+        with pytest.raises(StudyError) as caught:
+            planned(*args)
+        return caught.value
+
+    return refuse
+
+
+def gun(name: str, energy: str, theta: str, more: str = "", particle: str = "gamma") -> str:
+    return f"  {name}: {{particle: {particle}, energy: {energy}, theta: {theta}{more}}}\n"
+
+
+CAL = gun("cal", "9 GeV", "90 deg")
+SHOWERS = gun("showers", "[1 GeV, 5 GeV, 10 GeV]", "[90 deg, 40 deg]")
+FIT = "{showers: showers, calibration: {sample: cal, every: energy}}"
+
+# --- the table of what happens --------------------------------------------------------------------
+
+
+def test_one_result_for_each_angle_with_its_own_calibration(planned) -> None:  # type: ignore[no-untyped-def]
+    plan = planned("Fit", FIT, SHOWERS + gun("cal", "20 GeV", "[40 deg, 90 deg]"))
+    assert plan.of() == [
+        {
+            "showers": [f"showers gamma {e} GeV {theta} deg" for e in (1, 5, 10)],
+            "calibration": [f"cal gamma 20 GeV {theta} deg"],
+        }
+        for theta in (90, 40)
+    ]
+    assert [str(run.at) for run in plan.runs["m"]] == ["m[theta: 90 deg]", "m[theta: 40 deg]"]
+    assert plan.notes == ["m: calibration is used for every energy"]
+
+
+def test_a_calibration_at_one_angle_is_not_taken_for_the_other(planned, refused) -> None:  # type: ignore[no-untyped-def]
+    samples = SHOWERS + gun("cal", "20 GeV", "90 deg")
+    error = refused("Fit", FIT, samples)
+    assert error.code == "points-unmatched"
+    assert error.message == "calibration is at theta: 90 deg, showers at 40 deg"
+    assert error.hint == ("if one serves all: calibration: {sample: cal, every: [energy, theta]}")
+    plan = planned("Fit", FIT.replace("energy", "[energy, theta]"), samples)
+    assert [run["calibration"] for run in plan.of()] == [["cal gamma 20 GeV 90 deg"]] * 2
+    assert plan.notes == ["m: calibration is used for every energy and theta"]
+
+
+@pytest.mark.parametrize("energy", ["20 GeV", "5 GeV"])
+def test_a_calibration_at_one_energy_has_to_say_so(refused, energy: str) -> None:  # type: ignore[no-untyped-def]
+    error = refused(
+        "Fit",
+        "{showers: showers, calibration: cal}",
+        SHOWERS + gun("cal", energy, "[90 deg, 40 deg]"),
+    )
+    assert error.code == "points-unmatched"
+    assert (
+        error.message
+        == f"showers combines energy: 1 GeV; 5 GeV; 10 GeV, but calibration has {energy}"
+    )
+    assert error.hint == "if one serves all: calibration: {sample: cal, every: energy}"
+
+
+def test_what_nobody_measures_would_be_simulated_for_nothing(refused) -> None:  # type: ignore[no-untyped-def]
+    error = refused("Fit", FIT, SHOWERS + gun("cal", "20 GeV", "[90 deg, 40 deg, 20 deg]"))
+    assert error.code == "points-unmatched"
+    assert "cal at particle: gamma, energy: 20 GeV, theta: 20 deg is given to" in error.message
+    assert "no showers goes with it" in error.message
+    assert error.hint == "leave it out with at:"
+
+
+def test_a_fit_combines_only_what_was_made_alike(planned, refused) -> None:  # type: ignore[no-untyped-def]
+    low, high = gun("low", "[1 GeV, 2 GeV]", "90 deg"), "[20 GeV, 50 GeV]"
+    cal = gun("cal", "20 GeV", "90 deg", ", stream: c")
+    given = FIT.replace("showers: showers", "showers: [low, high]")
+    assert len(planned("Fit", given, low + gun("high", high, "90 deg") + cal).runs["m"]) == 1
+
+    options = ", simulation: {with: {physics.list: QGSP_BERT}}"
+    error = refused("Fit", given, low + gun("high", high, "90 deg", options) + cal)
+    assert error.code == "points-mixed"
+    assert error.message == (
+        "showers combines low and high, which differ in simulation.physics.list: "
+        "not given, QGSP_BERT"
+    )
+    error = refused(
+        "Fit", given, low + gun("high", "[2 GeV, 9 GeV]", "90 deg", ", stream: h") + cal
+    )
+    assert error.message == "showers has energy: 2 GeV twice, in low and high"
+
+
+def test_an_incomplete_grid_is_fitted_with_what_it_has(planned) -> None:  # type: ignore[no-untyped-def]
+    samples = (
+        gun("a", "[10 GeV, 50 GeV, 100 GeV]", "90 deg")
+        + gun("b", "[5 GeV, 10 GeV]", "20 deg")
+        + gun("cal", "20 GeV", "[90 deg, 20 deg]")
+    )
+    plan = planned("Fit", FIT.replace("showers: showers", "showers: [a, b]"), samples)
+    assert [len(run["showers"]) for run in plan.of()] == [3, 2]
+    assert plan.notes[1] == (
+        "m: showers has not the same values of energy everywhere: "
+        "3 at theta: 90 deg; 2 at theta: 20 deg"
+    )
+
+
+FILES = """\
+  zh_240: {generated: zh_240.hepmc}
+  zh_365: {generated: zh_365.hepmc}
+  ww_240: {generated: ww_240.hepmc}
+  ww_365: {generated: ww_365.hepmc}
+  zz_240: {generated: zz_240.hepmc}
+"""
+
+
+def test_signals_say_at_which_condition_they_are(planned, refused) -> None:  # type: ignore[no-untyped-def]
+    given = "{signal: [zh_240, zh_365], backgrounds: [ww_240, ww_365, zz_240]}"
+    error = refused("Selection", given, FILES)
+    assert error.code == "points-ambiguous"
+    assert error.message == (
+        "signal gets zh_240 and zh_365, which differ only in their name: "
+        "nothing says what of backgrounds belongs to which"
+    )
+    assert error.hint == "say it with at: in the samples, for example at: {sqrt_s: 240 GeV}"
+    at = FILES
+    for energy in ("240", "365"):
+        at = at.replace(f"_{energy}.hepmc", f"_{energy}.hepmc, at: {{sqrt_s: {energy} GeV}}")
+    plan = planned("Selection", given, at)
+    assert plan.of() == [
+        {"signal": ["zh_240"], "backgrounds": ["ww_240", "zz_240"]},
+        {"signal": ["zh_365"], "backgrounds": ["ww_365"]},
+    ]
+    # with one signal nothing is ambiguous, but nothing says that the conditions are the same
+    plan = planned("Selection", "{signal: zh_240, backgrounds: [ww_240, zz_240]}", FILES)
+    assert plan.of() == [{"signal": ["zh_240"], "backgrounds": ["ww_240", "zz_240"]}]
+    assert plan.notes == [
+        "m: nothing says at which conditions ww_240 and zh_240 and zz_240 were made (at:)"
+    ]
+
+
+def test_conditions_may_be_written_in_any_order(planned) -> None:  # type: ignore[no-untyped-def]
+    samples = (
+        "  zh: {generated: zh.hepmc, at: {sqrt_s: 240 GeV, tune: A}}\n"
+        "  ww: {generated: ww.hepmc, at: {tune: A, sqrt_s: 240 GeV}}\n"
+        "  zz: {generated: zz.hepmc, at: {sqrt_s: 0.24 TeV, tune: A}}\n"
+    )
+    plan = planned("Selection", "{signal: zh, backgrounds: [ww, zz]}", samples)
+    assert plan.of() == [{"signal": ["zh"], "backgrounds": ["ww", "zz"]}]
+
+
+@pytest.mark.parametrize("cls", ["Compare", "CompareB"])
+def test_two_reconstructions_of_the_same_events(planned, refused, cls: str) -> None:  # type: ignore[no-untyped-def]
+    new = ", stream: s, reconstruction: {with: {x: 1}}"
+    old = gun("old", "[10 GeV, 50 GeV]", "90 deg", ", stream: s")
+    plan = planned(cls, "{a: old, b: new}", old + gun("new", "[10 GeV, 50 GeV]", "90 deg", new))
+    assert plan.of() == [
+        {"a": [f"old gamma {e} GeV 90 deg"], "b": [f"new gamma {e} GeV 90 deg"]} for e in (10, 50)
+    ]
+    names = ("a", "b") if cls == "Compare" else ("b", "a")
+    assert f"m: {' and '.join(names)} read the same events" in plan.notes
+    assert any("made differently: reconstruction.x" in note for note in plan.notes)
+    more = gun("new", "[10 GeV, 50 GeV, 100 GeV]", "90 deg", new)
+    assert refused(cls, "{a: old, b: new}", old + more).code == "points-unmatched"
+
+
+def test_a_point_is_given_once(refused) -> None:  # type: ignore[no-untyped-def]
+    given = "{signal: zh_240, backgrounds: [ww_240, zz_240, ww_240]}"
+    error = refused("Selection", given, FILES)
+    assert (error.code, error.message) == ("points-mixed", "ww_240 is given twice to backgrounds")
+
+
+# --- harder cases ---------------------------------------------------------------------------------
+
+
+def test_three_axes_and_two_calibrations(planned, refused) -> None:  # type: ignore[no-untyped-def]
+    angles = "[90 deg, 40 deg, 20 deg]"
+    samples = (
+        gun("jet", "[10 GeV, 50 GeV]", angles, ", phi: [0 deg, 90 deg]", "pi-")
+        + gun("em", "20 GeV", angles, "", "e-")
+        + gun("had", "[10 GeV, 50 GeV]", angles, "", "proton")
+    )
+    error = refused("TwoCalibrations", "{jets: jet, em: em, had: had}", samples)
+    assert error.message == f"em is at phi: {FULL}, jets at 0 deg"
+    given = "{jets: jet, em: {sample: em, every: [energy, phi]}, had: {sample: had, every: phi}}"
+    plan = planned("TwoCalibrations", given, samples)
+    assert len(plan.runs["m"]) == 6
+    assert plan.of()[3] == {
+        "jets": ["jet pi- 10 GeV 40 deg 90 deg", "jet pi- 50 GeV 40 deg 90 deg"],
+        "em": ["em e- 20 GeV 40 deg"],
+        "had": ["had proton 10 GeV 40 deg", "had proton 50 GeV 40 deg"],
+    }
+    assert "m: jets is pi-, em is e-" in plan.notes
+    fewer = samples.replace("proton, energy: [10 GeV, 50 GeV]", "proton, energy: 10 GeV")
+    assert refused("TwoCalibrations", given, fewer).message == (
+        "jets combines energy: 10 GeV; 50 GeV, but had has 10 GeV"
+    )
+
+
+def test_combining_an_axis_does_not_hide_it(planned, refused) -> None:  # type: ignore[no-untyped-def]
+    samples = gun("s", "10 GeV", "[90 deg, 20 deg]") + gun("c", "10 GeV", "90 deg", ", stream: c")
+    error = refused("OverTheta", "{s: s, c: c}", samples)
+    assert error.message == "s combines theta: 90 deg; 20 deg, but c has 90 deg"
+    assert len(planned("OverTheta", "{s: s, c: {sample: c, every: theta}}", samples).of()) == 1
+    error = refused("OverTheta", "{s: s, c: {sample: c, every: [theta, thetta]}}", samples)
+    assert (error.message, error.hint) == (
+        "every: thetta is no axis of s or c",
+        "did you mean theta?",
+    )
+
+
+def test_each_particle_goes_with_its_own(planned, refused) -> None:  # type: ignore[no-untyped-def]
+    two = gun("s", "10 GeV", "90 deg", "", "[pi-, proton]")
+    own = two + gun("c", "10 GeV", "90 deg", ", stream: c", "[proton, pi-]")
+    assert planned("Compare", "{a: s, b: c}", own).of() == [
+        {"a": [f"s {x} 10 GeV 90 deg"], "b": [f"c {x} 10 GeV 90 deg"]} for x in ("pi-", "proton")
+    ]
+    one = two + gun("c", "10 GeV", "90 deg", ", stream: c", "pi-")
+    error = refused("Compare", "{a: s, b: c}", one)
+    assert error.hint == "if one serves all: b: {sample: c, every: particle}"
+    assert len(planned("Compare", "{a: s, b: {sample: c, every: particle}}", one).of()) == 2
+
+
+def test_backgrounds_are_whatever_particle(planned) -> None:  # type: ignore[no-untyped-def]
+    samples = (
+        gun("s", "10 GeV", "90 deg", "", "[pi-, proton]")
+        + gun("e", "10 GeV", "90 deg", "", "e-")
+        + gun("k", "10 GeV", "90 deg", "", "kaon-")
+    )
+    plan = planned("Selection", "{signal: s, backgrounds: [e, k]}", samples)
+    assert [run["backgrounds"] for run in plan.of()] == [
+        ["e e- 10 GeV 90 deg", "k kaon- 10 GeV 90 deg"]
+    ] * 2
+
+
+def test_two_ways_to_simulate_share_one_calibration(planned, refused) -> None:  # type: ignore[no-untyped-def]
+    samples = (
+        gun("old", "[1 GeV, 5 GeV]", "90 deg", ", stream: s")
+        + gun("new", "[1 GeV, 5 GeV]", "90 deg", ", stream: s, reconstruction: {with: {x: 1}}")
+        + gun("cal", "[1 GeV, 5 GeV]", "90 deg", ", stream: c")
+    )
+    error = refused("Compare", "{a: [old, new], b: cal}", samples)
+    assert error.code == "points-ambiguous"
+    assert error.hint == "if one serves all: b: {sample: cal, every: sample}"
+    plan = planned("Compare", "{a: [old, new], b: {sample: cal, every: sample}}", samples)
+    assert [run["a"][0].split()[0] for run in plan.of()] == ["old", "old", "new", "new"]
+    assert [dict(run.at.properties)["sample"] for run in plan.runs["m"]] == ["old"] * 2 + [
+        "new"
+    ] * 2
+
+
+def test_at_selects_points(planned, refused) -> None:  # type: ignore[no-untyped-def]
+    samples = SHOWERS + gun("cal", "[20 GeV, 30 GeV]", "[90 deg, 40 deg]")
+    error = refused("Fit", FIT, samples)
+    assert error.code == "points-ambiguous"
+    assert error.message == "calibration has 2 for each showers, one is needed"
+    assert error.hint == "select one with at: {energy: ...}; it has 20 GeV; 30 GeV"
+    given = "{showers: showers, calibration: {sample: cal, at: {energy: 30000 MeV}, every: energy}}"
+    assert planned("Fit", given, samples).of()[0]["calibration"] == ["cal gamma 30 GeV 90 deg"]
+    error = refused("Fit", given.replace("30000 MeV", "40 GeV"), samples)
+    assert (error.message, error.hint) == ("cal has no energy: 40 GeV", "it has 20 GeV; 30 GeV")
+    error = refused("Fit", given.replace("energy: 30000 MeV", "momentum: 1 GeV"), samples)
+    assert error.message == "cal has no momentum"
+
+
+@pytest.mark.parametrize(
+    ("cls", "given", "samples", "message", "hint"),
+    [
+        (
+            "Alone",
+            "{events: muon}",
+            gun("muons", "1 GeV", "90 deg"),
+            "there is no sample muon",
+            "did you mean muons?",
+        ),
+        ("Alone", "{}", gun("muons", "1 GeV", "90 deg"), "m needs events", "a sample: muons"),
+        (
+            "Alone",
+            "{events: 5}",
+            gun("muons", "1 GeV", "90 deg"),
+            "events takes a sample, got 5",
+            None,
+        ),
+        (
+            "Fit",
+            FIT,
+            gun("showers", "1 GeV", "90 deg") + CAL,
+            "showers needs 2 values of energy, and has 1",
+            None,
+        ),
+        (
+            "Fit",
+            FIT,
+            SHOWERS.replace("energy", "momentum") + CAL,
+            "showers is combined along energy, which showers does not have",
+            "write energy: in the sample instead of momentum:",
+        ),
+        (
+            "Fit",
+            FIT,
+            gun("showers", "[1 GeV, {min: 2 GeV, max: 3 GeV}]", "90 deg") + CAL,
+            "showers is combined along energy, so each point needs one value; "
+            "showers has {min: 2 GeV, max: 3 GeV}",
+            None,
+        ),
+        (
+            "Fit",
+            FIT,
+            gun("showers", "[1 GeV, 2 GeV]", "90 deg", ", events_per_point: 50") + CAL,
+            "showers needs 100 events per point, showers has 50",
+            None,
+        ),
+        (
+            "Compare",
+            "{a: {sample: x, every: theta}, b: x}",
+            gun("x", "1 GeV", "90 deg"),
+            "a leads, so every: has no meaning for it",
+            None,
+        ),
+    ],
+)
+def test_what_cannot_be_measured(refused, cls, given, samples, message, hint) -> None:  # type: ignore[no-untyped-def]
+    error = refused(cls, given, samples)
+    assert (error.message, error.hint) == (message, hint)
+
+
+# --- results of other measurements ----------------------------------------------------------------
+
+THETAS = gun("s", "[1 GeV, 5 GeV]", "[90 deg, 40 deg, 20 deg]", "", "mu-")
+
+
+def test_a_metric_has_the_points_of_its_measurement(planned) -> None:  # type: ignore[no-untyped-def]
+    more = "  worst: {use: 'm.py:Worst', with: {values: m.size}}\n"
+    plan = planned("Alone", "{events: s}", THETAS, more)
+    assert len(plan.outputs["m.size"].points) == 6
+    assert [str(run.at) for run in plan.runs["worst"]] == [
+        "worst[energy: 1 GeV]",
+        "worst[energy: 5 GeV]",
+    ]
+    assert plan.outputs["worst.worst"].unit == "mm"
+
+
+def test_a_curve_has_a_point_for_each_entry(planned) -> None:  # type: ignore[no-untyped-def]
+    plan = planned("Fit", FIT, SHOWERS + gun("cal", "20 GeV", "[90 deg, 40 deg]"))
+    points = plan.outputs["m.curve"].points
+    assert [str(point) for point in points[:2]] == [
+        "m.curve[theta: 90 deg, energy: 1 GeV]",
+        "m.curve[theta: 90 deg, energy: 5 GeV]",
+    ]
+    assert len(points) == 6
+    given = "{events: s, momentum: [1 GeV, 5 GeV, 9 GeV]}"
+    curve = planned("Curve", given, gun("s", "5 GeV", "[90 deg, 20 deg]"))
+    assert len(curve.outputs["m.efficiency"].points) == 4
+
+
+def test_a_curve_cannot_have_an_axis_of_its_events(refused) -> None:  # type: ignore[no-untyped-def]
+    given = "{events: s, momentum: [1 GeV, 5 GeV, 9 GeV]}"
+    samples = gun("s", "5 GeV", "90 deg").replace("energy", "momentum")
+    error = refused("Curve", given, samples)
+    assert error.message == "m.efficiency is a curve along momentum, which its events have too"
+
+
+def test_results_are_matched_like_events(planned, refused) -> None:  # type: ignore[no-untyped-def]
+    two = gun("old", "[1 GeV, 5 GeV]", "90 deg", ", stream: s") + gun(
+        "new", "[1 GeV, 5 GeV]", "90 deg", ", stream: s, reconstruction: {with: {x: 1}}"
+    )
+    more = (
+        "  n: {use: 'm.py:Alone', with: {events: [new, old]}}\n"
+        "  r: {use: 'm.py:Ratio', with: {x: m.size, y: n.size}}\n"
+    )
+    plan = planned("Alone", "{events: [old, new]}", two, more)
+    pairs = [
+        [dict(run.inputs[name][0].properties)["sample"] for name in ("x", "y")]
+        for run in plan.runs["r"]
+    ]
+    assert pairs == [["old", "old"]] * 2 + [["new", "new"]] * 2
+    one = (
+        "  r: {use: 'm.py:Ratio', with: {x: {metric: m.size, at: {sample: new}}, "
+        "y: {metric: m.size, at: {sample: old}}}}\n"
+    )
+    error = refused("Alone", "{events: [old, new]}", two, one)
+    assert error.message == "y is at sample: old, x at new"
+    both = one.replace("sample: old}}", "sample: old}, every: sample}")
+    assert len(planned("Alone", "{events: [old, new]}", two, both).runs["r"]) == 2
+
+
+def test_results_have_the_unit_that_is_read(refused, planned) -> None:  # type: ignore[no-untyped-def]
+    ratio = "  r: {use: 'm.py:Ratio', with: {x: m.significance, y: m.significance}}\n"
+    samples = gun("s", "1 GeV", "90 deg") + gun("b", "1 GeV", "90 deg", "", "e-")
+    error = refused("Selection", "{signal: s, backgrounds: b}", samples, ratio)
+    assert (error.code, error.message) == ("unit-wrong", "x takes results in mm, got 1")
+
+
+def test_a_measurement_without_inputs_is_made_once(planned) -> None:  # type: ignore[no-untyped-def]
+    plan = planned("Count", "{}", gun("s", "1 GeV", "90 deg"))
+    assert plan.runs["m"] == (Run(plan.runs["m"][0].at, {}),)
+    assert [str(point) for point in plan.outputs["m.channels"].points] == ["m.channels"]
+
+
+def test_many_points_are_matched_quickly(planned) -> None:  # type: ignore[no-untyped-def]
+    many = "{min: 1 GeV, max: 100 GeV, step: 1 GeV}"
+    angles = "{min: 10 deg, max: 170 deg, step: 2 deg}"
+    samples = gun("a", many, angles) + gun("b", many, angles, ", stream: b")
+    assert len(planned("Compare", "{a: a, b: b}", samples).runs["m"]) == 8100

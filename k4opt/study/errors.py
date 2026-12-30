@@ -32,6 +32,12 @@ Code = Literal[
     "points-many",
     "option-refused",  # an option of ddsim or k4run that k4Opt sets, or cannot allow
     "events-shared",  # two samples that ask for the same events, and do not say so
+    "events-few",  # fewer events than the class needs
+    "input-invalid",  # something else than the class takes
+    "reference-unknown",  # a sample, a metric or a point that does not exist
+    "points-ambiguous",  # several points where one is needed
+    "points-mixed",  # points that cannot be combined
+    "points-unmatched",  # an input without the points that go with the leading one
 ]
 """The kinds of mistake, by names that stay the same when a message is worded better."""
 
