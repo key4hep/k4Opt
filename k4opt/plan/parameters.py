@@ -9,15 +9,16 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
+from decimal import Context
 from typing import Literal, cast, get_args
 
 from k4opt.plan.formula import Formula, FormulaError, formula_of
 from k4opt.study.document import Document
 from k4opt.study.errors import Code, Place, StudyError
 from k4opt.study.reading import List, Map, Raw
-from k4opt.study.samples import BEAM, Sample, check_free
+from k4opt.study.samples import BEAM, check_free
 from k4opt.study.schema import near, shown
-from k4opt.study.values import NUMBER, Interval, Quantity, Value, value_of
+from k4opt.study.values import NUMBER, UNITS, Interval, Quantity, Value, value_of
 
 type Domain = tuple[Value, ...] | Interval
 """What a parameter is varied over: these values, or all in an interval, with or without a step."""
@@ -25,6 +26,8 @@ type Domain = tuple[Value, ...] | Interval
 type Kind = Literal["geometry", "simulation", "reconstruction", "measurements"]
 
 _KINDS = get_args(Kind.__value__)
+_COMPARED = Context(prec=20)
+"""What a formula gives is compared with fewer digits than it is computed with."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,9 +73,10 @@ class Parameter:
     def beyond(self, value: Value) -> str | None:
         """The limit that ``value`` does not keep, in words."""
         if isinstance(value, Quantity):
-            if self.min is not None and value.value < self.min.value:
+            number = _COMPARED.plus(value.value)
+            if self.min is not None and number < _COMPARED.plus(self.min.value):
                 return f"below its min, {self.min}"
-            if self.max is not None and value.value > self.max.value:
+            if self.max is not None and number > _COMPARED.plus(self.max.value):
                 return f"above its max, {self.max}"
         return None
 
@@ -110,8 +114,8 @@ class Parameters:
         return values, broken
 
 
-def parameters_of(document: Document, samples: Mapping[str, Sample]) -> Parameters:
-    """The parameters of ``document``, whose samples are ``samples``."""
+def parameters_of(document: Document) -> Parameters:
+    """The parameters of ``document``."""
     data = document.data
     given = _section(data, "parameters")
     blocks = _blocks(data)
@@ -201,6 +205,7 @@ class _Reading:
         self.given, self.blocks = given, blocks
         self.domains = {name: domain for level in levels for name, domain in level.items()}
         self.done: dict[str, Parameter] = {}
+        self.unsure = set[str]()  # those without a value, a limit or a unit: nothing says which
         self.formulas: dict[str, Formula] = {}
         for name, entry in given.items():
             text = _section(given, name).get("formula")
@@ -255,12 +260,15 @@ class _Reading:
             message = f"max of {name}, {high}, is below its min, {low}"
             raise _error("value-outside", message, given["max"][1])
         used = [self.done[each] for each in formula.names] if formula else []
+        targets = tuple(_targets(name, entry, unit, written))
+        if name not in self.unsure:
+            _check_units(name, targets, unit, written, formula is not None)
         parameter = Parameter(
             name=name,
             place=place,
             title=str(entry.get("title", name)),
             unit=unit,
-            targets=tuple(_targets(name, entry, unit is not None and written != NUMBER)),
+            targets=targets,
             min=low,
             max=high,
             value=ends.get("value"),
@@ -295,7 +303,7 @@ class _Reading:
         """The base unit of ``name``, and the first unit it is written in."""
         found = list(self._values(name, given))
         found += [each for key, each in given.items() if key != "value"]
-        if formula is not None:
+        if formula is not None and not self.unsure.intersection(formula.names):
             units = {}
             for used in formula.names:
                 if (unit := self.done[used].unit) is None:
@@ -309,17 +317,22 @@ class _Reading:
                     raise _error("unit-wrong", f"{name} {of} by its formula, got {value}", at)
             return unit, unit
         if not found:
+            self.unsure.add(name)
             return NUMBER, NUMBER
         first = found[0][0]
         for value, at in found:
             if _kind(value) != _kind(first):
                 message = f"{name} is {_kind(first)} in one place, and {_kind(value)} here"
-                raise _error("unit-wrong", f"{message}: {_plain(value)}", at)
+                seen = {each.written for each, _ in found if isinstance(each, Quantity)}
+                bare = isinstance(value, Quantity) and value.written == NUMBER
+                other = next(iter(seen - {NUMBER}), None)
+                hint = f"write {value} {other}" if bare and other else None
+                raise _error("unit-wrong", f"{message}: {_plain(value)}", at, hint)
         return (first.unit, first.written) if isinstance(first, Quantity) else (None, NUMBER)
 
     def _check_formula(self, name: str, formula: Formula, entry: Map, varied: bool) -> None:
         if not formula.names:
-            hint = f"value: {formula.text}"
+            hint = "write what it comes to as value:"
             message = f"the formula of {name} uses no parameter"
             raise _error("formula-invalid", message, formula.place, hint)
         if "value" in entry:
@@ -366,7 +379,7 @@ def _plain(value: Value) -> str:
 # --- where they go --------------------------------------------------------------------------------
 
 
-def _targets(name: str, entry: Map, has_unit: bool) -> Iterator[Target]:
+def _targets(name: str, entry: Map, of_unit: str | None, written: str) -> Iterator[Target]:
     if "sets" not in entry:
         return
     raw, at = entry["sets"], entry.places["sets"]
@@ -377,11 +390,28 @@ def _targets(name: str, entry: Map, has_unit: bool) -> Iterator[Target]:
             else [(str(item), None, place)]
         ):
             target = _target(name, text, unit, where)
+            has_unit = of_unit is not None and written != NUMBER
             if target.kind == "reconstruction" and unit is None and has_unit:
                 message = f"{text} takes a bare number, so say in which unit"
-                hint = f"sets: {{{_quoted(text)}: mm}}, with the unit that the algorithm expects"
+                hint = f"sets: {{{_quoted(text)}: {written}}}, if the algorithm expects {written}"
                 raise _error("unit-missing", message, where, hint)
             yield target
+
+
+def _check_units(
+    name: str, targets: tuple[Target, ...], unit: str | None, written: str, formula: bool
+) -> None:
+    """Raise for a place that is given ``name`` in a unit it cannot be converted to."""
+    for target in targets:
+        if target.unit is None:
+            continue
+        base = UNITS[target.unit][0]
+        bare = target.unit == "%" and written == NUMBER and not formula
+        if (unit == base and not bare) or {unit, base} == {"deg", "rad"}:
+            continue
+        what = "has no unit" if unit == NUMBER else f"is in {unit}" if unit else "is no quantity"
+        message = f"{target} is given in {target.unit}, and {name} {what}"
+        raise _error("unit-wrong", message, target.place)
 
 
 def _target(name: str, text: str, unit: str | None, place: Place) -> Target:
@@ -453,12 +483,12 @@ def _check_places(data: Map, each: Mapping[str, Parameter]) -> None:
                     raise _error("place-shared", message, target.place)
             seen.append((target, name))
             options = _options(data, target)
-            if known and not parameter.varied and target.option in options:
+            if known and not parameter.moves and target.option in options:
                 message = f"{target} is given here, and by the parameter {name}"
                 at = options.places[target.option]
                 raise _error("place-shared", message, at, "give it once")
     for target, name in seen:
-        if not each[name].moves or target.of is not None or target.kind == "geometry":
+        if target.of is not None or target.kind == "geometry" or not _is_known(each[name], each):
             continue
         for sample in samples:
             own = _section(samples, sample, target.kind)
@@ -468,11 +498,8 @@ def _check_places(data: Map, each: Mapping[str, Parameter]) -> None:
                     at = _section(own, "with").places[option]
                     raise _error("place-shared", f"{message}, which sets {target} itself", at)
             for other, owner in seen:
-                if (
-                    other.of == sample
-                    and other.kind == target.kind
-                    and target.option == other.option
-                ):
+                same = other.of == sample and other.kind == target.kind
+                if same and _overlap(target.option, other.option) and _is_known(each[owner], each):
                     raise _error("place-shared", f"{message}, where {owner} sets it", other.place)
             use = own.get("use")
             if use is not None and use != _section(data, target.kind).get("use"):
@@ -508,6 +535,8 @@ def _check_problem(problem: Map, each: Mapping[str, Parameter]) -> None:
                 message = f"{target} belongs to the problem"
             elif target.kind == "simulation":
                 message = f"{target} changes the samples of the problem"
+                hint = f"for a sample of the study itself: samples.NAME.{target}"
+                raise _error("problem-fixed", message, target.place, hint)
             elif any(_overlap(target.option, key) for key in _options(problem, target)):
                 message = f"{target} is fixed by the problem"
             elif not parameter.moves:

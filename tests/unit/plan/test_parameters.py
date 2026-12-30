@@ -12,7 +12,6 @@ from k4opt.plan import Parameters, parameters_of
 from k4opt.plan.formula import formula_of
 from k4opt.study import StudyError, load
 from k4opt.study.errors import Place
-from k4opt.study.samples import samples_of
 from k4opt.study.values import Interval, value_of
 from tests.unit.study.conftest import WORKSPACE
 
@@ -27,7 +26,7 @@ samples:
 
 def read(study: Path) -> Parameters:
     document = load(study)
-    return parameters_of(document, samples_of(document))
+    return parameters_of(document)
 
 
 @pytest.fixture
@@ -143,7 +142,7 @@ def test_what_no_formula_has(text: str, message: str) -> None:
             "parameters: {a: {sets: geometry.a, min: 0}}\nscan: {a: [1 mm]}",
             "unit-wrong",
             "a is in mm in one place, and without a unit here: 0",
-            None,
+            "write 0 mm",
         ),
         (
             "parameters: {a: {sets: geometry.a, min: 5 mm}}\nscan: {a: [4 mm, 6 mm]}",
@@ -223,7 +222,7 @@ def test_what_no_formula_has(text: str, message: str) -> None:
             "parameters: {a: {sets: reconstruction.D.P}}\nscan: {a: [1 mm]}",
             "unit-missing",
             "reconstruction.D.P takes a bare number, so say in which unit",
-            "sets: {reconstruction.D.P: mm}, with the unit that the algorithm expects",
+            "sets: {reconstruction.D.P: mm}, if the algorithm expects mm",
         ),
         (
             "parameters: {a: {}}\nscan: {a: [1 mm]}",
@@ -271,7 +270,7 @@ def test_what_no_formula_has(text: str, message: str) -> None:
             "parameters: {a: {formula: 3 mm, sets: geometry.a}}",
             "formula-invalid",
             "the formula of a uses no parameter",
-            "value: 3 mm",
+            "write what it comes to as value:",
         ),
         (
             "parameters: {a: {}, b: {formula: 2 * a, sets: geometry.b}}\nscan: {b: [1 mm]}",
@@ -297,6 +296,42 @@ def test_what_no_formula_has(text: str, message: str) -> None:
             "value-outside",
             "b is 2 mm, below its min, 5 mm",
             None,
+        ),
+        (
+            "parameters: {a: {sets: {reconstruction.D.P: deg}}}\nscan: {a: [1 mm]}",
+            "unit-wrong",
+            "reconstruction.D.P is given in deg, and a is in mm",
+            None,
+        ),
+        (
+            "parameters: {a: {sets: {reconstruction.D.P: mm}}}\nscan: {a: [1, 2]}",
+            "unit-wrong",
+            "reconstruction.D.P is given in mm, and a has no unit",
+            None,
+        ),
+        (
+            "parameters: {a: {sets: {reconstruction.D.P: mm}}}\nscan: {a: [x, y]}",
+            "unit-wrong",
+            "reconstruction.D.P is given in mm, and a is no quantity",
+            None,
+        ),
+        (
+            "parameters: {a: {sets: {reconstruction.D.P: '%'}}}\nscan: {a: [0.1, 0.2]}",
+            "unit-wrong",
+            "reconstruction.D.P is given in %, and a has no unit",
+            None,
+        ),
+        (
+            "parameters: {a: {value: 1 mm}, b: {formula: 2 * a, sets: {reconstruction.D.P: GeV}}}",
+            "unit-wrong",
+            "reconstruction.D.P is given in GeV, and b is in mm",
+            None,
+        ),
+        (
+            "parameters: {lambda: {}, b: {formula: 2 * lambda, sets: geometry.b}}",
+            "formula-invalid",
+            "lambda means something else in a formula",
+            "give the parameter another name",
         ),
         (
             "parameters: {sqrt: {sets: geometry.a}}",
@@ -432,3 +467,59 @@ def test_many_values_are_exact(parameters: Read) -> None:
     domain = found.levels[0]["a"]
     assert isinstance(domain, tuple)
     assert [value.value for value in domain][3] == Decimal("0.3")  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize(
+    "unused",
+    [
+        "r1: {sets: geometry.r1}, r2: {formula: r1 + 11 mm, sets: geometry.r2}",
+        "r1: {min: 1 mm}, gap: {}, r2: {formula: r1 + gap, sets: geometry.r2}",
+        "r1: {}, r2: {formula: 2 * r1, min: 10 mm, sets: {reconstruction.D.P: mm}}",
+        "r1: {}, r2: {formula: r1 + 1 mm}, r3: {formula: r2 + 1 mm, sets: geometry.r3}",
+    ],
+)
+def test_what_a_study_does_not_use_needs_no_unit(parameters: Read, unused: str) -> None:
+    text = f"parameters: {{cell: {{sets: geometry.cell}}, {unused}}}\nscan: {{cell: [5 mm]}}\n"
+    assert values(parameters(text), cell="5 mm") == {"cell": "5 mm"}
+
+
+@pytest.mark.parametrize("n", [3, 6, 7, 9, 11, 13])
+def test_rounding_puts_no_candidate_beyond_its_limit(parameters: Read, n: int) -> None:
+    text = f"""parameters:
+  total: {{value: 10 mm, sets: geometry.t}}
+  layer: {{formula: total / {n}}}
+  depth: {{formula: {n} * layer, min: 10 mm, max: 10 mm, sets: geometry.d}}
+  rest: {{formula: total - {n} * layer, min: 0 mm, max: 0 mm, sets: geometry.r}}
+  root: {{formula: sqrt({n}) * sqrt({n}) * total, max: {10 * n} mm, sets: geometry.s}}
+"""
+    assert values(parameters(text))["rest"] == "0 mm"
+
+
+def test_a_formula_replaces_a_value_as_a_varied_parameter_does(parameters: Read) -> None:
+    text = """parameters: {noise: {}, cut: {formula: 5 * noise, sets: measurements.m.threshold}}
+scan: {noise: [1 keV, 2 keV]}
+"""
+    assert values(parameters(text), noise="2 keV") == {"noise": "2 keV", "cut": "10 keV"}
+
+
+def test_a_formula_may_take_several_lines(parameters: Read) -> None:
+    text = """parameters:
+  a: {value: 1 mm}
+  b:
+    sets: geometry.b
+    formula: |
+      a
+      + 2 mm
+"""
+    assert values(parameters(text))["b"] == "3 mm"
+
+
+def test_only_a_parameter_with_a_value_stands_in_the_way(refused, parameters: Read) -> None:  # type: ignore[no-untyped-def]
+    text = """parameters:
+  t: {sets: 'reconstruction.D.P[x]'}
+  u: {sets: samples.s.reconstruction.D.P}
+scan: {t: [1, 2]}
+"""
+    parameters(text)
+    error = refused(text.replace("D.P}", "D.P, value: 3}"))
+    assert error.message == "t does not reach the sample s, where u sets it"

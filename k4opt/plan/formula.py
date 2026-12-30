@@ -7,6 +7,7 @@ values, so that a sum of a length and an angle is an error when the study is rea
 from __future__ import annotations
 
 import ast
+import keyword
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -25,6 +26,8 @@ _NUMBER = re.compile(
     rf"(?<![\w.])({NUMBER_PATTERN.removeprefix('[-+]?')})(\s+(?:{_UNIT})(?![\w%])|\s*[A-Za-zµμ°%]\w*)?"
 )
 _CONTEXT = Context(prec=28)
+_NOTHING = Decimal("1e-20")
+"""The share of two numbers below which their difference comes from rounding only."""
 
 
 class FormulaError(ValueError):
@@ -95,10 +98,10 @@ class Formula:
                 return self._value(inner, values).sqrt()
             case ast.BinOp(left, op, right):
                 a, b = self._value(left, values), self._value(right, values)
-                if isinstance(op, ast.Add):
-                    return a + b
-                if isinstance(op, ast.Sub):
-                    return a - b
+                if isinstance(op, ast.Add | ast.Sub):
+                    result = a + b if isinstance(op, ast.Add) else a - b
+                    rounded = abs(result) < _NOTHING * max(abs(a), abs(b))
+                    return Decimal(0) if rounded else result
                 return a * b if isinstance(op, ast.Mult) else a / b
         raise AssertionError(node)
 
@@ -123,8 +126,13 @@ def formula_of(text: str, place: Place) -> Formula:
         return f" {_HELD}{len(held) - 1} "
 
     try:
-        tree = ast.parse(_NUMBER.sub(hold, text).strip(), mode="eval").body
+        tree = ast.parse(" ".join(_NUMBER.sub(hold, text).split()), mode="eval").body
     except (SyntaxError, ValueError):
+        if word := next(filter(keyword.iskeyword, re.findall(r"\w+", text)), None):
+            message = f"{word} means something else in a formula"
+            raise StudyError(
+                "formula-invalid", message, place, "give the parameter another name"
+            ) from None
         raise _refused(f"cannot read {shown(text)}", place) from None
     names: dict[str, None] = {}
     _check(tree, names, held, place)
