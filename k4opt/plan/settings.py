@@ -12,6 +12,7 @@ from typing import Any, get_args, get_origin
 from k4opt.measurement.base import Declared
 from k4opt.measurement.declarations import NEEDED, Input, SettingPart
 from k4opt.measurement.values import NOWHERE, Bins, raw_of
+from k4opt.measurement.values import Interval as Span
 from k4opt.plan.parameters import Parameter, Parameters, Target
 from k4opt.study.errors import Code, Place, StudyError
 from k4opt.study.reading import List, Map, Raw
@@ -163,7 +164,7 @@ def _reference(
         if key not in ("file", "geometry"):
             message = f"{part.name} is a setting: it takes a value, no {key}"
             raise _error("input-invalid", message, raw.places[key])
-    if "file" in raw and kind in (float, int, bool, Bins):
+    if "file" in raw and kind in (float, int, bool, Bins, Span):
         raise _error("input-invalid", f"{part.name} takes no file", raw.places["file"])
     if "file" in raw:
         return str(root / os.path.expandvars(str(raw["file"])))

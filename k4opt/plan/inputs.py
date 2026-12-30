@@ -10,14 +10,17 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from decimal import Decimal
 
 from k4opt.measurement.base import Declared
 from k4opt.measurement.declarations import Events, Input, Metric, Results
+from k4opt.measurement.values import NOWHERE
+from k4opt.plan.parameters import Parameters, Target
 from k4opt.study.errors import Code, Place, StudyError
 from k4opt.study.reading import List, Map, Raw
 from k4opt.study.samples import DEFAULTS, Coordinate, Point, Sample, identity
 from k4opt.study.schema import near, shown
-from k4opt.study.values import UNITS, Interval, value_of
+from k4opt.study.values import NUMBER, UNITS, Interval, Quantity, Value, value_of
 
 SAMPLE = "sample"
 """The axis of an input that combines everything at the same conditions, such as backgrounds."""
@@ -85,10 +88,11 @@ def runs_of(
     place: Place,
     samples: Mapping[str, Sample],
     outputs: Mapping[str, Output],
+    parameters: Parameters,
 ) -> tuple[tuple[Run, ...], tuple[str, ...]]:
     """How often the measurement ``name``, written at ``place``, is made of its inputs ``given``
     (its ``with:``), and notes on what a reader may not expect. ``outputs`` holds the metrics of
-    the measurements before it."""
+    the measurements before it, and ``parameters`` what they change in the samples."""
     if not declared.inputs:
         return (Run(Point(name, ()), {}),), ()
     inputs = {}
@@ -105,6 +109,7 @@ def runs_of(
     groups = _groups(lead)
     matches = {key: _Match(lead, groups, follower) for key, follower in inputs.items()}
     varied = _varied([key for key, _ in groups])
+    made = _made(samples, parameters)
     runs = []
     for shared, points in groups:
         got = {
@@ -113,12 +118,12 @@ def runs_of(
         }
         for key, combined in got.items():
             follower = lead if key == lead.name else inputs[key]
-            _check_combined(follower, combined, samples, shared if len(groups) > 1 else {})
+            _check_combined(follower, combined, made, shared if len(groups) > 1 else {})
         at = _place_of(name, lead, shared, points, varied)
         runs.append(Run(at, {key: tuple(got[key]) for key in declared.inputs}))
     for match in matches.values():
         match.check_all_used()
-    notes = [*_notes(lead, list(inputs.values()), samples), *_sizes(declared, runs)]
+    notes = [*_notes(lead, list(inputs.values()), samples, made), *_sizes(declared, runs)]
     return tuple(runs), tuple(f"{name}: {note}" for note in notes)
 
 
@@ -381,7 +386,7 @@ def _groups(lead: _Given) -> list[tuple[Key, list[Point]]]:
 
 
 def _check_combined(
-    given: _Given, group: list[Point], samples: Mapping[str, Sample], shared: Key
+    given: _Given, group: list[Point], made: Mapping[str, _Made], shared: Key
 ) -> None:
     """Points that are combined along an axis differ in it, and in nothing else."""
     part, along = given.part, given.part.along
@@ -408,7 +413,7 @@ def _check_combined(
         return
     names = list(dict.fromkeys(point.sample for point in group))
     for name in names[1:]:
-        if found := _difference(samples[names[0]], samples[name], part):
+        if found := _difference(made[names[0]], made[name], part):
             key, one, other = found
             message = (
                 f"{given.name} combines {names[0]} and {name}, which differ in {key}: "
@@ -432,28 +437,80 @@ def _check_samples(given: _Given, group: list[Point]) -> None:
             raise given.error("points-mixed", message, "give each sample once")
 
 
-def _difference(one: Sample, other: Sample, part: Events[object]) -> tuple[str, str, str] | None:
+@dataclass(frozen=True, slots=True)
+class _Made:
+    """How the events of a sample are made: its source, and by stage each option with what it means
+    and how a message shows it."""
+
+    source: str
+    options: Mapping[str, Mapping[str, tuple[object, str]]]
+
+
+_NOT_GIVEN = (None, "not given")
+
+
+def _made(samples: Mapping[str, Sample], parameters: Parameters) -> dict[str, _Made]:
+    """How the events of each of ``samples`` are made, with what ``parameters`` set."""
+    fixed, _ = parameters.values({})
+    result = {}
+    for name, sample in samples.items():
+        options = {
+            "simulation": _stated(sample.simulation),
+            "reconstruction": _stated(sample.reconstruction or Map()),
+        }
+        for key, parameter in parameters.each.items():
+            for target in parameter.targets if parameter.known else ():
+                if target.kind not in options or target.of not in (None, name):
+                    continue
+                if parameter.moves:
+                    given: tuple[object, str] = (key, target.unit), f"the parameter {key}"
+                else:
+                    given = received(fixed[key], target), str(fixed[key])
+                options[target.kind][target.option] = given
+        result[name] = _Made(sample.source, options)
+    return result
+
+
+def _stated(given: Map) -> dict[str, tuple[object, str]]:
+    result: dict[str, tuple[object, str]] = {}
+    for key, value in given.items():
+        if key == "with" and isinstance(value, Map):
+            result |= {name: (meant(each), shown(each)) for name, each in value.items()}
+        else:
+            result[key] = meant(value), shown(value)
+    return result
+
+
+def meant(raw: Raw) -> object:
+    """``raw``, so that all ways to write the same option are equal."""
+    if isinstance(raw, List):
+        return tuple(map(meant, raw))
+    try:
+        return value_of(raw, NOWHERE)
+    except StudyError:
+        return repr(raw)
+
+
+def received(value: Value, target: Target) -> Value:
+    """What ``target`` receives for ``value``: the bare number, if it takes one."""
+    if target.unit is None or not isinstance(value, Quantity):
+        return value
+    return Quantity(Decimal(repr(value.to(target.unit))), NUMBER, NUMBER)
+
+
+def _difference(one: _Made, other: _Made, part: Events[object]) -> tuple[str, str, str] | None:
     """The first option in which the events of two samples are made differently, as far as the
     study says how they are made."""
     stages = ["simulation"] * (not {one.source, other.source} & {"simulated", "reconstructed"})
     if part.stage == "reconstruction" and "reconstructed" not in (one.source, other.source):
         stages.append("reconstruction")
     for stage in stages:
-        a, b = (_options(getattr(sample, stage)) for sample in (one, other))
+        a, b = one.options[stage], other.options[stage]
         for key in dict.fromkeys((*a, *b)):
-            if a.get(key, "not given") != b.get(key, "not given"):
-                return f"{stage}.{key}", a.get(key, "not given"), b.get(key, "not given")
+            (first, shows), (second, against) = a.get(key, _NOT_GIVEN), b.get(key, _NOT_GIVEN)
+            if first != second:
+                return f"{stage}.{key}", shows, against
     return None
-
-
-def _options(given: Map | None) -> dict[str, str]:
-    result: dict[str, str] = {}
-    for key, value in (given or {}).items():
-        if key == "with" and isinstance(value, Map):
-            result |= {name: shown(each) for name, each in value.items()}
-        else:
-            result[key] = shown(value)
-    return result
 
 
 # --- matching: what goes with the leading input --------------------------------------------------
@@ -740,7 +797,12 @@ def _place_of(
     return Point(name, tuple(key.items()), tuple(shared), varied)
 
 
-def _notes(lead: _Given, followers: list[_Given], samples: Mapping[str, Sample]) -> Iterable[str]:
+def _notes(
+    lead: _Given,
+    followers: list[_Given],
+    samples: Mapping[str, Sample],
+    made: Mapping[str, _Made],
+) -> Iterable[str]:
     for each in followers:
         for item in each.items:
             if item.every:
@@ -760,7 +822,7 @@ def _notes(lead: _Given, followers: list[_Given], samples: Mapping[str, Sample])
                 (one, other, found[0])
                 for one in names[0]
                 for other in names[1]
-                if (found := _difference(samples[one], samples[other], each.part))
+                if (found := _difference(made[one], made[other], each.part))
             ),
             None,
         )

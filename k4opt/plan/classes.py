@@ -32,7 +32,7 @@ def measurement_class(reference: str, root: Path, place: Place) -> type[Measurem
     except SystemExit:
         raise StudyError("class-invalid", f"{where} ends Python when it is loaded", place) from None
     except CodeLoadError as exc:
-        if isinstance(exc.__cause__, ModuleNotFoundError):
+        if isinstance(exc.__cause__, ModuleNotFoundError) and exc.__cause__.name:
             missing = str(exc.__cause__.name)
             if there := _in_workspace(missing, root, where):
                 message = f"{where} needs {missing}, which is no installed module"

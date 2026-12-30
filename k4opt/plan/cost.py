@@ -6,17 +6,15 @@ import itertools
 import math
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from decimal import Decimal
 
 from k4opt.errors import ConfigError
-from k4opt.measurement.values import NOWHERE
+from k4opt.plan.inputs import meant, received
 from k4opt.plan.parameters import Parameter, Target
 from k4opt.plan.plan import Plan
 from k4opt.plan.settings import check_computed
 from k4opt.study.errors import StudyError
-from k4opt.study.reading import Raw
 from k4opt.study.samples import MAX_POINTS, Sample, Stage, identity
-from k4opt.study.values import NUMBER, Interval, Quantity, Value, value_of
+from k4opt.study.values import Interval, Value
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,7 +36,7 @@ class Cost:
     notes: tuple[str, ...]
 
 
-type _Options = frozenset[tuple[str, Value]]
+type _Options = frozenset[tuple[str, object]]
 """What changes a simulation, each option with its value."""
 
 
@@ -144,7 +142,7 @@ def _made(
 ) -> set[_Options]:
     """What ``sample`` is simulated with in each candidate, whether the study writes it or a
     parameter sets it."""
-    written: dict[str, Value] = {f"simulation.{k}": _meant(v) for k, v in sample.simulation.items()}
+    written = {f"simulation.{key}": meant(raw) for key, raw in sample.simulation.items()}
     places = [
         tuple(_places(plan.parameters.each[name], sample.name, "simulation")) for name in names
     ]
@@ -153,22 +151,7 @@ def _made(
         options = dict(written)
         for targets, value in zip(places, values, strict=True):
             if value is not None:
-                given = {f"{t.kind}.{t.option}": _received(value, t) for t in targets}
+                given = {f"{t.kind}.{t.option}": received(value, t) for t in targets}
                 options.update(given)
         made.add(frozenset(options.items()))
     return made
-
-
-def _meant(raw: Raw) -> Value:
-    """``raw``, so that all ways to write the same are equal."""
-    try:
-        return value_of(raw, NOWHERE)
-    except StudyError:
-        return repr(raw)
-
-
-def _received(value: Value, target: Target) -> Value:
-    """What ``target`` receives for ``value``: the bare number, if it takes one."""
-    if target.unit is None or not isinstance(value, Quantity):
-        return value
-    return Quantity(Decimal(repr(value.to(target.unit))), NUMBER, NUMBER)

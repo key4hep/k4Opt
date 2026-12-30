@@ -90,6 +90,14 @@ class Range(Measurement):
     def measure(self): ...
 
 
+class Fit(Measurement):
+    c = Collection("Track", default="Tracks")
+    events = Events("reconstruction", c, along="energy", min_points=2)
+    slope = Metric("1")
+
+    def measure(self): ...
+
+
 class Unfinished(Measurement):
     pass
 
@@ -358,6 +366,7 @@ HITS = measures(a="Hits events: g")
         (measures(a="Radii radii: {geometry: r}"), "a reads the detector, and nothing says which"),
         (measures(a="Volume name: x"), "a reads the detector, and nothing says which"),
         (measures(a="Range where: 3 deg"), "where takes {min: ..., max: ...}"),
+        (measures(a="Range where: {file: m.py}"), "where takes no file"),
         (BASE + measures(a="Hadrons events: g, c: x"), "a: g is gamma, not a pi-"),
         (
             BASE.replace("gamma", "pi-") + measures(a="Hadrons events: g, c: x, low: 3 GeV"),
@@ -416,6 +425,54 @@ def test_a_parameter_has_to_fit_what_it_sets(
     study = f"{GEOMETRY}seed: 1\nevents_per_point: 100\n{samples}{HITS}{RECO}"
     study += f"parameters: {{{parameters}}}\nscan: {{{scan}}}\n"
     assert message in str(refused(make, study))
+
+
+TWO = (
+    f"{GEOMETRY}seed: 1\nevents_per_point: 100\n{RECO}samples:\n"
+    "  g: {particle: gamma, energy: [1 GeV, 2 GeV], theta: 90 deg, G}\n"
+    "  h: {particle: gamma, energy: [5 GeV, 9 GeV], theta: 90 deg, H}\n"
+    f"{measures(a='Fit events: [g, h]')}"
+).replace(", G", "")
+ONE = "simulation: {with: {physics.rangecut: 1}}"
+
+
+@pytest.mark.parametrize(
+    ("own", "parameters", "message"),
+    [
+        (
+            "",
+            "{cut: {sets: samples.h.simulation.physics.rangecut}}\nscan: {cut: [1, 2]}",
+            "simulation.physics.rangecut: not given, the parameter cut",
+        ),
+        (
+            "",
+            "{cut: {sets: samples.h.simulation.physics.rangecut, value: 2}}",
+            "simulation.physics.rangecut: not given, 2",
+        ),
+        (
+            "",
+            "{q: {sets: samples.g.reconstruction.A.b}}\nscan: {q: [1, 2]}",
+            "reconstruction.A.b: the parameter q, not given",
+        ),
+        (ONE, "{cut: {sets: samples.g.simulation.physics.rangecut, value: 1.0}}", None),
+        (
+            "",
+            "{cut: {sets: [samples.g.simulation.x, samples.h.simulation.x]}}\nscan: {cut: [1, 2]}",
+            None,
+        ),
+        ("", "{cut: {sets: simulation.physics.rangecut}}\nscan: {cut: [1, 2]}", None),
+    ],
+)
+def test_a_parameter_can_make_samples_different_that_are_combined(
+    make: Make, own: str, parameters: str, message: str | None
+) -> None:
+    study = f"{TWO.replace(', H', f', {own}' if own else '')}parameters: {parameters}\n"
+    if message is None:
+        assert len(make(study).measurements["a"].runs) == 1
+        return
+    error = refused(make, study)
+    assert error.code == "points-mixed"
+    assert error.message == f"events combines g and h, which differ in {message}"
 
 
 def test_whole_numbers_are_varied_in_steps(make: Make) -> None:
@@ -560,7 +617,7 @@ def test_a_variable_that_is_not_set_is_noted(make: Make, monkeypatch: pytest.Mon
     assert "$MY_DETECTOR is not set here" not in make(study).notes
 
 
-@pytest.mark.parametrize("where", ["simulation", "reconstruction", "measurement"])
+@pytest.mark.parametrize("where", ["geometry", "simulation", "reconstruction", "measurement"])
 def test_a_variable_in_the_path_of_an_option_is_noted(
     make: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
 ) -> None:
@@ -572,6 +629,9 @@ def test_a_variable_in_the_path_of_an_option_is_noted(
     study = BASE + measures(a="Tracks events: g") + RECO.replace("}", f", with: {{A.b: {file}}}}}")
     if where == "simulation":
         study = f"{BASE}{HITS}simulation: {{with: {{field.map: {file}}}}}\n"
+    elif where == "geometry":
+        detector = f"geometry: {{use: detector.xml, with: {{map: {file}}}}}\n"
+        study = BASE.replace(GEOMETRY, detector) + HITS
     elif where == "measurement":
         study = BASE + HITS.replace("m.py:Hits", "network.py:Network")
         study = study.replace("events: g", f"events: g, network: {file}")

@@ -83,7 +83,7 @@ def plan_of(document: Document, most: int = MAX_POINTS) -> Plan:
     for name in _order(given, classes, unknown):
         cls, place, own = classes[name], given.places[name], _section(given, name, "with")
         settings = settings_of(name, cls.k4opt, own, place, parameters, document.root)
-        runs, more = runs_of(name, cls.k4opt, own, place, samples, outputs)
+        runs, more = runs_of(name, cls.k4opt, own, place, samples, outputs, parameters)
         entries = settings.entries(cls.k4opt, name, place)
         outputs |= outputs_of(name, cls.k4opt, runs, own, outputs, entries)
         measurements[name] = Measured(name, place, cls, own, settings, runs)
@@ -183,7 +183,7 @@ def _check_class(measured: Measured) -> Iterator[str]:
         except InconclusiveError:
             continue  # without events nothing can be told
         except ModuleNotFoundError as exc:
-            why = f"it needs {exc.name}, which is not installed here"
+            why = f"it needs {exc.name}, which is not installed here" if exc.name else str(exc)
             yield f"{measured.name}: whether its settings fit together is not checked: {why}"
             return
         except (Exception, SystemExit) as exc:
@@ -355,7 +355,8 @@ def _notes(
         only = " only" if any(target.kind != "measurements" for target in reached) else ""
         for of in dict.fromkeys(t.of for t in reached if t.kind == "measurements"):
             yield f"{name} changes what {of} measures, not{only} the detector"
-    paths = [str(_section(data, "geometry").get("use", ""))] if any(jobs.values()) else []
+    detector = _section(data, "geometry") if any(jobs.values()) else Map()
+    paths = [str(detector.get("use", "")), *_files(_section(detector, "with"))]
     paths += [path for measured in measurements for path in _files(measured.given)]
     for name, stages in _stages(jobs).items():
         paths += samples[name].files

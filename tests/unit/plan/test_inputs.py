@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from k4opt import Bins, Collection, Events, Measurement, Metric, Results, Setting
-from k4opt.plan import Output, Run, outputs_of, runs_of
+from k4opt.plan import Output, Parameters, Run, outputs_of, runs_of
 from k4opt.study import StudyError, load
 from k4opt.study.reading import Map
 from k4opt.study.samples import samples_of
@@ -166,7 +166,9 @@ class Planned:
             given = entry.get("with", Map())
             assert isinstance(given, Map)
             place = measurements.places[name]
-            runs, notes = runs_of(name, declared, given, place, self.samples, self.outputs)
+            runs, notes = runs_of(
+                name, declared, given, place, self.samples, self.outputs, Parameters({}, ())
+            )
             lists = {}
             if "momentum" in given:
                 lists["momentum"] = (value_of("1 GeV", place), value_of("5 GeV", place))
