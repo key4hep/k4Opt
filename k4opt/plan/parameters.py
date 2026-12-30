@@ -6,6 +6,7 @@ stays. So does one whose formula uses only such parameters.
 
 from __future__ import annotations
 
+import itertools
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field, replace
@@ -128,7 +129,7 @@ def parameters_of(document: Document) -> Parameters:
     given = _section(data, "parameters")
     blocks = _blocks(data)
     levels = _levels(blocks, given, "scan" in data)
-    reading = _Reading(given, levels, blocks)
+    reading = _Reading(given, levels, blocks, document.name)
     each = {name: reading.parameter(name) for name in reading.order()}
     _check_used(each, blocks)
     _check_places(data, each)
@@ -212,9 +213,9 @@ class _Reading:
     """Reads the parameters, each after those that its formula uses."""
 
     def __init__(
-        self, given: Map, levels: tuple[dict[str, Domain], ...], blocks: list[Map]
+        self, given: Map, levels: tuple[dict[str, Domain], ...], blocks: list[Map], study: str
     ) -> None:
-        self.given, self.blocks = given, blocks
+        self.given, self.blocks, self.study = given, blocks, study
         self.domains = {name: domain for level in levels for name, domain in level.items()}
         self.done: dict[str, Parameter] = {}
         self.unsure = set[str]()  # those without a value, a limit or a unit: nothing says which
@@ -261,7 +262,7 @@ class _Reading:
         }
         if formula is not None:
             self._check_formula(name, formula, entry, varied)
-        unit, written = self._unit(name, formula, given)
+        unit, written, where = self._unit(name, formula, given)
         ends = {key: value for key, (value, _) in given.items()}
         for key in ("min", "max"):
             if key in ends and not isinstance(ends[key], Quantity):
@@ -272,11 +273,10 @@ class _Reading:
             message = f"max of {name}, {high}, is below its min, {low}"
             raise _error("value-outside", message, given["max"][1])
         used = [self.done[each] for each in formula.names] if formula else []
-        block = next((block for block in self.blocks if name in block), None)
-        where = block.places[name] if block is not None and not given else None
-        targets = tuple(_targets(name, entry, unit, written, where))
+        said_by = where if where is not None and where.file == self.study else None
+        targets = tuple(_targets(name, entry, unit, written, said_by))
         if name not in self.unsure:
-            _check_units(name, targets, unit, written, formula is not None, where)
+            _check_units(name, targets, unit, written, formula is not None, said_by)
         parameter = Parameter(
             name=name,
             place=place,
@@ -310,13 +310,12 @@ class _Reading:
         name: str,
         formula: Formula | None,
         given: Mapping[str, tuple[Value, Place]],
-    ) -> tuple[str | None, str]:
-        """The base unit of ``name``, and the first unit it is written in."""
-        varied = list(self.values(name))[len([key for key in given if key == "value"]) :]
-        found = [*(each for key, each in given.items() if key == "value"), *varied]
+    ) -> tuple[str | None, str, Place | None]:
+        """The base unit of ``name``, the first unit it is written in, and where that is."""
+        found = list(self.values(name))
         found += [each for key, each in given.items() if key != "value"]
-        if len({at.file for _, at in found}) > 1:  # what another file offers is taken as right
-            found = [*given.values(), *varied]
+        # what another file offers is taken as right, and the study's own is compared with it
+        found.sort(key=lambda each: each[1].file == self.study)
         if formula is not None and not self.unsure.intersection(formula.names):
             units = {}
             for used in formula.names:
@@ -329,11 +328,11 @@ class _Reading:
                 if not isinstance(value, Quantity) or value.unit != unit:
                     of = "has no unit" if unit == NUMBER else f"is in {unit}"
                     raise _error("unit-wrong", f"{name} {of} by its formula, got {value}", at)
-            return unit, unit
+            return unit, unit, None
         if not found:
             self.unsure.add(name)
-            return NUMBER, NUMBER
-        first = found[0][0]
+            return NUMBER, NUMBER, None
+        first, where = found[0]
         for value, at in found:
             if _kind(value) != _kind(first):
                 message = f"{name} is {_kind(first)} in one place, and {_kind(value)} here"
@@ -346,7 +345,9 @@ class _Reading:
                         f", or {replace(cast(Quantity, value), written='%')} if it is a share of 1"
                     )
                 raise _error("unit-wrong", f"{message}: {_plain(value)}", at, hint)
-        return (first.unit, first.written) if isinstance(first, Quantity) else (None, NUMBER)
+        if isinstance(first, Quantity):
+            return first.unit, first.written, where
+        return None, NUMBER, where
 
     def _check_formula(self, name: str, formula: Formula, entry: Map, varied: bool) -> None:
         if not formula.names:
@@ -390,10 +391,9 @@ def _plain(value: Value) -> str:
 
 
 def _targets(
-    name: str, entry: Map, of_unit: str | None, written: str, varied: Place | None
+    name: str, entry: Map, of_unit: str | None, written: str, said_by: Place | None
 ) -> Iterator[Target]:
-    """The places that the parameter ``name`` sets. ``varied``: where it is, if only that says its
-    unit."""
+    """The places that the parameter ``name`` sets. ``said_by``: where the study says its unit."""
     if "sets" not in entry:
         return
     raw, at = entry["sets"], entry.places["sets"]
@@ -409,7 +409,7 @@ def _targets(
                 message = f"{text} takes a bare number, so say in which unit"
                 inside = f"{_quoted(text)}: {_quoted(written)}"
                 hint = f"sets: {{{inside}}}, if the algorithm expects {written}"
-                raise _error("unit-missing", message, _nearer(where, varied), hint)
+                raise _error("unit-missing", message, _nearer(where, said_by), hint)
             yield target
 
 
@@ -419,7 +419,7 @@ def _check_units(
     unit: str | None,
     written: str,
     formula: bool,
-    varied: Place | None,
+    said_by: Place | None,
 ) -> None:
     """Raise for a place that is given ``name`` in a unit it cannot be converted to."""
     for target in targets:
@@ -431,12 +431,13 @@ def _check_units(
             continue
         what = "has no unit" if unit == NUMBER else f"is in {unit}" if unit else "is no quantity"
         message = f"{target} is given in {target.unit}, and {name} {what}"
-        raise _error("unit-wrong", message, _nearer(target.place, varied))
+        raise _error("unit-wrong", message, _nearer(target.place, said_by))
 
 
-def _nearer(place: Place, varied: Place | None) -> Place:
-    """Where a mistake is: at ``place``, or where the parameter is ``varied`` in another file."""
-    return varied if varied is not None and varied.file != place.file else place
+def _nearer(place: Place, said_by: Place | None) -> Place:
+    """Where a mistake is: at ``place``, or where the study says the unit, if ``place`` is in
+    another file."""
+    return said_by if said_by is not None and said_by.file != place.file else place
 
 
 def _target(name: str, text: str, unit: str | None, place: Place) -> Target:
@@ -483,29 +484,33 @@ def _limited(parameter: Parameter, each: Mapping[str, Parameter]) -> Parameter:
     for other in each.values():
         if not parameter.known or other.known or (other.min is other.max is None):
             continue
-        pairs = ((t, its) for t in parameter.targets for its in other.targets if its.holds_for(t))
-        target, its = next(pairs, (None, None))
-        if target is None or its is None:
-            continue
-        ends: dict[str, Quantity | None] = {}
-        for key, pick in (("min", max), ("max", min)):
-            own, limit = getattr(parameter, key), getattr(other, key)
-            if limit is not None:
-                limit = _as_given(limit, its, target, parameter.unit)
-                if limit is None:
-                    message = f"{parameter.name} sets {target} as {other.name} does, which has "
-                    message += f"the {key} {getattr(other, key)}: they do not fit together"
-                    raise _error("unit-wrong", message, target.place)
-            found = [end for end in (own, limit) if end is not None]
-            ends[key] = pick(found, key=lambda end: end.value, default=None)
-        parameter = replace(parameter, min=ends["min"], max=ends["max"])
+        for target, its in itertools.product(parameter.targets, other.targets):
+            if not its.holds_for(target):
+                continue
+            ends: dict[str, Quantity | None] = {}
+            for key, pick in (("min", max), ("max", min)):
+                own, limit = getattr(parameter, key), getattr(other, key)
+                if limit is not None:
+                    limit = _as_given(limit, its, target, parameter.unit)
+                    if limit is None:
+                        message = f"{parameter.name} sets {target} as {other.name} does, which has "
+                        message += f"the {key} {getattr(other, key)}: they do not fit together"
+                        raise _error("unit-wrong", message, target.place)
+                found = [end for end in (own, limit) if end is not None]
+                ends[key] = pick(found, key=lambda end: end.value, default=None)
+            parameter = replace(parameter, min=ends["min"], max=ends["max"])
     return parameter
 
 
 def _as_given(limit: Quantity, by: Target, to: Target, unit: str | None) -> Quantity | None:
     """The value in ``unit`` with which ``to`` receives what ``by`` does for ``limit``."""
+
+    def number(unit: str) -> Decimal:
+        digits = 17 if unit == "rad" else 15  # there and back, 30 deg stay 30 deg
+        return Decimal(f"{limit.to(unit):.{digits}g}")
+
     if by.unit is not None:
-        limit = Quantity(Decimal(repr(limit.to(by.unit))), NUMBER, NUMBER)
+        limit = Quantity(number(by.unit), NUMBER, NUMBER)
     if to.unit is not None:
         if limit.unit != NUMBER:
             return None
@@ -513,7 +518,7 @@ def _as_given(limit: Quantity, by: Target, to: Target, unit: str | None) -> Quan
         limit = Quantity(limit.value.scaleb(exponent), base, to.unit)
     if {limit.unit, unit} == {"deg", "rad"}:
         assert unit is not None
-        limit = Quantity(Decimal(repr(limit.to(unit))), unit, unit)
+        limit = Quantity(number(unit), unit, unit)
     return limit if limit.unit == unit else None
 
 

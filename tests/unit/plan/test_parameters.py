@@ -31,7 +31,7 @@ def read(study: Path) -> Parameters:
 
 @pytest.fixture
 def parameters(workspace: Callable[..., Path]) -> Read:
-    return lambda text, rest=REST: read(workspace(study=text + rest))
+    return lambda text, rest=REST, **files: read(workspace(study=text + rest, **files))
 
 
 @pytest.fixture
@@ -646,6 +646,15 @@ def test_a_wrong_unit_is_found_where_the_study_says_it(  # type: ignore[no-untyp
     refused, offered: str, scan: str, message: str
 ) -> None:
     base = f"parameters: {{a: {{{offered}}}}}\n"
-    error = refused(f"include: base.yaml\nscan: {{a: [{scan}]}}\n", base=base)
-    assert message in error.message
-    assert error.place.file == "study.yaml"
+    for own in (f"scan: {{a: [{scan}]}}", f"parameters: {{a: {{value: {scan}}}}}"):
+        error = refused(f"include: base.yaml\n{own}\n", base=base)
+        assert message in error.message
+        assert error.place.file == "study.yaml"
+
+
+def test_an_angle_at_its_limit_is_within_it(parameters: Read) -> None:
+    sets = "sets: {reconstruction.D.Tilt: rad}"
+    for angle in [*range(1, 181), 0.1, 22.5, 33.3]:
+        base = f"parameters: {{tilt: {{{sets}, min: {angle} deg, max: {angle} deg}}}}\n"
+        study = f"parameters: {{t: {{{sets}}}}}\nscan: {{t: [{angle} deg]}}\n"
+        parameters(f"include: base.yaml\n{study}", base=base)
