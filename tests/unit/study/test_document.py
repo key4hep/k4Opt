@@ -168,38 +168,68 @@ def test_one_included_file_removes_what_the_other_keeps(workspace: Write) -> Non
     assert refused(study).code == "include-conflict"
 
 
-@pytest.mark.parametrize(
-    ("base", "own", "joined"),
-    [
-        ("seed: 1\n", "seed: null\n", {}),
-        ("seed: 1\n", "seed: 1\n", {"seed": 1}),
-        (
-            "parameters: {p: {sets: geometry.x, min: 1 mm}}\n",
-            "parameters: {p: {sets: geometry.x, max: 5 mm}}\n",
-            {"parameters": {"p": {"sets": "geometry.x", "max": "5 mm"}}},
-        ),
-        (
-            "simulation: {with: {x: 1}}\n",
-            "simulation: {with: {y: 2}}\n",
-            {"simulation": {"with": {"y": 2}}},
-        ),
-    ],
-)
-def test_what_one_included_file_removed_the_study_decides(
-    workspace: Write, base: str, own: str, joined: dict[str, object]
-) -> None:
-    for order in ("[a.yaml, b.yaml]", "[b.yaml, a.yaml]"):
-        [key] = base.split(":")[:1]
-        inner = "{p: null}" if key == "parameters" else "null"
-        study = workspace(
-            base=base,
-            a=f"include: base.yaml\n{key}: {inner}\n",
+@pytest.mark.parametrize("order", ["[a.yaml, b.yaml]", "[b.yaml, a.yaml]"])
+def test_what_one_included_file_removed_the_study_decides(workspace: Write, order: str) -> None:
+    def study(key: str, base: str, own: str) -> Path:
+        return workspace(
+            base=f"{key}: {base}\n{MEASURED}",
+            a=f"include: base.yaml\n{key}: null\n",
             b="include: base.yaml\n",
-            study=f"include: {order}\n{own}{MEASURED}",
+            study=f"include: {order}\n{own}",
         )
-        document = load(study)
-        assert {key: document.data[key] for key in joined} == joined
-        assert (key in document.data) == (key in joined)
+
+    assert "seed" not in load(study("seed", "1", "seed: null\n")).data
+    assert load(study("seed", "1", "seed: 1\n")).data["seed"] == 1
+    assert load(study("geometry", "{use: X, with: {x: 1}}", "geometry: X\n")).data["geometry"] == {
+        "use": "X"
+    }
+    # an entry or an option more does not say whether the others are there
+    for key, base, own in (
+        ("samples", "{s: {particle: e-}}", "{t: {particle: mu-}}"),
+        ("parameters", "{p: {sets: geometry.x, min: 1}}", "{q: {sets: geometry.y}}"),
+        ("simulation", "{with: {x: 1}}", "{with: {y: 2}}"),
+    ):
+        error = refused(study(key, base, f"{key}: {own}\n"))
+        assert error.code == "include-conflict"
+        assert error.message == f"{key} is removed at a.yaml:3:1, and given here"
+        assert error.hint == "to leave it out, write null for it in study.yaml"
+        assert str(error.place) == "base.yaml:2:1"
+        assert key not in load(study(key, base, f"{key}: null\n")).data
+
+
+def test_every_value_that_is_lost_is_kept_with_its_place(workspace: Write) -> None:
+    files = {
+        "a": "geometry: {use: X, with: {m: 1}}\nseed: 1\n",
+        "b": "geometry: {use: X, with: {m: 2}}\nseed: 1\n",
+        "c": "include: a.yaml\nseed: 3\n",
+    }
+    for order in ("[a.yaml, b.yaml, c.yaml]", "[c.yaml, b.yaml, a.yaml]"):
+        study = workspace(**files, study=f"include: {order}\ngeometry: Y\nseed: 4\n{MEASURED}")
+        found = [(each.path, str(each.old_place)) for each in load(study).replaced]
+        assert sorted(found) == [
+            ("geometry", "a.yaml:2:1"),
+            ("geometry", "b.yaml:2:1"),
+            ("seed", "a.yaml:3:1"),  # by c.yaml
+            ("seed", "a.yaml:3:1"),  # by study.yaml
+            ("seed", "b.yaml:3:1"),
+            ("seed", "c.yaml:3:1"),
+        ]
+
+
+def test_null_for_an_option_goes_with_the_entry_it_was_in(workspace: Write) -> None:
+    study = workspace(
+        base="samples: {s: {particle: e-, simulation: {with: {x: 1}}}}\n",
+        study="include: base.yaml\n"
+        "samples: {s: {particle: null, generated: f, simulation: {with: {x: null}}}}\n" + MEASURED,
+    )
+    assert load(study).data["samples"] == {"s": {"generated": "f", "simulation": {"with": {}}}}
+    # what a sample did without is gone for all samples
+    study = workspace(
+        base="simulation: {with: {x: 1}}\n"
+        "samples: {s: {particle: e-, simulation: {with: {x: null}}}}\n",
+        study="include: base.yaml\nsimulation: {with: {x: null}}\n" + MEASURED,
+    )
+    assert load(study).data["samples"] == {"s": {"particle": "e-", "simulation": {"with": {}}}}
 
 
 def test_a_scan_becomes_a_search_when_the_study_takes_it_back(workspace: Write) -> None:
@@ -345,6 +375,41 @@ def test_a_study_and_its_problem_may_include_the_same_file(workspace: Write) -> 
         study="problem: problem.yaml\ninclude: base.yaml\n",
     )
     assert load(study).data["samples"] == {"s": {"particle": "e-"}, "t": {"particle": "mu-"}}
+
+
+@pytest.mark.parametrize("key", ["seed: null", "samples: {s: null}"])
+def test_a_study_cannot_take_back_what_its_problem_says(workspace: Write, key: str) -> None:
+    study = workspace(
+        base="seed: 1\nsamples: {s: {particle: e-}}\n",
+        problem="include: base.yaml\n" + MEASURED,
+        study=f"problem: problem.yaml\ninclude: base.yaml\n{key}\n",
+    )
+    assert refused(study).code == "problem-fixed"
+
+
+def test_a_study_with_a_problem_includes_no_configuration(workspace: Write) -> None:
+    study = workspace(
+        config="geometry: X\n",
+        problem="include: config.yaml\n" + MEASURED,
+        study="problem: problem.yaml\ninclude: config.yaml\n",
+    )
+    error = refused(study)
+    assert (error.code, str(error.place)) == ("problem-fixed", "study.yaml:3:1")
+    assert error.message == "config.yaml:2:1 says geometry, which is fixed by the problem"
+    assert error.hint == "leave config.yaml out of include:"
+
+
+def test_a_problem_that_scans_is_not_searched(workspace: Write) -> None:
+    study = workspace(
+        problem="scan: {p: [1]}\n" + MEASURED,
+        study="problem: problem.yaml\noptimize: {trials: 1}\n",
+    )
+    assert refused(study).message == "scan is fixed by the problem, at problem.yaml:2:1"
+
+
+@pytest.mark.parametrize("path", ["~nobody-has-this-name/study.yaml", "a\0b.yaml"])
+def test_a_path_that_cannot_be_is_a_study_error(path: str) -> None:
+    assert refused(Path(path)).code == "file-unreadable"
 
 
 def test_the_title_of_a_problem_is_not_the_study_s(workspace: Write) -> None:

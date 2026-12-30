@@ -260,15 +260,16 @@ class Setting(Shape):
 class Entries(Shape):
     """A mapping of names to ``item`` each, joined key by key. ``name`` is a pattern the names
     match, ``called`` what one is called in a message. ``null``: a value may also be ``null`` when
-    all files are joined."""
+    all files are joined. ``least``: with fewer names it says nothing."""
 
     item: Shape
     name: str = NAME
     called: str = "a name of letters, digits and _"
     null: bool = False
+    least: int = 0
 
     def read(self, raw: Raw, place: Place, where: str, whole: bool) -> Raw:
-        if not isinstance(raw, Map):
+        if not isinstance(raw, Map) or len(raw) < self.least:
             raise _wrong(where, "names, each with a value", raw, place)
         result = Map()
         for key, item in raw.items():
@@ -285,6 +286,7 @@ class Entries(Shape):
         item = self.item.json(whole)
         return {
             "type": "object",
+            **({"minProperties": self.least} if self.least else {}),
             "propertyNames": {"pattern": f"^(?:{self.name})$"},
             "additionalProperties": item
             if whole and not self.null
@@ -480,7 +482,7 @@ SAMPLE = Section(
     needs_one=True,
     choice=SOURCES,
 )
-PLACE = Either(Entries(Text(tuple(UNITS)), name=r"[^\s]+", called="a place"), TEXT)
+PLACE = Either(Entries(Text(tuple(UNITS)), name=r"[^\s]+", called="a place", least=1), TEXT)
 PARAMETER = Section(
     {
         "title": Key(TEXT, "what it is, for people"),
@@ -499,7 +501,7 @@ MEASUREMENT = Section(
     short="use",
     choice=("use",),
 )
-DOMAIN = Entries(Either(Span(), Some(VALUE)))
+DOMAIN = Entries(Either(Span(), Some(VALUE)), least=1)
 METRIC = Text(pattern=rf"{NAME}\.{NAME}", wanted="measurement.metric")
 OBJECTIVE = Section(
     {

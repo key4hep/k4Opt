@@ -59,6 +59,8 @@ OPTIMIZE = "optimize: {parameters: {p: [1, 2]}, strategy: grid, objectives: "
         ("parameters: {p: {sets: {geometry.x: 1}}}", "value-invalid", 25, 'write "1"'),
         ('geometry: ""', "value-invalid", 1, "a path"),
         ('include: "a\\0b.yaml"', "value-invalid", 1, "a path"),
+        ("scan: {}", "value-invalid", 1, "names, each with a value"),
+        ("parameters: {p: {sets: {}}}", "value-invalid", 18, "names, each with a value"),
         ("geometry: 5", "value-invalid", 1, "geometry takes the keys use, with, got 5"),
         ("title: 5", "value-invalid", 1, 'write "5"'),
         ("samples: photons", "value-invalid", 1, "samples takes names"),
