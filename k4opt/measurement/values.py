@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Self
+from typing import Any, Self, cast
 
 from k4opt.study.errors import Place, StudyError
 from k4opt.study.reading import List, Map, Raw
 from k4opt.study.samples import MASSES, Coordinate
+from k4opt.study.values import NUMBER, Quantity, require_unit, value_of
 from k4opt.study.values import Interval as Span
-from k4opt.study.values import Quantity, require_unit, value_of
+from k4opt.study.values import Value as Value_
 
 NOWHERE = Place("", 0, 0)
 """The place of a value that Python code gave, not a file."""
@@ -32,8 +33,10 @@ class Bins(tuple[Interval, ...]):
     __slots__ = ()
 
 
-def raw_of(value: object) -> Raw:
+def raw_of(value: Any) -> Raw:
     """``value``, given in Python as a study file writes it, as if it came from one."""
+    if hasattr(value, "tolist"):  # a number or an array of numpy
+        value = value.tolist()
     if isinstance(value, dict):
         mapping = Map()
         for key, item in value.items():
@@ -44,6 +47,8 @@ def raw_of(value: object) -> Raw:
         for item in value:
             items.put(raw_of(item), NOWHERE)
         return items
+    if isinstance(value, float) and not math.isfinite(value):
+        raise TypeError(f"{value} is no value")
     if isinstance(value, bool | int | float | str) or value is None:
         return value
     raise TypeError(f"write it as in a study file, such as '10 GeV', got {value!r}")
@@ -65,7 +70,11 @@ class _Located:
             raise TypeError(f"{axis} is an interval, {value}: use interval({axis!r}, {unit!r})")
         if isinstance(value, tuple):
             raise TypeError(f"{axis} is {', '.join(map(str, value))}, not one value")
-        return _number(value, axis, unit) if isinstance(value, Quantity) else value
+        if isinstance(value, Quantity):
+            return _number(value, axis, unit)
+        if unit != "1":
+            raise TypeError(f"{axis} is {value}, which has no unit")
+        return value
 
     def interval(self, axis: str, unit: str = "1") -> Interval:
         """Both ends of ``axis`` in ``unit``; the same number twice if it is one value."""
@@ -84,17 +93,27 @@ class _Located:
         other = {"energy": "momentum", "momentum": "energy"}.get(axis)
         mass = MASSES.get(str(axes.get("particle")))
         if other in axes and mass is not None:
-            given = axes[other]
+            given, square = axes[other], mass**2 if axis == "energy" else -(mass**2)
             if isinstance(given, Span):
-                raise TypeError(f"{axis} is not one value: the sample has {other} {given}")
+                return Span(_shifted(given.min, square), _shifted(given.max, square))
             if isinstance(given, Quantity):
-                sign = 1 if axis == "energy" else -1
-                number = math.sqrt(given.to("GeV") ** 2 + sign * mass**2)
-                return _parsed(f"{number!r} GeV")
-        raise KeyError(f"no {axis}; there is {', '.join(axes) or 'nothing'}")
+                return _shifted(given, square)
+        more = f"; it follows from {other} for a known particle" if other in axes else ""
+        raise KeyError(f"no {axis}; there is {', '.join(axes) or 'nothing'}{more}")
+
+
+def _shifted(value: Quantity, square: float) -> Quantity:
+    """The energy for a momentum, or the momentum for an energy: ``square`` is the squared mass, or
+    minus that."""
+    result = value.to("GeV") ** 2 + square
+    if result < 0:
+        raise ValueError(f"an energy of {value} is below the mass")
+    return cast(Quantity, _parsed(f"{math.sqrt(result)!r} GeV"))
 
 
 def _number(value: Quantity, axis: str, unit: str) -> float:
+    if unit == NUMBER != value.unit:
+        raise TypeError(f"{axis} is {value}: say in which unit, at({axis!r}, {value.written!r})")
     try:
         require_unit(value, unit, axis, NOWHERE)
         return value.to(unit)
@@ -104,16 +123,24 @@ def _number(value: Quantity, axis: str, unit: str) -> float:
         raise TypeError(f"{axis}: unknown unit {unit}") from None
 
 
-def _parsed(value: object) -> Coordinate:
-    raw = raw_of(value)
+def _parsed(value: object) -> Value_:
     try:
-        if isinstance(raw, List):
-            x, y, z = (value_of(item, NOWHERE) for item in raw)
-            if isinstance(x, Quantity) and isinstance(y, Quantity) and isinstance(z, Quantity):
-                return (x, y, z)
-        return value_of(raw, NOWHERE)
+        return value_of(raw_of(value), NOWHERE)
     except StudyError as exc:
         raise ValueError(exc.without_place()) from None
+
+
+def _axes_of(values: Mapping[str, object]) -> tuple[tuple[str, Coordinate], ...]:
+    """The axes of one point, written as in a study."""
+    axes: list[tuple[str, Coordinate]] = []
+    for axis, value in values.items():
+        if axis == "vertex" and isinstance(value, list | tuple) and len(value) == 3:
+            axes.append((axis, tuple(_parsed(each) for each in value)))  # type: ignore[arg-type]
+        elif isinstance(value, list | tuple):
+            raise TypeError(f"{axis} takes one value: this is one point, not several")
+        else:
+            axes.append((axis, value if isinstance(value, Quantity | Span) else _parsed(value)))
+    return tuple(axes)
 
 
 class Sample(_Located):
@@ -136,7 +163,7 @@ class Sample(_Located):
         self.name = name
         self.files = tuple(map(Path, files))
         self._events = events if isinstance(events, Sequence) else list(events)
-        self._values = tuple((axis, _parsed(value)) for axis, value in values.items())
+        self._values = _axes_of(values)
 
     def __iter__(self) -> Iterator[Any]:
         return iter(self._events)
@@ -157,20 +184,23 @@ class Value(_Located):
 
     ``entries`` counts what it was made of. ``value`` is ``None`` if it could not be measured, for
     the reason ``why``. A value read from another measurement knows at which point it was measured
-    (:meth:`at`).
+    (:meth:`at`); a test says it with ``axes={"theta": "20 deg"}``.
     """
 
     value: Any  # a float, or None: never None in what a class is given
     uncertainty: float | None = None
     entries: int | None = None
     why: str = ""
-    axes: tuple[tuple[str, Coordinate], ...] = ()
+    axes: Mapping[str, object] = field(default_factory=dict, repr=False, compare=False)
+    _at: tuple[tuple[str, Coordinate], ...] = field(init=False)
 
     def __post_init__(self) -> None:
         for name in ("value", "uncertainty"):
             number = getattr(self, name)
             if number is None:
                 continue
+            if isinstance(number, str):
+                raise TypeError(f"the {name} is the text {number!r}, not a number")
             number = float(number)
             if not math.isfinite(number):
                 raise ValueError(f"the {name} is {number}; for no result: Value.missing(why)")
@@ -179,6 +209,9 @@ class Value(_Located):
             raise ValueError(f"the uncertainty is {self.uncertainty}, below 0")
         if self.value is None and not self.why:
             raise ValueError("a value that is missing says why: Value.missing(why)")
+        if self.value is None and self.uncertainty is not None:
+            raise ValueError("a value that is missing has no uncertainty")
+        object.__setattr__(self, "_at", _axes_of(self.axes))
 
     @classmethod
     def missing(cls, why: str) -> Self:
@@ -202,13 +235,15 @@ class Value(_Located):
     def fraction(cls, passed: Iterable[object]) -> Self:
         """The share of ``passed`` that is true. The uncertainty is the standard deviation of the
         Beta distribution with a flat prior, which is not 0 when all or none passed."""
-        found = [bool(each) for each in passed]
-        count = len(found)
+        found = list(passed)
+        if any(each not in (0, 1) for each in found):
+            raise ValueError("a fraction is made of true and false, one for each entry")
+        count, true = len(found), sum(map(bool, found))
         if not count:
             return cls.missing("nothing to count")
-        a, b = sum(found) + 1, count - sum(found) + 1
+        a, b = true + 1, count - true + 1
         spread = math.sqrt(a * b / ((a + b) ** 2 * (a + b + 1)))
-        return cls(sum(found) / count, spread, count)
+        return cls(true / count, spread, count)
 
     def _axes(self) -> tuple[tuple[str, Coordinate], ...]:
-        return self.axes
+        return self._at

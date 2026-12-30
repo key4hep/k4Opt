@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, ClassVar, NoReturn, get_origin
+from typing import TYPE_CHECKING, Any, ClassVar, NoReturn, get_args, get_origin
 
 from k4opt.measurement.declarations import (
     NEEDED,
@@ -27,13 +27,14 @@ from k4opt.measurement.errors import InconclusiveError, InvalidError
 from k4opt.measurement.values import NOWHERE, Sample, Value, raw_of
 from k4opt.study.errors import StudyError
 from k4opt.study.schema import near
-from k4opt.study.values import NUMBER
 
 if TYPE_CHECKING:
     import numpy as np
 
 RESERVED = ("k4opt", "rng", "workdir", "check", "measure", "invalid", "inconclusive")
 """The names that belong to k4Opt in every class."""
+OWN = ("check", "measure")
+"""Those of them that a class writes itself."""
 
 
 @dataclass(frozen=True)
@@ -78,6 +79,7 @@ def _declared(cls: type) -> Declared:
     does not fit together."""
     parts: dict[str, Part] = {}
     kinds: dict[str, Any] = {}
+    names: dict[int, str] = {}  # of the inputs and collections, by the object the class body holds
     for base in reversed(cls.__mro__):
         if not issubclass(base, Configured):
             for name, value in vars(base).items():
@@ -87,74 +89,88 @@ def _declared(cls: type) -> Declared:
                     )
                     raise TypeError(f"{cls.__name__}: {message}")
         elif base.__module__ != __name__:
-            _read(base, parts, kinds)
+            try:
+                _read(base, parts, kinds, names)
+            except (TypeError, StudyError) as exc:
+                text = exc.without_place() if isinstance(exc, StudyError) else str(exc)
+                raise TypeError(f"{base.__name__}: {text}") from None
+    declared = Declared(
+        inputs=_of(parts, Input),
+        collections=_of(parts, Collection),
+        geometry=_of(parts, Geometry),
+        settings=_of(parts, SettingPart),
+        metrics=_of(parts, Metric),
+        artifacts=_of(parts, Artifact),
+    )
     try:
-        for name in parts:
-            if name in RESERVED:
-                raise TypeError(f"{name} is k4Opt's own name")
-        declared = Declared(
-            inputs=_of(parts, Input),
-            collections=_of(parts, Collection),
-            geometry=_of(parts, Geometry),
-            settings=_of(parts, SettingPart),
-            metrics=_of(parts, Metric),
-            artifacts=_of(parts, Artifact),
-        )
         _check(declared)
-    except (TypeError, StudyError) as exc:
-        text = exc.without_place() if isinstance(exc, StudyError) else str(exc)
-        raise TypeError(f"{cls.__name__}: {text}") from None
+    except TypeError as exc:
+        raise TypeError(f"{cls.__name__}: {exc}") from None
     return declared
 
 
-def _read(base: type, parts: dict[str, Part], kinds: dict[str, Any]) -> None:
+def _read(base: type, parts: dict[str, Part], kinds: dict[str, Any], names: dict[int, str]) -> None:
     """Add what ``base`` itself declares, over what the classes before it do."""
     try:
         annotations = inspect.get_annotations(base, eval_str=True)
     except Exception as exc:
-        raise TypeError(f"{base.__name__}: an annotation cannot be read: {exc}") from exc
-    own = {
-        name: kind
-        for name, kind in annotations.items()
-        if not name.startswith("_") and ClassVar not in (kind, get_origin(kind))
-    }
-    for name, value in vars(base).items():
-        if isinstance(value, Part) and not isinstance(value, SettingPart):
-            parts[name] = value
-        elif name in own:
-            kinds[name] = own[name]
-            parts[name] = _setting(name, value, parts.get(name))
-        elif isinstance(value, SettingPart):
-            raise TypeError(f"{base.__name__}: {name} needs a type: {name}: float = Setting(...)")
-        elif name in parts:
-            if isinstance(parts[name], SettingPart):  # threshold = 0.1 below threshold: float
-                parts[name] = _setting(name, value, parts[name])
-            else:
-                del parts[name]  # a method in its place
-    for name, kind in own.items():
-        if name not in vars(base):
+        raise TypeError(f"an annotation cannot be read: {exc}") from exc
+    own = {name: value for name, value in vars(base).items() if not name.startswith("_")}
+    for name, value in own.items():
+        may = isinstance(value, Declared) or (name in OWN and not isinstance(value, Part))
+        if name in RESERVED and not may:
+            raise TypeError(f"{name} is k4Opt's own name")
+        if isinstance(value, Input | Collection) and names.setdefault(id(value), name) != name:
+            if own.get(names[id(value)]) is value:
+                raise TypeError(f"{names[id(value)]} and {name} are one object: write it twice")
+            names[id(value)] = name
+    typed = set[str]()
+    for name, kind in annotations.items():
+        if not name.startswith("_") and ClassVar not in (kind, get_origin(kind)):
             kinds[name] = kind
-            parts[name] = _setting(name, NEEDED, parts.get(name))
-    for name, part in parts.items():
-        if isinstance(part, SettingPart) and part.type is None:
-            try:
-                part.prepare(kinds[name])
-            except (TypeError, StudyError) as exc:
-                text = exc.without_place() if isinstance(exc, StudyError) else str(exc)
-                raise TypeError(f"{base.__name__}.{name}: {text}") from None
+            typed.add(name)
+            own.setdefault(name, NEEDED)
+        elif isinstance(own.get(name), SettingPart):
+            raise TypeError(f"{name} is a ClassVar, so it is no setting")
+    for name, value in own.items():
+        before = parts.get(name)
+        if isinstance(value, Part) and not isinstance(value, SettingPart):
+            parts[name] = _resolved(value.named(name), names)
+        elif name in typed or (isinstance(before, SettingPart) and not callable(value)):
+            part = _setting(name, value, before)
+            part.prepare(kinds[name])
+            parts[name] = part
+        elif isinstance(value, SettingPart):
+            raise TypeError(f"{name} needs a type: {name}: float = Setting(...)")
+        elif isinstance(before, Collection) and isinstance(value, str | list):  # hits = "ECal"
+            parts[name] = before.named(name)
+            parts[name].default = value  # type: ignore[attr-defined]
+        else:
+            parts.pop(name, None)  # a method in its place
+
+
+def _resolved(part: Part, names: Mapping[int, str]) -> Part:
+    """``part`` with the names of the attributes it was given."""
+    if isinstance(part, Events):
+        for each in part.given:
+            if id(each) not in names:
+                raise TypeError(f"{part.name} reads a collection that is no attribute of the class")
+        part.collections = tuple(names[id(each)] for each in part.given)
+    elif isinstance(part, Metric) and isinstance(part.given, Results):
+        if id(part.given) not in names:
+            raise TypeError(
+                f"{part.name} has the unit of an input that is no attribute of the class"
+            )
+        part.unit_of = names[id(part.given)]
+    return part
 
 
 def _setting(name: str, value: object, before: Part | None) -> SettingPart:
-    """The setting that ``name: type = value`` declares; a value alone keeps the unit and limits of
-    the setting it replaces."""
-    if isinstance(value, SettingPart):
-        return value
-    if isinstance(before, SettingPart):
-        part = SettingPart(before.unit, before.text, value, before.min, before.max)
-    else:
-        part = SettingPart(NUMBER, "", value, None, None)
-    part.name = name
-    return part
+    """The setting that ``name: type = value`` declares; what it does not say it keeps from the
+    setting it replaces."""
+    part = value if isinstance(value, SettingPart) else SettingPart(None, "", value, None, None)
+    part = part.named(name)
+    return part.over(before) if isinstance(before, SettingPart) else part
 
 
 def _check(declared: Declared) -> None:
@@ -170,21 +186,22 @@ def _check(declared: Declared) -> None:
             raise TypeError(f"{each.along} is an axis of {name}, so a setting needs another name")
         if isinstance(each, Events):
             for collection in each.collections:
-                if collection not in declared.collections.values():
-                    raise TypeError(f"{name} reads a collection that is no attribute of the class")
+                if collection not in declared.collections:
+                    raise TypeError(f"{name} reads {collection}, which is no collection any more")
     axes = {each.along for each in declared.inputs.values()}
     lists = {
         name
         for name, each in declared.settings.items()
-        if get_origin(each.type) is list or getattr(each.type, "__name__", "") == "Bins"
+        if (get_origin(each.type) is list and get_origin(get_args(each.type)[0]) is not list)
+        or getattr(each.type, "__name__", "") == "Bins"
     }
     for name, metric in declared.metrics.items():
         if metric.along is not None and metric.along not in axes | lists:
             raise TypeError(
                 f"{name}: no input is combined along {metric.along}, and no list has that name"
             )
-        if isinstance(metric.unit, Results) and metric.unit not in declared.inputs.values():
-            raise TypeError(f"{name} has the unit of an input that is no attribute of the class")
+        if metric.unit_of and not isinstance(declared.inputs.get(metric.unit_of), Results):
+            raise TypeError(f"{name} has the unit of {metric.unit_of}, which is no input any more")
 
 
 class Measurement(Configured):
@@ -199,11 +216,7 @@ class Measurement(Configured):
         takes = {**declared.taken, **declared.geometry}
         for name in given:
             if name not in takes:
-                untyped = hasattr(cls, name) and not isinstance(getattr(cls, name), Part)
-                hint = (
-                    f"it has no type: write {name}: float = ..." if untyped else near(name, takes)
-                )
-                raise TypeError(f"{cls.__name__} takes no {name}; {hint}")
+                raise TypeError(f"{cls.__name__} takes no {name}; {_no_setting(cls, name, takes)}")
         for name, part in takes.items():
             default = getattr(part, "default", None)
             value = given.get(name, default)
@@ -215,6 +228,7 @@ class Measurement(Configured):
                 raise TypeError(f"{cls.__name__}: {exc.without_place()}") from None
             except TypeError as exc:
                 raise TypeError(f"{cls.__name__}: {name}: {exc}") from None
+        self._made = True
         self.check()
 
     @cached_property
@@ -247,7 +261,22 @@ class Measurement(Configured):
     def __call__(self) -> Any:
         """Measure, and return what was measured: each metric as an attribute."""
         cls, declared = type(self), type(self).k4opt
-        returned = dict(self.measure() or {})
+        if "_made" not in vars(self):
+            message = "its __init__ has to call super().__init__(**given); it is no @dataclass"
+            raise TypeError(f"{cls.__name__}: {message}")
+        for name in ("rng", "workdir"):
+            vars(self).pop(name, None)  # the same numbers, and an empty directory, each time
+        if why := self._missing():
+            return SimpleNamespace(
+                {name: self._no_value(metric, why) for name, metric in declared.metrics.items()}
+                | dict.fromkeys(declared.artifacts)
+            )
+        returned = self.measure()
+        if not isinstance(returned, Mapping):
+            if returned is not None or declared.metrics or declared.artifacts:
+                got = "nothing" if returned is None else type(returned).__name__
+                raise TypeError(f"{cls.__name__}.measure returns {{name: value}}, got {got}")
+            returned = {}
         wanted = {**declared.metrics, **declared.artifacts}
         if returned.keys() != wanted.keys():
             missing = [name for name in wanted if name not in returned]
@@ -261,7 +290,9 @@ class Measurement(Configured):
             value, metric = returned[name], declared.metrics.get(name)
             try:
                 if metric is None:
-                    path = Path(value)
+                    path = self.workdir / value
+                    if not path.is_relative_to(self.workdir):
+                        raise TypeError(f"{path} is not in self.workdir")
                     if not path.is_file():
                         raise TypeError(f"{path} was not written")
                     setattr(result, name, path)
@@ -273,19 +304,49 @@ class Measurement(Configured):
                 raise type(exc)(f"{cls.__name__}.{name}: {exc}") from None
         return result
 
+    def _missing(self) -> str:
+        """Why nothing can be measured: a result that it reads is missing."""
+        for name, each in type(self).k4opt.inputs.items():
+            if isinstance(each, Results):
+                given = getattr(self, name)
+                for value in given if isinstance(given, list) else [given]:
+                    if value.value is None:
+                        return f"{name}: {value.why}"
+        return ""
+
+    def _no_value(self, metric: Metric, why: str) -> Value | dict[Any, Value]:
+        if metric.along is None:
+            return Value.missing(why)
+        [entries, *_] = self._entries(metric.along)[1]
+        return {entry: Value.missing(why) for entry in entries}
+
+    def _entries(self, along: str) -> tuple[list[str], list[list[Any]]]:
+        """The names of what a curve along ``along`` may have as its entries, and these."""
+        declared = type(self).k4opt
+        inputs = [name for name, each in declared.inputs.items() if each.along == along]
+        return inputs or [along], [list(getattr(self, name)) for name in inputs or [along]]
+
     def _curve(self, value: object, along: str) -> dict[Any, Value]:
         if not isinstance(value, Mapping):
             raise TypeError(f"it is a curve along {along}: return {{entry: value}}")
-        declared = type(self).k4opt
-        inputs = [name for name, each in declared.inputs.items() if each.along == along]
-        entries = [list(getattr(self, name)) for name in inputs or [along]]
+        names, entries = self._entries(along)
         for each in entries:
-            if len(each) == len(value) and all(entry in value for entry in each):
+            if len(set(each)) == len(value) and all(entry in value for entry in each):
                 return {entry: _value(value[entry]) for entry in each}
         raise TypeError(
-            f"it needs one value for each entry of {' or '.join(inputs or [along])}, with the "
+            f"it needs one value for each entry of {' or '.join(names)}, with the "
             "entry itself as the key; Value.missing(why) for one that cannot be measured"
         )
+
+
+def _no_setting(cls: type, name: str, takes: Mapping[str, Part]) -> str:
+    """Why a class with an attribute ``name`` does not take it, or which name was meant."""
+    owner = next((each for each in cls.__mro__ if name in vars(each)), None)
+    if owner is None or name in RESERVED or callable(getattr(cls, name)):
+        return near(name, takes)
+    if not issubclass(owner, Configured):
+        return f"it belongs to {owner.__name__}, which is no Measurement"
+    return f"it has no type: write {name}: float = ..."
 
 
 def _value(value: object) -> Value:
@@ -300,7 +361,7 @@ def _given(part: Part, value: Any) -> Any:
         names = value if isinstance(value, list) else [value]
         if not names or not all(isinstance(name, str) and name for name in names):
             raise TypeError(f"takes the name of a collection, or a list of names, got {value!r}")
-        return value
+        return list(value) if isinstance(value, list) else value
     if isinstance(part, Input):
         kind = Sample if isinstance(part, Events) else Value
         if part.along is None:

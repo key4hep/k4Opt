@@ -6,8 +6,15 @@ import inspect
 from typing import get_args, get_origin
 
 from k4opt.frozen import Json
-from k4opt.measurement.base import Measurement
-from k4opt.measurement.declarations import NEEDED, Events, Input, Results, SettingPart
+from k4opt.measurement.base import Declared, Measurement
+from k4opt.measurement.declarations import (
+    NEEDED,
+    Events,
+    Input,
+    Metric,
+    Results,
+    SettingPart,
+)
 
 
 def describe(cls: type[Measurement]) -> dict[str, Json]:
@@ -27,7 +34,9 @@ def describe(cls: type[Measurement]) -> dict[str, Json]:
             "reads_geometry": bool(declared.geometry),
             "settings": {name: _setting(each) for name, each in declared.settings.items()},
             "metrics": {
-                name: _filled({"unit": _unit(each.unit), "text": each.text, "along": each.along})
+                name: _filled(
+                    {"unit": _unit(declared, each), "text": each.text, "along": each.along}
+                )
                 for name, each in declared.metrics.items()
             },
             "artifacts": {
@@ -41,11 +50,12 @@ def _filled(entries: dict[str, Json]) -> dict[str, Json]:
     return {key: value for key, value in entries.items() if value not in (None, "", False, {})}
 
 
-def _unit(unit: str | Results[object]) -> str:
+def _unit(declared: Declared, metric: Metric) -> str:
     """The unit of a metric; one that has the unit of what it reads names that input."""
-    if isinstance(unit, Results):
-        return unit.unit or f"unit of {unit.name}"
-    return unit
+    source = declared.inputs.get(metric.unit_of or "")
+    if isinstance(source, Results):
+        return source.unit or f"unit of {source.name}"
+    return metric.unit
 
 
 def _input(name: str, each: Input[object], lead: str | None) -> Json:
@@ -53,7 +63,7 @@ def _input(name: str, each: Input[object], lead: str | None) -> Json:
     if isinstance(each, Events):
         entry |= {
             "reads": each.stage,
-            "collections": tuple(collection.name for collection in each.collections),
+            "collections": each.collections,
             "min_events": each.min_events if each.min_events > 1 else None,
         }
     elif isinstance(each, Results):

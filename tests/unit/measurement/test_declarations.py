@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import ClassVar
 
+import numpy as np
 import pytest
 
 from k4opt import (
@@ -117,10 +119,100 @@ def test_a_subclass_changes_a_default_and_keeps_unit_and_limits() -> None:
     assert Typed(events=Sample(), hits="ECal", label="x").threshold == 200e-6
     with pytest.raises(TypeError, match="at most 1 GeV"):
         Higher(events=Sample(), hits="ECal", label="x", threshold="2 GeV")
-    with pytest.raises(TypeError, match=r"Bad\.threshold: threshold must be at most 1 GeV"):
+    with pytest.raises(TypeError, match="Bad: threshold must be at most 1 GeV"):
 
         class Bad(Hits):
             threshold = "2 GeV"
+
+
+def test_a_subclass_names_only_what_it_changes() -> None:
+    class Checked(Hits):
+        threshold: float = Setting(default="1 MeV", min="1 keV")
+        layers: int
+        hits = "ECal"  # type: ignore[assignment]
+
+    class Other(Hits):
+        hits = Collection("SimCalorimeterHit", default="HCal")
+
+    checked = Checked(events=Sample(), label="x")
+    assert (checked.threshold, checked.layers, checked.hits) == (1e-3, 40, "ECal")
+    settings = describe(Checked)["settings"]
+    assert isinstance(settings, dict) and settings["threshold"] == {
+        "type": "float",
+        "unit": "GeV",
+        "text": "smallest energy",
+        "default": "1 MeV",
+        "min": "1 keV",
+        "max": "1 GeV",
+    }
+    assert Other(events=Sample(), label="x").hits == "HCal"
+    assert Other.k4opt.inputs["events"].collections == ("hits", "particles")  # type: ignore[attr-defined]
+    assert Hits.k4opt.collections["hits"].default is None
+
+    class Without(Hits):
+        def threshold(self) -> None: ...  # type: ignore[override]
+
+    assert "threshold" not in Without.k4opt.settings
+
+
+def test_one_declaration_can_serve_several_classes() -> None:
+    hits, cut = Collection("SimCalorimeterHit"), Setting("GeV", default="1 GeV")
+
+    class One(Measurement):
+        ecal = hits
+        events = Events("simulation", hits)
+        low: float = cut
+        high: float = cut
+
+    class Two(Measurement):
+        hcal = hits
+        events = Events("simulation", hits)
+        cuts: list[float] = cut
+
+    assert describe(One)["inputs"] == {
+        "events": {"leads": True, "reads": "simulation", "collections": ("ecal",)}
+    }
+    assert describe(Two)["inputs"] == {
+        "events": {"leads": True, "reads": "simulation", "collections": ("hcal",)}
+    }
+    one, two = One(events=Sample(), ecal="E"), Two(events=Sample(), hcal="H")
+    assert (one.low, one.high, two.cuts) == (1.0, 1.0, [1.0])
+    with pytest.raises(TypeError, match="low takes a value in GeV"):
+        One(events=Sample(), ecal="E", low=1)
+
+
+def test_limits_hold_for_every_number_and_nan_is_none() -> None:
+    class Limits(Measurement):
+        window: Interval = Setting(
+            "GeV", default={"min": "1 GeV", "max": "2 GeV"}, min=0, max="9 GeV"
+        )
+        number: float = Setting(default=0.5, min=0, max=1)
+        bits: int = 0
+
+    with pytest.raises(TypeError, match="window must be at least 0, got -5 GeV"):
+        Limits(window={"min": "-5 GeV", "max": "1 GeV"})
+    with pytest.raises(TypeError, match="window must be at most 9 GeV, got 1 TeV"):
+        Limits(window={"min": "5 GeV", "max": "1 TeV"})
+    with pytest.raises(TypeError, match=r"window takes \{min: \.\.\., max: \.\.\.\}"):
+        Limits(window={"min": "1 GeV", "max": "3 GeV", "step": "1 GeV"})
+    for wrong in (float("nan"), float("inf"), np.float64("nan")):
+        with pytest.raises(TypeError, match="is no value"):
+            Limits(number=wrong)
+    assert Limits(number=np.float64(0.25), bits=np.int64(3)).number == 0.25
+    assert Limits(bits=2**60 + 1).bits == 2**60 + 1
+    with pytest.raises(TypeError, match="momentum takes bin edges in rising order"):
+        Shape(momentum=["1 GeV", "1 GeV"])
+
+
+def test_a_dataclass_is_refused_when_it_is_measured() -> None:
+    @dataclass
+    class Data(Measurement):
+        x: float = Setting("mm", default="1 mm")
+
+        def measure(self) -> None: ...
+
+    with pytest.raises(TypeError, match="it is no @dataclass"):
+        Data()()
 
 
 def test_a_setting_of_a_base_that_is_no_measurement_would_be_lost() -> None:
@@ -168,6 +260,14 @@ H = Collection("SimCalorimeterHit")
         (lambda: {"a": Events("digitization")}, "'simulation' or 'reconstruction'"),  # type: ignore[call-overload]
         (lambda: {"a": Events("simulation", min_points=3)}, "needs along="),  # type: ignore[call-overload]
         (lambda: {"m": Metric("")}, "a metric needs a unit"),
+        (lambda: {"h": H, "g": H, "a": Events("simulation", H)}, "h and g are one object"),
+        (lambda: {"workdir": "/tmp"}, "workdir is k4Opt's own name"),
+        (lambda: {"a": Events("simulation", min_events=0)}, "min_events is at least 1"),
+        (
+            lambda: {"__annotations__": {"cut": float}, "cut": Setting(min=2, max=1)},
+            "min 2 is above max 1",
+        ),
+        (lambda: {"__annotations__": {"cut": str}, "cut": Setting(min=2)}, "which has no min"),
     ],
 )
 def test_a_class_that_cannot_work_is_refused_when_python_reads_it(body, words: str) -> None:  # type: ignore[no-untyped-def]

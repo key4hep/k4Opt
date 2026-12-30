@@ -6,12 +6,13 @@ Type checkers see each as what it is in ``measure``: a collection is its name, e
 
 from __future__ import annotations
 
+import copy
 from itertools import pairwise
 from typing import Any, Literal, Self, get_args, get_origin, overload
 
 from k4opt.measurement.values import NOWHERE, Bins, Interval, Sample, Value, raw_of
 from k4opt.study.errors import Place, StudyError
-from k4opt.study.reading import List, Raw
+from k4opt.study.reading import List, Map, Raw
 from k4opt.study.schema import shown
 from k4opt.study.values import NUMBER, UNITS, Quantity, require_unit, value_of
 from k4opt.study.values import Interval as Span
@@ -23,12 +24,15 @@ NEEDED: Any = object()
 
 
 class Part:
-    """An attribute of a class that k4Opt reads."""
+    """An attribute of a class that k4Opt reads. Each class that has it gets a copy of its own
+    (:meth:`named`), so that one declaration can serve several classes."""
 
     name = ""
 
-    def __set_name__(self, owner: type, name: str) -> None:
-        self.name = name
+    def named(self, name: str) -> Self:
+        part = copy.copy(self)
+        part.name = name
+        return part
 
 
 class Collection(Part):
@@ -58,6 +62,8 @@ class Input[T](Part):
     min_points: int
 
     def _set(self, along: str | None, follows: bool, min_points: int) -> None:
+        if min_points < 1:
+            raise TypeError(f"min_points is at least 1, got {min_points}")
         if min_points > 1 and along is None:
             raise TypeError("min_points counts the points along an axis, so it needs along=")
         self.along, self.follows, self.min_points = along, follows, min_points
@@ -71,8 +77,11 @@ class Input[T](Part):
 
 
 class Events[T](Input[T]):
-    """Events of ``stage`` with these ``collections`` of the class. ``min_events`` is the smallest
+    """Events of ``stage`` with these collections of the class. ``min_events`` is the smallest
     number that can give a result."""
+
+    collections: tuple[str, ...] = ()
+    """The names of the collections, set by the class."""
 
     @overload
     def __init__(
@@ -109,7 +118,9 @@ class Events[T](Input[T]):
                 raise TypeError(
                     f"events take Collection attributes of the class, got {collection!r}"
                 )
-        self.stage, self.collections, self.min_events = stage, collections, min_events
+        if min_events < 1:
+            raise TypeError(f"min_events is at least 1, got {min_events}")
+        self.stage, self.given, self.min_events = stage, collections, min_events
         self._set(along, follows, min_points)
 
 
@@ -158,7 +169,9 @@ class Metric(Part):
     ) -> None:
         if not isinstance(unit, Results) and (not isinstance(unit, str) or not unit.strip()):
             raise TypeError("a metric needs a unit, '1' for a number without one")
-        self.unit, self.text, self.along = unit, text, along
+        self.given, self.text, self.along = unit, text, along
+        self.unit = unit if isinstance(unit, str) else ""
+        self.unit_of: str | None = None  # the input whose unit it has, set by the class
 
 
 class Artifact(Part):
@@ -173,10 +186,28 @@ class SettingPart(Part):
 
     type: Any = None
 
-    def __init__(self, unit: str, text: str, default: object, min: object, max: object) -> None:
-        if unit not in UNITS:
+    def __init__(
+        self, unit: str | None, text: str, default: object, min: object, max: object
+    ) -> None:
+        if unit is not None and unit not in UNITS:
             raise TypeError(f"unknown unit {unit!r}; known: {', '.join(UNITS)}")
-        self.unit, self.text, self.default, self.min, self.max = unit, text, default, min, max
+        self.unit = NUMBER if unit is None else unit
+        self.goes_on = unit is None
+        self.text, self.default, self.min, self.max = text, default, min, max
+
+    def over(self, before: SettingPart) -> SettingPart:
+        """What this says over the setting ``before`` of a parent class: without a unit, it changes
+        only what it names."""
+        if not self.goes_on:
+            return self
+        part = before.named(self.name)
+        part.text = self.text or before.text
+        for key in ("min", "max"):
+            if getattr(self, key) is not None:
+                setattr(part, key, getattr(self, key))
+        if self.default is not NEEDED:
+            part.default = self.default
+        return part
 
     def prepare(self, kind: object) -> None:
         """Set the type and check that default and limits fit it."""
@@ -184,9 +215,11 @@ class SettingPart(Part):
         if self.unit != NUMBER and not number:
             raise TypeError(f"{self.name} is {_kind_name(kind)}, which has no unit")
         self.type = kind
-        for bound in (self.min, self.max):
-            if bound is not None:
-                self._bound(bound)
+        bounds = [self._bound(each) for each in (self.min, self.max) if each is not None]
+        if bounds and not number:
+            raise TypeError(f"{self.name} is {_kind_name(kind)}, which has no min or max")
+        if len(bounds) == 2 and bounds[0] > bounds[1]:
+            raise TypeError(f"{self.name}: min {self.min} is above max {self.max}")
         if self.default is not NEEDED:
             self.convert(raw_of(self.default), NOWHERE)
 
@@ -219,7 +252,7 @@ class SettingPart(Part):
             number = self._limited(raw, place)
             if not number.is_integer():
                 raise self._wrong("a whole number", raw, place)
-            return int(number)
+            return raw if isinstance(raw, int) else int(number)  # a float holds only 53 bits
         if kind is bool or kind is str:
             if not isinstance(raw, bool if kind is bool else str):
                 raise self._wrong("true or false" if kind is bool else "a text", raw, place)
@@ -228,7 +261,9 @@ class SettingPart(Part):
             value = require_unit(value_of(raw, place), self.unit, self.name, place)
             if not isinstance(value, Span) or value.step is not None:
                 raise self._wrong("{min: ..., max: ...}", raw, place)
-            return Interval(value.min.to(self.unit), value.max.to(self.unit))
+            assert isinstance(raw, Map)  # as it is an interval
+            low, high = (self._limited(raw[end], raw.places[end]) for end in ("min", "max"))
+            return Interval(low, high)
         items = raw if isinstance(raw, List) else None
         if kind is Bins:
             if items is None or len(items) < 2:
@@ -264,7 +299,7 @@ def _kind_name(kind: object) -> str:
 
 
 def Setting(  # noqa: N802  (a type checker lets a function return what the annotation says)
-    unit: str = NUMBER,
+    unit: str | None = None,
     text: str = "",
     *,
     default: object = NEEDED,
@@ -273,5 +308,6 @@ def Setting(  # noqa: N802  (a type checker lets a function return what the anno
 ) -> Any:
     """A setting that a study gives, in ``unit``: ``threshold: float = Setting("GeV")``. Default and
     limits are written as in a study (``default="70 keV"``); the class receives plain numbers in
-    ``unit``. ``text`` says what it is."""
+    ``unit``, or without one. ``text`` says what it is. In a subclass, ``Setting(default="1 MeV")``
+    keeps the unit and all else that the parent says."""
     return SettingPart(unit, text, default, min, max)

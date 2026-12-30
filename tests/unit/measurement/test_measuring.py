@@ -12,7 +12,17 @@ from typing import Any
 import numpy as np
 import pytest
 
-from k4opt import Collection, Events, Interval, Measurement, Metric, Sample, Setting, Value
+from k4opt import (
+    Artifact,
+    Collection,
+    Events,
+    Interval,
+    Measurement,
+    Metric,
+    Sample,
+    Setting,
+    Value,
+)
 from k4opt.measurement import InconclusiveError, InvalidError
 
 CLASSES = Path(__file__).parents[1] / "study" / "workspace" / "measurements"
@@ -48,11 +58,27 @@ def test_a_sample_knows_its_point() -> None:
         ("energy", "mm", TypeError, "energy takes a value in mm, got 10 GeV"),
         ("energy", "gev", TypeError, "unknown unit gev"),
         ("phi", "deg", KeyError, "no phi; there is energy, particle, theta"),
+        ("energy", "1", TypeError, r"say in which unit, at\('energy', 'GeV'\)"),
+        ("particle", "GeV", TypeError, "particle is pi-, which has no unit"),
     ]:
         with pytest.raises(error, match=words):
             sample.at(axis, unit)
     with pytest.raises(ValueError, match="write 10 GeV"):
         Sample(energy="10GeV")
+    with pytest.raises(TypeError, match="energy takes one value"):
+        Sample(energy=["1 GeV", "2 GeV", "3 GeV"])
+    with pytest.raises(ValueError, match="below the mass"):
+        Sample(energy="1 MeV", particle="mu-").at("momentum", "GeV")
+    with pytest.raises(KeyError, match="it follows from energy for a known particle"):
+        Sample(energy="1 GeV").at("momentum", "GeV")
+
+
+def test_an_interval_of_momentum_is_one_of_energy() -> None:
+    muons = Sample(momentum={"min": "1 GeV", "max": "20 GeV"}, particle="mu-")
+    energy = muons.interval("energy", "GeV")
+    assert (energy.min, energy.max) == pytest.approx((1.005566, 20.000279), abs=1e-6)
+    with pytest.raises(TypeError, match="use interval"):
+        muons.at("energy", "GeV")
 
 
 def test_a_value_is_a_number_with_an_uncertainty() -> None:
@@ -67,6 +93,12 @@ def test_a_value_is_a_number_with_an_uncertainty() -> None:
     for wrong in ((math.nan, None), (math.inf, None), (1, math.nan), (1, -1), (None, None)):
         with pytest.raises(ValueError, match=r"Value\.missing|below 0"):
             Value(*wrong)
+    for args, words in (((None, 1, None, "x"), "no uncertainty"), (("5",), "is the text '5'")):
+        with pytest.raises((TypeError, ValueError), match=words):
+            Value(*args)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="true and false"):
+        Value.fraction([0.2, 0.0])
+    assert Value(1, axes={"theta": "20 deg"}).at("theta", "rad") == pytest.approx(0.349, abs=1e-3)
 
 
 class Returns(Measurement):
@@ -91,7 +123,7 @@ def RETURNED(self: Returns) -> Any:  # noqa: N802
         ({"one": None}, TypeError, "Returns does not return one"),
         ({"two": 2}, TypeError, "returns two, which it does not declare"),
         ({"one": float("nan")}, ValueError, r"Returns\.one: the value is nan"),
-        ({"one": "x"}, ValueError, r"Returns\.one"),
+        ({"one": "x"}, TypeError, r"Returns\.one: the value is the text"),
         ({"curve": 5}, TypeError, "a curve along energy"),
         ({"curve": {}}, TypeError, "one value for each entry of points"),
         ({"listed": {1.0: 1, 3.0: 1}}, TypeError, "one value for each entry of edges"),
@@ -124,9 +156,36 @@ def test_the_random_numbers_are_the_same_each_time() -> None:
         x = Metric("1")
 
         def measure(self) -> Any:
-            return {"x": self.rng.random()}
+            return {"x": self.rng.random() + self.rng.random()}
 
-    assert Draw()().x == Draw()().x
+    draw = Draw()
+    assert draw().x == Draw()().x == draw().x
+
+
+def test_a_result_that_is_missing_makes_what_reads_it_missing() -> None:
+    values = [Value(1, axes={"theta": "20 deg"}), Value.missing("no hits")]
+    result = example("tracking").Worst(values=values)()
+    assert (result.worst.value, result.worst.why) == (None, "values: no hits")
+
+
+def test_what_measure_returns_is_explained() -> None:
+    class Wrong(Measurement):
+        x = Metric("1")
+        plot = Artifact()
+        given: str
+
+        def measure(self) -> Any:
+            (self.workdir / "a.txt").write_text("x")
+            return 5.0 if self.given == "number" else {"x": 1, "plot": self.given}
+
+    assert Wrong(given="a.txt")().plot.read_text() == "x"
+    for given, words in (
+        ("number", r"returns \{name: value\}, got float"),
+        ("b.txt", "was not written"),
+        ("/etc/hostname", r"is not in self\.workdir"),
+    ):
+        with pytest.raises(TypeError, match=words):
+            Wrong(given=given)()
 
 
 # --- the example classes -----------------------------------------------------------------------
@@ -177,6 +236,36 @@ def test_an_efficiency_in_bins_keeps_the_empty_one() -> None:
     )().efficiency.values()
     assert low.value == pytest.approx(0.8, abs=0.05) and high.value == pytest.approx(0.99, abs=0.01)
     assert none.value is None and none.why == "nothing to count"
+
+
+def test_the_classes_that_count_and_compare() -> None:
+    hits = [Event(energy=2.0, position=(100, 0, 0)), Event(energy=0.001, position=(0, 100, 0))]
+    photon = Event(hits=hits, particles=[Event(momentum=(5, 0, 0))])
+    calorimeter, tracking = example("calorimeter"), example("tracking")
+    shower = calorimeter.PhotonShower(photons=Sample([photon] * 3), hits="E", threshold="1 MeV")()
+    assert (shower.residual.value, shower.cells.value) == (0, 1)
+    tilted = Event(hits=[Event(energy=2.0, position=(100, 1, 0))], particles=photon.particles)
+    shower = calorimeter.PhotonShower(photons=Sample([tilted]), hits="E", threshold="0 GeV")()
+    assert shower.residual.value == pytest.approx(10, abs=0.01)
+    electrons = Sample([Event(hits=[Event(energy=x)]) for x in (1.0, 3.0)], energy="10 GeV")
+    fraction = calorimeter.SamplingFraction(electrons=electrons, hits="E")().fraction
+    assert fraction.value == pytest.approx(0.2) and fraction.uncertainty == pytest.approx(0.1)
+    muons = Sample([Event(tracks=[1]), Event(tracks=[]), Event(tracks=[1, 1]), Event(tracks=[1])])
+    assert tracking.TrackingEfficiency(muons=muons, tracks="T")().efficiency.value == 0.75
+    values = [Value(x, 0.1, axes={"theta": f"{x * 10} deg"}) for x in (1, 3, 2)]
+    worst = tracking.Worst(values=values)().worst
+    assert worst.value == 3 and worst.at("theta", "deg") == 30
+    for name in ("LowestOverMomentum", "LowestOverTheta"):
+        assert getattr(example("muon_tracks"), name)(values=values)().lowest.value == 1
+
+
+def test_the_classes_of_pairs_and_channels() -> None:
+    pions = [Event(pfos=[Event(energy=e) for e in found]) for found in ([5, 4], [9], [5, 4, 0.1])]
+    pairs = example("particleflow").PhotonPairs
+    assert pairs(pions=Sample(pions), pfos="P", min_energy="1 GeV")().resolved.value == 2 / 3
+    channels = example("geometry").CylinderChannels
+    found = channels(radius="1 m", length="2 m", cell="10 mm", layers=3)().channels
+    assert found.value == pytest.approx(2 * math.pi * 1000 * 2000 * 3 / 100)
 
 
 def pions(rng: np.random.Generator, count: int, ecal: float = 2.0, particle: str = "pi-") -> Sample:
