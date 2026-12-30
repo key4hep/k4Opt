@@ -27,7 +27,8 @@ class Cost:
     each of them is measured at, and the runs of ddsim and k4run. The same events in the same
     detector are simulated once, for candidates and for samples that differ only in their
     reconstruction. ``impossible`` candidates are beyond the limit of a formula, and cost nothing.
-    A search inside each candidate measures up to ``inner`` more, on events of their own.
+    A search inside each candidate measures up to ``inner`` more, on events of their own, and the
+    best ``confirmed`` are measured again on new events.
     ``events`` are simulated ones, without those of the samples ``uncounted``, whose number stands
     in their files only. ``notes`` are what is found out by looking at each candidate.
 
@@ -35,6 +36,7 @@ class Cost:
 
     candidates: int
     inner: int
+    confirmed: int
     impossible: int
     points: int
     simulations: int
@@ -63,12 +65,19 @@ def cost_of(plan: Plan, most: int = MAX_POINTS) -> Cost:
         if search.inner is not None:  # its best is then measured like any other candidate
             jobs = plan.jobs_of(search.inner.deciding)
             used.append(_Used(jobs, _differences(plan, changing, count, inner)))
+        if search.confirm is not None:
+            confirmed = min(search.confirm.candidates, count)
+            different = _differences(plan, changing, confirmed, 1)
+            used.append(_Used(plan.jobs, different, search.confirm.factor))
     simulated = [each for use in used for each in _simulated(plan, use, changing)]
     if search is not None and (note := _idle(plan, search)):
         notes.append(note)
     return Cost(
         candidates=count,
         inner=inner,
+        confirmed=0
+        if search is None or search.confirm is None
+        else min(search.confirm.candidates, count),
         impossible=impossible,
         points=len(plan.jobs),
         simulations=sum(count for count, _ in simulated),
@@ -103,6 +112,7 @@ class _Used:
 
     jobs: Mapping[Point, tuple[Stage, ...]]
     different: _Different
+    factor: int = 1
 
 
 def _simulated(plan: Plan, use: _Used, changing: _Changing) -> Iterator[tuple[int, int]]:
@@ -121,7 +131,7 @@ def _simulated(plan: Plan, use: _Used, changing: _Changing) -> Iterator[tuple[in
     groups = dict.fromkeys(map(tuple, asked.values()))  # one set of options for many points
     together = {names: len(set().union(*(made[name] for name in names))) for names in groups}
     for names in asked.values():
-        yield together[tuple(names)], next(iter(names.values()))
+        yield together[tuple(names)], next(iter(names.values())) * use.factor
 
 
 def _scanned(
@@ -163,7 +173,6 @@ def _scanned(
 def _searched(plan: Plan, search: Search, most: int) -> tuple[int, int, list[str]]:
     """How many candidates a search may propose, how many the one inside for each of them, and what
     is to be said."""
-    _refuse_later(plan)
     counts, notes = [], list[str]()
     block = plan.document.data["optimize"]
     for each, level in zip(plan.searches, plan.parameters.levels, strict=True):
@@ -311,21 +320,6 @@ def _idle(plan: Plan, search: Search) -> str:
         f"{share:.0f}% of the events of each candidate are read by no objective or constraint "
         f"({some(names)})"
     )
-
-
-def _refuse_later(plan: Plan) -> None:
-    """Raise for what a search may say, and this k4opt cannot do yet."""
-    block = plan.document.data["optimize"]
-    assert isinstance(block, Map)
-    assert plan.search is not None
-    confirm = block.get("confirm")
-    if isinstance(confirm, Map) and confirm.get("candidates") == 0 and "events_factor" in confirm:
-        message = "events_factor says nothing where no candidate is measured again"
-        raise StudyError("keys-exclusive", message, confirm.places["events_factor"])
-    if not isinstance(confirm, Map) or confirm.get("candidates") != 0:
-        message = "the best candidates cannot be measured again on new events yet"
-        place = block.places["confirm"] if "confirm" in block else plan.search.place
-        raise StudyError("key-missing", message, place, "say so with confirm: {candidates: 0}")
 
 
 def candidates_of(plan: Plan, most: int = MAX_POINTS) -> Iterator[dict[str, Value]]:

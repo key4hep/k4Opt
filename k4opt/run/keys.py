@@ -235,7 +235,7 @@ def _jobs(checked: Checked, point: Point, stage: str) -> list[str]:
 
 def _events(checked: Checked, point: Point, stage: str, use: Use) -> dict[str, object]:
     sample = checked.plan.samples[point.sample]
-    found: dict[str, object] = {"count": number_of_events(checked, sample)}
+    found: dict[str, object] = {"count": number_of_events(checked, sample) * use.factor}
     found["first"] = first_event(sample, use)
     if _jobs(checked, point, stage):
         found |= {"which": identity(sample, point), "use": use.name}

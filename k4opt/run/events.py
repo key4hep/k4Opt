@@ -10,7 +10,7 @@ from k4opt.plan import Checked
 from k4opt.plan.cost import needed_again
 from k4opt.plan.search import SEARCH, Use
 from k4opt.problem.plan import ATTEMPTS
-from k4opt.run.candidates import CANDIDATES, INSIDE, Row
+from k4opt.run.candidates import CANDIDATES, CONFIRM, INSIDE, Row
 from k4opt.run.keys import digest, first_event, number_of_events
 from k4opt.run.problem import Problem
 from k4opt.run.results import Line
@@ -79,7 +79,7 @@ class Events:
         """Delete what is left, such as the events of a simulation that was stopped."""
         for stage in ("simulation", "reconstruction"):
             there = f"{CANDIDATES}/*/samples/*/{stage}/{ATTEMPTS}/*/events.edm4hep.root"
-            for where in (there, f"{INSIDE}/*/{there}"):
+            for where in (there, f"{INSIDE}/*/{there}", f"{CONFIRM}/{there}"):
                 for path in self.output.glob(where):
                     path.unlink(missing_ok=True)
 
@@ -92,7 +92,7 @@ class Events:
         for point, name in self.problem.samples.items():
             sample = plan.samples[point.sample]
             which = [use.name, first_event(sample, use), identity(sample, point)]
-            which.append(number_of_events(self.checked, sample))
+            which.append(number_of_events(self.checked, sample) * use.factor)
             made: list[object] = [candidate.geometry, candidate.simulation[point.sample], which]
             for stage in plan.jobs[point]:
                 if stage == "reconstruction":

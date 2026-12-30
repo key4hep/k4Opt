@@ -55,7 +55,7 @@ class Reader:
         outcome, reasons = self._outcome(measured, search)
         extra: dict[str, Any] = {}
         if search is not None and outcome == "complete":
-            objectives, distances, reasons = search.decided(self._values(measured, search))
+            objectives, distances, reasons = search.decided(self.values(measured, search))
             outcome = "infeasible" if reasons else "complete"
             violations = [*distances, *search.beyond(row.chosen)]
             extra = {"objectives": objectives, "violations": violations}
@@ -131,7 +131,7 @@ class Reader:
         judges = [task.binding for task in self.problem.tasks if task.name in search.told.judging]
         return {**wanted, **dict.fromkeys(judges)}
 
-    def _values(
+    def values(
         self, measured: Mapping[str, Mapping[str, Any]], search: Search
     ) -> dict[Point, Mapping[str, Any]]:
         """What was measured at each point that decides."""

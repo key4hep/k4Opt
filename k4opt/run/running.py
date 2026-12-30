@@ -7,6 +7,7 @@ winner looks better on the events that selected it than it is.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -27,15 +28,26 @@ from k4opt.execution import (
 from k4opt.measurement.values import NOWHERE
 from k4opt.plan import Checked
 from k4opt.plan.search import SEARCH, Use
+from k4opt.plan.search import named as named_point
+from k4opt.problem import Statistics
 from k4opt.record.write import SUMMARY_NAME, unused_local
-from k4opt.run.candidates import CANDIDATES, INSIDE, Candidates, Row, line_of, row_of
+from k4opt.run.candidates import (
+    CANDIDATES,
+    CONFIRM,
+    INSIDE,
+    Candidates,
+    Confirmations,
+    Row,
+    line_of,
+    row_of,
+)
 from k4opt.run.events import Events
 from k4opt.run.keep import Keeper
 from k4opt.run.keys import Keys, changed
 from k4opt.run.measured import Reader
 from k4opt.run.problem import Problem
 from k4opt.run.results import Line, named, read_results
-from k4opt.run.search import Search
+from k4opt.run.search import Search, to_confirm
 from k4opt.study.values import value_of
 from k4opt.terminal import homed
 from k4opt.usercode import source_of
@@ -71,7 +83,7 @@ class _Asked:
     of what was tried ``inside`` a candidate if there is a search."""
 
     row: Row
-    candidates: Candidates
+    candidates: Candidates | Confirmations
     use: Use
     inside: _Inside | None = None
 
@@ -99,12 +111,14 @@ class Running:
         self.top = Candidates(
             checked, output, rows, search, repeat_failed=repeat_failed, ended=self._told
         )
-        self._statistics = {
-            use: problem.statistics(use) for use in (plan.search.uses if plan.search else (SEARCH,))
-        }
+        self._statistics: dict[Use, Statistics] = {}
         self.keys = Keys(problem, session.identity())
         self.reader = Reader(output, checked, problem, self.keys)
         self.events = Events(output, checked, problem) if delete_events else None
+        self.confirmations = None
+        if search is not None and search.told.confirm is not None:
+            self.confirmations = Confirmations(output / CONFIRM, search, ended=self.told.ended)
+        self._confirming = 0  # confirmations under way
         self._running: dict[int, _Inside] = {}  # by the number of the candidate
         self._asked: dict[Path, _Asked] = {}
         self._unused = set[str]()
@@ -113,7 +127,8 @@ class Running:
     @property
     def _last(self) -> Use:
         """What the events of a candidate were for whose result counts."""
-        return list(self._statistics)[-1]
+        search = self.checked.plan.search
+        return SEARCH if search is None else search.uses[-1]
 
     def check(self) -> None:
         """Raise if what is finished was not measured with what is there now."""
@@ -126,6 +141,10 @@ class Running:
                 for each in tried.rows:
                     if line := tried.lines.get(each.number):
                         self._check(each, line, SEARCH)
+        if self.confirmations is not None and (search := self.top.search) is not None:
+            for number, line in self.confirmations.lines.items():
+                row = self._whole(self.top.rows[number - 1], self.top.lines[number])
+                self._check(row, line, search.told.confirming(line["round"]))
 
     def _check(self, row: Row, line: Line, use: Use) -> None:
         if row.candidate is None or not line["measured"]:
@@ -159,12 +178,13 @@ class Running:
                 row = self._whole(self.top.rows[line["candidate"] - 1], line)
                 self.events.made(row, line, self._last)
         try:
-            with (
-                self.top,
-                self.session.evaluate_each(
-                    self._requests(), activity=self.told.activity
-                ) as evaluations,
-            ):
+            with contextlib.ExitStack() as held:
+                held.enter_context(self.top)
+                if self.confirmations is not None:
+                    held.enter_context(self.confirmations)
+                evaluations = held.enter_context(
+                    self.session.evaluate_each(self._requests(), activity=self.told.activity)
+                )
                 for request, outcome in evaluations:
                     self._evaluated(self._asked.pop(Path(request.output)), outcome, keeper)
             if self.events is not None:
@@ -194,7 +214,7 @@ class Running:
         """Let what was made before serve again."""
         there = [
             each
-            for where in (CANDIDATES, f"{INSIDE}/*/{CANDIDATES}")
+            for where in (CANDIDATES, f"{INSIDE}/*/{CANDIDATES}", f"{CONFIRM}/{CANDIDATES}")
             for each in sorted(self.output.glob(f"{where}/*"))
             if each.is_dir()
         ]
@@ -222,8 +242,67 @@ class Running:
                     yield request
             elif row is not None or self._running:
                 yield WAIT
+            elif self.confirmations is not None and self.top.missing:
+                yield WAIT  # the best are chosen once all have ended
             else:
+                yield from self._confirm()
                 return
+
+    def _confirm(self) -> Iterator[RunRequest | Wait]:
+        """Measure the best candidates again, on new events, once the search ended."""
+        confirmations, search = self.confirmations, self.top.search
+        if confirmations is None or search is None:
+            return
+        told = search.told
+        assert told.confirm is not None
+        minimize = [each.minimize for each in told.objectives]
+        confirmations.choose(to_confirm(minimize, self.top.lines.values(), told.confirm.candidates))
+        for number in confirmations.missing(self._repeat):
+            row = self._whole(self.top.rows[number - 1], self.top.lines[number])
+            use = told.confirming(confirmations.rounds[number])
+            if why := self._short(use):
+                confirmations.end(self._confirmed(line_of(row, "failed", why), use))
+                continue
+            self._confirming += 1
+            yield self._request(_Asked(row, confirmations, use))
+        while self._confirming:
+            yield WAIT
+
+    def _short(self, use: Use) -> str:
+        """Why the files of a sample hold too few events for ``use``, empty if they do not."""
+        plan = self.checked.plan
+        for name in dict.fromkeys(point.sample for point in plan.jobs):
+            sample = plan.samples[name]
+            counts = [each.events for each in self.checked.files.get(name, ())]
+            if sample.source == "particle" or sample.events is None or None in counts:
+                continue
+            end = sample.skip + (use.after + use.factor) * sample.events
+            if (there := sum(each or 0 for each in counts)) < end:
+                return f"the files of {name} hold {there:,} events, and {use.name} reads {end:,}"
+        return ""
+
+    def _confirmed(self, line: Line, use: Use) -> Line:
+        """``line``, the confirmation of a candidate on the events of ``use``. It gives no verdict:
+        for each constraint, it says how far the value is from its limit, in units of its
+        uncertainty."""
+        search = self.top.search
+        assert search is not None
+        line = {**line, "round": int(use.name.rpartition(" ")[2])}
+        if line["outcome"] == "infeasible":
+            line |= {"outcome": "complete", "why": ""}
+        if line["outcome"] == "complete":
+            values = self.reader.values(line["measured"], search)
+            limits = []
+            for limit in search.told.limits:
+                found = values[limit.point]
+                uncertainty = found.get("uncertainty")
+                beyond = limit.distance(found["value"])
+                sigmas = round(beyond / uncertainty, 2) if uncertainty else None
+                kept = {k: v for k, v in found.items() if k in ("value", "uncertainty")}
+                named_ = {"name": named_point(limit.point), "unit": limit.unit}
+                limits.append({**named_, **kept, "goal": limit.goal, "sigmas": sigmas})
+            line["limits"] = limits
+        return line
 
     def _begun(self, row: Row) -> RunRequest | None:
         """The candidate ``row`` begins; ``None``: with the search inside it."""
@@ -271,16 +350,23 @@ class Running:
         return RunRequest(
             self.problem.chosen(row.candidate, asked.use),
             directory,
-            self._statistics[asked.use],
+            self._statistics_of(asked.use),
             run=self._made_for(directory),
             judging=None if search is None else self.problem.judging(search.told),
             again=directory.exists(),
         )
 
+    def _statistics_of(self, use: Use) -> Statistics:
+        if use not in self._statistics:
+            self._statistics[use] = self.problem.statistics(use)
+        return self._statistics[use]
+
     def _made_for(self, directory: Path) -> dict[str, Any]:
         made: dict[str, Any] = {"study": self.study}
         made["candidate"] = int(directory.name.partition("-")[0])
-        if (above := directory.parent.parent) != self.output:
+        if (above := directory.parent.parent) == self.output / CONFIRM:
+            made["confirm"] = True
+        elif above != self.output:
             made["within"] = int(above.name)
         return made
 
@@ -312,6 +398,9 @@ class Running:
             line = self.reader.line(asked.row, outcome.run_dir, asked.candidates.search, asked.use)
             self._say_unused(outcome.run_dir)
             keeper.trial(outcome.run_dir)
+        if isinstance(asked.candidates, Confirmations):
+            self._confirming -= 1
+            line = self._confirmed(line, asked.use)
         if asked.inside is not None:
             self._end(asked.inside, line)
         else:
@@ -393,7 +482,8 @@ def finished(output: Path, inner: int, repeat_failed: bool) -> int:
 
     whole = there(output)
     others = [each for each in (output / INSIDE).glob("*") if int(each.name) not in whole]
-    return len(whole) * (1 + inner) + sum(len(there(each)) for each in others)
+    confirmed = len(there(output / CONFIRM))
+    return len(whole) * (1 + inner) + sum(len(there(each)) for each in others) + confirmed
 
 
 __all__: Sequence[str] = ("Running", "Told", "finished")

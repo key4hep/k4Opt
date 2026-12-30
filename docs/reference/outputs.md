@@ -18,8 +18,13 @@ runs/cell_size/
 │       ├── samples/<sample>/reconstruction/
 │       ├── evaluators/<measurement>/       what a class printed (evaluator.log)
 │       └── summary.json                    commands, seeds, times, memory, and files that were read
-└── inner/            with a search inside each candidate
-    └── 000001/       what was tried for candidate 1: its own results, proposals and candidates
+├── inner/            with a search inside each candidate
+│   └── 000001/       what was tried for candidate 1: its own results, proposals and candidates
+└── confirm/          the best candidates on new events
+    ├── selected.jsonl   which were chosen, each with its round
+    ├── results.jsonl    a line for each, as above
+    ├── results.csv
+    └── candidates/
 ```
 
 Below `simulation/`, `reconstruction/` and the like, each try has a directory of its own in `attempts/`.
@@ -51,7 +56,17 @@ In a search, a line also has:
 | `inner` | With a search inside each candidate: the `candidate` that was the best there, which this one measures again, and the `directory` of that search. `null` if none could be used. |
 | `within` | In the results of such a search: the candidate it belongs to. |
 
-`k4opt run --json` also prints `best`, the numbers of the best candidates.
+A line of `confirm/results.jsonl` has the number and values of the candidate it measures again, and also:
+
+| Key | Holds |
+| --- | --- |
+| `round` | 1 for those chosen when the search ended; 2 for those that more trials made the best later, and so on. Each round has new events. |
+| `limits` | For each constraint: `value`, `uncertainty`, the `goal`, and `sigmas`, how far the value is beyond the limit in units of its uncertainty; below 0 within it. |
+
+`outcome` is `complete` whether the constraints are met or not: k4opt gives no verdict on them.
+
+`k4opt run --json` also prints `best`, the numbers of the best candidates, and `confirmed`, the lines of
+`confirm/results.jsonl`.
 
 ## Exit status
 

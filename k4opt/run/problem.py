@@ -100,7 +100,7 @@ class Problem:
         seeds: dict[str, int] = {}
         for point, name in self.samples.items():
             sample = plan.samples[point.sample]
-            events[name] = number_of_events(self.checked, sample)
+            events[name] = number_of_events(self.checked, sample) * use.factor
             if skipped := first_event(sample, use):
                 first[name] = skipped
             for stage in plan.jobs[point]:
@@ -203,12 +203,10 @@ class _Making:
         self._reads: dict[str, tuple[str, str, str]] = {}  # which place each parameter is
         self._checked, self._tasks, self._values = checked, tasks, values
         plan = checked.plan
-        uses = (SEARCH,) if plan.search is None else plan.search.uses
-        self._events = {
-            (task.binding, use): events_part(checked, plan.measurements[task.name], task.run, use)
-            for task in tasks
-            for use in uses
-        }
+        self._events: dict[
+            tuple[str, Use], object
+        ] = {}  # what each reads, by the use of the events
+        several = plan.search is not None and (plan.search.inner or plan.search.confirm)
         self._example = self._of(example, SEARCH)
         moving = [
             target
@@ -235,7 +233,7 @@ class _Making:
         drawn = set[str]()
         for task in tasks:  # each after those it reads
             read = {values[p][0] for of in task.run.inputs.values() for p in of if p in values}
-            if len(uses) > 1 or task.name in changed or read & drawn:
+            if several or task.name in changed or read & drawn:
                 drawn.add(task.binding)
         self._moving |= {("random", binding, "random") for binding in drawn}
 
@@ -263,9 +261,12 @@ class _Making:
                 for of, metric, entry in sorted(self._values[point] for point in points)
             ]
             what = measurement_part(self._checked, measured, task.run, settings[task.name])
-            seeds[task.binding] = int(
-                digest([self._events[task.binding, use], what, read])[:15], 16
-            )
+            if (task.binding, use) not in self._events:
+                self._events[task.binding, use] = events_part(
+                    self._checked, measured, task.run, use
+                )
+            events = self._events[task.binding, use]
+            seeds[task.binding] = int(digest([events, what, read])[:15], 16)
         return found | {("random", of): {"random": seed} for of, seed in seeds.items()}
 
     def fixed(self, kind: str, of: str, targets: Sequence[str] | None) -> dict[str, Json]:

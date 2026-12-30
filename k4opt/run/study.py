@@ -334,8 +334,13 @@ def _differences(then: object, current: object, keys: tuple[str, ...]) -> Iterat
         for key in dict.fromkeys((*then, *current)):
             told = not keys or (keys[0] == "parameters" and len(keys) == 2)
             more = keys == ("optimize",) and key == "trials"  # a search may go on
+            more |= keys == ("optimize", "confirm") and key == "candidates"  # in a new round
             if not (more or (told and key in _FOR_PEOPLE)):
-                yield from _differences(then.get(key), current.get(key), (*keys, key))
+                old, new = then.get(key), current.get(key)
+                if keys == ("optimize",) and key == "confirm":  # as when it is not given
+                    default = {"candidates": 1, "events_factor": 1}
+                    old, new = ({**default, **(each or {})} for each in (old, new))
+                yield from _differences(old, new, (*keys, key))
     elif then != current:
         yield f"{'.'.join(keys)} was {_short(then)}, and is {_short(current)}"
 

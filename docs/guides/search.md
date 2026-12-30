@@ -24,34 +24,37 @@ Like any study, it runs with:
 k4opt run studies/fewest_channels.yaml --workers 5
 ```
 
-The twenty designs took 13 minutes on lxplus. Each is reported as it ends:
+The twenty designs and the confirmation of the best one took 33 minutes on lxplus. Each is reported as it ends:
 
 ```text
-candidate 5:  complete      cell_size=10.1547 mm  readout.channels=2.31615e+07
-candidate 3:  complete      cell_size=5.9376 mm  readout.channels=6.77452e+07
+candidate 5:  infeasible    cell_size=14.2681 mm  shower.direction_error is 0.635375 mrad, max 0.5 mrad
+candidate 1:  infeasible    cell_size=16.5508 mm  shower.direction_error is 0.796966 mrad, max 0.5 mrad
+candidate 2:  complete      cell_size=2.8578 mm  readout.channels=2.9244e+08  shower.direction_error=0.3487 ± 0.0089 mrad  shower.cells_hit=508.7 ± 1.3
 ...
-candidate 7:  infeasible    cell_size=15.1084 mm  shower.direction_error is 0.669548 mrad, max 0.5 mrad
-...
-candidate 19:  infeasible    cell_size=14.4165 mm  shower.direction_error is 0.641356 mrad, max 0.5 mrad
-candidate 20:  infeasible    cell_size=12.3925 mm  shower.direction_error is 0.536777 mrad, max 0.5 mrad
-candidates: 14 complete, 6 infeasible
-best:       candidate 16  cell_size=11.3715 mm  readout.channels=1.84699e+07
-            measured only on the events that selected it
+candidate 19:  infeasible    cell_size=11.8984 mm  shower.direction_error is 0.503591 mrad, max 0.5 mrad
+candidate 20:  complete      cell_size=7.1486 mm  readout.channels=4.67368e+07  shower.direction_error=0.3625 ± 0.0089 mrad  shower.cells_hit=307.32 ± 0.85
+candidate 17:  complete      cell_size=11.0536 mm  readout.channels=1.95476e+07  shower.direction_error=0.485 ± 0.012 mrad  shower.cells_hit=241.09 ± 0.73
+candidate 17, confirm 1:  complete      cell_size=11.0536 mm  readout.channels=1.95476e+07  shower.direction_error=0.4733 ± 0.0040 mrad  shower.cells_hit=240.97 ± 0.24
+candidates: 12 complete, 8 infeasible
+best:       candidate 17  cell_size=11.0536 mm  readout.channels=1.95476e+07
+again:      candidate 17  readout.channels=1.95476e+07  shower.direction_error=0.4733 ± 0.0040 mrad, 6.7 σ within max 0.5 mrad
+            on new events; confirm/results.csv has all values
 results:    runs/fewest_channels/results.csv
 ```
 
-The first ten designs are spread over the whole range. Most of the later ones lie between 9 and 13 mm, around the limit.
+The first ten designs are spread over the whole range. Most of the later ones lie between 9 and 12 mm, around the limit.
 These are the designs next to it, from `results.csv`:
 
 | Candidate | Cell size | Channels of the barrel | Angle between photon and shower |
 | --- | --- | --- | --- |
-| 17 | 10.80 mm | 20.5 million | 0.466 ± 0.012 mrad |
-| 15 | 11.17 mm | 19.2 million | 0.468 ± 0.012 mrad |
-| **16** | **11.37 mm** | **18.5 million** | **0.476 ± 0.012 mrad** |
-| 20 | 12.39 mm | 15.6 million | 0.537 ± 0.013 mrad |
+| 11 | 9.66 mm | 25.6 million | 0.411 ± 0.011 mrad |
+| 18 | 10.42 mm | 22.0 million | 0.437 ± 0.011 mrad |
+| **17** | **11.05 mm** | **19.5 million** | **0.485 ± 0.012 mrad** |
+| 19 | 11.90 mm | 16.9 million | 0.504 ± 0.013 mrad |
 
-So cells of 11.4 mm seem to be enough, and those of 12.4 mm are too large. More trials would not say much more: the
-uncertainties are as large as the differences between the best designs. That takes more events.
+So cells of about 11 mm meet the limit; at 11.9 mm the value is above it, by less than its uncertainty. More trials would not say much more: the
+uncertainties are as large as the differences between the best designs. That takes more events. The best design was
+measured again with ten times as many: [below](#measure-the-best-again).
 
 ## Choose the objectives
 
@@ -157,17 +160,21 @@ A study names it like a measurement, and gives its settings under `with`:
 --8<-- "examples/workspace/studies/compass.yaml"
 ```
 
-With `--workers 3` it measured 9 designs in 12 minutes and stopped by itself. Optuna found nearly the same size, 11.37 mm, with 20:
+With `--workers 3` it measured 9 designs and stopped by itself, at nearly the size Optuna found with 20, 11.05 mm. With
+the confirmation of its best on 5,000 new photons this took 33 minutes:
 
 ```text
 $ k4opt run studies/compass.yaml --workers 3
 ...
 candidate 7:  infeasible    cell_size=12.34375 mm  shower.direction_error is 0.525982 mrad, max 0.5 mrad
-candidate 8:  complete      cell_size=10.703125 mm  readout.channels=2.08487e+07  shower.direction_error=0.462 ± 0.011 mrad  shower.cells_hit=245.34 ± 0.75
+candidate 6:  complete      cell_size=10.15625 mm  readout.channels=2.31544e+07  shower.direction_error=0.428 ± 0.011 mrad  shower.cells_hit=252.70 ± 0.74
 candidate 9:  infeasible    cell_size=11.796875 mm  shower.direction_error is 0.515409 mrad, max 0.5 mrad
+candidate 8:  complete      cell_size=10.703125 mm  readout.channels=2.08487e+07  shower.direction_error=0.462 ± 0.011 mrad  shower.cells_hit=245.34 ± 0.75
+candidate 1, confirm 1:  complete      cell_size=11.25 mm  readout.channels=1.8871e+07  shower.direction_error=0.4873 ± 0.0041 mrad  shower.cells_hit=238.60 ± 0.24
 candidates: 5 complete, 4 infeasible
 best:       candidate 1  cell_size=11.25 mm  readout.channels=1.8871e+07
-            measured only on the events that selected it
+again:      candidate 1  readout.channels=1.8871e+07  shower.direction_error=0.4873 ± 0.0041 mrad, 3.1 σ within max 0.5 mrad
+            on new events; confirm/results.csv has all values
 results:    runs/compass/results.csv
 ```
 
@@ -183,7 +190,7 @@ What to know when you write one:
 `k4opt check` asks the class for its first design. All that it can see is in the
 [reference](../reference/strategy-api.md).
 
-## Do not trust the best result too much
+## Measure the best again
 
 The best of many designs is partly the best because its events were lucky. All designs see the same generated
 particles, which helps, but their showers fluctuate. The more trials and the fewer events, the larger the effect:
@@ -192,22 +199,29 @@ particles, which helps, but their showers fluctuate. The more trials and the few
 - With a constraint, the winner may in truth miss the limit. The search above looks for designs right at the limit, so
   this can easily happen to it.
 
-So leave a margin, and measure the design again with other events before you rely on it. This is a study of its own:
+So when a search ends, k4opt measures its best design again on new events, which did not select it. The search above
+asks for ten times as many:
 
 ```yaml
-k4opt: 1
-title: Are cells of 11.4 mm really enough?
-include: studies/fewest_channels.yaml
-optimize: null
-scan: {cell_size: [11.4 mm]}
-seed: 43
-events_per_point: 5000
+optimize:
+  confirm: {candidates: 1, events_factor: 10}
 ```
 
-In the search, the best design reached 0.476 ± 0.012 mrad with 500 events. With these 5,000 new ones it is
-0.498 ± 0.009 mrad: just within the limit, and too close to it to be sure.
+On the 500 events that selected it, cells of 11.05 mm reached 0.485 ± 0.012 mrad. On 5,000 new ones they reach
+0.4733 ± 0.0040 mrad, 6.7 standard deviations within the limit.
 
-`confirm: {candidates: 0}` says that the search does not do so itself.
+- Without `confirm`, the best design is measured again with as many events as in the search. `confirm: {candidates: 0}`
+  leaves it out. The end of the run then says that the best was measured only on the events that selected it.
+- `events_factor` gives every sample that many times its events, so that a measurement of several samples sees them in
+  the same proportions.
+- With several objectives, give `candidates`, at least one for each objective. k4opt takes the best in each objective
+  first, then each time the design farthest from those chosen, spread over the designs that no other one beats.
+- A confirmation that fails or is inconclusive is reported as it is. No other design takes its place, and k4opt does not
+  choose again among the confirmed ones: that would bring the luck back.
+- k4opt gives no verdict on a constraint. It says how far the new value is from the limit in units of its uncertainty.
+  Whether that is enough depends on how the uncertainty was estimated, and on how many limits there are.
+- The strategy never sees the new values. If you raise `trials` later and another design becomes the best, it is
+  measured again in a second round, on events of its own.
 
 ## Save time
 

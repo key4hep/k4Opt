@@ -82,6 +82,22 @@ def told_of(line: Line) -> str:
     return "  ".join((f"candidate {line['candidate']}", *values, *goals))
 
 
+def confirmed_of(line: Line) -> str:
+    """What a candidate is on new events: its objectives and, for each constraint, how far it is
+    from the limit in units of its uncertainty."""
+    head = f"candidate {line['candidate']}"
+    if line["outcome"] != "complete":
+        return f"{head}  {line['outcome']}: {gist(as_given(line['why']))}"
+    goals = [f"{each['name']}={_number(each, each['unit'])}" for each in line["objectives"]]
+    for each in line["limits"]:
+        said = f"{each['name']}={_number(each, each['unit'])}"
+        if (sigmas := each["sigmas"]) is not None:
+            side = "beyond" if sigmas > 0 else "within"
+            said += f", {abs(sigmas):.1f} σ {side} {each['goal']}"
+        goals.append(said)
+    return "  ".join((head, *goals))
+
+
 def _numbers(line: Line) -> Iterator[tuple[str, str]]:
     """The objectives of ``line``, then its other metrics that have one value."""
     first = {each["name"]: _number(each, each["unit"]) for each in line.get("objectives", ())}

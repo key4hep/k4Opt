@@ -22,10 +22,11 @@ from k4opt.execution.cli import add_placement, placed
 from k4opt.measurement import Measurement, describe
 from k4opt.plan import Checked, Cost, Plan, check, cost_of, explain, explained, plan_of
 from k4opt.plan.check import InputFile
+from k4opt.run.candidates import CONFIRM
 from k4opt.run.describe import described, offered, offers
 from k4opt.run.files import ignored, named
-from k4opt.run.progress import Progress, told_of
-from k4opt.run.results import OUTCOMES, TABLE, Line
+from k4opt.run.progress import Progress, confirmed_of, told_of
+from k4opt.run.results import OUTCOMES, TABLE, Line, read_results
 from k4opt.run.running import Told, finished
 from k4opt.run.search import best_of, strategy_of
 from k4opt.run.study import is_study, recorded, refuse_changed, refuse_used, run
@@ -247,7 +248,7 @@ def cmd_run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     before = finished(output, cost.inner, args.repeat_failed) if args.resume else 0
     try:
         with Progress(
-            max(cost.candidates * (1 + cost.inner) - before, 0),
+            max(cost.candidates * (1 + cost.inner) + cost.confirmed - before, 0),
             screen,
             err,
             bar=interactive(screen),
@@ -274,12 +275,16 @@ def cmd_run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         if plan.search is None
         else best_of([each.minimize for each in plan.search.objectives], lines)
     )
+    confirm = plan.search.confirm if plan.search is not None else None
+    confirmed = list(read_results(output / CONFIRM).values()) if confirm else None
     if quiet:
-        found = {} if best is None else {"best": best}
+        found: dict[str, object] = {} if best is None else {"best": best}
+        if confirmed is not None:
+            found["confirmed"] = confirmed
         named_ = {"study": plan.document.name, "output": str(output)}
         _print({**named_, **found, "candidates": lines}, out)
     else:
-        _ended(lines, best, output, out)
+        _ended(lines, best, output, out, confirmed)
     return 0 if any(line["outcome"] == "complete" for line in lines) else 1
 
 
@@ -314,16 +319,29 @@ def _place(path: str) -> Any:
     return path if "://" in path else Path(path)
 
 
-def _ended(lines: list[Line], best: list[int] | None, output: Path, out: TextIO) -> None:
+def _ended(
+    lines: list[Line],
+    best: list[int] | None,
+    output: Path,
+    out: TextIO,
+    confirmed: list[Line] | None,
+) -> None:
     style = Style(color(out))
     counts = {name: sum(line["outcome"] == name for line in lines) for name in OUTCOMES}
     told = ", ".join(f"{count} {name}" for name, count in counts.items() if count)
     print(f"{style.dim('candidates:')} {told}", file=out)
     if best is not None:
         print(f"{style.dim('best:')}       {_best(lines, best)}", file=out)
-        if best:
+        if best and confirmed is None:
             chose = "it" if len(best) == 1 else "them"
             print(f"{' ' * 12}measured only on the events that selected {chose}", file=out)
+    if confirmed is not None:
+        said = [confirmed_of(line) for line in confirmed] or ["none, as no candidate is complete"]
+        print(f"{style.dim('again:')}      {said[0]}", file=out)
+        for each in said[1:]:
+            print(f"{' ' * 12}{each}", file=out)
+        if confirmed:
+            print(f"{' ' * 12}on new events; {CONFIRM}/results.csv has all values", file=out)
     table, here = output / TABLE, _here()
     where = table.relative_to(here) if table.is_relative_to(here) else table
     print(f"{style.dim('results:')}    {printable(where)}", file=out)

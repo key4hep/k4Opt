@@ -223,6 +223,48 @@ def best_of(minimize: Sequence[bool], lines: Iterable[Line]) -> list[int]:
     return [number for number in sorted(found) if not _beaten(found[number], found.values())]
 
 
+def to_confirm(minimize: Sequence[bool], lines: Iterable[Line], most: int) -> list[int]:
+    """The candidates of ``lines``, by number, to measure again: at most ``most`` of those that are
+    complete. For one objective the best, in their order. For several, candidates spread over the
+    front: the best in each objective first, then always the one farthest from those chosen, each
+    objective measured by its range on the front. One that is the same for all does not count."""
+    signs = [1 if each else -1 for each in minimize]
+    found = {
+        line["candidate"]: [s * o["value"] for s, o in zip(signs, line["objectives"], strict=True)]
+        for line in lines
+        if line["outcome"] == "complete" and "same_as" not in line
+    }
+    if len(signs) == 1:
+        return sorted(found, key=lambda number: (found[number], number))[:most]
+    front = [number for number in sorted(found) if not _beaten(found[number], found.values())]
+    ends = [
+        (min(each), max(each)) for each in zip(*(found[number] for number in front), strict=True)
+    ]
+    scaled = {
+        number: [
+            (x - low) / (high - low)
+            for x, (low, high) in zip(found[number], ends, strict=True)
+            if high > low
+        ]
+        for number in front
+    }
+    counted = range(len(next(iter(scaled.values()), [])))  # the objectives that differ on it
+    chosen = sorted({min(front, key=lambda n: (scaled[n][i], n)) for i in counted}) or front[:1]
+    while len(chosen) < min(most, len(front)):
+        far = {
+            number: min(_apart(scaled[number], scaled[other]) for other in chosen)
+            for number in front
+            if number not in chosen
+        }
+        chosen.append(max(far, key=lambda number: (far[number], -number)))
+    return chosen[:most]
+
+
+def _apart(one: Sequence[float], other: Sequence[float]) -> float:
+    """How far two candidates are apart, the same in whatever order the objectives are."""
+    return math.sqrt(math.fsum((a - b) ** 2 for a, b in zip(one, other, strict=True)))
+
+
 def _beaten(one: Sequence[float], others: Iterable[Sequence[float]]) -> bool:
     """Whether one of ``others`` is as good in everything, and better in something."""
     return any(

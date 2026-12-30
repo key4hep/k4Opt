@@ -112,7 +112,7 @@ Under `with`, plain values are given to the class as they are. A mapping says wh
 | `strategy` | yes | What proposes the candidates: `optuna`, `grid` for every combination, or [a class of your own](strategy-api.md), `strategies/FILE.py:CLASS`. With settings: `{use: ..., with: {NAME: VALUE}}`. |
 | `trials` | except with `grid` | At most so many candidates. |
 | `inner` | no | A search [inside each candidate](../guides/search.md#tune-each-design), with its own `parameters`, `objectives` (one), `constraints`, `strategy` and `trials`. |
-| `confirm` | yes | `{candidates: 0}`: the best candidates are not measured again. |
+| `confirm` | with several objectives | How many of the best candidates are [measured again on new events](../guides/search.md#measure-the-best-again), `{candidates: 3}`, with `events_factor: 10` for ten times the events of every sample. Without it, the best one is measured again with as many events. `{candidates: 0}`: none. |
 
 A metric with several values needs `at`, such as `{minimize: shower.residual, at: {energy: 10 GeV}}`. A constraint can
 have `at: every`: each of the values has to meet it.

@@ -34,8 +34,11 @@ type Line = dict[str, Any]
 
 
 def named(line: Line) -> str:
-    """The number of a candidate: ``3``, or ``3.2`` for the second one of the search inside it."""
+    """The number of a candidate: ``3``, ``3.2`` for the second one of the search inside it, or
+    ``3, confirm 1`` where it is measured again."""
     number = str(line["candidate"])
+    if "round" in line:
+        return f"{number}, confirm {line['round']}"
     return f"{line['within']}.{number}" if "within" in line else number
 
 

@@ -5,7 +5,7 @@
 - Studies in one YAML file: one detector, or a scan of its geometry, its simulation, its reconstruction and its
   measurements.
 - Searches for the best detector, with several objectives and constraints, also with a strategy of your own, and with a
-  reconstruction tuned for each geometry.
+  reconstruction tuned for each geometry. The best candidates are measured again on new events.
 - Particle guns at several energies and angles, and files of generated, simulated or reconstructed events.
 - Measurements in Python, also over several samples and with calibrations of their own.
 - Runs on one machine, on HTCondor and on Slurm, also in a container. A stopped study goes on.
@@ -13,7 +13,6 @@
 
 ## Next
 
-- **Better searches:** the best candidates measured again on new events.
 - **Comparing studies**, and using the results of one in another.
 - **Studies in the browser** with [k4Opt Studio](https://k4opt-dashboard.app.cern.ch/), and a shared library of studies
   and measurements in [k4OptHub](https://github.com/key4hep/k4OptHub).

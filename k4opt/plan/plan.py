@@ -86,7 +86,7 @@ class Plan:
 
 
 def blocks_of(search: Search | None) -> int:
-    return 1 if search is None else 1 + search.uses[-1].after
+    return 1 if search is None else search.blocks
 
 
 def plan_of(document: Document, most: int = MAX_POINTS) -> Plan:
@@ -309,8 +309,12 @@ def _check_blocks(
     """Raise if a search leaves no other events to measure what it selected."""
     for name in dict.fromkeys(point.sample for point in jobs) if blocks_of(search) > 1 else ():
         if samples[name].events is None:
-            message = f"the best candidate of inner is measured again on new events, and {name} "
+            confirms = search is not None and search.confirm is not None
+            why = "the best candidates are measured again" if confirms else "each search inside"
+            why += " on new events" if confirms else " reads new events"
+            message = f"{why}, and {name} "
             hint = "events_per_point:, at the top or in the sample; the new ones are those after"
+            hint += "; or confirm: {candidates: 0}" if confirms else ""
             raise _error(
                 "key-missing", f"{message}reads all of its files", samples[name].place, hint
             )

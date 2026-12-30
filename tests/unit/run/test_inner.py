@@ -207,3 +207,13 @@ def test_a_study_whose_inner_search_changed_is_another(root: Path, run: Run) -> 
     (root / "a.yaml").write_text(nested("[3 GeV, 2 GeV, 1 GeV]"))
     code, _, err = command("run", root / "a.yaml", "--workers", "inline")
     assert code == 1 and "optimize.inner.parameters.t" in err
+
+
+def test_the_best_is_confirmed_as_its_search_inside_chose(root: Path, run: Run) -> None:
+    text = nested().replace("confirm: {candidates: 0}", "confirm: {candidates: 1}")
+    lines = run(text)
+    [again] = read_results(root / "runs/a/confirm").values()
+    assert again["candidate"] == 1 and again["values"] == lines[0]["values"]
+    assert simulated(root) == 5  # nothing inside is measured again
+    _, out, _ = command("explain", root / "a.yaml", "--json")
+    assert json.loads(out)["cost"]["simulations"] == 5

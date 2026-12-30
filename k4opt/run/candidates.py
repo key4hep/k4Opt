@@ -4,6 +4,8 @@ ended, which is written down in the directory of the scan or search as it ends.
 
 from __future__ import annotations
 
+import json
+import os
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,9 +22,11 @@ from k4opt.study.reading import Raw
 from k4opt.study.samples import MAX_POINTS
 from k4opt.study.values import Quantity, Value
 
-CANDIDATES, INSIDE = "candidates", "inner"
+CANDIDATES, INSIDE, CONFIRM = "candidates", "inner", "confirm"
 """The directories beside the results: what was made for each candidate, and the search inside each,
 which has its own results and candidates."""
+SELECTED = "selected.jsonl"
+"""The candidates chosen to be measured again, each with its round, in this order."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,4 +213,91 @@ class Candidates:
         self.end(line)
 
 
-__all__: Sequence[str] = ("CANDIDATES", "Candidates", "Row", "line_of", "row_of", "rows_of")
+class Confirmations:
+    """The best candidates of ``search``, measured again in ``directory``: each in the round it was
+    chosen in, on new events. ``lines`` holds how each ended, by number, and ``ended`` is told of
+    each line. While the object is entered it writes the results."""
+
+    def __init__(
+        self, directory: Path, search: Search, *, ended: Callable[[Line], None] = lambda line: None
+    ) -> None:
+        self.directory, self.search, self.within = directory, search, None
+        self._told = ended
+        self.lines = read_results(directory)
+        self.rounds: dict[int, int] = {}
+        path = directory / SELECTED
+        try:
+            text = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            text = ""
+        except OSError as exc:
+            raise RunError(f"{path} cannot be read: {exc.strerror or exc}") from None
+        try:
+            for line in text.splitlines():
+                found = json.loads(line)
+                self.rounds[int(found["candidate"])] = int(found["round"])
+        except (ValueError, KeyError, TypeError):
+            raise RunError(f"{path} is damaged: start again with another --output") from None
+        self._results: ResultsFile | None = None
+
+    def __enter__(self) -> Confirmations:
+        self.directory.mkdir(exist_ok=True)
+        self._results = ResultsFile(self.directory)
+        return self
+
+    def __exit__(
+        self,
+        kind: type[BaseException] | None,
+        error: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        assert self._results is not None
+        self._results.close()
+        write_table(self.directory, [line for _, line in sorted(self.lines.items())])
+
+    def choose(self, numbers: Sequence[int]) -> int | None:
+        """``numbers`` are the best now. Those not chosen before are in a new round, which is
+        written down before anything is measured: its number, ``None`` if there is none."""
+        new = [number for number in numbers if number not in self.rounds]
+        if not new:
+            return None
+        round_ = max(self.rounds.values(), default=0) + 1
+        path = self.directory / SELECTED
+        try:
+            with path.open("ab") as file:
+                for number in new:
+                    file.write(json.dumps({"candidate": number, "round": round_}).encode() + b"\n")
+                file.flush()
+                os.fsync(file.fileno())
+        except OSError as exc:
+            raise RunError(f"{path} cannot be written: {exc.strerror or exc}") from None
+        self.rounds |= dict.fromkeys(new, round_)
+        return round_
+
+    def missing(self, repeat_failed: bool) -> list[int]:
+        """The candidates chosen whose confirmation did not end, or failed if ``repeat_failed``."""
+        return [
+            number
+            for number in self.rounds
+            if (line := self.lines.get(number)) is None
+            or (repeat_failed and line["outcome"] == "failed")
+        ]
+
+    def end(self, line: Line) -> None:
+        assert self._results is not None
+        self._results.add(line)
+        self.lines.pop(line["candidate"], None)
+        self.lines[line["candidate"]] = line
+        self._told(line)
+
+
+__all__: Sequence[str] = (
+    "CANDIDATES",
+    "CONFIRM",
+    "Candidates",
+    "Confirmations",
+    "Row",
+    "line_of",
+    "row_of",
+    "rows_of",
+)

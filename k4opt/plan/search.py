@@ -83,6 +83,8 @@ class Use:
 
     name: str
     after: int = 0
+    factor: int = 1
+    """How many times the events of a search."""
 
 
 SEARCH = Use("search")
@@ -91,12 +93,22 @@ INNER = Use("inner", 1)
 
 
 @dataclass(frozen=True, slots=True)
+class Confirm:
+    """How many of the best ``candidates`` of a search are measured again, on new events: ``factor``
+    times as many as the search had."""
+
+    candidates: int
+    factor: int = 1
+
+
+@dataclass(frozen=True, slots=True)
 class Search:
     """A search, written at ``place``: its ``objectives``, its ``limits`` in the order of the study
     (one for each point with ``at: every``), and its ``strategy``, which proposes at most
     ``trials`` candidates (``None``: as many as it has). ``own`` is that strategy if it is none of
     k4Opt's. With ``inner``, that search finds the best of the parameters it varies for each
-    candidate of this one, and its limits are also among those of this one.
+    candidate of this one, and its limits are also among those of this one. ``confirm`` says how
+    the best are measured again, ``None`` if they are not.
 
     ``deciding`` are the runs of measurements that must succeed, each by its measurement and its
     number: what objectives and limits read, all that this depends on, and what reads no events at
@@ -111,11 +123,24 @@ class Search:
     deciding: frozenset[tuple[str, int]]
     judging: frozenset[str]
     inner: Search | None = None
+    confirm: Confirm | None = None
 
     @property
     def uses(self) -> tuple[Use, ...]:
         """What the events of a candidate are for, in this order."""
         return (SEARCH,) if self.inner is None else (SEARCH, INNER)
+
+    def confirming(self, round_: int) -> Use:
+        """The events of the confirmations of round ``round_``, from 1: each round has new ones."""
+        assert self.confirm is not None
+        factor = self.confirm.factor
+        return Use(f"confirm {round_}", len(self.uses) + (round_ - 1) * factor, factor)
+
+    @property
+    def blocks(self) -> int:
+        """How many times the events of a search are read of files, the first confirmation
+        included."""
+        return len(self.uses) + (self.confirm.factor if self.confirm else 0)
 
 
 def search_of(
@@ -152,6 +177,7 @@ def search_of(
             message = "how many candidates may the search measure?"
             where = f"trials: in {'optimize.' * level}{key}"
             raise _error("key-missing", message, data.places[key], where)
+        confirm = None if level else _confirm(block, data.places[key], len(objectives))
         needed = {makes[each.point] for each in objectives} | {makes[each.point] for each in limits}
         needed |= {(name, i) for name in without_events for i in range(len(runs[name]))}
         return Search(
@@ -164,9 +190,35 @@ def search_of(
             _with_sources(needed, runs, makes),
             without_events,
             inner,
+            confirm,
         )
 
     return of(data, "optimize", 0)
+
+
+def _confirm(block: Map, place: Place, objectives: int) -> Confirm | None:
+    """How the best candidates of the search ``block`` are measured again."""
+    raw = block.get("confirm")
+    if raw is None:
+        if objectives > 1:
+            message = "several objectives have no single best candidate"
+            hint = "say how many to measure again on new events: confirm: {candidates: N}"
+            raise _error("key-missing", message, place, hint)
+        return Confirm(1)
+    assert isinstance(raw, Map)
+    candidates, factor = raw.get("candidates", 1), raw.get("events_factor", 1)
+    assert isinstance(candidates, int)
+    assert isinstance(factor, int)
+    if candidates == 0:
+        if "events_factor" in raw:
+            message = "events_factor says nothing where no candidate is measured again"
+            raise _error("keys-exclusive", message, raw.places["events_factor"])
+        return None
+    if candidates < objectives:
+        message = f"{objectives} objectives need at least {objectives} candidates"
+        hint = "one for the best in each objective"
+        raise _error("value-invalid", message, raw.places.get("candidates", place), hint)
+    return Confirm(candidates, factor)
 
 
 def _objectives(

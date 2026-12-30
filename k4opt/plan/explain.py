@@ -165,7 +165,7 @@ def _searched(
 ) -> Iterator[tuple[str, Iterable[Sequence[str]]]]:
     of = " inside each candidate" * inside
     yield f"Varied{of}", _varied(plan, level)
-    yield f"Decides{of}", _decides(search)
+    yield f"Decides{of}", _decides(search, inside)
 
 
 def _varied(plan: Plan, level: Mapping[str, Domain]) -> Iterator[tuple[str, str, str]]:
@@ -174,13 +174,23 @@ def _varied(plan: Plan, level: Mapping[str, Domain]) -> Iterator[tuple[str, str,
         yield name, values, ", ".join(map(str, plan.parameters.reached(name)))
 
 
-def _decides(search: Search | None) -> Iterator[tuple[str, str]]:
+def _decides(search: Search | None, inside: bool) -> Iterator[tuple[str, str]]:
     if search is not None:
         settings = search.own.settings if search.own is not None else {}
         given = ", ".join(f"{name}: {shown(value)}" for name, value in settings.items())
         yield "strategy", f"{search.strategy} ({given})" if given else search.strategy
         yield from ((each.goal, named(each.point)) for each in search.objectives)
         yield from ((each.goal, named(each.point)) for each in search.limits)
+        if not inside:
+            yield "confirm", _confirmed(search)
+
+
+def _confirmed(search: Search) -> str:
+    if (confirm := search.confirm) is None:
+        return "none: the best are known on the events that selected them only"
+    best = "the best" if confirm.candidates == 1 else f"the best {confirm.candidates}"
+    events = "" if confirm.factor == 1 else f", {confirm.factor} times as many"
+    return f"{best} again, on new events{events}"
 
 
 def _fixed(plan: Plan) -> Iterator[tuple[str, str, str]]:
@@ -356,6 +366,9 @@ def explained_search(search: Search | None) -> Json:
             for each in search.limits
         ),
         "inner": explained_search(search.inner),
+        "confirm": None
+        if search.confirm is None
+        else {"candidates": search.confirm.candidates, "events_factor": search.confirm.factor},
     }
 
 

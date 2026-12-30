@@ -15,7 +15,6 @@ from k4opt.plan.proposals import number_of, proposed, ranges_of
 from k4opt.plan.search import Formulas
 from k4opt.strategy import Choice, Range
 from k4opt.study import StudyError, load
-from k4opt.study.reading import Map
 from k4opt.study.values import Value
 from tests.unit.plan.conftest import BASE, Make, measures
 from tests.unit.study.conftest import WORKSPACE
@@ -47,6 +46,7 @@ def searching(
 
 
 HIGH = "{maximize: a.count, at: {energy: 10 GeV}}"
+LOW = "{minimize: b.count, at: {energy: 1 GeV}}"
 
 
 BOTH = "parameters:\n" + "".join(f"  {n}: {{sets: {at}}}\n" for n, at in PARAMETERS.items())
@@ -66,14 +66,15 @@ def inner(varied: str, *more: str, objectives: str = HIGH) -> str:
 @pytest.mark.parametrize(
     ("study", "candidates", "simulations", "events", "reconstructions", "idle"),
     [
-        ("04_constrained", 40, 640, 320_000, 0, "44%"),
-        ("05_nested", 8, 16, 3_200, 48, None),
-        ("08_background", 30, 3, 270_000, 3, None),
-        ("09_independent", 20, 160, 640_000, 0, "62%"),
-        ("11_reconstruction", 30, 0, 0, 30, None),
-        ("12_results", 25, 700, 3_500_000, 700, None),
-        ("14_large", 200, 10_400, 127_900_000, 5_600, "74%"),
-        ("16_radii", 100, 2_800, 14_000_000, 2_800, None),
+        ("04_constrained", 40, 688, 344_000, 0, "44%"),
+        ("05_nested", 8, 17, 3_400, 49, None),
+        ("08_background", 30, 6, 540_000, 6, None),
+        ("09_independent", 20, 184, 1_600_000, 0, "62%"),
+        ("11_reconstruction", 30, 0, 0, 31, None),
+        ("12_results", 25, 728, 3_640_000, 728, None),
+        ("13_strategy", 40, 1_148, 5_740_000, 1_148, None),
+        ("14_large", 200, 10_660, 131_097_500, 5_740, "74%"),
+        ("16_radii", 100, 2_940, 14_700_000, 2_940, None),
     ],
 )
 def test_the_example_searches_cost_at_most(
@@ -85,10 +86,6 @@ def test_the_example_searches_cost_at_most(
     idle: str | None,
 ) -> None:
     document = load(WORKSPACE / f"studies/{study}.yaml")
-    search = document.data["optimize"]
-    assert isinstance(search, Map)
-    search["confirm"] = confirm = Map()
-    confirm["candidates"] = 0
     cost = cost_of(plan_of(document))
     assert (cost.candidates, cost.simulations, cost.events) == (candidates, simulations, events)
     assert cost.reconstructions == reconstructions
@@ -114,8 +111,8 @@ def test_the_example_searches_cost_at_most(
         (searching(HIGH, strategy="opuna"), "there is no strategy opuna", "optuna, grid"),
         (searching(HIGH, strategy="{use: grid, with: {n: 3}}"), "grid has no setting n", None),
         (searching(HIGH, strategy="grid"), "a grid needs values of r", "add step:"),
-        (searching(HIGH, end=""), "cannot be measured again", "confirm: {candidates: 0}"),
-        (searching(HIGH, end="confirm: {candidates: 2}"), "cannot be measured again", None),
+        (searching(f"{HIGH}, {LOW}", end=""), "several objectives have no single", "N}"),
+        (searching(f"{HIGH}, {LOW}", end="confirm: {candidates: 1}"), "need at least 2", None),
         (
             searching(HIGH, end="confirm: {candidates: 0, events_factor: 2}"),
             "events_factor says nothing",
