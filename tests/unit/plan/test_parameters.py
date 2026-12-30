@@ -652,9 +652,12 @@ def test_a_wrong_unit_is_found_where_the_study_says_it(  # type: ignore[no-untyp
         assert error.place.file == "study.yaml"
 
 
-def test_an_angle_at_its_limit_is_within_it(parameters: Read) -> None:
-    sets = "sets: {reconstruction.D.Tilt: rad}"
-    for angle in [*range(1, 181), 0.1, 22.5, 33.3]:
-        base = f"parameters: {{tilt: {{{sets}, min: {angle} deg, max: {angle} deg}}}}\n"
-        study = f"parameters: {{t: {{{sets}}}}}\nscan: {{t: [{angle} deg]}}\n"
+@pytest.mark.parametrize("unit", ["deg", "rad", "mrad"])
+@pytest.mark.parametrize("takes", ["deg", "rad", "mrad"])
+def test_an_angle_at_its_limit_is_within_it(parameters: Read, unit: str, takes: str) -> None:
+    sets = f"sets: {{reconstruction.D.Tilt: {takes}}}"
+    for number in ("0.1", "0.3", "1.5707963267948966", "6", "22.5", "30", "60", "90"):
+        angle = f"{number} {unit}"
+        base = f"parameters: {{tilt: {{{sets}, min: {angle}, max: {angle}}}}}\n"
+        study = f"parameters: {{t: {{{sets}}}}}\nscan: {{t: [{angle}]}}\n"
         parameters(f"include: base.yaml\n{study}", base=base)

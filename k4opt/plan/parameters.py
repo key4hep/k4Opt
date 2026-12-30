@@ -30,6 +30,7 @@ _KINDS = get_args(Kind.__value__)
 _OF_JOBS = ("directory", "geometry_option", "input_option")
 _COMPARED = Context(prec=20)
 """What a formula gives is compared with fewer digits than it is computed with."""
+_PI = Decimal("3.141592653589793238462643383279502884")
 
 
 @dataclass(frozen=True, slots=True)
@@ -506,8 +507,11 @@ def _as_given(limit: Quantity, by: Target, to: Target, unit: str | None) -> Quan
     """The value in ``unit`` with which ``to`` receives what ``by`` does for ``limit``."""
 
     def number(unit: str) -> Decimal:
-        digits = 17 if unit == "rad" else 15  # there and back, 30 deg stay 30 deg
-        return Decimal(f"{limit.to(unit):.{digits}g}")
+        base, exponent = UNITS[unit]
+        value = limit.value
+        if base != limit.unit:
+            value = value * _PI / 180 if base == "rad" else value * 180 / _PI
+        return value.scaleb(-exponent)
 
     if by.unit is not None:
         limit = Quantity(number(by.unit), NUMBER, NUMBER)
@@ -519,6 +523,7 @@ def _as_given(limit: Quantity, by: Target, to: Target, unit: str | None) -> Quan
     if {limit.unit, unit} == {"deg", "rad"}:
         assert unit is not None
         limit = Quantity(number(unit), unit, unit)
+    limit = replace(limit, value=_COMPARED.plus(limit.value))  # there and back, 30 deg stay 30 deg
     return limit if limit.unit == unit else None
 
 
