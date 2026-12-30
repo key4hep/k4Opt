@@ -80,7 +80,10 @@ def test_values_are_written_as_in_a_study_and_arrive_as_numbers() -> None:
         ({"hits": 5}, "hits: takes the name of a collection"),
         ({"events": [Sample()]}, "events: takes one Sample, got list"),
         ({"thresh": "1 keV"}, "takes no thresh; did you mean threshold?"),
-        ({"count": 1}, "takes no count"),
+        ({"threshold": "70keV"}, "threshold: '70keV' is not how a quantity is written"),
+        ({"threshold": None}, "threshold: one value belongs here"),
+        ({"count": 1}, "takes no count; it is what the class returns"),
+        ({"size": 1}, "takes no size; it is a ClassVar"),
     ],
 )
 def test_what_does_not_fit_is_a_type_error(given: dict[str, object], words: str) -> None:
@@ -152,7 +155,33 @@ def test_a_subclass_names_only_what_it_changes() -> None:
     class Without(Hits):
         def threshold(self) -> None: ...  # type: ignore[override]
 
+    class Derived(Hits):
+        @property
+        def threshold(self) -> float:  # type: ignore[override]
+            return 0.5
+
+        layers: ClassVar[int] = 7  # type: ignore[misc]
+
     assert "threshold" not in Without.k4opt.settings
+    assert Derived.k4opt.settings.keys() == {"label"}
+    assert Derived(events=Sample(), hits="E", label="x").threshold == 0.5
+
+
+def test_two_parents_are_joined_before_the_result_is_checked() -> None:
+    class Lower(Hits):
+        threshold: float = Setting(min="1 keV")
+
+    class Default(Hits):
+        threshold = "0.5 keV"
+
+    class Both(Lower, Default):
+        threshold = "5 keV"
+
+    assert Both(events=Sample(), hits="E", label="x").threshold == 5e-6
+    with pytest.raises(TypeError, match=r"Wrong: threshold must be at least 1 keV, got 0\.5 keV"):
+
+        class Wrong(Lower, Default):
+            pass
 
 
 def test_one_declaration_can_serve_several_classes() -> None:
@@ -188,7 +217,10 @@ def test_limits_hold_for_every_number_and_nan_is_none() -> None:
         )
         number: float = Setting(default=0.5, min=0, max=1)
         bits: int = 0
+        steps: list[float] = Setting(default=np.linspace(0, 1, 3))
 
+    settings = describe(Limits)["settings"]
+    assert isinstance(settings, dict) and settings["steps"]["default"] == (0.0, 0.5, 1.0)  # type: ignore[index,call-overload]
     with pytest.raises(TypeError, match="window must be at least 0, got -5 GeV"):
         Limits(window={"min": "-5 GeV", "max": "1 GeV"})
     with pytest.raises(TypeError, match="window must be at most 9 GeV, got 1 TeV"):
@@ -225,7 +257,19 @@ def test_a_setting_of_a_base_that_is_no_measurement_would_be_lost() -> None:
     class Fine(Plain, Measurement):
         pass
 
+    class Hides:
+        threshold = "100 keV"
+
     assert not Fine.k4opt.settings
+
+    class Behind(Hits, Hides):
+        pass
+
+    with pytest.raises(TypeError, match="threshold hides what the class declares"):
+
+        class Before(Hides, Hits):
+            pass
+
     with pytest.raises(TypeError, match=r"Lost\.cut is only read if Lost is a Measurement"):
 
         class Wrong(Lost, Measurement):
@@ -262,6 +306,7 @@ H = Collection("SimCalorimeterHit")
         (lambda: {"m": Metric("")}, "a metric needs a unit"),
         (lambda: {"h": H, "g": H, "a": Events("simulation", H)}, "h and g are one object"),
         (lambda: {"workdir": "/tmp"}, "workdir is k4Opt's own name"),
+        (lambda: {"__annotations__": {"workdir": str}}, "workdir is k4Opt's own name"),
         (lambda: {"a": Events("simulation", min_events=0)}, "min_events is at least 1"),
         (
             lambda: {"__annotations__": {"cut": float}, "cut": Setting(min=2, max=1)},

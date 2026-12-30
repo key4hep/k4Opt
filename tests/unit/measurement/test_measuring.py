@@ -183,6 +183,7 @@ def test_what_measure_returns_is_explained() -> None:
         ("number", r"returns \{name: value\}, got float"),
         ("b.txt", "was not written"),
         ("/etc/hostname", r"is not in self\.workdir"),
+        ("../x", r"is not in self\.workdir"),
     ):
         with pytest.raises(TypeError, match=words):
             Wrong(given=given)()

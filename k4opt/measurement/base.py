@@ -83,6 +83,10 @@ def _declared(cls: type) -> Declared:
     for base in reversed(cls.__mro__):
         if not issubclass(base, Configured):
             for name, value in vars(base).items():
+                if name in parts:
+                    message = f"{base.__name__}.{name} hides what the class declares"
+                    hint = f"make {base.__name__} a Measurement"
+                    raise TypeError(f"{cls.__name__}: {message}; {hint}")
                 if isinstance(value, Part):
                     message = (
                         f"{base.__name__}.{name} is only read if {base.__name__} is a Measurement"
@@ -91,9 +95,14 @@ def _declared(cls: type) -> Declared:
         elif base.__module__ != __name__:
             try:
                 _read(base, parts, kinds, names)
+            except TypeError as exc:
+                raise TypeError(f"{base.__name__}: {exc}") from None
+    for name, part in parts.items():
+        if isinstance(part, SettingPart):
+            try:
+                part.prepare(kinds[name])
             except (TypeError, StudyError) as exc:
-                text = exc.without_place() if isinstance(exc, StudyError) else str(exc)
-                raise TypeError(f"{base.__name__}: {text}") from None
+                raise TypeError(f"{cls.__name__}: {_about(name, exc)}") from None
     declared = Declared(
         inputs=_of(parts, Input),
         collections=_of(parts, Collection),
@@ -116,6 +125,9 @@ def _read(base: type, parts: dict[str, Part], kinds: dict[str, Any], names: dict
     except Exception as exc:
         raise TypeError(f"an annotation cannot be read: {exc}") from exc
     own = {name: value for name, value in vars(base).items() if not name.startswith("_")}
+    for name in annotations:
+        if name in RESERVED:
+            raise TypeError(f"{name} is k4Opt's own name")
     for name, value in own.items():
         may = isinstance(value, Declared) or (name in OWN and not isinstance(value, Part))
         if name in RESERVED and not may:
@@ -136,10 +148,10 @@ def _read(base: type, parts: dict[str, Part], kinds: dict[str, Any], names: dict
         before = parts.get(name)
         if isinstance(value, Part) and not isinstance(value, SettingPart):
             parts[name] = _resolved(value.named(name), names)
-        elif name in typed or (isinstance(before, SettingPart) and not callable(value)):
-            part = _setting(name, value, before)
-            part.prepare(kinds[name])
-            parts[name] = part
+        elif name in typed or (
+            isinstance(before, SettingPart) and _is_value(name, value, annotations)
+        ):
+            parts[name] = _setting(name, value, before)
         elif isinstance(value, SettingPart):
             raise TypeError(f"{name} needs a type: {name}: float = Setting(...)")
         elif isinstance(before, Collection) and isinstance(value, str | list):  # hits = "ECal"
@@ -147,6 +159,19 @@ def _read(base: type, parts: dict[str, Part], kinds: dict[str, Any], names: dict
             parts[name].default = value  # type: ignore[attr-defined]
         else:
             parts.pop(name, None)  # a method in its place
+
+
+def _is_value(name: str, value: object, annotations: Mapping[str, object]) -> bool:
+    """Whether ``name = value`` in a class body gives a setting a value, and is no method,
+    property or ``ClassVar`` in its place."""
+    method = callable(value) or isinstance(value, property | cached_property)
+    return not method and name not in annotations
+
+
+def _about(name: str, exc: Exception) -> str:
+    """The message of ``exc``, which names the attribute ``name``."""
+    text = exc.without_place() if isinstance(exc, StudyError) else str(exc)
+    return text if text.startswith(name) else f"{name}: {text}"
 
 
 def _resolved(part: Part, names: Mapping[int, str]) -> Part:
@@ -224,10 +249,8 @@ class Measurement(Configured):
                 raise TypeError(f"{cls.__name__} needs {name}")
             try:
                 self.__dict__[name] = _given(part, value)
-            except StudyError as exc:
-                raise TypeError(f"{cls.__name__}: {exc.without_place()}") from None
-            except TypeError as exc:
-                raise TypeError(f"{cls.__name__}: {name}: {exc}") from None
+            except (TypeError, StudyError) as exc:
+                raise TypeError(f"{cls.__name__}: {_about(name, exc)}") from None
         self._made = True
         self.check()
 
@@ -290,8 +313,10 @@ class Measurement(Configured):
             value, metric = returned[name], declared.metrics.get(name)
             try:
                 if metric is None:
-                    path = self.workdir / value
-                    if not path.is_relative_to(self.workdir):
+                    if not isinstance(value, str | Path):
+                        raise TypeError(f"it is a file: return its path, got {value!r}")
+                    path = (self.workdir / value).resolve()
+                    if not path.is_relative_to(self.workdir.resolve()):
                         raise TypeError(f"{path} is not in self.workdir")
                     if not path.is_file():
                         raise TypeError(f"{path} was not written")
@@ -344,6 +369,10 @@ def _no_setting(cls: type, name: str, takes: Mapping[str, Part]) -> str:
     owner = next((each for each in cls.__mro__ if name in vars(each)), None)
     if owner is None or name in RESERVED or callable(getattr(cls, name)):
         return near(name, takes)
+    if isinstance(vars(owner)[name], Part):
+        return "it is what the class returns"
+    if name in inspect.get_annotations(owner):
+        return "it is a ClassVar"
     if not issubclass(owner, Configured):
         return f"it belongs to {owner.__name__}, which is no Measurement"
     return f"it has no type: write {name}: float = ..."

@@ -215,6 +215,10 @@ class SettingPart(Part):
         if self.unit != NUMBER and not number:
             raise TypeError(f"{self.name} is {_kind_name(kind)}, which has no unit")
         self.type = kind
+        for key in ("default", "min", "max"):  # a number or an array of numpy
+            value = getattr(self, key)
+            if hasattr(value, "tolist"):
+                setattr(self, key, value.tolist())
         bounds = [self._bound(each) for each in (self.min, self.max) if each is not None]
         if bounds and not number:
             raise TypeError(f"{self.name} is {_kind_name(kind)}, which has no min or max")
