@@ -350,6 +350,7 @@ class Counts(Measurement):
     events = Events("simulation")
     layers: int = Setting("1", default=1, max=35)
     radius: float = Setting("mm", default="1 mm")
+    edges: list[int] = Setting("um", default=["1 um"])
     count = Metric("1")
 
     def measure(self): ...
@@ -358,7 +359,8 @@ class Counts(Measurement):
 
 def test_a_number_of_layers_is_varied_in_steps(checked: Make, refused, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
     (tmp_path / "m.py").write_text(CLASSES + COUNTS)
-    given = f"events: g, layers: {{geometry: Study_layers}}, radius: {{geometry: {R0}}}"
+    given = f"events: g, layers: {{geometry: Study_layers}}, radius: {{geometry: {R0}}}, "
+    given += "edges: [50 um, 0.2 mm]"  # whole in the unit of the setting
     count, note = (
         "vary it with step: 1, and compute the rest from it with a formula",
         "if it counts",

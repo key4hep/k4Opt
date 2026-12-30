@@ -832,9 +832,11 @@ def _check_whole(plan: Plan, measured: Measured, catalog: Catalog | None) -> Non
             raw, place = given[key], measured.given.places.get(key, measured.place)
             for each in raw if isinstance(raw, List) else (raw,):
                 found = value_of(each, place)
-                if isinstance(found, Quantity) and found.value % 1:
+                if not isinstance(found, Quantity):
+                    continue
+                if not (number := found.to(settings[key].unit)).is_integer():
                     message = f"{measured.name}.{key} takes whole numbers, and also gets "
-                    message += f"{found.value:.4g} from what is varied"
+                    message += f"{number:.4g} from what is varied"
                     raise _error("value-invalid", message, place, _COUNT)
 
 
