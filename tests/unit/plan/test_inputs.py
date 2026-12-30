@@ -111,6 +111,11 @@ class Contributions(Selection):
     contribution = Metric("1", along="sample")
 
 
+class Total(Measurement):
+    values = Results("1", along="sample")
+    total = Metric("1")
+
+
 class Each(Measurement):
     value = Results("1")
     size = Metric("mm")
@@ -128,6 +133,7 @@ CLASSES = {
     for each in (
         *(Alone, Fit, Compare, CompareB, TwoCalibrations, OverTheta, Selection, Curve),
         *(Worst, Ratio, Count, FitResults, Calibrated, Response, Contributions, Each, WithResult),
+        Total,
     )
 }
 
@@ -244,7 +250,9 @@ def test_what_nobody_measures_would_be_simulated_for_nothing(refused) -> None:  
     assert error.code == "points-unmatched"
     assert "cal at particle: gamma, energy: 20 GeV, theta: 20 deg is given to" in error.message
     assert "no showers goes with it" in error.message
-    assert error.hint == "leave it out with at:"
+    assert error.hint == (
+        "leave it out: name each point that is needed, as {sample: cal, at: {theta: 90 deg}}"
+    )
 
 
 def test_a_fit_combines_only_what_was_made_alike(planned, refused) -> None:  # type: ignore[no-untyped-def]
@@ -298,7 +306,8 @@ def test_signals_say_at_which_condition_they_are(planned, refused) -> None:  # t
         "nothing says what of backgrounds belongs to which"
     )
     assert error.hint == (
-        "if ww_240 serves all, write it as {sample: ww_240, every: sample}; otherwise write one "
+        "if ww_240 and ww_365 and zz_240 serve all, write [{sample: ww_240, every: sample}, "
+        "{sample: ww_365, every: sample}, {sample: zz_240, every: sample}]; otherwise write one "
         "measurement for each, or say with at: in the samples what differs"
     )
     at = FILES
@@ -643,8 +652,9 @@ def test_the_name_of_a_signal_is_not_that_of_a_background(planned, refused) -> N
     assert len(plan.runs["m"]) == 2
     error = refused("Selection", "{signal: [zh, hnunu], backgrounds: [ww, zz]}", samples)
     assert error.hint == (
-        "if ww serves all, write it as {sample: ww, every: sample}; otherwise write one "
-        "measurement for each, or say with at: in the samples what differs"
+        "if ww and zz serve all, write [{sample: ww, every: sample}, "
+        "{sample: zz, every: sample}]; otherwise write one measurement for each, "
+        "or say with at: in the samples what differs"
     )
 
     at = FILES
@@ -723,3 +733,79 @@ def test_a_curve_of_a_calibration_needs_a_class_of_its_own(refused) -> None:  # 
 )
 def test_an_input_is_not_empty(refused, given: str) -> None:  # type: ignore[no-untyped-def]
     assert refused("Selection", given, FILES).message.endswith("is empty")
+
+
+def test_the_hints_lead_to_the_calibration_of_the_same_angle(planned, refused) -> None:  # type: ignore[no-untyped-def]
+    samples = (
+        gun("old", "10 GeV", "[90 deg, 40 deg]", ", stream: s")
+        + gun("new", "10 GeV", "[90 deg, 40 deg]", ", stream: s")
+        + gun("cb", "10 GeV", "90 deg", ", stream: c")
+        + gun("ce", "10 GeV", "40 deg", ", stream: c")
+    )
+    both = "[{sample: cb, every: sample}, {sample: ce, every: sample}]"
+    error = refused("Compare", "{a: [old, new], b: [cb, ce]}", samples)
+    assert error.message.startswith("a gets old and new, which differ only in their name")
+    assert f"if cb and ce serve all, write {both};" in error.hint
+    error = refused("Compare", "{a: [old, new], b: [{sample: cb, every: sample}, ce]}", samples)
+    assert error.hint.startswith("if ce serves all, write it as {sample: ce, every: sample};")
+    plan = planned("Compare", f"{{a: [old, new], b: {both}}}", samples)
+    pairs = [(run["a"][0], run["b"][0]) for run in plan.of()]
+    assert pairs == [
+        ("old gamma 10 GeV 90 deg", "cb gamma 10 GeV 90 deg"),
+        ("old gamma 10 GeV 40 deg", "ce gamma 10 GeV 40 deg"),
+        ("new gamma 10 GeV 90 deg", "cb gamma 10 GeV 90 deg"),
+        ("new gamma 10 GeV 40 deg", "ce gamma 10 GeV 40 deg"),
+    ]
+
+
+def test_a_background_without_conditions_can_serve_all_signals(refused) -> None:  # type: ignore[no-untyped-def]
+    samples = "".join(f"  {n}: {{generated: {n}.hepmc}}\n" for n in ("zh", "hnn", "ww", "zz"))
+    given = "{signal: [zh, hnn], backgrounds: [{sample: ww, every: sample}, zz]}"
+    error = refused("Selection", given, samples)
+    assert error.message == "zz is given to backgrounds, but no signal goes with it"
+    assert "write it as {sample: zz, every: sample} to use it for all" in error.hint
+
+
+def test_a_curve_over_samples_has_one_value_for_each(refused) -> None:  # type: ignore[no-untyped-def]
+    samples = gun("s", "10 GeV", "90 deg") + gun("b", "10 GeV", "90 deg").replace(
+        "gamma", "[e-, pi-]"
+    )
+    error = refused("Contributions", "{signal: s, backgrounds: b}", samples)
+    assert error.message == (
+        "m.contribution is a curve along sample, and backgrounds has several points of b"
+    )
+
+
+def test_a_sample_is_not_combined_with_itself(refused) -> None:  # type: ignore[no-untyped-def]
+    samples = "".join(f"  {n}: {{generated: {n}.hepmc}}\n" for n in ("zh", "hnn", "ww", "zz"))
+    more = (
+        "  n: {use: 'm.py:Contributions', with: {signal: hnn, backgrounds: [ww, zz]}}\n"
+        "  t: {use: 'm.py:Total', with: {values: [m.contribution, n.contribution]}}\n"
+    )
+    error = refused("Contributions", "{signal: zh, backgrounds: [ww, zz]}", samples, more)
+    assert error.message == "values has sample: ww twice, in m.contribution and n.contribution"
+
+
+def test_a_background_that_is_missing_at_one_energy_is_noted(planned) -> None:  # type: ignore[no-untyped-def]
+    samples = "".join(
+        f"  {n}{e}: {{generated: {n}{e}.hepmc, at: {{sqrt_s: {e} GeV}}}}\n"
+        for n in ("zh", "ww", "zz")
+        for e in (240, 365)
+    )
+    given = "{signal: [zh240, zh365], backgrounds: [ww240, ww365, zz240]}"
+    assert planned("Selection", given, samples).notes == [
+        "m: backgrounds has not the same number of samples everywhere: "
+        "2 at sqrt_s: 240 GeV; 1 at sqrt_s: 365 GeV"
+    ]
+
+
+def test_a_value_and_an_interval_of_theta_are_on_one_axis(planned) -> None:  # type: ignore[no-untyped-def]
+    theta = "[90 deg, {min: 10 deg, max: 80 deg}], distribution: uniform"
+    samples = gun("s", "10 GeV", theta) + gun("c", "10 GeV", "90 deg", ", stream: c")
+    more = "  worst: {use: 'm.py:Worst', with: {values: m.size}}\n"
+    plan = planned("Alone", "{events: s}", samples, more)
+    [run] = plan.runs["worst"]
+    assert len(run.inputs["values"]) == 2
+    assert plan.notes == []
+    plan = planned("Compare", "{a: s, b: {sample: c, every: theta}}", samples)
+    assert len(plan.runs["m"]) == 2

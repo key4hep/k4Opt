@@ -91,7 +91,8 @@ class Point:
         return next((value for name, value in self.coordinates if name == axis), None)
 
     def __str__(self) -> str:
-        which = ", ".join(f"{axis}: {self.get(axis)}" for axis in self.varied)
+        there = ((axis, self.get(axis)) for axis in self.varied)
+        which = ", ".join(f"{axis}: {value}" for axis, value in there if value is not None)
         return f"{self.sample}[{which}]" if which else self.sample
 
 

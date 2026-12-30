@@ -155,19 +155,30 @@ def outputs_of(
                     hint = f"measure the curve of {source} with a class of its own"
                 place = given.places.get(metric.along) or next(iter(given.places.values()))
                 raise StudyError("input-invalid", message, place, hint)
-            values = dict.fromkeys(
-                [_axis(point, metric.along) or point.sample for point in run.inputs[source]]
+            found: list[tuple[Coordinate, Key]] = (
+                [
+                    (_axis(point, metric.along) or point.sample, _filling(point, metric.along))
+                    for point in run.inputs[source]
+                ]
                 if source
-                else entries[metric.along]
+                else [(value, {}) for value in entries[metric.along]]
             )
+            twice = next((v for i, (v, _) in enumerate(found) if v in dict(found[:i])), None)
+            if source and twice is not None:
+                message = (
+                    f"{metric_name} is a curve along {metric.along}, and {source} has several "
+                    f"points of {_text(twice)}"
+                )
+                hint = "select one with at:, or give each a sample of its own"
+                raise StudyError("points-mixed", message, given.places[source], hint)
             points += [
                 Point(
                     metric_name,
-                    (*at.coordinates, (metric.along, value)),
+                    (*at.coordinates, (metric.along, value), *more.items()),
                     tuple(each for each in at.properties if each[0] != metric.along),
                     (*at.varied, metric.along),
                 )
-                for value in values
+                for value, more in found
             ]
         result[metric_name] = Output(_unit(declared, metric, given, outputs), tuple(points))
     return result
@@ -298,6 +309,17 @@ def _axis(point: Point, axis: str) -> Coordinate | None:
     return next((value for name, value in axes if name == axis), None)
 
 
+def _filling(point: Point, axis: str | None) -> Key:
+    """How ``point`` fills an interval of ``axis``: it belongs to the value on that axis."""
+    how = point.get("distribution") if axis == "theta" else None
+    return {} if how is None else {"distribution": how}
+
+
+def _belonging(axis: str | None) -> tuple[str, ...]:
+    """``axis`` and the axes that say something of its value only."""
+    return ("theta", "distribution") if axis == "theta" else (str(axis),)
+
+
 def _shown(point: Point) -> str:
     axes = [(axis, value) for axis, value in point.coordinates if value != DEFAULTS.get(axis)]
     return f"{point.sample} at {_at(axes)}" if axes else point.sample
@@ -346,8 +368,8 @@ def _groups(lead: _Given) -> list[tuple[Key, list[Point]]]:
             key[lead.kind] = point.sample
     groups: dict[frozenset[tuple[str, Coordinate]], tuple[Key, list[Point]]] = {}
     for key, point in zip(keys, lead.points, strict=True):
-        for axis in (along, "particle") if along == SAMPLE else (along,):
-            key.pop(str(axis), None)
+        for axis in (SAMPLE, "particle") if along == SAMPLE else _belonging(along):
+            key.pop(axis, None)
         groups.setdefault(_same(key), (key, []))[1].append(point)
     for _, group in groups.values():
         if along is None and len(group) > 1:
@@ -366,7 +388,10 @@ def _check_combined(
         where = f" at {_at(axes)}" if axes else ""
         message = f"{given.name} needs {part.min_points} values of {along}, and has {len(group)}"
         raise given.error("points-mixed", message + where)
-    if along is None or along == SAMPLE:
+    if along is None:
+        return
+    if along == SAMPLE:
+        _check_samples(given, group)
         return
     seen: dict[Coordinate | None, Point] = {}
     for point in group:
@@ -386,6 +411,20 @@ def _check_combined(
             message = (
                 f"{given.name} combines {names[0]} and {name}, which differ in {key}: "
                 f"{one}, {other}"
+            )
+            raise given.error("points-mixed", message)
+
+
+def _check_samples(given: _Given, group: list[Point]) -> None:
+    """Raise if two results of one sample at one point are combined, as if they were two samples."""
+    seen: dict[tuple[Coordinate, frozenset[tuple[str, Coordinate]]], Point] = {}
+    for point in group:
+        name = _axis(point, SAMPLE) or point.sample
+        first = seen.setdefault((name, _same(_key(point))), point)
+        if first is not point:
+            message = (
+                f"{given.name} has sample: {_text(name)} twice, in {first.sample} and "
+                f"{point.sample}"
             )
             raise given.error("points-mixed", message)
 
@@ -430,7 +469,8 @@ class _Match:
             for axis in dict.fromkeys((lead.part.along, follower.part.along))
             if axis is not None and axis != SAMPLE
         ]
-        self.free = {*NAMES, *self.axes} - set(self.names)
+        self.free = {*NAMES, *(b for axis in self.axes for b in _belonging(axis))}
+        self.free -= set(self.names)
         whatever = SAMPLE in (lead.part.along, follower.part.along)
         if whatever or len({point.get("particle") for point in lead.points}) == 1:
             self.free.add("particle")  # otherwise each particle goes with its own
@@ -451,7 +491,7 @@ class _Match:
         return key
 
     def _compared(self, key: Key, item: _Item) -> frozenset[tuple[str, Coordinate]]:
-        free = self.free | item.every
+        free = self.free.union(*(_belonging(axis) for axis in item.every))
         return _same({axis: value for axis, value in key.items() if axis not in free})
 
     def _check_every(self) -> None:
@@ -476,8 +516,9 @@ class _Match:
             self._check_axis(axis, points, found)
         along = self.follower.part.along
         if along != SAMPLE:
+            own = _belonging(along)
             keys = {
-                _same({a: v for a, v in _key(point).items() if a != along}) for _, point in found
+                _same({a: v for a, v in _key(point).items() if a not in own}) for _, point in found
             }
             if len(keys) > 1 or (along is None and len(found) > 1):
                 raise self._several([item for item, _ in found], [point for _, point in found])
@@ -495,20 +536,24 @@ class _Match:
         verb = "combines" if self.lead.part.along == axis else "has"
         message = f"{self.lead.name} {verb} {axis}: {_some(mine)}, but {self.follower.name} "
         message += f"{'combines' if self.follower.part.along == axis else 'has'} {_some(theirs)}"
-        raise self.follower.error("points-unmatched", message, _serves_all(named[0][0], self, axis))
+        raise self.follower.error(
+            "points-unmatched", message, _serves_all([named[0][0]], self, axis)
+        )
 
     def _nothing(self, key: Key) -> StudyError:
         """The error for a group that nothing goes with: what is nearest, and how it differs."""
         lead, follower = self.lead, self.follower
         nearest: tuple[_Item, list[str], Key] | None = None
+        least = (0, 0)  # how many axes differ, the names of samples and metrics last
         for item in follower.items:
             mine = dict(self._compared(key, item))
             for point in item.points:
                 its = dict(self._compared(self._named(point), item))
                 order = dict.fromkeys((*key, *its))
                 differ = [axis for axis in order if mine.get(axis) != its.get(axis)]
-                if nearest is None or len(differ) < len(nearest[1]):
-                    nearest = item, differ, self._named(point)
+                many = len([axis for axis in differ if axis not in self.names]), len(differ)
+                if nearest is None or many < least:
+                    nearest, least = (item, differ, self._named(point)), many
         assert nearest is not None  # no input is empty
         item, axes, other = nearest
         axis = axes[0]
@@ -516,7 +561,7 @@ class _Match:
         if axis in self.names:
             ours = dict.fromkeys(self._names_of_lead(axis))
             if len(ours) > 1 and not ours.keys() & there.keys():
-                return self._unnamed(axis, list(ours), item)
+                return self._unnamed(axis)
         mine_, its_ = key.get(axis), other.get(axis)
         if mine_ is None:
             message = f"{follower.name} is at {axis}: {_text(its_)}, and {lead.name} says no {axis}"
@@ -531,19 +576,37 @@ class _Match:
             message = (
                 f"{lead.name} is at {axis}: {_text(mine_)}, and {follower.name} has {_some(there)}"
             )
-        return follower.error("points-unmatched", message, _serves_all(item, self, *axes))
+        return follower.error("points-unmatched", message, _serves_all([item], self, *axes))
 
     def _names_of_lead(self, axis: str) -> list[Coordinate]:
         keys = [key for key, _ in self.groups]
         return [key[axis] for key in keys if axis in key]
 
-    def _unnamed(self, axis: str, ours: list[Coordinate], item: _Item) -> StudyError:
+    def _nameless(self, key: Key, item: _Item | None = None) -> frozenset[tuple[str, Coordinate]]:
+        """What tells ``key`` apart but for its name, to compare it with ``item``."""
+        key = {axis: value for axis, value in key.items() if axis not in self.names}
+        return self._compared(key, item) if item else _same(key)
+
+    def _unnamed(self, axis: str) -> StudyError:
         """The error if the leading input has points that differ only in their name."""
+        seen: dict[frozenset[tuple[str, Coordinate]], Key] = {}
+        for key, _ in self.groups:
+            first = seen.setdefault(self._nameless(key), key)
+            if first is not key:
+                break
         message = (
-            f"{self.lead.name} gets {_text(ours[0])} and {_text(ours[1])}, which differ only in "
-            f"their name: nothing says what of {self.follower.name} belongs to which"
+            f"{self.lead.name} gets {_text(first.get(axis))} and {_text(key.get(axis))}, which "
+            "differ only in their name: "
+            f"nothing says what of {self.follower.name} belongs to which"
         )
-        hint = f"{_serves_all(item, self, axis)}; otherwise write one measurement for each"
+        fitting = [
+            item
+            for item in self.follower.items
+            if axis not in item.every
+            and {self._nameless(key, item) for key, _ in self.groups}
+            & {self._nameless(self._named(point), item) for point in item.points}
+        ]
+        hint = f"{_serves_all(fitting, self, axis)}; otherwise write one measurement for each"
         if isinstance(self.lead.part, Events) and self.lead.points[0].get("particle") is None:
             hint += ", or say with at: in the samples what differs"  # they are files
         return self.follower.error("points-ambiguous", message, hint)
@@ -572,12 +635,18 @@ class _Match:
                     f"{_shown(point)} is given to {self.follower.name}, "
                     f"but no {self.lead.name} goes with it"
                 )
-                hint = "leave it out with at:"
-                own = self._compared(self._named(point), item)
+                hint = "leave it out"
+                own = self._nameless(self._named(point), item)
                 some = [self._compared(key, item) for key, _ in self.groups]
                 if more := next((sorted(dict(key - own)) for key in some if own < key), None):
                     as_ = _written(item, self, *more)
-                    hint = f"leave it out, or write it as {as_} to use it for all"
+                    hint += f", or write it as {as_} to use it for all"
+                elif self.used.intersection(item.points):
+                    hint += ": name each point that is needed, as "
+                    axis = _varied([_key(each) for each in item.points])[0]
+                    needed = next(each for each in item.points if each in self.used)
+                    hint += f"{{{self.follower.kind}: {item.name}, at: {{{axis}: "
+                    hint += f"{_text(_key(needed).get(axis))}}}}}"
                 raise self.follower.error("points-unmatched", message, hint)
 
 
@@ -589,8 +658,13 @@ def _written(item: _Item, match: _Match, *axes: str) -> str:
     return f"{{{match.follower.kind}: {item.name}, {at if item.at else ''}every: {axes_}}}"
 
 
-def _serves_all(item: _Item, match: _Match, *axes: str) -> str:
-    return f"if {item.name} serves all, write it as {_written(item, match, *axes)}"
+def _serves_all(items: list[_Item], match: _Match, *axes: str) -> str:
+    if len(items) == 1:
+        [item] = items
+        return f"if {item.name} serves all, write it as {_written(item, match, *axes)}"
+    names = " and ".join(item.name for item in items)
+    each = ", ".join(_written(item, match, *axes) for item in items)
+    return f"if {names} serve all, write [{each}]"
 
 
 # --- points of results, and notes -----------------------------------------------------------------
@@ -665,15 +739,16 @@ def _events(given: _Given, samples: Mapping[str, Sample]) -> set[tuple[str, ...]
 def _sizes(declared: Declared, runs: list[Run]) -> Iterable[str]:
     """Where an input combines more points at one place than at another."""
     for name, part in declared.inputs.items():
-        if part.along in (None, SAMPLE):
+        if part.along is None:
             continue
         sizes: dict[tuple[str, ...], Run] = {}
         for run in runs:
             values = tuple(sorted(_text(_axis(p, str(part.along))) for p in run.inputs[name]))
-            sizes.setdefault(values, run)
+            sizes.setdefault(("",) * len(values) if part.along == SAMPLE else values, run)
         if len(sizes) > 1:
             found = [
                 f"{len(values)} at {_at((a, v) for a in run.at.varied if (v := _axis(run.at, a)))}"
                 for values, run in sizes.items()
             ]
-            yield f"{name} has not the same values of {part.along} everywhere: {_some(found)}"
+            what = f"values of {part.along}" if part.along != SAMPLE else "number of samples"
+            yield f"{name} has not the same {what} everywhere: {_some(found)}"
