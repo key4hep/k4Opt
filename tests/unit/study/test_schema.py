@@ -83,6 +83,14 @@ OPTIMIZE = "optimize: {parameters: {p: [1, 2]}, strategy: grid, objectives: "
         (USE + "with: {a: {at: {energy: 1 GeV}}}}}", "key-missing", 40, "one of sample, metric"),
         (USE + "with: {a: {sampl: b}}}}", "key-unknown", 44, "did you mean sample?"),
         ("parameters: {p: {sets: {geometry.x: inch}}}", "value-invalid", 25, "one of eV"),
+        (
+            "parameters: {p: {sets: {reconstruction.file: a.xml, xpath: //a, mode: x}}}",
+            "value-invalid",
+            65,
+            "takes {reconstruction.file: FILE, xpath: EXPRESSION}",
+        ),
+        ("parameters: {p: {sets: {xpath: //a, unit: mm}}}", "value-invalid", 18, "FILE"),
+        ("parameters: {p: {sets: {a.file: x, xpath: //a, unit: inch}}}", "value-invalid", 48, "eV"),
         ("scan: {p: 5 mm}", "value-invalid", 8, "write [1 mm, 2 mm, 5 mm]"),
         ("scan: {p: [1]}\noptimize: {}", "keys-exclusive", 1, "scan or optimize, not both"),
         (OPTIMIZE + "{minimize: a.b}}", "value-invalid", 53, "a list, got"),
@@ -125,6 +133,8 @@ def test_a_mistake_is_one_for_both(text: str, code: str, column: int, words: str
         "samples: {a: {particle: [e-, mu-], theta: [9 deg, {min: 1 deg, max: 2 deg}]}}",
         "samples: {a: {skip: 0, generated: [a.hepmc, b.hepmc], at: {tune: monash}}}",
         "parameters: {p: {sets: [geometry.x, {reconstruction.D.U: um, reconstruction.D.V: um}]}}",
+        "parameters: {p: {sets: {reconstruction.file: P/S.xml, xpath: \"//a[@n='x']\"}}}",
+        "parameters: {p: {sets: [{samples.s.reconstruction.file: S.xml, xpath: //a, unit: mm}]}}",
         "scan: {p: [true, FTFP_BERT, 3 mm], q: {min: 1, max: 3, step: 1}}",
         "optimize: {strategy: {with: {step: 0.2}}, inner: {trials: 3}}",
         OPTIMIZE

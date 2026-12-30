@@ -65,6 +65,24 @@ of the single numbers suggest.
 The threshold belongs to the reconstruction. The two cell sizes are simulated once each, and reconstructed three
 times.
 
+### Settings in XML files
+
+Some settings are not properties of the job, but values in XML files that it reads from its `directory`, such as
+those of Pandora. A parameter sets one by its file and an XPath expression:
+
+```yaml
+parameters:
+  cone_separation: {sets: {reconstruction.file: PandoraSettingsCLD/PandoraSettingsDefault.xml, xpath: "//algorithm[@description='PhotonClusterFormation']/ConeApproachMaxSeparation"}, min: 0}
+scan: {cone_separation: [50, 250, 1000]}
+```
+
+The job of each candidate runs in its own copy of the directory, with the value written in. The expression must
+select one element or one attribute; `k4opt check` shows what it selects otherwise. Without a unit in the file, the
+value is a bare number; a parameter with a unit names the one the file expects: `{..., unit: mm}`.
+
+That a value is set does not mean the reconstruction uses it. Before a long study, run two extreme values on a few
+events and compare.
+
 ## Options for one sample
 
 A sample can have options of its own, which are joined with those above. `null` takes one away:

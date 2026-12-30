@@ -69,7 +69,7 @@ A text alone is the options file.
 | Key | Meaning |
 | --- | --- |
 | `title` | What it is, for people. |
-| `sets` | The place it changes, or a list: `geometry.NAME`, `simulation.OPTION`, `reconstruction.ALGORITHM.PROPERTY`, `measurements.NAME.SETTING`. |
+| `sets` | The place it changes, or a list: `geometry.NAME`, `simulation.OPTION`, `reconstruction.ALGORITHM.PROPERTY`, `measurements.NAME.SETTING`, or a value in an XML file of the reconstruction: `{reconstruction.file: FILE, xpath: EXPRESSION}`. |
 | `min` | The smallest value that can be built. |
 | `max` | The largest value that can be built. |
 | `value` | Its value where nothing varies it. |
@@ -78,7 +78,15 @@ A text alone is the options file.
 A property of a reconstruction takes a bare number. If the parameter has a unit, name the one the property is in:
 `sets: {reconstruction.InnerPlanarDigiProcessor.ResolutionU: mm}`.
 
-One place can also be changed for a single sample: `samples.NAME.simulation.OPTION`.
+A value in an XML file of the reconstruction, such as a setting of Pandora, is named by the file, relative to the
+job's `directory`, and an XPath expression that selects one element or one attribute:
+`sets: {reconstruction.file: PandoraSettingsCLD/PandoraSettingsDefault.xml, xpath: "//algorithm[@description='PhotonClusterFormation']/ConeApproachMaxSeparation"}`.
+Each candidate's job runs in its own copy of the directory, with the value written in. The value is written as a bare
+number; for a parameter with a unit, add `unit:`. `k4opt check` refuses a file that is not there or is no XML, and an
+expression that selects nothing or more than one value.
+
+One place can also be changed for a single sample: `samples.NAME.simulation.OPTION`, or
+`samples.NAME.reconstruction.file`.
 
 ## `measurements`
 

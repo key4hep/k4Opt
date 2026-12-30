@@ -66,9 +66,11 @@ def test_describe_a_class() -> None:
 
 def test_describe_a_file_that_studies_include() -> None:
     title = f"parameters:\n  r: {{sets: geometry.{RADIUS}, title: Radius}}\n"
-    Path("base.yaml").write_text(HEAD + SAMPLE + title)
+    cut = "  cut: {sets: {reconstruction.file: P/S.xml, xpath: //Cut}, title: Cut}\n"
+    Path("base.yaml").write_text(HEAD + SAMPLE + title + cut)
     code, out, _ = command("describe", "base.yaml")
-    assert code == 0 and f"r  Radius  sets: geometry.{RADIUS}" in out
+    assert code == 0 and f"r    Radius  sets: geometry.{RADIUS}" in out
+    assert "cut  Cut     sets: {reconstruction.file: P/S.xml, xpath: //Cut}" in out
     assert "g    particle: gamma" in out
 
 

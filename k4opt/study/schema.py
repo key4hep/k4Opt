@@ -497,11 +497,73 @@ SAMPLE = Section(
     needs_one=True,
     choice=SOURCES,
 )
-PLACE = Either(Entries(Text(tuple(UNITS)), name=r"[^\s]+", called="a place", least=1), TEXT)
+IN_FILE = r"(?:samples\.[^.\s]+\.)?[a-z]+\.file"
+"""The key of a value in a file of a job: ``reconstruction.file``, or that of one sample."""
+
+
+@dataclass(frozen=True)
+class _InFile(Shape):
+    """A value in an XML file of a job: ``{reconstruction.file: FILE, xpath: EXPRESSION}``, with
+    ``unit:`` if the file takes a bare number in a unit."""
+
+    def read(self, raw: Raw, place: Place, where: str, whole: bool) -> Raw:
+        assert isinstance(raw, Map)  # by the choice of :class:`_Place`
+        files = [key for key in raw if re.fullmatch(IN_FILE, key)]
+        others = [key for key in raw if key not in (*files, "xpath", "unit")]
+        if others or len(files) != 1:
+            at = raw.places[others[0]] if others else place
+            message = f"{where} takes {{reconstruction.file: FILE, xpath: EXPRESSION}}"
+            raise StudyError("value-invalid", message, at, "unit: is the only other key")
+        result = Map()
+        for key, shape in ((files[0], PATH), ("xpath", TEXT), ("unit", Text(tuple(UNITS)))):
+            if key in raw:
+                result.put(
+                    key,
+                    shape.read(raw[key], raw.places[key], f"{where}.{key}", True),
+                    raw.places[key],
+                )
+        return result
+
+    def json(self, whole: bool) -> Json:
+        return {
+            "type": "object",
+            "properties": {
+                "xpath": {"description": "the value in the file", "type": "string", "minLength": 1},
+                "unit": {"description": "the unit of a bare number in the file", "enum": [*UNITS]},
+            },
+            "patternProperties": {f"^{IN_FILE}$": {"type": "string", "minLength": 1}},
+            "additionalProperties": False,
+            "required": ["xpath"],
+            "not": {"propertyNames": {"enum": ["xpath", "unit"]}},  # and one file
+            "maxProperties": 3,
+        }
+
+
+@dataclass(frozen=True)
+class _Place(Shape):
+    """A place: a text, places by the units in which they take bare numbers, or a value in a
+    file (:class:`_InFile`), which has ``xpath:``."""
+
+    def read(self, raw: Raw, place: Place, where: str, whole: bool) -> Raw:
+        if isinstance(raw, Map) and "xpath" in raw:
+            return _InFile().read(raw, place, where, whole)
+        return _PLACES.read(raw, place, where, whole)
+
+    def json(self, whole: bool) -> Json:
+        return {"anyOf": [_PLACES.json(whole), _InFile().json(whole)]}
+
+
+_PLACES = Either(
+    Entries(Text(tuple(UNITS)), name=r"(?!xpath$)[^\s]+", called="a place", least=1), TEXT
+)
+PLACE = _Place()
 PARAMETER = Section(
     {
         "title": Key(TEXT, "what it is, for people"),
-        "sets": Key(Some(PLACE, single=True), "what it changes, such as geometry.ECal_cell_size"),
+        "sets": Key(
+            Some(PLACE, single=True),
+            "what it changes: geometry.ECal_cell_size, or {reconstruction.file: FILE, xpath: ...}",
+        ),
         "min": Key(VALUE, "the smallest value that is physically possible"),
         "max": Key(VALUE, "the largest value that is physically possible"),
         "value": Key(VALUE, "its value where nothing varies it"),

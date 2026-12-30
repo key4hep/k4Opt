@@ -15,6 +15,7 @@ from typing import Literal, cast, get_args
 
 from k4opt.ddsim import DdsimError
 from k4opt.ddsim.command import option_args, settable_option
+from k4opt.errors import XmlError
 from k4opt.frozen import Json
 from k4opt.plan.formula import Formula, FormulaError, formula_of
 from k4opt.study.document import ANOTHER_QUESTION, Document
@@ -23,6 +24,7 @@ from k4opt.study.reading import List, Map, Raw
 from k4opt.study.samples import BEAM, check_free
 from k4opt.study.schema import near, shown
 from k4opt.study.values import NUMBER, UNITS, Interval, Quantity, Value, value_of
+from k4opt.xmlio import check_file, check_xpath
 
 type Domain = tuple[Value, ...] | Interval
 """What a parameter is varied over: these values, or all in an interval, with or without a step."""
@@ -39,27 +41,35 @@ _PI = Decimal("3.141592653589793238462643383279502884")
 @dataclass(frozen=True, slots=True)
 class Target:
     """A place that a parameter sets: the ``option`` of the geometry, of a stage (for all samples
-    or for ``of`` alone) or of the measurement ``of``. ``unit``: it takes a bare number in it."""
+    or for ``of`` alone) or of the measurement ``of``. ``unit``: it takes a bare number in it.
+    With a ``file``, the place is the value that the XPath expression ``option`` selects in that
+    file of the job's directory."""
 
     kind: Kind
     of: str | None
     option: str
     unit: str | None
     place: Place = field(compare=False)
+    file: str | None = None
 
     def __str__(self) -> str:
         if self.kind == "measurements":
             return f"measurements.{self.of}.{self.option}"
-        return f"{f'samples.{self.of}.' if self.of else ''}{self.kind}.{self.option}"
+        stage = f"{f'samples.{self.of}.' if self.of else ''}{self.kind}"
+        return (
+            f"{stage}.file {self.file} at {self.option}" if self.file else f"{stage}.{self.option}"
+        )
 
     def holds_for(self, other: Target) -> bool:
         """Whether ``other`` is the same place, or that of one sample."""
-        same = (self.kind, self.option) == (other.kind, other.option)
+        same = (self.kind, self.option, self.file) == (other.kind, other.option, other.file)
         return same and (self.of == other.of or (self.of is None and self.kind != "measurements"))
 
     def meets(self, other: Target) -> bool:
         """Whether both set the same thing: an entry of a map property is part of it."""
-        same = (self.kind, self.of) == (other.kind, other.of)
+        same = (self.kind, self.of, self.file) == (other.kind, other.of, other.file)
+        if self.file is not None:
+            return same and self.option == other.option
         return same and _overlap(self.option, other.option)
 
 
@@ -414,6 +424,9 @@ def _targets(
         return
     raw, at = entry["sets"], entry.places["sets"]
     for item, place in zip(raw, raw.places, strict=True) if isinstance(raw, List) else [(raw, at)]:
+        if isinstance(item, Map) and "xpath" in item:
+            yield _in_file(item, of_unit is not None and written != NUMBER, written, said_by)
+            continue
         for text, unit, where in (
             [(key, str(unit), item.places[key]) for key, unit in item.items()]
             if isinstance(item, Map)
@@ -427,6 +440,40 @@ def _targets(
                 hint = f"sets: {{{inside}}}, if the algorithm expects {written}"
                 raise _error("unit-missing", message, _nearer(where, said_by), hint)
             yield target
+
+
+def _in_file(item: Map, has_unit: bool, written: str, said_by: Place | None) -> Target:
+    """The value in an XML file of a job that ``item`` names: ``{reconstruction.file: FILE,
+    xpath: EXPRESSION}``, with ``unit:`` for a parameter with one."""
+    key = next(key for key in item if key not in ("xpath", "unit"))
+    file, xpath, unit = str(item[key]), str(item["xpath"]), item.get("unit")
+    stage = key.removesuffix(".file")
+    kind, of = stage, None
+    if stage.startswith("samples."):
+        _, of, kind = stage.split(".", 2)
+    place = item.places[key]
+    if kind == "simulation":
+        message = f"{key}: ddsim runs from no directory of its own, so no parameter sets its files"
+        raise _error(
+            "place-invalid", message, place, "write the options of ddsim: simulation.OPTION"
+        )
+    if kind != "reconstruction":
+        hint = "reconstruction.file, or samples.NAME.reconstruction.file"
+        raise _error("place-invalid", f"{key} is no place that a parameter can set", place, hint)
+    try:
+        check_file(file)
+    except XmlError as exc:
+        raise _error("place-invalid", str(exc), place) from None
+    try:
+        check_xpath(xpath)
+    except XmlError as exc:
+        raise _error("place-invalid", str(exc), item.places["xpath"]) from None
+    if unit is None and has_unit:
+        message = f"{file} takes a bare number, so say in which unit"
+        hint = f"add unit: {written}, if the job expects {written}"
+        raise _error("unit-missing", message, _nearer(place, said_by), hint)
+    target_unit = None if unit is None else str(unit)
+    return Target("reconstruction", of, xpath, target_unit, place, file)
 
 
 def _check_units(
@@ -598,7 +645,7 @@ def _check_places(data: Map, each: Mapping[str, Parameter]) -> None:
                     message = both if owner != name else f"{name} sets {target} twice"
                     raise _error("place-shared", message, target.place)
             seen.append((target, name))
-            options = _options(data, target)
+            options = _options(data, target) if target.file is None else Map()
             if parameter.known and not parameter.moves and target.option in options:
                 message = f"{target} is given here, and by the parameter {name}"
                 at = options.places[target.option]
@@ -609,13 +656,13 @@ def _check_places(data: Map, each: Mapping[str, Parameter]) -> None:
         for sample in samples:
             own = _section(samples, sample, target.kind)
             message = f"{name} does not reach the sample {sample}"
-            for option in _section(own, "with"):
+            for option in _section(own, "with") if target.file is None else ():
                 if _overlap(option, target.option):
                     at = _section(own, "with").places[option]
                     raise _error("place-shared", f"{message}, which sets {target} itself", at)
             for other, owner in seen:
                 same = other.of == sample and other.kind == target.kind
-                if same and _overlap(target.option, other.option) and each[owner].known:
+                if same and target.meets(replace(other, of=None)) and each[owner].known:
                     raise _error("place-shared", f"{message}, where {owner} sets it", other.place)
             use = own.get("use")
             if use is not None and use != _section(data, target.kind).get("use"):
@@ -692,6 +739,8 @@ def _is_own(problem: Map, target: Target) -> bool:
 
 def _says(problem: Map, target: Target) -> bool:
     """Whether ``problem`` writes itself what ``target`` changes, for one sample or for all."""
+    if target.file is not None:
+        return False
     given = [_options(problem, target)]
     if target.kind != "measurements":
         given.append(_section(problem, target.kind, "with"))

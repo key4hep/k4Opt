@@ -147,6 +147,8 @@ def problem_of(checked: Checked, example: Candidate) -> Problem:
         name: {kind: made.fixed(kind, name, points) for kind, points in makes.items()}
         for name, makes in of.items()
     }
+    for name, makes in of.items():
+        made.in_files(name, makes["reconstruction"])
     files = {}
     entries = {}
     for point, name in samples.items():
@@ -201,6 +203,8 @@ class _Making:
     ) -> None:
         self.parameters: dict[str, object] = {}
         self._reads: dict[str, tuple[str, str, str]] = {}  # which place each parameter is
+        self._files: dict[str, tuple[str, tuple[str, str]]] = {}  # which value in which file
+        self._example_files = example.files
         self._checked, self._tasks, self._values = checked, tasks, values
         plan = checked.plan
         self._events: dict[
@@ -297,11 +301,30 @@ class _Making:
             }
         return same
 
+    def in_files(self, of: str, targets: Sequence[str]) -> None:
+        """Each value in a file of the reconstruction of the sample ``of`` becomes a parameter
+        that sets it for the ``targets``: the session writes it into each candidate's copy of the
+        job's directory."""
+        for (file, xpath), value in self._example_files[of].items() if targets else ():
+            name = _plain(f"reconstruction_{of}_{file}")[:50]
+            name = _free(name, dict.fromkeys(self.parameters), True)
+            self._files[name] = of, (file, xpath)
+            target = {"file": file, "xpath": xpath, "samples": list(targets)}
+            self.parameters[name] = {
+                "type": "categorical",
+                "choices": [value],
+                "open": True,
+                "targets": {"reconstruction": target},
+            }
+
     def chosen(self, candidate: Candidate, use: Use) -> dict[str, Scalar]:
         written = self._of(candidate, use)
-        return {
+        found = {
             name: cast(Scalar, written[kind, of][option])
             for name, (kind, of, option) in self._reads.items()
+        }
+        return found | {
+            name: candidate.files[of][place] for name, (of, place) in self._files.items()
         }
 
 

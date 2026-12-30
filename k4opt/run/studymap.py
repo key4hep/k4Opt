@@ -205,7 +205,8 @@ def _sets(
         for target in parameter.targets:
             for node in _targets(here, target.kind, target.of, of):
                 edge = {"kind": "sets", "source": source, "target": node["id"]}
-                edges.append(edge | {"what": target.option, "parameter": name})
+                what = f"{target.file} {target.option}" if target.file else target.option
+                edges.append(edge | {"what": what, "parameter": name})
     return edges
 
 

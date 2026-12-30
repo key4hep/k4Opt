@@ -99,6 +99,8 @@ class Events:
             for stage in plan.jobs[point]:
                 if stage == "reconstruction":
                     made = [*made, candidate.reconstruction[point.sample]]
+                    if edits := candidate.files[point.sample]:
+                        made.append(sorted(map(list, edits.items())))
                 found[f"{name}/{stage}"] = digest([stage, *map(_dicts, made)])
         return found
 

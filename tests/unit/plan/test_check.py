@@ -575,6 +575,41 @@ def test_the_options_of_a_reconstruction(checked: Make, refused, tmp_path: Path)
     assert error.hint is not None and "geometry_option:" in error.hint
 
 
+def test_a_value_in_a_file_of_the_job(checked: Make, refused, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    job = tmp_path / "job"
+    (job / "P").mkdir(parents=True)
+    (job / "reco.py").touch()
+    (tmp_path / "reco.py").touch()
+    (job / "P" / "S.xml").write_text("<p><a n='x'>1</a><a n='y'>2</a><a n='y'>3</a></p>\n")
+    (job / "P" / "bad.xml").write_text("<p>")
+
+    def text(*xpaths: str, file: str = "P/S.xml", directory: str = ", directory: job") -> str:
+        sets = ", ".join(f'{{reconstruction.file: {file}, xpath: "{each}"}}' for each in xpaths)
+        reconstruction = f"reconstruction: {{use: reco.py{directory}}}\n"
+        return study(
+            f"{reconstruction}parameters: {{c: {{sets: [{sets}]}}}}\nscan: {{c: [1, 2]}}\n",
+            cls="Tracks",
+        )
+
+    candidate = candidate_of(checked(text("//a[@n='x']")).plan, {"c": _quantity(2)})
+    assert candidate.files == {"g": {("P/S.xml", "//a[@n='x']"): 2}}
+    for given, code, words in [
+        (text("//a", file="P/T.xml"), "file-missing", "there is no P/T.xml in"),
+        (text("//a", file="P/bad.xml"), "place-invalid", "P/bad.xml"),
+        (text("//b"), "place-invalid", "'//b' selects nothing"),
+        (text("//a[@n='y']"), "place-invalid", "selects 2 values"),
+        (
+            text("//a", directory=""),
+            "place-invalid",
+            "the reconstruction of g runs from no directory",
+        ),
+        (text("//a[@n='x']", "/p/a[1]"), "place-shared", "select the same value, /p/a[1]"),
+    ]:
+        error = refused(given)
+        assert (error.code, words in error.message) == (code, True), error.message
+        assert str(error.place).startswith("study.yaml:8:")
+
+
 @pytest.mark.parametrize(
     ("option", "message"),
     [

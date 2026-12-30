@@ -429,6 +429,83 @@ def test_a_sample_with_another_job_needs_a_place_of_its_own(refused, parameters:
     assert [target.of for target in own.each["a"].targets] == ["s"]
 
 
+FILE = "{reconstruction.file: P/S.xml, xpath: \"//a[@n='x']\"}"
+
+
+def test_a_value_in_a_file_of_the_job(parameters: Read) -> None:
+    own = FILE.replace("reconstruction", "samples.s.reconstruction").replace("'x'", "'y'")
+    found = parameters(
+        f"reconstruction: {{use: job.py, directory: job}}\n"
+        f"parameters: {{a: {{sets: [{FILE}, {own}], max: 5}}, "
+        "b: {sets: {reconstruction.file: S.xml, xpath: //b, unit: um}}}\n"
+        "scan: {a: [1, 2], b: [1 mm]}\n"
+    )
+    first, second = found.each["a"].targets
+    assert (first.kind, first.of, first.file, first.option) == (
+        "reconstruction",
+        None,
+        "P/S.xml",
+        "//a[@n='x']",
+    )
+    assert str(second) == "samples.s.reconstruction.file P/S.xml at //a[@n='y']"
+    [b] = found.each["b"].targets
+    assert (b.file, b.unit) == ("S.xml", "um")
+
+
+@pytest.mark.parametrize(
+    ("given", "code", "message", "column"),
+    [
+        (
+            FILE.replace("reconstruction", "simulation"),
+            "place-invalid",
+            "simulation.file: ddsim runs from no directory of its own, so no parameter sets its "
+            "files",
+            25,
+        ),
+        (
+            FILE.replace("reconstruction", "geometry"),
+            "place-invalid",
+            "geometry.file is no place that a parameter can set",
+            25,
+        ),
+        (
+            FILE.replace("P/S.xml", "../S.xml"),
+            "place-invalid",
+            "'../S.xml': write the path plainly, without '.', '..' or '//'",
+            25,
+        ),
+        (FILE.replace("//a[@n='x']", "//a["), "place-invalid", "'//a[' is no XPath", 55),
+        (
+            FILE + ", value: 1 mm",
+            "unit-missing",
+            "P/S.xml takes a bare number, so say in which unit",
+            25,
+        ),
+        (
+            "{reconstruction.file: S.xml, xpath: //a, mode: x}",
+            "value-invalid",
+            "parameters.a.sets takes {reconstruction.file: FILE, xpath: EXPRESSION}",
+            65,
+        ),
+        (
+            f"{FILE}, value: 1}}, b: {{sets: {FILE}, value: 2",
+            "place-shared",
+            "a and b both set reconstruction.file P/S.xml at //a[@n='x']",
+            100,
+        ),
+    ],
+)
+def test_mistakes_in_a_value_in_a_file(
+    refused, given: str, code: str, message: str, column: int
+) -> None:  # type: ignore[no-untyped-def]
+    text = (
+        f"reconstruction: {{use: job.py, directory: job}}\nparameters: {{a: {{sets: {given}}}}}\n"
+    )
+    error = refused(text)
+    assert (error.code, error.message.startswith(message)) == (code, True), error.message
+    assert (error.place.line, error.place.column) == (3, column)
+
+
 def test_a_search_inside_a_search(workspace: Callable[..., Path], parameters: Read) -> None:
     search = "strategy: grid, objectives: [{minimize: m.x}]"
     text = "parameters: {a: {sets: geometry.a}, b: {sets: reconstruction.D.b}}\noptimize: {"

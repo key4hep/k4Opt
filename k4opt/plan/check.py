@@ -18,10 +18,11 @@ from decimal import Decimal
 from pathlib import Path, PurePosixPath
 from random import Random
 
-from k4opt import event_files, xrootd
+from k4opt import event_files, xmlio, xrootd
 from k4opt.ddsim import DdsimError, output_collections
 from k4opt.ddsim.command import option_args
 from k4opt.ddsim.command import settable_option as settable_in_ddsim
+from k4opt.errors import XmlError
 from k4opt.event_files import EventFile, EventFilesError
 from k4opt.geometry import Catalog, GeometryError, GeometrySource, Parameter, TargetError
 from k4opt.geometry.dimensions import described, read_in
@@ -321,6 +322,42 @@ def _check_files(plan: Plan) -> None:
                     message = f"{value} is a file, and a parameter gives no files"
                     hint = f"write {{file: {value}}} where it is used, in one study for each file"
                     raise _error("value-invalid", message, parameter.place, hint)
+    _check_in_files(plan)
+
+
+def _check_in_files(plan: Plan) -> None:
+    """Raise for a value in a file of a job that is not there once: the job runs from no
+    directory, the file is not in it or is no XML, or the XPath expression selects no value or
+    several. Two places that select the same value are one place given twice."""
+    root = plan.document.root
+    seen: dict[tuple[Path, str, str, str | None], Target] = {}
+    for parameter in plan.parameters.each.values():
+        for target in parameter.targets if parameter.known else ():
+            if target.file is None:
+                continue
+            for name, stages in _stages(plan).items():
+                if "reconstruction" not in stages or target.of not in (None, name):
+                    continue
+                how = plan.samples[name].reconstruction or Map()
+                if "directory" not in how:
+                    message = f"the reconstruction of {name} runs from no directory, so {target} "
+                    message += "is in no file that k4Opt can change"
+                    hint = "give the job's directory: reconstruction: {use: ..., directory: ...}"
+                    raise _error("place-invalid", message, target.place, hint)
+                folder = path_of(how["directory"], root)
+                path = folder / target.file
+                if not path.is_file():
+                    message = f"there is no {target.file} in {folder}"
+                    raise _error("file-missing", message, target.place)
+                try:
+                    tree = xmlio.parse(path.read_bytes(), target.file)
+                    found = xmlio.locate(tree, target.file, target.option)
+                except XmlError as exc:
+                    raise _error("place-invalid", str(exc), target.place) from None
+                key = folder, target.file, found.location, found.attribute
+                if (other := seen.setdefault(key, target)) is not target:
+                    message = f"{other} and {target} select the same value, {found.location}"
+                    raise _error("place-shared", message, target.place, "give it once")
 
 
 def _check_file(raw: Raw, place: Place, root: Path) -> None:
@@ -581,7 +618,7 @@ def _check_options(plan: Plan, candidates: Iterable[Candidate]) -> None:
             try:
                 if target.kind == "simulation":
                     settable_in_ddsim(target.option)
-                elif target.kind == "reconstruction":
+                elif target.kind == "reconstruction" and target.file is None:
                     settable_in_k4run(target.option)
             except ProgramError as exc:
                 raise _error("place-invalid", str(exc), target.place) from None

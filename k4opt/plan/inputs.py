@@ -490,7 +490,7 @@ def _made(samples: Mapping[str, Sample], parameters: Parameters) -> dict[str, _M
                     given: tuple[object, str] = (key, target.unit), f"the parameter {key}"
                 else:
                     given = received(fixed[key], target), str(fixed[key])
-                options[target.kind][target.option] = given
+                options[target.kind][str(target) if target.file else target.option] = given
         result[name] = _Made(sample.source, options)
     return result
 

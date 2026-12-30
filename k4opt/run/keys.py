@@ -141,7 +141,10 @@ class Keys:
                 and event_files.INPUT.fullmatch(label) is None
                 and not label.startswith(f"{prefix}data.")
             }
-            found[job] = {"options": options, "files": files}
+            made: dict[str, object] = {"options": options, "files": files}
+            if job == "reconstruction" and (edits := candidate.files[sample.name]):
+                made["edits"] = sorted([*key, _same(value)] for key, value in edits.items())
+            found[job] = made
         return found
 
 

@@ -117,3 +117,34 @@ def test_new_files_are_told_when_a_study_goes_on(root: Path, run: Run) -> None:
     code, _, err = command("run", root / "a.yaml", "--workers", "inline")
     assert code == 0 and "g has 1 new files, which are not used" in err
     assert run(text) == lines
+
+
+PANDORA = "<pandora>\n  <algorithm type='A'>\n    <Cut>1.5</Cut>\n  </algorithm>\n</pandora>\n"
+SETTINGS = "Settings/Pandora.xml"
+
+
+def test_a_value_in_a_file_of_the_job(
+    root: Path, run: Run, reconstructing: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (root / "job" / "Settings").mkdir(parents=True)
+    (root / "job" / "reco.py").touch()
+    (root / "job" / SETTINGS).write_text(PANDORA)
+    stack.install_k4run(monkeypatch, read=[SETTINGS])
+    text = reconstructing.replace("{use: reco.py,", "{use: reco.py, directory: job,").replace(
+        "sets: reconstruction.Digi.Cut",
+        f"sets: {{reconstruction.file: {SETTINGS}, xpath: \"//algorithm[@type='A']/Cut\"}}",
+    )
+    lines = run(text)
+    assert [line["outcome"] for line in lines] == ["complete", "complete"]
+    assert simulated(root) == 1
+    first, second = (line["measured"]["seen"]["key"] for line in lines)
+    assert {part for part in first if first[part] != second[part]} == {"processing"}
+    told = command("explain", root / "a.yaml")[1]
+    assert f"cut  1; 2  reconstruction.file {SETTINGS} at //algorithm[@type='A']/Cut" in told
+    made = {line["events"]["g/reconstruction"] for line in lines}
+    assert len(made) == 2  # two values, two reconstructions
+    for line, cut in zip(lines, ("1", "2"), strict=True):
+        job = (root / "runs" / "a" / line["events"]["g/reconstruction"]).parent
+        assert f"<Cut>{cut}</Cut>" in (job / "job" / SETTINGS).read_text()
+        assert f"<Cut>{cut}</Cut>" in (job / "k4run.stdout.log").read_text()
+    assert (root / "job" / SETTINGS).read_text() == PANDORA

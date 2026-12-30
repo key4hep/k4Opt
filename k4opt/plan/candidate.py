@@ -33,14 +33,16 @@ _IN_DD4HEP = {NUMBER: "1", "T": "tesla"} | {
 @dataclass(frozen=True, slots=True)
 class Candidate:
     """What is changed for one set of ``values``: the attributes of the ``geometry``, by reference,
-    each with its new text, the options of ddsim and k4run by sample, and the settings of
-    measurements that parameters give."""
+    each with its new text, the options of ddsim and k4run by sample, the settings of
+    measurements that parameters give, and the values in files of the reconstruction by sample,
+    each by its file and XPath expression."""
 
     values: Mapping[str, Value]
     geometry: Mapping[str, str]
     simulation: Mapping[str, Mapping[str, Json]]
     reconstruction: Mapping[str, Mapping[str, Json]]
     settings: Mapping[str, Mapping[str, Raw]]
+    files: Mapping[str, Mapping[tuple[str, str], bool | str | int | float]]
 
 
 def candidate_of(plan: Plan, values: Mapping[str, Value]) -> Candidate:
@@ -55,6 +57,7 @@ def candidate_of(plan: Plan, values: Mapping[str, Value]) -> Candidate:
     simulation = {name: _given(plan.samples[name].simulation, root) for name in samples}
     reconstruction = {name: _job(plan.samples[name], root) for name in samples}
     settings: dict[str, dict[str, Raw]] = {name: {} for name in plan.measurements}
+    files: dict[str, dict[tuple[str, str], bool | str | int | float]] = {n: {} for n in samples}
     for name, parameter in plan.parameters.each.items():
         if name not in values:
             continue
@@ -65,6 +68,10 @@ def candidate_of(plan: Plan, values: Mapping[str, Value]) -> Candidate:
             elif target.kind == "measurements":
                 if target.of in settings:
                     settings[target.of][target.option] = written(value)
+            elif target.file is not None:
+                for sample in samples if target.of is None else (target.of,):
+                    if sample in files:
+                        files[sample][target.file, target.option] = _bare(value, target)
             else:
                 simulated = target.kind == "simulation"
                 jobs = simulation if simulated else reconstruction
@@ -73,7 +80,7 @@ def candidate_of(plan: Plan, values: Mapping[str, Value]) -> Candidate:
                         jobs[sample][target.option] = (
                             expression_at(value, target) if simulated else _bare(value, target)
                         )
-    return Candidate(values, geometry, simulation, reconstruction, settings)
+    return Candidate(values, geometry, simulation, reconstruction, settings, files)
 
 
 def reference_of(option: str) -> str:
