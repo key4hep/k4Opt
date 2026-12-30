@@ -16,7 +16,7 @@ from decimal import Decimal
 from typing import Literal, cast
 
 from k4opt.ddsim import DdsimError
-from k4opt.ddsim.command import CROSSING_ANGLE, option_args
+from k4opt.ddsim.command import CROSSING_ANGLE, managed_conflict, option_args
 from k4opt.frozen import Json
 from k4opt.study.document import Document
 from k4opt.study.errors import Code, Place, StudyError
@@ -50,8 +50,18 @@ _UNITS = {"energy": "GeV", "momentum": "GeV", "theta": "deg", "phi": "deg"}
 _OF_GUNS = (*_UNITS, "vertex", "distribution")
 _OF_FILES = ("at", "properties", "skip")
 _CONDITIONS = ("particle", "sqrt_s", *_OF_GUNS)
-_BEAM = ("vertexOffset", "vertexSigma", CROSSING_ANGLE)
+_BEAM_SPOT = ("vertexOffset", "vertexSigma")
+_BEAM = (*_BEAM_SPOT, CROSSING_ANGLE)
 """Options of ddsim that change generated events."""
+# what says it in a study file, for an option that k4Opt gives ddsim itself
+_INSTEAD = (
+    ("numberOfEvents", "how many events: events_per_point:"),
+    ("random.", "random numbers: seed: at the top, and stream: in a sample"),
+    ("compactFile", "the detector: geometry:"),
+    ("inputFiles", "files of events: generated: in a sample"),
+    ("gun.", "what a gun fires: the keys of the sample"),
+    ("enableGun", "a gun: particle: in a sample"),
+)
 
 
 def _exact(number: int, unit: str) -> Quantity:
@@ -86,10 +96,11 @@ class Point:
 
 @dataclass(frozen=True, slots=True)
 class Sample:
-    """One sample: where its events come from (``source``, and ``files`` as they are written), its
-    points, and how its events are made.
+    """One sample: where its events come from (``source``, and ``files`` as they are written, in the
+    order they are read: by name), its points, and how its events are made.
 
-    ``events`` is the number at each point, ``None`` for all that the files hold. ``simulation``
+    ``events`` is the number at each point after the first ``skip``, ``None`` if the study does not
+    say: of files that is all they hold, and a gun needs a number. ``simulation``
     holds the options of ddsim, and ``reconstruction`` what the study says of k4run (``None`` if
     nothing), each joined with what is given for all samples.
     """
@@ -134,8 +145,9 @@ def _sample(name: str, study: Map, most: int) -> Sample:
     for key in _OF_FILES if gun else _OF_GUNS:
         if key in given:
             message = f"samples.{name}: {key} is for {'files' if gun else 'a particle gun'}"
+            one = not gun and not isinstance(given[key], Map | List)
             hint = (
-                None if gun else f"what the events of the files are goes under at: {{{key}: ...}}"
+                f"what the events of the files are goes under at: {{{key}: ...}}" if one else None
             )
             raise _error("sample-invalid", message, given.places[key], hint)
     done = {"simulated": ("simulation",), "reconstructed": ("simulation", "reconstruction")}
@@ -154,7 +166,7 @@ def _sample(name: str, study: Map, most: int) -> Sample:
         name=name,
         place=place,
         source=source,  # type: ignore[arg-type]  # one of SOURCES
-        files=() if gun else tuple(map(str, files if isinstance(files, List) else [files])),
+        files=() if gun else tuple(sorted(map(str, files if isinstance(files, List) else [files]))),
         points=points,
         stream=stream if isinstance(stream, str) else None,
         skip=_whole(given, "skip") or 0,
@@ -218,6 +230,8 @@ def _gun_points(name: str, given: Map, place: Place, most: int) -> tuple[Point, 
         hint = "distribution: uniform (in theta), cos(theta) or eta"
         raise _error("sample-invalid", message, given.places["theta"], hint)
     _check_theta(axes["theta"], distribution == "eta", given.places["theta"])
+    if "phi" in axes:
+        _check_phi(axes["phi"], given.places["phi"])
     vertex = given.get("vertex")
     if isinstance(vertex, List):
         lengths = [
@@ -294,13 +308,25 @@ def _check_theta(thetas: Iterable[Coordinate], eta: bool, place: Place) -> None:
         for end in ends:
             assert isinstance(end, Quantity)  # as _axis made them
             degrees = end.to("deg")
-            if not 0 <= degrees <= 180 * (1 + 1e-9):
+            if not 0 <= degrees <= 180:
                 raise _error(
                     "sample-invalid", f"theta goes from 0 deg to 180 deg, got {end}", place
                 )
             if eta and len(ends) == 2 and not 0 < degrees < 180:
                 message = f"eta has no limit at theta {end}, so it cannot be filled evenly"
                 raise _error("sample-invalid", message, place)
+
+
+def _check_phi(phis: Iterable[Coordinate], place: Place) -> None:
+    directions: dict[float, Quantity] = {}
+    for phi in phis:
+        if isinstance(phi, Interval):
+            if phi.max.to("deg") - phi.min.to("deg") > 360:
+                raise _error("sample-invalid", f"phi {phi} is more than a full circle", place)
+        elif isinstance(phi, Quantity):
+            same = directions.setdefault(phi.to("deg") % 360, phi)
+            if same is not phi:
+                raise _error("sample-invalid", f"phi {same} and {phi} are one direction", place)
 
 
 # --- how the events are made -------------------------------------------------------------------
@@ -334,15 +360,38 @@ def _simulation(name: str, source: str, study: Map, sample: Map) -> Map:
             if source != "generated":
                 message = f"samples.{name}: {key} changes the events; a gun has vertex:"
                 raise _error("option-refused", message, at)
+            if key in _BEAM_SPOT:
+                if not (
+                    isinstance(value, List) and len(value) == 4 and all(map(_is_number, value))
+                ):
+                    message = f"{key} takes four numbers, [x, y, z, t] in mm and ns"
+                    raise _error("option-refused", message, at)
+            elif not _is_number(value):
+                raise _error("option-refused", f"{key} takes a number, in rad", at)
             continue
         if key.startswith("ui."):
             message = f"{key} runs commands of Geant4, which can change anything k4Opt sets"
             raise _error("option-refused", message, at)
+        if managed_conflict(f"--{key}"):
+            message = f"{key} is an option that k4Opt sets itself"
+            raise _error("option-refused", message, at, _instead(key))
         try:
             option_args({key: "file" if isinstance(value, Map) else cast(Json, value)})
         except DdsimError as exc:
             raise _error("option-refused", str(exc), at) from None
     return options
+
+
+def _instead(key: str) -> str | None:
+    """What a study says in place of ``key``, an option of ddsim or the beginning of one."""
+    for option, text in _INSTEAD:
+        if key.startswith(option) or option.startswith(key):
+            return text
+    return None
+
+
+def _is_number(value: Raw) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
 
 
 def _reconstruction(study: Map, sample: Map) -> Map | None:
@@ -361,10 +410,16 @@ def _reconstruction(study: Map, sample: Map) -> Map | None:
 
 def identity(sample: Sample, point: Point) -> tuple[str, ...]:
     """Which events a point asks for, but for the study's seed: its stream and its gun, or the
-    files as they are written. Not the name of the sample, and nothing else of the study."""
+    files as they are written and the first event read of them. Not the name of the sample, and
+    nothing else of the study.
+
+    The first event is part of it because the events of a job are numbered from 0: without it, two
+    blocks of one file would be simulated with the same random numbers.
+    """
     stream = f"stream={sample.stream}" if sample.stream else ""
     if sample.source != "particle":
-        return (stream, *(f"{sample.source}={path}" for path in sample.files))
+        first = (f"first={sample.skip}",) if sample.skip else ()
+        return (stream, *first, *(f"{sample.source}={path}" for path in sample.files))
     written = {
         axis: _canonical(value) for axis, value in point.coordinates if value != _DEFAULTS.get(axis)
     }
@@ -389,10 +444,11 @@ def random_seed(seed: int, events: tuple[str, ...], stage: Stage, use: str) -> i
 
 def check_events(samples: Mapping[str, Sample], used: Iterable[Point], blocks: int = 1) -> None:
     """Raise :class:`StudyError` if two samples ask for the same events at the points ``used``
-    without saying so. Of files, ``blocks`` times ``events`` are read. Files named in two ways (by
-    a pattern and by their names) are compared when they are opened, not here."""
+    without saying so. Of files, ``blocks`` times ``events`` are read. What only the number of
+    events in each file tells, or a pattern and the names it stands for, is compared when the files
+    are opened, not here."""
     guns: dict[tuple[str, ...], Point] = {}
-    files: dict[tuple[str, ...], list[Sample]] = {}
+    files: dict[str, Sample] = {}
     for point in used:
         sample = samples[point.sample]
         if sample.source == "particle":
@@ -402,31 +458,47 @@ def check_events(samples: Mapping[str, Sample], used: Iterable[Point], blocks: i
             if first.sample != point.sample:
                 raise _same_events(samples[first.sample], sample, _which(point))
             continue
-        for other in files.setdefault(sample.files, []):
+        if sample.name in files:
+            continue
+        for other in files.values():
             named = sample.stream is not None and sample.stream == other.stream
-            if not named and _overlap(sample, other, blocks):
-                raise _same_events(other, sample, f"in {', '.join(sample.files)}")
-        files[sample.files].append(sample)
+            if not named and (shared := _shared(sample, other, blocks)):
+                raise _same_events(other, sample, f"in {', '.join(shared)}")
+        files[sample.name] = sample
 
 
 def _which(point: Point) -> str:
-    shown = ("particle", "energy", "momentum", "theta")
-    return "at " + ", ".join(f"{axis}: {point.get(axis)}" for axis in shown if point.get(axis))
+    shown = []
+    for axis, value in point.coordinates:
+        if value != _DEFAULTS.get(axis):
+            text = f"[{', '.join(map(str, value))}]" if isinstance(value, tuple) else str(value)
+            shown.append(f"{axis}: {text}")
+    return f"at {', '.join(shown)}"
 
 
-def _overlap(one: Sample, other: Sample, blocks: int) -> bool:
+def _shared(one: Sample, other: Sample, blocks: int) -> list[str]:
+    """The files of which both read the same events, as far as that is certain unopened."""
+
     def end(sample: Sample) -> float:
         return math.inf if sample.events is None else sample.skip + sample.events * blocks
 
-    return one.skip < end(other) and other.skip < end(one)
+    if one.files == other.files:
+        return list(one.files) if one.skip < end(other) and other.skip < end(one) else []
+    common = [path for path in one.files if path in other.files]
+    if one.skip or other.skip:
+        return []  # how far that reaches into the files is not known
+    if one.events is None and other.events is None:
+        return common
+    return common[:1] if one.files[0] == other.files[0] else []
 
 
 def _same_events(first: Sample, second: Sample, which: str) -> StudyError:
     message = f"{first.name} and {second.name} ask for the same events {which}"
-    own = (
-        f"give {second.name} a stream of its own, stream: {second.name}"
-        if second.source == "particle"
-        else f"give {second.name} another skip:"
-    )
+    if second.source == "particle":
+        own = f"give {second.name} a stream of its own, stream: {second.name}"
+    else:
+        own = f"give {second.name} a skip: beyond the events of {first.name}"
+        if first.events is None:
+            own += f", which needs events_per_point: for that; now {first.name} reads all"
     hint = f"independent events: {own}\n    the same events on purpose: give both the same stream"
     return StudyError("events-shared", message, second.place, hint)

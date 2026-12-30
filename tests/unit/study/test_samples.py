@@ -79,6 +79,8 @@ def test_a_list_of_one_is_that_one(workspace: Write) -> None:
             "write momentum: {min: ..., max: ...}",
         ),
         ("particle: gamma, energy: 1 GeV, theta: 190 deg", "from 0 deg to 180 deg"),
+        (f"{GUN}, phi: {{min: 0 deg, max: 540 deg}}", "more than a full circle"),
+        (f"{GUN}, phi: {{min: 0 deg, max: 360 deg, step: 90 deg}}", "0 deg and 360 deg are one"),
         ("particle: gamma, energy: 1 GeV, theta: {min: 1 deg, max: 2 deg}", "say how it is filled"),
         (
             "particle: gamma, energy: 1 GeV, distribution: eta, theta: {min: 0 deg, max: 2 deg}",
@@ -94,8 +96,12 @@ def test_a_list_of_one_is_that_one(workspace: Write) -> None:
         ("simulated: a.root, at: {x: 1}, properties: {x: 1}", "given under at: too"),
         ("simulated: a.root, simulation: {with: {a.b: 1}}", "already simulated"),
         ("reconstructed: a.root, reconstruction: x.py", "already reconstructed"),
-        (f"{GUN}, simulation: {{with: {{random.seed: 5}}}}", "k4opt sets itself"),
-        (f"{GUN}, simulation: {{with: {{numberOfEv: 5}}}}", "k4opt sets itself"),
+        (f"{GUN}, simulation: {{with: {{random.seed: 5}}}}", "seed: at the top"),
+        (f"{GUN}, simulation: {{with: {{numberOfEv: 5}}}}", "events_per_point:"),
+        (f"{GUN}, simulation: {{with: {{gun.energy: 5}}}}", "the keys of the sample"),
+        ("generated: a, simulation: {with: {vertexOffset: abc}}", "takes four numbers"),
+        ("generated: a, simulation: {with: {crossingAngleBoost: true}}", "takes a number"),
+        ('generated: "a\\nb"', "takes a path"),
         (f"{GUN}, simulation: {{with: {{steeringFile: x.py}}}}", "not supported"),
         (f"{GUN}, simulation: {{with: {{ui.commandsRun: x}}}}", "runs commands of Geant4"),
         (f"{GUN}, simulation: {{with: {{vertexOffset: 1}}}}", "a gun has vertex:"),
@@ -109,9 +115,9 @@ def test_a_sample_that_cannot_be_is_refused(workspace: Write, text: str, words: 
 def test_an_option_that_changes_events_is_for_generated_events_of_one_sample(
     workspace: Write,
 ) -> None:
-    options = "simulation: {with: {crossingAngleBoost: 0.015}}"
+    options = "simulation: {with: {crossingAngleBoost: 0.015, vertexSigma: [0.01, 0, 3, 0]}}"
     found = sample(workspace, f"generated: a.hepmc, {options}")
-    assert found.simulation == {"crossingAngleBoost": 0.015}
+    assert found.simulation == {"crossingAngleBoost": 0.015, "vertexSigma": [0.01, 0, 3, 0]}
     error = refused(workspace, f"a: {{{GUN}}}", f"{options}\n")
     assert error.code == "option-refused" and "of their sample" in str(error)
 
@@ -229,6 +235,21 @@ def test_the_events_of_a_gun_never_change(workspace: Write) -> None:
     assert events(workspace, GUN) == 1334444335
     text = "particle: pi-, momentum: 5 GeV, theta: {min: 1 deg, max: 2 deg}, distribution: eta"
     assert events(workspace, f"{text}, stream: s, vertex: [0 mm, 0 mm, 5 cm]", 7) == 1539332442
+    files = sample(workspace, "generated: [b.hepmc, a.hepmc], skip: 5")
+    assert identity(files, files.points[0]) == (
+        "",
+        "first=5",
+        "generated=a.hepmc",
+        "generated=b.hepmc",
+    )
+    assert random_seed(7, ("", "generated=a"), "reconstruction", "confirm 1") == 5004848
+
+
+def test_two_blocks_of_a_file_are_simulated_with_other_random_numbers(workspace: Write) -> None:
+    text = "generated: x, events_per_point: 5"
+    assert events(workspace, text) != events(workspace, f"{text}, skip: 5")
+    assert events(workspace, text) == events(workspace, f"{text}, skip: 0")
+    assert events(workspace, "generated: [x, y]") == events(workspace, "generated: [y, x]")
 
 
 def test_adding_points_changes_no_other(workspace: Write) -> None:
@@ -247,6 +268,10 @@ def test_adding_points_changes_no_other(workspace: Write) -> None:
         ("generated: x", "generated: x", "in x"),
         ("simulated: x, events_per_point: 5", "simulated: x, skip: 4", "in x"),
         ("simulated: x, stream: s", "simulated: x", "in x"),
+        ("simulated: [x, y]", "simulated: [y, x]", "in x, y"),
+        ("simulated: [x, y]", "simulated: y", "in y"),
+        ("simulated: [x, y], events_per_point: 5", "simulated: x", "in x"),
+        (f"{GUN}, phi: [1 deg, 9 deg]", f"{GUN}, phi: 9 deg", "at particle: gamma, energy: 10 GeV"),
     ],
 )
 def test_the_same_events_by_accident_are_refused(
@@ -266,6 +291,7 @@ def test_the_same_events_by_accident_are_refused(
         ("simulated: x, events_per_point: 5", "simulated: x, skip: 5"),
         ("simulated: x, stream: s", "simulated: x, stream: s"),
         ("simulated: x", "simulated: y"),
+        ("simulated: [x, y], events_per_point: 5", "simulated: y"),  # known when x is opened
     ],
 )
 def test_other_events_and_the_same_on_purpose_are_allowed(
@@ -273,6 +299,17 @@ def test_other_events_and_the_same_on_purpose_are_allowed(
 ) -> None:
     found = samples(workspace, f"photons: {{{one}}}, cal: {{{other}}}")
     check_events(found, [point for each in found.values() for point in each.points])
+
+
+def test_two_measurements_may_read_one_sample(workspace: Write) -> None:
+    for text in (GUN, "simulated: x"):
+        found = samples(workspace, f"a: {{{text}}}")
+        check_events(found, [*found["a"].points, *found["a"].points])
+
+
+def test_advice_for_a_file_read_to_its_end_says_what_has_to_change(workspace: Write) -> None:
+    error = refused(workspace, "a: {simulated: x}, b: {simulated: x, skip: 5}")
+    assert "which needs events_per_point: for that; now a reads all" in str(error)
 
 
 def test_files_have_to_last_for_every_use(workspace: Write) -> None:
