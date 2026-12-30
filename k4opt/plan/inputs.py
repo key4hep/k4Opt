@@ -538,9 +538,19 @@ class _Match:
                 for item, point in found
                 if not item.every & {axis, part}
             ]
+            if part != axis:  # what is said of a value: only of those that are compared
+                compared = {value for _, (value, _) in named}
+                mine = {values for values in mine if values[0] in compared}
             if not named or {values for _, values in named} == mine:
                 continue
-            here = _some(dict.fromkeys(_axis(point, part) for point in points))
+            wrong = next((item for item, values in named if values not in mine), named[0][0])
+            here = _some(
+                dict.fromkeys(
+                    _axis(point, part)
+                    for point in points
+                    if (_axis(point, axis), _axis(point, part)) in mine
+                )
+            )
             there = _some(dict.fromkeys(value for _, (_, value) in named))
             verbs = [
                 "combines" if given.part.along == part else "has"
@@ -548,9 +558,7 @@ class _Match:
             ]
             message = f"{self.lead.name} {verbs[0]} {part}: {here}, but {self.follower.name} "
             message += f"{verbs[1]} {there}"
-            raise self.follower.error(
-                "points-unmatched", message, _serves_all([named[0][0]], self, part)
-            )
+            raise self.follower.error("points-unmatched", message, _serves_all([wrong], self, part))
 
     def _nothing(self, key: Key) -> StudyError:
         """The error for a group that nothing goes with: what is nearest, and how it differs."""
@@ -573,7 +581,7 @@ class _Match:
         there = dict.fromkeys(self._named(point).get(axis) for point in follower.points)
         if axis in self.names:
             ours = dict.fromkeys(self._names_of_lead(axis))
-            alike = self._alike()
+            alike = self._alike(axis)
             if alike and not ours.keys() & there.keys():
                 return self._unnamed(axis, *alike)
         mine_, its_ = key.get(axis), other.get(axis)
@@ -596,16 +604,16 @@ class _Match:
         keys = [key for key, _ in self.groups]
         return [key[axis] for key in keys if axis in key]
 
-    def _nameless(self, key: Key, item: _Item | None = None) -> frozenset[tuple[str, Coordinate]]:
+    def _nameless(self, key: Key, item: _Item) -> frozenset[tuple[str, Coordinate]]:
         """What tells ``key`` apart but for its name, to compare it with ``item``."""
         key = {axis: value for axis, value in key.items() if axis not in self.names}
-        return self._compared(key, item) if item else _same(key)
+        return self._compared(key, item)
 
-    def _alike(self) -> tuple[Key, Key] | None:
-        """Two groups of the leading input that differ only in their name."""
+    def _alike(self, name: str) -> tuple[Key, Key] | None:
+        """Two groups of the leading input that differ only in ``name``."""
         seen: dict[frozenset[tuple[str, Coordinate]], Key] = {}
         for key, _ in self.groups:
-            first = seen.setdefault(self._nameless(key), key)
+            first = seen.setdefault(_same({a: v for a, v in key.items() if a != name}), key)
             if first is not key:
                 return first, key
         return None
@@ -654,18 +662,31 @@ class _Match:
                     f"but no {self.lead.name} goes with it"
                 )
                 hint = "leave it out"
+                if needed := [_key(each) for each in item.points if each in self.used]:
+                    hint += self._only(item, _key(point), needed)
+                    raise self.follower.error("points-unmatched", message, hint)
                 own = self._nameless(self._named(point), item)
                 some = [self._compared(key, item) for key, _ in self.groups]
                 if more := next((sorted(dict(key - own)) for key in some if own < key), None):
                     as_ = _written(item, self, *more)
                     hint += f", or write it as {as_} to use it for all"
-                elif needed := [_key(each) for each in item.points if each in self.used]:
-                    its = _key(point)
-                    away = (a for a in its if all(key.get(a) != its[a] for key in needed))
-                    if (axis := next(away, None)) and (value := needed[0].get(axis)) is not None:
-                        as_ = _written(item, self, at={axis: _text(value)})
-                        hint += f": name each point that is needed, as {as_}"
                 raise self.follower.error("points-unmatched", message, hint)
+
+    def _only(self, item: _Item, unused: Key, needed: list[Key]) -> str:
+        """How ``item`` is written without the point ``unused``, if one axis tells it from all that
+        are ``needed``."""
+        values = {
+            axis: list(dict.fromkeys(key.get(axis) for key in needed))
+            for axis, value in unused.items()
+            if all(key.get(axis) not in (None, value) for key in needed)
+        }
+        if not values:
+            return ""
+        axis = min(values, key=lambda axis: len(values[axis]))
+        if len(values[axis]) > 8:
+            return ""
+        each = [_written(item, self, at={axis: _text(value)}) for value in values[axis]]
+        return f": write {each[0] if len(each) == 1 else f'[{", ".join(each)}]'}"
 
 
 def _written(item: _Item, match: _Match, *axes: str, at: Mapping[str, str] | None = None) -> str:

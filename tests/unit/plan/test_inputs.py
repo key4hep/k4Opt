@@ -59,6 +59,10 @@ class OverTheta(Measurement):
     worst = Metric("%")
 
 
+class Angles(OverTheta):
+    c = Events("simulation", OverTheta.p, along="theta", follows=True)
+
+
 class Selection(Measurement):
     p = Collection("ReconstructedParticle")
     signal = Events("reconstruction", p)
@@ -140,7 +144,7 @@ CLASSES = {
     for each in (
         *(Alone, Fit, Compare, CompareB, TwoCalibrations, OverTheta, Selection, Curve),
         *(Worst, Ratio, Count, FitResults, Calibrated, Response, Contributions, Each, WithResult),
-        *(Total, Found),
+        *(Total, Found, Angles),
     )
 }
 
@@ -258,8 +262,8 @@ def test_what_nobody_measures_would_be_simulated_for_nothing(refused) -> None:  
     assert "cal at particle: gamma, energy: 20 GeV, theta: 20 deg is given to" in error.message
     assert "no showers goes with it" in error.message
     assert error.hint == (
-        "leave it out: name each point that is needed, as "
-        "{sample: cal, at: {theta: 90 deg}, every: energy}"
+        "leave it out: write [{sample: cal, at: {theta: 90 deg}, every: energy}, "
+        "{sample: cal, at: {theta: 40 deg}, every: energy}]"
     )
 
 
@@ -835,7 +839,7 @@ def test_the_hint_names_the_axis_that_differs(planned, refused) -> None:  # type
     samples += gun("b", "[1 GeV, 5 GeV]", "[90 deg, 40 deg]", ", stream: b")
     error = refused("Compare", "{a: a, b: b}", samples)
     needed = "{sample: b, at: {theta: 90 deg}}"
-    assert error.hint == f"leave it out: name each point that is needed, as {needed}"
+    assert error.hint == f"leave it out: write {needed}"
     plan = planned("Compare", f"{{a: a, b: {needed}}}", samples)
     assert [run["b"] for run in plan.of()] == [["b gamma 1 GeV 90 deg"], ["b gamma 5 GeV 90 deg"]]
 
@@ -854,3 +858,25 @@ def test_what_differs_in_more_than_the_name_is_named(refused) -> None:  # type: 
     )
     error = refused("Selection", "{signal: [zh, hnn], backgrounds: [ww, zz]}", samples)
     assert error.message == "backgrounds is at sqrt_s: 240 GeV, and signal says no sqrt_s"
+
+
+def test_the_hint_for_one_sample_too_many_can_be_followed(planned, refused) -> None:  # type: ignore[no-untyped-def]
+    same = [gun(name, "10 GeV", "90 deg", f", stream: {name}") for name in ("old", "new", "third")]
+    more = "  n: {use: 'm.py:Alone', with: {events: [old, new, third]}}\n"
+    ratio = "  r: {{use: 'm.py:Ratio', with: {{x: m.size, y: {}}}}}\n"
+    study = "{events: [old, new]}", "".join(same)
+    error = refused("Alone", *study, more + ratio.format("n.size"))
+    wanted = "[{metric: n.size, at: {sample: old}}, {metric: n.size, at: {sample: new}}]"
+    assert error.hint == f"leave it out: write {wanted}"
+    assert len(planned("Alone", *study, more + ratio.format(wanted)).runs["r"]) == 2
+
+
+def test_every_distribution_belongs_to_its_own_interval(planned, refused) -> None:  # type: ignore[no-untyped-def]
+    low = "{min: 10 deg, max: 40 deg}, distribution: "
+    samples = gun("e", "10 GeV", f"{low}uniform") + gun("b", "10 GeV", "90 deg")
+    samples += gun("ce", "10 GeV", f"{low}eta") + gun("cb", "10 GeV", "90 deg", ", stream: c")
+    error = refused("Angles", "{s: [e, b], c: [cb, ce]}", samples)
+    wanted = "{sample: ce, every: distribution}"
+    assert error.hint == f"if ce serves all, write it as {wanted}"
+    plan = planned("Angles", f"{{s: [e, b], c: [cb, {wanted}]}}", samples)
+    assert len(plan.runs["m"]) == 1
