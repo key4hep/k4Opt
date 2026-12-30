@@ -151,11 +151,21 @@ def _varied(plan: Plan) -> list[str]:
     return [name for level in plan.parameters.levels for name in level]
 
 
-def _ranges(plan: Plan) -> list[str]:
-    """The parameters that are varied over all values of a range."""
-    levels = plan.parameters.levels
-    domains = [each for level in levels for each in level.items()]
-    return [name for name, d in domains if isinstance(d, Interval) and d.step is None]
+_COUNT = "vary it with step: 1, and compute the rest from it with a formula"
+
+
+def _is_whole(catalog: Catalog, text: str) -> bool:
+    try:
+        return catalog.number(text).is_integer()
+    except ExpressionError:
+        return True  # said elsewhere
+
+
+def _short(text: str) -> str:
+    try:
+        return f"{float(text):.4g}"
+    except ValueError:
+        return text
 
 
 def _examples(plan: Plan, names: Iterable[str]) -> Iterator[Mapping[str, Value]]:
@@ -174,26 +184,29 @@ def _examples(plan: Plan, names: Iterable[str]) -> Iterator[Mapping[str, Value]]
     lists = not any(isinstance(domain, Interval) for domain in domains.values())
     if found or (lists and math.prod(map(len, tried)) <= LOOKED_AT and wanted.issuperset(domains)):
         return
-    yield from itertools.islice(_inside_all(plan), 10)
+    yield from _inside(plan)
 
 
-def _inside_all(plan: Plan) -> Iterator[Mapping[str, Value]]:
-    """The values of all parameters for some candidates that can be built, from inside the ranges
+def _inside(plan: Plan) -> Iterator[Mapping[str, Value]]:
+    """The values of all parameters for ten candidates that can be built, from inside the ranges
     and always the same."""
-    random = Random(0)
+    random, found = Random(0), 0
     domains = {  # the steps of a range once, not for every try
         name: domain.values() if isinstance(domain, Interval) and domain.step else domain
         for level in plan.parameters.levels
         for name, domain in level.items()
     }
     for _ in range(INSIDE):
-        chosen = {name: _inside(domain, random) for name, domain in domains.items()}
+        chosen = {name: _drawn(domain, random) for name, domain in domains.items()}
         values, broken = plan.parameters.values(chosen)
         if not broken:
             yield values
+            found += 1
+            if found == 10:
+                return
 
 
-def _inside(domain: Domain, random: Random) -> Value:
+def _drawn(domain: Domain, random: Random) -> Value:
     if not isinstance(domain, Interval):
         return random.choice(domain)
     low, high = domain.min.value, domain.max.value
@@ -335,7 +348,7 @@ def _check_geometry(plan: Plan, catalog: Catalog) -> list[str]:
     example = next(_examples(plan, ()), None) or next(_examples(plan, _varied(plan)), {})
     written = candidate_of(plan, example).geometry
     nominal = {reference_of(option): geometry_text(raw) for option, raw in given.items()}
-    ranges = _ranges(plan)
+    inside = [candidate_of(plan, values).geometry for values in _inside(plan)]
     for option, raw in given.items():
         place = given.places[option]
         if isinstance(raw, Map | List):
@@ -363,11 +376,14 @@ def _check_geometry(plan: Plan, catalog: Catalog) -> list[str]:
                 note = _check_dimension(catalog, target.option, found, text, written, target.place)
                 notes[target.option] = notes.get(target.option) or note
             now.append((target, nominal.get(reference, found.value)))
-            if name in ranges and re.fullmatch(r"\s*\d+\s*", found.value):
-                notes[target.option] = notes.get(target.option) or (
-                    f"geometry.{target.option} is {found.value.strip()} in the detector, and "
-                    f"{name} is varied over all values: if it counts something, add step: 1"
-                )
+            if parameter.unit == NUMBER and re.fullmatch(r"\s*[1-9]\d*\s*", found.value):
+                texts = {each[reference]: "" for each in inside if reference in each}
+                broken = next((t for t in texts if not _is_whole(catalog, t)), None)
+                if broken is not None:
+                    notes[target.option] = notes.get(target.option) or (
+                        f"geometry.{target.option} is {found.value.strip()} in the detector, and "
+                        f"{name} also makes it {_short(broken)}: if it counts something, {_COUNT}"
+                    )
         for target, value in now[1:]:
             first = _comes_to(catalog, now[0][1], now[0][0].unit, nominal)
             if _comes_to(catalog, value, target.unit, nominal) != first:
@@ -429,7 +445,7 @@ def _check_value(
         message = f"geometry.{option} uses {later}, which the detector defines only after it"
         hint = f"write a value, or a parameter with a formula, in place of {later}"
         raise _error("value-invalid", message, place, hint)
-    if found.attribute == "material":
+    if found.attribute.lower().endswith("material") or found.target.endswith(".material.name"):
         kinds = ("material", "composite", "element")
         known = [p.value for p in catalog if p.tag in kinds and p.attribute == "name"]
         if text not in known and found.value in known:
@@ -797,8 +813,8 @@ def _check_class(plan: Plan, measured: Measured, catalog: Catalog | None) -> Ite
     if not asked.works and asked.excluded:  # by a formula, at the first value of another parameter
         asked = _ask(plan, measured, catalog, _varied(plan))
     yield from asked.notes
-    if asked.works:
-        _check_whole(plan, measured, catalog, names)
+    if asked.works and names:
+        _check_whole(plan, measured, catalog)
     if asked.errors and not asked.works:
         if asked.every:
             raise asked.errors[0]
@@ -807,26 +823,19 @@ def _check_class(plan: Plan, measured: Measured, catalog: Catalog | None) -> Ite
         yield f"{measured.name} refuses some candidates: {asked.errors[0].message}"
 
 
-def _check_whole(
-    plan: Plan, measured: Measured, catalog: Catalog | None, names: Sequence[str]
-) -> None:
-    """Raise if a range gives a setting that takes whole numbers all those between them."""
+def _check_whole(plan: Plan, measured: Measured, catalog: Catalog | None) -> None:
+    """Raise if a setting that takes whole numbers also gets others, between those of a range."""
     settings = {k: s for k, s in measured.cls.k4opt.settings.items() if s.type in (int, list[int])}
-    ranges = [name for name in _ranges(plan) if name in names]
-    inside = next(_inside_all(plan), None) if settings and ranges else None
-    if inside is None:
-        return
-    given = settings_with(measured, candidate_of(plan, inside), catalog)
-    for key, setting in settings.items():
-        if key not in given:
-            continue
-        place = measured.given.places.get(key, measured.place)
-        try:
-            setting.convert(given[key], place)
-        except StudyError:
-            message = f"{measured.name}.{key} takes whole numbers, and gets all those between them"
-            hint = f"add step: 1 where {' or '.join(ranges)} is varied"
-            raise _error("value-invalid", message, place, hint) from None
+    for values in _inside(plan) if settings else ():
+        given = settings_with(measured, candidate_of(plan, values), catalog)
+        for key in settings.keys() & given.keys():
+            raw, place = given[key], measured.given.places.get(key, measured.place)
+            for each in raw if isinstance(raw, List) else (raw,):
+                found = value_of(each, place)
+                if isinstance(found, Quantity) and found.value % 1:
+                    message = f"{measured.name}.{key} takes whole numbers, and also gets "
+                    message += f"{found.value:.4g} from what is varied"
+                    raise _error("value-invalid", message, place, _COUNT)
 
 
 @dataclass(slots=True)

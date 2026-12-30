@@ -348,7 +348,8 @@ COUNTS = """
 
 class Counts(Measurement):
     events = Events("simulation")
-    layers: int = Setting("1", default=1)
+    layers: int = Setting("1", default=1, max=35)
+    radius: float = Setting("mm", default="1 mm")
     count = Metric("1")
 
     def measure(self): ...
@@ -357,14 +358,33 @@ class Counts(Measurement):
 
 def test_a_number_of_layers_is_varied_in_steps(checked: Make, refused, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
     (tmp_path / "m.py").write_text(CLASSES + COUNTS)
-    more, step = (search("20", high, "geometry.Study_layers") for high in ("40", "40, step: 1"))
-    given = "events: g, layers: {geometry: Study_layers}"
-    error = refused(study(more, given, cls="Counts"))
-    assert error.message.startswith("m.layers takes whole numbers, and gets all those between")
-    assert error.hint == "add step: 1 where r is varied"
-    assert not checked(study(step, given, cls="Counts")).notes
-    [note] = checked(study(more)).notes
-    assert note.endswith("r is varied over all values: if it counts something, add step: 1")
+    given = f"events: g, layers: {{geometry: Study_layers}}, radius: {{geometry: {R0}}}"
+    count, note = (
+        "vary it with step: 1, and compute the rest from it with a formula",
+        "if it counts",
+    )
+
+    def varied(layers: str, more: str = "") -> str:
+        return (
+            f"parameters:\n  l: {{{layers}sets: geometry.Study_layers}}\n"
+            f"  r: {{sets: geometry.{R0}}}\noptimize:\n  parameters: {{{more}r: {{min: 100 mm, "
+            "max: 140 mm}}\n  objectives: [{maximize: m.count}]\n  strategy: optuna\n  trials: 5\n"
+        )
+
+    for more in (
+        varied("", "l: {min: 20, max: 30}, "),
+        varied("", "l: {min: 20, max: 30, step: 2.5}, "),
+        varied("formula: 3000 mm / r, "),
+    ):
+        error = refused(study(more, given, cls="Counts"))
+        assert error.message.startswith("m.layers takes whole numbers, and also gets 2")
+        assert error.hint == count
+        [said] = checked(study(more)).notes
+        assert note in said and said.endswith(count)
+    steps = varied("", "l: {min: 20, max: 30, step: 1}, ")
+    assert not checked(study(steps, given, cls="Counts")).notes
+    [said] = checked(study(steps.replace("max: 30", "max: 40"), given, cls="Counts")).notes
+    assert said.startswith("m refuses some candidates: ") and "at most 35" in said
 
 
 def test_the_settings_of_a_candidate_have_its_dimensions(checked: Make) -> None:
