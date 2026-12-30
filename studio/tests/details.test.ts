@@ -176,11 +176,10 @@ describe("the details of an objective", () => {
 describe("what an evaluator says of itself", () => {
   const grid = read("grid");
   const told = structuredClone(grid);
-  const held = told.record.implementations.pi0;
-  held.description = {
-    summary: "Uses the pions <b>that</b> decayed into two photons.",
-    metrics: { "pi0.resolved": "Share of these pions with both photons found." },
-  };
+  const held = told.map.measurements.pi0;
+  held.about = "Uses the pions <b>that</b> decayed into two photons.";
+  held.metrics.find((m: { metric: string }) => m.metric === "pi0.resolved").about =
+    "Share of these pions with both photons found.";
   const evaluator = "0/pi0_50gev/pi0";
   const objective = [...keysOf(told)].find((key) => key.startsWith("0/objective")) ?? "";
 
@@ -197,7 +196,7 @@ describe("what an evaluator says of itself", () => {
   });
 
   it("leads to k4OptHub only for the same code", () => {
-    const { sha256 } = held.source;
+    const { sha256 } = held;
     const shelf = (code: string) => ({
       evaluators: new Map([[code, "evaluators/pfo_pi0.py:PfoPi0"]]),
       onGo: () => {},

@@ -1651,9 +1651,11 @@ test("titles at the sides and what is said of a line are whole, also of a figure
   page,
 }) => {
   const study = read("../tests/fixtures/grid.json");
-  const { parameters } = study.record.problem.definition;
-  parameters.ecal_cell_size.title = "Size of the cells of the electromagnetic calorimeter";
-  study.record.optimization.objectives[1].title = "Readout channels of the whole calorimeter";
+  const parameter = (name: string) =>
+    study.parameters.find((p: { name: string }) => p.name === name);
+  parameter("ecal_cell_size").title = "Size of the cells of the electromagnetic calorimeter";
+  const objectives = study.map.nodes.filter((n: { kind: string }) => n.kind === "objective");
+  objectives[1].title = "Readout channels of the whole calorimeter";
   await openLines(page, json("long.json", study));
   const inside = (selector: string) =>
     page.evaluate((selector) => {

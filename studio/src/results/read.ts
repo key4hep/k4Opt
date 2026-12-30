@@ -143,10 +143,10 @@ export interface Results {
   strategy: string;
   /** What the study was made with, a row per fact; a digest or id apart from what it identifies. */
   provenance: Fact[];
-  /** Of the study a file is the export of: its map, and the record it is a map of (map/model.ts); and
-   * the averages of its parameters (effects.ts) and the commands to run its trials again
+  /** Of the study a file is the export of: its map, with its parameters (map/model.ts); and the
+   * averages of its parameters (effects.ts) and the commands to run its trials again
    * (commands.ts), if the file holds them. */
-  source: { map: unknown; study: Fields } | null;
+  plan: { map: unknown; parameters: unknown } | null;
   effects: unknown;
   commands: unknown;
 }
@@ -328,12 +328,12 @@ function level(held: Fields, place: Place): Results {
     events: eventsOf(events),
     strategy: optional(study.strategy, "study.strategy", text) ?? "scan",
     provenance: provenance(study, place.id),
-    // what k4opt does not write yet: the map of the study and the record it is of, the averages of
-    // the parameters and the commands to run trials again; none of an inner search
-    source:
-      place.level > 0 || held.map === undefined
+    // what k4opt does not write yet: the averages of the parameters and the commands to run
+    // trials again; none of an inner search
+    plan:
+      place.level > 0 || held.map === undefined || held.map === null
         ? null
-        : { map: held.map, study: fields(held.record ?? {}, "record") },
+        : { map: held.map, parameters: held.parameters },
     effects: place.level > 0 ? null : (held.effects ?? null),
     commands: place.level > 0 ? null : (held.commands ?? null),
   };
@@ -565,13 +565,6 @@ function provenance(study: Fields, id: string): Fact[] {
   for (const each of list(study.sources ?? [], "sources")) add("File", fields(each, "source").name);
   add("Study id", undefined, id);
   return rows;
-}
-
-/** `[sample/]evaluator/metric`, as k4opt named a metric in the map of a study. */
-export function labelOf(held: Fields, where: string): string {
-  const parts = [held.evaluator, held.metric].map((part) => text(part, where));
-  const sample = optional(held.sample, `${where}'s sample`, text);
-  return (sample === null ? parts : [sample, ...parts]).join("/");
 }
 
 /** The name of a study without the start of its id, which k4opt adds to tell two runs apart. */

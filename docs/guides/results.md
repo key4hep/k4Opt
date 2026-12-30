@@ -101,7 +101,9 @@ are in none either, except where a class is given them, to tell its samples or i
 `results.json` beside the results holds all of a study in one file. Open it in
 [k4Opt Studio](https://k4opt-dashboard.app.cern.ch/) with "Open a file…": it stays in your browser and goes to no
 server. Studio plots any two values against each other, lists the candidates, and shows what each measured, what was
-tried inside it and what it was measured again as.
+tried inside it and what it was measured again as. Its Study view draws the map of the study: the detector, each sample
+and its simulation and reconstruction, each measurement, what each parameter changes, and what decides, with how each
+task went for the candidate you select.
 
 To show studies to others, publish them into a directory that the web server of Studio serves. Each needs a `title`
 and a `description` in its study file, which the list of studies shows:
@@ -112,7 +114,7 @@ k4opt publish runs/cell_size runs/fewest_channels --to /path/served/by/studio
 
 Each study becomes a snapshot named by its content, and an entry of the catalog that the list of studies shows. A study
 published again adds a snapshot if its results changed; links to the old one keep showing what they showed. Studio
-shows no map of a published study, no effects of its parameters and no commands to run a candidate again.
+shows no effects of the parameters of a published study and no commands to run a candidate again.
 
 A study that `k4opt run` still works on is refused. One that was stopped is published as far as it got, with a warning
 that it has not ended. The small plot of a search shows its objectives. That of a scan shows its first measured value:

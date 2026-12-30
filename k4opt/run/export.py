@@ -9,6 +9,7 @@ study writes, or texts.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
@@ -65,6 +66,7 @@ def exported(output: Path) -> dict[str, Any]:
             "sources": [{"name": name} for name in study["sources"]],
         },
         "parameters": parameters,
+        "map": study.get("map"),
     }
     found |= _level(output, output, search, units, 0, confirmed)
     return found
@@ -78,7 +80,8 @@ def _level(
     level: int,
     confirmed: Mapping[int, Line],
 ) -> dict[str, Any]:
-    """The objectives, constraints and candidates of the scan or search in ``directory``."""
+    """The objectives, constraints and candidates of the scan or search in ``directory``, of the
+    study in ``output``."""
     lines = list(read_results(directory).values())
     places = _places([*lines, *confirmed.values()])
     goals = [each["goal"] == "minimize" for each in (search or {}).get("objectives", ())]
@@ -88,7 +91,7 @@ def _level(
     for line in lines:
         number = line["candidate"]
         found = _candidate(line, units, number in best, places)
-        found["tasks"] = _tasks(output, line)  # its directory is named from the top
+        found["tasks"], found["record"] = _tasks(output, line)
         if inner is not None:
             below = directory / INSIDE / f"{number:06}"
             found["inner"] = (
@@ -140,15 +143,18 @@ def _candidate(
     }
 
 
-def _tasks(directory: Path, line: Line) -> list[dict[str, Any]]:
+def _tasks(output: Path, line: Line) -> tuple[list[dict[str, Any]], dict[str, str] | None]:
     """What ran for the candidate of ``line``: each stage and each measurement, how it ended, how
-    long it took, and whether it was taken over from another candidate."""
+    long it took, and whether it was taken over from another candidate; and its record, the id
+    and SHA-256 of its summary. Its directory is relative to the study in ``output``."""
     if "directory" not in line:
-        return []
+        return [], None
     try:
-        summary = json.loads((directory / line["directory"] / SUMMARY_NAME).read_text("utf-8"))
+        written = (output / line["directory"] / SUMMARY_NAME).read_bytes()
+        summary = json.loads(written)
     except (OSError, ValueError):
-        return []
+        return [], None
+    record = {"id": str(summary.get("id")), "sha256": hashlib.sha256(written).hexdigest()}
     found = [
         {
             "label": f"{sample}/{stage}",
@@ -172,7 +178,7 @@ def _tasks(directory: Path, line: Line) -> list[dict[str, Any]]:
         }
         for binding, part in summary.get("evaluations", {}).items()
     ]
-    return found
+    return found, record
 
 
 type _Places = Mapping[str, Sequence[Mapping[str, Any]]]

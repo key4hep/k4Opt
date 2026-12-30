@@ -5,7 +5,9 @@
   "revision": "0000000000000000000000000000000000000000",
   "modified": false
  },
- "k4opt": {"pin": null},
+ "k4opt": {
+  "pin": null
+ },
  "labels": [],
  "files": {
   "evaluators/calo_photon.md": {
@@ -84,7 +86,10 @@
    "sha256": "596a1e6fc9e2df1759c65c3698151b42ad2db2f451e2f28a0a034b1130654f04",
    "text": "# 50 GeV neutral pions in the CLD barrel, simulated (ddsim, the default) and reconstructed with\n# CLD's own reconstruction (k4run, the default). How many of them a candidate is evaluated on, and\n# from which seed, is each study's (seed:, events: {pi0_50gev: N}): the sample says only what the\n# events are.\n\npi0_50gev:\n  title: 50 GeV π⁰\n  generation:\n    particle: pi0\n    momentum:\n      value: 50\n      unit: GeV\n    direction:\n      distribution: uniform\n      theta: [80, 100]\n      phi: [0, 360]\n      unit: deg\n  simulation:\n    physics.list: FTFP_BERT\n  reconstruction:\n    # CLD's reconstruction runs only from (a copy of) its own directory\n    directory: $CLDCONFIG/share/CLDConfig\n    options: CLDReconstruction.py\n    # it takes the geometry as an argument of its own, not only through GeoSvc\n    geometry: compactFile\n    cms: 240\n    truthTracking: true  # the photons need no pattern recognition\n"
   },
-  "studies/cld/README.md": {"sha256": "e2ae01faacfaa571f8e55835ddf47758da34d86ecf5df18572cf861ee484e56e", "text": "# CLD\n"},
+  "studies/cld/README.md": {
+   "sha256": "e2ae01faacfaa571f8e55835ddf47758da34d86ecf5df18572cf861ee484e56e",
+   "text": "# CLD\n"
+  },
   "studies/cld/cld-pi0-nested.yaml": {
    "sha256": "3dd1e58ad7a31cf8583e5f1d303c944396f42a3858e3a4d89b1f07f33f734c23",
    "text": "# The cell sizes of problems/cld-pi0.yaml, each compared at its best Pandora threshold: CLD's\n# threshold was tuned for its 5.1 mm cells, and with one threshold for all the comparison favors\n# the cells it suits. So this study is nested: for each cell size, the inner level tunes the\n# threshold, and the cell sizes are compared each at its best, evaluated on independent\n# events (same samples, new random seed).\n#\n# Each level has a strategy of its own: Optuna proposes the cell sizes, whose every simulation is\n# expensive, and a grid tries every threshold for each of them, each a reconstruction of the same\n# simulated events.\n#\n#   k4opt explain examples/workspace/studies/cld-pi0-nested.yaml\n#   k4opt optimize examples/workspace/studies/cld-pi0-nested.yaml --workers 16 \\\n#       --output runs/cld-pi0-nested\n#   k4opt study show runs/cld-pi0-nested\n#\n# The trials of each inner study share one simulation and differ only in their reconstruction.\n\nschema_version: k4opt.study/v1alpha1\ntitle: ECAL cell sizes, each at its best hit threshold\ndescription: >-\n  Are finer cells still worth their channels once Pandora's threshold is tuned for each cell size?\ntopics: [particle flow]\n\nproblem: problems/cld-pi0.yaml\n\n# what every candidate is evaluated with: the evaluation seed, from which each stage's\n# derives, and how many events of each sample\nseed: 42\nevents:\n  pi0_50gev: 200  # few, for the search; studies/cld-pi0-check.yaml checks a candidate on more\n\noptimization:\n  parameters:\n    ecal_cell_size:\n      range: [2.5, 10.0]\n\n  objectives:\n    - evaluator: pi0\n      metric: pi0.resolved\n      title: π⁰ photons resolved\n      direction: maximize\n\n    - evaluator: readout\n      metric: ecal_barrel.channels\n      title: Readout channels\n      direction: minimize\n\n  strategy:\n    name: optuna\n    seed: 42\n\n  trials: 8\n\n  inner:\n    parameters:\n      ecal_mip_threshold:\n        values: [0.1, 0.5, 1.0, 2.0, 4.0]\n\n    objective: pi0.resolved  # the top objective of that metric\n\n    strategy:\n      name: grid  # every threshold: no trials needed\n"
@@ -112,24 +117,47 @@
      "name": "cld-pi0-nested",
      "title": "ECAL cell sizes, each at its best hit threshold",
      "description": "Are finer cells still worth their channels once Pandora's threshold is tuned for each cell size?",
-     "topics": ["particle flow"],
+     "topics": [
+      "particle flow"
+     ],
      "authors": [],
      "file": "studies/cld/cld-pi0-nested.yaml",
      "problem": "problems/cld-pi0.yaml",
      "note": "The cell sizes of problems/cld-pi0.yaml, each compared at its best Pandora threshold: CLD's threshold was tuned for its 5.1 mm cells, and with one threshold for all the comparison favors the cells it suits. So this study is nested: for each cell size, the inner level tunes the threshold, and the cell sizes are compared each at its best, evaluated on independent events (same samples, new random seed).\n\nEach level has a strategy of its own: Optuna proposes the cell sizes, whose every simulation is expensive, and a grid tries every threshold for each of them, each a reconstruction of the same simulated events.\n\nThe trials of each inner study share one simulation and differ only in their reconstruction.",
      "optimizes": true,
      "seed": 42,
-     "events": {"pi0_50gev": 200},
+     "events": {
+      "pi0_50gev": 200
+     },
      "fixed": {},
      "levels": [
       {
-       "searches": [{"parameter": "ecal_cell_size", "range": [2.5, 10.0]}],
+       "searches": [
+        {
+         "parameter": "ecal_cell_size",
+         "range": [
+          2.5,
+          10.0
+         ]
+        }
+       ],
        "strategy": "optuna",
        "strategyFiles": {},
        "trials": 8
       },
       {
-       "searches": [{"parameter": "ecal_mip_threshold", "values": [0.1, 0.5, 1.0, 2.0, 4.0]}],
+       "searches": [
+        {
+         "parameter": "ecal_mip_threshold",
+         "values": [
+          0.1,
+          0.5,
+          1.0,
+          2.0,
+          4.0
+         ]
+        }
+       ],
        "strategy": "grid",
        "strategyFiles": {},
        "trials": 5
@@ -164,163 +192,48 @@
       "k4opt optimize studies/cld/cld-pi0-nested.yaml --output runs/cld/cld-pi0-nested"
      ],
      "map": {
-      "study": {
-       "problem": {
-        "definition": {
-         "schema_version": "k4opt.problem/v1alpha1",
-         "name": "cld-pi0",
-         "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
-         "parameters": {
-          "ecal_cell_size": {
-           "title": "ECAL cell size",
-           "type": "continuous",
-           "unit": "mm",
-           "default": "geometry",
-           "targets": {"geometry": "ECal_cell_size", "evaluators": {"readout": "cell_size"}}
-          },
-          "ecal_mip_threshold": {
-           "title": "Pandora ECAL hit threshold",
-           "type": "continuous",
-           "default": 0.5,
-           "targets": {
-            "reconstruction": {
-             "option": "MyDDMarlinPandora_10ns.Parameters[ECalMipThreshold]",
-             "samples": ["pi0_50gev"]
-            }
-           }
-          }
-         },
-         "samples": {
-          "pi0_50gev": {
-           "title": "50 GeV π⁰",
-           "generation": {
-            "executor": "gun",
-            "particle": "pi0",
-            "momentum": {"value": 50, "unit": "GeV"},
-            "direction": {"distribution": "uniform", "theta": [80, 100], "phi": [0, 360], "unit": "deg"}
-           },
-           "simulation": {"executor": "ddsim", "physics.list": "FTFP_BERT"},
-           "reconstruction": {
-            "executor": "k4run",
-            "directory": "$CLDCONFIG/share/CLDConfig",
-            "options": "CLDReconstruction.py",
-            "geometry": "compactFile",
-            "cms": 240,
-            "truthTracking": true
-           }
-          }
-         },
-         "evaluators": {
-          "pi0": {
-           "implementation": "evaluators/pfo_pi0.py:PfoPi0",
-           "stage": "reconstruction",
-           "samples": ["pi0_50gev"],
-           "collections": {"pfos": "PandoraPFOs"},
-           "settings": {"min_energy": {"value": 1, "unit": "GeV"}}
-          },
-          "readout": {
-           "implementation": "evaluators/ecal_channels.py:EcalChannels",
-           "settings": {
-            "layers": 40,
-            "radius": {"value": 2150, "unit": "mm"},
-            "length": {"value": 4420, "unit": "mm"}
-           }
-          }
-         }
-        }
-       },
-       "optimization": {
-        "fixed": {},
-        "objectives": [
-         {
-          "sample": "pi0_50gev",
-          "evaluator": "pi0",
-          "title": "π⁰ photons resolved",
-          "metric": "pi0.resolved",
-          "direction": "maximize"
-         },
-         {
-          "evaluator": "readout",
-          "title": "Readout channels",
-          "metric": "ecal_barrel.channels",
-          "direction": "minimize"
-         }
-        ],
-        "constraints": [],
-        "parameters": {"ecal_cell_size": {"range": [2.5, 10.0]}},
-        "inner": {
-         "parameters": {"ecal_mip_threshold": {"values": [0.1, 0.5, 1.0, 2.0, 4.0]}},
-         "objective": {
-          "sample": "pi0_50gev",
-          "evaluator": "pi0",
-          "title": "π⁰ photons resolved",
-          "metric": "pi0.resolved",
-          "direction": "maximize"
-         }
-        }
-       },
-       "implementations": {
-        "pi0": {
-         "class": "PfoPi0",
-         "metrics": [{"metric": "pi0.resolved", "unit": "1"}, {"metric": "pi0.photons", "unit": "1"}],
-         "description": {
-          "title": "Photons resolved from neutral pions",
-          "summary": "Uses the pions that decayed into two photons, neither converted in the tracker and each of at least the minimum energy.",
-          "metrics": {
-           "pi0.resolved": "Share of these pions with a reconstructed photon for each of the two photons",
-           "pi0.photons": "Mean number of reconstructed photons of at least the minimum energy"
-          }
-         }
-        },
-        "readout": {
-         "class": "EcalChannels",
-         "metrics": [{"metric": "ecal_barrel.channels", "unit": "1"}],
-         "description": {
-          "title": "Readout channels of a calorimeter barrel",
-          "summary": "An estimate from the settings, not a count of the cells of the geometry.",
-          "metrics": {
-           "ecal_barrel.channels": "Area of a cylinder times the number of layers, divided by the cell area"
-          }
-         }
-        }
-       }
-      },
       "map": {
        "levels": [
-        {"level": 0, "searches": ["ecal_cell_size"], "trials": 8, "replicate": 1},
-        {"level": 1, "searches": ["ecal_mip_threshold"], "trials": 5, "replicate": 0}
+        {
+         "level": 0,
+         "searches": [
+          "ecal_cell_size"
+         ],
+         "trials": 8,
+         "replicate": 1
+        },
+        {
+         "level": 1,
+         "searches": [
+          "ecal_mip_threshold"
+         ],
+         "trials": 5,
+         "replicate": 0
+        }
        ],
        "nodes": [
         {
          "id": "parameter:ecal_cell_size",
          "kind": "parameter",
-         "element": "parameter:ecal_cell_size",
          "level": 0,
-         "defined": ["problem", "parameters", "ecal_cell_size"],
          "name": "ecal_cell_size"
         },
         {
          "id": "parameter:ecal_mip_threshold",
          "kind": "parameter",
-         "element": "parameter:ecal_mip_threshold",
          "level": 1,
-         "defined": ["problem", "parameters", "ecal_mip_threshold"],
          "name": "ecal_mip_threshold"
         },
         {
          "id": "0/geometry",
          "kind": "geometry",
-         "element": "geometry",
          "level": 0,
-         "defined": ["problem", "geometry"],
          "fresh": 0
         },
         {
          "id": "0/pi0_50gev/generation",
          "kind": "stage",
-         "element": "stage:pi0_50gev/generation",
          "level": 0,
-         "defined": ["problem", "samples", "pi0_50gev", "generation"],
          "sample": "pi0_50gev",
          "name": "generation",
          "fresh": 0,
@@ -329,9 +242,7 @@
         {
          "id": "0/pi0_50gev/simulation",
          "kind": "stage",
-         "element": "stage:pi0_50gev/simulation",
          "level": 0,
-         "defined": ["problem", "samples", "pi0_50gev", "simulation"],
          "sample": "pi0_50gev",
          "name": "simulation",
          "fresh": 0,
@@ -341,9 +252,7 @@
         {
          "id": "0/pi0_50gev/reconstruction",
          "kind": "stage",
-         "element": "stage:pi0_50gev/reconstruction",
          "level": 0,
-         "defined": ["problem", "samples", "pi0_50gev", "reconstruction"],
          "sample": "pi0_50gev",
          "name": "reconstruction",
          "fresh": 0,
@@ -352,9 +261,7 @@
         {
          "id": "0/pi0_50gev/pi0",
          "kind": "evaluator",
-         "element": "evaluator:pi0@pi0_50gev",
          "level": 0,
-         "defined": ["problem", "evaluators", "pi0"],
          "sample": "pi0_50gev",
          "name": "pi0",
          "fresh": 0
@@ -362,41 +269,41 @@
         {
          "id": "0/readout",
          "kind": "evaluator",
-         "element": "evaluator:readout",
          "level": 0,
-         "defined": ["problem", "evaluators", "readout"],
          "name": "readout",
          "fresh": 0
         },
         {
          "id": "0/objective:pi0_50gev/pi0/pi0.resolved",
          "kind": "objective",
-         "element": "objective:pi0_50gev/pi0/pi0.resolved",
          "level": 0,
-         "defined": ["optimization", "objectives", 0],
-         "sample": "pi0_50gev"
+         "sample": "pi0_50gev",
+         "name": "pi0_50gev/pi0/pi0.resolved",
+         "measurement": "pi0",
+         "metric": "pi0.resolved",
+         "title": "π⁰ photons resolved",
+         "direction": "maximize"
         },
         {
          "id": "0/objective:readout/ecal_barrel.channels",
          "kind": "objective",
-         "element": "objective:readout/ecal_barrel.channels",
          "level": 0,
-         "defined": ["optimization", "objectives", 1]
+         "name": "readout/ecal_barrel.channels",
+         "measurement": "readout",
+         "metric": "ecal_barrel.channels",
+         "title": "Readout channels",
+         "direction": "minimize"
         },
         {
          "id": "1/geometry",
          "kind": "geometry",
-         "element": "geometry",
          "level": 1,
-         "defined": ["problem", "geometry"],
          "fresh": 1
         },
         {
          "id": "1/pi0_50gev/generation",
          "kind": "stage",
-         "element": "stage:pi0_50gev/generation",
          "level": 1,
-         "defined": ["problem", "samples", "pi0_50gev", "generation"],
          "sample": "pi0_50gev",
          "name": "generation",
          "fresh": 0,
@@ -405,9 +312,7 @@
         {
          "id": "1/pi0_50gev/simulation",
          "kind": "stage",
-         "element": "stage:pi0_50gev/simulation",
          "level": 1,
-         "defined": ["problem", "samples", "pi0_50gev", "simulation"],
          "sample": "pi0_50gev",
          "name": "simulation",
          "fresh": 0,
@@ -417,9 +322,7 @@
         {
          "id": "1/pi0_50gev/reconstruction",
          "kind": "stage",
-         "element": "stage:pi0_50gev/reconstruction",
          "level": 1,
-         "defined": ["problem", "samples", "pi0_50gev", "reconstruction"],
          "sample": "pi0_50gev",
          "name": "reconstruction",
          "fresh": 1,
@@ -428,9 +331,7 @@
         {
          "id": "1/pi0_50gev/pi0",
          "kind": "evaluator",
-         "element": "evaluator:pi0@pi0_50gev",
          "level": 1,
-         "defined": ["problem", "evaluators", "pi0"],
          "sample": "pi0_50gev",
          "name": "pi0",
          "fresh": 1
@@ -438,17 +339,28 @@
         {
          "id": "1/choice:ecal_mip_threshold",
          "kind": "choice",
-         "element": "choice:ecal_mip_threshold",
          "level": 1,
-         "defined": ["optimization", "inner", "objective"],
-         "by": "pi0_50gev/pi0/pi0.resolved",
          "direction": "maximize",
-         "chooses": ["ecal_mip_threshold"]
+         "chooses": [
+          "ecal_mip_threshold"
+         ],
+         "name": "pi0_50gev/pi0/pi0.resolved",
+         "measurement": "pi0",
+         "metric": "pi0.resolved",
+         "title": "π⁰ photons resolved"
         }
        ],
        "edges": [
-        {"kind": "reads", "source": "0/geometry", "target": "0/pi0_50gev/simulation"},
-        {"kind": "reads", "source": "0/pi0_50gev/generation", "target": "0/pi0_50gev/simulation"},
+        {
+         "kind": "reads",
+         "source": "0/geometry",
+         "target": "0/pi0_50gev/simulation"
+        },
+        {
+         "kind": "reads",
+         "source": "0/pi0_50gev/generation",
+         "target": "0/pi0_50gev/simulation"
+        },
         {
          "kind": "reads",
          "source": "0/geometry",
@@ -460,7 +372,12 @@
          "source": "0/pi0_50gev/simulation",
          "target": "0/pi0_50gev/reconstruction"
         },
-        {"kind": "reads", "source": "0/geometry", "target": "0/pi0_50gev/pi0", "implied": true},
+        {
+         "kind": "reads",
+         "source": "0/geometry",
+         "target": "0/pi0_50gev/pi0",
+         "implied": true
+        },
         {
          "kind": "reads",
          "source": "0/pi0_50gev/generation",
@@ -473,8 +390,16 @@
          "target": "0/pi0_50gev/pi0",
          "implied": true
         },
-        {"kind": "reads", "source": "0/pi0_50gev/reconstruction", "target": "0/pi0_50gev/pi0"},
-        {"kind": "reads", "source": "0/geometry", "target": "0/readout"},
+        {
+         "kind": "reads",
+         "source": "0/pi0_50gev/reconstruction",
+         "target": "0/pi0_50gev/pi0"
+        },
+        {
+         "kind": "reads",
+         "source": "0/geometry",
+         "target": "0/readout"
+        },
         {
          "kind": "sets",
          "source": "parameter:ecal_cell_size",
@@ -506,8 +431,16 @@
          "source": "0/readout",
          "target": "0/objective:readout/ecal_barrel.channels"
         },
-        {"kind": "reads", "source": "1/geometry", "target": "1/pi0_50gev/simulation"},
-        {"kind": "reads", "source": "1/pi0_50gev/generation", "target": "1/pi0_50gev/simulation"},
+        {
+         "kind": "reads",
+         "source": "1/geometry",
+         "target": "1/pi0_50gev/simulation"
+        },
+        {
+         "kind": "reads",
+         "source": "1/pi0_50gev/generation",
+         "target": "1/pi0_50gev/simulation"
+        },
         {
          "kind": "reads",
          "source": "1/geometry",
@@ -519,7 +452,12 @@
          "source": "1/pi0_50gev/simulation",
          "target": "1/pi0_50gev/reconstruction"
         },
-        {"kind": "reads", "source": "1/geometry", "target": "1/pi0_50gev/pi0", "implied": true},
+        {
+         "kind": "reads",
+         "source": "1/geometry",
+         "target": "1/pi0_50gev/pi0",
+         "implied": true
+        },
         {
          "kind": "reads",
          "source": "1/pi0_50gev/generation",
@@ -532,7 +470,11 @@
          "target": "1/pi0_50gev/pi0",
          "implied": true
         },
-        {"kind": "reads", "source": "1/pi0_50gev/reconstruction", "target": "1/pi0_50gev/pi0"},
+        {
+         "kind": "reads",
+         "source": "1/pi0_50gev/reconstruction",
+         "target": "1/pi0_50gev/pi0"
+        },
         {
          "kind": "sets",
          "source": "parameter:ecal_cell_size",
@@ -547,25 +489,156 @@
          "what": "MyDDMarlinPandora_10ns.Parameters[ECalMipThreshold]",
          "parameter": "ecal_mip_threshold"
         },
-        {"kind": "measures", "source": "1/pi0_50gev/pi0", "target": "1/choice:ecal_mip_threshold"}
+        {
+         "kind": "measures",
+         "source": "1/pi0_50gev/pi0",
+         "target": "1/choice:ecal_mip_threshold"
+        }
        ],
-       "alike": []
-      }
+       "alike": [],
+       "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
+       "samples": {
+        "pi0_50gev": {
+         "title": "50 GeV π⁰",
+         "generation": {
+          "executor": "gun",
+          "particle": "pi0",
+          "momentum": {
+           "value": 50,
+           "unit": "GeV"
+          },
+          "direction": {
+           "distribution": "uniform",
+           "theta": [
+            80,
+            100
+           ],
+           "phi": [
+            0,
+            360
+           ],
+           "unit": "deg"
+          }
+         },
+         "simulation": {
+          "executor": "ddsim",
+          "physics.list": "FTFP_BERT"
+         },
+         "reconstruction": {
+          "executor": "k4run",
+          "directory": "$CLDCONFIG/share/CLDConfig",
+          "options": "CLDReconstruction.py",
+          "geometry": "compactFile",
+          "cms": 240,
+          "truthTracking": true
+         }
+        }
+       },
+       "measurements": {
+        "pi0": {
+         "class": "PfoPi0",
+         "about": "Uses the pions that decayed into two photons, neither converted in the tracker and each of at least the minimum energy.",
+         "metrics": [
+          {
+           "metric": "pi0.resolved",
+           "unit": "1",
+           "about": "Share of these pions with a reconstructed photon for each of the two photons"
+          },
+          {
+           "metric": "pi0.photons",
+           "unit": "1",
+           "about": "Mean number of reconstructed photons of at least the minimum energy"
+          }
+         ],
+         "settings": {
+          "min_energy": {
+           "value": 1,
+           "unit": "GeV"
+          }
+         },
+         "sha256": null,
+         "helpers": []
+        },
+        "readout": {
+         "class": "EcalChannels",
+         "about": "An estimate from the settings, not a count of the cells of the geometry.",
+         "metrics": [
+          {
+           "metric": "ecal_barrel.channels",
+           "unit": "1",
+           "about": "Area of a cylinder times the number of layers, divided by the cell area"
+          }
+         ],
+         "settings": {
+          "layers": 40,
+          "radius": {
+           "value": 2150,
+           "unit": "mm"
+          },
+          "length": {
+           "value": 4420,
+           "unit": "mm"
+          }
+         },
+         "sha256": null,
+         "helpers": []
+        }
+       }
+      },
+      "parameters": [
+       {
+        "name": "ecal_cell_size",
+        "title": "ECAL cell size",
+        "unit": "mm",
+        "role": "searched",
+        "level": 0,
+        "kind": "number",
+        "values": null,
+        "range": [
+         2.5,
+         10.0
+        ],
+        "value": null
+       },
+       {
+        "name": "ecal_mip_threshold",
+        "title": "Pandora ECAL hit threshold",
+        "unit": null,
+        "role": "tuned",
+        "level": 1,
+        "kind": "number",
+        "values": [
+         0.1,
+         0.5,
+         1.0,
+         2.0,
+         4.0
+        ],
+        "range": null,
+        "value": null
+       }
+      ]
      },
-     "files": ["studies/cld/cld-pi0-nested.yaml"]
+     "files": [
+      "studies/cld/cld-pi0-nested.yaml"
+     ]
     },
     {
      "name": "hottest-cell-check",
      "title": "The hottest ECAL cell at CLD's cell size",
      "description": "One candidate that shows a new evaluator at work, on 200 photons.",
-     "topics": ["calorimetry"],
+     "topics": [
+      "calorimetry"
+     ],
      "authors": [],
      "file": "studies/cld/hottest-cell-check.yaml",
      "problem": "problems/cld-ecal-hottest-cell.yaml",
      "note": "One candidate (CLD's 5.1 mm cells unless --param says otherwise), 200 photons.",
      "optimizes": false,
      "seed": 7,
-     "events": {"gamma_10gev": 200},
+     "events": {
+      "gamma_10gev": 200
+     },
      "fixed": {},
      "levels": [],
      "objectives": [],
@@ -575,105 +648,32 @@
       "k4opt evaluate studies/cld/hottest-cell-check.yaml --output runs/cld/hottest-cell-check"
      ],
      "map": {
-      "study": {
-       "problem": {
-        "definition": {
-         "schema_version": "k4opt.problem/v1alpha1",
-         "name": "cld-ecal-hottest-cell",
-         "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
-         "parameters": {
-          "ecal_cell_size": {
-           "title": "ECAL cell size",
-           "type": "continuous",
-           "unit": "mm",
-           "default": "geometry",
-           "targets": {"geometry": "ECal_cell_size"}
-          }
-         },
-         "samples": {
-          "gamma_10gev": {
-           "title": "10 GeV γ",
-           "generation": {
-            "executor": "gun",
-            "particle": "gamma",
-            "energy": {"value": 10, "unit": "GeV"},
-            "direction": {"distribution": "uniform", "theta": [80, 100], "phi": [0, 360], "unit": "deg"}
-           },
-           "simulation": {"executor": "ddsim", "physics.list": "FTFP_BERT"}
-          }
-         },
-         "evaluators": {
-          "calo.photon": {
-           "implementation": "evaluators/calo_photon.py:CaloPhoton",
-           "stage": "simulation",
-           "samples": ["gamma_10gev"],
-           "collections": {"hits": "ECalBarrelCollection"},
-           "settings": {"threshold": {"value": 70, "unit": "keV"}}
-          },
-          "calo.hottest_cell": {
-           "implementation": "evaluators/hottest_cell.py:HottestCell",
-           "stage": "simulation",
-           "samples": ["gamma_10gev"],
-           "collections": {"hits": "ECalBarrelCollection"}
-          }
-         }
-        }
-       },
-       "optimization": {"fixed": {}, "objectives": [], "constraints": [], "parameters": {}},
-       "implementations": {
-        "calo.photon": {
-         "class": "CaloPhoton",
-         "metrics": [
-          {"metric": "ecal_barrel.angular_residual", "unit": "mrad"},
-          {"metric": "ecal_barrel.fired_cells", "unit": "1"}
-         ],
-         "description": {
-          "title": "Photon direction from the calorimeter",
-          "summary": "Compares the direction from the photon's vertex to the center of its shower with the photon's true direction. Photons that convert in the tracker are left out.",
-          "metrics": {
-           "ecal_barrel.angular_residual": "Mean angle between the measured and the true direction",
-           "ecal_barrel.fired_cells": "Mean number of cells per photon with at least the threshold energy"
-          }
-         }
-        },
-        "calo.hottest_cell": {
-         "class": "HottestCell",
-         "metrics": [{"metric": "ecal_barrel.hottest_cell_fraction", "unit": "1"}],
-         "description": {
-          "title": "Energy of the hottest cell",
-          "summary": "The share of a photon's energy in the calorimeter that its most energetic cell holds. Photons that miss the calorimeter are left out.",
-          "metrics": {
-           "ecal_barrel.hottest_cell_fraction": "Mean share of the calorimeter energy that is in the hottest cell"
-          }
-         }
-        }
-       }
-      },
       "map": {
-       "levels": [{"level": 0, "searches": [], "trials": 1, "replicate": 0}],
+       "levels": [
+        {
+         "level": 0,
+         "searches": [],
+         "trials": 1,
+         "replicate": 0
+        }
+       ],
        "nodes": [
         {
          "id": "parameter:ecal_cell_size",
          "kind": "parameter",
-         "element": "parameter:ecal_cell_size",
          "level": null,
-         "defined": ["problem", "parameters", "ecal_cell_size"],
          "name": "ecal_cell_size"
         },
         {
          "id": "0/geometry",
          "kind": "geometry",
-         "element": "geometry",
          "level": 0,
-         "defined": ["problem", "geometry"],
          "fresh": 0
         },
         {
          "id": "0/gamma_10gev/generation",
          "kind": "stage",
-         "element": "stage:gamma_10gev/generation",
          "level": 0,
-         "defined": ["problem", "samples", "gamma_10gev", "generation"],
          "sample": "gamma_10gev",
          "name": "generation",
          "fresh": null,
@@ -682,9 +682,7 @@
         {
          "id": "0/gamma_10gev/simulation",
          "kind": "stage",
-         "element": "stage:gamma_10gev/simulation",
          "level": 0,
-         "defined": ["problem", "samples", "gamma_10gev", "simulation"],
          "sample": "gamma_10gev",
          "name": "simulation",
          "fresh": null,
@@ -694,9 +692,7 @@
         {
          "id": "0/gamma_10gev/calo.photon",
          "kind": "evaluator",
-         "element": "evaluator:calo.photon@gamma_10gev",
          "level": 0,
-         "defined": ["problem", "evaluators", "calo.photon"],
          "sample": "gamma_10gev",
          "name": "calo.photon",
          "fresh": 0
@@ -704,16 +700,18 @@
         {
          "id": "0/gamma_10gev/calo.hottest_cell",
          "kind": "evaluator",
-         "element": "evaluator:calo.hottest_cell@gamma_10gev",
          "level": 0,
-         "defined": ["problem", "evaluators", "calo.hottest_cell"],
          "sample": "gamma_10gev",
          "name": "calo.hottest_cell",
          "fresh": 0
         }
        ],
        "edges": [
-        {"kind": "reads", "source": "0/geometry", "target": "0/gamma_10gev/simulation"},
+        {
+         "kind": "reads",
+         "source": "0/geometry",
+         "target": "0/gamma_10gev/simulation"
+        },
         {
          "kind": "reads",
          "source": "0/gamma_10gev/generation",
@@ -761,27 +759,124 @@
          "parameter": "ecal_cell_size"
         }
        ],
-       "alike": []
-      }
+       "alike": [],
+       "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
+       "samples": {
+        "gamma_10gev": {
+         "title": "10 GeV γ",
+         "generation": {
+          "executor": "gun",
+          "particle": "gamma",
+          "energy": {
+           "value": 10,
+           "unit": "GeV"
+          },
+          "direction": {
+           "distribution": "uniform",
+           "theta": [
+            80,
+            100
+           ],
+           "phi": [
+            0,
+            360
+           ],
+           "unit": "deg"
+          }
+         },
+         "simulation": {
+          "executor": "ddsim",
+          "physics.list": "FTFP_BERT"
+         }
+        }
+       },
+       "measurements": {
+        "calo.photon": {
+         "class": "CaloPhoton",
+         "about": "Compares the direction from the photon's vertex to the center of its shower with the photon's true direction. Photons that convert in the tracker are left out.",
+         "metrics": [
+          {
+           "metric": "ecal_barrel.angular_residual",
+           "unit": "mrad",
+           "about": "Mean angle between the measured and the true direction"
+          },
+          {
+           "metric": "ecal_barrel.fired_cells",
+           "unit": "1",
+           "about": "Mean number of cells per photon with at least the threshold energy"
+          }
+         ],
+         "settings": {
+          "threshold": {
+           "value": 70,
+           "unit": "keV"
+          }
+         },
+         "sha256": null,
+         "helpers": []
+        },
+        "calo.hottest_cell": {
+         "class": "HottestCell",
+         "about": "The share of a photon's energy in the calorimeter that its most energetic cell holds. Photons that miss the calorimeter are left out.",
+         "metrics": [
+          {
+           "metric": "ecal_barrel.hottest_cell_fraction",
+           "unit": "1",
+           "about": "Mean share of the calorimeter energy that is in the hottest cell"
+          }
+         ],
+         "settings": {},
+         "sha256": null,
+         "helpers": []
+        }
+       }
+      },
+      "parameters": [
+       {
+        "name": "ecal_cell_size",
+        "title": "ECAL cell size",
+        "unit": "mm",
+        "role": "fixed",
+        "level": null,
+        "kind": "number",
+        "values": null,
+        "range": null,
+        "value": null
+       }
+      ]
      },
-     "files": ["studies/cld/hottest-cell-check.yaml"]
+     "files": [
+      "studies/cld/hottest-cell-check.yaml"
+     ]
     },
     {
      "name": "quickstart",
      "title": "Two ECAL cell sizes in a few minutes",
      "description": "The whole workflow with 50 photons for each cell size. Not a measurement.",
-     "topics": ["calorimetry"],
+     "topics": [
+      "calorimetry"
+     ],
      "authors": [],
      "file": "studies/cld/quickstart.yaml",
      "problem": "problems/cld-ecal-granularity.yaml",
      "note": "The quickstart: two CLD ECAL cell sizes, 50 photons each. It runs the whole workflow in a few minutes; with so few photons its numbers are not a measurement (cld-ecal-cell-size-scan.yaml is).",
      "optimizes": true,
      "seed": 1,
-     "events": {"gamma_10gev": 50},
+     "events": {
+      "gamma_10gev": 50
+     },
      "fixed": {},
      "levels": [
       {
-       "searches": [{"parameter": "ecal_cell_size", "values": [5.1, 20.0]}],
+       "searches": [
+        {
+         "parameter": "ecal_cell_size",
+         "values": [
+          5.1,
+          20.0
+         ]
+        }
+       ],
        "strategy": "grid",
        "strategyFiles": {},
        "trials": 2
@@ -809,108 +904,34 @@
       "k4opt optimize studies/cld/quickstart.yaml --output runs/cld/quickstart"
      ],
      "map": {
-      "study": {
-       "problem": {
-        "definition": {
-         "schema_version": "k4opt.problem/v1alpha1",
-         "name": "cld-ecal-granularity",
-         "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
-         "parameters": {
-          "ecal_cell_size": {
-           "title": "ECAL cell size",
-           "type": "continuous",
-           "unit": "mm",
-           "default": "geometry",
-           "targets": {"geometry": "ECal_cell_size"}
-          }
-         },
-         "samples": {
-          "gamma_10gev": {
-           "title": "10 GeV γ",
-           "generation": {
-            "executor": "gun",
-            "particle": "gamma",
-            "energy": {"value": 10, "unit": "GeV"},
-            "direction": {"distribution": "uniform", "theta": [80, 100], "phi": [0, 360], "unit": "deg"}
-           },
-           "simulation": {"executor": "ddsim", "physics.list": "FTFP_BERT"}
-          }
-         },
-         "evaluators": {
-          "calo.photon": {
-           "implementation": "evaluators/calo_photon.py:CaloPhoton",
-           "stage": "simulation",
-           "samples": ["gamma_10gev"],
-           "collections": {"hits": "ECalBarrelCollection"},
-           "settings": {"threshold": {"value": 70, "unit": "keV"}}
-          }
-         }
-        }
-       },
-       "optimization": {
-        "fixed": {},
-        "objectives": [
-         {
-          "sample": "gamma_10gev",
-          "evaluator": "calo.photon",
-          "title": "Angular residual",
-          "metric": "ecal_barrel.angular_residual",
-          "direction": "minimize"
-         },
-         {
-          "sample": "gamma_10gev",
-          "evaluator": "calo.photon",
-          "title": "Fired cells",
-          "metric": "ecal_barrel.fired_cells",
-          "direction": "minimize"
-         }
-        ],
-        "constraints": [],
-        "parameters": {"ecal_cell_size": {"values": [5.1, 20.0]}}
-       },
-       "implementations": {
-        "calo.photon": {
-         "class": "CaloPhoton",
-         "metrics": [
-          {"metric": "ecal_barrel.angular_residual", "unit": "mrad"},
-          {"metric": "ecal_barrel.fired_cells", "unit": "1"}
-         ],
-         "description": {
-          "title": "Photon direction from the calorimeter",
-          "summary": "Compares the direction from the photon's vertex to the center of its shower with the photon's true direction. Photons that convert in the tracker are left out.",
-          "metrics": {
-           "ecal_barrel.angular_residual": "Mean angle between the measured and the true direction",
-           "ecal_barrel.fired_cells": "Mean number of cells per photon with at least the threshold energy"
-          }
-         }
-        }
-       }
-      },
       "map": {
-       "levels": [{"level": 0, "searches": ["ecal_cell_size"], "trials": 2, "replicate": 0}],
+       "levels": [
+        {
+         "level": 0,
+         "searches": [
+          "ecal_cell_size"
+         ],
+         "trials": 2,
+         "replicate": 0
+        }
+       ],
        "nodes": [
         {
          "id": "parameter:ecal_cell_size",
          "kind": "parameter",
-         "element": "parameter:ecal_cell_size",
          "level": 0,
-         "defined": ["problem", "parameters", "ecal_cell_size"],
          "name": "ecal_cell_size"
         },
         {
          "id": "0/geometry",
          "kind": "geometry",
-         "element": "geometry",
          "level": 0,
-         "defined": ["problem", "geometry"],
          "fresh": 0
         },
         {
          "id": "0/gamma_10gev/generation",
          "kind": "stage",
-         "element": "stage:gamma_10gev/generation",
          "level": 0,
-         "defined": ["problem", "samples", "gamma_10gev", "generation"],
          "sample": "gamma_10gev",
          "name": "generation",
          "fresh": 0,
@@ -919,9 +940,7 @@
         {
          "id": "0/gamma_10gev/simulation",
          "kind": "stage",
-         "element": "stage:gamma_10gev/simulation",
          "level": 0,
-         "defined": ["problem", "samples", "gamma_10gev", "simulation"],
          "sample": "gamma_10gev",
          "name": "simulation",
          "fresh": 0,
@@ -931,9 +950,7 @@
         {
          "id": "0/gamma_10gev/calo.photon",
          "kind": "evaluator",
-         "element": "evaluator:calo.photon@gamma_10gev",
          "level": 0,
-         "defined": ["problem", "evaluators", "calo.photon"],
          "sample": "gamma_10gev",
          "name": "calo.photon",
          "fresh": 0
@@ -941,22 +958,32 @@
         {
          "id": "0/objective:gamma_10gev/calo.photon/ecal_barrel.angular_residual",
          "kind": "objective",
-         "element": "objective:gamma_10gev/calo.photon/ecal_barrel.angular_residual",
          "level": 0,
-         "defined": ["optimization", "objectives", 0],
-         "sample": "gamma_10gev"
+         "sample": "gamma_10gev",
+         "name": "gamma_10gev/calo.photon/ecal_barrel.angular_residual",
+         "measurement": "calo.photon",
+         "metric": "ecal_barrel.angular_residual",
+         "title": "Angular residual",
+         "direction": "minimize"
         },
         {
          "id": "0/objective:gamma_10gev/calo.photon/ecal_barrel.fired_cells",
          "kind": "objective",
-         "element": "objective:gamma_10gev/calo.photon/ecal_barrel.fired_cells",
          "level": 0,
-         "defined": ["optimization", "objectives", 1],
-         "sample": "gamma_10gev"
+         "sample": "gamma_10gev",
+         "name": "gamma_10gev/calo.photon/ecal_barrel.fired_cells",
+         "measurement": "calo.photon",
+         "metric": "ecal_barrel.fired_cells",
+         "title": "Fired cells",
+         "direction": "minimize"
         }
        ],
        "edges": [
-        {"kind": "reads", "source": "0/geometry", "target": "0/gamma_10gev/simulation"},
+        {
+         "kind": "reads",
+         "source": "0/geometry",
+         "target": "0/gamma_10gev/simulation"
+        },
         {
          "kind": "reads",
          "source": "0/gamma_10gev/generation",
@@ -997,10 +1024,84 @@
          "target": "0/objective:gamma_10gev/calo.photon/ecal_barrel.fired_cells"
         }
        ],
-       "alike": []
-      }
+       "alike": [],
+       "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
+       "samples": {
+        "gamma_10gev": {
+         "title": "10 GeV γ",
+         "generation": {
+          "executor": "gun",
+          "particle": "gamma",
+          "energy": {
+           "value": 10,
+           "unit": "GeV"
+          },
+          "direction": {
+           "distribution": "uniform",
+           "theta": [
+            80,
+            100
+           ],
+           "phi": [
+            0,
+            360
+           ],
+           "unit": "deg"
+          }
+         },
+         "simulation": {
+          "executor": "ddsim",
+          "physics.list": "FTFP_BERT"
+         }
+        }
+       },
+       "measurements": {
+        "calo.photon": {
+         "class": "CaloPhoton",
+         "about": "Compares the direction from the photon's vertex to the center of its shower with the photon's true direction. Photons that convert in the tracker are left out.",
+         "metrics": [
+          {
+           "metric": "ecal_barrel.angular_residual",
+           "unit": "mrad",
+           "about": "Mean angle between the measured and the true direction"
+          },
+          {
+           "metric": "ecal_barrel.fired_cells",
+           "unit": "1",
+           "about": "Mean number of cells per photon with at least the threshold energy"
+          }
+         ],
+         "settings": {
+          "threshold": {
+           "value": 70,
+           "unit": "keV"
+          }
+         },
+         "sha256": null,
+         "helpers": []
+        }
+       }
+      },
+      "parameters": [
+       {
+        "name": "ecal_cell_size",
+        "title": "ECAL cell size",
+        "unit": "mm",
+        "role": "searched",
+        "level": 0,
+        "kind": "number",
+        "values": [
+         5.1,
+         20.0
+        ],
+        "range": null,
+        "value": null
+       }
+      ]
      },
-     "files": ["studies/cld/quickstart.yaml"]
+     "files": [
+      "studies/cld/quickstart.yaml"
+     ]
     }
    ]
   }
@@ -1019,15 +1120,21 @@
      "title": "ECAL cell size",
      "unit": "mm",
      "type": "continuous",
-     "default": {"from": "geometry"},
-     "targets": {"geometry": "ECal_cell_size"}
+     "default": {
+      "from": "geometry"
+     },
+     "targets": {
+      "geometry": "ECal_cell_size"
+     }
     }
    ],
    "samples": [
     {
      "key": "samples/221a2b34da",
      "name": "gamma_10gev",
-     "samples": ["gamma_10gev"],
+     "samples": [
+      "gamma_10gev"
+     ],
      "physics": "FTFP_BERT"
     }
    ],
@@ -1038,9 +1145,18 @@
      "evaluator": "evaluators/calo_photon.py:CaloPhoton",
      "implementation": "evaluators/calo_photon.py:CaloPhoton",
      "required": false,
-     "samples": ["gamma_10gev"],
-     "collections": {"hits": "ECalBarrelCollection"},
-     "settings": {"threshold": {"value": 70, "unit": "keV"}},
+     "samples": [
+      "gamma_10gev"
+     ],
+     "collections": {
+      "hits": "ECalBarrelCollection"
+     },
+     "settings": {
+      "threshold": {
+       "value": 70,
+       "unit": "keV"
+      }
+     },
      "metrics": [
       {
        "name": "ecal_barrel.angular_residual",
@@ -1057,88 +1173,32 @@
     }
    ],
    "map": {
-    "study": {
-     "problem": {
-      "definition": {
-       "schema_version": "k4opt.problem/v1alpha1",
-       "name": "cld-ecal-granularity",
-       "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
-       "parameters": {
-        "ecal_cell_size": {
-         "title": "ECAL cell size",
-         "type": "continuous",
-         "unit": "mm",
-         "default": "geometry",
-         "targets": {"geometry": "ECal_cell_size"}
-        }
-       },
-       "samples": {
-        "gamma_10gev": {
-         "title": "10 GeV γ",
-         "generation": {
-          "executor": "gun",
-          "particle": "gamma",
-          "energy": {"value": 10, "unit": "GeV"},
-          "direction": {"distribution": "uniform", "theta": [80, 100], "phi": [0, 360], "unit": "deg"}
-         },
-         "simulation": {"executor": "ddsim", "physics.list": "FTFP_BERT"}
-        }
-       },
-       "evaluators": {
-        "calo.photon": {
-         "implementation": "evaluators/calo_photon.py:CaloPhoton",
-         "stage": "simulation",
-         "samples": ["gamma_10gev"],
-         "collections": {"hits": "ECalBarrelCollection"},
-         "settings": {"threshold": {"value": 70, "unit": "keV"}}
-        }
-       }
-      }
-     },
-     "optimization": {"fixed": {}, "objectives": [], "constraints": [], "parameters": {}},
-     "implementations": {
-      "calo.photon": {
-       "class": "CaloPhoton",
-       "metrics": [
-        {"metric": "ecal_barrel.angular_residual", "unit": "mrad"},
-        {"metric": "ecal_barrel.fired_cells", "unit": "1"}
-       ],
-       "description": {
-        "title": "Photon direction from the calorimeter",
-        "summary": "Compares the direction from the photon's vertex to the center of its shower with the photon's true direction. Photons that convert in the tracker are left out.",
-        "metrics": {
-         "ecal_barrel.angular_residual": "Mean angle between the measured and the true direction",
-         "ecal_barrel.fired_cells": "Mean number of cells per photon with at least the threshold energy"
-        }
-       }
-      }
-     }
-    },
     "map": {
-     "levels": [{"level": 0, "searches": [], "trials": 1, "replicate": 0}],
+     "levels": [
+      {
+       "level": 0,
+       "searches": [],
+       "trials": 1,
+       "replicate": 0
+      }
+     ],
      "nodes": [
       {
        "id": "parameter:ecal_cell_size",
        "kind": "parameter",
-       "element": "parameter:ecal_cell_size",
        "level": null,
-       "defined": ["problem", "parameters", "ecal_cell_size"],
        "name": "ecal_cell_size"
       },
       {
        "id": "0/geometry",
        "kind": "geometry",
-       "element": "geometry",
        "level": 0,
-       "defined": ["problem", "geometry"],
        "fresh": 0
       },
       {
        "id": "0/gamma_10gev/generation",
        "kind": "stage",
-       "element": "stage:gamma_10gev/generation",
        "level": 0,
-       "defined": ["problem", "samples", "gamma_10gev", "generation"],
        "sample": "gamma_10gev",
        "name": "generation",
        "fresh": null,
@@ -1147,9 +1207,7 @@
       {
        "id": "0/gamma_10gev/simulation",
        "kind": "stage",
-       "element": "stage:gamma_10gev/simulation",
        "level": 0,
-       "defined": ["problem", "samples", "gamma_10gev", "simulation"],
        "sample": "gamma_10gev",
        "name": "simulation",
        "fresh": null
@@ -1157,17 +1215,23 @@
       {
        "id": "0/gamma_10gev/calo.photon",
        "kind": "evaluator",
-       "element": "evaluator:calo.photon@gamma_10gev",
        "level": 0,
-       "defined": ["problem", "evaluators", "calo.photon"],
        "sample": "gamma_10gev",
        "name": "calo.photon",
        "fresh": 0
       }
      ],
      "edges": [
-      {"kind": "reads", "source": "0/geometry", "target": "0/gamma_10gev/simulation"},
-      {"kind": "reads", "source": "0/gamma_10gev/generation", "target": "0/gamma_10gev/simulation"},
+      {
+       "kind": "reads",
+       "source": "0/geometry",
+       "target": "0/gamma_10gev/simulation"
+      },
+      {
+       "kind": "reads",
+       "source": "0/gamma_10gev/generation",
+       "target": "0/gamma_10gev/simulation"
+      },
       {
        "kind": "reads",
        "source": "0/geometry",
@@ -1180,7 +1244,11 @@
        "target": "0/gamma_10gev/calo.photon",
        "implied": true
       },
-      {"kind": "reads", "source": "0/gamma_10gev/simulation", "target": "0/gamma_10gev/calo.photon"},
+      {
+       "kind": "reads",
+       "source": "0/gamma_10gev/simulation",
+       "target": "0/gamma_10gev/calo.photon"
+      },
       {
        "kind": "sets",
        "source": "parameter:ecal_cell_size",
@@ -1189,10 +1257,82 @@
        "parameter": "ecal_cell_size"
       }
      ],
-     "alike": []
-    }
+     "alike": [],
+     "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
+     "samples": {
+      "gamma_10gev": {
+       "title": "10 GeV γ",
+       "generation": {
+        "executor": "gun",
+        "particle": "gamma",
+        "energy": {
+         "value": 10,
+         "unit": "GeV"
+        },
+        "direction": {
+         "distribution": "uniform",
+         "theta": [
+          80,
+          100
+         ],
+         "phi": [
+          0,
+          360
+         ],
+         "unit": "deg"
+        }
+       },
+       "simulation": {
+        "executor": "ddsim",
+        "physics.list": "FTFP_BERT"
+       }
+      }
+     },
+     "measurements": {
+      "calo.photon": {
+       "class": "CaloPhoton",
+       "about": "Compares the direction from the photon's vertex to the center of its shower with the photon's true direction. Photons that convert in the tracker are left out.",
+       "metrics": [
+        {
+         "metric": "ecal_barrel.angular_residual",
+         "unit": "mrad",
+         "about": "Mean angle between the measured and the true direction"
+        },
+        {
+         "metric": "ecal_barrel.fired_cells",
+         "unit": "1",
+         "about": "Mean number of cells per photon with at least the threshold energy"
+        }
+       ],
+       "settings": {
+        "threshold": {
+         "value": 70,
+         "unit": "keV"
+        }
+       },
+       "sha256": null,
+       "helpers": []
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "ecal_cell_size",
+      "title": "ECAL cell size",
+      "unit": "mm",
+      "role": "fixed",
+      "level": null,
+      "kind": "number",
+      "values": null,
+      "range": null,
+      "value": null
+     }
+    ]
    },
-   "files": ["evaluators/calo_photon.py", "problems/cld-ecal-granularity.yaml"]
+   "files": [
+    "evaluators/calo_photon.py",
+    "problems/cld-ecal-granularity.yaml"
+   ]
   },
   {
    "key": "problems/cld-ecal-hottest-cell.yaml",
@@ -1207,15 +1347,21 @@
      "title": "ECAL cell size",
      "unit": "mm",
      "type": "continuous",
-     "default": {"from": "geometry"},
-     "targets": {"geometry": "ECal_cell_size"}
+     "default": {
+      "from": "geometry"
+     },
+     "targets": {
+      "geometry": "ECal_cell_size"
+     }
     }
    ],
    "samples": [
     {
      "key": "samples/221a2b34da",
      "name": "gamma_10gev",
-     "samples": ["gamma_10gev"],
+     "samples": [
+      "gamma_10gev"
+     ],
      "physics": "FTFP_BERT"
     }
    ],
@@ -1226,9 +1372,18 @@
      "evaluator": "evaluators/calo_photon.py:CaloPhoton",
      "implementation": "evaluators/calo_photon.py:CaloPhoton",
      "required": false,
-     "samples": ["gamma_10gev"],
-     "collections": {"hits": "ECalBarrelCollection"},
-     "settings": {"threshold": {"value": 70, "unit": "keV"}},
+     "samples": [
+      "gamma_10gev"
+     ],
+     "collections": {
+      "hits": "ECalBarrelCollection"
+     },
+     "settings": {
+      "threshold": {
+       "value": 70,
+       "unit": "keV"
+      }
+     },
      "metrics": [
       {
        "name": "ecal_barrel.angular_residual",
@@ -1248,8 +1403,12 @@
      "evaluator": "evaluators/hottest_cell.py:HottestCell",
      "implementation": "evaluators/hottest_cell.py:HottestCell",
      "required": false,
-     "samples": ["gamma_10gev"],
-     "collections": {"hits": "ECalBarrelCollection"},
+     "samples": [
+      "gamma_10gev"
+     ],
+     "collections": {
+      "hits": "ECalBarrelCollection"
+     },
      "settings": {},
      "metrics": [
       {
@@ -1262,105 +1421,32 @@
     }
    ],
    "map": {
-    "study": {
-     "problem": {
-      "definition": {
-       "schema_version": "k4opt.problem/v1alpha1",
-       "name": "cld-ecal-hottest-cell",
-       "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
-       "parameters": {
-        "ecal_cell_size": {
-         "title": "ECAL cell size",
-         "type": "continuous",
-         "unit": "mm",
-         "default": "geometry",
-         "targets": {"geometry": "ECal_cell_size"}
-        }
-       },
-       "samples": {
-        "gamma_10gev": {
-         "title": "10 GeV γ",
-         "generation": {
-          "executor": "gun",
-          "particle": "gamma",
-          "energy": {"value": 10, "unit": "GeV"},
-          "direction": {"distribution": "uniform", "theta": [80, 100], "phi": [0, 360], "unit": "deg"}
-         },
-         "simulation": {"executor": "ddsim", "physics.list": "FTFP_BERT"}
-        }
-       },
-       "evaluators": {
-        "calo.photon": {
-         "implementation": "evaluators/calo_photon.py:CaloPhoton",
-         "stage": "simulation",
-         "samples": ["gamma_10gev"],
-         "collections": {"hits": "ECalBarrelCollection"},
-         "settings": {"threshold": {"value": 70, "unit": "keV"}}
-        },
-        "calo.hottest_cell": {
-         "implementation": "evaluators/hottest_cell.py:HottestCell",
-         "stage": "simulation",
-         "samples": ["gamma_10gev"],
-         "collections": {"hits": "ECalBarrelCollection"}
-        }
-       }
-      }
-     },
-     "optimization": {"fixed": {}, "objectives": [], "constraints": [], "parameters": {}},
-     "implementations": {
-      "calo.photon": {
-       "class": "CaloPhoton",
-       "metrics": [
-        {"metric": "ecal_barrel.angular_residual", "unit": "mrad"},
-        {"metric": "ecal_barrel.fired_cells", "unit": "1"}
-       ],
-       "description": {
-        "title": "Photon direction from the calorimeter",
-        "summary": "Compares the direction from the photon's vertex to the center of its shower with the photon's true direction. Photons that convert in the tracker are left out.",
-        "metrics": {
-         "ecal_barrel.angular_residual": "Mean angle between the measured and the true direction",
-         "ecal_barrel.fired_cells": "Mean number of cells per photon with at least the threshold energy"
-        }
-       }
-      },
-      "calo.hottest_cell": {
-       "class": "HottestCell",
-       "metrics": [{"metric": "ecal_barrel.hottest_cell_fraction", "unit": "1"}],
-       "description": {
-        "title": "Energy of the hottest cell",
-        "summary": "The share of a photon's energy in the calorimeter that its most energetic cell holds. Photons that miss the calorimeter are left out.",
-        "metrics": {
-         "ecal_barrel.hottest_cell_fraction": "Mean share of the calorimeter energy that is in the hottest cell"
-        }
-       }
-      }
-     }
-    },
     "map": {
-     "levels": [{"level": 0, "searches": [], "trials": 1, "replicate": 0}],
+     "levels": [
+      {
+       "level": 0,
+       "searches": [],
+       "trials": 1,
+       "replicate": 0
+      }
+     ],
      "nodes": [
       {
        "id": "parameter:ecal_cell_size",
        "kind": "parameter",
-       "element": "parameter:ecal_cell_size",
        "level": null,
-       "defined": ["problem", "parameters", "ecal_cell_size"],
        "name": "ecal_cell_size"
       },
       {
        "id": "0/geometry",
        "kind": "geometry",
-       "element": "geometry",
        "level": 0,
-       "defined": ["problem", "geometry"],
        "fresh": 0
       },
       {
        "id": "0/gamma_10gev/generation",
        "kind": "stage",
-       "element": "stage:gamma_10gev/generation",
        "level": 0,
-       "defined": ["problem", "samples", "gamma_10gev", "generation"],
        "sample": "gamma_10gev",
        "name": "generation",
        "fresh": null,
@@ -1369,9 +1455,7 @@
       {
        "id": "0/gamma_10gev/simulation",
        "kind": "stage",
-       "element": "stage:gamma_10gev/simulation",
        "level": 0,
-       "defined": ["problem", "samples", "gamma_10gev", "simulation"],
        "sample": "gamma_10gev",
        "name": "simulation",
        "fresh": null
@@ -1379,9 +1463,7 @@
       {
        "id": "0/gamma_10gev/calo.photon",
        "kind": "evaluator",
-       "element": "evaluator:calo.photon@gamma_10gev",
        "level": 0,
-       "defined": ["problem", "evaluators", "calo.photon"],
        "sample": "gamma_10gev",
        "name": "calo.photon",
        "fresh": 0
@@ -1389,17 +1471,23 @@
       {
        "id": "0/gamma_10gev/calo.hottest_cell",
        "kind": "evaluator",
-       "element": "evaluator:calo.hottest_cell@gamma_10gev",
        "level": 0,
-       "defined": ["problem", "evaluators", "calo.hottest_cell"],
        "sample": "gamma_10gev",
        "name": "calo.hottest_cell",
        "fresh": 0
       }
      ],
      "edges": [
-      {"kind": "reads", "source": "0/geometry", "target": "0/gamma_10gev/simulation"},
-      {"kind": "reads", "source": "0/gamma_10gev/generation", "target": "0/gamma_10gev/simulation"},
+      {
+       "kind": "reads",
+       "source": "0/geometry",
+       "target": "0/gamma_10gev/simulation"
+      },
+      {
+       "kind": "reads",
+       "source": "0/gamma_10gev/generation",
+       "target": "0/gamma_10gev/simulation"
+      },
       {
        "kind": "reads",
        "source": "0/geometry",
@@ -1412,7 +1500,11 @@
        "target": "0/gamma_10gev/calo.photon",
        "implied": true
       },
-      {"kind": "reads", "source": "0/gamma_10gev/simulation", "target": "0/gamma_10gev/calo.photon"},
+      {
+       "kind": "reads",
+       "source": "0/gamma_10gev/simulation",
+       "target": "0/gamma_10gev/calo.photon"
+      },
       {
        "kind": "reads",
        "source": "0/geometry",
@@ -1438,8 +1530,91 @@
        "parameter": "ecal_cell_size"
       }
      ],
-     "alike": []
-    }
+     "alike": [],
+     "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
+     "samples": {
+      "gamma_10gev": {
+       "title": "10 GeV γ",
+       "generation": {
+        "executor": "gun",
+        "particle": "gamma",
+        "energy": {
+         "value": 10,
+         "unit": "GeV"
+        },
+        "direction": {
+         "distribution": "uniform",
+         "theta": [
+          80,
+          100
+         ],
+         "phi": [
+          0,
+          360
+         ],
+         "unit": "deg"
+        }
+       },
+       "simulation": {
+        "executor": "ddsim",
+        "physics.list": "FTFP_BERT"
+       }
+      }
+     },
+     "measurements": {
+      "calo.photon": {
+       "class": "CaloPhoton",
+       "about": "Compares the direction from the photon's vertex to the center of its shower with the photon's true direction. Photons that convert in the tracker are left out.",
+       "metrics": [
+        {
+         "metric": "ecal_barrel.angular_residual",
+         "unit": "mrad",
+         "about": "Mean angle between the measured and the true direction"
+        },
+        {
+         "metric": "ecal_barrel.fired_cells",
+         "unit": "1",
+         "about": "Mean number of cells per photon with at least the threshold energy"
+        }
+       ],
+       "settings": {
+        "threshold": {
+         "value": 70,
+         "unit": "keV"
+        }
+       },
+       "sha256": null,
+       "helpers": []
+      },
+      "calo.hottest_cell": {
+       "class": "HottestCell",
+       "about": "The share of a photon's energy in the calorimeter that its most energetic cell holds. Photons that miss the calorimeter are left out.",
+       "metrics": [
+        {
+         "metric": "ecal_barrel.hottest_cell_fraction",
+         "unit": "1",
+         "about": "Mean share of the calorimeter energy that is in the hottest cell"
+        }
+       ],
+       "settings": {},
+       "sha256": null,
+       "helpers": []
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "ecal_cell_size",
+      "title": "ECAL cell size",
+      "unit": "mm",
+      "role": "fixed",
+      "level": null,
+      "kind": "number",
+      "values": null,
+      "range": null,
+      "value": null
+     }
+    ]
    },
    "files": [
     "evaluators/calo_photon.py",
@@ -1460,21 +1635,32 @@
      "title": "ECAL cell size",
      "unit": "mm",
      "type": "continuous",
-     "default": {"from": "geometry"},
-     "targets": {"geometry": "ECal_cell_size", "evaluators": {"readout": "cell_size"}}
+     "default": {
+      "from": "geometry"
+     },
+     "targets": {
+      "geometry": "ECal_cell_size",
+      "evaluators": {
+       "readout": "cell_size"
+      }
+     }
     }
    ],
    "samples": [
     {
      "key": "samples/0654151c6b",
      "name": "gamma_50gev",
-     "samples": ["gamma_50gev"],
+     "samples": [
+      "gamma_50gev"
+     ],
      "physics": "FTFP_BERT"
     },
     {
      "key": "samples/449fd09c59",
      "name": "pi0_50gev",
-     "samples": ["pi0_50gev"],
+     "samples": [
+      "pi0_50gev"
+     ],
      "physics": "FTFP_BERT"
     }
    ],
@@ -1485,11 +1671,22 @@
      "evaluator": "evaluators/shower_shape.py:ShowerShape",
      "implementation": "evaluators/shower_shape.py:ShowerShape",
      "required": false,
-     "samples": ["gamma_50gev", "pi0_50gev"],
-     "collections": {"hits": "ECalBarrelCollection"},
+     "samples": [
+      "gamma_50gev",
+      "pi0_50gev"
+     ],
+     "collections": {
+      "hits": "ECalBarrelCollection"
+     },
      "settings": {
-      "threshold": {"value": 70, "unit": "keV"},
-      "radius": {"value": 10, "unit": "mm"},
+      "threshold": {
+       "value": 70,
+       "unit": "keV"
+      },
+      "radius": {
+       "value": 10,
+       "unit": "mm"
+      },
       "low": 0,
       "high": 1,
       "bins": 1000
@@ -1508,9 +1705,14 @@
      "evaluator": "evaluators/separation.py:Separation",
      "implementation": "evaluators/separation.py:Separation",
      "required": false,
-     "samples": ["gamma_50gev", "pi0_50gev"],
+     "samples": [
+      "gamma_50gev",
+      "pi0_50gev"
+     ],
      "collections": {},
-     "settings": {"signal_efficiency": 0.9},
+     "settings": {
+      "signal_efficiency": 0.9
+     },
      "metrics": [
       {
        "name": "background_rejection",
@@ -1522,9 +1724,15 @@
        "unit": "1",
        "about": "Share of the signal events below the cut"
       },
-      {"name": "cut", "unit": "1", "about": "Upper edge of the accepted values"}
+      {
+       "name": "cut",
+       "unit": "1",
+       "about": "Upper edge of the accepted values"
+      }
      ],
-     "upstream": ["calo.shower_shape"]
+     "upstream": [
+      "calo.shower_shape"
+     ]
     },
     {
      "binding": "readout",
@@ -1535,8 +1743,14 @@
      "collections": {},
      "settings": {
       "layers": 40,
-      "radius": {"value": 2150, "unit": "mm"},
-      "length": {"value": 4420, "unit": "mm"}
+      "radius": {
+       "value": 2150,
+       "unit": "mm"
+      },
+      "length": {
+       "value": 4420,
+       "unit": "mm"
+      }
      },
      "metrics": [
       {
@@ -1549,144 +1763,32 @@
     }
    ],
    "map": {
-    "study": {
-     "problem": {
-      "definition": {
-       "schema_version": "k4opt.problem/v1alpha1",
-       "name": "cld-ecal-pi0-rejection",
-       "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
-       "parameters": {
-        "ecal_cell_size": {
-         "title": "ECAL cell size",
-         "type": "continuous",
-         "unit": "mm",
-         "default": "geometry",
-         "targets": {"geometry": "ECal_cell_size", "evaluators": {"readout": "cell_size"}}
-        }
-       },
-       "samples": {
-        "gamma_50gev": {
-         "title": "50 GeV γ",
-         "generation": {
-          "executor": "gun",
-          "momentum": {"value": 50, "unit": "GeV"},
-          "direction": {"distribution": "uniform", "theta": [80, 100], "phi": [0, 360], "unit": "deg"},
-          "particle": "gamma"
-         },
-         "simulation": {"executor": "ddsim", "physics.list": "FTFP_BERT"}
-        },
-        "pi0_50gev": {
-         "title": "50 GeV π⁰",
-         "generation": {
-          "executor": "gun",
-          "momentum": {"value": 50, "unit": "GeV"},
-          "direction": {"distribution": "uniform", "theta": [80, 100], "phi": [0, 360], "unit": "deg"},
-          "particle": "pi0"
-         },
-         "simulation": {"executor": "ddsim", "physics.list": "FTFP_BERT"}
-        }
-       },
-       "evaluators": {
-        "calo.shower_shape": {
-         "implementation": "evaluators/shower_shape.py:ShowerShape",
-         "stage": "simulation",
-         "samples": ["gamma_50gev", "pi0_50gev"],
-         "collections": {"hits": "ECalBarrelCollection"},
-         "settings": {
-          "threshold": {"value": 70, "unit": "keV"},
-          "radius": {"value": 10, "unit": "mm"},
-          "low": 0,
-          "high": 1,
-          "bins": 1000
-         }
-        },
-        "pi0_rejection": {
-         "implementation": "evaluators/separation.py:Separation",
-         "inputs": {
-          "signal": [{"sample": "gamma_50gev", "evaluator": "calo.shower_shape"}],
-          "background": [{"sample": "pi0_50gev", "evaluator": "calo.shower_shape"}]
-         },
-         "settings": {"signal_efficiency": 0.9}
-        },
-        "readout": {
-         "implementation": "evaluators/ecal_channels.py:EcalChannels",
-         "settings": {
-          "layers": 40,
-          "radius": {"value": 2150, "unit": "mm"},
-          "length": {"value": 4420, "unit": "mm"}
-         }
-        }
-       }
-      }
-     },
-     "optimization": {"fixed": {}, "objectives": [], "constraints": [], "parameters": {}},
-     "implementations": {
-      "calo.shower_shape": {
-       "class": "ShowerShape",
-       "metrics": [{"metric": "ecal_barrel.halo_fraction", "unit": "1"}],
-       "description": {
-        "title": "Shower width",
-        "summary": "The share of the energy of each event that lies far from the shower axis, before any reconstruction.",
-        "metrics": {
-         "ecal_barrel.halo_fraction": "Mean share of the energy farther than the radius from the shower axis"
-        }
-       }
-      },
-      "pi0_rejection": {
-       "class": "Separation",
-       "metrics": [
-        {"metric": "background_rejection", "unit": "1"},
-        {"metric": "signal_efficiency", "unit": "1"},
-        {"metric": "cut", "unit": "1"}
-       ],
-       "description": {
-        "title": "Background rejection at a fixed signal efficiency",
-        "summary": "Accepts values of one variable up to a cut: the first bin edge at which enough of the signal events are kept.",
-        "metrics": {
-         "background_rejection": "Share of the background events above the cut",
-         "signal_efficiency": "Share of the signal events below the cut",
-         "cut": "Upper edge of the accepted values"
-        }
-       }
-      },
-      "readout": {
-       "class": "EcalChannels",
-       "metrics": [{"metric": "ecal_barrel.channels", "unit": "1"}],
-       "description": {
-        "title": "Readout channels of a calorimeter barrel",
-        "summary": "An estimate from the settings, not a count of the cells of the geometry.",
-        "metrics": {
-         "ecal_barrel.channels": "Area of a cylinder times the number of layers, divided by the cell area"
-        }
-       }
-      }
-     }
-    },
     "map": {
-     "levels": [{"level": 0, "searches": [], "trials": 1, "replicate": 0}],
+     "levels": [
+      {
+       "level": 0,
+       "searches": [],
+       "trials": 1,
+       "replicate": 0
+      }
+     ],
      "nodes": [
       {
        "id": "parameter:ecal_cell_size",
        "kind": "parameter",
-       "element": "parameter:ecal_cell_size",
        "level": null,
-       "defined": ["problem", "parameters", "ecal_cell_size"],
        "name": "ecal_cell_size"
       },
       {
        "id": "0/geometry",
        "kind": "geometry",
-       "element": "geometry",
        "level": 0,
-       "defined": ["problem", "geometry"],
        "fresh": 0
       },
       {
        "id": "0/gamma_50gev/generation",
        "kind": "stage",
-       "element": "stage:gamma_50gev/generation",
        "level": 0,
-       "defined": ["problem", "samples", "gamma_50gev", "generation"],
        "sample": "gamma_50gev",
        "name": "generation",
        "fresh": null,
@@ -1695,9 +1797,7 @@
       {
        "id": "0/gamma_50gev/simulation",
        "kind": "stage",
-       "element": "stage:gamma_50gev/simulation",
        "level": 0,
-       "defined": ["problem", "samples", "gamma_50gev", "simulation"],
        "sample": "gamma_50gev",
        "name": "simulation",
        "fresh": null
@@ -1705,9 +1805,7 @@
       {
        "id": "0/gamma_50gev/calo.shower_shape",
        "kind": "evaluator",
-       "element": "evaluator:calo.shower_shape@gamma_50gev",
        "level": 0,
-       "defined": ["problem", "evaluators", "calo.shower_shape"],
        "sample": "gamma_50gev",
        "name": "calo.shower_shape",
        "fresh": 0
@@ -1715,9 +1813,7 @@
       {
        "id": "0/pi0_50gev/generation",
        "kind": "stage",
-       "element": "stage:pi0_50gev/generation",
        "level": 0,
-       "defined": ["problem", "samples", "pi0_50gev", "generation"],
        "sample": "pi0_50gev",
        "name": "generation",
        "fresh": null,
@@ -1726,9 +1822,7 @@
       {
        "id": "0/pi0_50gev/simulation",
        "kind": "stage",
-       "element": "stage:pi0_50gev/simulation",
        "level": 0,
-       "defined": ["problem", "samples", "pi0_50gev", "simulation"],
        "sample": "pi0_50gev",
        "name": "simulation",
        "fresh": null
@@ -1736,9 +1830,7 @@
       {
        "id": "0/pi0_50gev/calo.shower_shape",
        "kind": "evaluator",
-       "element": "evaluator:calo.shower_shape@pi0_50gev",
        "level": 0,
-       "defined": ["problem", "evaluators", "calo.shower_shape"],
        "sample": "pi0_50gev",
        "name": "calo.shower_shape",
        "fresh": 0
@@ -1746,25 +1838,29 @@
       {
        "id": "0/pi0_rejection",
        "kind": "evaluator",
-       "element": "evaluator:pi0_rejection",
        "level": 0,
-       "defined": ["problem", "evaluators", "pi0_rejection"],
        "name": "pi0_rejection",
        "fresh": 0
       },
       {
        "id": "0/readout",
        "kind": "evaluator",
-       "element": "evaluator:readout",
        "level": 0,
-       "defined": ["problem", "evaluators", "readout"],
        "name": "readout",
        "fresh": 0
       }
      ],
      "edges": [
-      {"kind": "reads", "source": "0/geometry", "target": "0/gamma_50gev/simulation"},
-      {"kind": "reads", "source": "0/gamma_50gev/generation", "target": "0/gamma_50gev/simulation"},
+      {
+       "kind": "reads",
+       "source": "0/geometry",
+       "target": "0/gamma_50gev/simulation"
+      },
+      {
+       "kind": "reads",
+       "source": "0/gamma_50gev/generation",
+       "target": "0/gamma_50gev/simulation"
+      },
       {
        "kind": "reads",
        "source": "0/geometry",
@@ -1782,8 +1878,16 @@
        "source": "0/gamma_50gev/simulation",
        "target": "0/gamma_50gev/calo.shower_shape"
       },
-      {"kind": "reads", "source": "0/geometry", "target": "0/pi0_50gev/simulation"},
-      {"kind": "reads", "source": "0/pi0_50gev/generation", "target": "0/pi0_50gev/simulation"},
+      {
+       "kind": "reads",
+       "source": "0/geometry",
+       "target": "0/pi0_50gev/simulation"
+      },
+      {
+       "kind": "reads",
+       "source": "0/pi0_50gev/generation",
+       "target": "0/pi0_50gev/simulation"
+      },
       {
        "kind": "reads",
        "source": "0/geometry",
@@ -1801,7 +1905,12 @@
        "source": "0/pi0_50gev/simulation",
        "target": "0/pi0_50gev/calo.shower_shape"
       },
-      {"kind": "reads", "source": "0/geometry", "target": "0/pi0_rejection", "implied": true},
+      {
+       "kind": "reads",
+       "source": "0/geometry",
+       "target": "0/pi0_rejection",
+       "implied": true
+      },
       {
        "kind": "reads",
        "source": "0/gamma_50gev/calo.shower_shape",
@@ -1814,7 +1923,11 @@
        "target": "0/pi0_rejection",
        "role": "background"
       },
-      {"kind": "reads", "source": "0/geometry", "target": "0/readout"},
+      {
+       "kind": "reads",
+       "source": "0/geometry",
+       "target": "0/readout"
+      },
       {
        "kind": "sets",
        "source": "parameter:ecal_cell_size",
@@ -1830,8 +1943,156 @@
        "parameter": "ecal_cell_size"
       }
      ],
-     "alike": []
-    }
+     "alike": [],
+     "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
+     "samples": {
+      "gamma_50gev": {
+       "title": "50 GeV γ",
+       "generation": {
+        "executor": "gun",
+        "momentum": {
+         "value": 50,
+         "unit": "GeV"
+        },
+        "direction": {
+         "distribution": "uniform",
+         "theta": [
+          80,
+          100
+         ],
+         "phi": [
+          0,
+          360
+         ],
+         "unit": "deg"
+        },
+        "particle": "gamma"
+       },
+       "simulation": {
+        "executor": "ddsim",
+        "physics.list": "FTFP_BERT"
+       }
+      },
+      "pi0_50gev": {
+       "title": "50 GeV π⁰",
+       "generation": {
+        "executor": "gun",
+        "momentum": {
+         "value": 50,
+         "unit": "GeV"
+        },
+        "direction": {
+         "distribution": "uniform",
+         "theta": [
+          80,
+          100
+         ],
+         "phi": [
+          0,
+          360
+         ],
+         "unit": "deg"
+        },
+        "particle": "pi0"
+       },
+       "simulation": {
+        "executor": "ddsim",
+        "physics.list": "FTFP_BERT"
+       }
+      }
+     },
+     "measurements": {
+      "calo.shower_shape": {
+       "class": "ShowerShape",
+       "about": "The share of the energy of each event that lies far from the shower axis, before any reconstruction.",
+       "metrics": [
+        {
+         "metric": "ecal_barrel.halo_fraction",
+         "unit": "1",
+         "about": "Mean share of the energy farther than the radius from the shower axis"
+        }
+       ],
+       "settings": {
+        "threshold": {
+         "value": 70,
+         "unit": "keV"
+        },
+        "radius": {
+         "value": 10,
+         "unit": "mm"
+        },
+        "low": 0,
+        "high": 1,
+        "bins": 1000
+       },
+       "sha256": null,
+       "helpers": []
+      },
+      "pi0_rejection": {
+       "class": "Separation",
+       "about": "Accepts values of one variable up to a cut: the first bin edge at which enough of the signal events are kept.",
+       "metrics": [
+        {
+         "metric": "background_rejection",
+         "unit": "1",
+         "about": "Share of the background events above the cut"
+        },
+        {
+         "metric": "signal_efficiency",
+         "unit": "1",
+         "about": "Share of the signal events below the cut"
+        },
+        {
+         "metric": "cut",
+         "unit": "1",
+         "about": "Upper edge of the accepted values"
+        }
+       ],
+       "settings": {
+        "signal_efficiency": 0.9
+       },
+       "sha256": null,
+       "helpers": []
+      },
+      "readout": {
+       "class": "EcalChannels",
+       "about": "An estimate from the settings, not a count of the cells of the geometry.",
+       "metrics": [
+        {
+         "metric": "ecal_barrel.channels",
+         "unit": "1",
+         "about": "Area of a cylinder times the number of layers, divided by the cell area"
+        }
+       ],
+       "settings": {
+        "layers": 40,
+        "radius": {
+         "value": 2150,
+         "unit": "mm"
+        },
+        "length": {
+         "value": 4420,
+         "unit": "mm"
+        }
+       },
+       "sha256": null,
+       "helpers": []
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "ecal_cell_size",
+      "title": "ECAL cell size",
+      "unit": "mm",
+      "role": "fixed",
+      "level": null,
+      "kind": "number",
+      "values": null,
+      "range": null,
+      "value": null
+     }
+    ]
    },
    "files": [
     "evaluators/ecal_channels.py",
@@ -1853,8 +2114,15 @@
      "title": "ECAL cell size",
      "unit": "mm",
      "type": "continuous",
-     "default": {"from": "geometry"},
-     "targets": {"geometry": "ECal_cell_size", "evaluators": {"readout": "cell_size"}}
+     "default": {
+      "from": "geometry"
+     },
+     "targets": {
+      "geometry": "ECal_cell_size",
+      "evaluators": {
+       "readout": "cell_size"
+      }
+     }
     },
     {
      "name": "ecal_mip_threshold",
@@ -1863,7 +2131,12 @@
      "type": "continuous",
      "default": 0.5,
      "targets": {
-      "reconstruction": {"option": "MyDDMarlinPandora_10ns.Parameters[ECalMipThreshold]", "samples": ["pi0_50gev"]}
+      "reconstruction": {
+       "option": "MyDDMarlinPandora_10ns.Parameters[ECalMipThreshold]",
+       "samples": [
+        "pi0_50gev"
+       ]
+      }
      }
     }
    ],
@@ -1871,20 +2144,35 @@
     {
      "key": "samples/449fd09c59",
      "name": "pi0_50gev",
-     "samples": ["pi0_50gev"],
+     "samples": [
+      "pi0_50gev"
+     ],
      "physics": "FTFP_BERT"
     }
    ],
-   "includes": ["parameters/cld/geometry.yaml", "parameters/cld/pandora.yaml", "samples/pi0.yaml"],
+   "includes": [
+    "parameters/cld/geometry.yaml",
+    "parameters/cld/pandora.yaml",
+    "samples/pi0.yaml"
+   ],
    "bindings": [
     {
      "binding": "pi0",
      "evaluator": "evaluators/pfo_pi0.py:PfoPi0",
      "implementation": "evaluators/pfo_pi0.py:PfoPi0",
      "required": false,
-     "samples": ["pi0_50gev"],
-     "collections": {"pfos": "PandoraPFOs"},
-     "settings": {"min_energy": {"value": 1, "unit": "GeV"}},
+     "samples": [
+      "pi0_50gev"
+     ],
+     "collections": {
+      "pfos": "PandoraPFOs"
+     },
+     "settings": {
+      "min_energy": {
+       "value": 1,
+       "unit": "GeV"
+      }
+     },
      "metrics": [
       {
        "name": "pi0.resolved",
@@ -1908,8 +2196,14 @@
      "collections": {},
      "settings": {
       "layers": 40,
-      "radius": {"value": 2150, "unit": "mm"},
-      "length": {"value": 4420, "unit": "mm"}
+      "radius": {
+       "value": 2150,
+       "unit": "mm"
+      },
+      "length": {
+       "value": 4420,
+       "unit": "mm"
+      }
      },
      "metrics": [
       {
@@ -1922,131 +2216,38 @@
     }
    ],
    "map": {
-    "study": {
-     "problem": {
-      "definition": {
-       "schema_version": "k4opt.problem/v1alpha1",
-       "name": "cld-pi0",
-       "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
-       "parameters": {
-        "ecal_cell_size": {
-         "title": "ECAL cell size",
-         "type": "continuous",
-         "unit": "mm",
-         "default": "geometry",
-         "targets": {"geometry": "ECal_cell_size", "evaluators": {"readout": "cell_size"}}
-        },
-        "ecal_mip_threshold": {
-         "title": "Pandora ECAL hit threshold",
-         "type": "continuous",
-         "default": 0.5,
-         "targets": {
-          "reconstruction": {
-           "option": "MyDDMarlinPandora_10ns.Parameters[ECalMipThreshold]",
-           "samples": ["pi0_50gev"]
-          }
-         }
-        }
-       },
-       "samples": {
-        "pi0_50gev": {
-         "title": "50 GeV π⁰",
-         "generation": {
-          "executor": "gun",
-          "particle": "pi0",
-          "momentum": {"value": 50, "unit": "GeV"},
-          "direction": {"distribution": "uniform", "theta": [80, 100], "phi": [0, 360], "unit": "deg"}
-         },
-         "simulation": {"executor": "ddsim", "physics.list": "FTFP_BERT"},
-         "reconstruction": {
-          "executor": "k4run",
-          "directory": "$CLDCONFIG/share/CLDConfig",
-          "options": "CLDReconstruction.py",
-          "geometry": "compactFile",
-          "cms": 240,
-          "truthTracking": true
-         }
-        }
-       },
-       "evaluators": {
-        "pi0": {
-         "implementation": "evaluators/pfo_pi0.py:PfoPi0",
-         "stage": "reconstruction",
-         "samples": ["pi0_50gev"],
-         "collections": {"pfos": "PandoraPFOs"},
-         "settings": {"min_energy": {"value": 1, "unit": "GeV"}}
-        },
-        "readout": {
-         "implementation": "evaluators/ecal_channels.py:EcalChannels",
-         "settings": {
-          "layers": 40,
-          "radius": {"value": 2150, "unit": "mm"},
-          "length": {"value": 4420, "unit": "mm"}
-         }
-        }
-       }
-      }
-     },
-     "optimization": {"fixed": {"ecal_mip_threshold": 0.5}, "objectives": [], "constraints": [], "parameters": {}},
-     "implementations": {
-      "pi0": {
-       "class": "PfoPi0",
-       "metrics": [{"metric": "pi0.resolved", "unit": "1"}, {"metric": "pi0.photons", "unit": "1"}],
-       "description": {
-        "title": "Photons resolved from neutral pions",
-        "summary": "Uses the pions that decayed into two photons, neither converted in the tracker and each of at least the minimum energy.",
-        "metrics": {
-         "pi0.resolved": "Share of these pions with a reconstructed photon for each of the two photons",
-         "pi0.photons": "Mean number of reconstructed photons of at least the minimum energy"
-        }
-       }
-      },
-      "readout": {
-       "class": "EcalChannels",
-       "metrics": [{"metric": "ecal_barrel.channels", "unit": "1"}],
-       "description": {
-        "title": "Readout channels of a calorimeter barrel",
-        "summary": "An estimate from the settings, not a count of the cells of the geometry.",
-        "metrics": {
-         "ecal_barrel.channels": "Area of a cylinder times the number of layers, divided by the cell area"
-        }
-       }
-      }
-     }
-    },
     "map": {
-     "levels": [{"level": 0, "searches": [], "trials": 1, "replicate": 0}],
+     "levels": [
+      {
+       "level": 0,
+       "searches": [],
+       "trials": 1,
+       "replicate": 0
+      }
+     ],
      "nodes": [
       {
        "id": "parameter:ecal_cell_size",
        "kind": "parameter",
-       "element": "parameter:ecal_cell_size",
        "level": null,
-       "defined": ["problem", "parameters", "ecal_cell_size"],
        "name": "ecal_cell_size"
       },
       {
        "id": "parameter:ecal_mip_threshold",
        "kind": "parameter",
-       "element": "parameter:ecal_mip_threshold",
        "level": null,
-       "defined": ["problem", "parameters", "ecal_mip_threshold"],
        "name": "ecal_mip_threshold"
       },
       {
        "id": "0/geometry",
        "kind": "geometry",
-       "element": "geometry",
        "level": 0,
-       "defined": ["problem", "geometry"],
        "fresh": 0
       },
       {
        "id": "0/pi0_50gev/generation",
        "kind": "stage",
-       "element": "stage:pi0_50gev/generation",
        "level": 0,
-       "defined": ["problem", "samples", "pi0_50gev", "generation"],
        "sample": "pi0_50gev",
        "name": "generation",
        "fresh": null,
@@ -2055,9 +2256,7 @@
       {
        "id": "0/pi0_50gev/simulation",
        "kind": "stage",
-       "element": "stage:pi0_50gev/simulation",
        "level": 0,
-       "defined": ["problem", "samples", "pi0_50gev", "simulation"],
        "sample": "pi0_50gev",
        "name": "simulation",
        "fresh": null
@@ -2065,9 +2264,7 @@
       {
        "id": "0/pi0_50gev/reconstruction",
        "kind": "stage",
-       "element": "stage:pi0_50gev/reconstruction",
        "level": 0,
-       "defined": ["problem", "samples", "pi0_50gev", "reconstruction"],
        "sample": "pi0_50gev",
        "name": "reconstruction",
        "fresh": null
@@ -2075,9 +2272,7 @@
       {
        "id": "0/pi0_50gev/pi0",
        "kind": "evaluator",
-       "element": "evaluator:pi0@pi0_50gev",
        "level": 0,
-       "defined": ["problem", "evaluators", "pi0"],
        "sample": "pi0_50gev",
        "name": "pi0",
        "fresh": 0
@@ -2085,24 +2280,39 @@
       {
        "id": "0/readout",
        "kind": "evaluator",
-       "element": "evaluator:readout",
        "level": 0,
-       "defined": ["problem", "evaluators", "readout"],
        "name": "readout",
        "fresh": 0
       }
      ],
      "edges": [
-      {"kind": "reads", "source": "0/geometry", "target": "0/pi0_50gev/simulation"},
-      {"kind": "reads", "source": "0/pi0_50gev/generation", "target": "0/pi0_50gev/simulation"},
+      {
+       "kind": "reads",
+       "source": "0/geometry",
+       "target": "0/pi0_50gev/simulation"
+      },
+      {
+       "kind": "reads",
+       "source": "0/pi0_50gev/generation",
+       "target": "0/pi0_50gev/simulation"
+      },
       {
        "kind": "reads",
        "source": "0/geometry",
        "target": "0/pi0_50gev/reconstruction",
        "implied": true
       },
-      {"kind": "reads", "source": "0/pi0_50gev/simulation", "target": "0/pi0_50gev/reconstruction"},
-      {"kind": "reads", "source": "0/geometry", "target": "0/pi0_50gev/pi0", "implied": true},
+      {
+       "kind": "reads",
+       "source": "0/pi0_50gev/simulation",
+       "target": "0/pi0_50gev/reconstruction"
+      },
+      {
+       "kind": "reads",
+       "source": "0/geometry",
+       "target": "0/pi0_50gev/pi0",
+       "implied": true
+      },
       {
        "kind": "reads",
        "source": "0/pi0_50gev/generation",
@@ -2115,8 +2325,16 @@
        "target": "0/pi0_50gev/pi0",
        "implied": true
       },
-      {"kind": "reads", "source": "0/pi0_50gev/reconstruction", "target": "0/pi0_50gev/pi0"},
-      {"kind": "reads", "source": "0/geometry", "target": "0/readout"},
+      {
+       "kind": "reads",
+       "source": "0/pi0_50gev/reconstruction",
+       "target": "0/pi0_50gev/pi0"
+      },
+      {
+       "kind": "reads",
+       "source": "0/geometry",
+       "target": "0/readout"
+      },
       {
        "kind": "sets",
        "source": "parameter:ecal_cell_size",
@@ -2139,8 +2357,120 @@
        "parameter": "ecal_mip_threshold"
       }
      ],
-     "alike": []
-    }
+     "alike": [],
+     "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
+     "samples": {
+      "pi0_50gev": {
+       "title": "50 GeV π⁰",
+       "generation": {
+        "executor": "gun",
+        "particle": "pi0",
+        "momentum": {
+         "value": 50,
+         "unit": "GeV"
+        },
+        "direction": {
+         "distribution": "uniform",
+         "theta": [
+          80,
+          100
+         ],
+         "phi": [
+          0,
+          360
+         ],
+         "unit": "deg"
+        }
+       },
+       "simulation": {
+        "executor": "ddsim",
+        "physics.list": "FTFP_BERT"
+       },
+       "reconstruction": {
+        "executor": "k4run",
+        "directory": "$CLDCONFIG/share/CLDConfig",
+        "options": "CLDReconstruction.py",
+        "geometry": "compactFile",
+        "cms": 240,
+        "truthTracking": true
+       }
+      }
+     },
+     "measurements": {
+      "pi0": {
+       "class": "PfoPi0",
+       "about": "Uses the pions that decayed into two photons, neither converted in the tracker and each of at least the minimum energy.",
+       "metrics": [
+        {
+         "metric": "pi0.resolved",
+         "unit": "1",
+         "about": "Share of these pions with a reconstructed photon for each of the two photons"
+        },
+        {
+         "metric": "pi0.photons",
+         "unit": "1",
+         "about": "Mean number of reconstructed photons of at least the minimum energy"
+        }
+       ],
+       "settings": {
+        "min_energy": {
+         "value": 1,
+         "unit": "GeV"
+        }
+       },
+       "sha256": null,
+       "helpers": []
+      },
+      "readout": {
+       "class": "EcalChannels",
+       "about": "An estimate from the settings, not a count of the cells of the geometry.",
+       "metrics": [
+        {
+         "metric": "ecal_barrel.channels",
+         "unit": "1",
+         "about": "Area of a cylinder times the number of layers, divided by the cell area"
+        }
+       ],
+       "settings": {
+        "layers": 40,
+        "radius": {
+         "value": 2150,
+         "unit": "mm"
+        },
+        "length": {
+         "value": 4420,
+         "unit": "mm"
+        }
+       },
+       "sha256": null,
+       "helpers": []
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "ecal_cell_size",
+      "title": "ECAL cell size",
+      "unit": "mm",
+      "role": "fixed",
+      "level": null,
+      "kind": "number",
+      "values": null,
+      "range": null,
+      "value": null
+     },
+     {
+      "name": "ecal_mip_threshold",
+      "title": "Pandora ECAL hit threshold",
+      "unit": null,
+      "role": "fixed",
+      "level": null,
+      "kind": "number",
+      "values": null,
+      "range": null,
+      "value": 0.5
+     }
+    ]
    },
    "files": [
     "evaluators/ecal_channels.py",
@@ -2157,13 +2487,51 @@
    "key": "samples/221a2b34da",
    "title": "Photons, 10 GeV",
    "about": "θ 80–100°",
-   "particles": ["gamma"],
+   "particles": [
+    "gamma"
+   ],
    "settings": [
-    {"name": "particle", "unit": null, "values": ["gamma"]},
-    {"name": "energy", "unit": "GeV", "values": [10]},
-    {"name": "theta", "unit": "deg", "values": [[80, 100]]},
-    {"name": "phi", "unit": "deg", "values": [[0, 360]]},
-    {"name": "distribution", "unit": null, "values": ["uniform"]}
+    {
+     "name": "particle",
+     "unit": null,
+     "values": [
+      "gamma"
+     ]
+    },
+    {
+     "name": "energy",
+     "unit": "GeV",
+     "values": [
+      10
+     ]
+    },
+    {
+     "name": "theta",
+     "unit": "deg",
+     "values": [
+      [
+       80,
+       100
+      ]
+     ]
+    },
+    {
+     "name": "phi",
+     "unit": "deg",
+     "values": [
+      [
+       0,
+       360
+      ]
+     ]
+    },
+    {
+     "name": "distribution",
+     "unit": null,
+     "values": [
+      "uniform"
+     ]
+    }
    ],
    "yaml": "samples:\n  gamma_10gev:\n    title: 10 GeV γ\n    generation:\n      particle: gamma\n      energy: {value: 10, unit: GeV}\n      direction: {distribution: uniform, theta: [80, 100], phi: [0, 360], unit: deg}\n    simulation:\n      physics.list: FTFP_BERT\n",
    "added": "2026-12-05"
@@ -2172,13 +2540,51 @@
    "key": "samples/0654151c6b",
    "title": "Photons, 50 GeV",
    "about": "θ 80–100°",
-   "particles": ["gamma"],
+   "particles": [
+    "gamma"
+   ],
    "settings": [
-    {"name": "particle", "unit": null, "values": ["gamma"]},
-    {"name": "momentum", "unit": "GeV", "values": [50]},
-    {"name": "theta", "unit": "deg", "values": [[80, 100]]},
-    {"name": "phi", "unit": "deg", "values": [[0, 360]]},
-    {"name": "distribution", "unit": null, "values": ["uniform"]}
+    {
+     "name": "particle",
+     "unit": null,
+     "values": [
+      "gamma"
+     ]
+    },
+    {
+     "name": "momentum",
+     "unit": "GeV",
+     "values": [
+      50
+     ]
+    },
+    {
+     "name": "theta",
+     "unit": "deg",
+     "values": [
+      [
+       80,
+       100
+      ]
+     ]
+    },
+    {
+     "name": "phi",
+     "unit": "deg",
+     "values": [
+      [
+       0,
+       360
+      ]
+     ]
+    },
+    {
+     "name": "distribution",
+     "unit": null,
+     "values": [
+      "uniform"
+     ]
+    }
    ],
    "yaml": "samples:\n  gamma_50gev:\n    title: 50 GeV γ\n    generation:\n      momentum: {value: 50, unit: GeV}\n      direction: {distribution: uniform, theta: [80, 100], phi: [0, 360], unit: deg}\n      particle: gamma\n    simulation:\n      physics.list: FTFP_BERT\n",
    "added": "2026-12-05"
@@ -2187,13 +2593,51 @@
    "key": "samples/449fd09c59",
    "title": "Neutral pions, 50 GeV",
    "about": "θ 80–100°",
-   "particles": ["pi0"],
+   "particles": [
+    "pi0"
+   ],
    "settings": [
-    {"name": "particle", "unit": null, "values": ["pi0"]},
-    {"name": "momentum", "unit": "GeV", "values": [50]},
-    {"name": "theta", "unit": "deg", "values": [[80, 100]]},
-    {"name": "phi", "unit": "deg", "values": [[0, 360]]},
-    {"name": "distribution", "unit": null, "values": ["uniform"]}
+    {
+     "name": "particle",
+     "unit": null,
+     "values": [
+      "pi0"
+     ]
+    },
+    {
+     "name": "momentum",
+     "unit": "GeV",
+     "values": [
+      50
+     ]
+    },
+    {
+     "name": "theta",
+     "unit": "deg",
+     "values": [
+      [
+       80,
+       100
+      ]
+     ]
+    },
+    {
+     "name": "phi",
+     "unit": "deg",
+     "values": [
+      [
+       0,
+       360
+      ]
+     ]
+    },
+    {
+     "name": "distribution",
+     "unit": null,
+     "values": [
+      "uniform"
+     ]
+    }
    ],
    "yaml": "samples:\n  pi0_50gev:\n    title: 50 GeV π⁰\n    generation:\n      momentum: {value: 50, unit: GeV}\n      direction: {distribution: uniform, theta: [80, 100], phi: [0, 360], unit: deg}\n      particle: pi0\n    simulation:\n      physics.list: FTFP_BERT\n",
    "added": "2026-12-05"
@@ -2212,7 +2656,13 @@
    "applies": null,
    "required": false,
    "stage": "simulation",
-   "given": [{"name": "events", "stage": "simulation", "about": null}],
+   "given": [
+    {
+     "name": "events",
+     "stage": "simulation",
+     "about": null
+    }
+   ],
    "collections": [
     {
      "name": "hits",
@@ -2235,7 +2685,9 @@
      "name": "threshold",
      "type": "float",
      "unit": "GeV",
-     "limits": {"min": 0},
+     "limits": {
+      "min": 0
+     },
      "required": true,
      "about": "Energy above which a cell fires"
     }
@@ -2258,75 +2710,32 @@
    "artifacts": [],
    "name": "calo_photon",
    "map": {
-    "study": {
-     "problem": {
-      "definition": {
-       "schema_version": "k4opt.problem/v1alpha1",
-       "name": "yours",
-       "geometry": "Your detector",
-       "parameters": {
-        "yours": {"title": "Your parameters", "type": "continuous", "targets": {"geometry": "yours"}}
-       },
-       "samples": {
-        "yours": {
-         "title": "Your samples",
-         "generation": {"file": "yours"},
-         "simulation": {"executor": "ddsim"}
-        }
-       },
-       "evaluators": {
-        "calo_photon": {
-         "implementation": "evaluators/calo_photon.py:CaloPhoton",
-         "stage": "simulation",
-         "samples": ["yours"]
-        }
-       }
-      }
-     },
-     "optimization": {"fixed": {}, "objectives": [], "constraints": [], "parameters": {}},
-     "implementations": {
-      "calo_photon": {
-       "class": "CaloPhoton",
-       "metrics": [
-        {"metric": "ecal_barrel.angular_residual", "unit": "mrad"},
-        {"metric": "ecal_barrel.fired_cells", "unit": "1"}
-       ],
-       "description": {
-        "title": "Photon direction from the calorimeter",
-        "summary": "Compares the direction from the photon's vertex to the center of its shower with the photon's true direction. Photons that convert in the tracker are left out.",
-        "metrics": {
-         "ecal_barrel.angular_residual": "Mean angle between the measured and the true direction",
-         "ecal_barrel.fired_cells": "Mean number of cells per photon with at least the threshold energy"
-        }
-       }
-      }
-     }
-    },
     "map": {
-     "levels": [{"level": 0, "searches": [], "trials": 1, "replicate": 0}],
+     "levels": [
+      {
+       "level": 0,
+       "searches": [],
+       "trials": 1,
+       "replicate": 0
+      }
+     ],
      "nodes": [
       {
        "id": "parameter:yours",
        "kind": "parameter",
-       "element": "parameter:yours",
        "level": null,
-       "defined": ["problem", "parameters", "yours"],
        "name": "yours"
       },
       {
        "id": "0/geometry",
        "kind": "geometry",
-       "element": "geometry",
        "level": 0,
-       "defined": ["problem", "geometry"],
        "fresh": 0
       },
       {
        "id": "0/yours/generation",
        "kind": "stage",
-       "element": "stage:yours/generation",
        "level": 0,
-       "defined": ["problem", "samples", "yours", "generation"],
        "sample": "yours",
        "name": "generation",
        "given": "file",
@@ -2335,9 +2744,7 @@
       {
        "id": "0/yours/simulation",
        "kind": "stage",
-       "element": "stage:yours/simulation",
        "level": 0,
-       "defined": ["problem", "samples", "yours", "simulation"],
        "sample": "yours",
        "name": "simulation",
        "fresh": null
@@ -2345,25 +2752,40 @@
       {
        "id": "0/yours/calo_photon",
        "kind": "evaluator",
-       "element": "evaluator:calo_photon@yours",
        "level": 0,
-       "defined": ["problem", "evaluators", "calo_photon"],
        "sample": "yours",
        "name": "calo_photon",
        "fresh": 0
       }
      ],
      "edges": [
-      {"kind": "reads", "source": "0/geometry", "target": "0/yours/simulation"},
-      {"kind": "reads", "source": "0/yours/generation", "target": "0/yours/simulation"},
-      {"kind": "reads", "source": "0/geometry", "target": "0/yours/calo_photon", "implied": true},
+      {
+       "kind": "reads",
+       "source": "0/geometry",
+       "target": "0/yours/simulation"
+      },
+      {
+       "kind": "reads",
+       "source": "0/yours/generation",
+       "target": "0/yours/simulation"
+      },
+      {
+       "kind": "reads",
+       "source": "0/geometry",
+       "target": "0/yours/calo_photon",
+       "implied": true
+      },
       {
        "kind": "reads",
        "source": "0/yours/generation",
        "target": "0/yours/calo_photon",
        "implied": true
       },
-      {"kind": "reads", "source": "0/yours/simulation", "target": "0/yours/calo_photon"},
+      {
+       "kind": "reads",
+       "source": "0/yours/simulation",
+       "target": "0/yours/calo_photon"
+      },
       {
        "kind": "sets",
        "source": "parameter:yours",
@@ -2372,8 +2794,55 @@
        "parameter": "yours"
       }
      ],
-     "alike": []
-    }
+     "alike": [],
+     "geometry": "Your detector",
+     "samples": {
+      "yours": {
+       "title": "Your samples",
+       "generation": {
+        "file": "yours"
+       },
+       "simulation": {
+        "executor": "ddsim"
+       }
+      }
+     },
+     "measurements": {
+      "calo_photon": {
+       "class": "CaloPhoton",
+       "about": "Compares the direction from the photon's vertex to the center of its shower with the photon's true direction. Photons that convert in the tracker are left out.",
+       "metrics": [
+        {
+         "metric": "ecal_barrel.angular_residual",
+         "unit": "mrad",
+         "about": "Mean angle between the measured and the true direction"
+        },
+        {
+         "metric": "ecal_barrel.fired_cells",
+         "unit": "1",
+         "about": "Mean number of cells per photon with at least the threshold energy"
+        }
+       ],
+       "settings": {},
+       "sha256": null,
+       "helpers": []
+      }
+     },
+     "sketch": true
+    },
+    "parameters": [
+     {
+      "name": "yours",
+      "title": "Your parameters",
+      "unit": null,
+      "role": "fixed",
+      "level": null,
+      "kind": "number",
+      "values": null,
+      "range": null,
+      "value": null
+     }
+    ]
    },
    "added": "2026-12-05"
   },
@@ -2397,7 +2866,9 @@
      "name": "layers",
      "type": "int",
      "unit": null,
-     "limits": {"min": 1},
+     "limits": {
+      "min": 1
+     },
      "required": true,
      "about": "Number of layers"
     },
@@ -2405,7 +2876,9 @@
      "name": "radius",
      "type": "float",
      "unit": "mm",
-     "limits": {"above": 0},
+     "limits": {
+      "above": 0
+     },
      "required": true,
      "about": "Mean radius of the barrel"
     },
@@ -2413,7 +2886,9 @@
      "name": "length",
      "type": "float",
      "unit": "mm",
-     "limits": {"above": 0},
+     "limits": {
+      "above": 0
+     },
      "required": true,
      "about": "Length of the barrel"
     },
@@ -2421,7 +2896,9 @@
      "name": "cell_size",
      "type": "float",
      "unit": "mm",
-     "limits": {"above": 0},
+     "limits": {
+      "above": 0
+     },
      "required": true,
      "about": "Side of a square cell"
     }
@@ -2439,65 +2916,42 @@
    "artifacts": [],
    "name": "ecal_channels",
    "map": {
-    "study": {
-     "problem": {
-      "definition": {
-       "schema_version": "k4opt.problem/v1alpha1",
-       "name": "yours",
-       "geometry": "Your detector",
-       "parameters": {
-        "yours": {"title": "Your parameters", "type": "continuous", "targets": {"geometry": "yours"}}
-       },
-       "samples": {},
-       "evaluators": {"ecal_channels": {"implementation": "evaluators/ecal_channels.py:EcalChannels"}}
-      }
-     },
-     "optimization": {"fixed": {}, "objectives": [], "constraints": [], "parameters": {}},
-     "implementations": {
-      "ecal_channels": {
-       "class": "EcalChannels",
-       "metrics": [{"metric": "ecal_barrel.channels", "unit": "1"}],
-       "description": {
-        "title": "Readout channels of a calorimeter barrel",
-        "summary": "An estimate from the settings, not a count of the cells of the geometry.",
-        "metrics": {
-         "ecal_barrel.channels": "Area of a cylinder times the number of layers, divided by the cell area"
-        }
-       }
-      }
-     }
-    },
     "map": {
-     "levels": [{"level": 0, "searches": [], "trials": 1, "replicate": 0}],
+     "levels": [
+      {
+       "level": 0,
+       "searches": [],
+       "trials": 1,
+       "replicate": 0
+      }
+     ],
      "nodes": [
       {
        "id": "parameter:yours",
        "kind": "parameter",
-       "element": "parameter:yours",
        "level": null,
-       "defined": ["problem", "parameters", "yours"],
        "name": "yours"
       },
       {
        "id": "0/geometry",
        "kind": "geometry",
-       "element": "geometry",
        "level": 0,
-       "defined": ["problem", "geometry"],
        "fresh": 0
       },
       {
        "id": "0/ecal_channels",
        "kind": "evaluator",
-       "element": "evaluator:ecal_channels",
        "level": 0,
-       "defined": ["problem", "evaluators", "ecal_channels"],
        "name": "ecal_channels",
        "fresh": 0
       }
      ],
      "edges": [
-      {"kind": "reads", "source": "0/geometry", "target": "0/ecal_channels"},
+      {
+       "kind": "reads",
+       "source": "0/geometry",
+       "target": "0/ecal_channels"
+      },
       {
        "kind": "sets",
        "source": "parameter:yours",
@@ -2506,8 +2960,40 @@
        "parameter": "yours"
       }
      ],
-     "alike": []
-    }
+     "alike": [],
+     "geometry": "Your detector",
+     "samples": {},
+     "measurements": {
+      "ecal_channels": {
+       "class": "EcalChannels",
+       "about": "An estimate from the settings, not a count of the cells of the geometry.",
+       "metrics": [
+        {
+         "metric": "ecal_barrel.channels",
+         "unit": "1",
+         "about": "Area of a cylinder times the number of layers, divided by the cell area"
+        }
+       ],
+       "settings": {},
+       "sha256": null,
+       "helpers": []
+      }
+     },
+     "sketch": true
+    },
+    "parameters": [
+     {
+      "name": "yours",
+      "title": "Your parameters",
+      "unit": null,
+      "role": "fixed",
+      "level": null,
+      "kind": "number",
+      "values": null,
+      "range": null,
+      "value": null
+     }
+    ]
    },
    "added": "2026-12-05"
   },
@@ -2523,7 +3009,13 @@
    "applies": null,
    "required": false,
    "stage": "simulation",
-   "given": [{"name": "events", "stage": "simulation", "about": null}],
+   "given": [
+    {
+     "name": "events",
+     "stage": "simulation",
+     "about": null
+    }
+   ],
    "collections": [
     {
      "name": "hits",
@@ -2548,71 +3040,32 @@
    "artifacts": [],
    "name": "hottest_cell",
    "map": {
-    "study": {
-     "problem": {
-      "definition": {
-       "schema_version": "k4opt.problem/v1alpha1",
-       "name": "yours",
-       "geometry": "Your detector",
-       "parameters": {
-        "yours": {"title": "Your parameters", "type": "continuous", "targets": {"geometry": "yours"}}
-       },
-       "samples": {
-        "yours": {
-         "title": "Your samples",
-         "generation": {"file": "yours"},
-         "simulation": {"executor": "ddsim"}
-        }
-       },
-       "evaluators": {
-        "hottest_cell": {
-         "implementation": "evaluators/hottest_cell.py:HottestCell",
-         "stage": "simulation",
-         "samples": ["yours"]
-        }
-       }
-      }
-     },
-     "optimization": {"fixed": {}, "objectives": [], "constraints": [], "parameters": {}},
-     "implementations": {
-      "hottest_cell": {
-       "class": "HottestCell",
-       "metrics": [{"metric": "ecal_barrel.hottest_cell_fraction", "unit": "1"}],
-       "description": {
-        "title": "Energy of the hottest cell",
-        "summary": "The share of a photon's energy in the calorimeter that its most energetic cell holds. Photons that miss the calorimeter are left out.",
-        "metrics": {
-         "ecal_barrel.hottest_cell_fraction": "Mean share of the calorimeter energy that is in the hottest cell"
-        }
-       }
-      }
-     }
-    },
     "map": {
-     "levels": [{"level": 0, "searches": [], "trials": 1, "replicate": 0}],
+     "levels": [
+      {
+       "level": 0,
+       "searches": [],
+       "trials": 1,
+       "replicate": 0
+      }
+     ],
      "nodes": [
       {
        "id": "parameter:yours",
        "kind": "parameter",
-       "element": "parameter:yours",
        "level": null,
-       "defined": ["problem", "parameters", "yours"],
        "name": "yours"
       },
       {
        "id": "0/geometry",
        "kind": "geometry",
-       "element": "geometry",
        "level": 0,
-       "defined": ["problem", "geometry"],
        "fresh": 0
       },
       {
        "id": "0/yours/generation",
        "kind": "stage",
-       "element": "stage:yours/generation",
        "level": 0,
-       "defined": ["problem", "samples", "yours", "generation"],
        "sample": "yours",
        "name": "generation",
        "given": "file",
@@ -2621,9 +3074,7 @@
       {
        "id": "0/yours/simulation",
        "kind": "stage",
-       "element": "stage:yours/simulation",
        "level": 0,
-       "defined": ["problem", "samples", "yours", "simulation"],
        "sample": "yours",
        "name": "simulation",
        "fresh": null
@@ -2631,25 +3082,40 @@
       {
        "id": "0/yours/hottest_cell",
        "kind": "evaluator",
-       "element": "evaluator:hottest_cell@yours",
        "level": 0,
-       "defined": ["problem", "evaluators", "hottest_cell"],
        "sample": "yours",
        "name": "hottest_cell",
        "fresh": 0
       }
      ],
      "edges": [
-      {"kind": "reads", "source": "0/geometry", "target": "0/yours/simulation"},
-      {"kind": "reads", "source": "0/yours/generation", "target": "0/yours/simulation"},
-      {"kind": "reads", "source": "0/geometry", "target": "0/yours/hottest_cell", "implied": true},
+      {
+       "kind": "reads",
+       "source": "0/geometry",
+       "target": "0/yours/simulation"
+      },
+      {
+       "kind": "reads",
+       "source": "0/yours/generation",
+       "target": "0/yours/simulation"
+      },
+      {
+       "kind": "reads",
+       "source": "0/geometry",
+       "target": "0/yours/hottest_cell",
+       "implied": true
+      },
       {
        "kind": "reads",
        "source": "0/yours/generation",
        "target": "0/yours/hottest_cell",
        "implied": true
       },
-      {"kind": "reads", "source": "0/yours/simulation", "target": "0/yours/hottest_cell"},
+      {
+       "kind": "reads",
+       "source": "0/yours/simulation",
+       "target": "0/yours/hottest_cell"
+      },
       {
        "kind": "sets",
        "source": "parameter:yours",
@@ -2658,8 +3124,50 @@
        "parameter": "yours"
       }
      ],
-     "alike": []
-    }
+     "alike": [],
+     "geometry": "Your detector",
+     "samples": {
+      "yours": {
+       "title": "Your samples",
+       "generation": {
+        "file": "yours"
+       },
+       "simulation": {
+        "executor": "ddsim"
+       }
+      }
+     },
+     "measurements": {
+      "hottest_cell": {
+       "class": "HottestCell",
+       "about": "The share of a photon's energy in the calorimeter that its most energetic cell holds. Photons that miss the calorimeter are left out.",
+       "metrics": [
+        {
+         "metric": "ecal_barrel.hottest_cell_fraction",
+         "unit": "1",
+         "about": "Mean share of the calorimeter energy that is in the hottest cell"
+        }
+       ],
+       "settings": {},
+       "sha256": null,
+       "helpers": []
+      }
+     },
+     "sketch": true
+    },
+    "parameters": [
+     {
+      "name": "yours",
+      "title": "Your parameters",
+      "unit": null,
+      "role": "fixed",
+      "level": null,
+      "kind": "number",
+      "values": null,
+      "range": null,
+      "value": null
+     }
+    ]
    },
    "added": "2026-12-05"
   },
@@ -2675,7 +3183,13 @@
    "applies": null,
    "required": false,
    "stage": "reconstruction",
-   "given": [{"name": "events", "stage": "reconstruction", "about": null}],
+   "given": [
+    {
+     "name": "events",
+     "stage": "reconstruction",
+     "about": null
+    }
+   ],
    "collections": [
     {
      "name": "pfos",
@@ -2705,7 +3219,9 @@
      "name": "min_energy",
      "type": "float",
      "unit": "GeV",
-     "limits": {"min": 0},
+     "limits": {
+      "min": 0
+     },
      "required": true,
      "about": "Photons below this energy are left out"
     }
@@ -2728,73 +3244,32 @@
    "artifacts": [],
    "name": "pfo_pi0",
    "map": {
-    "study": {
-     "problem": {
-      "definition": {
-       "schema_version": "k4opt.problem/v1alpha1",
-       "name": "yours",
-       "geometry": "Your detector",
-       "parameters": {
-        "yours": {"title": "Your parameters", "type": "continuous", "targets": {"geometry": "yours"}}
-       },
-       "samples": {
-        "yours": {
-         "title": "Your samples",
-         "generation": {"file": "yours"},
-         "simulation": {"executor": "ddsim"},
-         "reconstruction": {"executor": "k4run", "options": "yours"}
-        }
-       },
-       "evaluators": {
-        "pfo_pi0": {
-         "implementation": "evaluators/pfo_pi0.py:PfoPi0",
-         "stage": "reconstruction",
-         "samples": ["yours"]
-        }
-       }
-      }
-     },
-     "optimization": {"fixed": {}, "objectives": [], "constraints": [], "parameters": {}},
-     "implementations": {
-      "pfo_pi0": {
-       "class": "PfoPi0",
-       "metrics": [{"metric": "pi0.resolved", "unit": "1"}, {"metric": "pi0.photons", "unit": "1"}],
-       "description": {
-        "title": "Photons resolved from neutral pions",
-        "summary": "Uses the pions that decayed into two photons, neither converted in the tracker and each of at least the minimum energy.",
-        "metrics": {
-         "pi0.resolved": "Share of these pions with a reconstructed photon for each of the two photons",
-         "pi0.photons": "Mean number of reconstructed photons of at least the minimum energy"
-        }
-       }
-      }
-     }
-    },
     "map": {
-     "levels": [{"level": 0, "searches": [], "trials": 1, "replicate": 0}],
+     "levels": [
+      {
+       "level": 0,
+       "searches": [],
+       "trials": 1,
+       "replicate": 0
+      }
+     ],
      "nodes": [
       {
        "id": "parameter:yours",
        "kind": "parameter",
-       "element": "parameter:yours",
        "level": null,
-       "defined": ["problem", "parameters", "yours"],
        "name": "yours"
       },
       {
        "id": "0/geometry",
        "kind": "geometry",
-       "element": "geometry",
        "level": 0,
-       "defined": ["problem", "geometry"],
        "fresh": 0
       },
       {
        "id": "0/yours/generation",
        "kind": "stage",
-       "element": "stage:yours/generation",
        "level": 0,
-       "defined": ["problem", "samples", "yours", "generation"],
        "sample": "yours",
        "name": "generation",
        "given": "file",
@@ -2803,9 +3278,7 @@
       {
        "id": "0/yours/simulation",
        "kind": "stage",
-       "element": "stage:yours/simulation",
        "level": 0,
-       "defined": ["problem", "samples", "yours", "simulation"],
        "sample": "yours",
        "name": "simulation",
        "fresh": null
@@ -2813,9 +3286,7 @@
       {
        "id": "0/yours/reconstruction",
        "kind": "stage",
-       "element": "stage:yours/reconstruction",
        "level": 0,
-       "defined": ["problem", "samples", "yours", "reconstruction"],
        "sample": "yours",
        "name": "reconstruction",
        "fresh": null
@@ -2823,20 +3294,40 @@
       {
        "id": "0/yours/pfo_pi0",
        "kind": "evaluator",
-       "element": "evaluator:pfo_pi0@yours",
        "level": 0,
-       "defined": ["problem", "evaluators", "pfo_pi0"],
        "sample": "yours",
        "name": "pfo_pi0",
        "fresh": 0
       }
      ],
      "edges": [
-      {"kind": "reads", "source": "0/geometry", "target": "0/yours/simulation"},
-      {"kind": "reads", "source": "0/yours/generation", "target": "0/yours/simulation"},
-      {"kind": "reads", "source": "0/geometry", "target": "0/yours/reconstruction", "implied": true},
-      {"kind": "reads", "source": "0/yours/simulation", "target": "0/yours/reconstruction"},
-      {"kind": "reads", "source": "0/geometry", "target": "0/yours/pfo_pi0", "implied": true},
+      {
+       "kind": "reads",
+       "source": "0/geometry",
+       "target": "0/yours/simulation"
+      },
+      {
+       "kind": "reads",
+       "source": "0/yours/generation",
+       "target": "0/yours/simulation"
+      },
+      {
+       "kind": "reads",
+       "source": "0/geometry",
+       "target": "0/yours/reconstruction",
+       "implied": true
+      },
+      {
+       "kind": "reads",
+       "source": "0/yours/simulation",
+       "target": "0/yours/reconstruction"
+      },
+      {
+       "kind": "reads",
+       "source": "0/geometry",
+       "target": "0/yours/pfo_pi0",
+       "implied": true
+      },
       {
        "kind": "reads",
        "source": "0/yours/generation",
@@ -2849,7 +3340,11 @@
        "target": "0/yours/pfo_pi0",
        "implied": true
       },
-      {"kind": "reads", "source": "0/yours/reconstruction", "target": "0/yours/pfo_pi0"},
+      {
+       "kind": "reads",
+       "source": "0/yours/reconstruction",
+       "target": "0/yours/pfo_pi0"
+      },
       {
        "kind": "sets",
        "source": "parameter:yours",
@@ -2858,8 +3353,59 @@
        "parameter": "yours"
       }
      ],
-     "alike": []
-    }
+     "alike": [],
+     "geometry": "Your detector",
+     "samples": {
+      "yours": {
+       "title": "Your samples",
+       "generation": {
+        "file": "yours"
+       },
+       "simulation": {
+        "executor": "ddsim"
+       },
+       "reconstruction": {
+        "executor": "k4run",
+        "options": "yours"
+       }
+      }
+     },
+     "measurements": {
+      "pfo_pi0": {
+       "class": "PfoPi0",
+       "about": "Uses the pions that decayed into two photons, neither converted in the tracker and each of at least the minimum energy.",
+       "metrics": [
+        {
+         "metric": "pi0.resolved",
+         "unit": "1",
+         "about": "Share of these pions with a reconstructed photon for each of the two photons"
+        },
+        {
+         "metric": "pi0.photons",
+         "unit": "1",
+         "about": "Mean number of reconstructed photons of at least the minimum energy"
+        }
+       ],
+       "settings": {},
+       "sha256": null,
+       "helpers": []
+      }
+     },
+     "sketch": true
+    },
+    "parameters": [
+     {
+      "name": "yours",
+      "title": "Your parameters",
+      "unit": null,
+      "role": "fixed",
+      "level": null,
+      "kind": "number",
+      "values": null,
+      "range": null,
+      "value": null
+     }
+    ]
    },
    "added": "2026-12-05"
   },
@@ -2883,7 +3429,9 @@
      "many": false,
      "stage": null,
      "metrics": [],
-     "artifacts": ["histogram"],
+     "artifacts": [
+      "histogram"
+     ],
      "about": "The sample to keep",
      "evaluator": "evaluators/shower_shape.py:ShowerShape"
     },
@@ -2892,7 +3440,9 @@
      "many": false,
      "stage": null,
      "metrics": [],
-     "artifacts": ["histogram"],
+     "artifacts": [
+      "histogram"
+     ],
      "about": "The sample to reject",
      "evaluator": "evaluators/shower_shape.py:ShowerShape"
     }
@@ -2902,7 +3452,10 @@
      "name": "signal_efficiency",
      "type": "float",
      "unit": null,
-     "limits": {"above": 0, "max": 1},
+     "limits": {
+      "above": 0,
+      "max": 1
+     },
      "required": true,
      "about": "Share of the signal to keep, 0 to 1"
     }
@@ -2913,8 +3466,16 @@
      "unit": "1",
      "about": "Share of the background events above the cut"
     },
-    {"name": "signal_efficiency", "unit": "1", "about": "Share of the signal events below the cut"},
-    {"name": "cut", "unit": "1", "about": "Upper edge of the accepted values"}
+    {
+     "name": "signal_efficiency",
+     "unit": "1",
+     "about": "Share of the signal events below the cut"
+    },
+    {
+     "name": "cut",
+     "unit": "1",
+     "about": "Upper edge of the accepted values"
+    }
    ],
    "namesMetrics": false,
    "metricPatterns": [],
@@ -2922,100 +3483,32 @@
    "artifacts": [],
    "name": "separation",
    "map": {
-    "study": {
-     "problem": {
-      "definition": {
-       "schema_version": "k4opt.problem/v1alpha1",
-       "name": "yours",
-       "geometry": "Your detector",
-       "parameters": {
-        "yours": {"title": "Your parameters", "type": "continuous", "targets": {"geometry": "yours"}}
-       },
-       "samples": {
-        "signal": {
-         "title": "Your signal sample",
-         "generation": {"file": "yours"},
-         "simulation": {"executor": "ddsim"}
-        },
-        "background": {
-         "title": "Your background sample",
-         "generation": {"file": "yours"},
-         "simulation": {"executor": "ddsim"}
-        }
-       },
-       "evaluators": {
-        "shower_shape": {
-         "implementation": "evaluators/shower_shape.py:ShowerShape",
-         "stage": "simulation",
-         "samples": ["signal", "background"]
-        },
-        "separation": {
-         "implementation": "evaluators/separation.py:Separation",
-         "inputs": {
-          "signal": [{"sample": "signal", "evaluator": "shower_shape"}],
-          "background": [{"sample": "background", "evaluator": "shower_shape"}]
-         }
-        }
-       }
-      }
-     },
-     "optimization": {"fixed": {}, "objectives": [], "constraints": [], "parameters": {}},
-     "implementations": {
-      "separation": {
-       "class": "Separation",
-       "metrics": [
-        {"metric": "background_rejection", "unit": "1"},
-        {"metric": "signal_efficiency", "unit": "1"},
-        {"metric": "cut", "unit": "1"}
-       ],
-       "description": {
-        "title": "Background rejection at a fixed signal efficiency",
-        "summary": "Accepts values of one variable up to a cut: the first bin edge at which enough of the signal events are kept.",
-        "metrics": {
-         "background_rejection": "Share of the background events above the cut",
-         "signal_efficiency": "Share of the signal events below the cut",
-         "cut": "Upper edge of the accepted values"
-        }
-       }
-      },
-      "shower_shape": {
-       "class": "ShowerShape",
-       "metrics": [{"metric": "ecal_barrel.halo_fraction", "unit": "1"}],
-       "description": {
-        "title": "Shower width",
-        "summary": "The share of the energy of each event that lies far from the shower axis, before any reconstruction.",
-        "metrics": {
-         "ecal_barrel.halo_fraction": "Mean share of the energy farther than the radius from the shower axis"
-        }
-       }
-      }
-     }
-    },
     "map": {
-     "levels": [{"level": 0, "searches": [], "trials": 1, "replicate": 0}],
+     "levels": [
+      {
+       "level": 0,
+       "searches": [],
+       "trials": 1,
+       "replicate": 0
+      }
+     ],
      "nodes": [
       {
        "id": "parameter:yours",
        "kind": "parameter",
-       "element": "parameter:yours",
        "level": null,
-       "defined": ["problem", "parameters", "yours"],
        "name": "yours"
       },
       {
        "id": "0/geometry",
        "kind": "geometry",
-       "element": "geometry",
        "level": 0,
-       "defined": ["problem", "geometry"],
        "fresh": 0
       },
       {
        "id": "0/signal/generation",
        "kind": "stage",
-       "element": "stage:signal/generation",
        "level": 0,
-       "defined": ["problem", "samples", "signal", "generation"],
        "sample": "signal",
        "name": "generation",
        "given": "file",
@@ -3024,9 +3517,7 @@
       {
        "id": "0/signal/simulation",
        "kind": "stage",
-       "element": "stage:signal/simulation",
        "level": 0,
-       "defined": ["problem", "samples", "signal", "simulation"],
        "sample": "signal",
        "name": "simulation",
        "fresh": null
@@ -3034,9 +3525,7 @@
       {
        "id": "0/signal/shower_shape",
        "kind": "evaluator",
-       "element": "evaluator:shower_shape@signal",
        "level": 0,
-       "defined": ["problem", "evaluators", "shower_shape"],
        "sample": "signal",
        "name": "shower_shape",
        "fresh": 0
@@ -3044,9 +3533,7 @@
       {
        "id": "0/background/generation",
        "kind": "stage",
-       "element": "stage:background/generation",
        "level": 0,
-       "defined": ["problem", "samples", "background", "generation"],
        "sample": "background",
        "name": "generation",
        "given": "file",
@@ -3055,9 +3542,7 @@
       {
        "id": "0/background/simulation",
        "kind": "stage",
-       "element": "stage:background/simulation",
        "level": 0,
-       "defined": ["problem", "samples", "background", "simulation"],
        "sample": "background",
        "name": "simulation",
        "fresh": null
@@ -3065,9 +3550,7 @@
       {
        "id": "0/background/shower_shape",
        "kind": "evaluator",
-       "element": "evaluator:shower_shape@background",
        "level": 0,
-       "defined": ["problem", "evaluators", "shower_shape"],
        "sample": "background",
        "name": "shower_shape",
        "fresh": 0
@@ -3075,26 +3558,49 @@
       {
        "id": "0/separation",
        "kind": "evaluator",
-       "element": "evaluator:separation",
        "level": 0,
-       "defined": ["problem", "evaluators", "separation"],
        "name": "separation",
        "fresh": 0
       }
      ],
      "edges": [
-      {"kind": "reads", "source": "0/geometry", "target": "0/signal/simulation"},
-      {"kind": "reads", "source": "0/signal/generation", "target": "0/signal/simulation"},
-      {"kind": "reads", "source": "0/geometry", "target": "0/signal/shower_shape", "implied": true},
+      {
+       "kind": "reads",
+       "source": "0/geometry",
+       "target": "0/signal/simulation"
+      },
+      {
+       "kind": "reads",
+       "source": "0/signal/generation",
+       "target": "0/signal/simulation"
+      },
+      {
+       "kind": "reads",
+       "source": "0/geometry",
+       "target": "0/signal/shower_shape",
+       "implied": true
+      },
       {
        "kind": "reads",
        "source": "0/signal/generation",
        "target": "0/signal/shower_shape",
        "implied": true
       },
-      {"kind": "reads", "source": "0/signal/simulation", "target": "0/signal/shower_shape"},
-      {"kind": "reads", "source": "0/geometry", "target": "0/background/simulation"},
-      {"kind": "reads", "source": "0/background/generation", "target": "0/background/simulation"},
+      {
+       "kind": "reads",
+       "source": "0/signal/simulation",
+       "target": "0/signal/shower_shape"
+      },
+      {
+       "kind": "reads",
+       "source": "0/geometry",
+       "target": "0/background/simulation"
+      },
+      {
+       "kind": "reads",
+       "source": "0/background/generation",
+       "target": "0/background/simulation"
+      },
       {
        "kind": "reads",
        "source": "0/geometry",
@@ -3107,8 +3613,17 @@
        "target": "0/background/shower_shape",
        "implied": true
       },
-      {"kind": "reads", "source": "0/background/simulation", "target": "0/background/shower_shape"},
-      {"kind": "reads", "source": "0/geometry", "target": "0/separation", "implied": true},
+      {
+       "kind": "reads",
+       "source": "0/background/simulation",
+       "target": "0/background/shower_shape"
+      },
+      {
+       "kind": "reads",
+       "source": "0/geometry",
+       "target": "0/separation",
+       "implied": true
+      },
       {
        "kind": "reads",
        "source": "0/signal/shower_shape",
@@ -3129,8 +3644,83 @@
        "parameter": "yours"
       }
      ],
-     "alike": []
-    }
+     "alike": [],
+     "geometry": "Your detector",
+     "samples": {
+      "signal": {
+       "title": "Your signal sample",
+       "generation": {
+        "file": "yours"
+       },
+       "simulation": {
+        "executor": "ddsim"
+       }
+      },
+      "background": {
+       "title": "Your background sample",
+       "generation": {
+        "file": "yours"
+       },
+       "simulation": {
+        "executor": "ddsim"
+       }
+      }
+     },
+     "measurements": {
+      "separation": {
+       "class": "Separation",
+       "about": "Accepts values of one variable up to a cut: the first bin edge at which enough of the signal events are kept.",
+       "metrics": [
+        {
+         "metric": "background_rejection",
+         "unit": "1",
+         "about": "Share of the background events above the cut"
+        },
+        {
+         "metric": "signal_efficiency",
+         "unit": "1",
+         "about": "Share of the signal events below the cut"
+        },
+        {
+         "metric": "cut",
+         "unit": "1",
+         "about": "Upper edge of the accepted values"
+        }
+       ],
+       "settings": {},
+       "sha256": null,
+       "helpers": []
+      },
+      "shower_shape": {
+       "class": "ShowerShape",
+       "about": "The share of the energy of each event that lies far from the shower axis, before any reconstruction.",
+       "metrics": [
+        {
+         "metric": "ecal_barrel.halo_fraction",
+         "unit": "1",
+         "about": "Mean share of the energy farther than the radius from the shower axis"
+        }
+       ],
+       "settings": {},
+       "sha256": null,
+       "helpers": []
+      }
+     },
+     "sketch": true
+    },
+    "parameters": [
+     {
+      "name": "yours",
+      "title": "Your parameters",
+      "unit": null,
+      "role": "fixed",
+      "level": null,
+      "kind": "number",
+      "values": null,
+      "range": null,
+      "value": null
+     }
+    ]
    },
    "added": "2026-12-05"
   },
@@ -3146,7 +3736,13 @@
    "applies": null,
    "required": false,
    "stage": "simulation",
-   "given": [{"name": "events", "stage": "simulation", "about": null}],
+   "given": [
+    {
+     "name": "events",
+     "stage": "simulation",
+     "about": null
+    }
+   ],
    "collections": [
     {
      "name": "hits",
@@ -3162,7 +3758,9 @@
      "name": "threshold",
      "type": "float",
      "unit": "GeV",
-     "limits": {"min": 0},
+     "limits": {
+      "min": 0
+     },
      "required": true,
      "about": "Energy above which a cell fires"
     },
@@ -3170,7 +3768,9 @@
      "name": "radius",
      "type": "float",
      "unit": "mm",
-     "limits": {"above": 0},
+     "limits": {
+      "above": 0
+     },
      "required": true,
      "about": "Distance from the shower axis where the halo starts"
     },
@@ -3178,7 +3778,9 @@
      "name": "low",
      "type": "float",
      "unit": null,
-     "limits": {"min": 0},
+     "limits": {
+      "min": 0
+     },
      "required": true,
      "about": "Lower edge of the histogram"
     },
@@ -3194,7 +3796,9 @@
      "name": "bins",
      "type": "int",
      "unit": null,
-     "limits": {"min": 1},
+     "limits": {
+      "min": 1
+     },
      "required": true,
      "about": "Number of bins of the histogram"
     }
@@ -3209,74 +3813,40 @@
    "namesMetrics": false,
    "metricPatterns": [],
    "diagnostics": [],
-   "artifacts": [{"name": "histogram", "about": "Halo fractions as JSON: edges, counts, underflow, overflow"}],
+   "artifacts": [
+    {
+     "name": "histogram",
+     "about": "Halo fractions as JSON: edges, counts, underflow, overflow"
+    }
+   ],
    "name": "shower_shape",
    "map": {
-    "study": {
-     "problem": {
-      "definition": {
-       "schema_version": "k4opt.problem/v1alpha1",
-       "name": "yours",
-       "geometry": "Your detector",
-       "parameters": {
-        "yours": {"title": "Your parameters", "type": "continuous", "targets": {"geometry": "yours"}}
-       },
-       "samples": {
-        "yours": {
-         "title": "Your samples",
-         "generation": {"file": "yours"},
-         "simulation": {"executor": "ddsim"}
-        }
-       },
-       "evaluators": {
-        "shower_shape": {
-         "implementation": "evaluators/shower_shape.py:ShowerShape",
-         "stage": "simulation",
-         "samples": ["yours"]
-        }
-       }
-      }
-     },
-     "optimization": {"fixed": {}, "objectives": [], "constraints": [], "parameters": {}},
-     "implementations": {
-      "shower_shape": {
-       "class": "ShowerShape",
-       "metrics": [{"metric": "ecal_barrel.halo_fraction", "unit": "1"}],
-       "description": {
-        "title": "Shower width",
-        "summary": "The share of the energy of each event that lies far from the shower axis, before any reconstruction.",
-        "metrics": {
-         "ecal_barrel.halo_fraction": "Mean share of the energy farther than the radius from the shower axis"
-        }
-       }
-      }
-     }
-    },
     "map": {
-     "levels": [{"level": 0, "searches": [], "trials": 1, "replicate": 0}],
+     "levels": [
+      {
+       "level": 0,
+       "searches": [],
+       "trials": 1,
+       "replicate": 0
+      }
+     ],
      "nodes": [
       {
        "id": "parameter:yours",
        "kind": "parameter",
-       "element": "parameter:yours",
        "level": null,
-       "defined": ["problem", "parameters", "yours"],
        "name": "yours"
       },
       {
        "id": "0/geometry",
        "kind": "geometry",
-       "element": "geometry",
        "level": 0,
-       "defined": ["problem", "geometry"],
        "fresh": 0
       },
       {
        "id": "0/yours/generation",
        "kind": "stage",
-       "element": "stage:yours/generation",
        "level": 0,
-       "defined": ["problem", "samples", "yours", "generation"],
        "sample": "yours",
        "name": "generation",
        "given": "file",
@@ -3285,9 +3855,7 @@
       {
        "id": "0/yours/simulation",
        "kind": "stage",
-       "element": "stage:yours/simulation",
        "level": 0,
-       "defined": ["problem", "samples", "yours", "simulation"],
        "sample": "yours",
        "name": "simulation",
        "fresh": null
@@ -3295,25 +3863,40 @@
       {
        "id": "0/yours/shower_shape",
        "kind": "evaluator",
-       "element": "evaluator:shower_shape@yours",
        "level": 0,
-       "defined": ["problem", "evaluators", "shower_shape"],
        "sample": "yours",
        "name": "shower_shape",
        "fresh": 0
       }
      ],
      "edges": [
-      {"kind": "reads", "source": "0/geometry", "target": "0/yours/simulation"},
-      {"kind": "reads", "source": "0/yours/generation", "target": "0/yours/simulation"},
-      {"kind": "reads", "source": "0/geometry", "target": "0/yours/shower_shape", "implied": true},
+      {
+       "kind": "reads",
+       "source": "0/geometry",
+       "target": "0/yours/simulation"
+      },
+      {
+       "kind": "reads",
+       "source": "0/yours/generation",
+       "target": "0/yours/simulation"
+      },
+      {
+       "kind": "reads",
+       "source": "0/geometry",
+       "target": "0/yours/shower_shape",
+       "implied": true
+      },
       {
        "kind": "reads",
        "source": "0/yours/generation",
        "target": "0/yours/shower_shape",
        "implied": true
       },
-      {"kind": "reads", "source": "0/yours/simulation", "target": "0/yours/shower_shape"},
+      {
+       "kind": "reads",
+       "source": "0/yours/simulation",
+       "target": "0/yours/shower_shape"
+      },
       {
        "kind": "sets",
        "source": "parameter:yours",
@@ -3322,8 +3905,50 @@
        "parameter": "yours"
       }
      ],
-     "alike": []
-    }
+     "alike": [],
+     "geometry": "Your detector",
+     "samples": {
+      "yours": {
+       "title": "Your samples",
+       "generation": {
+        "file": "yours"
+       },
+       "simulation": {
+        "executor": "ddsim"
+       }
+      }
+     },
+     "measurements": {
+      "shower_shape": {
+       "class": "ShowerShape",
+       "about": "The share of the energy of each event that lies far from the shower axis, before any reconstruction.",
+       "metrics": [
+        {
+         "metric": "ecal_barrel.halo_fraction",
+         "unit": "1",
+         "about": "Mean share of the energy farther than the radius from the shower axis"
+        }
+       ],
+       "settings": {},
+       "sha256": null,
+       "helpers": []
+      }
+     },
+     "sketch": true
+    },
+    "parameters": [
+     {
+      "name": "yours",
+      "title": "Your parameters",
+      "unit": null,
+      "role": "fixed",
+      "level": null,
+      "kind": "number",
+      "values": null,
+      "range": null,
+      "value": null
+     }
+    ]
    },
    "added": "2026-12-05"
   }

@@ -1,12 +1,12 @@
-// What the Study view shows, made of a study's map and the definition beside it in the file, with
-// what its trials recorded. No scientific rule is decided here: which tasks exist, what they read,
+// What the Study view shows, made of a study's map and its parameters, with what its trials
+// recorded. No scientific rule is decided here: which tasks exist, what they read,
 // how often they run anew and which samples are alike come from the map (map/read.ts).
 
 import { exact, type Scalar } from "../results/format";
 import { type Measured, measured, titled } from "../results/names";
-import { fields, labelOf, list, optional, ReadError, type Results, text } from "../results/read";
-import { type GeometryDefinition, geometryOf } from "./geometry";
-import { type MapData, type MapEdge, type MapNode, readMap, resolve } from "./read";
+import { list, optional, ReadError, type Results } from "../results/read";
+import type { GeometryDefinition } from "./geometry";
+import { type MapData, type MapEdge, type MapNode, readMap } from "./read";
 
 type Fields = Record<string, unknown>;
 
@@ -20,7 +20,7 @@ export interface Param {
   level: number | null;
   /** The values it is searched in, as they read; `null` for a range. */
   values: string[] | null;
-  /** The same values as the definition holds them: numbers, names or true and false. */
+  /** The same values as results.json holds them: numbers, names or true and false. */
   domain: unknown[] | null;
   range: [string, string] | null;
   /** The ends of that range as they are, to place values along it: `range` is rounded to read. */
@@ -108,6 +108,8 @@ export interface Strip {
   glyph: string;
   /** The events of each member, in the order of `members`; `null` where none are simulated. */
   events: (number | null)[];
+  /** The member each task is of, by its id. */
+  owners: ReadonlyMap<string, string>;
   stages: Stage[];
   evaluators: Evaluator[];
 }
@@ -124,7 +126,7 @@ export interface End {
   metric: string;
   /** The sample it is measured on, if of one. */
   sample: string | null;
-  /** All its definition says but the sample: the same for two that ask the same of two samples. */
+  /** All it asks but of which sample: the same for two that ask the same of two samples. */
   asks: string;
   isUp: boolean;
   unit: string;
@@ -203,7 +205,6 @@ export interface Tried {
 
 export interface Model {
   map: MapData;
-  definition: Fields;
   params: Param[];
   /** The parameters of the top level, and those fixed: they stand left of everything. */
   outer: Param[];
@@ -240,18 +241,19 @@ export function mapOf(results: Results): { model: Model } | { problem: string } 
 }
 
 /** The map of what did not run: of a plan alone, without a trial. `null` if it cannot be shown. */
-export function mapOfPlan({ map, study }: Plan): Model | null {
+export function mapOfPlan({ map, parameters }: Plan): Model | null {
   try {
-    return modelOf(readMap(map, study), study, { trials: [], scope: { level: 0 } });
+    return modelOf(readMap(map, parameters), { trials: [], scope: { level: 0 } });
   } catch {
     return null;
   }
 }
 
-/** What k4opt says of a study before it runs: its map, and the record it is a map of. */
+/** What k4opt says of a study before it runs: its map, and its parameters as results.json holds
+ * them. */
 export interface Plan {
   map: unknown;
-  study: Fields;
+  parameters: unknown;
 }
 
 /** The kinds of node that decide something of a study. */
@@ -264,10 +266,10 @@ type Recorded = Pick<Results, "trials"> & { scope: { level: number } };
 const MADE = new WeakMap<Results, { model: Model } | { problem: string }>();
 
 function make(results: Results): { model: Model } | { problem: string } {
-  const source = results.source;
-  if (source === null) return { problem: "the file holds none" };
+  const plan = results.plan;
+  if (plan === null) return { problem: "the file holds none" };
   try {
-    return { model: modelOf(readMap(source.map, source.study), source.study, results) };
+    return { model: modelOf(readMap(plan.map, plan.parameters), results) };
   } catch (error) {
     if (error instanceof ReadError) return { problem: error.message };
     return { problem: "it does not hold together" };
@@ -285,11 +287,12 @@ export function unitOf(unit: unknown): string {
   return typeof unit !== "string" || unit === "1" ? "" : unit.replace("sqrt(GeV)", "√GeV");
 }
 
-/** How a parameter that is not searched has its value: by the study, or from its problem. */
-function heldAs(value: unknown, standard: unknown, isSearched: boolean): string {
-  if (value === undefined && standard === "geometry") return "from the geometry";
-  if (value === undefined) return "yours to set";
-  return !isSearched && value === standard ? "default" : "fixed";
+/** How a parameter that is not searched has its value: by the study, by a formula, or as what
+ * stands where it sets, in the geometry or elsewhere. */
+function heldAs(value: unknown, role: unknown, isGeometry: boolean): string {
+  if (role === "formula") return "by a formula";
+  if (value !== null && value !== undefined) return "fixed";
+  return isGeometry ? "from the geometry" : "unchanged";
 }
 
 /** The sign a title ends in, as `10 GeV γ` does; else a dot. */
@@ -340,14 +343,9 @@ export const GLYPHS: Record<string, string> = {
   proton: "p",
 };
 
-function modelOf(map: MapData, study: Fields, results: Recorded): Model {
-  const definition = fields(fields(study.problem, "the problem").definition, "the definition");
-  const roots = { problem: definition, optimization: study.optimization };
-  const optimization: Fields[] = [];
-  for (let level: unknown = study.optimization; level; level = (level as Fields).inner)
-    optimization.push(fields(level, "the optimization"));
-  const samples = fields(definition.samples ?? {}, "the samples");
-  const sampleOf = (name: string) => fields(samples[name], `the sample ${name}`);
+function modelOf(map: MapData, results: Recorded): Model {
+  const samples = map.samples;
+  const sampleOf = (name: string): Fields => samples.get(name) ?? {};
   const nodes = map.nodes;
   const edges = map.edges;
   const depth = map.levels.length - 1;
@@ -356,81 +354,68 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
   /** How many each study of `level` runs; `null` where that is not known. */
   const trialsOf = (level: number) =>
     level === 0 ? topTrials : (map.levels[level]?.trials ?? null);
-  const fixed = fields(optimization[0]?.fixed ?? {}, "the fixed values");
 
   const metrics = new Map<string, Declared[]>();
   const abouts = new Map<string, string>();
   const classes = new Map<string, string>();
   const sources: Model["sources"] = new Map();
-  for (const [name, value] of Object.entries(fields(study.implementations ?? {}, "evaluators"))) {
-    const held = fields(value, `the evaluator ${name}`);
-    if (typeof held.class === "string") classes.set(name, held.class);
-    const words = fields(held.description ?? {}, `the description of ${name}`);
-    const summary = optional(words.summary, `the summary of ${name}`, text);
-    if (summary !== null) abouts.set(name, summary);
-    const said = fields(words.metrics ?? {}, `the described metrics of ${name}`);
-    const source = fields(held.source ?? {}, `the source of ${name}`);
-    const revision = fields(source.revision ?? {}, `the revision of ${name}`);
-    const known = (value: unknown) => (typeof value === "string" ? value : null);
+  for (const [name, held] of map.measurements) {
+    if (held.class !== null) classes.set(name, held.class);
+    if (held.about !== null) abouts.set(name, held.about);
     sources.set(name, {
-      sha256: known(source.sha256),
-      helpers: Object.values(fields(source.helpers ?? {}, `the helpers of ${name}`)).map(String),
-      commit: known(revision.commit),
-      isChanged: revision.dirty === true,
+      sha256: held.sha256,
+      helpers: held.helpers,
+      commit: null,
+      isChanged: false,
     });
     metrics.set(
       name,
-      list(held.metrics ?? [], `the metrics of ${name}`).map((entry) => {
-        const metric = fields(entry, `a metric of ${name}`);
-        const called = text(metric.metric, `a metric of ${name}`);
-        return {
-          metric: called,
-          unit: unitOf(metric.unit),
-          about: optional(said[called], `the description of ${called}`, text),
-        };
-      }),
+      held.metrics.map(({ metric, unit, about }) => ({ metric, unit: unitOf(unit), about })),
     );
   }
-  const unitOfMetric = (held: Fields) =>
-    unitOf(held.unit) ||
-    (metrics.get(String(held.evaluator)) ?? []).find((m) => m.metric === held.metric)?.unit ||
+  const unitOfMetric = (node: MapNode) =>
+    unitOf(node.unit) ||
+    (metrics.get(node.measurement ?? "") ?? []).find((m) => m.metric === node.metric)?.unit ||
     "";
 
-  const isSketch = definition.name === "yours"; // as k4opt calls it (map_alone in k4opt/hub/maps.py)
+  const isSketch = map.isSketch;
   const isSearched = [...nodes.values()].some(
     (n) => DECIDES.has(n.kind) || (n.kind === "parameter" && n.level !== null),
   );
-  const params: Param[] = Object.entries(fields(definition.parameters, "the parameters")).map(
-    ([name, value]) => {
-      const held = fields(value, `the parameter ${name}`);
-      const key = `parameter:${name}`;
-      const level = nodes.get(key)?.level ?? null;
-      const domain =
-        level === null
-          ? null
-          : fields(fields(optimization[level]?.parameters ?? {}, "the domains")[name] ?? {}, name);
-      const range = domain?.range === undefined ? null : list(domain.range, `${name}'s range`);
-      return {
-        key,
-        ids: [key],
-        name,
-        title: typeof held.title === "string" ? held.title : name,
-        unit: unitOf(held.unit),
-        level,
-        values: domain?.values === undefined ? null : list(domain.values, name).map(exactly),
-        domain: domain?.values === undefined ? null : list(domain.values, name),
-        range: range === null ? null : [number(range[0]), number(range[1])],
-        bounds: range === null ? null : [Number(range[0]), Number(range[1])],
-        fixed: Object.hasOwn(fixed, name) ? exactly(fixed[name]) : null,
-        held: heldAs(fixed[name], held.default, isSearched),
-        sets: [
-          ...new Set(
-            edges.flatMap((e) => (e.kind === "sets" && e.parameter === name ? [e.what ?? ""] : [])),
-          ),
-        ],
-      };
-    },
-  );
+  const params: Param[] = [...map.parameters].map(([name, held]) => {
+    const key = `parameter:${name}`;
+    const level = nodes.get(key)?.level ?? null;
+    const searched = level !== null;
+    const values = searched ? optional(held.values, `${name}'s values`, list) : null;
+    const range = searched ? optional(held.range, `${name}'s range`, list) : null;
+    const value = searched ? null : (held.value ?? null);
+    return {
+      key,
+      ids: [key],
+      name,
+      title: typeof held.title === "string" ? held.title : name,
+      unit: unitOf(held.unit),
+      level,
+      values: values === null ? null : values.map(exactly),
+      domain: values,
+      range: range === null ? null : [number(range[0]), number(range[1])],
+      bounds: range === null ? null : [Number(range[0]), Number(range[1])],
+      fixed: value === null ? null : exactly(value),
+      held: heldAs(
+        value,
+        held.role,
+        edges.some(
+          (e) =>
+            e.kind === "sets" && e.parameter === name && nodes.get(e.target)?.kind === "geometry",
+        ),
+      ),
+      sets: [
+        ...new Set(
+          edges.flatMap((e) => (e.kind === "sets" && e.parameter === name ? [e.what ?? ""] : [])),
+        ),
+      ],
+    };
+  });
   const byName = new Map(params.map((p) => [p.name, p]));
   const titlesOf = (level: number) =>
     (map.levels[level]?.searches ?? []).map((name) => lower(byName.get(name)?.title ?? name));
@@ -509,53 +494,60 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
     return found;
   };
 
-  // objectives and constraints are called as the results call them: by title, then with the sample
-  const asMeasured = (value: unknown): Measured => {
-    const held = fields(value, "an objective or constraint");
-    return {
-      label: labelOf(held, "an objective or constraint"),
-      metric: String(held.metric),
-      title: typeof held.title === "string" ? held.title : null,
-      sample: typeof held.sample === "string" ? held.sample : null,
-    };
+  /** What a sample is called: its title, or what its gun fires, or its name. */
+  const titleOf = (sample: string) => {
+    const { title, generation } = sampleOf(sample);
+    const gun = (generation ?? {}) as Fields;
+    const fired = (gun.energy ?? gun.momentum) as Fields | undefined;
+    if (typeof title === "string") return title;
+    return typeof fired?.value === "number" && typeof gun.particle === "string"
+      ? `${number(fired.value)} ${fired.unit} ${gun.particle}`
+      : sample;
   };
-  const calledSamples = titled(
-    Object.keys(samples).map((name) => {
-      const title = sampleOf(name).title;
-      return { name, title: typeof title === "string" ? title : null };
-    }),
-  );
+
+  // objectives and constraints are called by title, or by measurement and metric, then with the
+  // sample, then by their name in the results
+  const ends = [...nodes.values()].filter((n) => DECIDES.has(n.kind));
+  const asMeasured = (node: MapNode): Measured => ({
+    label: node.label ?? node.id,
+    metric: `${node.measurement}.${node.metric}`,
+    title: node.title,
+    sample: node.sample,
+  });
+  const calledSamples = titled([...samples.keys()].map((name) => ({ name, title: titleOf(name) })));
   const calledObjectives = measured(
-    [
-      ...list(optimization[0]?.objectives ?? [], "the objectives"),
-      ...optimization.slice(1).map((level) => level.objective),
-    ].map(asMeasured),
+    ends.filter((n) => n.kind !== "constraint").map(asMeasured),
     calledSamples,
   );
   const calledConstraints = measured(
-    list(optimization[0]?.constraints ?? [], "the constraints").map(asMeasured),
+    ends.filter((n) => n.kind === "constraint").map(asMeasured),
     calledSamples,
   );
 
   const end = (node: MapNode): End => {
-    const held = fields(resolve(roots, node.defined), `what ${node.id} stands for`);
     const called = node.kind === "constraint" ? calledConstraints : calledObjectives;
-    const title =
-      called.get(labelOf(held, `what ${node.id} stands for`)) ??
-      (typeof held.title === "string" ? held.title : String(held.metric));
-    const unit = unitOfMetric(held);
-    const { sample, ...rest } = held;
+    const label = node.label ?? node.id;
+    const title = called.get(label) ?? node.title ?? label;
+    const unit = unitOfMetric(node);
     const about = {
-      label: labelOf(held, `what ${node.id} stands for`),
-      evaluator: String(held.evaluator),
-      metric: String(held.metric),
-      sample: typeof sample === "string" ? sample : null,
-      asks: canonical([node.kind, rest]),
+      label,
+      evaluator: node.measurement ?? "",
+      metric: node.metric ?? "",
+      sample: node.sample,
+      asks: canonical([
+        node.kind,
+        node.measurement,
+        node.metric,
+        node.title,
+        node.direction,
+        node.min,
+        node.max,
+        node.within,
+        node.chooses,
+      ]),
     };
     if (node.kind === "choice") {
-      const constraints = list(optimization[0]?.constraints ?? [], "the constraints").map((c) =>
-        fields(c, "a constraint"),
-      );
+      const constraints = ends.filter((n) => n.kind === "constraint");
       return {
         key: node.id,
         ids: [node.id],
@@ -566,11 +558,10 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
         unit,
         bound: "",
         direction: node.direction ?? "",
-        within: constraints
-          .filter((c) => node.within.includes(labelOf(c, "a constraint")))
-          .map(
-            (c) => `${calledConstraints.get(labelOf(c, "a constraint")) ?? c.metric} ${boundOf(c)}`,
-          ),
+        within: node.within.map((name) => {
+          const limit = constraints.find((c) => c.label === name);
+          return limit ? `${calledConstraints.get(name) ?? name} ${boundOf(limit)}` : name;
+        }),
         chooses: node.chooses.flatMap((name) => byName.get(name) ?? []),
         chosen: new Map(node.chooses.map((name) => [name, chosenAt(node.level ?? 0, name)])),
       };
@@ -581,20 +572,20 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
       kind: node.kind === "constraint" ? "constraint" : "objective",
       title,
       ...about,
-      isUp: held.direction === "maximize",
+      isUp: node.direction === "maximize",
       unit,
-      bound: node.kind === "constraint" ? boundOf(held) : "",
-      direction: typeof held.direction === "string" ? held.direction : "",
+      bound: node.kind === "constraint" ? boundOf(node) : "",
+      direction: node.direction ?? "",
       within: [],
       chooses: [],
       chosen: new Map(),
     };
   };
-  const boundOf = (held: Fields) => {
-    const unit = unitOfMetric(held);
+  const boundOf = (node: MapNode) => {
+    const unit = unitOfMetric(node);
     const bounds = [
-      held.min === undefined || held.min === null ? "" : `≥ ${number(held.min)}`,
-      held.max === undefined || held.max === null ? "" : `≤ ${number(held.max)}`,
+      node.min === null ? "" : `≥ ${number(node.min)}`,
+      node.max === null ? "" : `≤ ${number(node.max)}`,
     ].filter(Boolean);
     return `${bounds.join(", ")}${unit ? ` ${unit}` : ""}`;
   };
@@ -603,15 +594,14 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
     const [first = ""] = members;
     const own = [...nodes.values()].filter((n) => n.level === level && n.sample === first);
     const of = (name: string) => members.map((member) => `${level}/${member}/${name}`);
-    const titleOf = (sample: string) => {
-      const { title, generation } = sampleOf(sample);
-      const gun = (generation ?? {}) as Fields;
-      const fired = (gun.energy ?? gun.momentum) as Fields | undefined;
-      if (typeof title === "string") return title;
-      return typeof fired?.value === "number" && typeof gun.particle === "string"
-        ? `${number(fired.value)} ${fired.unit} ${gun.particle}`
-        : sample;
-    };
+    /** The evaluators of `member` that make the measurement `name`. */
+    const measuring = (member: string, name: string | null) =>
+      [...nodes.values()]
+        .filter(
+          (n) =>
+            n.level === level && n.sample === member && n.kind === "evaluator" && n.name === name,
+        )
+        .map((n) => n.id);
     // a group reads by the values of one setting of the gun where that is all that differs
     const scan = members.length > 1 ? scanOf(members.map(sampleOf)) : null;
     const particles = members.map((m) => (sampleOf(m).generation as Fields | undefined)?.particle);
@@ -637,7 +627,15 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
         node,
       };
     };
+    const owners = new Map(
+      [...nodes.values()].flatMap((n) =>
+        n.level === level && n.sample !== null && members.includes(n.sample)
+          ? [[n.id, n.sample] as const]
+          : [],
+      ),
+    );
     return {
+      owners,
       key: `${level}/strip/${first}`,
       // the stages that run within another, as ddsim fires its particle gun: no tile of their own
       ids: own
@@ -656,7 +654,13 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
           )?.events ?? null,
       ),
       stages: own.filter((n) => n.kind === "stage" && n.inside === null).map(stageOf),
-      evaluators: own.filter((n) => n.kind === "evaluator").map((n) => evaluator(of(n.name ?? ""))),
+      evaluators: own
+        .filter((n) => n.kind === "evaluator")
+        .map((n, _, all) => {
+          // the first of its measurement in each member for the first, and so on
+          const index = all.filter((o) => o.name === n.name).indexOf(n);
+          return evaluator(members.flatMap((member) => measuring(member, n.name)[index] ?? []));
+        }),
     };
   };
 
@@ -692,7 +696,7 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
 
   const pass = (level: number): Pass => {
     const here = [...nodes.values()].filter((n) => n.level === level && n.kind !== "parameter");
-    const withTasks = Object.keys(samples).filter((s) => here.some((n) => n.sample === s));
+    const withTasks = [...samples.keys()].filter((s) => here.some((n) => n.sample === s));
     const strips: Strip[] = [];
     const done = new Set<string>();
     for (const sample of withTasks) {
@@ -773,10 +777,9 @@ function modelOf(map: MapData, study: Fields, results: Recorded): Model {
     // on a wire, which has no room for long names
     next: perDesign(level).length > 48 ? "next" : `next ${perDesign(level)}`,
   }));
-  const geometry = geometryOf(definition.geometry);
+  const geometry = map.geometry;
   return {
     map,
-    definition,
     params,
     outer: params.filter((p) => (p.level ?? 0) === 0),
     isSearched,
@@ -872,7 +875,7 @@ export function idsOfStrip(strip: Strip): string[] {
 
 /** The tasks of one member of `strip`. */
 export function idsOfMember(strip: Strip, member: string): string[] {
-  return idsOfStrip(strip).filter((id) => id.split("/")[1] === member);
+  return idsOfStrip(strip).filter((id) => strip.owners.get(id) === member);
 }
 
 /** What can be selected, by its key. */
@@ -995,7 +998,7 @@ export function thingOf(things: ReadonlyMap<string, Thing>, id: string): Thing |
   return best;
 }
 
-/** Whether two values of a parameter are the same: as the definition holds them, not as they read. */
+/** Whether two values of a parameter are the same: as results.json holds them, not as they read. */
 export function isSame(a: unknown, b: unknown): boolean {
   return Object.is(a, b) || (typeof a === "number" && a === b);
 }

@@ -6,7 +6,7 @@
 runs/cell_size/
 ├── results.csv       every value, as a table
 ├── results.jsonl     one line for each candidate, with its values and their keys
-├── results.json      all of it in one file, for k4Opt Studio and other programs
+├── results.json      all of it in one file, with the map of the study, for k4Opt Studio and other programs
 ├── proposals.jsonl   in a search: what the strategy proposed, in this order
 ├── study.json        the study as it was started: the text of its files, its event files; whether it ended
 ├── problem.json      what k4opt made of it

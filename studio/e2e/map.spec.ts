@@ -4,6 +4,16 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 
 const file = (path: string) => readFileSync(new URL(path, import.meta.url));
 const read = (path: string) => JSON.parse(file(path).toString());
+// biome-ignore lint/suspicious/noExplicitAny: a test changes any part of a study
+type Any = any;
+/** The parameter `name` of `study`, as results.json holds it. */
+const parameterOf = (study: Any, name: string) =>
+  study.parameters.find((p: { name: string }) => p.name === name);
+/** The objectives, constraints and choices of the map of `study`. */
+const endsOf = (study: Any) =>
+  study.map.nodes.filter((n: { kind: string }) =>
+    ["objective", "constraint", "choice"].includes(n.kind),
+  );
 const catalog = read("../tests/catalog.json");
 const [quickstart] = catalog.studies.map((entry: { id: string; snapshot: { sha256: string } }) => ({
   id: entry.id,
@@ -221,8 +231,7 @@ test("a map that does not hold together leaves the results whole, and says why",
 
 test("the text of a map is never markup", async ({ page }) => {
   const study = read("../tests/fixtures/quickstart.json");
-  const name = Object.keys(study.record.problem.definition.parameters)[0] as string;
-  study.record.problem.definition.parameters[name].title = '<img src=x onerror="window.hit=1">';
+  study.parameters[0].title = '<img src=x onerror="window.hit=1">';
   await openFile(page, study);
   await expect(map(page).getByText('<img src=x onerror="window.hit=1">').first()).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as { hit?: number }).hit)).toBeUndefined();
@@ -254,12 +263,10 @@ test("however long the names of a study, its map and its controls keep their roo
   page,
 }) => {
   const study = read("../tests/fixtures/nested.json");
-  const { parameters } = study.record.problem.definition;
-  parameters.radius.title = "An inner radius with a name as long as anyone would write ".repeat(5);
-  parameters.size.title = "one_unbroken_name_".repeat(20);
-  const { objectives, constraints } = study.record.optimization;
-  for (const held of [...objectives, ...constraints])
-    held.title = "one_unbroken_identifier_".repeat(20);
+  parameterOf(study, "radius").title =
+    "An inner radius with a name as long as anyone would write ".repeat(5);
+  parameterOf(study, "size").title = "one_unbroken_name_".repeat(20);
+  for (const held of endsOf(study)) held.title = "one_unbroken_identifier_".repeat(20);
   /** Whether nothing in `part` is wider or higher than it. */
   const holds = (part: Locator) =>
     part.evaluate((e) => {
@@ -312,10 +319,10 @@ test("however long the names of a study, its map and its controls keep their roo
 test("a long name leaves the buttons of a phone in reach", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const study = read("../tests/fixtures/nested.json");
-  for (const held of Object.values<{ title: string }>(study.record.problem.definition.parameters))
+  for (const held of study.parameters)
     held.title = "Pandora_ECal_Barrel_Layer_Reconstructed_Energy_Threshold";
-  for (const held of study.record.optimization.objectives)
-    held.title = "one_unbroken_identifier_".repeat(20);
+  for (const held of endsOf(study))
+    if (held.kind === "objective") held.title = "one_unbroken_identifier_".repeat(20);
   await openFile(page, study);
   const stack = map(page).locator(".stack");
   await expect(stack.locator("section")).toHaveCount(3);
@@ -368,8 +375,8 @@ test("a phone names what sets a stage or an evaluator: it has no arrows", async 
   const study = read("../tests/fixtures/grid.json");
   await openFile(page, study);
   const stack = map(page).locator(".stack");
-  const threshold = study.record.problem.definition.parameters.ecal_mip_threshold.title;
-  const size = study.record.problem.definition.parameters.ecal_cell_size.title;
+  const threshold = parameterOf(study, "ecal_mip_threshold").title;
+  const size = parameterOf(study, "ecal_cell_size").title;
   await expect(stack.locator(".tile", { hasText: "reconstruction" })).toContainText(
     `uses ${threshold}`,
   );
@@ -468,18 +475,14 @@ test("what decides is folded to its heading by its arrow, and with everything el
  * constraint on each. */
 function twinned() {
   const study = read("../tests/fixtures/quickstart.json");
-  const { samples } = study.record.problem.definition;
-  const { optimization } = study.record;
+  const { samples, nodes, edges } = study.map;
   const [first = ""] = Object.keys(samples);
-  const { nodes, edges } = study.map;
   const measured = nodes.find((n: { kind: string }) => n.kind === "objective");
-  const { direction: _, ...asked } = optimization.objectives[measured.defined[2]];
+  const { direction: _, ...asked } = measured;
   const limit = { min: -123456.789, max: 123456.789 };
-  optimization.constraints = [{ ...asked, title: "A limit with a long name of its own", ...limit }];
   const id = measured.id.replace("objective:", "constraint:");
-  const element = measured.element.replace("objective:", "constraint:");
-  const defined = ["optimization", "constraints", 0];
-  nodes.push({ ...measured, id, element, kind: "constraint", defined });
+  const title = "A limit with a long name of its own";
+  nodes.push({ ...asked, id, kind: "constraint", title, ...limit });
   const into = edges.find((e: { target: string }) => e.target === measured.id);
   edges.push({ ...into, target: id });
 
@@ -489,10 +492,6 @@ function twinned() {
   samples.twin = { ...samples[first], title: "A second sample with a long name" };
   for (const node of own.map(copy)) {
     if (node.events) node.events = 123456;
-    if (node.kind === "objective" || node.kind === "constraint") {
-      const all = optimization[`${node.kind}s`];
-      node.defined = ["optimization", `${node.kind}s`, all.push(copy(all[node.defined[2]])) - 1];
-    }
     nodes.push(node);
   }
   edges.push(

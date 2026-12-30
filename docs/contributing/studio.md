@@ -33,9 +33,9 @@ Studio reads `results.json`, which `k4opt run` writes beside the results of ever
 candidate with what it measured, what ran for it, what was tried inside it and what it was measured again as. Its
 reader is `src/results/read.ts`, and the two change together.
 
-The map of a study, the parameter effects and the commands to run a trial again need data that `results.json` does
-not hold yet: `map` with the record it is a map of, `effects` and `commands`. Studio reads them if a file has them,
-and otherwise says that the view is not available for this study.
+The parameter effects and the commands to run a trial again need data that `results.json` does not hold yet:
+`effects` and `commands`. Studio reads them if a file has them, and otherwise says that the view is not available
+for this study.
 
 ## The list of studies
 
@@ -89,12 +89,17 @@ the key of samples, or the directory of a study.
 
 ## The map of a study
 
-The export holds a `map` beside the study: what runs at each level, what each task reads, what each parameter sets and what is measured to decide. Studio draws it
-(`src/map/`) and decides nothing of it.
+The export holds a `map` beside the parameters, which `k4opt run` makes from the plan when the study starts
+(`k4opt/run/studymap.py`): what runs at each level, what each task reads, what each parameter sets and what is
+measured to decide, with how each sample is made, what each measurement declares and the geometry. Its task nodes
+are named as the candidates' `tasks` name them (`0/g_1/simulation`), so the cards show how each task went. Studio
+draws it (`src/map/`) and decides nothing of it.
 
-- `read.ts` checks the map before it is drawn: every edge between two of its nodes, no cycle, every pointer into
-  the definition beside it, alike samples that are alike, at most 2,000 nodes and 10,000 edges. A map that does
+- `read.ts` checks the map before it is drawn: every edge between two of its nodes, no cycle, every sample and
+  parameter it names known, alike samples that are alike, at most 2,000 nodes and 10,000 edges. A map that does
   not hold together is refused alone: the results open, with a note that says why.
+- `tests/fixtures/mapped-*.json` are what k4opt writes; `K4OPT_STUDIO_FIXTURES=1` with
+  `tests/unit/run/test_studymap.py` writes them again.
 - `model.ts` makes the cards of it, with what the trials of the top study recorded; `layout.ts` places them in
   columns, the same in every pass, so that folding moves only what is below. A pass is a step on the page, and
   each level with levels below it is a frame around the steps it repeats. React Flow

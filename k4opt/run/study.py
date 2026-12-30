@@ -38,6 +38,7 @@ from k4opt.run.lock import LOCK_NAME, Lock, now, terminate_as_interrupt
 from k4opt.run.problem import NO_DETECTOR, Problem, problem_of
 from k4opt.run.results import Line
 from k4opt.run.running import Running, Told
+from k4opt.run.studymap import study_map
 from k4opt.study import Document
 from k4opt.study.reading import Map
 from k4opt.study.samples import MAX_POINTS
@@ -119,6 +120,11 @@ def run(
         else:
             refuse_used(output, held=True)
             study = _new(checked, problem, rows, command)
+        try:
+            study["map"] = study_map(checked, problem, len(rows) or None)
+        except Exception as exc:  # Studio shows the results without it
+            study["map"] = None
+            told.warn(f"the map of the study could not be made: {exc!r}")
         definition = dict(problem.definition)
         if checked.detector is None:
             nothing = output / NO_DETECTOR  # beside no output, which is never inside a detector
