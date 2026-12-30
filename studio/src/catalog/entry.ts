@@ -4,7 +4,9 @@
 import { fields, finite, list, optional, ReadError, text } from "../results/read";
 import { type Direction, type Preview, readPreview } from "./preview";
 
-export const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+/** The id of a study, as k4opt makes one (32 digits, or those of a UUID), and of a search inside
+ * one of its candidates: the id with the numbers of the candidates that lead to it, `ID-3-0`. */
+export const ID = /^[0-9a-f]{8}(-?[0-9a-f]{4}){3}-?[0-9a-f]{12}(-\d+)*$/;
 const DIGEST = /^[0-9a-f]{64}$/;
 
 /** A published study, as the catalog lists it. */

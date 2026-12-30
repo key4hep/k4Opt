@@ -28,7 +28,6 @@ from k4opt.execution import (
 from k4opt.measurement.values import NOWHERE
 from k4opt.plan import Checked
 from k4opt.plan.search import SEARCH, Use
-from k4opt.plan.search import named as named_point
 from k4opt.problem import Statistics
 from k4opt.record.write import SUMMARY_NAME, unused_local
 from k4opt.run.candidates import (
@@ -290,25 +289,10 @@ class Running:
 
     def _confirmed(self, line: Line, use: Use) -> Line:
         """``line``, the confirmation of a candidate on the events of ``use``. It gives no verdict:
-        for each constraint, it says how far the value is from its limit, in units of its
-        uncertainty."""
-        search = self.top.search
-        assert search is not None
+        its ``limits`` say how far each value is from its limit, in units of its uncertainty."""
         line = {**line, "round": int(use.name.rpartition(" ")[2])}
         if line["outcome"] == "infeasible":
             line |= {"outcome": "complete", "why": ""}
-        if line["outcome"] == "complete":
-            values = self.reader.values(line["measured"], search)
-            limits = []
-            for limit in search.told.limits:
-                found = values[limit.point]
-                uncertainty = found.get("uncertainty")
-                beyond = limit.distance(found["value"])
-                sigmas = round(beyond / uncertainty, 2) if uncertainty else None
-                kept = {k: v for k, v in found.items() if k in ("value", "uncertainty")}
-                named_ = {"name": named_point(limit.point), "unit": limit.unit}
-                limits.append({**named_, **kept, "goal": limit.goal, "sigmas": sigmas})
-            line["limits"] = limits
         return line
 
     def _begun(self, row: Row) -> RunRequest | None:

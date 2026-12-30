@@ -348,7 +348,12 @@ def explained_search(search: Search | None) -> Json:
         return None
 
     def of(each: Objective | Limit) -> dict[str, Json]:
-        return {"metric": each.metric, "at": _at(each.point), "unit": each.unit}
+        return {
+            "name": named(each.point),
+            "metric": each.metric,
+            "at": _at(each.point),
+            "unit": each.unit,
+        }
 
     return {
         "strategy": search.strategy,

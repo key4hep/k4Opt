@@ -200,7 +200,13 @@ def test_what_a_person_reads_of_a_search(make: Make) -> None:
     search = data["search"]
     assert isinstance(search, dict)
     assert search["objectives"] == (
-        {"metric": "a.count", "at": _at("10 GeV"), "unit": "1", "goal": "maximize"},
+        {
+            "name": "a.count at energy: 10 GeV",
+            "metric": "a.count",
+            "at": _at("10 GeV"),
+            "unit": "1",
+            "goal": "maximize",
+        },
     )
     assert search["trials"] == 10
 

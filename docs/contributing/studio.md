@@ -26,6 +26,17 @@ study alone, and names the study that holds it. `effects` is there while the par
 names the averages. `view` is there only where it differs from what the link shows by itself: the map without a
 trial, `inner` or `effects`, the results with one.
 
+## What it reads
+
+Studio reads `results.json`, which `k4opt run` writes beside the results of every study
+(`k4opt/run/export.py`, format `k4opt.results/1`): what the study is, what it varies and decides, and each
+candidate with what it measured, what ran for it, what was tried inside it and what it was measured again as. Its
+reader is `src/results/read.ts`, and the two change together.
+
+The map of a study, the parameter effects and the commands to run a trial again need data that `results.json` does
+not hold yet: `map` with the record it is a map of, `effects` and `commands`. Studio reads them if a file has them,
+and otherwise says that the view is not available for this study.
+
 ## The list of studies
 
 Without `study`, the address is that of the list, and says what is searched, filtered and sorted:

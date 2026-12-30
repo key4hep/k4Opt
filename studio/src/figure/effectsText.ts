@@ -87,7 +87,7 @@ export function notesOf(asked: Asked, flat: string[], hasCuts: boolean): string[
         `${parameter.called} was always ${parameterText(parameter, value)}: effect unknown`,
       );
   }
-  const invalid = results.trials.filter((t) => ["invalid", "rejected"].includes(t.outcome)).length;
+  const invalid = results.trials.filter((t) => t.outcome === "invalid").length;
   if (isShown && invalid > 0)
     notes.push(
       `${invalid} of ${count(results.trials.length, "trial")} invalid: averages may include designs that do not work`,

@@ -57,7 +57,7 @@ function keysOf(data: Any) {
 
 describe("the trial the details lead to", () => {
   const nested = read("nested");
-  const inner = (n: number) => nested.trials[n].inner.study.id;
+  const inner = (n: number) => `${nested.study.id}-${nested.candidates[n].number}`;
 
   it("is the one selected in the results, else the first, and none where none is", () => {
     const grid = read("grid");
@@ -110,7 +110,7 @@ describe("the details of a stage", () => {
 
   it("count what failed, and what never ran", () => {
     const study = structuredClone(grid);
-    const { tasks } = study.trials[5];
+    const tasks = Object.fromEntries(study.candidates[5].tasks.map((t: Any) => [t.label, t]));
     Object.assign(tasks["pi0_50gev/reconstruction"], { status: "failed", reused: false });
     tasks["pi0_50gev/pi0"].status = "blocked";
     const said = (key: string) => pageOf(study, key).text;
@@ -166,7 +166,7 @@ describe("the details of an objective", () => {
     const synthetic = read("synthetic");
     expect(pageOf(synthetic, "0/objective:test.trade_off/a").text).toContain("Unit mm");
     expect(pageOf(synthetic, "0/constraint:test.trade_off/a").text).toContain("Accepted if ≤");
-    Object.assign(grid, { trials: [], pareto: [] });
+    Object.assign(grid, { candidates: [] });
     expect(pageOf(grid, "0/objective:pi0_50gev/pi0/pi0.resolved").text).not.toContain(
       "View in Results",
     );
@@ -176,7 +176,7 @@ describe("the details of an objective", () => {
 describe("what an evaluator says of itself", () => {
   const grid = read("grid");
   const told = structuredClone(grid);
-  const held = told.study.implementations.pi0;
+  const held = told.record.implementations.pi0;
   held.description = {
     summary: "Uses the pions <b>that</b> decayed into two photons.",
     metrics: { "pi0.resolved": "Share of these pions with both photons found." },

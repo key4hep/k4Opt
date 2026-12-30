@@ -31,6 +31,7 @@ from k4opt.plan.explain import explained_search
 from k4opt.program import Observation
 from k4opt.revision import origin_of
 from k4opt.run.candidates import Row, rows_of
+from k4opt.run.export import write_export
 from k4opt.run.files import contents
 from k4opt.run.keys import digest
 from k4opt.run.lock import LOCK_NAME, Lock, now, terminate_as_interrupt
@@ -160,7 +161,13 @@ def run(
         if not going_on:
             _keep_launch(output)
         replace(output / STUDY, json.dumps(study, indent=2, ensure_ascii=False) + "\n")
-        return running.finish()
+        try:
+            return running.finish()
+        finally:
+            try:
+                write_export(output)
+            except Exception as exc:  # the results are kept; what ended the run is told
+                told.warn(f"{output}/results.json could not be written: {exc!r}")
 
 
 def _example(checked: Checked, rows: Sequence[Row]) -> Candidate:

@@ -14,6 +14,7 @@ from k4opt.execution import Rejected
 from k4opt.frozen import thaw
 from k4opt.plan import Checked
 from k4opt.plan.search import SEARCH, Use
+from k4opt.plan.search import named as named_point
 from k4opt.record.write import SUMMARY_NAME
 from k4opt.run.candidates import Row, line_of
 from k4opt.run.keys import Key, Keys
@@ -55,10 +56,12 @@ class Reader:
         outcome, reasons = self._outcome(measured, search)
         extra: dict[str, Any] = {}
         if search is not None and outcome == "complete":
-            objectives, distances, reasons = search.decided(self.values(measured, search))
+            values = self.values(measured, search)
+            objectives, distances, reasons = search.decided(values)
             outcome = "infeasible" if reasons else "complete"
             violations = [*distances, *search.beyond(row.chosen)]
             extra = {"objectives": objectives, "violations": violations}
+            extra["limits"] = _limits(search, values)
         if outcome == "failed":
             reasons = [*self._broken(summary), *reasons]
         more = f" (and {len(reasons) - 1} more)" if len(reasons) > 1 else ""
@@ -193,6 +196,28 @@ def _at(point: Any) -> dict[str, Any]:
         for axis, value in written_at(point).items()
         if axis in there and there[axis] != DEFAULTS.get(axis)
     }
+
+
+def _limits(search: Search, values: Mapping[Point, Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """For each constraint of ``search``: the value, its uncertainty and the limit, and how far
+    the value is beyond it in units of its uncertainty (``sigmas``; below 0 within it)."""
+    found = []
+    for limit in search.told.limits:
+        value = values[limit.point]
+        uncertainty = value.get("uncertainty")
+        beyond = limit.distance(value["value"])
+        found.append(
+            {
+                "name": named_point(limit.point),
+                "unit": limit.unit,
+                **{k: v for k, v in value.items() if k in ("value", "uncertainty")},
+                "goal": limit.goal,
+                "min": None if limit.min is None else float(limit.min),
+                "max": None if limit.max is None else float(limit.max),
+                "sigmas": round(beyond / uncertainty, 2) if uncertainty else None,
+            }
+        )
+    return found
 
 
 def _missing(
