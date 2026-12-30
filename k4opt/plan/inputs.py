@@ -8,7 +8,7 @@ differ is named with ``every:``. Nothing is matched by position or by name.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from k4opt.measurement.base import Declared
 from k4opt.measurement.declarations import Events, Input, Metric, Results
@@ -22,7 +22,7 @@ SAMPLE = "sample"
 """The axis of an input that combines everything at the same conditions, such as backgrounds."""
 METRIC = "metric"
 NAMES = (SAMPLE, METRIC)
-"""What tells points apart that have the same coordinates."""
+"""The axes that tell points apart by the name of their sample or metric."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,23 +42,36 @@ class Run:
 
 
 type Key = dict[str, Coordinate]
-"""The coordinates that all points of a group share."""
+"""Coordinates by axis."""
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
+class _Item:
+    """One sample or metric that a study gives an input: the points of it that ``at`` leaves, and
+    the axes for all of whose values it is used."""
+
+    name: str
+    at: Map
+    every: frozenset[str]
+    points: tuple[Point, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class _Given:
-    """What a study gives one input: its points, in the groups the class combines."""
+    """All that a study gives one input."""
 
     name: str
     part: Input[object]
     place: Place
-    every: frozenset[str]
-    units: tuple[str, ...]
-    groups: list[tuple[Key, list[Point]]] = field(default_factory=list)
+    items: tuple[_Item, ...]
 
     @property
-    def points(self) -> Iterable[Point]:
-        return (point for _, points in self.groups for point in points)
+    def points(self) -> list[Point]:
+        return [point for item in self.items for point in item.points]
+
+    @property
+    def kind(self) -> str:
+        return SAMPLE if isinstance(self.part, Events) else METRIC
 
     def error(self, code: Code, message: str, hint: str | None = None) -> StudyError:
         return StudyError(code, message, self.place, hint)
@@ -85,20 +98,23 @@ def runs_of(
             hint = f"{what}: {_some(there)}" if there else None
             raise StudyError("key-missing", f"{name} needs {key}", place, hint)
         inputs[key] = _given(key, part, given[key], given.places[key], samples, outputs)
-        _group(inputs[key], samples)
     lead = inputs.pop(declared.lead or "")
-    if lead.every:
+    if any(item.every for item in lead.items):
         raise lead.error("input-invalid", f"{lead.name} leads, so every: has no meaning for it")
-    matches = {key: _Match(lead, follower) for key, follower in inputs.items()}
-    varied = _varied([key for key, _ in lead.groups])
+    groups = _groups(lead)
+    matches = {key: _Match(lead, groups, follower) for key, follower in inputs.items()}
+    varied = _varied([key for key, _ in groups])
     runs = []
-    for shared, points in lead.groups:
-        got = {lead.name: tuple(points)}
-        for each, match in matches.items():
-            got[each] = tuple(match.of(shared, points))
-        runs.append(
-            Run(_place_of(name, shared, points, varied), {n: got[n] for n in declared.inputs})
-        )
+    for shared, points in groups:
+        got = {
+            lead.name: points,
+            **{key: match.of(shared, points) for key, match in matches.items()},
+        }
+        for key, combined in got.items():
+            follower = lead if key == lead.name else inputs[key]
+            _check_combined(follower, combined, samples, shared if len(groups) > 1 else {})
+        at = _place_of(name, lead, shared, points, varied)
+        runs.append(Run(at, {key: tuple(got[key]) for key in declared.inputs}))
     for match in matches.values():
         match.check_all_used()
     notes = [*_notes(lead, list(inputs.values()), samples), *_sizes(declared, runs)]
@@ -129,9 +145,14 @@ def outputs_of(
                 continue
             if metric.along in dict(at.coordinates):
                 message = (
-                    f"{metric_name} is a curve along {metric.along}, which its events have too"
+                    f"{metric_name} is a curve along {metric.along}, in which {declared.lead} "
+                    "has a value too"
                 )
                 hint = f"give the setting {metric.along} of the class another name"
+                if metric.along == SAMPLE:
+                    hint = f"write one measurement for each {declared.lead}"
+                elif source:
+                    hint = f"measure the curve of {source} with a class of its own"
                 place = given.places.get(metric.along) or next(iter(given.places.values()))
                 raise StudyError("input-invalid", message, place, hint)
             values = dict.fromkeys(
@@ -143,7 +164,7 @@ def outputs_of(
                 Point(
                     metric_name,
                     (*at.coordinates, (metric.along, value)),
-                    at.properties,
+                    tuple(each for each in at.properties if each[0] != metric.along),
                     (*at.varied, metric.along),
                 )
                 for value in values
@@ -178,42 +199,46 @@ def _given(
     outputs: Mapping[str, Output],
 ) -> _Given:
     """The points that ``raw`` names: a sample or a metric, or several, each with ``at:``."""
-    kind = SAMPLE if isinstance(part, Events) else METRIC
+    given = _Given(name, part, place, ())
     known: Mapping[str, tuple[Point, ...]] = (
         {key: each.points for key, each in samples.items()}
         if isinstance(part, Events)
         else {key: each.points for key, each in outputs.items()}
     )
-    points: list[Point] = []
-    every: set[str] = set()
-    units: dict[str, None] = {}
+    items = []
     for item, at in _items(raw, place):
-        reference = item[kind] if isinstance(item, Map) and kind in item else item
+        reference = item[given.kind] if isinstance(item, Map) and given.kind in item else item
         if not isinstance(reference, str):
-            message = f"{name} takes a {kind}, got {shown(item)}"
+            message = f"{name} takes a {given.kind}, got {shown(item)}"
             raise StudyError("input-invalid", message, at)
         if reference not in known:
             hint = near(reference, known)
-            raise StudyError("reference-unknown", f"there is no {kind} {reference}", at, hint)
-        found = known[reference]
-        if isinstance(item, Map):
-            if isinstance(where := item.get("at"), Map):
-                found = select(reference, found, where)
-            axes = item.get("every")
-            every |= {str(axis) for axis in (axes if isinstance(axes, List) else [axes]) if axis}
-        points += found
-        if isinstance(part, Results):
-            units[outputs[reference].unit] = None
-    result = _Given(name, part, place, frozenset(every), tuple(units))
+            raise StudyError("reference-unknown", f"there is no {given.kind} {reference}", at, hint)
+        where = item.get("at") if isinstance(item, Map) else None
+        where = where if isinstance(where, Map) else Map()
+        axes = item.get("every") if isinstance(item, Map) else None
+        every = frozenset(
+            str(each) for each in (axes if isinstance(axes, List) else [axes]) if each
+        )
+        items.append(_Item(reference, where, every, select(reference, known[reference], where)))
+    given = _Given(name, part, place, tuple(items))
+    if not items:
+        raise given.error("input-invalid", f"{name} is empty")
     if isinstance(part, Results):
-        _check_units(result, part.unit)
+        _check_units(given, list(dict.fromkeys(outputs[each.name].unit for each in items)))
+    if isinstance(part, Events):
+        for each in dict.fromkeys(item.name for item in items):
+            events = samples[each].events
+            if events is not None and events < part.min_events:
+                message = f"{name} needs {part.min_events} events per point, {each} has {events}"
+                raise given.error("events-few", message)
     seen = set[Point]()
-    for point in points:
+    for point in given.points:
         if point in seen:
-            raise result.error("points-mixed", f"{_shown(point)} is given twice to {name}")
+            raise given.error("points-mixed", f"{_shown(point)} is given twice to {name}")
         seen.add(point)
-    result.groups = [({}, points)]
-    return result
+        _check_axis(given, point)
+    return given
 
 
 def select(name: str, points: tuple[Point, ...], at: Map) -> tuple[Point, ...]:
@@ -231,30 +256,46 @@ def select(name: str, points: tuple[Point, ...], at: Map) -> tuple[Point, ...]:
     return points
 
 
-def _check_units(given: _Given, wanted: str | None) -> None:
+def _check_units(given: _Given, units: list[str]) -> None:
     def base(unit: str) -> str:
         return UNITS[unit][0] if unit in UNITS else unit
 
+    wanted = given.part.unit if isinstance(given.part, Results) else None
     if wanted is None:
-        if len(given.units) > 1:
-            message = f"{given.name} takes results in one unit, got {', '.join(given.units)}"
+        if len(units) > 1:
+            message = f"{given.name} takes results in one unit, got {', '.join(units)}"
             raise given.error("unit-wrong", message)
         return
-    angles = {"deg", "rad"}
-    for unit in given.units:
-        if base(unit) != base(wanted) and {base(unit), base(wanted)} != angles:
+    for unit in units:
+        if base(unit) != base(wanted) and {base(unit), base(wanted)} != {"deg", "rad"}:
             message = f"{given.name} takes results in {wanted}, got {unit}"
             raise given.error("unit-wrong", message)
+
+
+def _check_axis(given: _Given, point: Point) -> None:
+    """Raise if ``point`` has no place on the axis along which ``given`` is combined."""
+    along = given.part.along
+    if along is None or along == SAMPLE:
+        return
+    value = _axis(point, along)
+    if value is None:
+        axes = ", ".join(axis for axis, _ in (*point.coordinates, *point.properties)) or "none"
+        other = {"energy": "momentum", "momentum": "energy"}.get(along)
+        hint = f"it has {axes}"
+        if other and isinstance(given.part, Events) and point.get(other) is not None:
+            hint = f"write {along}: in the sample instead of {other}:"
+        message = f"{given.name} is combined along {along}, which {point.sample} does not have"
+        raise given.error("points-mixed", message, hint)
+    energies = along in ("energy", "momentum") and isinstance(given.part, Events)
+    if energies and isinstance(value, Interval):
+        message = f"{given.name} is combined along {along}, so each point needs one value"
+        raise given.error("points-mixed", f"{message}; {point.sample} has {value}")
 
 
 def _axis(point: Point, axis: str) -> Coordinate | None:
     """The value of ``axis`` at ``point``: a coordinate or a property."""
     axes = (*point.coordinates, *point.properties)
     return next((value for name, value in axes if name == axis), None)
-
-
-def _named(point: Point) -> str:
-    return str(_axis(point, SAMPLE) or point.sample)
 
 
 def _shown(point: Point) -> str:
@@ -284,69 +325,49 @@ def _some(values: Iterable[Coordinate | None]) -> str:
 # --- groups: what is combined --------------------------------------------------------------------
 
 
-def _group(given: _Given, samples: Mapping[str, Sample]) -> None:
-    """Put the points of ``given`` into the groups that the class receives at once."""
-    part, along, points = given.part, given.part.along, list(given.points)
-    several = len({point.sample for point in points}) > 1
+def _key(point: Point) -> Key:
+    """The coordinates of ``point``. Files that do not say phi and vertex are as a gun is."""
+    key = dict(point.coordinates)
+    return {**(DEFAULTS if "theta" in key else {}), **key}
+
+
+def _same(key: Key) -> frozenset[tuple[str, Coordinate]]:
+    """``key`` to compare: a gun's default counts as not given."""
+    return frozenset((axis, value) for axis, value in key.items() if value != DEFAULTS.get(axis))
+
+
+def _groups(lead: _Given) -> list[tuple[Key, list[Point]]]:
+    """The points of the leading input that are measured together, each group with the coordinates
+    it shares. Names are among them only if nothing else tells two groups apart."""
+    along = lead.part.along
+    keys = [_key(point) for point in lead.points]
+    if along is None and len(set(map(_same, keys))) < len(keys):
+        for key, point in zip(keys, lead.points, strict=True):
+            key[lead.kind] = point.sample
     groups: dict[frozenset[tuple[str, Coordinate]], tuple[Key, list[Point]]] = {}
-    for point in points:
-        if along not in (None, SAMPLE):
-            _check_axis(given, point, str(along))
-        key = dict(point.coordinates)
-        if "theta" in key:  # files that do not say it are taken to be as a gun is
-            key = {**key, **{axis: value for axis, value in DEFAULTS.items() if axis not in key}}
-        if isinstance(part, Results):
-            key |= {axis: value for axis, value in point.properties if axis in NAMES}
-        if along is None and several:
-            key[SAMPLE if isinstance(part, Events) else METRIC] = point.sample
+    for key, point in zip(keys, lead.points, strict=True):
         for axis in (along, "particle") if along == SAMPLE else (along,):
             key.pop(str(axis), None)
-        groups.setdefault(frozenset(key.items()), (key, []))[1].append(point)
-    for key, group in groups.values():
+        groups.setdefault(_same(key), (key, []))[1].append(point)
+    for _, group in groups.values():
         if along is None and len(group) > 1:
             message = f"nothing tells {_shown(group[0])} and {_shown(group[1])} apart"
-            raise given.error("points-ambiguous", f"{given.name}: {message}")
-        if along not in (None, SAMPLE):
-            _check_combined(given, str(along), group, samples)
-        if len(group) < part.min_points:
-            where = (
-                f" at {_at(each for each in key.items() if each[0] != 'particle')}" if key else ""
-            )
-            message = (
-                f"{given.name} needs {part.min_points} values of {along}, and has {len(group)}"
-            )
-            raise given.error("points-mixed", message + (where if len(groups) > 1 else ""))
-    if isinstance(part, Events):
-        for name in dict.fromkeys(point.sample for point in points):
-            events = samples[name].events
-            if events is not None and events < part.min_events:
-                message = (
-                    f"{given.name} needs {part.min_events} events per point, {name} has {events}"
-                )
-                raise given.error("events-few", message)
-    given.groups = list(groups.values())
-
-
-def _check_axis(given: _Given, point: Point, along: str) -> None:
-    value = _axis(point, along)
-    if value is None:
-        axes = ", ".join(axis for axis, _ in (*point.coordinates, *point.properties)) or "none"
-        other = {"energy": "momentum", "momentum": "energy"}.get(along)
-        hint = f"it has {axes}"
-        if other and point.get(other) is not None:
-            hint = f"write {along}: in the sample instead of {other}:"
-        message = f"{given.name} is combined along {along}, which {point.sample} does not have"
-        raise given.error("points-mixed", message, hint)
-    energies = along in ("energy", "momentum") and isinstance(given.part, Events)
-    if energies and isinstance(value, Interval):
-        message = f"{given.name} is combined along {along}, so each point needs one value"
-        raise given.error("points-mixed", f"{message}; {point.sample} has {value}")
+            raise lead.error("points-ambiguous", f"{lead.name}: {message}")
+    return list(groups.values())
 
 
 def _check_combined(
-    given: _Given, along: str, group: list[Point], samples: Mapping[str, Sample]
+    given: _Given, group: list[Point], samples: Mapping[str, Sample], shared: Key
 ) -> None:
-    """Points that one fit combines differ in ``along`` and in nothing else."""
+    """Points that are combined along an axis differ in it, and in nothing else."""
+    part, along = given.part, given.part.along
+    if len(group) < part.min_points:
+        axes = [each for each in shared.items() if each[1] != DEFAULTS.get(each[0])]
+        where = f" at {_at(axes)}" if axes else ""
+        message = f"{given.name} needs {part.min_points} values of {along}, and has {len(group)}"
+        raise given.error("points-mixed", message + where)
+    if along is None or along == SAMPLE:
+        return
     seen: dict[Coordinate | None, Point] = {}
     for point in group:
         value = _axis(point, along)
@@ -356,11 +377,11 @@ def _check_combined(
                 message += f", in {seen[value].sample} and {point.sample}"
             raise given.error("points-mixed", message)
         seen[value] = point
-    if not isinstance(given.part, Events):
+    if not isinstance(part, Events):
         return
     names = list(dict.fromkeys(point.sample for point in group))
     for name in names[1:]:
-        if found := _difference(samples[names[0]], samples[name], given.part):
+        if found := _difference(samples[names[0]], samples[name], part):
             key, one, other = found
             message = (
                 f"{given.name} combines {names[0]} and {name}, which differ in {key}: "
@@ -399,132 +420,177 @@ def _options(given: Map | None) -> dict[str, str]:
 class _Match:
     """Finds the points of ``follower`` that go with a group of ``lead``."""
 
-    def __init__(self, lead: _Given, follower: _Given) -> None:
-        self.lead, self.follower = lead, follower
-        self.axis = None if lead.part.along == SAMPLE else lead.part.along
-        events = any(isinstance(each.part, Events) for each in (lead, follower))
-        self.names = {METRIC, SAMPLE} if events else {METRIC}
-        self.free = {*self.names, follower.part.along, self.axis, *follower.every}
+    def __init__(
+        self, lead: _Given, groups: list[tuple[Key, list[Point]]], follower: _Given
+    ) -> None:
+        self.lead, self.groups, self.follower = lead, groups, follower
+        self.names = [name for name in NAMES if any(name in key for key, _ in groups)]
+        self.axes = [
+            axis
+            for axis in dict.fromkeys((lead.part.along, follower.part.along))
+            if axis is not None and axis != SAMPLE
+        ]
+        self.free = {*NAMES, *self.axes} - set(self.names)
         whatever = SAMPLE in (lead.part.along, follower.part.along)
         if whatever or len({point.get("particle") for point in lead.points}) == 1:
             self.free.add("particle")  # otherwise each particle goes with its own
-        self.used = set[int]()
-        self.groups: dict[frozenset[tuple[str, Coordinate]], list[int]] = {}
-        for number, (key, _) in enumerate(follower.groups):
-            self.groups.setdefault(self._compared(key), []).append(number)
+        self.used = set[Point]()
+        self.points: list[dict[frozenset[tuple[str, Coordinate]], list[Point]]] = []
+        for item in follower.items:
+            found: dict[frozenset[tuple[str, Coordinate]], list[Point]] = {}
+            for point in item.points:
+                found.setdefault(self._compared(self._named(point), item), []).append(point)
+            self.points.append(found)
         self._check_every()
-        self._check_names()
 
-    def _compared(self, key: Key) -> frozenset[tuple[str, Coordinate]]:
-        """What has to be the same: a gun's default counts as not given, as files do not say it."""
-        return frozenset(
-            (axis, value)
-            for axis, value in key.items()
-            if axis not in self.free and value != DEFAULTS.get(axis)
-        )
+    def _named(self, point: Point) -> Key:
+        """The coordinates of ``point``, with its name if the leading input needs names."""
+        key = _key(point)
+        if self.follower.kind in self.names:
+            key.setdefault(self.follower.kind, point.sample)
+        return key
+
+    def _compared(self, key: Key, item: _Item) -> frozenset[tuple[str, Coordinate]]:
+        free = self.free | item.every
+        return _same({axis: value for axis, value in key.items() if axis not in free})
 
     def _check_every(self) -> None:
-        known = dict.fromkeys(
-            axis
-            for given in (self.lead, self.follower)
-            for p in given.points
-            for axis, _ in p.coordinates
-        )
-        for axis in sorted(self.follower.every):
-            if axis not in known and axis not in NAMES:
+        points = [*self.lead.points, *self.follower.points]
+        known = dict.fromkeys(axis for point in points for axis, _ in point.coordinates)
+        known |= dict.fromkeys(self.names)
+        for axis in sorted({axis for item in self.follower.items for axis in item.every}):
+            if axis not in known and axis != self.follower.kind:
                 message = f"every: {axis} is no axis of {self.lead.name} or {self.follower.name}"
                 raise self.follower.error("reference-unknown", message, near(axis, known))
 
-    def _check_names(self) -> None:
-        """Groups of the leading input that differ only in the name of their sample do not say
-        what belongs to them."""
-        lead, names = self.lead, self.names - self.follower.every
-        seen: dict[frozenset[tuple[str, Coordinate]], Point] = {}
-        for key, (first, *_) in lead.groups:
-            bare = frozenset((axis, value) for axis, value in key.items() if axis not in names)
-            other = seen.setdefault(bare, first)
-            if other is not first:
-                kind = SAMPLE if SAMPLE in key else METRIC
-                message = (
-                    f"{lead.name} gets {_named(other)} and {_named(first)}, which differ only "
-                    f"in their name: nothing says what of {self.follower.name} belongs to which"
-                )
-                hint = self._serves_all([kind])
-                if isinstance(lead.part, Events) and first.get("particle") is None:  # files
-                    hint = "say it with at: in the samples, for example at: {sqrt_s: 240 GeV}"
-                raise lead.error("points-ambiguous", message, hint)
-
     def of(self, key: Key, points: list[Point]) -> list[Point]:
-        found = self.groups.get(self._compared(key), [])
+        """What goes with the group ``points`` of the leading input, which share ``key``."""
+        found = [
+            (item, point)
+            for item, there in zip(self.follower.items, self.points, strict=True)
+            for point in there.get(self._compared(key, item), ())
+        ]
         if not found:
             raise self._nothing(key)
-        if len(found) > 1:
-            raise self._several(found)
-        its = self.follower.groups[found[0]]
-        self._check_covered(points, *its)
-        self.used.add(found[0])
-        return its[1]
+        for axis in self.axes:
+            self._check_axis(axis, points, found)
+        along = self.follower.part.along
+        if along != SAMPLE:
+            keys = {
+                _same({a: v for a, v in _key(point).items() if a != along}) for _, point in found
+            }
+            if len(keys) > 1 or (along is None and len(found) > 1):
+                raise self._several([item for item, _ in found], [point for _, point in found])
+        self.used.update(point for _, point in found)
+        return [point for _, point in found]
 
-    def _check_covered(self, points: list[Point], key: Key, its: list[Point]) -> None:
-        """All values that the leading input combines need theirs, unless one serves all."""
-        axis = self.axis
-        if axis is None or axis in self.follower.every:
+    def _check_axis(self, axis: str, points: list[Point], found: list[tuple[_Item, Point]]) -> None:
+        """An axis that one of the two combines has the same values on both sides, unless the study
+        says that the events serve all of them."""
+        mine = dict.fromkeys(_axis(point, axis) for point in points)
+        named = [(item, _axis(point, axis)) for item, point in found if axis not in item.every]
+        theirs = dict.fromkeys(value for _, value in named)
+        if not theirs or theirs.keys() == mine.keys():
             return
-        combined = dict.fromkeys(_axis(point, axis) for point in points)
-        there = dict.fromkeys(
-            [_axis(point, axis) for point in its]
-            if self.follower.part.along == axis
-            else [key.get(axis)]
-        )
-        if combined.keys() != there.keys():
-            message = (
-                f"{self.lead.name} combines {axis}: {_some(combined)}, "
-                f"but {self.follower.name} has {_some(there)}"
-            )
-            raise self.follower.error("points-unmatched", message, self._serves_all([axis]))
+        verb = "combines" if self.lead.part.along == axis else "has"
+        message = f"{self.lead.name} {verb} {axis}: {_some(mine)}, but {self.follower.name} "
+        message += f"{'combines' if self.follower.part.along == axis else 'has'} {_some(theirs)}"
+        raise self.follower.error("points-unmatched", message, _serves_all(named[0][0], self, axis))
 
     def _nothing(self, key: Key) -> StudyError:
-        mine = dict(self._compared(key))
-        nearest: list[str] = []
-        other: dict[str, Coordinate] = {}
-        for compared in self.groups:
-            its = dict(compared)
-            differ = [axis for axis in (*key, *its) if mine.get(axis) != its.get(axis)]
-            if not nearest or len(differ) < len(nearest):
-                nearest, other = list(dict.fromkeys(differ)), its
-        axis = nearest[0]
-        default = DEFAULTS.get(axis)
-        message = (
-            f"{self.follower.name} is at {axis}: {_text(other.get(axis, default))}, "
-            f"{self.lead.name} at {_text(mine.get(axis, default))}"
-        )
-        return self.follower.error("points-unmatched", message, self._serves_all(nearest))
-
-    def _several(self, found: list[int]) -> StudyError:
-        keys = [self.follower.groups[number][0] for number in found]
-        axis = next(iter(_varied(keys)), SAMPLE)
-        message = f"{self.follower.name} has {len(found)} for each {self.lead.name}, one is needed"
-        there = dict.fromkeys(key.get(axis) for key in keys)
-        hint = f"select one with at: {{{axis}: ...}}; it has {_some(there)}"
+        """The error for a group that nothing goes with: what is nearest, and how it differs."""
+        lead, follower = self.lead, self.follower
+        nearest: tuple[_Item, list[str], Key] | None = None
+        for item in follower.items:
+            mine = dict(self._compared(key, item))
+            for point in item.points:
+                its = dict(self._compared(self._named(point), item))
+                order = dict.fromkeys((*key, *its))
+                differ = [axis for axis in order if mine.get(axis) != its.get(axis)]
+                if nearest is None or len(differ) < len(nearest[1]):
+                    nearest = item, differ, self._named(point)
+        assert nearest is not None  # no input is empty
+        item, axes, other = nearest
+        axis = axes[0]
+        there = dict.fromkeys(self._named(point).get(axis) for point in follower.points)
         if axis in self.names:
-            hint = f"give one of {_some(there)}, or say with at: in the samples what differs"
+            ours = dict.fromkeys(self._names_of_lead(axis))
+            if len(ours) > 1 and not ours.keys() & there.keys():
+                return self._unnamed(axis, list(ours), item)
+        mine_, its_ = key.get(axis), other.get(axis)
+        if mine_ is None:
+            message = f"{follower.name} is at {axis}: {_text(its_)}, and {lead.name} says no {axis}"
+        elif its_ is None:
+            message = (
+                f"{lead.name} is at {axis}: {_text(mine_)}, and {follower.name} says no {axis}"
+            )
+        elif mine_ in there:
+            message = f"{follower.name} has {axis}: {_text(mine_)} only at other values of "
+            message += f"{' and '.join(axes[1:]) or 'other axes'}"
+        else:
+            message = (
+                f"{lead.name} is at {axis}: {_text(mine_)}, and {follower.name} has {_some(there)}"
+            )
+        return follower.error("points-unmatched", message, _serves_all(item, self, *axes))
+
+    def _names_of_lead(self, axis: str) -> list[Coordinate]:
+        keys = [key for key, _ in self.groups]
+        return [key[axis] for key in keys if axis in key]
+
+    def _unnamed(self, axis: str, ours: list[Coordinate], item: _Item) -> StudyError:
+        """The error if the leading input has points that differ only in their name."""
+        message = (
+            f"{self.lead.name} gets {_text(ours[0])} and {_text(ours[1])}, which differ only in "
+            f"their name: nothing says what of {self.follower.name} belongs to which"
+        )
+        hint = f"{_serves_all(item, self, axis)}; otherwise write one measurement for each"
+        if isinstance(self.lead.part, Events) and self.lead.points[0].get("particle") is None:
+            hint += ", or say with at: in the samples what differs"  # they are files
         return self.follower.error("points-ambiguous", message, hint)
 
-    def _serves_all(self, axes: list[str]) -> str:
-        kind = SAMPLE if isinstance(self.follower.part, Events) else METRIC
-        name = next(iter(self.follower.points)).sample
-        named = sorted({*axes, *self.follower.every})
-        every = named[0] if len(named) == 1 else f"[{', '.join(named)}]"
-        return f"if one serves all: {self.follower.name}: {{{kind}: {name}, every: {every}}}"
+    def _several(self, items: list[_Item], points: list[Point]) -> StudyError:
+        keys = [_key(point) for point in points]
+        axis = next(iter(_varied(keys)), self.follower.kind)
+        message = f"{self.follower.name} has {len(points)} for each {self.lead.name}, one is needed"
+        if axis == self.follower.kind and axis not in keys[0]:
+            there = _some(dict.fromkeys(point.sample for point in points))
+            return self.follower.error("points-ambiguous", message, f"give one of {there}")
+        there = _some(dict.fromkeys(key.get(axis) for key in keys))
+        hint = f"select one with at: {{{axis}: ...}}; it has {there}"
+        if any(axis in item.every for item in items) and any(
+            axis in dict(p.coordinates) for p in self.lead.points
+        ):
+            hint = f"leave out every: {axis}, so that each goes with its own, or {hint}"
+        return self.follower.error("points-ambiguous", message, hint)
 
     def check_all_used(self) -> None:
-        for number, (_, points) in enumerate(self.follower.groups):
-            if number not in self.used:
+        for item in self.follower.items:
+            for point in item.points:
+                if point in self.used:
+                    continue
                 message = (
-                    f"{_shown(points[0])} is given to {self.follower.name}, "
+                    f"{_shown(point)} is given to {self.follower.name}, "
                     f"but no {self.lead.name} goes with it"
                 )
-                raise self.follower.error("points-unmatched", message, "leave it out with at:")
+                hint = "leave it out with at:"
+                own = self._compared(self._named(point), item)
+                some = [self._compared(key, item) for key, _ in self.groups]
+                if more := next((sorted(dict(key - own)) for key in some if own < key), None):
+                    as_ = _written(item, self, *more)
+                    hint = f"leave it out, or write it as {as_} to use it for all"
+                raise self.follower.error("points-unmatched", message, hint)
+
+
+def _written(item: _Item, match: _Match, *axes: str) -> str:
+    """``item`` as it is written to use it for all values of ``axes``, whatever it says already."""
+    every = sorted({*axes, *item.every})
+    at = f"at: {{{', '.join(f'{axis}: {shown(raw)}' for axis, raw in item.at.items())}}}, "
+    axes_ = every[0] if len(every) == 1 else f"[{', '.join(every)}]"
+    return f"{{{match.follower.kind}: {item.name}, {at if item.at else ''}every: {axes_}}}"
+
+
+def _serves_all(item: _Item, match: _Match, *axes: str) -> str:
+    return f"if {item.name} serves all, write it as {_written(item, match, *axes)}"
 
 
 # --- points of results, and notes -----------------------------------------------------------------
@@ -536,28 +602,34 @@ def _varied(keys: list[Key]) -> tuple[str, ...]:
     return tuple(a for a in axes if any(key.get(a) != first.get(a) for key in keys))
 
 
-def _place_of(name: str, key: Key, points: list[Point], varied: tuple[str, ...]) -> Point:
-    """Where a result stands: the coordinates its points share, and the properties they all have."""
+def _place_of(
+    name: str, lead: _Given, key: Key, points: list[Point], varied: tuple[str, ...]
+) -> Point:
+    """Where a result stands: the coordinates its points share, and the properties they all have.
+    The name of its sample is one of these, so that ``at:`` can select by it."""
     shared = [each for each in points[0].properties if all(each in p.properties for p in points)]
-    shared = [each for each in shared if each[0] not in NAMES]
-    shared += [(axis, value) for axis, value in key.items() if axis in NAMES]  # type: ignore[misc]
-    coordinates = tuple((axis, value) for axis, value in key.items() if axis not in NAMES)
-    return Point(name, coordinates, tuple(shared), varied)
+    several = len(lead.items) > 1 and lead.part.along is None
+    if several and lead.kind not in key:
+        shared = [each for each in shared if each[0] != lead.kind]
+        shared.append((lead.kind, points[0].sample))
+    return Point(name, tuple(key.items()), tuple(shared), varied)
 
 
 def _notes(lead: _Given, followers: list[_Given], samples: Mapping[str, Sample]) -> Iterable[str]:
     for each in followers:
-        if each.every:
-            yield f"{each.name} is used for every {' and '.join(sorted(each.every))}"
-        if not isinstance(each.part, Events) or not isinstance(lead.part, Events):
-            continue
+        for item in each.items:
+            if item.every:
+                what = each.name if len(each.items) == 1 else f"{item.name} in {each.name}"
+                yield f"{what} is used for every {' and '.join(sorted(item.every))}"
         kinds = [
             dict.fromkeys(str(p.get("particle") or "") for p in given.points)
             for given in (lead, each)
         ]
         if kinds[0].keys() != kinds[1].keys() and not any("" in kind for kind in kinds):
-            yield (f"{lead.name} is {', '.join(kinds[0])}, {each.name} is {', '.join(kinds[1])}")
-        names = [dict.fromkeys(point.sample for point in given.points) for given in (lead, each)]
+            yield f"{lead.name} is {', '.join(kinds[0])}, {each.name} is {', '.join(kinds[1])}"
+        if not isinstance(each.part, Events) or not isinstance(lead.part, Events):
+            continue
+        names = [dict.fromkeys(item.name for item in given.items) for given in (lead, each)]
         differ = next(
             (
                 (one, other, found[0])
@@ -571,7 +643,12 @@ def _notes(lead: _Given, followers: list[_Given], samples: Mapping[str, Sample])
             yield f"{differ[0]} and {differ[1]} are made differently: {differ[2]}"
         if _events(lead, samples) & _events(each, samples):
             yield f"{lead.name} and {each.name} read the same events"
-    names_ = {p.sample for given in (lead, *followers) for p in given.points if p.sample in samples}
+    names_ = {
+        item.name
+        for given in (lead, *followers)
+        if isinstance(given.part, Events)
+        for item in given.items
+    }
     bare = [
         n
         for n in sorted(names_)

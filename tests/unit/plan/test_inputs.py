@@ -88,11 +88,46 @@ class Count(Measurement):
     channels = Metric("1")
 
 
+class FitResults(Measurement):
+    values = Results(along="energy", min_points=3)
+    slope = Metric("1")
+
+
+class Calibrated(Measurement):
+    p = Collection("Track")
+    e = Events("simulation", p)
+    cal = Events("simulation", p, along="theta", follows=True)
+    size = Metric("mm")
+
+
+class Response(Measurement):
+    p = Collection("Track")
+    e = Events("simulation", p)
+    cal = Events("simulation", p, along="energy", follows=True)
+    response = Metric("1", along="energy")
+
+
+class Contributions(Selection):
+    contribution = Metric("1", along="sample")
+
+
+class Each(Measurement):
+    value = Results("1")
+    size = Metric("mm")
+
+
+class WithResult(Measurement):
+    p = Collection("Track")
+    e = Events("reconstruction", p)
+    w = Results("mm", follows=True)
+    size = Metric("mm")
+
+
 CLASSES = {
     each.__name__: each
     for each in (
         *(Alone, Fit, Compare, CompareB, TwoCalibrations, OverTheta, Selection, Curve),
-        *(Worst, Ratio, Count),
+        *(Worst, Ratio, Count, FitResults, Calibrated, Response, Contributions, Each, WithResult),
     )
 }
 
@@ -182,8 +217,8 @@ def test_a_calibration_at_one_angle_is_not_taken_for_the_other(planned, refused)
     samples = SHOWERS + gun("cal", "20 GeV", "90 deg")
     error = refused("Fit", FIT, samples)
     assert error.code == "points-unmatched"
-    assert error.message == "calibration is at theta: 90 deg, showers at 40 deg"
-    assert error.hint == ("if one serves all: calibration: {sample: cal, every: [energy, theta]}")
+    assert error.message == "showers is at theta: 40 deg, and calibration has 90 deg"
+    assert error.hint == ("if cal serves all, write it as {sample: cal, every: [energy, theta]}")
     plan = planned("Fit", FIT.replace("energy", "[energy, theta]"), samples)
     assert [run["calibration"] for run in plan.of()] == [["cal gamma 20 GeV 90 deg"]] * 2
     assert plan.notes == ["m: calibration is used for every energy and theta"]
@@ -201,7 +236,7 @@ def test_a_calibration_at_one_energy_has_to_say_so(refused, energy: str) -> None
         error.message
         == f"showers combines energy: 1 GeV; 5 GeV; 10 GeV, but calibration has {energy}"
     )
-    assert error.hint == "if one serves all: calibration: {sample: cal, every: energy}"
+    assert error.hint == "if cal serves all, write it as {sample: cal, every: energy}"
 
 
 def test_what_nobody_measures_would_be_simulated_for_nothing(refused) -> None:  # type: ignore[no-untyped-def]
@@ -262,7 +297,10 @@ def test_signals_say_at_which_condition_they_are(planned, refused) -> None:  # t
         "signal gets zh_240 and zh_365, which differ only in their name: "
         "nothing says what of backgrounds belongs to which"
     )
-    assert error.hint == "say it with at: in the samples, for example at: {sqrt_s: 240 GeV}"
+    assert error.hint == (
+        "if ww_240 serves all, write it as {sample: ww_240, every: sample}; otherwise write one "
+        "measurement for each, or say with at: in the samples what differs"
+    )
     at = FILES
     for energy in ("240", "365"):
         at = at.replace(f"_{energy}.hepmc", f"_{energy}.hepmc, at: {{sqrt_s: {energy} GeV}}")
@@ -321,7 +359,7 @@ def test_three_axes_and_two_calibrations(planned, refused) -> None:  # type: ign
         + gun("had", "[10 GeV, 50 GeV]", angles, "", "proton")
     )
     error = refused("TwoCalibrations", "{jets: jet, em: em, had: had}", samples)
-    assert error.message == f"em is at phi: {FULL}, jets at 0 deg"
+    assert error.message == f"jets is at phi: 0 deg, and em has {FULL}"
     given = "{jets: jet, em: {sample: em, every: [energy, phi]}, had: {sample: had, every: phi}}"
     plan = planned("TwoCalibrations", given, samples)
     assert len(plan.runs["m"]) == 6
@@ -333,7 +371,7 @@ def test_three_axes_and_two_calibrations(planned, refused) -> None:  # type: ign
     assert "m: jets is pi-, em is e-" in plan.notes
     fewer = samples.replace("proton, energy: [10 GeV, 50 GeV]", "proton, energy: 10 GeV")
     assert refused("TwoCalibrations", given, fewer).message == (
-        "jets combines energy: 10 GeV; 50 GeV, but had has 10 GeV"
+        "jets combines energy: 10 GeV; 50 GeV, but had combines 10 GeV"
     )
 
 
@@ -357,7 +395,7 @@ def test_each_particle_goes_with_its_own(planned, refused) -> None:  # type: ign
     ]
     one = two + gun("c", "10 GeV", "90 deg", ", stream: c", "pi-")
     error = refused("Compare", "{a: s, b: c}", one)
-    assert error.hint == "if one serves all: b: {sample: c, every: particle}"
+    assert error.hint == "if c serves all, write it as {sample: c, every: particle}"
     assert len(planned("Compare", "{a: s, b: {sample: c, every: particle}}", one).of()) == 2
 
 
@@ -381,12 +419,13 @@ def test_two_ways_to_simulate_share_one_calibration(planned, refused) -> None:  
     )
     error = refused("Compare", "{a: [old, new], b: cal}", samples)
     assert error.code == "points-ambiguous"
-    assert error.hint == "if one serves all: b: {sample: cal, every: sample}"
+    assert error.hint == (
+        "if cal serves all, write it as {sample: cal, every: sample}; "
+        "otherwise write one measurement for each"
+    )
     plan = planned("Compare", "{a: [old, new], b: {sample: cal, every: sample}}", samples)
     assert [run["a"][0].split()[0] for run in plan.of()] == ["old", "old", "new", "new"]
-    assert [dict(run.at.properties)["sample"] for run in plan.runs["m"]] == ["old"] * 2 + [
-        "new"
-    ] * 2
+    assert [run.at.get("sample") for run in plan.runs["m"]] == ["old"] * 2 + ["new"] * 2
 
 
 def test_at_selects_points(planned, refused) -> None:  # type: ignore[no-untyped-def]
@@ -394,7 +433,10 @@ def test_at_selects_points(planned, refused) -> None:  # type: ignore[no-untyped
     error = refused("Fit", FIT, samples)
     assert error.code == "points-ambiguous"
     assert error.message == "calibration has 2 for each showers, one is needed"
-    assert error.hint == "select one with at: {energy: ...}; it has 20 GeV; 30 GeV"
+    assert error.hint == (
+        "leave out every: energy, so that each goes with its own, "
+        "or select one with at: {energy: ...}; it has 20 GeV; 30 GeV"
+    )
     given = "{showers: showers, calibration: {sample: cal, at: {energy: 30000 MeV}, every: energy}}"
     assert planned("Fit", given, samples).of()[0]["calibration"] == ["cal gamma 30 GeV 90 deg"]
     error = refused("Fit", given.replace("30000 MeV", "40 GeV"), samples)
@@ -497,7 +539,9 @@ def test_a_curve_cannot_have_an_axis_of_its_events(refused) -> None:  # type: ig
     given = "{events: s, momentum: [1 GeV, 5 GeV, 9 GeV]}"
     samples = gun("s", "5 GeV", "90 deg").replace("energy", "momentum")
     error = refused("Curve", given, samples)
-    assert error.message == "m.efficiency is a curve along momentum, which its events have too"
+    assert error.message == (
+        "m.efficiency is a curve along momentum, in which events has a value too"
+    )
 
 
 def test_results_are_matched_like_events(planned, refused) -> None:  # type: ignore[no-untyped-def]
@@ -510,8 +554,7 @@ def test_results_are_matched_like_events(planned, refused) -> None:  # type: ign
     )
     plan = planned("Alone", "{events: [old, new]}", two, more)
     pairs = [
-        [dict(run.inputs[name][0].properties)["sample"] for name in ("x", "y")]
-        for run in plan.runs["r"]
+        [str(run.inputs[name][0].get("sample")) for name in ("x", "y")] for run in plan.runs["r"]
     ]
     assert pairs == [["old", "old"]] * 2 + [["new", "new"]] * 2
     one = (
@@ -519,7 +562,7 @@ def test_results_are_matched_like_events(planned, refused) -> None:  # type: ign
         "y: {metric: m.size, at: {sample: old}}}}\n"
     )
     error = refused("Alone", "{events: [old, new]}", two, one)
-    assert error.message == "y is at sample: old, x at new"
+    assert error.message == "x is at sample: new, and y has old"
     both = one.replace("sample: old}}", "sample: old}, every: sample}")
     assert len(planned("Alone", "{events: [old, new]}", two, both).runs["r"]) == 2
 
@@ -542,3 +585,141 @@ def test_many_points_are_matched_quickly(planned) -> None:  # type: ignore[no-un
     angles = "{min: 10 deg, max: 170 deg, step: 2 deg}"
     samples = gun("a", many, angles) + gun("b", many, angles, ", stream: b")
     assert len(planned("Compare", "{a: a, b: b}", samples).runs["m"]) == 8100
+
+
+def test_results_are_combined_over_samples_that_continue_each_other(planned) -> None:  # type: ignore[no-untyped-def]
+    samples = gun("barrel", "[1 GeV, 2 GeV]", "[90 deg, 70 deg]") + gun(
+        "forward", "[1 GeV, 2 GeV]", "[40 deg, 20 deg]"
+    )
+    more = "  worst: {use: 'm.py:Worst', with: {values: m.size}}\n"
+    plan = planned("Alone", "{events: [barrel, forward]}", samples, more)
+    assert [len(run.inputs["values"]) for run in plan.runs["worst"]] == [4, 4]
+    one = "  worst: {use: 'm.py:Worst', with: {values: {metric: m.size, at: {sample: barrel}}}}\n"
+    plan = planned("Alone", "{events: [barrel, forward]}", samples, one)
+    assert [len(run.inputs["values"]) for run in plan.runs["worst"]] == [2, 2]
+
+    samples = gun("low", "[1 GeV, 2 GeV]", "90 deg") + gun("high", "[50 GeV, 99 GeV]", "90 deg")
+    more = "  fit: {use: 'm.py:FitResults', with: {values: m.size}}\n"
+    plan = planned("Alone", "{events: [low, high]}", samples, more)
+    assert [len(run.inputs["values"]) for run in plan.runs["fit"]] == [4]
+
+
+def test_two_detector_responses_are_not_combined(planned) -> None:  # type: ignore[no-untyped-def]
+    samples = gun("old", "1 GeV", "[90 deg, 40 deg]", ", stream: s") + gun(
+        "new", "1 GeV", "[90 deg, 40 deg]", ", stream: s"
+    )
+    more = "  worst: {use: 'm.py:Worst', with: {values: m.size}}\n"
+    plan = planned("Alone", "{events: [old, new]}", samples, more)
+    assert [str(run.at) for run in plan.runs["worst"]] == [
+        "worst[sample: old]",
+        "worst[sample: new]",
+    ]
+
+
+def test_what_a_follower_combines_is_where_the_leading_input_is(planned, refused) -> None:  # type: ignore[no-untyped-def]
+    samples = gun("e", "10 GeV", "[90 deg, 40 deg]") + gun(
+        "cal", "10 GeV", "[20 deg, 30 deg]", ", stream: c"
+    )
+    error = refused("Calibrated", "{e: e, cal: cal}", samples)
+    assert error.message == "e has theta: 90 deg, but cal combines 20 deg; 30 deg"
+    assert error.hint == "if cal serves all, write it as {sample: cal, every: theta}"
+    plan = planned("Calibrated", "{e: e, cal: {sample: cal, every: theta}}", samples)
+    assert [len(run["cal"]) for run in plan.of()] == [2, 2]
+    assert plan.notes == ["m: cal is used for every theta"]
+
+
+def test_the_name_of_a_signal_is_not_that_of_a_background(planned, refused) -> None:  # type: ignore[no-untyped-def]
+    same = "at: {sqrt_s: 240 GeV}}\n"
+    samples = "".join(
+        f"  {name}: {{generated: {name}.hepmc, {same}" for name in ("zh", "hnunu", "ww", "zz")
+    )
+    every = "[{sample: ww, every: sample}, {sample: zz, every: sample}]"
+    error = refused("Contributions", f"{{signal: [zh, hnunu], backgrounds: {every}}}", samples)
+    assert error.message == (
+        "m.contribution is a curve along sample, in which signal has a value too"
+    )
+    assert error.hint == "write one measurement for each signal"
+    plan = planned("Selection", f"{{signal: [zh, hnunu], backgrounds: {every}}}", samples)
+    assert len(plan.runs["m"]) == 2
+    error = refused("Selection", "{signal: [zh, hnunu], backgrounds: [ww, zz]}", samples)
+    assert error.hint == (
+        "if ww serves all, write it as {sample: ww, every: sample}; otherwise write one "
+        "measurement for each, or say with at: in the samples what differs"
+    )
+
+    at = FILES
+    for energy in ("240", "365"):
+        at = at.replace(f"_{energy}.hepmc", f"_{energy}.hepmc, at: {{sqrt_s: {energy} GeV}}")
+    given = "{signal: [zh_240, zh_365], backgrounds: [ww_240, ww_365, zz_240]}"
+    more = "  each: {use: 'm.py:Each', with: {value: m.contribution}}\n"
+    plan = planned("Contributions", given, at, more)
+    assert [str(run.at.get("sample")) for run in plan.runs["each"]] == [
+        "ww_240",
+        "zz_240",
+        "ww_365",
+    ]
+
+
+def test_every_belongs_to_the_sample_it_is_written_for(planned, refused) -> None:  # type: ignore[no-untyped-def]
+    at = "  cosmics: {generated: cosmics.hepmc}\n"
+    for name in ("zh", "ww"):
+        for energy in (240, 365):
+            file = f"{name}{energy}"
+            at += f"  {file}: {{generated: {file}.hepmc, at: {{sqrt_s: {energy} GeV}}}}\n"
+    given = "{signal: [zh240, zh365], backgrounds: [ww240, ww365, COSMICS]}"
+    error = refused("Selection", given.replace("COSMICS", "cosmics"), at)
+    assert error.message == "cosmics is given to backgrounds, but no signal goes with it"
+    assert (
+        error.hint
+        == "leave it out, or write it as {sample: cosmics, every: sqrt_s} to use it for all"
+    )
+    given = given.replace("COSMICS", "{sample: cosmics, every: sqrt_s}")
+    plan = planned("Selection", given, at)
+    assert [run["backgrounds"] for run in plan.of()] == [["ww240", "cosmics"], ["ww365", "cosmics"]]
+    assert "m: cosmics in backgrounds is used for every sqrt_s" in plan.notes
+
+
+def test_a_hint_can_be_followed_one_sample_at_a_time(planned, refused) -> None:  # type: ignore[no-untyped-def]
+    samples = (
+        gun("s", "[10 GeV, 50 GeV]", "[90 deg, 40 deg]")
+        + gun("cal_b", "20 GeV", "90 deg")
+        + gun("cal_e", "[5 GeV, 20 GeV]", "40 deg")
+    )
+    b, e = "cal_b", "{sample: cal_e, at: {energy: 20 GeV}}"
+    error = refused("Fit", f"{{showers: s, calibration: [{b}, {e}]}}", samples)
+    b = "{sample: cal_b, every: energy}"
+    assert error.hint == f"if cal_b serves all, write it as {b}"
+    error = refused("Fit", f"{{showers: s, calibration: [{b}, {e}]}}", samples)
+    e = "{sample: cal_e, at: {energy: 20 GeV}, every: energy}"
+    assert error.hint == f"if cal_e serves all, write it as {e}"
+    plan = planned("Fit", f"{{showers: s, calibration: [{b}, {e}]}}", samples)
+    assert [run["calibration"] for run in plan.of()] == [
+        ["cal_b gamma 20 GeV 90 deg"],
+        ["cal_e gamma 20 GeV 40 deg"],
+    ]
+
+
+def test_events_go_with_the_result_of_the_same_sample(planned) -> None:  # type: ignore[no-untyped-def]
+    samples = gun("old", "1 GeV", "90 deg", ", stream: s") + gun(
+        "new", "1 GeV", "90 deg", ", stream: s"
+    )
+    more = "  n: {use: 'm.py:WithResult', with: {e: [new, old], w: m.size}}\n"
+    plan = planned("Alone", "{events: [old, new]}", samples, more)
+    pairs = [
+        (run.inputs["e"][0].sample, run.inputs["w"][0].get("sample")) for run in plan.runs["n"]
+    ]
+    assert pairs == [("new", "new"), ("old", "old")]
+
+
+def test_a_curve_of_a_calibration_needs_a_class_of_its_own(refused) -> None:  # type: ignore[no-untyped-def]
+    samples = gun("e", "10 GeV", "90 deg") + gun("cal", "[5 GeV, 20 GeV]", "90 deg")
+    error = refused("Response", "{e: e, cal: {sample: cal, every: energy}}", samples)
+    assert error.message == "m.response is a curve along energy, in which e has a value too"
+    assert error.hint == "measure the curve of cal with a class of its own"
+
+
+@pytest.mark.parametrize(
+    "given", ["{signal: [], backgrounds: [ww_240]}", "{signal: zh_240, backgrounds: []}"]
+)
+def test_an_input_is_not_empty(refused, given: str) -> None:  # type: ignore[no-untyped-def]
+    assert refused("Selection", given, FILES).message.endswith("is empty")
