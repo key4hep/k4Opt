@@ -253,6 +253,45 @@ def test_what_a_file_says_is_the_same_two_files_further_up(workspace: Write, own
     assert problem.data == {**alone, "seed": 1}
 
 
+@pytest.mark.parametrize("gone", ["simulation: null", "simulation: {with: null}"])
+@pytest.mark.parametrize("beside", [False, True])
+def test_a_sample_without_options_of_its_own_has_those_of_all(
+    workspace: Write, gone: str, beside: bool
+) -> None:
+    more = "samples: {s: {simulation: {with: {j: 2}}}}\n"
+    files = {
+        "base": "simulation: {with: {k: 5}}\n"
+        "samples: {s: {particle: e-, simulation: {with: {k: 1}}}}\n",
+        "a": f"include: base.yaml\nsamples: {{s: {{{gone}}}}}\n",
+        "b": more,
+        "written": "include: base.yaml\nsamples: {s: {simulation: {with: {k: null}}}}\n",
+    }
+    study = "include: [a.yaml, b.yaml]\n" if beside else f"include: a.yaml\n{more}"
+    data = load(workspace(**files, study=study + MEASURED)).data
+    assert data["samples"] == {"s": {"particle": "e-", "simulation": {"with": {"j": 2}}}}
+    # null written for the option itself also takes back what all samples are given
+    for order in ("a.yaml, written.yaml", "written.yaml, a.yaml"):
+        study = f"include: [{order}]\n{more}{MEASURED}"
+        data = load(workspace(**files, study=study)).data
+        assert data["samples"] == {
+            "s": {"particle": "e-", "simulation": {"with": {"k": None, "j": 2}}}
+        }
+
+
+@pytest.mark.parametrize("order", ["a.yaml, b.yaml", "b.yaml, a.yaml"])
+def test_two_files_that_removed_different_options(workspace: Write, order: str) -> None:
+    study = workspace(
+        x="simulation: {with: {p: 1}}\n",
+        y="simulation: {with: {q: 1}}\n",
+        a="include: x.yaml\nsimulation: null\n",
+        b="include: y.yaml\nsimulation: null\n",
+        d=f"include: [{order}]\n",
+        e="simulation: {with: {p: 3}}\n",
+        study="include: [d.yaml, e.yaml]\n" + MEASURED,
+    )
+    assert refused(study).code == "include-conflict"
+
+
 def test_a_conflict_names_the_key_that_differs(workspace: Write) -> None:
     def error(a: str, b: str) -> StudyError:
         return refused(
