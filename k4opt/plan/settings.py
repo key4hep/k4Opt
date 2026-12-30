@@ -156,15 +156,17 @@ def _reference(
     """The path of ``{file: ...}``, or ``None`` for ``{geometry: ...}``; ``listed``: an item of a
     list."""
     assert isinstance(raw, Map)
+    kind = part.type
+    while get_origin(kind) is list:
+        (kind,) = get_args(kind)
     for key in raw:
         if key not in ("file", "geometry"):
             message = f"{part.name} is a setting: it takes a value, no {key}"
             raise _error("input-invalid", message, raw.places[key])
+    if "file" in raw and kind in (float, int, bool, Bins):
+        raise _error("input-invalid", f"{part.name} takes no file", raw.places["file"])
     if "file" in raw:
         return str(root / os.path.expandvars(str(raw["file"])))
-    kind = part.type
-    while get_origin(kind) is list:
-        (kind,) = get_args(kind)
     if kind not in (float, int, Bins) or (kind is Bins and not listed):
         message = f"{part.name} takes no number, so no dimension of the detector"
         raise _error("input-invalid", message, place)

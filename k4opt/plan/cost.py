@@ -6,15 +6,17 @@ import itertools
 import math
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from decimal import Decimal
 
 from k4opt.errors import ConfigError
-from k4opt.plan.parameters import Parameter
+from k4opt.measurement.values import NOWHERE
+from k4opt.plan.parameters import Parameter, Target
 from k4opt.plan.plan import Plan
 from k4opt.plan.settings import check_computed
 from k4opt.study.errors import StudyError
-from k4opt.study.samples import MAX_POINTS, Stage, identity
-from k4opt.study.schema import shown
-from k4opt.study.values import Interval, Value
+from k4opt.study.reading import Raw
+from k4opt.study.samples import MAX_POINTS, Sample, Stage, identity
+from k4opt.study.values import NUMBER, Interval, Quantity, Value, value_of
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,8 +38,8 @@ class Cost:
     notes: tuple[str, ...]
 
 
-type _Changes = frozenset[tuple[str, Value]]
-"""The places that parameters set, each with its value."""
+type _Options = frozenset[tuple[str, Value]]
+"""What changes a simulation, each option with its value."""
 
 
 def cost_of(plan: Plan, most: int = MAX_POINTS) -> Cost:
@@ -73,27 +75,29 @@ def cost_of(plan: Plan, most: int = MAX_POINTS) -> Cost:
         for name, measured in plan.measurements.items()
         for note in check_computed(name, measured.cls.k4opt, computed, plan.parameters)
     ]
-    simulated: dict[tuple[object, ...], tuple[int, set[_Changes]]] = {}
-    changes = {
-        sample: _changes(plan, sample, changing[sample, stage], different[sample, stage])
-        for sample, stage in wanted
+    made = {
+        name: _made(plan, plan.samples[name], changing[name, stage], different[name, stage])
+        for name, stage in wanted
         if stage == "simulation"
     }
+    asked: dict[tuple[object, ...], dict[str, int]] = {}
     uncounted: dict[str, None] = {}
     for point, stages in plan.jobs.items():
         if "simulation" in stages:
             sample = plan.samples[point.sample]
-            options = tuple(sorted((key, shown(raw)) for key, raw in sample.simulation.items()))
-            same = (identity(sample, point), sample.events, options)
-            simulated.setdefault(same, (sample.events or 0, set()))[1].update(changes[sample.name])
+            same = (identity(sample, point), sample.events)
+            asked.setdefault(same, {})[sample.name] = sample.events or 0
             if sample.events is None:
                 uncounted[sample.name] = None
+    groups = dict.fromkeys(map(tuple, asked.values()))  # one set of options for many points
+    together = {names: len(set().union(*(made[name] for name in names))) for names in groups}
+    simulated = [(together[tuple(names)], *names.values()) for names in asked.values()]
     return Cost(
         candidates=count,
         impossible=impossible,
         points=len(plan.jobs),
-        simulations=sum(len(made) for _, made in simulated.values()),
-        events=sum(events * len(made) for events, made in simulated.values()),
+        simulations=sum(count for count, *_ in simulated),
+        events=sum(count * events for count, events, *_ in simulated),
         reconstructions=sum(
             len(different[point.sample, "reconstruction"])
             for point, stages in plan.jobs.items()
@@ -126,27 +130,45 @@ def _changing(plan: Plan, sample: str, stage: Stage) -> tuple[str, ...]:
     )
 
 
-def _places(parameter: Parameter, sample: str, stage: Stage) -> Iterator[str]:
+def _places(parameter: Parameter, sample: str, stage: Stage) -> Iterator[Target]:
     """The options of ``stage`` or of what comes before it that ``parameter`` sets for
     ``sample``."""
     kinds = ("geometry", "simulation", "reconstruction")[: 2 + (stage == "reconstruction")]
     for target in parameter.targets:
         if target.kind in kinds and target.of in (None, sample):
-            yield f"{target.kind}.{target.option} in {target.unit or 'its unit'}"
+            yield target
 
 
-def _changes(
-    plan: Plan, sample: str, names: tuple[str, ...], found: Iterable[tuple[Value | None, ...]]
-) -> set[_Changes]:
-    """What each candidate changes in the simulation of ``sample``, whatever the names of the
-    parameters."""
-    places = [tuple(_places(plan.parameters.each[name], sample, "simulation")) for name in names]
-    return {
-        frozenset(
-            (place, value)
-            for there, value in zip(places, values, strict=True)
-            for place in there
-            if value is not None
-        )
-        for values in found
-    }
+def _made(
+    plan: Plan, sample: Sample, names: tuple[str, ...], found: Iterable[tuple[Value | None, ...]]
+) -> set[_Options]:
+    """What ``sample`` is simulated with in each candidate, whether the study writes it or a
+    parameter sets it."""
+    written: dict[str, Value] = {f"simulation.{k}": _meant(v) for k, v in sample.simulation.items()}
+    places = [
+        tuple(_places(plan.parameters.each[name], sample.name, "simulation")) for name in names
+    ]
+    made = set()
+    for values in found:
+        options = dict(written)
+        for targets, value in zip(places, values, strict=True):
+            if value is not None:
+                given = {f"{t.kind}.{t.option}": _received(value, t) for t in targets}
+                options.update(given)
+        made.add(frozenset(options.items()))
+    return made
+
+
+def _meant(raw: Raw) -> Value:
+    """``raw``, so that all ways to write the same are equal."""
+    try:
+        return value_of(raw, NOWHERE)
+    except StudyError:
+        return repr(raw)
+
+
+def _received(value: Value, target: Target) -> Value:
+    """What ``target`` receives for ``value``: the bare number, if it takes one."""
+    if target.unit is None or not isinstance(value, Quantity):
+        return value
+    return Quantity(Decimal(repr(value.to(target.unit))), NUMBER, NUMBER)

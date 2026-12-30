@@ -64,7 +64,15 @@ def _detector(plan: Plan) -> Iterator[str]:
         yield str(given["use"])
         options = given.get("with")
         for key, value in options.items() if isinstance(options, Mapping) else ():
-            yield f"  {key}: {shown(value)}"
+            yield f"  {key}: {_set_by(plan, f'geometry.{key}') or shown(value)}"
+
+
+def _set_by(plan: Plan, place: str) -> str | None:
+    """Which parameter gives ``place`` its value, instead of what is written there."""
+    for name, parameter in plan.parameters.each.items():
+        if parameter.known and place in map(str, parameter.targets):
+            return f"from {name}"
+    return None
 
 
 def _events(plan: Plan) -> Iterator[tuple[str, str]]:
@@ -108,7 +116,8 @@ def _measured(plan: Plan) -> Iterator[str]:
         rows.append((name, f"{entry['use']}, {times}" + (f", for each {axes}" if axes else "")))
         for key, raw in _map(entry, "with").items():
             part = measured.cls.k4opt.inputs.get(key)
-            rows.append((f"  {key}", shown(raw) if part is None else _input(raw, part)))
+            text = shown(raw) if part is None else _input(raw, part)
+            rows.append((f"  {key}", _set_by(plan, f"measurements.{name}.{key}") or text))
     yield from _table(rows)
 
 

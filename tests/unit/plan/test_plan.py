@@ -299,6 +299,13 @@ scan: {{x: [1 mm, 2 mm]}}
     assert cost(make, other).simulations == 4
     own = study.replace("sets: geometry.x", "sets: samples.two.simulation.part.cut")
     assert cost(make, own).simulations == 3
+    # a scan that passes through the value of the other sample, however it is written
+    for written, different in ("2 mm", 2), ("0.2 cm", 2), ("2 um", 3):
+        nominal = f"simulation: {{with: {{part.cut: {written}}}}}\n"
+        assert cost(make, nominal + own).simulations == different
+    bare = own.replace("part.cut}", "part.cut: mm}").replace("sets: samples", "sets: {samples")
+    bare = "simulation: {with: {part.cut: 2.0}}\n" + bare.replace("mm}", "mm}}", 1)
+    assert cost(make, bare).simulations == 2
 
 
 def test_what_a_formula_gives_a_setting_is_compared_for_each_candidate(make: Make) -> None:
@@ -515,6 +522,21 @@ def test_a_module_of_the_workspace_is_not_called_missing(make: Make, tmp_path: P
     assert error.hint == "the workspace has own/: a study names a class of it as own/FILE.py:CLASS"
 
 
+@pytest.mark.parametrize("line", ["from own.fits import fit", "import fits"])
+def test_a_class_is_told_how_it_reaches_its_helpers(make: Make, tmp_path: Path, line: str) -> None:
+    (tmp_path / "own").mkdir()
+    (tmp_path / "own" / "calo.py").write_text(f"{line}\n{CLASSES}")
+    (tmp_path / "own" / "fits.py").write_text("fit = 1\n")
+    study = BASE + HITS.replace("m.py:", "own/calo.py:")
+    if line == "import fits":
+        make(study)
+        return
+    error = refused(make, study)
+    assert error.message == "own/calo.py needs own, which is no installed module"
+    assert error.hint is not None
+    assert error.hint.endswith("by their names alone: import NAME for own/NAME.py")
+
+
 @pytest.mark.parametrize("where", ["", "    def check(self):\n        "])
 def test_a_class_cannot_end_the_program(make: Make, tmp_path: Path, where: str) -> None:
     text = f"{CLASSES}\n\nclass Leaves(Radii):\n    x = 1\n{where}raise SystemExit(1)\n"
@@ -536,6 +558,24 @@ def test_a_variable_that_is_not_set_is_noted(make: Make, monkeypatch: pytest.Mon
     assert "$MY_DETECTOR is not set here" in make(study).notes
     monkeypatch.setenv("MY_DETECTOR", "/x")
     assert "$MY_DETECTOR is not set here" not in make(study).notes
+
+
+@pytest.mark.parametrize("where", ["simulation", "reconstruction", "measurement"])
+def test_a_variable_in_the_path_of_an_option_is_noted(
+    make: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    monkeypatch.delenv("MY_FILES", raising=False)
+    text = f"{CLASSES}\n\nclass Network(Hits):\n    network: str\n\n"
+    text += "    def check(self):\n        open(self.network)\n"
+    (tmp_path / "network.py").write_text(text)
+    file = "{file: $MY_FILES/a.txt}"
+    study = BASE + measures(a="Tracks events: g") + RECO.replace("}", f", with: {{A.b: {file}}}}}")
+    if where == "simulation":
+        study = f"{BASE}{HITS}simulation: {{with: {{field.map: {file}}}}}\n"
+    elif where == "measurement":
+        study = BASE + HITS.replace("m.py:Hits", "network.py:Network")
+        study = study.replace("events: g", f"events: g, network: {file}")
+    assert "$MY_FILES is not set here" in make(study).notes
 
 
 # --- explain --------------------------------------------------------------------------------------
@@ -581,6 +621,16 @@ Cost
   4 simulations (4,000 events)
 """
     )
+
+
+def test_explain_says_what_a_parameter_replaces(make: Make) -> None:
+    study = BASE.replace("detector.xml", "{use: detector.xml, with: {x: 5 mm}}")
+    study += measures(a="Hits events: g, threshold: 5 GeV")
+    study += "parameters: {x: {sets: geometry.x}, cut: {sets: measurements.a.threshold}}\n"
+    plan = make(study + "scan: {x: [1 mm], cut: [1 GeV, 2 GeV]}\n")
+    text = explain(plan, cost_of(plan))
+    assert "x: from x\n" in text
+    assert "threshold  from cut\n" in text
 
 
 def test_explained_is_plain_data(make: Make) -> None:

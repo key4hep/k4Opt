@@ -31,11 +31,13 @@ MADE_HERE = ("particle", "generated")
 
 @dataclass(frozen=True, slots=True)
 class Measured:
-    """One measurement: its class, what the study gives it, and each time it is made."""
+    """One measurement: its class, what the study gives it (``given``, its ``with:``), and each
+    time it is made."""
 
     name: str
     place: Place
     cls: type[Measurement]
+    given: Map
     settings: Settings
     runs: tuple[Run, ...]
 
@@ -84,7 +86,7 @@ def plan_of(document: Document, most: int = MAX_POINTS) -> Plan:
         runs, more = runs_of(name, cls.k4opt, own, place, samples, outputs)
         entries = settings.entries(cls.k4opt, name, place)
         outputs |= outputs_of(name, cls.k4opt, runs, own, outputs, entries)
-        measurements[name] = Measured(name, place, cls, settings, runs)
+        measurements[name] = Measured(name, place, cls, own, settings, runs)
         notes += [*more, *_check_class(measurements[name])]
     jobs = _jobs(samples, measurements.values())
     _check_making(document.data, samples, jobs, measurements.values())
@@ -93,7 +95,7 @@ def plan_of(document: Document, most: int = MAX_POINTS) -> Plan:
         _check_effects(document.data, parameters, jobs, measurements.values())
         notes += _unused(samples, jobs)
     check_events(samples, jobs)
-    notes += _notes(document.data, samples, parameters, jobs)
+    notes += _notes(document.data, samples, parameters, jobs, measurements.values())
     return Plan(
         document,
         samples,
@@ -168,7 +170,7 @@ def _check_class(measured: Measured) -> Iterator[str]:
     reads_results = any(isinstance(each, Results) for each in declared.inputs.values())
     if cls.check is Measurement.check:
         return
-    if settings.open or declared.geometry or reads_results:
+    if settings.open or declared.geometry or reads_results or any(_unset(_files(measured.given))):
         yield f"{measured.name}: whether its settings fit together is not checked here"
         return
     for run in measured.runs:
@@ -187,7 +189,7 @@ def _check_class(measured: Measured) -> Iterator[str]:
         except (Exception, SystemExit) as exc:
             text = str(exc.args[0]) if isinstance(exc, KeyError) and exc.args else str(exc)
             if not isinstance(exc, TypeError | ValueError | InvalidError | KeyError):
-                text = f"{type(exc).__name__}: {text}"
+                text = f"{type(exc).__name__}: {text}".removesuffix(": ")
             message = f"{measured.name}: {text.removeprefix(f'{cls.__name__}: ')}"
             raise _error("check-failed", message, measured.place) from exc
 
@@ -346,6 +348,7 @@ def _notes(
     samples: Mapping[str, Sample],
     parameters: Parameters,
     jobs: Mapping[Point, tuple[Stage, ...]],
+    measurements: Iterable[Measured],
 ) -> Iterator[str]:
     for name, parameter in parameters.each.items():
         reached = parameters.reached(name) if parameter.varied else ()
@@ -353,11 +356,28 @@ def _notes(
         for of in dict.fromkeys(t.of for t in reached if t.kind == "measurements"):
             yield f"{name} changes what {of} measures, not{only} the detector"
     paths = [str(_section(data, "geometry").get("use", ""))] if any(jobs.values()) else []
+    paths += [path for measured in measurements for path in _files(measured.given)]
     for name, stages in _stages(jobs).items():
         paths += samples[name].files
+        if "simulation" in stages:
+            paths += _files(samples[name].simulation)
         if "reconstruction" in stages:
             how = samples[name].reconstruction or Map()
-            paths += [str(how.get("use", "")), str(how.get("directory", ""))]
-    for variable in dict.fromkeys(_VARIABLE.findall(" ".join(paths))):
-        if variable not in os.environ:
-            yield f"${variable} is not set here"
+            paths += [str(how.get("use", "")), str(how.get("directory", "")), *_files(how)]
+    for variable in _unset(paths):
+        yield f"${variable} is not set here"
+
+
+def _files(raw: Raw) -> Iterator[str]:
+    """The paths of all ``{file: ...}`` in ``raw``."""
+    if isinstance(raw, Map) and raw.keys() == {"file"}:
+        yield str(raw["file"])
+    elif isinstance(raw, Map | List):
+        for each in raw.values() if isinstance(raw, Map) else raw:
+            yield from _files(each)
+
+
+def _unset(paths: Iterable[str]) -> list[str]:
+    """The variables in ``paths`` that are not set here."""
+    names = dict.fromkeys(_VARIABLE.findall(" ".join(paths)))
+    return [name for name in names if name not in os.environ]
