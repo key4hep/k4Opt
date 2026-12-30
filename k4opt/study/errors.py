@@ -28,6 +28,10 @@ Code = Literal[
     "include-conflict",  # two included files that say different things
     "removal-empty",  # null, and nothing to remove
     "problem-fixed",  # a study changes the problem it names
+    "sample-invalid",  # a sample that says too little, too much, or what no gun can do
+    "points-many",
+    "option-refused",  # an option of ddsim or k4run that k4Opt sets, or cannot allow
+    "events-shared",  # two samples that ask for the same events, and do not say so
 ]
 """The kinds of mistake, by names that stay the same when a message is worded better."""
 

@@ -1,0 +1,286 @@
+"""Samples, their points, and which events they are."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from k4opt.study import StudyError, load
+from k4opt.study.samples import (
+    Point,
+    Sample,
+    check_events,
+    identity,
+    random_seed,
+    samples_of,
+)
+
+type Write = Callable[..., Path]
+GUN = "particle: gamma, energy: 10 GeV, theta: 90 deg"
+
+
+def samples(write: Write, text: str, top: str = "") -> dict[str, Sample]:
+    return samples_of(load(write(study=f"measurements: {{m: m.py:M}}\n{top}samples: {{{text}}}\n")))
+
+
+def sample(write: Write, text: str, top: str = "") -> Sample:
+    return samples(write, f"a: {{{text}}}", top)["a"]
+
+
+def points(write: Write, text: str) -> tuple[Point, ...]:
+    return sample(write, text).points
+
+
+def refused(write: Write, text: str, top: str = "") -> StudyError:
+    def check() -> None:
+        found = samples(write, text, top)
+        check_events(found, [point for each in found.values() for point in each.points])
+
+    with pytest.raises(StudyError) as caught:
+        check()
+    return caught.value
+
+
+def test_a_point_is_every_combination_of_the_lists(workspace: Write) -> None:
+    found = points(
+        workspace,
+        "particle: [e-, gamma], energy: [1 GeV, 2 GeV], distribution: uniform, "
+        "theta: [90 deg, {min: 10 deg, max: 20 deg}, {min: 30 deg, max: 50 deg, step: 10 deg}]",
+    )
+    assert len(found) == 2 * 2 * 5
+    assert str(found[0]) == "a[particle: e-, energy: 1 GeV, theta: 90 deg]"
+    assert str(found[1]) == "a[particle: e-, energy: 1 GeV, theta: {min: 10 deg, max: 20 deg}]"
+    # how an interval is filled says nothing of a fixed angle
+    assert [str(point.get("distribution")) for point in found[:2]] == ["None", "uniform"]
+
+
+def test_a_list_of_one_is_that_one(workspace: Write) -> None:
+    assert points(workspace, GUN) == points(workspace, GUN.replace("10 GeV", "[10 GeV]"))
+    assert str(points(workspace, GUN)[0]) == "a"
+
+
+@pytest.mark.parametrize(
+    ("text", "words"),
+    [
+        ("particle: gamma, theta: 90 deg", "needs energy or momentum"),
+        (f"{GUN}, momentum: 5 GeV", "has both energy and momentum"),
+        ("particle: gamma, energy: 1 GeV", "samples.a needs theta"),
+        ("particle: gama, energy: 1 GeV, theta: 9 deg", "did you mean gamma?"),
+        ("particle: gamma, energy: 1, theta: 9 deg", "write 1 GeV"),
+        ("particle: gamma, energy: 1 mm, theta: 9 deg", "takes a value in GeV, got 1 mm"),
+        ("particle: gamma, energy: 0 GeV, theta: 9 deg", "must be larger than 0"),
+        ("particle: gamma, energy: [1 GeV, 1000 MeV], theta: 9 deg", "has 1000 MeV twice"),
+        ("particle: pi-, energy: 100 MeV, theta: 9 deg", "not above the mass of pi-"),
+        (
+            "particle: pi-, energy: {min: 1 GeV, max: 2 GeV}, theta: 9 deg",
+            "write momentum: {min: ..., max: ...}",
+        ),
+        ("particle: gamma, energy: 1 GeV, theta: 190 deg", "from 0 deg to 180 deg"),
+        ("particle: gamma, energy: 1 GeV, theta: {min: 1 deg, max: 2 deg}", "say how it is filled"),
+        (
+            "particle: gamma, energy: 1 GeV, distribution: eta, theta: {min: 0 deg, max: 2 deg}",
+            "eta has no limit",
+        ),
+        (f"{GUN}, vertex: [1 mm, 2 mm, 3]", "write 3 mm"),
+        (f"{GUN}, vertex: [1 mm, 2 mm, 3 mm], at: {{x: 1}}", "at is for files"),
+        (f"{GUN}, skip: 5", "skip is for files"),
+        ("simulated: a.root, energy: 1 GeV", "goes under at: {energy: ...}"),
+        ("simulated: [a.root, a.root]", "reads a.root twice"),
+        ("simulated: a.root, properties: {sqrt_s: 91 GeV}", "it goes under at:"),
+        ("simulated: a.root, at: {sqrt_s: 91}", "write 91 GeV"),
+        ("simulated: a.root, at: {x: 1}, properties: {x: 1}", "given under at: too"),
+        ("simulated: a.root, simulation: {with: {a.b: 1}}", "already simulated"),
+        ("reconstructed: a.root, reconstruction: x.py", "already reconstructed"),
+        (f"{GUN}, simulation: {{with: {{random.seed: 5}}}}", "k4opt sets itself"),
+        (f"{GUN}, simulation: {{with: {{numberOfEv: 5}}}}", "k4opt sets itself"),
+        (f"{GUN}, simulation: {{with: {{steeringFile: x.py}}}}", "not supported"),
+        (f"{GUN}, simulation: {{with: {{ui.commandsRun: x}}}}", "runs commands of Geant4"),
+        (f"{GUN}, simulation: {{with: {{vertexOffset: 1}}}}", "a gun has vertex:"),
+    ],
+)
+def test_a_sample_that_cannot_be_is_refused(workspace: Write, text: str, words: str) -> None:
+    error = refused(workspace, f"a: {{{text}}}")
+    assert words in str(error) and error.place is not None and error.place.line == 3
+
+
+def test_an_option_that_changes_events_is_for_generated_events_of_one_sample(
+    workspace: Write,
+) -> None:
+    options = "simulation: {with: {crossingAngleBoost: 0.015}}"
+    found = sample(workspace, f"generated: a.hepmc, {options}")
+    assert found.simulation == {"crossingAngleBoost": 0.015}
+    error = refused(workspace, f"a: {{{GUN}}}", f"{options}\n")
+    assert error.code == "option-refused" and "of their sample" in str(error)
+
+
+def test_more_points_than_meant_need_a_word(workspace: Write) -> None:
+    text = "a: {particle: gamma, energy: {min: 1 GeV, max: 1000 GeV, step: 1 GeV}, theta: %s}"
+    angles = text % "{min: 1 deg, max: 179 deg, step: 1 deg}"
+    error = refused(workspace, angles)
+    assert error.code == "points-many"
+    assert "179,000 points, at most 100,000" in error.message
+    assert error.hint == "if that is meant: --max-points 179000"
+    study = load(workspace(study=f"measurements: {{m: m.py:M}}\nsamples: {{{angles}}}\n"))
+    assert len(samples_of(study, 179_000)["a"].points) == 179_000
+
+
+def test_a_hundred_thousand_points_take_seconds(workspace: Write) -> None:
+    start = time.perf_counter()
+    found = samples(
+        workspace,
+        "a: {particle: gamma, energy: {min: 1 GeV, max: 400 GeV, step: 1 GeV}, "
+        "theta: {min: 1 deg, max: 125.5 deg, step: 0.5 deg}}",
+    )
+    check_events(found, found["a"].points)
+    assert len(found["a"].points) == 100_000
+    assert time.perf_counter() - start < 60
+
+
+def test_files_are_one_point_with_its_conditions(workspace: Write) -> None:
+    found = sample(
+        workspace,
+        "generated: [a.hepmc, b.hepmc], at: {sqrt_s: 240 GeV, tune: monash}, "
+        "properties: {cross_section: 0.2 pb}, skip: 10",
+        "events_per_point: 5\n",
+    )
+    [point] = found.points
+    assert (found.source, found.files) == ("generated", ("a.hepmc", "b.hepmc"))
+    assert (found.skip, found.events) == (10, 5)
+    assert str(point.get("sqrt_s")) == "240 GeV" and point.get("tune") == "monash"
+    assert [name for name, _ in point.properties] == ["cross_section"]
+    assert point.get("cross_section") is None
+
+
+def test_a_sample_has_what_all_have_with_its_own_over_it(workspace: Write) -> None:
+    top = (
+        "events_per_point: 5\n"
+        "simulation: {with: {physics.list: Q, physics.rangecut: 1*mm}}\n"
+        "reconstruction: {use: a.py, directory: d, with: {A.b: 1, C.d: 2}}\n"
+    )
+    own = "simulation: {with: {physics.list: null, part.x: 3}}, reconstruction: "
+    found = sample(
+        workspace, f"{GUN}, events_per_point: 7, {own}{{with: {{A.b: 5, C.d: null}}}}", top
+    )
+    assert found.events == 7
+    assert found.simulation == {"physics.rangecut": "1*mm", "part.x": 3}
+    assert found.reconstruction == {"use": "a.py", "directory": "d", "with": {"A.b": 5}}
+    assert sample(workspace, f"{GUN}, {own}b.py", top).reconstruction == {"use": "b.py"}
+    assert sample(workspace, GUN, top).events == 5
+    assert sample(workspace, GUN).reconstruction is None
+
+
+# --- which events ------------------------------------------------------------------------------
+
+
+def events(write: Write, text: str, seed: int = 1, use: str = "search") -> int:
+    found = sample(write, text)
+    return random_seed(seed, identity(found, found.points[0]), "simulation", use)
+
+
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        (GUN, GUN.replace("10 GeV", "10000 MeV")),
+        (GUN, GUN.replace("90 deg", "90.0 deg")),
+        (GUN, f"{GUN}, phi: {{min: 0 deg, max: 360 deg}}"),
+        (GUN, f"{GUN}, vertex: [0 mm, 0 cm, -0 mm]"),
+        (GUN, f"{GUN}, distribution: uniform"),
+        (GUN, f"{GUN}, events_per_point: 7"),
+        (GUN, f"{GUN}, simulation: {{with: {{physics.list: Q}}}}"),
+    ],
+)
+def test_the_way_it_is_written_changes_no_event(workspace: Write, one: str, other: str) -> None:
+    assert events(workspace, one) == events(workspace, other)
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        GUN.replace("10 GeV", "11 GeV"),
+        GUN.replace("energy", "momentum"),
+        GUN.replace("gamma", "e-"),
+        f"{GUN}, stream: other",
+        f"{GUN}, vertex: [0 mm, 0 mm, 1 mm]",
+        f"{GUN}, phi: 0 deg",
+    ],
+)
+def test_another_gun_or_stream_is_other_events(workspace: Write, other: str) -> None:
+    assert events(workspace, GUN) != events(workspace, other)
+
+
+def test_seed_use_and_stage_are_other_events_and_the_name_is_not(workspace: Write) -> None:
+    found = samples(workspace, f"photons: {{{GUN}}}, cal: {{{GUN}}}")
+    photons, cal = (identity(each, each.points[0]) for each in found.values())
+    assert photons == cal
+    seeds = {
+        random_seed(seed, photons, stage, use)
+        for seed in (1, 2)
+        for stage in ("simulation", "reconstruction")
+        for use in ("search", "inner", "confirm 1", "confirm 2")
+    }
+    assert len(seeds) == 16 and all(0 < seed < 2**31 for seed in seeds)
+
+
+def test_the_events_of_a_gun_never_change(workspace: Write) -> None:
+    """Results are compared across versions of k4Opt: these numbers are part of the format."""
+    assert events(workspace, GUN) == 1334444335
+    text = "particle: pi-, momentum: 5 GeV, theta: {min: 1 deg, max: 2 deg}, distribution: eta"
+    assert events(workspace, f"{text}, stream: s, vertex: [0 mm, 0 mm, 5 cm]", 7) == 1539332442
+
+
+def test_adding_points_changes_no_other(workspace: Write) -> None:
+    few = sample(workspace, GUN)
+    many = sample(workspace, GUN.replace("10 GeV", "[5 GeV, 10 GeV]"))
+    assert identity(few, few.points[0]) == identity(many, many.points[1])
+
+
+@pytest.mark.parametrize(
+    ("one", "other", "which"),
+    [
+        (GUN, GUN, "at particle: gamma, energy: 10 GeV, theta: 90 deg"),
+        (GUN, GUN.replace("10 GeV", "[1 GeV, 10000 MeV]"), "at particle: gamma, energy: 10000 MeV"),
+        (GUN, f"{GUN}, phi: {{min: 0 deg, max: 360 deg}}", "at particle: gamma"),
+        (GUN, f"{GUN}, simulation: {{with: {{physics.list: Q}}}}", "at particle: gamma"),
+        ("generated: x", "generated: x", "in x"),
+        ("simulated: x, events_per_point: 5", "simulated: x, skip: 4", "in x"),
+        ("simulated: x, stream: s", "simulated: x", "in x"),
+    ],
+)
+def test_the_same_events_by_accident_are_refused(
+    workspace: Write, one: str, other: str, which: str
+) -> None:
+    error = refused(workspace, f"photons: {{{one}}}, cal: {{{other}}}")
+    assert error.code == "events-shared"
+    assert error.message.startswith(f"photons and cal ask for the same events {which}")
+    assert "the same events on purpose: give both the same stream" in (error.hint or "")
+
+
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        (GUN, f"{GUN}, stream: cal"),
+        (f"{GUN}, stream: s", f"{GUN}, stream: s"),
+        ("simulated: x, events_per_point: 5", "simulated: x, skip: 5"),
+        ("simulated: x, stream: s", "simulated: x, stream: s"),
+        ("simulated: x", "simulated: y"),
+    ],
+)
+def test_other_events_and_the_same_on_purpose_are_allowed(
+    workspace: Write, one: str, other: str
+) -> None:
+    found = samples(workspace, f"photons: {{{one}}}, cal: {{{other}}}")
+    check_events(found, [point for each in found.values() for point in each.points])
+
+
+def test_files_have_to_last_for_every_use(workspace: Write) -> None:
+    found = samples(
+        workspace,
+        "a: {simulated: x, events_per_point: 5}, b: {simulated: x, skip: 5, events_per_point: 5}",
+    )
+    used = [point for each in found.values() for point in each.points]
+    check_events(found, used, blocks=1)
+    with pytest.raises(StudyError, match="a and b ask for the same events in x"):
+        check_events(found, used, blocks=2)

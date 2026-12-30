@@ -69,6 +69,12 @@ class Quantity:
             value = Decimal(convert(float(value)))
         return float(value.scaleb(-exponent, _EXACT))
 
+    def canonical(self) -> str:
+        """One text for all ways to write the same quantity."""
+        return (
+            f"{abs(self.value) if self.value == 0 else self.value.normalize(_EXACT):f} {self.unit}"
+        )
+
     def __str__(self) -> str:
         number = self.value.scaleb(-UNITS[self.written][1], _EXACT).normalize(_EXACT)
         plain = number == 0 or -7 < number.adjusted() < 16
