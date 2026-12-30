@@ -365,7 +365,7 @@ def test_what_no_formula_has(text: str, message: str) -> None:
         (
             "parameters: {a: {sets: reconstruction.use}}\nscan: {a: [one.py, two.py]}",
             "place-invalid",
-            "reconstruction.use says which reconstruction it is, which no parameter can change",
+            "reconstruction.use is no option, so no parameter can change it",
             "write a study for each, and compare them",
         ),
         (
@@ -442,6 +442,9 @@ parameters:
   cut: {sets: measurements.shower.cut, value: 1 keV}
   threshold: {sets: measurements.shower.threshold}
   range: {sets: simulation.range, value: 1 mm}
+  layers: {sets: geometry.Layers}
+  radius: {sets: geometry.radius, value: 2 m}
+  shell: {formula: radius + 1 mm, sets: measurements.shower.radius}
 measurements: {shower: {use: 'm.py:M', with: {threshold: 1 keV}}}
 samples: {photons: {particle: gamma, energy: 1 GeV, theta: 90 deg}}
 """
@@ -456,6 +459,7 @@ samples: {more: {particle: e-, energy: 1 GeV, theta: 90 deg}}
     [
         "scan: {cell: [2 mm]}",
         "scan: {open: [2 keV]}",
+        "scan: {radius: [3 m]}",
         "parameters: {n: {}, c: {formula: 100 mm / n, sets: geometry.cell}}\nscan: {n: [10, 20]}",
         "parameters: {gap: {sets: geometry.gap}}\nscan: {gap: [3 mm]}",
         "parameters: {t: {sets: reconstruction.D.P}}\nscan: {t: [1, 2]}",
@@ -501,11 +505,13 @@ def test_a_study_of_a_problem_may(workspace: Callable[..., Path], given: str) ->
             "threshold changes measurements.shower.threshold, which the problem says",
         ),
         ("scan: {range: [5 mm]}", "range changes simulation.range, which the problem says"),
+        ("scan: {layers: [30]}", "layers changes geometry.Layers, which the problem says"),
     ],
 )
 def test_a_study_of_a_problem_may_not(refused, given: str, message: str) -> None:  # type: ignore[no-untyped-def]
     error = refused(f"problem: problem.yaml\n{given}\n", OWN, problem=PROBLEM)
     assert (error.code, error.message) == ("problem-fixed", message)
+    assert error.place.file == "study.yaml"
 
 
 def test_many_values_are_exact(parameters: Read) -> None:
@@ -572,3 +578,34 @@ scan: {t: [1, 2]}
     parameters(text)
     error = refused(text.replace("D.P}", "D.P, value: 3}"))
     assert error.message == "t does not reach the sample s, where u sets it"
+
+
+def test_a_value_where_nothing_varies_it_is_not_checked_where_something_does(
+    parameters: Read,
+) -> None:
+    found = parameters(
+        "parameters:\n"
+        "  a: {value: 1 mm, sets: geometry.a}\n"
+        "  b: {formula: 2 * a, min: 5 mm, sets: geometry.b}\n"
+        "scan: {a: [3 mm, 4 mm]}\n"
+    )
+    assert found.values({})[0] == {}
+    assert values(found, a="3 mm") == {"a": "3 mm", "b": "6 mm"}
+
+
+def test_the_limits_of_a_place_hold_for_every_parameter(refused, parameters: Read) -> None:  # type: ignore[no-untyped-def]
+    offered = "cell: {sets: geometry.cell, min: 0.5 mm, max: 9 mm}"
+    error = refused(
+        f"parameters: {{{offered}, c: {{sets: geometry.cell, min: 0.1 mm}}}}\n"
+        "scan: {c: [0.2 mm]}\n"
+    )
+    assert error.message == "c: 0.2 mm is below its min, 0.5 mm"
+    found = parameters(
+        f"parameters: {{{offered}, n: {{}}, c: {{formula: 8 mm / n, sets: geometry.cell}}}}\n"
+        "scan: {n: [1, 2, 20]}\n"
+    )
+    assert found.values({"n": value_of(20, HERE)})[1] == {"c": "c is 0.4 mm, below its min, 0.5 mm"}
+    error = refused(
+        f"parameters: {{{offered}, c: {{sets: geometry.cell}}}}\nscan: {{c: [2 deg]}}\n"
+    )
+    assert error.message == "c sets what cell does, but not in the same unit"

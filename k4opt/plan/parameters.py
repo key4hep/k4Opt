@@ -13,7 +13,7 @@ from decimal import Context
 from typing import Literal, cast, get_args
 
 from k4opt.plan.formula import Formula, FormulaError, formula_of
-from k4opt.study.document import Document
+from k4opt.study.document import ANOTHER_QUESTION, Document
 from k4opt.study.errors import Code, Place, StudyError
 from k4opt.study.reading import List, Map, Raw
 from k4opt.study.samples import BEAM, check_free
@@ -98,7 +98,7 @@ class Parameters:
         values: dict[str, Value] = {}
         broken: dict[str, str] = {}
         for name, parameter in self.each.items():
-            value = chosen.get(name, parameter.value)
+            value = chosen.get(name, None if parameter.varied else parameter.value)
             if (formula := parameter.formula) is not None:
                 used = {n: v for n in formula.names if isinstance(v := values.get(n), Quantity)}
                 if len(used) < len(formula.names):
@@ -127,11 +127,15 @@ def parameters_of(document: Document) -> Parameters:
     each = {name: reading.parameter(name) for name in reading.order()}
     _check_used(each, blocks)
     _check_places(data, each)
+    each = {name: _limited(parameter, each) for name, parameter in each.items()}
+    for name, parameter in each.items():
+        for value, at in reading.values(name):
+            if limit := parameter.beyond(value):
+                raise _error("value-outside", f"{name}: {value} is {limit}", at)
     if document.problem is not None:
-        _check_problem(document.problem, each)
+        _check_problem(document.problem, each, blocks)
     result = Parameters(each, levels)
-    fixed = {n: p.value for n, p in each.items() if p.value is not None and not p.varied}
-    for name, message in result.values(fixed)[1].items():
+    for name, message in result.values({})[1].items():
         raise _error("value-outside", message, each[name].place)
     return result
 
@@ -280,18 +284,14 @@ class _Reading:
             moves=varied or any(each.moves for each in used),
             known=varied or "value" in ends or any(each.known for each in used),
         )
-        for value, at in self._values(name, given):
-            if limit := parameter.beyond(value):
-                raise _error("value-outside", f"{name}: {value} is {limit}", at)
         self.done[name] = parameter
         return parameter
 
-    def _values(
-        self, name: str, given: Mapping[str, tuple[Value, Place]]
-    ) -> Iterator[tuple[Value, Place]]:
+    def values(self, name: str) -> Iterator[tuple[Value, Place]]:
         """The values that the study gives ``name``: its own, and those it is varied over."""
-        if "value" in given:
-            yield given["value"]
+        entry = _section(self.given, name)
+        if "value" in entry:
+            yield value_of(entry["value"], entry.places["value"]), entry.places["value"]
         for block in self.blocks:
             if name in block:
                 domain = self.domains[name]
@@ -305,7 +305,7 @@ class _Reading:
         given: Mapping[str, tuple[Value, Place]],
     ) -> tuple[str | None, str]:
         """The base unit of ``name``, and the first unit it is written in."""
-        found = list(self._values(name, given))
+        found = list(self.values(name))
         found += [each for key, each in given.items() if key != "value"]
         if formula is not None and not self.unsure.intersection(formula.names):
             units = {}
@@ -331,9 +331,10 @@ class _Reading:
                 bare = isinstance(value, Quantity) and value.written == NUMBER
                 others = seen - {NUMBER}
                 hint = f"write {value} {others.pop()}" if bare and len(others) == 1 else None
-                if hint and hint.endswith("%"):
-                    assert isinstance(value, Quantity)
-                    hint += f", or {replace(value, written='%')} if it is a share of 1"
+                if hint and hint.endswith("%") and 0 < abs(cast(Quantity, value).value) <= 1:
+                    hint += (
+                        f", or {replace(cast(Quantity, value), written='%')} if it is a share of 1"
+                    )
                 raise _error("unit-wrong", f"{message}: {_plain(value)}", at, hint)
         return (first.unit, first.written) if isinstance(first, Quantity) else (None, NUMBER)
 
@@ -364,11 +365,11 @@ def _kind(value: Value) -> str:
             return "true or false"
         case str():
             return "a text"
-        case Quantity() | Interval():
-            written = (value if isinstance(value, Quantity) else value.min).written
-            if value.unit == NUMBER:
+        case Quantity(unit=unit, written=written):
+            if unit == NUMBER:
                 return "in %" if written == "%" else "without a unit"
-            return f"in {value.unit}"
+            return f"in {unit}"
+    raise AssertionError(value)  # an interval is no value of a parameter
 
 
 def _plain(value: Value) -> str:
@@ -433,8 +434,8 @@ def _target(name: str, text: str, unit: str | None, place: Place) -> Target:
     if option.startswith("with."):
         hint = f"write {text.replace('.with.', '.', 1)}"
         raise _error("place-invalid", f"{text}: with is not part of a place", place, hint)
-    if kind != "measurements" and option in ("use", *_OF_JOBS):
-        message = f"{text} says which {kind} it is, which no parameter can change"
+    if option in ("use", "with") or (kind == "reconstruction" and option in _OF_JOBS):
+        message = f"{text} is no option, so no parameter can change it"
         raise _error("place-invalid", message, place, "write a study for each, and compare them")
     if kind == "simulation":
         if option in BEAM:
@@ -450,6 +451,27 @@ def _quoted(text: str) -> str:
 
 def _overlap(one: str, other: str) -> bool:
     return one == other or one.startswith(f"{other}[") or other.startswith(f"{one}[")
+
+
+def _limited(parameter: Parameter, each: Mapping[str, Parameter]) -> Parameter:
+    """``parameter`` within the limits of the others that name a place it sets, too: they hold for
+    the place, also where those others have no value."""
+    for other in each.values():
+        if not parameter.known or other.known or (other.min is other.max is None):
+            continue
+        if not set(map(str, parameter.targets)) & set(map(str, other.targets)):
+            continue
+        if parameter.unit != other.unit:
+            message = f"{parameter.name} sets what {other.name} does, but not in the same unit"
+            raise _error("unit-wrong", message, parameter.place)
+        low = [each for each in (parameter.min, other.min) if each is not None]
+        high = [each for each in (parameter.max, other.max) if each is not None]
+        parameter = replace(
+            parameter,
+            min=max(low, key=lambda end: end.value, default=None),
+            max=min(high, key=lambda end: end.value, default=None),
+        )
+    return parameter
 
 
 def _reached(name: str, each: Mapping[str, Parameter]) -> Iterator[Target]:
@@ -529,49 +551,61 @@ def _options(data: Map, target: Target) -> Map:
 # --- a study of a problem -------------------------------------------------------------------------
 
 
-def _check_problem(problem: Map, each: Mapping[str, Parameter]) -> None:
+def _check_problem(problem: Map, each: Mapping[str, Parameter], blocks: list[Map]) -> None:
     """Raise if a parameter of the study changes what the problem says, or changes the detector or
     its reconstruction for every candidate alike: that would be another problem."""
-    theirs, their_blocks = _section(problem, "parameters"), _blocks(problem)
+    theirs, varied = _section(problem, "parameters"), {n for b in _blocks(problem) for n in b}
     for name, parameter in each.items():
         if name in theirs:
-            if parameter.varied and not any(name in block for block in their_blocks):
-                _check_offered(problem, parameter, each)
+            if parameter.varied and name not in varied:
+                place = next(block.places[name] for block in blocks if name in block)
+                _check_offered(problem, parameter, each, place)
             continue
         if not parameter.known:
             continue
         for target in parameter.targets:
+            if _is_own(problem, target):
+                continue
+            hint = ANOTHER_QUESTION
             if target.of is not None:
-                section = "measurements" if target.kind == "measurements" else "samples"
-                if target.of not in _section(problem, section):
-                    continue  # the study's own
                 message = f"{target} belongs to the problem"
             elif target.kind == "simulation":
                 message = f"{target} changes the samples of the problem"
                 hint = f"for a sample of the study itself: samples.NAME.{target}"
-                raise _error("problem-fixed", message, target.place, hint)
-            elif any(_overlap(target.option, key) for key in _options(problem, target)):
+            elif _says(problem, target):
                 message = f"{target} is fixed by the problem"
             elif not parameter.moves:
                 message = f"{name} changes {target} in every candidate, which changes the problem"
                 hint = f"to judge a changed {target.kind}, scan it: scan: {{{name}: [...]}}"
-                raise _error("problem-fixed", message, target.place, hint)
             else:
                 continue
-            hint = "to ask another question, include: the file instead of naming it as the problem"
             raise _error("problem-fixed", message, target.place, hint)
 
 
-def _check_offered(problem: Map, parameter: Parameter, each: Mapping[str, Parameter]) -> None:
-    """Raise if a study varies ``parameter`` of the problem, and with it what the problem says of
-    its events or measurements."""
+def _check_offered(
+    problem: Map, parameter: Parameter, each: Mapping[str, Parameter], place: Place
+) -> None:
+    """Raise if a study varies ``parameter`` of the problem, at ``place``, and changes with it what
+    the problem says: an option it writes, or a value that is not of the detector or of the
+    reconstruction, but only of its events and measurements."""
+    reached = [target for target in _reached(parameter.name, each) if not _is_own(problem, target)]
     stated = "value" in _section(problem, "parameters", parameter.name)
-    for target in _reached(parameter.name, each):
-        section = "measurements" if target.kind == "measurements" else "samples"
-        ours = target.of is not None and target.of not in _section(problem, section)
-        if ours or (target.of is None and target.kind != "simulation"):
-            continue
-        if stated or any(_overlap(target.option, key) for key in _options(problem, target)):
+    stated &= all(target.kind in ("simulation", "measurements") for target in reached)
+    for target in reached:
+        if stated or _says(problem, target):
             message = f"{parameter.name} changes {target}, which the problem says"
-            hint = "to ask another question, include: the file instead of naming it as the problem"
-            raise _error("problem-fixed", message, parameter.place, hint)
+            raise _error("problem-fixed", message, place, ANOTHER_QUESTION)
+
+
+def _is_own(problem: Map, target: Target) -> bool:
+    """Whether ``target`` is of a sample or a measurement that ``problem`` does not have."""
+    section = "measurements" if target.kind == "measurements" else "samples"
+    return target.of is not None and target.of not in _section(problem, section)
+
+
+def _says(problem: Map, target: Target) -> bool:
+    """Whether ``problem`` writes itself what ``target`` changes, for one sample or for all."""
+    given = [_options(problem, target)]
+    if target.kind != "measurements":
+        given.append(_section(problem, target.kind, "with"))
+    return any(_overlap(target.option, key) for options in given for key in options)

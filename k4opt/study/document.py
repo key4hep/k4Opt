@@ -396,7 +396,7 @@ def _options(
     return result
 
 
-_ASK = "to ask another question, include: the file instead of naming it as the problem"
+ANOTHER_QUESTION = "to ask another question, include: the file instead of naming it as the problem"
 
 
 def _under(problem: Map, own: _Composed, name: str, removed: dict[tuple[Place, Keys], Map]) -> Map:
@@ -408,7 +408,7 @@ def _under(problem: Map, own: _Composed, name: str, removed: dict[tuple[Place, K
         if at.file == name:
             where = f", at {given}" if given else ", which leaves it as it is"
             message = f"{what} is fixed by the problem{where}"
-            return StudyError("problem-fixed", message, at, _ASK)
+            return StudyError("problem-fixed", message, at, ANOTHER_QUESTION)
         file, place = next((file, at_) for file, at_, names in own.included if at.file in names)
         message = f"{at} {says} {what}, which is fixed by the problem"
         return StudyError("problem-fixed", message, place, f"leave {file} out of include:")
