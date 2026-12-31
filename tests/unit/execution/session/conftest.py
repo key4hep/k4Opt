@@ -4,7 +4,6 @@ fake ddsim, on the mini geometry."""
 from __future__ import annotations
 
 import copy
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +13,7 @@ import yaml
 from k4opt.evaluation import Setting
 from k4opt.execution import RunOutcome
 from k4opt.geometry import GeometrySource
-from k4opt.problem import Criteria, Objective, parse_problem
+from k4opt.problem import Criteria
 from k4opt.problem.plan import Judging
 from tests.support import simulation
 from tests.support.alone import evaluate_alone
@@ -27,7 +26,7 @@ from tests.support.evaluators import (
 )
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.given import request_of
-from tests.support.problems import add_targets, judging
+from tests.support.problems import add_targets
 from tests.support.simulation import COLLECTION, events_with
 
 RADIUS = "radius"
@@ -77,27 +76,14 @@ def problem_file(tmp_path: Path, doc: dict[str, Any]) -> Path:
     return path
 
 
-BY_CELLS = Judging(
-    Criteria((Objective("test.cell_count", "ecal_barrel.mean_hit_cells", "minimize", "gamma"),))
-)
-"""How a study judges a candidate of :func:`problem_file`: by its mean hit cells, minimized."""
+BY_CELLS = Judging(Criteria(("test.cell_count",)))
+"""How a study judges a candidate of :func:`problem_file`: by its cell count, which must
+succeed."""
 
 
 def requiring(*bindings: str) -> Judging:
     """:data:`BY_CELLS`, where these evaluators have to succeed as well."""
-    assert BY_CELLS.criteria is not None
-    return Judging(replace(BY_CELLS.criteria, required=bindings))
-
-
-def judged(
-    problem_file: Path,
-    objectives: list[dict[str, Any]],
-    constraints: list[dict[str, Any]] | None = None,
-) -> Judging:
-    """What a study of ``problem_file`` with these ``objectives`` and ``constraints`` (as its
-    ``optimization`` lists them) judges by."""
-    spec = parse_problem(yaml.safe_load(problem_file.read_text()))
-    return judging(spec, objectives, constraints or ())
+    return Judging(Criteria(("test.cell_count", *bindings)))
 
 
 @pytest.fixture
@@ -174,13 +160,7 @@ def declare(problem_file: Path, names: list[str], metrics: list[str]) -> Judging
     if "test.parameter_echo" in names:
         echo(doc)
     problem_file.write_text(yaml.safe_dump(doc))
-    return judged(
-        problem_file,
-        [
-            {"evaluator": OWNERS[metric], "metric": metric, "direction": "minimize"}
-            for metric in metrics
-        ],
-    )
+    return Judging(Criteria(tuple(dict.fromkeys(OWNERS[metric] for metric in metrics))))
 
 
 def echo(doc: dict[str, Any], binding: str = "test.parameter_echo") -> dict[str, Any]:
@@ -216,14 +196,8 @@ def two_samples(problem_file: Path, **pion: Any) -> dict[str, Any]:
     return doc
 
 
-EACH_SAMPLE = Judging(
-    Criteria(
-        tuple(
-            Objective("test.cell_count", CELLS, "minimize", sample) for sample in ("gamma", "pion")
-        )
-    )
-)
-"""How a study of :func:`two_samples` judges: the mean hit cells of each sample, minimized."""
+EACH_SAMPLE = Judging(Criteria(("test.cell_count",)))
+"""How a study of :func:`two_samples` judges: by the cell count of each sample."""
 
 
 def particle(argv: list[str]) -> str:
@@ -271,8 +245,8 @@ def combined(problem_file: Path, **changes: Any) -> dict[str, Any]:
     return doc
 
 
-SIGNIFICANT = Judging(Criteria((Objective("significance", SIGNIFICANCE, "maximize"),)))
-"""How a study of :func:`combined` judges: by the significance, maximized."""
+SIGNIFICANT = Judging(Criteria(("significance",)))
+"""How a study of :func:`combined` judges: by the significance."""
 
 
 def combined_classes() -> dict[str, type[Any]]:

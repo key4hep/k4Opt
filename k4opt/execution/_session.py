@@ -30,10 +30,9 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any
 
-from k4opt.errors import K4OptError, is_dir, is_file, is_io_failure, realpath
+from k4opt.errors import K4OptError, is_dir, is_io_failure, realpath
 from k4opt.evaluation import (
     CandidateKey,
-    CandidateRejected,
     Scalar,
 )
 from k4opt.event_files import EventFile, EventFilesError, find
@@ -51,7 +50,6 @@ from k4opt.execution._binding import (
     _bind_problem,
     _Binding,
     _context,
-    check_study_values,
     implementations_of,
 )
 from k4opt.execution._drive import ATTEMPT, WAIT, Activity, Wait, _drive, _Run, recover
@@ -76,34 +74,30 @@ from k4opt.execution.errors import (
     UnfencedLossError,
     as_loss,
 )
-from k4opt.frozen import FrozenMap, Json, freeze, thaw
+from k4opt.frozen import Json, freeze, thaw
 from k4opt.geometry import GeometryIOError, Override
 from k4opt.geometry import Parameter as GeometryParameter
 from k4opt.geometry.materialize import check_output_location, check_outside_source
 from k4opt.hashing import readable_identity, stat_of
 from k4opt.k4run import job_files
 from k4opt.problem.candidate import (
-    Configuration,
-    check_replicate,
     configure,
     geometry_overrides,
-    unseeded,
     validate_candidate,
     with_defaults,
 )
 from k4opt.problem.config import resolve_problem
 from k4opt.problem.errors import CandidateError
-from k4opt.problem.models import Domain, ProblemSpec, ResolvedProblem, same_problem
+from k4opt.problem.models import ProblemSpec, ResolvedProblem
 from k4opt.problem.plan import (
     GEOMETRY,
     Judging,
     Kind,
     Task,
     TaskId,
-    stage_task,
 )
-from k4opt.problem.stages import STAGE_TYPES, executors, plan_stages, stage_output
-from k4opt.problem.statistics import Statistics, block, events_of, from_files
+from k4opt.problem.stages import executors, stage_output
+from k4opt.problem.statistics import Statistics, from_files
 from k4opt.program import OBSERVATIONS, Observation, unobservable
 from k4opt.record.results import DONE, TaskResult
 from k4opt.record.signature import (
@@ -120,48 +114,14 @@ from k4opt.software.observe import changed_inputs, changes
 from k4opt.xrootd import Place, is_url
 
 
-def _supplied(
-    spec: ProblemSpec, inputs: Mapping[str, str | os.PathLike[str]]
-) -> dict[TaskId, Path]:
-    """The files that stand in for stages, by stage task, as absolute paths; each must be named
-    ``SAMPLE/STAGE`` after a sample of ``spec`` and a stage, and be a file."""
-    supplied: dict[TaskId, Path] = {}
-    samples = ", ".join(spec.samples) or "none"
-    for label, given in inputs.items():
-        sample, separator, stage = label.partition("/")
-        if not separator:
-            raise RunError(
-                f"input {label!r}: name the sample too, as SAMPLE/{label}; the problem's samples "
-                f"are {samples}"
-            )
-        if sample not in spec.samples:
-            raise RunError(f"input {label!r}: unknown sample {sample!r}; the samples are {samples}")
-        if stage not in STAGE_TYPES:
-            raise RunError(f"input {label!r}: unknown stage; use {', '.join(STAGE_TYPES)}")
-        path = Path(os.path.abspath(Path(given).expanduser()))
-        try:
-            there = is_file(path)
-        except OSError as exc:  # the filesystem cannot say: no verdict on the file
-            raise RunError(
-                f"input {label}={os.fspath(given)}: {path} cannot be looked at now "
-                f"({exc.strerror or exc}); evaluate once it can"
-            ) from exc
-        if not there:
-            raise RunError(f"input {label}={os.fspath(given)}: {path} is not a file")
-        supplied[stage_task(stage, sample)] = path
-    return supplied
-
-
-def _named(binding: _Binding, supplied: Mapping[TaskId, Path]) -> dict[str, Place]:
+def _named(binding: _Binding) -> dict[str, Place]:
     """Every file the stages of the session read, by where it is named
-    (:func:`~k4opt.execution._stages.input_files`, ``supplied.<sample>.<stage>``), and that the
+    (:func:`~k4opt.execution._stages.input_files`), and that the
     evaluators read beyond them (``evaluators.<binding>.settings.<name>``, each file of a directory
     as ``.../<name>/<file>``), as the directories the problem names hold them now."""
     named: dict[str, Place] = {}
     for sample, context in binding.contexts.items():
-        given = {task.name for task in supplied if task.sample == sample}
-        named |= input_files(context, *binding.targets[sample], provided=given)
-    named |= {f"supplied.{task.sample}.{task.name}": file for task, file in supplied.items()}
+        named |= input_files(context, *binding.targets[sample])
     for evaluator, data in binding.data.items():  # what evaluators read beyond the stages
         for name, path in data.items():
             label = f"evaluators.{evaluator}.settings.{name}"
@@ -172,29 +132,17 @@ def _named(binding: _Binding, supplied: Mapping[TaskId, Path]) -> dict[str, Plac
     return named
 
 
-def _try_reconstructions(
-    problem: ResolvedProblem,
-    binding: _Binding,
-    runs: DryRuns,
-    domains: Mapping[str, Domain] | None,
-    fixed: Mapping[str, Scalar],
-) -> None:
+def _try_reconstructions(problem: ResolvedProblem, binding: _Binding, runs: DryRuns) -> None:
     """Raise :class:`~k4opt.evaluation.EvaluationContractError` if the job of a reconstruction
     that runs does not take its arguments
-    (:func:`~k4opt.execution._reconstruction.try_reconstruction`, with the search ``domains`` and
-    the ``fixed`` values the session's candidates take, the rest at the problem's defaults):
-    before anything is simulated, so that a misspelt argument costs a second, not a simulation.
-    Without ``domains`` (a standalone evaluation) the candidates may give any value, so a
-    reconstruction a parameter reaches is not tried at the defaults, which no candidate need
-    take: each candidate's own dry run tries it
-    (:func:`~k4opt.execution._reconstruction.try_candidate`)."""
-    defaults = problem.defaults if domains is not None else {}
+    (:func:`~k4opt.execution._reconstruction.try_reconstruction`): before anything is simulated,
+    so that a misspelt argument costs a second, not a simulation."""
     for task in binding.plan.of(Kind.STAGE):
         if task.id.name == "reconstruction" and task.given is None and task.id.sample is not None:
             context = binding.contexts[task.id.sample]
             if context.stages["reconstruction"].is_source:
                 continue  # its events are read from files: no job runs
-            try_reconstruction(context, problem.spec, runs, domains or {}, fixed, defaults)
+            try_reconstruction(context, problem.spec, runs)
 
 
 def _files_read(baseline: Baseline) -> Iterator[tuple[str, Place, object]]:
@@ -208,8 +156,8 @@ def _files_read(baseline: Baseline) -> Iterator[tuple[str, Place, object]]:
 
 
 def _read_once(baseline: Baseline) -> None:
-    """Raise :class:`RunError` if a sample reads one file twice, under two names or as a copy: a
-    replicate would then be evaluated on the events of another."""
+    """Raise :class:`RunError` if a sample reads one file twice, under two names or as a copy: its
+    events would be read twice."""
     seen: dict[tuple[str, object], Place] = {}
     for name, path, sha256 in _files_read(baseline):
         if (other := seen.setdefault((name, sha256), path)) != path:
@@ -257,7 +205,7 @@ def _run_reference(run: Mapping[str, Json] | None) -> object:
 @dataclass(frozen=True, slots=True)
 class RunRequest:
     """A candidate to evaluate into the new directory ``output`` with ``statistics`` (how many
-    events of each sample, from which seed: a study's), as :meth:`EvaluationSession.evaluate`
+    events of each sample, from which seed: a study's), as :meth:`EvaluationSession.evaluate_each`
     takes it; ``run`` is recorded as the summary's ``run``. Each request says its own
     statistics: the session holds none. With ``again``, ``output`` may be one an interrupted
     evaluation of the candidate left without a record: what it left stays, and no task reads it,
@@ -267,9 +215,6 @@ class RunRequest:
     output: str | os.PathLike[str]
     statistics: Statistics
     run: Mapping[str, Json] | None = None
-    # the same candidate on other events: every seed of another replicate of its stream
-    # (:func:`k4opt.problem.statistics.stage_seed`)
-    replicate: int = 0
     # what it is evaluated for: the criteria that judge it, and whether diagnostics run (the
     # problem's own, with diagnostics, if None); one the session was opened for
     judging: Judging | None = None
@@ -506,15 +451,15 @@ class EvaluationSession:
     :meth:`open` loads the problem file once, so later edits to it do not reach the session,
     binds the evaluator implementations to it and checks what does not depend on a candidate.
     It also records the identity (size and SHA-256) of every file the stages read: a stage given
-    as a ``file``, a file a ddsim option names, a file the caller supplies, and what the
-    geometry's external references read. Every candidate gets a new instance of each evaluator,
+    as a ``file``, a file a ddsim option names, and what the geometry's external references
+    read. Every candidate gets a new instance of each evaluator,
     so no state of one reaches another candidate; it must declare what the first instance,
     created when the session opened, declared (its class, stage, settings,
     collections, metrics, artifacts and roles).
-    Each candidate is then checked afresh, by :meth:`check` and again by :meth:`evaluate`: its
-    values against the parameter domains, the ``check()`` of each new instance with a request
-    made for this candidate, and that none of those files, the environment or k4opt's
-    code changed, which :meth:`evaluate` checks again before it writes the record. A candidate
+    Each candidate is then checked afresh by :meth:`evaluate_each`: its values against the
+    parameter domains, the ``check()`` of each new instance with a request made for this
+    candidate, and that none of those files, the environment or k4opt's code changed, which it
+    checks again before it writes the record. A candidate
     whose values change a ``ref`` can name an external file of its own; what it reads is
     recorded, and must not change while the candidate runs nor between the candidates that name
     it. A session coordinates its candidates from one thread: it is not thread-safe. Close it
@@ -529,7 +474,6 @@ class EvaluationSession:
         "_binding",
         "_context",
         "_dry_runs",
-        "_inputs",
         "_open",
         "_owner",
         "_placed",
@@ -541,7 +485,6 @@ class EvaluationSession:
         self,
         baseline: Baseline,
         binding: _Binding,
-        inputs: Mapping[TaskId, Path],
         warnings: tuple[str, ...],
         workers: _where.Where = None,
         dry_runs: DryRuns | None = None,
@@ -553,7 +496,6 @@ class EvaluationSession:
         problem = baseline.problem
         self._dry_runs = dry_runs or DryRuns(problem.source.root / problem.source.compact)
         weakref.finalize(self, self._dry_runs.close)  # a backstop: close() removes its scratch
-        self._inputs = FrozenMap(inputs)
         self._warnings = warnings
         # what every task needs, wherever it runs
         self._context = replace(
@@ -595,11 +537,7 @@ class EvaluationSession:
         implementations: Implementations | None = None,
         *,
         root: str | os.PathLike[str] | None = None,
-        expect: ProblemSpec | None = None,
         judgings: Sequence[Judging] = (),
-        domains: Mapping[str, Domain] | None = None,
-        fixed: Mapping[str, Scalar] | None = None,
-        inputs: Mapping[str, str | os.PathLike[str]] | None = None,
         event_files: Mapping[str, Sequence[EventFile]] | None = None,
         workers: _where.Workers = "inline",
         observe: Observation = "files",
@@ -612,21 +550,11 @@ class EvaluationSession:
         without creating it, and every evaluation of every candidate creates one new instance
         where it runs. ``judgings`` are what the candidates are evaluated for (a study's levels: the
         first is the default of a request); without them each is a standalone evaluation, every
-        evaluation required. ``expect`` is the problem the caller read from the file before (a
-        study's): the file must still say it, to the letter
-        (:func:`~k4opt.problem.models.same_problem`), which is checked once it is read again, before
-        any of its code is imported or anything runs. ``domains`` and ``fixed`` are the search
-        domains and held values of a study, which the settings of the evaluators must take
-        (:func:`check_study_values`) and at whose edges the reconstructions are dry-run when the
-        session opens (with the parameters' defaults for the rest); without ``domains``, the
-        candidates are anyone's, and a reconstruction a parameter reaches is dry-run with each
-        candidate's values instead. ``inputs`` maps a stage of a sample, ``SAMPLE/STAGE``, to a file
-        that stands in for it: that stage does not run, nor do the
-        stages of the sample only it needs, and a supplied stage that the parameters change was not
-        made from the candidate, which every outcome says (``represents_candidate``).
-        ``event_files`` are the files each sample read from ``files`` takes its events of
-        (:func:`k4opt.event_files.find`), by sample: enough for every candidate; they are refused
-        if they were simulated with another detector. A stage or an
+        evaluation required. A reconstruction that no parameter reaches is dry-run when the session
+        opens; one a parameter reaches, with each candidate's values instead. ``event_files`` are
+        the files each sample read from ``files`` takes its events of
+        (:func:`k4opt.event_files.find`), by sample: enough for every candidate; they are refused if
+        they were simulated with another detector. A stage or an
         evaluation that runs longer than the problem's ``timeout`` for it is stopped and fails, its
         candidate with it, and its logs are kept. ``workers`` says where the tasks (geometries,
         simulations, evaluations) run: ``"inline"``, in this process, one after another, with the
@@ -663,39 +591,19 @@ class EvaluationSession:
         observed, unobserved = _observation(observe)
         problem = resolve_problem(path, root)
         spec = problem.spec
-        if expect is not None and not same_problem(spec, expect):
-            raise RunError(
-                f"{problem.path} changed since it was read: it is not the problem read then; "
-                "read it again (the study that names it)"
-            )
-        supplied = _supplied(spec, inputs or {})
         classes = implementations_of(spec, problem.root, implementations)
         binding = _bind_problem(
             spec,
             classes,
-            supplied,
             root=problem.root,
             catalog=problem.catalog,
             judgings=judgings,
             event_files=event_files,
         )
-        if domains is not None:  # a study: without, each candidate is checked as it comes
-            held = {**problem.defaults, **(fixed or {})}
-            check_study_values(spec, binding.evaluators, domains, held)
-        for sample in binding.contexts:
-            given = {task.name for task in supplied if task.sample == sample}
-            targets = binding.targets[sample]
-            for stage in given:  # read by an evaluator, given the other supplied stages
-                leaves = binding.contexts[sample].leaves()
-                if stage not in plan_stages(*targets, provided=given - {stage}, sources=leaves):
-                    raise RunError(
-                        f"input {sample}/{stage}: no evaluator of the problem reads that stage of "
-                        f"{sample}"
-                    )
         runs = DryRuns(problem.source.root / problem.source.compact)
         try:
-            _try_reconstructions(problem, binding, runs, domains, fixed or {})
-            baseline = Baseline.take(problem, binding, lambda: _named(binding, supplied))
+            _try_reconstructions(problem, binding, runs)
+            baseline = Baseline.take(problem, binding, lambda: _named(binding))
             _still_there(event_files or {})
             _read_once(baseline)
         except BaseException:
@@ -707,12 +615,6 @@ class EvaluationSession:
         except BaseException:
             runs.close()
             raise
-        if supplied:
-            crowded.append(
-                f"supplied {', '.join(sorted(task.label for task in supplied))}: each file is "
-                "identified (size and SHA-256), not verified to be the output of the stage the "
-                "problem defines; the records list it as supplied"
-            )
         if binding.edits and observed != "files":
             edited = sorted({f"{found.sample}/{found.stage}" for found in binding.edits})
             if unobserved is not None:  # not what was asked: refused, not taken in its place
@@ -730,7 +632,7 @@ class EvaluationSession:
         if unobserved is not None:
             crowded.append(unobserved)
         warned = (*binding.warnings, *crowded)
-        return cls(baseline, binding, supplied, warned, where, runs, observed)
+        return cls(baseline, binding, warned, where, runs, observed)
 
     @property
     def spec(self) -> ProblemSpec:
@@ -756,11 +658,6 @@ class EvaluationSession:
         """Each value in a file of a stage that a parameter sets, where the session found it, with
         its value there, in problem order."""
         return self._baseline.edits
-
-    @property
-    def problem_path(self) -> Path:
-        """The absolute path of the problem file."""
-        return self._baseline.path
 
     @property
     def defaults(self) -> Mapping[str, Scalar]:
@@ -791,13 +688,12 @@ class EvaluationSession:
         """Constants the problem sets that nothing in the geometry uses, and collections an
         evaluator reads that the simulation is not expected to write: neither stops an evaluation
         (each summary keeps them too). Then how the session's workers suit what it runs: a
-        simulation on more threads than there are workers, more workers than processors; and that
-        a file the caller supplies is identified, not verified to be the stage it stands for (no
+        simulation on more threads than there are workers, more workers than processors (no
         summary keeps these)."""
         return self._warnings
 
     def diagnostics(self, judging: Judging | None = None) -> tuple[str, ...]:
-        """The evaluations that no objective, constraint or required evaluator of ``judging``
+        """The evaluations that no required evaluator of ``judging``
         (the problem's own by default) reads, by label (``zz/calo.occupancy``), in plan order:
         each is run and recorded, but whatever its result, the status of a candidate evaluated
         for it does not depend on it. Raises :class:`ValueError` for a judging the session was
@@ -815,9 +711,9 @@ class EvaluationSession:
         ``problem``: the path, the workspace root, the files it was composed of (each with its
         name in the workspace, path, size and SHA-256) and the normalized definition; ``inputs``:
         the path, size and SHA-256
-        of each file the stages read, by where it is named (``samples.gamma.generation.file``) or
-        supplied (``supplied.gamma.simulation``), a file that could not be read with its path
-        only; a file that several samples read is named for each, and hashed once;
+        of each file the stages read, by where it is named (``samples.gamma.generation.file``), a
+        file that could not be read with its path only; a file that several samples read is named
+        for each, and hashed once;
         ``implementations``: the class, stage, source identity and declared metrics, artifacts and
         roles of the implementation of each binding, by binding, in problem order; ``geometry``: the
         compact file, the source root, the fingerprint of the unmodified geometry and what its
@@ -971,9 +867,8 @@ class EvaluationSession:
     def check_limits(self) -> None:
         """Raise :class:`~k4opt.execution.RunError` if this session could not keep the time
         limits of the problem's evaluations: inline, nothing stops an evaluation that runs in
-        this process when its time runs out, and no limit is claimed that is not kept. Checking a
-        candidate (:meth:`check`) needs none of that; evaluating one does, so :meth:`evaluate`
-        and :meth:`evaluate_each` refuse such a session before they create anything."""
+        this process when its time runs out, and no limit is claimed that is not kept:
+        :meth:`evaluate_each` refuses such a session before it creates anything."""
         if self._backend is not None:
             return
         spec = self.spec
@@ -986,113 +881,13 @@ class EvaluationSession:
             )
 
     def verify_inputs(self) -> None:
-        """Raise :class:`~k4opt.execution.RunError` if a file the stages read (named by the problem
-        or supplied) is not the file it was when the session opened: other bytes, or now readable
+        """Raise :class:`~k4opt.execution.RunError` if a file the stages read (named by the problem)
+        is not the file it was when the session opened: other bytes, or now readable
         or unreadable.
 
         A file is hashed again only when its size, times or inode changed.
         """
         self._baseline.verify_inputs()
-
-    def check_events(self, statistics: Statistics, replicate: int) -> None:
-        """Raise :class:`~k4opt.problem.CandidateError` if the replicates up to ``replicate`` of two
-        samples would share events: if their generation files are one, by its content, that the
-        problem names differently (a link, a copy), and :func:`~k4opt.problem.statistics.block`
-        so sets different numbers of its events aside for each replicate; or if two samples read
-        from ``files`` list one file, but not the same files."""
-        if replicate == 0:
-            return
-        seen: dict[object, tuple[str, int]] = {}
-        for name in self._baseline.spec.samples:
-            size = block(self._baseline.spec, name, statistics)
-            label = f"samples.{name}.generation.file"
-            _, identity = self._baseline.files.get(label, (None, None))
-            if size is None or identity is None:
-                continue
-            other, blocks = seen.setdefault(identity["sha256"], (name, size))
-            if blocks != size:
-                raise CandidateError(
-                    f"{label} and samples.{other}.generation.file name one file differently, or "
-                    "copies of it: name the same one in both, so that a replicate of one sample "
-                    "does not read events that another replicate of the other did"
-                )
-        listing: dict[object, tuple[str, object]] = {}
-        for name, path, sha256 in _files_read(self._baseline):
-            files = events_of(self._baseline.spec.samples[name])
-            first, others = listing.setdefault(sha256, (name, files))
-            if others != files:
-                raise CandidateError(
-                    f"samples {first} and {name} both read {os.path.basename(path)}, but name "
-                    "their files differently: write the same `files` in both, so that a replicate "
-                    "of one does not read events that another replicate of the other did"
-                )
-
-    def check(
-        self,
-        candidate: Mapping[str, Scalar],
-        statistics: Statistics,
-        replicate: int = 0,
-        judging: Judging | None = None,
-    ) -> Configuration:
-        """Check ``candidate`` as :meth:`evaluate` does before it creates anything, and stop there;
-        what the candidate configures, each value written where its parameter sends it, each
-        stage with the events and the seed (of ``replicate``) that ``statistics`` give it; the
-        evaluations that may reject it are those required by ``judging`` (the problem's own
-        criteria by default).
-
-        ``candidate`` maps the name of each parameter to its value. Raises
-        :class:`~k4opt.problem.CandidateError` for a value outside its domain, what creating an
-        evaluator or its ``check()`` raises for the request this candidate gives it, and
-        :class:`~k4opt.execution.RunError` for a file the stages or the geometry read, the
-        environment or k4opt's code that changed since the session opened.
-        """
-        _, _, prepared, _ = self._prepare(candidate, statistics, replicate, judging)
-        if isinstance(prepared, Rejected):
-            raise CandidateRejected(str(prepared))
-        return prepared.configuration
-
-    def evaluate(
-        self,
-        candidate: Mapping[str, Scalar],
-        output: str | os.PathLike[str],
-        statistics: Statistics,
-        *,
-        run: Mapping[str, Json] | None = None,
-        replicate: int = 0,
-        judging: Judging | None = None,
-        activity: Callable[[Activity], None] | None = None,
-    ) -> RunOutcome | Rejected:
-        """Evaluate ``candidate`` into the new directory ``output`` with ``statistics`` and write
-        its summary there; :class:`Rejected`, with nothing created, if an evaluator's ``check``
-        rejects it. ``activity`` is told what runs, as :meth:`evaluate_each` tells it.
-
-        ``candidate`` maps the name of each parameter to its value. ``statistics`` say how many
-        events of each sample it is evaluated on and the seed every stage's derives from
-        (:class:`~k4opt.problem.Statistics`, a study's: they must fit the problem). ``run`` is
-        recorded as the summary's ``run``: JSON-compatible data that says what the record was
-        made for (a study and a trial, say). ``replicate`` above 0 evaluates the candidate on
-        other events: each stage's seed another of its stream
-        (:func:`k4opt.problem.statistics.stage_seed`), for a problem whose samples make their
-        events from random numbers and with no stage supplied. ``judging`` is what it is evaluated
-        for (:class:`~k4opt.problem.plan.Judging`: the criteria that judge it, and whether the
-        problem's other evaluations run as diagnostics), the problem's own by default; one the
-        session was opened for. Raises a
-        :class:`~k4opt.errors.K4OptError` before anything is created for what :meth:`check`
-        refuses, an existing ``output`` or an unusable location. Execution problems are
-        ``failed`` or ``invalid`` results in the outcome; a result that breaks the evaluation
-        contract raises an
-        :class:`~k4opt.evaluation.EvaluationContractError` after the stages ran, and no summary
-        is written. Nor is one written if what :meth:`check` verifies changed while the
-        candidate ran: that raises a :class:`~k4opt.execution.RunError`, since the record could not
-        say which files or code the candidate was evaluated with.
-        """
-        request = RunRequest(candidate, output, statistics, run, replicate, judging)
-        with self.evaluate_each([request], activity=activity) as evaluations:
-            for _, result in evaluations:
-                if isinstance(result, Exception):
-                    raise result
-                return result
-        raise AssertionError("the candidate was never evaluated")  # pragma: no cover
 
     def evaluate_each(
         self,
@@ -1100,10 +895,26 @@ class EvaluationSession:
         *,
         activity: Callable[[Activity], None] | None = None,
     ) -> Evaluations:
-        """Evaluate the candidate of each of ``requests``, as :meth:`evaluate` does, and give
-        each ``(request, outcome)`` as its candidate ends: its :class:`RunOutcome`, the
-        :class:`Rejected` of a candidate an evaluator rejected (nothing of it was created), or the
-        exception that stopped it, if one did (nothing else is then written for it).
+        """Evaluate the candidate of each of ``requests`` into the new directory its ``output``
+        names, and give each ``(request, outcome)`` as its candidate ends: its :class:`RunOutcome`,
+        with its summary written there, the :class:`Rejected` of a candidate an evaluator's
+        ``check`` rejected (nothing of it was created), or the exception that stopped it, if one
+        did (nothing else is then written for it).
+
+        A candidate maps the name of each parameter to its value; its ``statistics`` say how many
+        events of each sample it is evaluated on and the seed every stage's derives from
+        (:class:`~k4opt.problem.Statistics`, a study's: they must fit the problem). Its ``run``
+        is recorded as the summary's ``run``, and its ``judging`` is what it is evaluated for
+        (:class:`~k4opt.problem.plan.Judging`), the problem's own by default; one the session was
+        opened for. Before anything is created for it, a value outside its domain raises a
+        :class:`~k4opt.problem.CandidateError`, and an existing ``output``, an unusable location
+        or a file the stages or the geometry read, the environment or k4opt's code that changed
+        since the session opened a :class:`~k4opt.errors.K4OptError`. Execution problems are
+        ``failed`` or ``invalid`` results in the outcome; a result that breaks the evaluation
+        contract raises an :class:`~k4opt.evaluation.EvaluationContractError` after the stages
+        ran, and no summary is written. Nor is one written if what was checked changed while the
+        candidate ran: that raises a :class:`~k4opt.execution.RunError`, since the record could
+        not say which files or code the candidate was evaluated with.
 
         The next request is taken from ``requests`` only once the candidates under way leave a
         slot idle (none of their tasks is ready to take it), fewer of them are without an
@@ -1366,13 +1177,13 @@ class EvaluationSession:
             )
 
     def _start(self, request: RunRequest, under_way: Collection[Path | None] = ()) -> _Run:
-        """A candidate checked and prepared as :meth:`check` does, with its own new run directory
+        """A candidate checked and prepared (:meth:`_prepare`), with its own new run directory
         (not yet created) as its workspace (:func:`_check_output`); one an evaluator rejected,
         with no workspace."""
         reference = _run_reference(request.run)
         started = time.perf_counter()
         values, key, prepared, overrides = self._prepare(
-            request.candidate, request.statistics, request.replicate, request.judging
+            request.candidate, request.statistics, request.judging
         )
         if isinstance(prepared, Rejected):
             return _Run(
@@ -1399,14 +1210,12 @@ class EvaluationSession:
             Workspace(str(uuid.uuid4()), run_dir),
             prepared,
             key,
-            self._inputs,
             GeometryWork(tuple(overrides), parameters),
             started,
             request=request,
             values=values,
             reference=reference,
             statistics=request.statistics,
-            replicate=request.replicate,
             judging=prepared.judging,  # the one the session settled: a study's, by default
         )
 
@@ -1507,7 +1316,7 @@ class EvaluationSession:
             for label, (_, identity) in self._baseline.files.items()
             if label.startswith(prefix)
         }
-        if stage.is_source:  # of the study's, those that hold the events of this replicate
+        if stage.is_source:  # of the study's, those that hold the events it reads
             parts = run.prepared.contexts[sample].read_from(name)
             files = {
                 key: {**identity, "events": (first, stop)}
@@ -1537,13 +1346,11 @@ class EvaluationSession:
         self,
         candidate: Mapping[str, Scalar],
         statistics: Statistics,
-        replicate: int = 0,
         judging: Judging | None = None,
     ) -> tuple[dict[str, Scalar], CandidateKey, _Prepared | Rejected, list[Override]]:
         """The checked candidate, its key, what its preflight prepared (its configuration and
         the requests made for it, or why an evaluator rejected it) and its overrides; with the
-        events and seeds of ``statistics`` and ``replicate``, which a stage the caller supplies
-        would not follow (its seed is none: k4opt did not make it), judged by ``judging``."""
+        events and seeds of ``statistics``, judged by ``judging``."""
         spec = self._baseline.spec
         values, key = validate_candidate(
             spec, with_defaults(spec, candidate, self.defaults, self.unsettled)
@@ -1552,12 +1359,7 @@ class EvaluationSession:
             judging = self._binding.judged(judging)
         except ValueError as exc:
             raise CandidateError(str(exc)) from None
-        check_replicate(spec, replicate, [task.label for task in self._inputs])
-        configuration = unseeded(
-            configure(spec, values, statistics, replicate),
-            {(task.sample or "", task.name) for task in self._inputs},
-        )
-        self.check_events(statistics, replicate)
+        configuration = configure(spec, values, statistics)
         # first: a file that is gone changed, more than it is missing; a local build's files are
         # looked at before the record, which a change refuses
         try:

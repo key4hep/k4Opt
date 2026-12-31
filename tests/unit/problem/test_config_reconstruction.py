@@ -51,7 +51,7 @@ def test_a_reconstruction_reads_the_simulation_and_keeps_its_options(reco: dict[
     assert parse_problem(problem.to_dict()) == problem
 
 
-def test_a_reconstruction_is_seeded_from_the_study_and_a_replicate_derives_another(
+def test_a_reconstruction_is_seeded_from_the_study(
     reco: dict[str, Any],
 ) -> None:
     problem = parse_problem(reco)
@@ -66,10 +66,6 @@ def test_a_reconstruction_is_seeded_from_the_study_and_a_replicate_derives_anoth
     assert stages["simulation"].seed == stage_seed(42, GAMMA, "simulation")
     assert stages["reconstruction"].to_dict()["seed"] == stages["reconstruction"].seed
     assert stages["reconstruction"].seed != stages["simulation"].seed
-    again = configure(problem, values, given, 1).samples["gamma"].stages  # new random numbers too
-    assert again["reconstruction"].seed == stage_seed(42, GAMMA, "reconstruction", 1)
-    assert again["simulation"].seed == stage_seed(42, GAMMA, "simulation", 1)
-    assert again["reconstruction"].seed != stages["reconstruction"].seed
 
 
 def test_a_parameter_cannot_set_the_seed_the_reconstruction_has(reco: dict[str, Any]) -> None:

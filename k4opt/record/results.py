@@ -11,13 +11,13 @@ nothing. :class:`CandidateRecord` holds the result of every task of one candidat
 (:mod:`k4opt.record.read`). :class:`RecordedTask` is a task as a record holds it, read back: how
 it ended, its times and memory, and what an evaluation measured; whatever reads tasks back (a
 record, a study's JSON form) checks how they ended against the plan with :func:`settle`, and
-takes a measurement only from a valid evaluation (:func:`measurement_of`).
+takes a measurement only from a valid evaluation (:func:`valid_measurements`).
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -190,11 +190,6 @@ class CandidateRecord:
     the pipeline stages of each sample that its evaluators read, each recorded once, and every
     evaluation, with only its own work. ``elapsed_seconds`` is the wall time of the whole
     evaluation: the tasks and k4opt's checks. Its mappings are read-only copies.
-
-    ``represents_candidate`` is ``False`` when the caller supplied a required stage that the
-    parameters change: that file was not made
-    from the candidate, so the record must never count as an evaluation of it, whatever its
-    status.
     ``warnings`` are the preflight's: collections the simulation was not expected to write, and
     what is measured or simulated twice.
     """
@@ -203,7 +198,6 @@ class CandidateRecord:
     plan: Plan
     results: Mapping[TaskId, TaskResult]
     elapsed_seconds: float
-    represents_candidate: bool = True
     warnings: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
@@ -232,11 +226,6 @@ class CandidateRecord:
         """The record of each evaluation, in plan order."""
         return tuple(self.evaluations.values())
 
-    @property
-    def supplied(self) -> frozenset[str]:
-        """The stages the caller supplied as files, by label (``gamma/simulation``)."""
-        return frozenset(t.id.label for t in self.plan.of(Kind.STAGE) if t.given == "supplied")
-
     def stage(self, name: str, sample: str) -> TaskResult | None:
         """The result of the stage ``name`` of ``sample``, ``None`` if it was not planned."""
         return self.results.get(stage_task(name, sample))
@@ -264,31 +253,6 @@ class CandidateRecord:
         :class:`KeyError` if there is none."""
         return self.evaluations[label]
 
-    def value(self, ref: MetricRef) -> Measurement | None:
-        """The measurement of the metric ``ref`` by the evaluation it names.
-
-        ``None`` unless that evaluation's result is ``valid``: the diagnostic values of an
-        ``invalid`` or ``failed`` result never stand in for an objective.
-        """
-        try:
-            result = self.record(ref.invocation).result
-        except KeyError:
-            return None
-        return measurement_of(result.status, result.measurements, ref)
-
-
-def measurement_of(
-    status: str, measurements: Iterable[Measurement], ref: MetricRef
-) -> Measurement | None:
-    """The measurement of the metric ``ref`` among the ``measurements`` of the evaluation that
-    ``ref`` names, which ended with ``status``: ``None`` unless it is ``valid``, since the values
-    an ``invalid`` or ``failed`` result still returned never stand in for a measurement; ``None``
-    if it measured no such metric. The one rule, live, from a record and from a study's JSON
-    form."""
-    if status != Status.VALID:
-        return None
-    return next((m for m in measurements if m.metric == ref.metric), None)
-
 
 @dataclass(frozen=True, slots=True)
 class RecordedTask:
@@ -304,8 +268,8 @@ class RecordedTask:
     run), ``reused`` marks a stage whose output another stage with its signature made, so that it
     ran nothing. ``measurements`` are an evaluation's own, as it returned them, whatever its
     status: those of an ``invalid`` or ``failed`` one are recorded too, though they never stand in
-    for a measurement of the candidate (:func:`measurement_of`). A missing value is absent, never
-    0.
+    for a measurement of the candidate (:func:`valid_measurements`). A missing value is absent,
+    never 0.
     """
 
     id: TaskId
@@ -374,15 +338,6 @@ def check_recorded(task: RecordedTask, error: type[K4OptError]) -> None:
             "it reused another stage's output, so it ran nothing, yet it records a time or a "
             "peak memory"
         )
-
-
-def measured(tasks: Mapping[str, RecordedTask], ref: MetricRef) -> Measurement | None:
-    """The measurement of the metric ``ref`` by the evaluation it names, among ``tasks`` (by
-    label), as :func:`measurement_of` takes it: ``None`` unless that evaluation is ``valid``."""
-    task = tasks.get(ref.invocation)
-    if task is None or task.id.kind is not Kind.EVALUATOR:
-        return None
-    return measurement_of(task.status, task.measurements, ref)
 
 
 def valid_measurements(tasks: Mapping[str, RecordedTask]) -> FrozenMap[MetricRef, Measurement]:

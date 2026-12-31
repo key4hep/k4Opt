@@ -78,7 +78,7 @@ def test_a_blocked_task_names_where_its_candidate_went_wrong_not_the_blocked_in_
 
 
 def test_the_executor_runs_each_task_once_in_plan_order_with_only_what_it_reads() -> None:
-    plan = plan_tasks(GAMMA, [ev("a", "simulation"), ev("b")], references=())
+    plan = plan_tasks(GAMMA, [ev("a", "simulation"), ev("b")])
     seen: list[tuple[str, list[str]]] = []
 
     def run(task: Task, reads: Mapping[TaskId, TaskResult]) -> TaskResult:
@@ -97,7 +97,7 @@ def test_the_executor_runs_each_task_once_in_plan_order_with_only_what_it_reads(
 
 
 def test_the_executor_does_not_run_a_blocked_task() -> None:
-    plan = plan_tasks(GAMMA, [ev("a", "simulation"), ev("b")], references=())
+    plan = plan_tasks(GAMMA, [ev("a", "simulation"), ev("b")])
     ran: list[str] = []
 
     def run(task: Task, reads: Mapping[TaskId, TaskResult]) -> TaskResult:

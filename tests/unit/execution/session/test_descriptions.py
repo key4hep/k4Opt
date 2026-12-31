@@ -21,6 +21,7 @@ from k4opt.execution._work import asked, reads
 from k4opt.hashing import stat_of
 from k4opt.record import SUMMARY_NAME
 from tests.support import simulation
+from tests.support.alone import evaluate_in
 from tests.support.common import accepted
 from tests.support.evaluators import (
     cell_count,
@@ -74,7 +75,7 @@ def test_a_task_crosses_to_where_it_runs_as_plain_data_named_in_its_workspace(
     combined(problem_file)
     handed = described(monkeypatch)
     session = EvaluationSession.open(problem_file, combined_classes(), judgings=[SIGNIFICANT])
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert outcome.candidate.status == "valid"
     assert [spec.task.id for spec, _, _ in handed] == [t.id for t in outcome.candidate.plan.tasks]
     run_dir = tmp_path / "a"
@@ -105,7 +106,7 @@ def test_a_task_run_again_in_a_copied_workspace_leaves_the_same_portable_outcome
     combined(problem_file)
     handed = described(monkeypatch)
     session = EvaluationSession.open(problem_file, combined_classes(), judgings=[SIGNIFICANT])
-    session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     spec, made, observed = next(h for h in handed if h[0].task.id.label == "zz/test.yields")
     copy_dir = tmp_path / "copy"
     shutil.copytree(tmp_path / "a", copy_dir)
@@ -142,7 +143,7 @@ def test_files_another_machine_sees_with_other_stats_are_the_same_files_by_their
     monkeypatch.setattr(_backends.InlineBackend, "submit", watched)
     combined(problem_file)
     session = EvaluationSession.open(problem_file, combined_classes(), judgings=[SIGNIFICANT])
-    session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     copy_dir = tmp_path / "copy"  # the same bytes, every inode and change time another
     shutil.copytree(tmp_path / "a", copy_dir)
     simulation_spec, simulation_seen = seen_by["zz/simulation"]
@@ -174,7 +175,7 @@ def test_a_record_reads_back_without_any_optimizer(
 ) -> None:
     combined(problem_file)
     session = EvaluationSession.open(problem_file, combined_classes(), judgings=[SIGNIFICANT])
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     observed = outcome.summary["environment"]["observed"]  # type: ignore[index]
     assert observed["execution"] == {"backend": "inline"}
     script = (
@@ -184,7 +185,7 @@ def test_a_record_reads_back_without_any_optimizer(
         "from k4opt.record import CheckedRecord\n"
         "summary = json.loads(open(sys.argv[1]).read())\n"
         "spec = parse_problem(summary['problem']['definition'])\n"
-        "print(CheckedRecord.from_summary(spec, summary).assessment.feasible)\n"
+        "print(CheckedRecord.from_summary(spec, summary).status)\n"
         "# nor anything that executes candidates\n"
         "assert not [name for name in sys.modules if name.startswith('k4opt.execution')]\n"
     )
@@ -196,7 +197,7 @@ def test_a_record_reads_back_without_any_optimizer(
         env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
     )
     assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == str(outcome.assessment.feasible)
+    assert done.stdout.strip() == outcome.candidate.status
 
 
 def test_candidates_are_evaluated_one_after_another_each_given_back_before_the_next_is_taken(
@@ -236,15 +237,15 @@ def test_evaluations_stopped_early_are_closed_and_the_session_evaluates_again(
     )
     evaluations = session.evaluate_each(requests)
     with pytest.raises(RunError, match="evaluating already"):
-        session.evaluate({RADIUS: 300.0}, tmp_path / "other", statistics(session.spec))
+        evaluate_in(session, {RADIUS: 300.0}, tmp_path / "other", statistics(session.spec))
     next(evaluations)
     evaluations.close()  # kept, not consumed further: closing it is what ends it
     with pytest.raises(StopIteration):
         next(evaluations)
     assert sorted(f.name for f in tmp_path.iterdir() if f.name.startswith("r")) == ["r0"]
     with session:
-        session.evaluate(
-            {RADIUS: 300.0}, tmp_path / "after", statistics(session.spec)
+        evaluate_in(
+            session, {RADIUS: 300.0}, tmp_path / "after", statistics(session.spec)
         )  # the session evaluates again
     assert (tmp_path / "after" / SUMMARY_NAME).is_file()
 
@@ -266,7 +267,7 @@ def test_evaluations_closed_before_their_first_candidate_give_the_session_back(
             with pytest.raises(StopIteration):
                 next(evaluations)
     assert not (tmp_path / "never").exists()
-    session.evaluate({RADIUS: 300.0}, tmp_path / "after", statistics(session.spec))
+    evaluate_in(session, {RADIUS: 300.0}, tmp_path / "after", statistics(session.spec))
     assert (tmp_path / "after" / SUMMARY_NAME).is_file()
 
 
@@ -278,8 +279,8 @@ def test_evaluations_that_ran_out_give_the_session_back(
         [RunRequest({RADIUS: 300.0}, tmp_path / "a", statistics(session.spec))]
     )
     assert [type(outcome).__name__ for _, outcome in evaluations] == ["RunOutcome"]
-    session.evaluate(
-        {RADIUS: 300.0}, tmp_path / "b", statistics(session.spec)
+    evaluate_in(
+        session, {RADIUS: 300.0}, tmp_path / "b", statistics(session.spec)
     )  # not closed, but nothing is left of it
 
 
@@ -300,8 +301,8 @@ def test_an_item_that_is_no_request_is_refused_and_ends_nothing_silently(
     with pytest.raises(RunError, match="expected a RunRequest"):
         consume()
     assert given == [first] and not (tmp_path / "b").exists()
-    session.evaluate(
-        {RADIUS: 300.0}, tmp_path / "c", statistics(session.spec)
+    evaluate_in(
+        session, {RADIUS: 300.0}, tmp_path / "c", statistics(session.spec)
     )  # the session is free again
 
 
@@ -315,8 +316,8 @@ def test_the_collections_of_earlier_candidates_files_are_not_kept_for_ever(
     for name, radius in zip("abcd", (300.0, 310.0, 320.0, 330.0), strict=True):
         # each another geometry: another simulation, whose file is listed
         assert (
-            session.evaluate(
-                {RADIUS: radius}, tmp_path / name, statistics(session.spec)
+            evaluate_in(
+                session, {RADIUS: radius}, tmp_path / name, statistics(session.spec)
             ).candidate.status
             == "valid"
         )

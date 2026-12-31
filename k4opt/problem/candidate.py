@@ -12,16 +12,14 @@ evaluators.
 What a candidate is evaluated with, how many events of each sample and from which seed, is not
 the problem's but a study's (:class:`~k4opt.problem.statistics.Statistics`): :func:`configure`
 gives each stage the events and the seed they make it, each stage its own seed
-(:func:`~k4opt.problem.statistics.stage_seed`). A *replicate* of a candidate is the same candidate
-on other events: replicate ``r > 0`` gives each stage another seed of its stream, and so new
-events where the events come from random numbers alone (a particle gun fired by ddsim).
+(:func:`~k4opt.problem.statistics.stage_seed`).
 """
 
 from __future__ import annotations
 
 import math
 import re
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 
@@ -33,7 +31,6 @@ from k4opt.frozen import FrozenMap, Json
 from k4opt.geometry import Override
 from k4opt.problem.errors import CandidateError, ProblemConfigError
 from k4opt.problem.models import (
-    Domain,
     EvaluatorSpec,
     FileDestination,
     GeometryDestination,
@@ -46,10 +43,8 @@ from k4opt.problem.models import (
 )
 from k4opt.problem.stages import executors
 from k4opt.problem.statistics import (
-    REPLICATES,
     Statistics,
     check_statistics,
-    fixed_events,
     realize,
 )
 from k4opt.program import Settable
@@ -88,8 +83,7 @@ def _check_number(value: object, name: str) -> int | float:
 def validate_value(parameter: Parameter, value: object) -> tuple[str, str]:
     """Return ``(tag, canonical value)`` of ``value`` for ``parameter``: whether the parameter
     takes it (its kind, and for a categorical parameter its choices), as
-    :func:`validate_candidate` checks each; :class:`CandidateError` otherwise. A study's search
-    domain is checked apart (:func:`in_domain`)."""
+    :func:`validate_candidate` checks each; :class:`CandidateError` otherwise."""
     name = parameter.name
     if parameter.kind == "continuous":
         number = _check_number(value, name)
@@ -113,25 +107,6 @@ def validate_value(parameter: Parameter, value: object) -> tuple[str, str]:
             raise CandidateError(f"{name}: {value!r} is not one of {list(choices)!r}")
         return "num", _canonical_number(number)
     return ("int" if parameter.kind == "integer" else "num"), _canonical_number(number)
-
-
-def in_domain(parameter: Parameter, domain: Domain, value: object) -> None:
-    """Raise :class:`CandidateError` unless ``value``, one ``parameter`` takes, is in the search
-    ``domain``: within its range, or one of its values (of the same type: 1, 1.0 and True are
-    different values)."""
-    validate_value(parameter, value)
-    assert isinstance(value, (str, bool, int, float))
-    name = parameter.name
-    if domain.range is not None:
-        low, high = domain.range
-        assert not isinstance(value, str)
-        if not low <= value <= high:
-            raise CandidateError(f"{name}: {value!r} is outside the range [{low}, {high}]")
-        return
-    assert domain.values is not None
-    # the very values the study gives: 2 is not one of [1.0, 2.0], nor 2.0 of [1, 2]
-    if not domain.holds(value):
-        raise CandidateError(f"{name}: {value!r} is not one of {list(domain.values)!r}")
 
 
 def with_defaults(
@@ -338,46 +313,16 @@ class Configuration:
         object.__setattr__(self, "evaluators", tuple(self.evaluators))
 
 
-def check_replicate(spec: ProblemSpec, replicate: object, supplied: Collection[str] = ()) -> int:
-    """``replicate`` as a replicate of the candidates of ``spec``: an integer from 0 to
-    :data:`~k4opt.problem.statistics.REPLICATES` - 1, and above 0 only if every sample
-    simulates its events itself (:func:`~k4opt.problem.statistics.fixed_events`): those of the
-    particle gun, or others of the files it reads them from, and no stage a
-    caller ``supplied`` (its labels, ``gamma/simulation``). The one
-    rule of a live evaluation and of a record read back. Raises :class:`CandidateError`."""
-    if (
-        isinstance(replicate, bool)
-        or not isinstance(replicate, int)
-        or not 0 <= replicate < REPLICATES
-    ):
-        raise CandidateError(
-            f"replicate must be an integer from 0 to {REPLICATES - 1}, got {replicate!r}"
-        )
-    if replicate == 0:
-        return 0
-    if supplied:
-        raise CandidateError(
-            f"replicate {replicate}: the stages {', '.join(sorted(supplied))} are supplied, so "
-            "another seed would not make new events for them; a replicate makes every stage from "
-            "its seeds"
-        )
-    reason = fixed_events(spec)
-    if reason is not None:
-        raise CandidateError(f"replicate {replicate}: {reason}, so it has no replicates")
-    return replicate
-
-
 def configure(
     spec: ProblemSpec,
     values: Mapping[str, Scalar],
     statistics: Statistics,
-    replicate: int = 0,
 ) -> Configuration:
     """The configuration of the candidate ``values`` (valid: :func:`validate_candidate`) evaluated
     with ``statistics``: each value written into every destination of its parameter, in the form
     the destination reads, each stage that makes events given the sample's number of them, and
-    each stage that draws random numbers its own seed, of ``replicate`` (checked:
-    :func:`check_replicate`; :func:`~k4opt.problem.statistics.stage_seed`).
+    each stage that draws random numbers its own seed
+    (:func:`~k4opt.problem.statistics.stage_seed`).
 
     A value in a file of a stage becomes one of its ``edits``: the text :func:`k4opt.xmlio.xml_text`
     writes, which is the text the candidate's copy of the file then holds.
@@ -386,14 +331,12 @@ def configure(
     Raises :class:`CandidateError` for statistics that do not fit the problem
     (:func:`~k4opt.problem.statistics.check_statistics`), for a number no double holds exactly
     where a destination reads it as text that is evaluated as a double (the geometry, a stage
-    option), so that no record says a value the tool never used, and for a replicate the problem
-    cannot have.
+    option), so that no record says a value the tool never used.
     """
     try:
         check_statistics(spec, statistics)
     except ProblemConfigError as exc:
         raise CandidateError(str(exc)) from None
-    replicate = check_replicate(spec, replicate)
     geometry: list[str] = []
     options: dict[tuple[str, str], dict[str, Json]] = {}
     edits: dict[tuple[str, str], list[Edit]] = {}
@@ -428,7 +371,6 @@ def configure(
                     spec,
                     name,
                     statistics,
-                    replicate,
                 )
                 for stage_name, stage in sample.stages.items()
             },
@@ -451,26 +393,6 @@ def _set(stage: Stage, options: Mapping[str, Json] | None, edits: list[Edit] | N
     if edits:
         stage = replace(stage, edits=tuple(edits))
     return stage
-
-
-def unseeded(configuration: Configuration, stages: Collection[tuple[str, str]]) -> Configuration:
-    """``configuration`` with no seed in the stages ``(sample, stage)`` that a caller supplies a
-    file for: their events were not made from the seed k4opt would
-    have given them, so nothing says they were. Their number of events stays what the study asks
-    for, which the file must hold."""
-    if not stages:
-        return configuration
-    samples = {
-        name: replace(
-            sample,
-            stages={
-                stage_name: replace(stage, seed=None) if (name, stage_name) in stages else stage
-                for stage_name, stage in sample.stages.items()
-            },
-        )
-        for name, sample in configuration.samples.items()
-    }
-    return replace(configuration, samples=samples)
 
 
 def geometry_overrides(problem: ResolvedProblem, configuration: Configuration) -> list[Override]:

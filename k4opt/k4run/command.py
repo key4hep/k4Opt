@@ -40,9 +40,8 @@ Verified against the ``k4run`` of the Key4hep nightly 2026-10-20 (k4FWCore's ``b
   events of an overlay): Marlin processors derive each event's from its event and run numbers and
   the seed of Gaudi's random engine (``RndmGenSvc.Engine.Seeds``), k4FWCore's functional
   algorithms from those and ``UniqueIDGenSvc.Seed``. The event numbers of new events are those of
-  the old, so a stage's ``seed``, which k4opt's options file gives both and a replicate derives
-  anew, is what gives a replicate new random numbers; those two properties are not arguments of
-  the stage.
+  the old, so a stage's ``seed``, which k4opt's options file gives both, is what gives new
+  random numbers; those two properties are not arguments of the stage.
 
 Everything here is pure: nothing is run or read.
 """
@@ -70,10 +69,7 @@ files or directories of data the job reads (``data``), which k4opt identifies. E
 is an argument of the job."""
 
 _EVERY_EVENT = "k4opt reconstructs every event of the simulation it reads"
-_SEED = (
-    "k4opt gives the job the stage's seed, derived from the study's seed (seed: in the study), "
-    "and a replicate another"
-)
+_SEED = "k4opt gives the job the stage's seed, derived from the study's seed (seed: in the study)"
 _BATCH = "k4opt runs the job in batch, to its end"
 
 # the arguments of k4run itself that k4opt sets or that would not run the job to its end

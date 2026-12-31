@@ -12,12 +12,12 @@ aliases the stored state.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-from k4opt.frozen import FrozenMap, Json, same_json, thaw
+from k4opt.frozen import FrozenMap, Json, thaw
 from k4opt.frozen import freeze as _freeze_json
 from k4opt.geometry import Catalog, GeometrySource
 from k4opt.geometry import Parameter as GeometryParameter
@@ -32,7 +32,6 @@ SCHEMA_VERSION = "k4opt.problem/v1alpha1"
 type Number = int | float
 
 ParameterKind = Literal["continuous", "integer", "categorical"]
-Direction = Literal["minimize", "maximize"]
 
 
 def freeze(value: object, path: str) -> Json:
@@ -142,15 +141,14 @@ samples, a value in a file of such a stage or a setting of an evaluator binding.
 class Parameter:
     """A quantity of the scientific system that a candidate gives a value, and where it goes.
 
-    ``name`` identifies it in the problem: candidates, records and optimizers key its value by
-    it. Its ``kind`` says what values it takes: any number (``continuous``), any integer
-    (``integer``) or one of its ``choices`` (``categorical``: the values that exist, which also
-    fix their type; for one that is ``open`` they are examples, and any value of their type may
-    be given). Which values a study searches is the study's (:class:`Domain`), never the
-    problem's. ``default`` is its reference value, if it has one: what a candidate that gives it
-    no value, and a study that neither searches nor fixes it, takes; with ``geometry_default``
-    (``default: geometry``), the value the geometry it starts from holds where the parameter sets
-    it, read when the problem is loaded with its geometry
+    ``name`` identifies it in the problem: candidates, records and optimizers key its value by it.
+    Its ``kind`` says what values it takes: any number (``continuous``), any integer (``integer``)
+    or one of its ``choices`` (``categorical``: the values that exist, which also fix their type;
+    for one that is ``open`` they are examples, and any value of their type may be given). Which
+    values a study searches is the study's, never the problem's. ``default`` is its reference value,
+    if it has one: what a candidate that gives it no value, and a study that neither searches nor
+    fixes it, takes; with ``geometry_default`` (``default: geometry``), the value the geometry it
+    starts from holds where the parameter sets it, read when the problem is loaded with its geometry
     (:attr:`ResolvedProblem.defaults`). ``unit`` is the unit of its numbers. ``targets`` holds
     every destination its value is written into, at least one, grouped by kind in the order the
     problem gives them: attributes of the geometry (``<value>*<unit>``), options of a stage and
@@ -222,48 +220,6 @@ class Parameter:
             for kind, items in grouped.items()
         }
         return data
-
-
-@dataclass(frozen=True, slots=True)
-class Domain:
-    """The values a study searches of a parameter: an interval, ``range`` (inclusive, of a
-    continuous or integer parameter), or a finite set, ``values`` (of any kind: for a continuous
-    parameter, the representation it is searched through). Exactly one of them. Owned by a study;
-    the values must be ones the parameter takes (:func:`k4opt.problem.candidate.validate_value`)."""
-
-    range: tuple[Number, Number] | None = None
-    values: tuple[str | bool | Number, ...] | None = None
-    _members: frozenset[tuple[type, str | bool | Number]] = field(
-        init=False, repr=False, compare=False, default=frozenset()
-    )  # the values, each with its type: a long list is asked once per trial
-
-    def __post_init__(self) -> None:
-        if (self.range is None) == (self.values is None):
-            raise ValueError("a domain has a range or values, one of them")
-        if self.range is not None:
-            object.__setattr__(self, "range", tuple(self.range))
-        if self.values is not None:
-            object.__setattr__(self, "values", tuple(self.values))
-            members = frozenset((type(value), value) for value in self.values)
-            object.__setattr__(self, "_members", members)
-
-    def holds(self, value: str | bool | Number) -> bool:
-        """Whether ``value`` is one of its values, of the same type: 1, 1.0 and True differ."""
-        return (type(value), value) in self._members
-
-    @property
-    def edges(self) -> tuple[str | bool | Number, ...]:
-        """What the domain's checks try: both ends of its range, or every one of its values."""
-        if self.range is not None:
-            return self.range
-        assert self.values is not None
-        return self.values
-
-    def to_dict(self) -> dict[str, object]:
-        if self.range is not None:
-            return {"range": list(self.range)}
-        assert self.values is not None
-        return {"values": list(self.values)}
 
 
 def _one(items: list[object]) -> object:
@@ -380,7 +336,7 @@ class Stage:
     ddsim options for ``ddsim``, the job's options and arguments for ``k4run``, the ``files`` that
     hold its events for ``files``. ``events`` (how many ddsim simulates, or are read),
     ``first_event`` (the event of a generation file, or of ``files``, it starts at, ``None`` for the
-    first one: a replicate reads others) and ``seed`` (of ddsim's or the job's random numbers), and
+    first one) and ``seed`` (of ddsim's or the job's random numbers), and
     ``edits`` (what one candidate writes into the files of the directory such a stage runs a private
     copy of, :class:`~k4opt.xmlio.Edit`, in the order of the parameters' destinations), are only a
     candidate's stage's (:func:`~k4opt.problem.candidate.configure`, from a study's
@@ -446,7 +402,7 @@ class Sample:
     """One entry of ``samples``: the events a candidate is measured on, named ``name``.
 
     ``stages`` says how each stage of the sample is made, by stage type in pipeline order. The
-    name is a label that evaluators, objectives and constraints refer to the sample by; what its
+    name is a label that evaluators refer to the sample by; what its
     events are is said by its stages alone. ``properties`` are facts about the sample that its
     evaluators may read (a process, a cross section), any JSON: k4opt records and delivers them,
     and never reads them itself. ``title`` is what a reader is shown instead of the name
@@ -473,7 +429,7 @@ class Sample:
 
 @dataclass(frozen=True, slots=True)
 class MetricRef:
-    """A metric of one evaluation: the identity of every value an objective or a constraint names.
+    """A metric of one evaluation: the identity of every value it measures.
 
     ``evaluator`` is the binding that measures it (:attr:`EvaluatorSpec.binding`) and ``sample``
     the sample it measures it on, ``None`` for a binding that measures the candidate; ``metric`` is
@@ -504,122 +460,21 @@ class MetricRef:
         return f"{self.invocation}/{self.metric}"
 
 
-def _owner(sample: str | None, evaluator: str) -> dict[str, object]:
-    """Where an objective or constraint takes its metric from, as the problem writes it."""
-    owner: dict[str, object] = {} if sample is None else {"sample": sample}
-    return owner | {"evaluator": evaluator}
-
-
 def _titled(title: str | None) -> dict[str, object]:
     return {} if title is None else {"title": title}
 
 
 @dataclass(frozen=True, slots=True)
-class Objective:
-    """A metric of an evaluator to minimize or maximize, measured on ``sample`` (``None`` for an
-    evaluator that measures the candidate). ``title`` is what a reader is shown instead of the
-    metric (``Angular residual``), if given: it names what is measured, not the sample it is
-    measured on."""
-
-    evaluator: str
-    metric: str
-    direction: Direction
-    sample: str | None = None
-    title: str | None = None
-
-    @property
-    def ref(self) -> MetricRef:
-        return MetricRef(self.evaluator, self.metric, self.sample)
-
-    @property
-    def label(self) -> str:
-        return self.ref.label
-
-    def to_dict(self) -> dict[str, object]:
-        return (
-            _owner(self.sample, self.evaluator)
-            | _titled(self.title)
-            | {"metric": self.metric, "direction": self.direction}
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class Constraint:
-    """A hard, inclusive limit on a metric of an evaluator, measured on ``sample`` (``None`` for
-    an evaluator that measures the candidate): ``min`` and/or ``max``.
-
-    ``scale`` is a positive characteristic size of the metric, in the unit of its limits: how far
-    beyond a limit counts as far. An optimizer is told how far a candidate is beyond each limit in
-    units of it (:attr:`~k4opt.record.Limit.normalized`), so that limits on metrics of different
-    units or magnitudes add up meaningfully. The problem requires one on every constraint once
-    there are constraints on two or more metrics; ``None`` otherwise, which counts as 1.
-    ``title`` is what a reader is shown instead of the metric, as of an :class:`Objective`.
-    """
-
-    evaluator: str
-    metric: str
-    min: Number | None = None
-    max: Number | None = None
-    unit: str | None = None
-    sample: str | None = None
-    scale: Number | None = None
-    title: str | None = None
-
-    @property
-    def ref(self) -> MetricRef:
-        return MetricRef(self.evaluator, self.metric, self.sample)
-
-    @property
-    def label(self) -> str:
-        return self.ref.label
-
-    def to_dict(self) -> dict[str, object]:
-        data: dict[str, object] = (
-            _owner(self.sample, self.evaluator) | _titled(self.title) | {"metric": self.metric}
-        )
-        if self.min is not None:
-            data["min"] = self.min
-        if self.max is not None:
-            data["max"] = self.max
-        if self.unit is not None:
-            data["unit"] = self.unit
-        if self.scale is not None:
-            data["scale"] = self.scale
-        return data
-
-
-@dataclass(frozen=True, slots=True)
 class Criteria:
-    """How an evaluation of a candidate is judged: the ``objectives`` it is scored by and the
-    ``constraints`` its feasibility is judged by, each a metric of an evaluation of a problem, and
-    the evaluators, by binding, that are ``required`` to succeed besides those that measure these.
-    An evaluation that none of them needs is a diagnostic, recorded but not deciding the status.
-    A study's (:mod:`k4opt.run`), never the problem's: the problem says what is measured, a study
-    what is optimized of it."""
+    """How an evaluation of a candidate is judged: the evaluators, by binding, that are
+    ``required`` to succeed. An evaluation that none of them needs is a diagnostic, recorded but
+    not deciding the status. A study's (:mod:`k4opt.run`), never the problem's."""
 
-    objectives: tuple[Objective, ...]
-    constraints: tuple[Constraint, ...] = ()
     required: tuple[str, ...] = ()
 
-    @property
-    def references(self) -> tuple[MetricRef, ...]:
-        """The metrics the objectives and constraints name, each once, objectives first."""
-        refs = [o.ref for o in self.objectives] + [c.ref for c in self.constraints]
-        return tuple(dict.fromkeys(refs))
-
     def to_dict(self) -> dict[str, object]:
-        """What a record holds of them: each objective and constraint as a problem writes it."""
-        return {
-            "objectives": [objective.to_dict() for objective in self.objectives],
-            "constraints": [constraint.to_dict() for constraint in self.constraints],
-            "required": list(self.required),
-        }
-
-
-def measured(criteria: Iterable[Criteria]) -> tuple[MetricRef, ...]:
-    """The metrics any of ``criteria`` judges by, each once: every one an evaluation must carry
-    when it is valid, whichever of them it is judged by."""
-    return tuple(dict.fromkeys(ref for each in criteria for ref in each.references))
+        """What a record holds of them."""
+        return {"required": list(self.required)}
 
 
 @dataclass(frozen=True, slots=True)
@@ -649,7 +504,7 @@ class ProblemSpec:
 
     A problem says what can be evaluated and how it is measured: its parameters (what values
     exist, where they go, their reference values), its samples and their stages, and the
-    evaluators that measure them. What to optimize (search domains, objectives, constraints) is a
+    evaluators that measure them. What to optimize (search domains, objectives, limits) is a
     study's (:mod:`k4opt.run`). Built by :func:`k4opt.problem.load_problem`, which also
     checks that its geometry targets resolve, or by :func:`k4opt.problem.parse_problem`, which
     only validates the document. Nothing here claims that an evaluator or metric is defined.
@@ -816,15 +671,7 @@ def ordered(definition: Mapping[str, object]) -> dict[str, object]:
     }
 
 
-def same_problem(one: ProblemSpec, other: ProblemSpec) -> bool:
-    """Whether ``one`` and ``other`` are one definition, to the letter: every part, names, titles
-    and the evaluators' implementations included, in the order the problem gives (its
-    parameters, samples and evaluators: :func:`ordered`), each value as JSON (``True``, ``1`` and
-    ``1.0`` are three values). What a problem read twice must be to be the one a caller read."""
-    return same_json(ordered(one.to_dict()), ordered(other.to_dict()))
-
-
-_TITLED = ("parameters", "samples", "objectives", "constraints")
+_TITLED = ("parameters", "samples")
 
 
 def _untitled(item: object) -> object:

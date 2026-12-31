@@ -17,11 +17,10 @@ import os
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from k4opt import ddsim, event_files, k4run
 from k4opt.errors import ConfigError
-from k4opt.evaluation import OUTPUT_NAME
 from k4opt.geometry import (
     AmbiguousTargetError,
     Catalog,
@@ -34,10 +33,8 @@ from k4opt.geometry import Parameter as GeometryParameter
 from k4opt.geometry.dimensions import described, read_in
 from k4opt.problem._evaluators import _evaluators
 from k4opt.problem._fields import (
-    _choice,
     _fail,
     _mapping,
-    _number,
     _optional_text,
     _seconds,
     _sequence,
@@ -51,13 +48,9 @@ from k4opt.problem.candidate import EXPRESSION_UNITS, expression
 from k4opt.problem.errors import ProblemConfigError
 from k4opt.problem.models import (
     SCHEMA_VERSION,
-    Constraint,
     Criteria,
-    Direction,
     GeometryChange,
-    MetricRef,
     Number,
-    Objective,
     Parameter,
     ProblemSpec,
     ResolvedProblem,
@@ -84,7 +77,6 @@ _REQUIRED_TOP = (
     "parameters",
     "evaluators",
 )
-_DIRECTIONS = ("minimize", "maximize")
 _SCHEMA_FAMILY = "k4opt.problem/"
 
 
@@ -515,239 +507,11 @@ def _check_version(value: object) -> None:
         )
 
 
-def _owner(m: Mapping[str, Any], path: str, spec: ProblemSpec) -> tuple[str | None, str]:
-    """``(sample, evaluator)``: the evaluation an objective or constraint takes its metric from.
-
-    Either may be left out when the problem leaves one choice: the sample of an evaluator that
-    measures only one, the evaluator of a sample that only one measures, or both when the
-    problem has only one evaluation. ``sample`` is ``None`` for an evaluator that measures the
-    candidate."""
-    measures: dict[str, list[str]] = {}  # the samples of each binding; none: the candidate
-    for entry in spec.evaluators:
-        measures.setdefault(entry.binding, []).extend(entry.samples)
-    sample = _text(m["sample"], f"{path}.sample") if "sample" in m else None
-    if "evaluator" in m:
-        binding = _text(m["evaluator"], f"{path}.evaluator")
-        if binding not in measures:
-            raise _fail(
-                f"{path}.evaluator",
-                f"the problem has no evaluator {binding!r}; its evaluators are "
-                f"{', '.join(measures)}",
-            )
-        measured = measures[binding]
-        if not measured:
-            if sample is not None:
-                raise _fail(
-                    f"{path}.sample",
-                    f"evaluator {binding!r} measures the candidate, not a sample; remove sample:",
-                )
-            return None, binding
-        if sample is None:
-            if len(measured) > 1:
-                raise _fail(
-                    path,
-                    f"evaluator {binding!r} measures the samples {', '.join(measured)}; add "
-                    "sample: with the one this metric is measured on",
-                )
-            return measured[0], binding
-        if sample not in measured:
-            raise _fail(
-                f"{path}.sample",
-                f"evaluator {binding!r} does not measure {sample!r}; it measures "
-                f"{', '.join(measured)}",
-            )
-        return sample, binding
-    evaluations: list[tuple[str | None, str]] = [
-        (s, b) for b, on in measures.items() for s in ([*on] if on else [None])
-    ]
-    if sample is not None:
-        held = [b for s, b in evaluations if s == sample]
-        if not held:
-            known = dict.fromkeys(s for s, _ in evaluations if s is not None)
-            if not known:
-                raise _fail(
-                    f"{path}.sample",
-                    "the evaluators of the problem measure the candidate, not a sample; remove "
-                    "sample:",
-                )
-            alike = [s for s in known if s in spec.scans.get(str(sample), ())] or known
-            raise _fail(
-                f"{path}.sample",
-                f"{sample!r} is no single sample that an evaluator measures; name one of "
-                f"{', '.join(alike)}",
-            )
-        if len(held) > 1:
-            raise _fail(
-                path,
-                f"{sample} is measured by the evaluators {', '.join(held)}; add evaluator: with "
-                "one of them",
-            )
-        return sample, held[0]
-    if len(evaluations) > 1:
-        labels = [b if s is None else f"{s}/{b}" for s, b in evaluations]
-        raise _fail(
-            path,
-            f"the problem has the evaluations {', '.join(labels)}; add evaluator: (and sample:) "
-            "to say which one measures this metric",
-        )
-    return evaluations[0]
-
-
-def objectives_of(
-    spec: ProblemSpec, raw: object, path: str = "objectives"
-) -> tuple[Objective, ...]:
-    """The objectives ``raw`` lists at ``path`` (a study's), each a metric of an evaluation of
-    ``spec``, none twice. Raises :class:`ProblemConfigError`."""
-    if raw == []:
-        raise _fail(path, "must list at least one objective")
-    return _objectives(raw, spec, path)
-
-
-def constraints_of(
-    spec: ProblemSpec, raw: object, path: str = "constraints"
-) -> tuple[Constraint, ...]:
-    """The constraints ``raw`` lists at ``path`` (a study's), each a limit on a metric of an
-    evaluation of ``spec``, with a scale where there are several. Raises
-    :class:`ProblemConfigError`."""
-    return _constraints(raw, spec, path)
-
-
-def _objectives(raw: object, spec: ProblemSpec, at: str = "objectives") -> tuple[Objective, ...]:
-    items = _sequence(raw, at)
-    objectives: list[Objective] = []
-    first: dict[MetricRef, int] = {}
-    for index, item in enumerate(items):
-        path = f"{at}[{index}]"
-        objective = _objective(item, path, spec)
-        if objective.ref in first:
-            raise _fail(path, f"duplicates {at}[{first[objective.ref]}] ({objective.label})")
-        first[objective.ref] = index
-        objectives.append(objective)
-    return tuple(objectives)
-
-
-def _metric(m: Mapping[str, Any], path: str) -> str:
-    metric = _text(m["metric"], f"{path}.metric")
-    if not OUTPUT_NAME.fullmatch(metric):
-        raise _fail(
-            f"{path}.metric",
-            f"{metric!r} must start with a letter or digit and hold only letters, digits, '.', "
-            "'_' and '-'",
-        )
-    return metric
-
-
-def _objective(item: object, path: str, spec: ProblemSpec) -> Objective:
-    """One objective: a metric of an evaluation of the problem, and its direction."""
-    m = _mapping(
-        item,
-        path,
-        ("sample", "evaluator", "metric", "title", "direction"),
-        ("metric", "direction"),
-    )
-    sample, evaluator = _owner(m, path, spec)
-    return Objective(
-        evaluator=evaluator,
-        metric=_metric(m, path),
-        direction=cast(Direction, _choice(m["direction"], f"{path}.direction", _DIRECTIONS)),
-        sample=sample,
-        title=_title(m, path),
-    )
-
-
-def objective_of(
-    spec: ProblemSpec, raw: object, path: str, objectives: tuple[Objective, ...]
-) -> Objective:
-    """The objective ``raw`` names at ``path`` of a document about ``spec`` (a study's level
-    below its top): one of ``objectives`` (the top level's), by label or metric, or any metric of
-    an evaluation of the problem, with its direction; the one of ``objectives`` if there is one
-    and ``raw`` is ``None``. Raises :class:`ProblemConfigError`."""
-    labels = ", ".join(objective.label for objective in objectives)
-    if raw is None:
-        if len(objectives) == 1:
-            return objectives[0]
-        raise _fail(
-            path,
-            f"the study has the objectives {labels}; say which one (objective: METRIC or "
-            "LABEL), or give one of any metric (objective: {evaluator, sample, metric, "
-            "direction})",
-        )
-    if not isinstance(raw, str):
-        return _objective(raw, f"{path}.objective", spec)
-    found = [o for o in objectives if o.label == raw] or [o for o in objectives if o.metric == raw]
-    if len(found) == 1:
-        return found[0]
-    if found:
-        raise _fail(
-            f"{path}.objective",
-            f"{raw!r} is the metric of the objectives {', '.join(o.label for o in found)}; name "
-            "one by its label",
-        )
-    raise _fail(
-        f"{path}.objective",
-        f"{raw!r} is no objective of the study ({labels}); name one by its metric or label, or "
-        "give one of any metric (objective: {evaluator, sample, metric, direction})",
-    )
-
-
 def criteria_of(spec: ProblemSpec, data: object, path: str = "criteria") -> Criteria:
-    """The criteria a record holds (:meth:`Criteria.to_dict`), each a metric of an evaluation of
-    ``spec``. Raises :class:`ProblemConfigError`."""
-    keys = ("objectives", "constraints", "required")
-    m = _mapping(data, path, keys, keys)
-    objectives = _objectives(m["objectives"], spec, f"{path}.objectives")
-    raw = m["constraints"]
-    constraints = _constraints(raw, spec, f"{path}.constraints") if raw else ()
+    """The criteria a record holds (:meth:`Criteria.to_dict`), each a binding of ``spec``.
+    Raises :class:`ProblemConfigError`."""
+    m = _mapping(data, path, ("required",), ("required",))
     required = tuple(_sequence(m["required"], f"{path}.required"))
     if unknown := [name for name in required if name not in spec.bindings]:
         raise _fail(f"{path}.required", f"the problem has no evaluator {unknown[0]!r}")
-    return Criteria(objectives, constraints, required)
-
-
-def _constraints(raw: object, spec: ProblemSpec, at: str = "constraints") -> tuple[Constraint, ...]:
-    constraints: list[Constraint] = []
-    first: dict[MetricRef, int] = {}
-    for index, item in enumerate(_sequence(raw, at)):
-        path = f"{at}[{index}]"
-        m = _mapping(
-            item,
-            path,
-            ("sample", "evaluator", "metric", "title", "min", "max", "unit", "scale"),
-            ("metric",),
-        )
-        if "min" not in m and "max" not in m:
-            raise _fail(path, "needs 'min' and/or 'max'")
-        low = _number(m["min"], f"{path}.min") if "min" in m else None
-        high = _number(m["max"], f"{path}.max") if "max" in m else None
-        if low is not None and high is not None and low > high:
-            raise _fail(path, f"min must not exceed max, got min={low}, max={high}")
-        scale = _number(m["scale"], f"{path}.scale") if "scale" in m else None
-        if scale is not None and not scale > 0:
-            raise _fail(
-                f"{path}.scale",
-                f"must be positive: a characteristic size of the metric, got {scale!r}",
-            )
-        sample, evaluator = _owner(m, path, spec)
-        constraint = Constraint(
-            evaluator=evaluator,
-            metric=_metric(m, path),
-            min=low,
-            max=high,
-            unit=_optional_text(m, "unit", path),
-            sample=sample,
-            scale=scale,
-            title=_title(m, path),
-        )
-        if constraint.ref in first:
-            raise _fail(path, f"duplicates {at}[{first[constraint.ref]}] ({constraint.label})")
-        first[constraint.ref] = index
-        constraints.append(constraint)
-    unscaled = [f"{at}[{i}]" for i, c in enumerate(constraints) if c.scale is None]
-    if len(constraints) > 1 and unscaled:
-        raise _fail(
-            ", ".join(unscaled),
-            "needs a scale: with constraints on several metrics, an optimizer adds how far a "
-            "candidate is beyond each limit, which means something only in units of a "
-            "characteristic size of each metric: give each a scale, in the unit of its limits",
-        )
-    return tuple(constraints)
+    return Criteria(required)

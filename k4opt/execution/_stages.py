@@ -25,11 +25,6 @@ one. The stages of a sample take their conditions from its
 :class:`~k4opt.execution._conditions.StageContext`, never from the problem itself. A value a
 parameter sets in a file of a stage that runs from a copy of a directory is found when the
 session opens (:func:`resolve_edits`).
-
-A file the caller supplies as ``inputs[stage]`` is authoritative:
-that stage is not run, the stages that only it needs are not run either, and the file replaces
-what the problem says. Unlike a ``file`` in the problem, it is recorded as ``supplied``: a
-supplied stage that the parameters change was not made from the candidate.
 """
 
 from __future__ import annotations
@@ -52,7 +47,7 @@ from k4opt.ddsim import (
 )
 from k4opt.errors import XmlError, is_file, is_io_failure
 from k4opt.evaluation import EvaluationContractError, EvaluationFailed, count_events, ends_empty
-from k4opt.execution._conditions import StageContext, StageOutcome, _program, provided_provenance
+from k4opt.execution._conditions import StageContext, StageOutcome, _program
 from k4opt.execution._files import inspected
 from k4opt.execution._reconstruction import (
     _all_there,
@@ -79,7 +74,7 @@ from k4opt.xrootd import Place
 
 
 def _primaries(context: StageContext, given: Path | None) -> tuple[Json, Path | None]:
-    """``(particle_gun, input_file)`` for ddsim: a generation file, given or supplied, wins."""
+    """``(particle_gun, input_file)`` for ddsim: a generation file, if given, wins."""
     if given is not None:
         return None, given
     generation = context.stages.get("generation")
@@ -207,8 +202,7 @@ def _inspect_simulation(
     try:
         # k4opt's own look: an unread file is no verdict, and one given to it (identified
         # just before) is known to be there
-        given = "simulation" in context.supplied
-        count = inspected(path, count_events, given=given)
+        count = inspected(path, count_events)
         expected, _ = context.conditions("simulation")
         # ddsim ends well where its input file does, after one more event without particles: the
         # last it starts, so with threads one of the last that many it writes. Only a file that
@@ -219,19 +213,12 @@ def _inspect_simulation(
             and inspected(
                 path,
                 lambda file: ends_empty(file, _simulation_cpus(context.stages["simulation"])),
-                given=given,
             )
         )
     except EvaluationFailed as exc:
         return {}, str(exc)
     observed: dict[str, Json] = {"events_read": count}
     if expected is not None and count != expected:
-        if "simulation" in context.supplied:  # never sliced: every event of it is read
-            return observed, (
-                f"{path.name} holds {count} events, but the study evaluates {expected} of "
-                f"{context.sample}; to evaluate this file, give events: {{{context.sample}: "
-                f"{count}}} in the study"
-            )
         return observed, f"incomplete simulation: {count} of {expected} events in {path.name}"
     if count == 0:
         return observed, f"{path.name} contains no events"
@@ -325,7 +312,7 @@ def _inspect_events(
 ) -> tuple[dict[str, Json], str | None]:
     (name,) = context.leaves()
     try:
-        count = inspected(path, count_events, given=name in context.supplied)
+        count = inspected(path, count_events)
     except EvaluationFailed as exc:
         return {}, str(exc)
     expected, _ = context.conditions(name)
@@ -471,14 +458,12 @@ def stage_logs(stage: str, directory: Path) -> dict[str, Path]:
 _PODIO_SUFFIXES = (".root", ".sio")
 
 
-def no_edm4hep_file(
-    context: StageContext, stage: str, supplied: Mapping[str, Path] | None = None
-) -> str | None:
+def no_edm4hep_file(context: StageContext, stage: str) -> str | None:
     """Why ``stage`` makes no EDM4hep file that an evaluator could read collections from,
-    ``None`` if it does. A file the caller supplies or the problem gives must be one podio reads
+    ``None`` if it does. A file the problem gives must be one podio reads
     (``.root``, ``.sio``), not an event file such as HepMC; an executor that runs inside another
     stage (the gun, fired by ddsim) writes no file of its own."""
-    path = (supplied or {}).get(stage) or context.files().get(stage)
+    path = context.files().get(stage)
     if path is not None:
         if path.suffix in _PODIO_SUFFIXES:
             return None
@@ -500,17 +485,16 @@ def no_edm4hep_file(
     )
 
 
-def check_stages(context: StageContext, *targets: str, provided: Collection[str] = ()) -> list[str]:
+def check_stages(context: StageContext, *targets: str) -> list[str]:
     """Raise if a stage of ``targets`` or one they need is unknown or cannot run in
     ``context``; return the plan.
 
-    ``provided`` names the stages the caller supplies. A stage the problem gives as a file must
-    exist. An option in ``context.pending`` is not missing: before any candidate, the stages are
-    checked as they will be once a candidate gives it. Needs no geometry and starts nothing, so
-    it can run before any file is prepared.
+    A stage the problem gives as a file must exist. An option in ``context.pending`` is not
+    missing: before any candidate, the stages are checked as they will be once a candidate gives
+    it. Needs no geometry and starts nothing, so it can run before any file is prepared.
     """
-    files = {name: path for name, path in context.files().items() if name not in provided}
-    given = {*provided, *files}
+    files = context.files()
+    given = set(files)
     leaves = context.leaves()
     plan = plan_stages(*targets, provided=given, sources=leaves)
     for name in plan:
@@ -523,24 +507,21 @@ def check_stages(context: StageContext, *targets: str, provided: Collection[str]
     return plan
 
 
-def input_files(
-    context: StageContext, *targets: str, provided: Collection[str] = ()
-) -> dict[str, Place]:
+def input_files(context: StageContext, *targets: str) -> dict[str, Place]:
     """Every file the problem names that the stages of ``targets`` read, by where it is named.
 
     ``samples.<sample>.<stage>.file`` for a stage given as a file, ``….files[<n>]`` for each file
     its events are read from,
     ``samples.<sample>.<stage>.<option>`` for a file an executor option names
-    (``samples.gamma.simulation.physics.pdgfile``). The stages in ``provided``, and those only
-    they need, read none: the caller supplies their files.
+    (``samples.gamma.simulation.physics.pdgfile``).
     """
-    files = {name: path for name, path in context.files().items() if name not in provided}
+    files = context.files()
     named: dict[str, Place] = {}
-    for name, _ in graph(targets, {*provided, *files, *context.leaves()}):
+    for name, _ in graph(targets, {*files, *context.leaves()}):
         stage = context.stages.get(name)  # each one is defined once check_stages() passed
         if name in files:
             named[f"{context.where(name)}.file"] = files[name]
-        elif name not in provided and stage is not None and stage.executor is not None:
+        elif stage is not None and stage.executor is not None:
             options = _runner(name, stage).files(context, stage)
             named |= {f"{context.where(name)}.{key}": path for key, path in options.items()}
     return named
@@ -560,15 +541,14 @@ def make_stage(
     *,
     inputs: Mapping[str, Path],
     workdir: Path | None,
-    supplied: Path | None = None,
 ) -> tuple[StageOutcome, Path | None]:
     """Make ``stage`` available, the work of its task: ``(outcome, main output)``.
 
-    A file the caller ``supplied`` stands in for the stage, then a ``file`` the problem gives
-    (hashed: its size and SHA-256 are recorded); otherwise the stage runs (:func:`run_stage`).
-    The main output, run or given, is then checked to hold what the stage promises (the requested
-    events of a simulation). ``outcome.error`` says why the stage cannot be read; the main output
-    is ``None`` then, and for a stage that gives no file (a particle gun).
+    A ``file`` the problem gives stands in for the stage (hashed: its size and SHA-256 are
+    recorded); otherwise the stage runs (:func:`run_stage`). The main output, run or given, is
+    then checked to hold what the stage promises (the requested events of a simulation).
+    ``outcome.error`` says why the stage cannot be read; the main output is ``None`` then, and for
+    a stage that gives no file (a particle gun).
 
     ``context`` must already have passed :func:`check_stages`; the preflight of a candidate does
     that before any file is prepared. It is not checked again here: a missing file is then a
@@ -577,9 +557,7 @@ def make_stage(
     output = stage_output(stage)
     inspect = _runner(stage, context.stages.get(stage)).inspect
     path = context.files().get(stage)
-    if supplied is not None:
-        outcome = StageOutcome({output: supplied}, provenance=provided_provenance(supplied))
-    elif path is not None:
+    if path is not None:
         try:
             outcome = StageOutcome(
                 {output: path}, provenance={"file": str(path)} | file_identity(path)
@@ -599,7 +577,7 @@ def make_stage(
     main = outcome.outputs.get(output)
     if outcome.error is not None or main is None or inspect is None:
         return outcome, None if outcome.error is not None else main
-    observed, error = inspect(context, main, inputs if path is None and supplied is None else {})
+    observed, error = inspect(context, main, inputs if path is None else {})
     provenance = {**outcome.provenance, **observed}
     outcome = replace(outcome, provenance=provenance, error=error)
     return outcome, None if error is not None else main

@@ -12,7 +12,7 @@ import pytest
 from k4opt.problem import ProblemConfigError, parse_problem
 from k4opt.problem.candidate import configure, validate_candidate
 from k4opt.problem.models import FileDestination, StageDestination
-from k4opt.problem.plan import Kind, judged_plan, rejecting
+from k4opt.problem.plan import Kind, judged_plan, rejecting, varied
 from k4opt.xmlio import Edit
 from tests.support.problems import statistics, two_samples
 
@@ -116,7 +116,10 @@ def test_only_the_reconstruction_and_what_reads_it_vary_with_a_value_in_its_file
     reco: dict[str, Any],
 ) -> None:
     problem = parse_problem(reco)
-    varies = {task.id.label: task.varies for task in judged_plan(problem).tasks}
+    varies = {
+        task.label: of
+        for task, of in varied(problem.samples, problem.evaluators, problem.parameters).items()
+    }
     assert varies["gamma/generation"] == ()
     assert varies["gamma/simulation"] == ("ecal_cell_size",)
     assert varies["gamma/reconstruction"] == ("ecal_cell_size", "cone")
@@ -131,7 +134,10 @@ def test_a_value_in_a_file_of_one_sample_reaches_that_sample_alone(reco: dict[st
     doc["samples"]["pion"]["reconstruction"] = dict(CLD)
     doc["parameters"]["cone"]["targets"]["reconstruction"]["samples"] = ["pion"]
     problem = parse_problem(doc)
-    varies = {task.id.label: task.varies for task in judged_plan(problem).tasks}
+    varies = {
+        task.label: of
+        for task, of in varied(problem.samples, problem.evaluators, problem.parameters).items()
+    }
     assert varies["gamma/reconstruction"] == ("ecal_cell_size",)
     assert varies["pion/reconstruction"] == ("ecal_cell_size", "cone")
     values, _ = validate_candidate(problem, {"ecal_cell_size": 5.0, "cone": 200.0})

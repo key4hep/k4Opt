@@ -2,9 +2,8 @@
 
 :func:`_bind_problem` checks what does not depend on a candidate: it binds the given evaluator
 classes to the problem's ``evaluators`` by what each declares, read without creating it or running
-its code, and checks the stage each reads, their settings and collections, each sample's pipeline
-stages and that each objective and constraint names a metric its evaluator measures
-(:class:`_Binding`). Each candidate is then prepared from that by
+its code, and checks the stage each reads, their settings and collections, and each sample's
+pipeline stages (:class:`_Binding`). Each candidate is then prepared from that by
 :mod:`k4opt.execution._preflight`. :func:`_context` is what every task of the session needs
 wherever it runs, and :func:`_implementations` what a record says of each implementation.
 
@@ -23,7 +22,7 @@ from __future__ import annotations
 
 import difflib
 import os
-from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -35,7 +34,6 @@ from k4opt.evaluation import (
     Evaluator,
     EvaluatorLoadError,
     Events,
-    Scalar,
     check_bound,
     collection_names,
     declared_inputs,
@@ -60,7 +58,6 @@ from k4opt.frozen import FrozenMap, Json, freeze
 from k4opt.geometry import Catalog, GeometrySource
 from k4opt.problem.contract import check_bindings, check_entries
 from k4opt.problem.models import (
-    Domain,
     EvaluatorSpec,
     FileDestination,
     Parameter,
@@ -211,42 +208,6 @@ def _values(parameter: Parameter) -> type:
     return int if all(isinstance(choice, int) for choice in choices) else float
 
 
-def check_study_values(
-    spec: ProblemSpec,
-    evaluators: Sequence[_Bound],
-    domains: Mapping[str, Domain],
-    held: Mapping[str, Scalar],
-) -> None:
-    """Raise :class:`EvaluationContractError` if a study gives a setting a value it does not take,
-    such as one beyond its limits: one of the ``domains`` it searches, or the value of a parameter
-    it does not search, in ``held`` (by parameter). Found before anything runs, not at the first
-    candidate that gets there."""
-    of = {bound.entry.binding: bound for bound in evaluators}
-    for parameter, destination in spec.destinations:
-        if not isinstance(destination, SettingDestination):
-            continue
-        name, unit = parameter.name, parameter.unit
-        setting = declared_settings(of[destination.evaluator].implementation)[destination.setting]
-        tried: Iterable[Json]
-        if (domain := domains.get(name)) is None:
-            tried = [held[name]] if name in held else []
-        elif setting.choices and domain.range is not None:  # integers: each one between them, too
-            low, high = domain.range
-            tried = range(int(low), int(high) + 1)  # ends at the first that is no choice
-        else:
-            tried = domain.edges
-        for value in tried:
-            try:
-                setting.read(value if unit is None else {"value": value, "unit": unit}, "settings")
-            except EvaluationContractError as exc:
-                does = "keeps it at" if domain is None else "tries"
-                raise EvaluationContractError(
-                    f"parameters.{name}: the study {does} {value}"
-                    f"{'' if unit is None else f' {unit}'}, but of evaluator "
-                    f"{destination.evaluator!r} {exc}"
-                ) from None
-
-
 def _unused_constants(spec: ProblemSpec, catalog: Catalog | None) -> tuple[str, ...]:
     """A warning for each constant that a parameter or the problem itself writes and nothing in the
     geometry's XML files uses (:meth:`~k4opt.geometry.Catalog.unused`): a scan of it would show
@@ -281,7 +242,6 @@ def _unexpected_collections(
     spec: ProblemSpec,
     catalog: Catalog | None,
     evaluators: Sequence[_Bound],
-    provided: Collection[TaskId],
 ) -> tuple[str, ...]:
     """A warning for each collection an evaluator reads from a stage of a sample that its
     executor is not expected to write for the problem's geometry (``catalog``, none without
@@ -298,8 +258,7 @@ def _unexpected_collections(
         for read, samples, collections in _files_read(bound):
             for sample in samples:
                 stage = spec.samples[sample].stages.get(read)
-                # a supplied file is checked itself, before it is read
-                if stage is None or stage_task(read, sample) in provided:
+                if stage is None:
                     continue
                 expected = expected_collections(read, stage, catalog)
                 if expected is None:
@@ -329,7 +288,7 @@ class _Binding:
     evaluators: tuple[_Bound, ...]  # problem order
     evaluations: tuple[tuple[TaskId, _Bound], ...]  # plan order
     targets: Mapping[str, tuple[str, ...]]  # the pipeline stages tasks read, by sample
-    plans: Mapping[Judging, Plan]  # the tasks of a candidate, by judging; ``provided`` given
+    plans: Mapping[Judging, Plan]  # the tasks of a candidate, by judging
     # collections the simulation is not expected to write
     warnings: tuple[str, ...] = ()
     properties: Mapping[str, Mapping[str, Json]] = FrozenMap({})  # by sample
@@ -365,8 +324,8 @@ class _Binding:
 def _label(judging: Judging) -> str:
     if judging.criteria is None:
         return "no criteria (a standalone evaluation)"
-    labels = [o.label for o in judging.criteria.objectives]
-    return f"{', '.join(labels)}{'' if judging.diagnostics else ' (without the others)'}"
+    labels = ", ".join(judging.criteria.required) or "no required evaluator"
+    return f"{labels}{'' if judging.diagnostics else ' (without the others)'}"
 
 
 @contextmanager
@@ -381,7 +340,6 @@ def _named(binding: str) -> Iterator[None]:
 def _bind_problem(
     spec: ProblemSpec,
     implementations: Mapping[str, type[Evaluator]],
-    provided: Mapping[TaskId, Path] | None = None,
     *,
     root: Path | None = None,
     catalog: Catalog | None = None,
@@ -393,20 +351,18 @@ def _bind_problem(
     ``root`` is the problem's workspace root, against which a relative stage ``file`` is read;
     ``catalog`` the problem's geometry, from which the collections ddsim writes are predicted;
     ``judgings`` what the session evaluates candidates for (a study's levels; a standalone
-    evaluation without), whose metrics the implementations must measure; ``event_files`` the files
+    evaluation without); ``event_files`` the files
     that hold the events of a sample read from files, by sample.
 
     Binds ``implementations`` to the problem by what each class declares, without creating any:
-    checks the stages of each sample they read (those in ``provided``, the files the caller
-    supplies by stage task, are not run), each binding's settings and collections against what its
-    implementation declares, and each binding, objective and constraint against what the
-    implementations declare (:mod:`k4opt.problem.contract`). What the parameters set is pending in
+    checks the stages of each sample they read, each binding's settings and collections against
+    what its implementation declares, and each binding against what the implementations declare
+    (:mod:`k4opt.problem.contract`). What the parameters set is pending in
     both: a stage option, as its executor will check it once a candidate gives it, and a setting,
     which the implementation must declare, of a kind the parameter's values fit. An evaluator that
     declares collections of a stage without an EDM4hep file (the gun's, or a HepMC file) is refused.
     Raises :class:`EvaluationContractError`. Collections the simulation is not expected to write
     are only a warning."""
-    provided = provided or {}
     found = event_files or {}
     contexts = {
         name: replace(StageContext.of(spec, name, root), event_files=tuple(found.get(name, ())))
@@ -416,35 +372,25 @@ def _bind_problem(
     evaluators = _bind(spec, implementations, root)
     of = {bound.entry.binding: bound for bound in evaluators}
     for sample, context in contexts.items():
-        given = {task.name: path for task, path in provided.items() if task.sample == sample}
-        check_stages(context, *targets[sample], provided=given)
+        check_stages(context, *targets[sample])
     for bound in evaluators:
         for stage, samples, _ in _files_read(bound):
             for sample in samples:
-                given = {
-                    task.name: path for task, path in provided.items() if task.sample == sample
-                }
-                reason = no_edm4hep_file(contexts[sample], stage, given)
+                reason = no_edm4hep_file(contexts[sample], stage)
                 if reason is not None:
                     raise EvaluationContractError(
                         f"evaluator {bound.entry.binding!r} reads collections from the {stage!r} "
                         f"stage of {sample}, but {reason}"
                     )
     judged = list(dict.fromkeys(judgings or [Judging()]))
-    criteria = [j.criteria for j in judged if j.criteria is not None]
     check_bindings(
-        spec,
-        {name: bound.declaration for name, bound in of.items()},
-        EvaluationContractError,
-        criteria,
+        spec, {name: bound.declaration for name, bound in of.items()}, EvaluationContractError
     )
-    warnings = _unused_constants(spec, catalog) + _unexpected_collections(
-        spec, catalog, evaluators, provided
-    )
+    warnings = _unused_constants(spec, catalog) + _unexpected_collections(spec, catalog, evaluators)
     planned = tuple(
         (task, of[entry.binding]) for task, entry in evaluations(spec.samples, spec.evaluators)
     )
-    plans = {judging: judged_plan(spec, judging, provided) for judging in judged}
+    plans = {judging: judged_plan(spec, judging) for judging in judged}
     plan = plans[judged[0]]
     runs = {task.id for task in plan.of(Kind.STAGE) if task.given is None}
     contexts = {
@@ -460,11 +406,7 @@ def _bind_problem(
             edit.source
         )
     contexts = {
-        sample: replace(
-            context,
-            sources=FrozenMap(sources.get(sample, {})),
-            supplied=frozenset(task.name for task in provided if task.sample == sample),
-        )
+        sample: replace(context, sources=FrozenMap(sources.get(sample, {})))
         for sample, context in contexts.items()
     }
     return _Binding(
@@ -512,8 +454,7 @@ def _edits(
 ) -> tuple[Resolved, ...]:
     """Where each value in a file of a stage that runs, that a parameter sets, lies
     (:func:`~k4opt.execution._stages.resolve_edits`), in problem order: by destination, then by
-    sample in its order. A stage that does not run (given as a file, or supplied) is not
-    edited."""
+    sample in its order. A stage that does not run (given as a file) is not edited."""
     found: dict[tuple[str, str, str, str, str], Resolved] = {}
     for sample, context in contexts.items():
         for name, targets in spec.file_targets(sample).items():

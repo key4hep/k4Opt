@@ -118,7 +118,7 @@ class Problem:
         needed = _needed(plan, self.tasks, self.values, search)
         deciding = {task.binding for task in self.tasks if task.decides(search)}
         required = [t.binding for t in self.tasks if t.binding in (deciding if inside else needed)]
-        return Judging(Criteria((), (), tuple(required)), diagnostics=not inside)
+        return Judging(Criteria(tuple(required)), diagnostics=not inside)
 
 
 def problem_of(checked: Checked, example: Candidate) -> Problem:

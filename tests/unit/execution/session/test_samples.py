@@ -33,11 +33,12 @@ from k4opt.evaluation.inputs import Input
 from k4opt.event_files import EventFile
 from k4opt.execution import EvaluationSession, RunError, RunOutcome
 from k4opt.frozen import thaw
-from k4opt.problem import Criteria, Objective, load_problem
+from k4opt.problem import Criteria
 from k4opt.problem.plan import Judging, Kind, TaskId
 from k4opt.problem.statistics import stage_seed
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from tests.support import simulation, stack
+from tests.support.alone import evaluate_in
 from tests.support.common import accepted, counted_hashes, scientific
 from tests.support.evaluators import (
     CELL_COUNT,
@@ -62,7 +63,6 @@ from tests.unit.execution.session.conftest import (
     ECHO,
     ENERGY,
     RADIUS,
-    SIGNIFICANCE,
     SIGNIFICANT,
     UNEXPECTED,
     change,
@@ -70,7 +70,6 @@ from tests.unit.execution.session.conftest import (
     combined_classes,
     declare,
     echo,
-    judged,
     particle,
     run_candidate,
     two_samples,
@@ -285,7 +284,7 @@ def test_each_sample_is_simulated_once_on_the_one_geometry_and_measured_on_its_o
     session = EvaluationSession.open(
         problem_file, {"test.cell_count": cell_count()}, judgings=[EACH_SAMPLE]
     )
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert guard == ["discover", "materialize"]  # one geometry for both
     assert [particle(argv) for argv, _ in fake.calls] == ["gamma", "pi-"]
     compact = str(accepted(tmp_path / "a", "geometry") / MINI_COMPACT)
@@ -305,17 +304,9 @@ def test_each_sample_is_simulated_once_on_the_one_geometry_and_measured_on_its_o
     assert gamma.request.inputs["simulation"] != pion.request.inputs["simulation"]
     summary = outcome.summary
     assert list(summary["samples"]) == ["gamma", "pion"]  # type: ignore[call-overload]
-    assert [m["label"] for m in summary["metrics"]] == [  # type: ignore[attr-defined]
-        "gamma/test.cell_count/ecal_barrel.mean_hit_cells",
-        "pion/test.cell_count/ecal_barrel.mean_hit_cells",
-    ]
-    assert [o.label for o in outcome.assessment.objectives or ()] == [
-        m["label"]
-        for m in summary["metrics"]  # type: ignore[attr-defined]
-    ]
     assert outcome.events == {"gamma": (3, 3), "pion": (3, 3)}
     written = json.loads(outcome.summary_path.read_text())
-    assert CheckedRecord.from_summary(session.spec, written).assessment == outcome.assessment
+    CheckedRecord.from_summary(session.spec, written)
     # one warning for the binding, however many samples ddsim simulates for it
     assert len([w for w in session.warnings if w.startswith(UNEXPECTED)]) == 1
 
@@ -333,15 +324,13 @@ def test_a_sample_whose_simulation_fails_blocks_only_its_own_evaluations(
     doc = echo(two_samples(problem_file))
     doc["evaluators"]["test.parameter_echo"] = {}
     problem_file.write_text(yaml.safe_dump(doc))
-    assert EACH_SAMPLE.criteria is not None
-    echoed = Objective("test.parameter_echo", ECHO, "minimize")
-    judging = Judging(Criteria((*EACH_SAMPLE.criteria.objectives, echoed)))
+    judging = Judging(Criteria(("test.cell_count", "test.parameter_echo")))
     session = EvaluationSession.open(
         problem_file,
         {"test.cell_count": cell_count(), "test.parameter_echo": parameter_echo()},
         judgings=[judging],
     )
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     record = outcome.candidate
     statuses = {label: r.result.status for label, r in record.evaluations.items()}
     assert statuses == {
@@ -354,8 +343,11 @@ def test_a_sample_whose_simulation_fails_blocks_only_its_own_evaluations(
     assert message.startswith("pion/simulation failed: ddsim exited with status 2")
     assert message.endswith("; blocked: pion/test.cell_count")
     # what was measured is kept, and nothing stands in for what was not
-    assert [m["value"] for m in outcome.summary["metrics"]] == [3.0, None, 450.0]  # type: ignore[attr-defined]
-    assert outcome.assessment.objectives is None
+    values = [
+        [m.value for m in r.result.measurements if m.metric in (CELLS, ECHO)]
+        for r in record.evaluations.values()
+    ]
+    assert values == [[450.0], [3.0], []]  # plan order: what reads no events first
     written = json.loads(outcome.summary_path.read_text())
     assert written["samples"]["pion"]["evaluations"]["test.cell_count"]["blocked_by"] == [
         "pion/simulation"
@@ -380,35 +372,9 @@ def test_a_file_read_by_two_samples_is_hashed_once_and_named_for_each(
     assert list(inputs) == ["samples.gamma.generation.file", "samples.pion.generation.file"]
     assert inputs["samples.gamma.generation.file"] == inputs["samples.pion.generation.file"]
     assert hashed.count(str(hepmc)) == 1  # read once
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert [f"--inputFiles={hepmc}" in argv for argv, _ in fake.calls] == [True, True]
     assert outcome.candidate.status == "valid"
-
-
-def test_a_supplied_stage_of_one_sample_leaves_the_other_simulated(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
-) -> None:
-    two_samples(problem_file)
-    events_file = tmp_path / "earlier.edm4hep.root"
-    events_file.write_bytes(b"fake")
-    supplied = {"pion/simulation": events_file}
-    with EvaluationSession.open(
-        problem_file, {"test.cell_count": cell_count()}, judgings=[EACH_SAMPLE], inputs=supplied
-    ) as session:
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
-    assert [particle(argv) for argv, _ in fake.calls] == ["gamma"]
-    summary = outcome.summary
-    assert (summary["represents_candidate"], summary["supplied"]) == (False, ["pion/simulation"])
-    assert list(summary["samples"]["pion"]["stages"]) == ["simulation"]  # type: ignore[index]
-    gamma = summary["samples"]["gamma"]["stages"]  # type: ignore[index]
-    assert list(gamma) == ["generation", "simulation"]
-    assert outcome.assessment.feasible is None  # measured, but not judged
-    # read back, it says so itself: valid and measured, yet no evaluation of its candidate
-    checked = CheckedRecord.from_summary(load_problem(problem_file), dict(summary))
-    assert (checked.status, checked.represents_candidate) == ("valid", False)
-    assert checked.assessment is not None
-    assert checked.assessment.feasible is None and checked.measurements
-    assert checked.tasks["pion/simulation"].status == "done"
 
 
 def test_a_file_that_changes_while_the_second_sample_runs_leaves_no_record(
@@ -429,7 +395,7 @@ def test_a_file_that_changes_while_the_second_sample_runs_leaves_no_record(
     monkeypatch.setattr(program, "execute", rewriting)
     session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
     with pytest.raises(RunError, match=r"samples\.gamma\.generation\.file: .* changed after"):
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert len(fake.calls) == 2
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()
     for sample in ("gamma", "pion"):  # what ran is kept, to look at
@@ -442,7 +408,7 @@ def test_samples_with_the_same_events_are_simulated_once(
     doc = yaml.safe_load(problem_file.read_text())
     two_samples(problem_file, **doc["samples"]["gamma"])
     session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert len(fake.calls) == 1
     assert outcome.candidate.status == "valid"
     samples = outcome.summary["samples"]  # type: ignore[index]
@@ -465,7 +431,7 @@ def test_a_combined_evaluator_reads_the_evaluations_of_its_samples_by_role(
 ) -> None:
     combined(problem_file)
     session = EvaluationSession.open(problem_file, combined_classes(), judgings=[SIGNIFICANT])
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     record = outcome.candidate
     assert record.status == "valid", record.message
     assert list(record.evaluations) == [
@@ -477,9 +443,8 @@ def test_a_combined_evaluator_reads_the_evaluations_of_its_samples_by_role(
     # every event is selected, so each sample is expected as often as its cross section says
     luminosity = 1e3 * 10.8
     expected = toy(200 * luminosity, 1360 * luminosity, 16400 * luminosity)
-    (objective,) = outcome.assessment.objectives or ()
-    assert objective.label == "significance/expected_significance"
-    assert objective.value == pytest.approx(expected)
+    measured = {m.metric: m.value for m in record.record("significance").result.measurements}
+    assert measured["expected_significance"] == pytest.approx(expected)
     plan = record.plan[TaskId(Kind.EVALUATOR, "significance")]
     assert [need.label for need in plan.needs] == [  # in the order the roles name them
         "geometry",
@@ -514,7 +479,7 @@ def test_a_combined_evaluator_reads_the_evaluations_of_its_samples_by_role(
     assert summary["problem"]["definition"]["samples"]["zz"]["properties"] == {
         "cross_section": {"value": 1360, "unit": "fb"}
     }
-    assert CheckedRecord.from_summary(session.spec, summary).assessment == outcome.assessment
+    CheckedRecord.from_summary(session.spec, summary)
 
 
 def test_each_item_of_a_role_holds_what_its_task_made_and_the_sample_it_is_of(
@@ -534,7 +499,7 @@ def test_each_item_of_a_role_holds_what_its_task_made_and_the_sample_it_is_of(
     session = EvaluationSession.open(
         problem_file, {"test.yields": yields(), "significance": Watched}, judgings=[SIGNIFICANT]
     )
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     # nothing exists to read before the candidate runs: what is known of each item, no more
     assert all(
         not item.measurements and not item.artifacts
@@ -598,13 +563,11 @@ def test_evaluators_read_evaluations_of_the_candidate_to_any_depth(
     else:
         stack.install(monkeypatch)
     classes = merits(problem_file)
-    judging = judged(
-        problem_file, [{"evaluator": "total", "metric": "total"} | {"direction": "maximize"}]
-    )
+    judging = Judging(Criteria(("total",)))
     with EvaluationSession.open(
         problem_file, classes, judgings=[judging], workers=workers, observe="none"
     ) as session:
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     record = outcome.candidate
     assert record.status == "valid", record.message
     (significance, _) = record.evaluations["significance"].result.measurements
@@ -612,7 +575,7 @@ def test_evaluators_read_evaluations_of_the_candidate_to_any_depth(
     assert total.value == pytest.approx(2.5 * significance.value)
     summary = json.loads(outcome.summary_path.read_text())
     assert summary["evaluations"]["total"]["roles"] == {"merits": ["half", "double"]}
-    assert CheckedRecord.from_summary(session.spec, summary).assessment == outcome.assessment
+    CheckedRecord.from_summary(session.spec, summary)
 
 
 def test_what_reads_a_blocked_evaluation_of_the_candidate_is_blocked(
@@ -620,7 +583,7 @@ def test_what_reads_a_blocked_evaluation_of_the_candidate_is_blocked(
 ) -> None:
     simulation.install(monkeypatch, returncode=2)
     session = EvaluationSession.open(problem_file, merits(problem_file))
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     results = outcome.candidate.evaluations
     assert {results[name].result.status for name in ("significance", "half", "total")} == {
         "blocked"
@@ -637,7 +600,7 @@ def test_only_what_reads_an_invalid_evaluation_of_the_candidate_is_blocked(
             self.invalid("no merit")
 
     session = EvaluationSession.open(problem_file, classes | {"half": Unusable})
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     results = outcome.candidate.evaluations
     assert {name: str(results[name].result.status) for name in ("half", "double", "total")} == {
         "half": "invalid",
@@ -662,7 +625,7 @@ def test_evaluators_that_read_no_stage_are_combined(
     doc["evaluators"]["total"]["inputs"]["merits"] = {"evaluator": "cost"}
     problem_file.write_text(yaml.safe_dump(doc, sort_keys=False))
     session = EvaluationSession.open(problem_file, classes)
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     (total,) = outcome.candidate.evaluations["total"].result.measurements
     assert total.value == 3.0
 
@@ -680,13 +643,11 @@ def test_a_combined_evaluator_is_blocked_by_an_input_that_did_not_succeed(
     doc = echo(combined(problem_file), "readout")
     doc["evaluators"]["readout"] = {}
     problem_file.write_text(yaml.safe_dump(doc, sort_keys=False))
-    limit = {"evaluator": "readout", "metric": ECHO, "max": 1000}
-    significance = {"evaluator": "significance", "metric": SIGNIFICANCE}
-    judging = judged(problem_file, [significance | {"direction": "maximize"}], [limit])
+    judging = Judging(Criteria(("significance", "readout")))
     session = EvaluationSession.open(
         problem_file, combined_classes() | {"readout": parameter_echo()}, judgings=[judging]
     )
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     record = outcome.candidate
     statuses = {label: r.result.status for label, r in record.evaluations.items()}
     assert statuses == {
@@ -701,7 +662,6 @@ def test_a_combined_evaluator_is_blocked_by_an_input_that_did_not_succeed(
     )
     assert record.status == "failed"
     assert (record.message or "").endswith("; blocked: ww/test.yields, significance")
-    assert outcome.assessment.objectives is None
     written = json.loads(outcome.summary_path.read_text())
     blocked_record = written["evaluations"]["significance"]
     assert blocked_record["message"] == "not run: ww/simulation failed"
@@ -725,7 +685,7 @@ def test_an_invalid_input_blocks_a_combined_evaluator_and_an_empty_background_is
     session = EvaluationSession.open(
         problem_file, combined_classes() | {"tight": yields()}, judgings=[SIGNIFICANT]
     )
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     significance = outcome.candidate.record("significance").result
     assert significance.status == "invalid"
     assert significance.message == "no expected background: the toy significance is undefined"
@@ -741,7 +701,7 @@ def test_an_invalid_input_blocks_a_combined_evaluator_and_an_empty_background_is
     session = EvaluationSession.open(
         problem_file, {"test.yields": Invalid, "significance": toy_significance()}
     )
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
     held = outcome.candidate.record("significance").result
     assert (held.status, held.message) == ("blocked", "not run: ww/test.yields invalid")
     # a background that ran but is unusable: nothing failed, and the candidate is invalid
@@ -791,12 +751,11 @@ def test_what_a_role_reads_reaches_the_evaluator_unchanged_and_k4opt_computes_no
         "inputs": {"inputs": {"samples": ["zz", "ww"], "evaluator": "test.yields"}},
     }
     problem_file.write_text(yaml.safe_dump(doc, sort_keys=False))
-    seen_all = {"evaluator": "test.echo", "metric": "seen"}
-    judging = judged(problem_file, [seen_all | {"direction": "maximize"}])
+    judging = Judging(Criteria(("test.echo",)))
     session = EvaluationSession.open(
         problem_file, {"test.echo": Echo, "test.yields": Signed}, judgings=[judging]
     )
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert outcome.candidate.status == "valid"
     zz, _ = seen
     assert zz.measurement("generated.sum_weights").value == -7.25
@@ -841,12 +800,11 @@ def test_a_role_that_reads_a_stage_gets_its_file_hashed_once(
         "inputs": {"events": {"samples": ["zz", "ww"], "stage": "simulation"}},
     }
     problem_file.write_text(yaml.safe_dump(doc, sort_keys=False))
-    size = {"evaluator": "test.files", "metric": "bytes"}
-    judging = judged(problem_file, [size | {"direction": "minimize"}])
+    judging = Judging(Criteria(("test.files",)))
     session = EvaluationSession.open(
         problem_file, {"test.files": Files, "test.yields": yields()}, judgings=[judging]
     )
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert outcome.candidate.status == "valid"
     assert [particle(argv) for argv, _ in fake.calls] == ["gamma", "pi-", "pi+"]
     zz, _ww = seen
@@ -892,8 +850,7 @@ def reads_all(problem_file: Path, hits: str) -> tuple[type[Evaluator], Judging]:
         "inputs": {"events": {"samples": ["zz", "ww"], "stage": "simulation"}},
     }
     problem_file.write_text(yaml.safe_dump(doc, sort_keys=False))
-    hits_of_zz = {"evaluator": "test.all", "metric": "zz"}
-    return All, judged(problem_file, [hits_of_zz | {"direction": "minimize"}])
+    return All, Judging(Criteria(("test.all",)))
 
 
 def frames_by_sample(monkeypatch: pytest.MonkeyPatch, **events: list[Any]) -> None:
@@ -918,7 +875,7 @@ def test_one_evaluator_reads_the_collections_of_several_samples(
     session = EvaluationSession.open(
         problem_file, {"test.all": cls, "test.yields": yields()}, judgings=[judging]
     )
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert outcome.candidate.status == "valid"
     summary = json.loads(outcome.summary_path.read_text())
     recorded = summary["evaluations"]["test.all"]
@@ -941,7 +898,7 @@ def test_an_event_of_a_sample_of_a_role_that_cannot_be_read_names_the_sample(
     session = EvaluationSession.open(
         problem_file, {"test.all": cls, "test.yields": yields()}, judgings=[judging]
     )
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     recorded = json.loads(outcome.summary_path.read_text())["evaluations"]["test.all"]
     assert recorded["status"] == "failed"
     assert recorded["message"].startswith(
@@ -961,7 +918,7 @@ def test_a_collection_missing_in_a_sample_of_a_role_fails_and_names_the_sample(
         in warning
         for warning in session.warnings
     )
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     summary = json.loads(outcome.summary_path.read_text())
     recorded = summary["evaluations"]["test.all"]
     assert recorded["status"] == "failed"
@@ -975,7 +932,7 @@ def test_a_record_whose_roles_disagree_with_its_problem_is_refused(
 ) -> None:
     combined(problem_file)
     session = EvaluationSession.open(problem_file, combined_classes(), judgings=[SIGNIFICANT])
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     written = json.loads(outcome.summary_path.read_text())
     roles = "implementations/significance/roles"
     for path, value, message in [
@@ -1094,8 +1051,8 @@ def test_a_record_of_roles_is_refused_as_a_live_session_refuses_them(
         )
     session = EvaluationSession.open(problem_file, combined_classes(), judgings=[SIGNIFICANT])
     written = json.loads(
-        session.evaluate(
-            {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec)
+        evaluate_in(
+            session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec)
         ).summary_path.read_text()
     )
     change(written, path, value)
@@ -1115,19 +1072,24 @@ def test_a_record_without_what_a_role_reads_is_refused_as_a_live_session_refuses
             return {}
 
     with pytest.raises(EvaluationContractError) as live:
-        EvaluationSession.open(
-            problem_file,
-            {"test.yields": Empty, "significance": toy_significance()},
-            judgings=[SIGNIFICANT],
-        ).evaluate({RADIUS: 450.0}, tmp_path / "live", statistics(problem_file))
+        evaluate_in(
+            EvaluationSession.open(
+                problem_file,
+                {"test.yields": Empty, "significance": toy_significance()},
+                judgings=[SIGNIFICANT],
+            ),
+            {RADIUS: 450.0},
+            tmp_path / "live",
+            statistics(problem_file),
+        )
     session = EvaluationSession.open(
         problem_file,
         {"test.yields": sums, "significance": toy_significance()},
         judgings=[SIGNIFICANT],
     )
     written = json.loads(
-        session.evaluate(
-            {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec)
+        evaluate_in(
+            session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec)
         ).summary_path.read_text()
     )
     change(written, "samples/sig/evaluations/test.yields/measurements", [])
@@ -1169,20 +1131,13 @@ def test_a_threshold_alone_is_evaluated_on_events_that_exist_already(
     ) as session:
         two = statistics(session.spec, events=2)
         assert two.seed is None
-        first = session.evaluate({"threshold": 70.0}, tmp_path / "a", two)
-        second = session.evaluate({"threshold": 120.0}, tmp_path / "b", two)
+        first = evaluate_in(session, {"threshold": 70.0}, tmp_path / "a", two)
+        second = evaluate_in(session, {"threshold": 120.0}, tmp_path / "b", two)
     assert seen == [70e-6, 120e-6]
     for outcome in (first, second):
         assert outcome.candidate.status == "valid"
-        assert outcome.candidate.represents_candidate
-        assert outcome.summary["supplied"] == []
         stage = outcome.summary["samples"]["gamma"]["stages"]["simulation"]  # type: ignore[index]
-        assert (stage["events_read"], stage["varies"]) == (2, [])
-        evaluation = outcome.summary["samples"]["gamma"]["evaluations"]["test.cell_count"]  # type: ignore[index]
-        assert evaluation["varies"] == ["threshold"]
-        assert (
-            CheckedRecord.from_summary(session.spec, outcome.summary).assessment
-            == outcome.assessment
-        )
+        assert stage["events_read"] == 2
+        CheckedRecord.from_summary(session.spec, outcome.summary)
     read = first.summary["samples"]["gamma"]["stages"]["simulation"]["files"]  # type: ignore[index]
     assert (read["files[0]"]["path"], read["files[0]"]["events"]) == (str(events_file), [0, 2])

@@ -15,16 +15,12 @@ import yaml
 
 from k4opt import ConfigError, K4OptError
 from k4opt.problem import (
-    Constraint,
     GeometryDestination,
-    MetricRef,
-    Objective,
     ProblemConfigError,
     load_problem,
     parse_problem,
     read_problem,
 )
-from k4opt.problem.config import constraints_of, objectives_of
 from k4opt.problem.models import essential
 from tests.support.problems import optimization
 
@@ -48,18 +44,6 @@ def reject(data: object, message: str) -> None:
     """Assert that ``data`` is refused with ``message`` (a literal fragment)."""
     with pytest.raises(ProblemConfigError, match=re.escape(message)):
         parse_problem(data)
-
-
-def objectives(doc: dict[str, Any], raw: object = None) -> tuple[Objective, ...]:
-    """The objectives ``raw`` (a study's; :func:`optimization`'s by default) of the problem
-    ``doc``."""
-    return objectives_of(parse_problem(doc), optimization()["objectives"] if raw is None else raw)
-
-
-def constraints(doc: dict[str, Any], raw: object = None) -> tuple[Constraint, ...]:
-    """The constraints ``raw`` (a study's; :func:`optimization`'s by default) of the problem
-    ``doc``."""
-    return constraints_of(parse_problem(doc), optimization()["constraints"] if raw is None else raw)
 
 
 def refuse(call: Callable[[], object], message: str) -> None:
@@ -135,7 +119,7 @@ def test_minimal_document(doc: dict[str, Any]) -> None:
     assert problem.samples == {} and problem.parameters[0].default is None
     (entry,) = problem.evaluators
     assert not entry.settings and entry.stage is None and entry.implementation is None
-    assert entry.samples == () and objectives(doc)[0].sample is None
+    assert entry.samples == ()
     assert "samples" not in problem.to_dict()
     assert problem.to_dict()["evaluators"] == {"calo.single_particle_shower": {}}
 
@@ -171,49 +155,6 @@ def test_integer_and_categorical_parameters(doc: dict[str, Any]) -> None:
     ]
 
 
-def test_constraints_with_min_max_or_both(doc: dict[str, Any]) -> None:
-    raw = [
-        {"metric": "a", "min": 1, "scale": 1},
-        {"metric": "b", "max": 2.5, "unit": "mm", "scale": 0.5},
-        {"metric": "c", "min": 1, "max": 1, "scale": 3},
-    ]
-    assert [(c.min, c.max, c.scale) for c in constraints(doc, raw)] == [
-        (1, None, 1),
-        (None, 2.5, 0.5),
-        (1, 1, 3),
-    ]
-
-
-def test_a_constraint_on_one_metric_needs_no_scale(doc: dict[str, Any]) -> None:
-    (constraint,) = constraints(doc, [{"metric": "a", "min": 1, "max": 3}])
-    assert constraint.scale is None and "scale" not in constraint.to_dict()
-
-
-def test_constraints_on_several_metrics_each_need_a_scale(doc: dict[str, Any]) -> None:
-    # the optimizer adds how far a candidate is beyond each limit: only meaningful in units of
-    # each metric's characteristic size, never in whichever unit happens to be largest
-    raw = [
-        {"metric": "a", "min": 1, "scale": 1},
-        {"metric": "b", "max": 2.5, "unit": "mm"},
-        {"metric": "c", "max": 7},
-    ]
-    with pytest.raises(
-        ProblemConfigError, match=r"constraints\[1\], constraints\[2\]: needs a scale"
-    ):
-        constraints(doc, raw)
-
-
-@pytest.mark.parametrize("scale", [0, -1.5, float("inf"), float("nan"), True, "1"])
-def test_a_scale_is_a_positive_finite_number(doc: dict[str, Any], scale: object) -> None:
-    with pytest.raises(ProblemConfigError, match=r"constraints\[0\]\.scale: must be"):
-        constraints(doc, [{"metric": "a", "max": 1, "scale": scale}])
-
-
-def test_objective_and_constraint_may_share_a_metric(doc: dict[str, Any]) -> None:
-    limit = constraints(doc, [{"metric": "a.rms", "max": 2}])
-    assert limit[0].ref == objectives(doc)[0].ref
-
-
 def titled(doc: dict[str, Any]) -> dict[str, Any]:
     """``doc`` with a title on its parameter and its sample."""
     doc["parameters"]["ecal_cell_size"]["title"] = "ECAL cell size"
@@ -229,40 +170,9 @@ def test_titles_are_kept_and_change_nothing_but_what_a_reader_is_shown(
     assert spec.parameters[0].title == "ECAL cell size"
     assert spec.samples["gamma"].title == "10 GeV γ"
     assert plain.parameters[0].title is None and plain.samples["gamma"].title is None
-    study = optimization()
-    study["objectives"][0]["title"] = "σ(E)/E"
-    study["constraints"][0]["title"] = "Fired cells"
-    (objective,) = objectives_of(spec, study["objectives"])
-    (constraint,) = constraints_of(spec, study["constraints"])
-    assert (objective.title, constraint.title) == ("σ(E)/E", "Fired cells")
-    assert objective.ref == objectives(doc)[0].ref and constraint.ref == constraints(doc)[0].ref
     assert parse_problem(spec.to_dict()) == spec
     assert spec != plain
     assert essential(spec.to_dict()) == essential(plain.to_dict())
-
-
-@pytest.mark.parametrize(
-    ("title", "message"),
-    [
-        ("two\nlines", "must be one line"),
-        ("ends in a line break\n", "must be one line"),  # as a YAML | block does
-        ("  ", "must be a non-empty string"),
-        (3, "must be a non-empty string"),
-    ],
-)
-def test_a_title_is_one_line_of_text(doc: dict[str, Any], title: object, message: str) -> None:
-    doc["parameters"]["ecal_cell_size"]["title"] = title
-    reject(doc, f"parameters.ecal_cell_size.title: {message}")
-    del doc["parameters"]["ecal_cell_size"]["title"]
-    raw = optimization()["objectives"]
-    raw[0]["title"] = title
-    refuse(lambda: objectives(doc, raw), f"objectives[0].title: {message}")
-
-
-def test_several_objectives_keep_their_order(doc: dict[str, Any]) -> None:
-    raw = optimization()["objectives"]
-    raw.append({"metric": "x", "direction": "maximize"})
-    assert [o.metric for o in objectives(doc, raw)] == ["a.rms", "x"]
 
 
 # --- schema errors ---------------------------------------------------------------------
@@ -324,16 +234,6 @@ def test_unknown_keys_are_rejected_with_a_location(
         node = node[step]
     node["extra"] = 1
     reject(doc, message)
-
-
-@pytest.mark.parametrize("section", ["objectives", "constraints"])
-def test_unknown_keys_of_criteria_are_rejected_with_a_location(
-    doc: dict[str, Any], section: str
-) -> None:
-    raw = optimization()[section]
-    raw[0]["extra"] = 1
-    read = objectives if section == "objectives" else constraints
-    refuse(lambda: read(doc, raw), f"{section}[0]: unknown key(s) ['extra']")
 
 
 def test_the_collections_of_an_evaluator_are_kept_by_role(doc: dict[str, Any]) -> None:
@@ -466,84 +366,9 @@ def test_one_implementation_can_be_bound_twice_under_two_names(doc: dict[str, An
         ("calo.single_particle_shower", "evaluators/shower.py:Shower"),
         ("shower_tight", "evaluators/shower.py:Shower"),
     ]
-    # the same metric of two bindings: two objectives, not a duplicate
-    raw = optimization()["objectives"]
-    raw[0]["evaluator"] = "calo.single_particle_shower"
-    raw.append(raw[0] | {"evaluator": "shower_tight"})
-    assert [o.label for o in objectives(doc, raw)] == [
-        "gamma/calo.single_particle_shower/a.rms",
-        "gamma/shower_tight/a.rms",
-    ]
-    limits = optimization()["constraints"]
-    limits[0]["evaluator"] = "shower_tight"
-    ref = MetricRef("shower_tight", "a.cells", "gamma")
-    assert constraints(doc, limits)[0].ref == ref
     data: Any = problem.to_dict()
     assert list(data["evaluators"]) == ["calo.single_particle_shower", "shower_tight"]
     assert parse_problem(data) == problem
-
-
-def test_an_objective_of_the_one_evaluator_may_leave_it_out(doc: dict[str, Any]) -> None:
-    problem = parse_problem(doc)
-    (objective,) = objectives(doc)
-    (constraint,) = constraints(doc)
-    ref = MetricRef("calo.single_particle_shower", "a.rms", "gamma")
-    assert objective.ref == ref
-    assert objective.label == "gamma/calo.single_particle_shower/a.rms"
-    assert (constraint.sample, constraint.evaluator) == ("gamma", "calo.single_particle_shower")
-    # the normalized forms, as records and studies hold them, name them always
-    data: Any = problem.to_dict()
-    assert data["evaluators"]["calo.single_particle_shower"]["samples"] == ["gamma"]
-    for item in (objective, constraint):
-        assert item.to_dict()["sample"] == "gamma"
-        assert item.to_dict()["evaluator"] == "calo.single_particle_shower"
-    assert objectives(doc, [objective.to_dict()]) == (objective,)
-    assert constraints(doc, [constraint.to_dict()]) == (constraint,)
-    assert parse_problem(data) == problem
-    named = copy.deepcopy(doc)
-    named["evaluators"]["calo.single_particle_shower"]["samples"] = ["gamma"]
-    assert parse_problem(named) == problem
-
-
-@pytest.mark.parametrize("section", ["objectives", "constraints"])
-def test_an_objective_or_constraint_of_several_evaluators_must_name_one(
-    doc: dict[str, Any], section: str
-) -> None:
-    doc["evaluators"]["detector.cost"] = {}
-    read = objectives if section == "objectives" else constraints
-    refuse(
-        lambda: read(doc),
-        f"{section}[0]: the problem has the evaluations gamma/calo.single_particle_shower, "
-        "detector.cost; add evaluator: (and sample:) to say which one measures this metric",
-    )
-
-
-@pytest.mark.parametrize(
-    ("evaluator", "message"),
-    [
-        ("detector.cost", "the problem has no evaluator 'detector.cost'; its evaluators are calo."),
-        ("", "objectives[0].evaluator: must be a non-empty string"),
-    ],
-)
-def test_an_objective_must_name_an_evaluator_of_the_problem(
-    doc: dict[str, Any], evaluator: str, message: str
-) -> None:
-    raw = optimization()["objectives"]
-    raw[0]["evaluator"] = evaluator
-    refuse(lambda: objectives(doc, raw), message)
-
-
-def test_an_objective_names_a_binding_not_an_implementation(doc: dict[str, Any]) -> None:
-    doc["evaluators"] = {
-        "shower": doc["evaluators"]["calo.single_particle_shower"]
-        | {"implementation": "calo.single_particle_shower:Shower"}
-    }
-    raw = optimization()["objectives"]
-    raw[0]["evaluator"] = "calo.single_particle_shower"
-    refuse(
-        lambda: objectives(doc, raw),
-        "objectives[0].evaluator: the problem has no evaluator 'calo.single_particle",
-    )
 
 
 @pytest.mark.parametrize(
@@ -567,21 +392,6 @@ def test_an_objective_names_a_binding_not_an_implementation(doc: dict[str, Any])
 def test_section_shapes(doc: dict[str, Any], section: str, value: object, message: str) -> None:
     doc[section] = value
     reject(doc, message)
-
-
-@pytest.mark.parametrize(
-    ("section", "value", "message"),
-    [
-        ("objectives", "min", "objectives: must be a list"),
-        ("objectives", [], "objectives: must list at least one objective"),
-        ("constraints", {}, "constraints: must be a list"),
-        ("constraints", None, "constraints: must be a list"),
-    ],
-)
-def test_criteria_shapes(doc: dict[str, Any], section: str, value: object, message: str) -> None:
-    spec = parse_problem(doc)
-    read = objectives_of if section == "objectives" else constraints_of
-    refuse(lambda: read(spec, value), message)
 
 
 @pytest.mark.parametrize("data", [None, [], "text", 3])
@@ -626,24 +436,6 @@ def shower(doc: dict[str, Any]) -> dict[str, Any]:
     """The entry of ``doc``'s one evaluator binding."""
     entry: dict[str, Any] = doc["evaluators"]["calo.single_particle_shower"]
     return entry
-
-
-@pytest.mark.parametrize(
-    ("edit", "message"),
-    [
-        (lambda o: o.update(stage="simulation"), "objectives[0]: unknown key(s) ['stage']"),
-        (lambda o: o.update(metric="a/b"), "objectives[0].metric: 'a/b' must start with"),
-        (lambda o: o.update(metric=" "), "objectives[0].metric: must be a non-empty"),
-        (lambda o: o.update(direction="min"), "direction: must be one of"),
-        (lambda o: o.pop("direction"), "missing required key(s) ['direction']"),
-    ],
-)
-def test_objective_field_errors(
-    doc: dict[str, Any], edit: Callable[[dict[str, Any]], object], message: str
-) -> None:
-    raw = optimization()["objectives"]
-    edit(raw[0])
-    refuse(lambda: objectives(doc, raw), message)
 
 
 def test_identifiers_are_not_altered(doc: dict[str, Any]) -> None:
@@ -786,52 +578,6 @@ def test_constant_and_target_spellings_are_one_target(doc: dict[str, Any]) -> No
 
 # A study's, each a metric of an evaluation of the problem, read against it
 # (k4opt.problem.config.objectives_of, constraints_of).
-
-
-def test_duplicate_objectives(doc: dict[str, Any]) -> None:
-    raw = optimization()["objectives"]
-    raw.append({"metric": "a.rms", "direction": "maximize"})
-    refuse(
-        lambda: objectives(doc, raw),
-        "objectives[1]: duplicates objectives[0] (gamma/calo.single_particle_shower/a.rms)",
-    )
-
-
-def test_an_objective_written_with_and_without_its_evaluator_is_a_duplicate(
-    doc: dict[str, Any],
-) -> None:
-    raw = optimization()["objectives"]
-    raw.append(raw[0] | {"evaluator": "calo.single_particle_shower"})
-    refuse(lambda: objectives(doc, raw), "objectives[1]: duplicates objectives[0]")
-
-
-def test_duplicate_constraints(doc: dict[str, Any]) -> None:
-    raw = optimization()["constraints"]
-    raw.append({"metric": "a.cells", "min": 1})
-    refuse(lambda: constraints(doc, raw), "constraints[1]: duplicates constraints[0]")
-
-
-@pytest.mark.parametrize(
-    ("constraint", "message"),
-    [
-        ({"metric": "m"}, "needs 'min' and/or 'max'"),
-        (
-            {"metric": "m", "min": 3, "max": 2},
-            "min must not exceed max, got min=3, max=2",
-        ),
-        ({"metric": "m", "max": float("inf")}, "max: must be finite"),
-        ({"metric": "m", "min": float("nan")}, "min: must be finite"),
-        ({"metric": "m", "max": True}, "max: must be a number, got bool"),
-        ({"metric": "m", "max": "2"}, "max: must be a number, got str"),
-        ({"metric": "m", "max": None}, "max: must be a number"),
-        ({"stage": "simulation", "metric": "m", "max": 1}, "unknown key(s) ['stage']"),
-        ({"metric": 3, "max": 1}, "metric: must be a non-empty"),
-        ({"max": 1}, "missing required key(s) ['metric']"),
-        ({"metric": "m", "max": 1, "unit": ""}, "unit: must be a non-empty"),
-    ],
-)
-def test_constraint_errors(doc: dict[str, Any], constraint: dict[str, Any], message: str) -> None:
-    refuse(lambda: constraints(doc, [constraint]), message)
 
 
 # --- YAML and file handling ------------------------------------------------------------
@@ -1004,8 +750,6 @@ def test_huge_integers_are_ordinary_numbers(doc: dict[str, Any], huge: int) -> N
     problem = parse_problem(doc)
     assert problem.parameters[0].default == huge
     assert parse_problem(problem.to_dict()) == problem
-    (limit,) = constraints(doc, [{"metric": "m", "max": 10**400}])
-    assert limit.max == 10**400
 
 
 def test_time_limits_are_part_of_the_problem(doc: dict[str, Any]) -> None:

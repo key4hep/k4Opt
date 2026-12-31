@@ -12,19 +12,16 @@ k4run). Every evaluation of a candidate is made with concrete statistics
 
 Seeds. A study gives one seed; each stage that draws random numbers gets one of its own from it,
 what its sample's events are made from (the particle gun as the problem writes it, or the file
-that holds them), its stage type and the replicate (:func:`stage_seed`). A *replicate* of a
-candidate is the same candidate on other events: replicate 0 is the study's own, replicate
-``r > 0`` gives each stage another seed of its stream. What that guarantees, and what not:
+that holds them) and its stage type (:func:`stage_seed`). What that guarantees, and what not:
 
-* the same seed, events, stage type and replicate give the same stage seed on every machine,
+* the same seed, events and stage type give the same stage seed on every machine,
   whatever the sample or the study is called or wherever it is, whichever strategy proposed the
   candidate, however many workers run it and in which order;
-* the replicates of one stage have distinct seeds, for replicates below :data:`REPLICATES`;
 * two samples with the same gun or file have the same seeds, whatever else differs between them:
   one simulation serves both if they simulate alike (:mod:`k4opt.execution._reuse`), and the
   same particles start both if they do not;
 * the seeds of other samples, and of different stages, are distinct only with high probability (a
-  64-bit digest reduced modulo :data:`REPLICATES`), which nothing checks;
+  64-bit digest reduced modulo :data:`SEEDS`), which nothing checks;
 * distinct seeds start distinct pseudorandom streams; that those are statistically independent
   is a property of the program's generator, not one k4opt proves;
 * the candidates of a study are evaluated with the same seeds (common random numbers): a particle
@@ -37,16 +34,8 @@ Seeds lie in ``[1, 2**31 - 1]``: within what ddsim draws itself when given none
 which some engines read as "no seed".
 
 The events of a generation file, or of the ``files`` of a simulation or reconstruction
-(:mod:`k4opt.event_files`), are their own, whatever the seed. So a sample that reads them is
-evaluated on ``N`` other events instead: replicate 0 on the first ``N``, replicate
-``r`` on the ``N`` after ``r * N`` (:func:`first_event`), each simulated once and with the
-replicate's seed. For samples that read one file, or the same files, ``r`` counts blocks of the
-largest ``N`` among them, so that no replicate of one reads what another replicate of the other did.
-No two replicates share an event, for the same ``events``, and a file holds only so many.
-
-Whether a candidate can be evaluated on new events at all is a question of the workflow, not of
-any seed a problem holds (it holds none): :func:`fixed_events` says why not, if a sample has no
-stage that draws random numbers or reads others.
+(:mod:`k4opt.event_files`), are their own, whatever the seed: a sample that reads them starts at
+the first event, or at the one its statistics give (``first``).
 """
 
 from __future__ import annotations
@@ -65,11 +54,8 @@ from k4opt.problem.models import ProblemSpec, Sample, Stage
 from k4opt.problem.stages import executors
 from k4opt.xrootd import is_url
 
-REPLICATES = 2**31 - 1
-"""How many replicates a candidate has (0 to ``REPLICATES - 1``), and the modulus of the seeds:
-a prime, so that each replicate of a stage has a seed of its own (:func:`stage_seed`)."""
-
-_STRIDE = 0x9E3779B1  # not a multiple of REPLICATES, so replicate -> seed is one-to-one
+SEEDS = 2**31 - 1
+"""The modulus of the seeds (:func:`stage_seed`): each lies in ``[1, SEEDS]``."""
 
 
 _GIVEN = ("seeds", "first")
@@ -85,7 +71,7 @@ class Statistics:
     seed: int | None = None
     events: Mapping[str, int] = field(default_factory=lambda: FrozenMap({}))
     # the seed of each stage, by ``sample/stage``, instead of one derived from ``seed``, and the
-    # first event that a sample reads of its files: whoever gives them makes no replicates
+    # first event that a sample reads of its files
     seeds: Mapping[str, int] = field(default_factory=lambda: FrozenMap({}))
     first: Mapping[str, int] = field(default_factory=lambda: FrozenMap({}))
 
@@ -230,35 +216,9 @@ def _held_in(sample: Sample) -> list[str]:
     return [posixpath.normpath(generation.file)]
 
 
-def block(spec: ProblemSpec, name: str, statistics: Statistics) -> int | None:
-    """How many events of its generation file, or of its ``files``, each replicate of the sample
-    ``name`` sets aside: the most that any sample reading the same is evaluated on; ``None`` for a
-    sample whose events come from no such file."""
-    files = _held_in(spec.samples[name])
-    if not files or name not in statistics.events:
-        return None
-    return max(
-        statistics.events[other]
-        for other, sample in spec.samples.items()
-        if other in statistics.events and _held_in(sample) == files
-    )
-
-
-def first_event(spec: ProblemSpec, name: str, statistics: Statistics, replicate: int) -> int | None:
-    """The event of the generation file, or of the ``files``, of the sample ``name``, counted from
-    0, that ``replicate`` starts at; ``None`` for the first, and for a sample whose events come from
-    no such file."""
-    if name in statistics.first:
-        return statistics.first[name]
-    size = block(spec, name, statistics)
-    return None if replicate == 0 or size is None else replicate * size
-
-
-def realize(
-    stage: Stage, spec: ProblemSpec, name: str, statistics: Statistics, replicate: int = 0
-) -> Stage:
-    """``stage`` of the sample ``name`` of ``spec`` with the events and the seed of
-    ``replicate`` that ``statistics`` give it, where its executor takes them (a stage given as a
+def realize(stage: Stage, spec: ProblemSpec, name: str, statistics: Statistics) -> Stage:
+    """``stage`` of the sample ``name`` of ``spec`` with the events and the seed that
+    ``statistics`` give it, where its executor takes them (a stage given as a
     file takes neither); what it has no value for (statistics that do not fit the problem, a
     problem shown without a study) stays ``None``.
     :func:`k4opt.problem.candidate.configure` realizes every stage so, once the statistics are
@@ -267,12 +227,12 @@ def realize(
         return stage
     executor = executors(stage.type)[stage.executor]
     events = statistics.events.get(name) if executor.events else None
-    first = first_event(spec, name, statistics, replicate) if executor.events else None
+    first = statistics.first.get(name) if executor.events else None
     seed = None
     if executor.seed and statistics.seed is not None:
         seed = statistics.seeds.get(f"{name}/{stage.type}")
         if seed is None:
-            seed = stage_seed(statistics.seed, spec.samples[name], stage.type, replicate)
+            seed = stage_seed(statistics.seed, spec.samples[name], stage.type)
     return replace(stage, events=events, first_event=first, seed=seed)
 
 
@@ -297,31 +257,13 @@ def events_of(sample: Sample) -> object:
     return json.loads(json.dumps(thaw(gun)), parse_int=float)
 
 
-def stage_seed(seed: int, sample: Sample, stage: str, replicate: int = 0) -> int:
-    """The seed of the stage ``stage`` of ``sample`` (the problem's, not a candidate's) in
-    replicate ``replicate`` of a study whose seed is ``seed``:
-    ``1 + (base + replicate * K) mod M``, where ``M`` is :data:`REPLICATES` (a prime) and ``K`` a
-    constant that is not a multiple of it, and ``base`` the first 8 bytes of the SHA-256 of
+def stage_seed(seed: int, sample: Sample, stage: str) -> int:
+    """The seed of the stage ``stage`` of ``sample`` (the problem's, not a candidate's) in a study
+    whose seed is ``seed``: ``1 + base``, where ``base`` is the first 8 bytes of the SHA-256 of
     ``["k4opt.seed", seed, events, stage]`` (canonical JSON, ``events`` what the sample's events
-    are made from) modulo ``M``. In ``[1, 2**31 - 1]``; the same everywhere; one-to-one in
-    ``replicate`` below ``M`` (``K`` has an inverse modulo the prime). See the module's docstring
-    for what it does not guarantee."""
+    are made from) modulo :data:`SEEDS`, a prime. In ``[1, 2**31 - 1]``; the same everywhere. See
+    the module's docstring for what it does not guarantee."""
     text = json.dumps(
         ["k4opt.seed", seed, events_of(sample), stage], separators=(",", ":"), sort_keys=True
     )
-    base = int.from_bytes(hashlib.sha256(text.encode()).digest()[:8], "big") % REPLICATES
-    return 1 + (base + replicate * _STRIDE) % REPLICATES
-
-
-def fixed_events(spec: ProblemSpec) -> str | None:
-    """Why the candidates of ``spec`` cannot be evaluated on new events (a replicate,
-    :func:`k4opt.problem.candidate.check_replicate`), ``None`` if they can: every sample must
-    simulate its events, those of the particle gun or of a generation file, or read them from
-    ``files``; of either files a replicate reads others (:func:`first_event`). A sample of a
-    generation file alone, which nothing simulates, is refused: it is always read whole."""
-    for name, sample in spec.samples.items():
-        if counted(sample) is None:
-            return f"samples.{name} simulates no events, so every replicate would be the same"
-    if not spec.samples:
-        return "the problem makes no events (it has no samples)"
-    return None
+    return 1 + int.from_bytes(hashlib.sha256(text.encode()).digest()[:8], "big") % SEEDS

@@ -10,10 +10,7 @@ value in a file of a stage, a setting of an evaluator), the named ``samples`` a 
 measured on (each with its pipeline stages, each stage run by an executor, or a generation file),
 and the ``evaluators`` (bindings of evaluator implementations, keyed by binding, each measuring
 its samples or the candidate, or combining the evaluations of several samples by role,
-:class:`Reference`). What to optimize of a problem is no part of it: the
-search domains (:class:`Domain`) and the objectives and constraints,
-each on a metric of one evaluation (:class:`MetricRef`), read against a problem by
-:func:`k4opt.problem.config.objectives_of` and :func:`~k4opt.problem.config.constraints_of`.
+:class:`Reference`). What to optimize of a problem is no part of it: a study's.
 Every relative path it names is relative to its workspace root (:mod:`k4opt.workspace`).
 ``load_problem`` also resolves the geometry and every geometry destination in the active k4geo
 tree (``$K4GEO``); ``read_problem`` and ``parse_problem`` (of a decoded document) only validate,
@@ -37,16 +34,13 @@ from k4opt.problem.config import load_problem, parse_problem, read_problem, reso
 from k4opt.problem.errors import CandidateError, ProblemConfigError
 from k4opt.problem.models import (
     SCHEMA_VERSION,
-    Constraint,
     Criteria,
     Destination,
-    Domain,
     EvaluatorSpec,
     FileDestination,
     GeometryChange,
     GeometryDestination,
     MetricRef,
-    Objective,
     Parameter,
     ProblemSpec,
     Reference,
@@ -61,16 +55,13 @@ from k4opt.problem.statistics import Statistics, events_of
 __all__ = [
     "SCHEMA_VERSION",
     "CandidateError",
-    "Constraint",
     "Criteria",
     "Destination",
-    "Domain",
     "EvaluatorSpec",
     "FileDestination",
     "GeometryChange",
     "GeometryDestination",
     "MetricRef",
-    "Objective",
     "Parameter",
     "ProblemConfigError",
     "ProblemSpec",

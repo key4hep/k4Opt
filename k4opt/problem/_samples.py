@@ -231,10 +231,7 @@ def _study_owned(key: str, sample: str) -> str:
             f"events: {{{sample}: N}} in the study"
         )
     if key == "first_event":
-        return (
-            "k4opt chooses which events of a file are read: the first ones, or for a replicate "
-            "those after them"
-        )
+        return "k4opt chooses which events of a file are read"
     return (
         "the seed of the random numbers is a study's, not the problem's: write seed: N in the "
         "study, from which k4opt derives the seed of every stage that draws random numbers"

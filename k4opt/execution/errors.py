@@ -9,8 +9,8 @@ from k4opt.geometry.errors import GeometryIOError
 
 
 class RunError(K4OptError):
-    """A candidate cannot be evaluated: its run directory exists, a stage file supplied for it
-    is unusable, a worker process cannot be set up, or its geometry cannot be made."""
+    """A candidate cannot be evaluated: its run directory exists, a worker process cannot be set
+    up, or its geometry cannot be made."""
 
 
 class ProvenanceError(RunError):

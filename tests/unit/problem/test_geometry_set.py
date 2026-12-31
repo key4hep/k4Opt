@@ -15,7 +15,7 @@ import yaml
 from k4opt.problem import GeometryChange, ProblemConfigError, parse_problem
 from k4opt.problem.candidate import configure, geometry_overrides
 from k4opt.problem.config import resolve_problem
-from k4opt.problem.models import essential, same_problem
+from k4opt.problem.models import essential
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.problems import statistics
 
@@ -259,7 +259,6 @@ def test_what_the_author_says_is_no_part_of_what_two_problems_are_compared_by(
     plain, grouped = parse_problem(problem_doc), parse_problem(explained(problem_doc))
     assert essential(plain.to_dict()) == essential(grouped.to_dict())
     assert json.dumps(essential(plain.to_dict())) == json.dumps(essential(grouped.to_dict()))
-    assert not same_problem(plain, grouped)  # a file that changed while it is read
     other = explained(problem_doc)
     other["geometry"]["changes"][0]["set"]["world_side"] = "9*m"
     assert essential(parse_problem(other).to_dict()) != essential(grouped.to_dict())

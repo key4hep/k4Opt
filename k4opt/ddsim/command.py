@@ -72,7 +72,7 @@ _SEVERAL = ("meta.eventParameters", "meta.runParameters")
 # options k4opt refuses although it does not set them, with the reason
 _REFUSED = {
     "steeringFile": "ddsim executes it as Python, which can change anything k4opt sets",
-    "skipNEvents": "k4opt chooses the events: the file's first, or others for a replicate",
+    "skipNEvents": "k4opt chooses the events of the file",
     "dumpParameter": "ddsim prints its configuration and exits without simulating",
     "dumpSteeringFile": "ddsim prints a steering file and exits without simulating",
     "gdb": "it runs ddsim under a debugger",

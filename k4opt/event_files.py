@@ -2,11 +2,11 @@
 (``simulation: {files: "/eos/.../zbb_*.root"}``) instead of being run.
 
 The files are one sequence of events, in the order they are listed, those a pattern stands for in
-the order of their names. A study evaluates its ``events`` of them, a replicate the ones after those
-of the replicates before it (:func:`k4opt.problem.statistics.first_event`). :func:`find` looks into
-the files before anything runs, and only into as many as the study needs. :func:`copy_events` then
-writes the events one stage stands for into one file, exactly as they are, so that whatever reads
-the stage reads those events and no others. Both run in a process of their own."""
+the order of their names. A study evaluates its ``events`` of them, from the first or from the one
+its statistics give (``first``). :func:`find` looks into the files before anything runs, and only
+into as many as the study needs. :func:`copy_events` then writes the events one stage stands for
+into one file, exactly as they are, so that whatever reads the stage reads those events and no
+others. Both run in a process of their own."""
 
 from __future__ import annotations
 

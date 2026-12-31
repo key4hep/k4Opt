@@ -21,8 +21,6 @@ from k4opt.problem.candidate import configure, validate_candidate
 from k4opt.problem.plan import (
     GEOMETRY,
     evaluator_task,
-    judged_plan,
-    represents_candidate,
     stage_task,
     varied,
 )
@@ -467,16 +465,3 @@ def test_a_threshold_alone_leaves_a_simulation_file_usable(doc: dict[str, Any]) 
     reach = varied(problem.samples, problem.evaluators, problem.parameters)
     assert reach[stage_task("simulation", "gamma")] == ()
     assert reach[evaluator_task(EVALUATOR, "gamma")] == ("threshold",)
-
-
-def test_a_supplied_stage_represents_the_candidate_unless_a_parameter_reaches_it(
-    doc: dict[str, Any],
-) -> None:
-    supplied = {stage_task("simulation", "gamma")}
-    for targets, represents in (
-        ({"evaluators": {EVALUATOR: "threshold"}}, True),
-        ({"geometry": "ECal_cell_size"}, False),
-    ):
-        doc["parameters"] = {}
-        problem = parse_problem(add(doc, "x", targets))
-        assert represents_candidate(judged_plan(problem, supplied=supplied)) is represents

@@ -19,12 +19,12 @@ from how it runs:
   (:mod:`k4opt.record.write`), and its status and message are derived from them
   (:func:`candidate_status`, :func:`candidate_message`).
 
-A task is ``required`` if an objective, a constraint or an evaluator the criteria require needs
-it: the evaluation that measures what one names, and every task it reads, transitively. Only the
+A task is ``required`` if an evaluator the criteria require needs it: that evaluation, and every
+task it reads, transitively. Only the
 required tasks decide the candidate's status; every other task is a diagnostic, run and recorded
 like any other, and one that does not succeed is listed (:func:`diagnostics`) but fails nothing.
 
-A stage given as a file, in the problem or by the caller, is a task too: it reads that file and
+A stage given as a file in the problem is a task too: it reads that file and
 no task, so the stages before it are planned only if something else needs them. The samples
 share nothing but the geometry: a task of one sample never reads a task of another, and only a
 combined evaluator reads tasks of several.
@@ -49,7 +49,6 @@ from k4opt.problem.models import (
     EvaluatorSpec,
     FileDestination,
     GeometryDestination,
-    MetricRef,
     Parameter,
     ProblemSpec,
     Reference,
@@ -164,11 +163,9 @@ class Task:
     """One task of a plan: the tasks it reads, and where it writes.
 
     ``directory`` is relative to the candidate's run directory, ``None`` for a task that writes
-    nothing. ``given`` says how a stage that does not run is given: as a ``file`` of the problem,
-    or ``supplied`` by the caller. ``required`` says whether the candidate's status depends on
-    it; a task that is not required is a diagnostic. ``varies`` names the parameters whose
-    values reach what the task stands for, in problem order (:func:`varied`): none for a task
-    every candidate does alike. ``after`` names tasks it waits for without reading them: a
+    nothing. ``given`` says that a stage does not run, given as a ``file`` of the problem.
+    ``required`` says whether the candidate's status depends on it; a task that is not required
+    is a diagnostic. ``after`` names tasks it waits for without reading them: a
     simulation or reconstruction waits for the required evaluations that read no events, and does
     not run if one of them finds the candidate invalid.
     """
@@ -176,9 +173,8 @@ class Task:
     id: TaskId
     needs: tuple[TaskId, ...] = ()
     directory: str | None = None
-    given: Literal["file", "supplied"] | None = None
+    given: Literal["file"] | None = None
     required: bool = False
-    varies: tuple[str, ...] = ()
     after: tuple[TaskId, ...] = ()
 
 
@@ -236,10 +232,9 @@ def varied(
     by those that set one of its options or a value in its files, those that reach the geometry
     if it reads it, and those
     that reach the stages of the sample it reads; an evaluation by those that set one of its
-    settings and those that reach the geometry and what it reads. A stage given as a file, by the
-    problem or the caller, is reached as the stage it stands for would be: a parameter that
-    reaches it means the file was not made from the candidate (the problem refuses such a
-    ``file``; a supplied one does not represent the candidate, :func:`represents_candidate`).
+    settings and those that reach the geometry and what it reads. A stage given as a file is
+    reached as the stage it stands for would be: a parameter that reaches it means the file was
+    not made from the candidate, and the problem refuses such a ``file``.
     """
     order = [parameter.name for parameter in parameters]
     geometry: set[str] = set()
@@ -305,30 +300,14 @@ def rejecting(
     return tuple(found)
 
 
-def represents_candidate(plan: Plan) -> bool:
-    """Whether a candidate evaluated by ``plan`` is evaluated from its own values alone: no
-    required stage that a parameter reaches was supplied by the caller (a supplied file cannot
-    be the stage of this candidate). It says nothing of whether a supplied stage that no
-    parameter reaches is the stage the problem defines: k4opt identifies such a file, and
-    cannot tell how it was made."""
-    return not any(
-        task.given == "supplied" and task.required and task.varies for task in plan.tasks
-    )
-
-
 def plan_tasks(
     samples: Mapping[str, Sample],
     evaluators: Sequence[EvaluatorSpec],
-    supplied: Collection[TaskId] = (),
     *,
-    references: Collection[MetricRef],
     required: Collection[str] = (),
-    parameters: Sequence[Parameter] = (),
     diagnostics: bool = True,
 ) -> Plan:
-    """The plan of a problem with ``samples`` and ``evaluators`` (in problem order), the stages
-    in ``supplied`` given by the caller, the metrics its objectives and constraints name,
-    ``references``, and its ``parameters``, whose values reach the tasks as :func:`varied` says.
+    """The plan of a problem with ``samples`` and ``evaluators`` (in problem order).
 
     The stages planned of a sample are those its evaluators and the roles of combined evaluators
     read (:func:`read_stages`) and the stages these read, except that a stage given as a file
@@ -338,24 +317,20 @@ def plan_tasks(
     sample ``s`` writes in ``samples/s/<stage>``, an evaluation in
     ``samples/s/evaluators/<binding>``, or in ``evaluators/<binding>`` for one of the candidate.
 
-    The required tasks are the evaluations that measure a metric of ``references``, those of the
-    bindings ``required``, and every task these read, transitively. Without ``diagnostics``
-    the plan holds the required tasks alone: what no reference and no required binding reads is not
-    run (:func:`judged_plan`).
+    The required tasks are the evaluations of the bindings ``required`` and every task these read,
+    transitively. Without ``diagnostics`` the plan holds the required tasks alone: what no
+    required binding reads is not run (:func:`judged_plan`).
     """
     tasks = [Task(GEOMETRY, directory=GEOMETRY.name)]
     planned = evaluations(samples, evaluators)
     for sample, spec in samples.items():
         files = {name for name, stage in spec.stages.items() if stage.file is not None}
-        handed = {task.name for task in supplied if task.sample == sample}
-        sources = {name for name, stage in spec.stages.items() if stage.is_source} - handed
-        given = {*handed, *files, *sources}
+        sources = {name for name, stage in spec.stages.items() if stage.is_source}
+        given = {*files, *sources}
         own = [(task, entry) for task, entry in planned if task.sample == sample]
         for name, reads in graph(read_stages(sample, evaluators), given):
             task = stage_task(name, sample)
-            if name in handed:
-                tasks.append(Task(task, given="supplied"))
-            elif name in files:
+            if name in files:
                 tasks.append(Task(task, given="file"))
             else:
                 needs = tuple(stage_task(need, sample) for need in reads)
@@ -378,15 +353,13 @@ def plan_tasks(
         if task.sample is None:
             needs = (GEOMETRY, *(reference_task(item) for item in entry.reads))
             tasks.append(Task(task, needs, f"evaluators/{entry.binding}"))
-    needed = {evaluator_task(ref.evaluator, ref.sample) for ref in references}
-    needed |= {task for task, entry in planned if entry.binding in required}
+    needed = {task for task, entry in planned if entry.binding in required}
     for each in reversed(tasks):  # each after its needs, so a need is reached after its readers
         if each.id in needed:
             needed.update(each.needs)
     assert needed <= {each.id for each in tasks}  # the problem names only evaluations it has
     if not diagnostics:
         tasks = [each for each in tasks if each.id in needed]
-    reach = varied(samples, evaluators, parameters)
     first: dict[TaskId, Task] = {}  # what reads no events: each after those of them it reads
     for each in tasks:
         if each.id.kind is Kind.EVALUATOR and all(n == GEOMETRY or n in first for n in each.needs):
@@ -402,7 +375,6 @@ def plan_tasks(
             replace(
                 each,
                 required=each.id in needed,
-                varies=reach.get(each.id, ()),
                 after=waits if simulates(each) else (),
             )
             for each in ordered
@@ -422,30 +394,14 @@ class Judging(NamedTuple):
     diagnostics: bool = True
 
 
-def judged_plan(
-    spec: ProblemSpec, judging: Judging | None = None, supplied: Collection[TaskId] = ()
-) -> Plan:
-    """The tasks of a candidate of ``spec`` evaluated for ``judging`` (standalone by default),
-    with the stages ``supplied`` by the caller. With criteria, what they name and read is
-    required, and every other evaluation of the problem runs too as a diagnostic if the
-    judging has diagnostics, and is not planned otherwise. Without, every evaluation is
-    required."""
+def judged_plan(spec: ProblemSpec, judging: Judging | None = None) -> Plan:
+    """The tasks of a candidate of ``spec`` evaluated for ``judging`` (standalone by default).
+    With criteria, what their required evaluators read is required, and every other evaluation
+    of the problem runs too as a diagnostic if the judging has diagnostics, and is not planned
+    otherwise. Without, every evaluation is required."""
     criteria, diagnostics = judging or Judging()
     if criteria is None:
-        return plan_tasks(
-            spec.samples,
-            spec.evaluators,
-            supplied,
-            references=(),
-            required=spec.bindings,
-            parameters=spec.parameters,
-        )
+        return plan_tasks(spec.samples, spec.evaluators, required=spec.bindings)
     return plan_tasks(
-        spec.samples,
-        spec.evaluators,
-        supplied,
-        references=criteria.references,
-        required=criteria.required,
-        parameters=spec.parameters,
-        diagnostics=diagnostics,
+        spec.samples, spec.evaluators, required=criteria.required, diagnostics=diagnostics
     )

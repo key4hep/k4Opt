@@ -105,8 +105,7 @@ def _preflight(
     required evaluation whose ``check`` rejects it (:class:`~k4opt.evaluation.CandidateRejected`);
     a diagnostic's rejection only keeps that diagnostic from running (``declined``). Then, with
     ``dry_runs``, each required reconstruction whose arguments the candidate sets is dry-run
-    (:func:`~k4opt.execution._reconstruction.try_candidate`): the ends of a parameter's domain,
-    which the session tried, do not decide every value between them. Raises
+    (:func:`~k4opt.execution._reconstruction.try_candidate`). Raises
     :class:`EvaluationContractError` for settings that do not match what an evaluator declares
     and for a ``check`` that ends with ``EvaluationFailed`` or ``EvaluationInvalid`` (nothing ran
     that could fail or be invalid) or a mistake in it, and what a stage's check raises; an
@@ -125,7 +124,7 @@ def _preflight(
         targets = [task.id.name for task in plan.of(Kind.STAGE) if task.id.sample == sample]
         if targets:
             try:
-                check_stages(configured, *targets, provided=_supplied(binding, sample))
+                check_stages(configured, *targets)
             except OSError as exc:
                 # k4opt's look at the files the stages are given (an event file, an option's
                 # file, a reconstruction's job and data), not the problem's code: a filesystem
@@ -205,15 +204,6 @@ def _preflight(
         FrozenMap(declined),
         judging,
     )
-
-
-def _supplied(binding: _Binding, sample: str) -> set[str]:
-    """The stages of ``sample`` the caller supplies, by name."""
-    return {
-        task.id.name
-        for task in binding.plan.of(Kind.STAGE)
-        if task.id.sample == sample and task.given == "supplied"
-    }
 
 
 def _settings(bound: _Bound, entry: EvaluatorSpec) -> Mapping[str, Json]:

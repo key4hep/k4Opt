@@ -11,7 +11,6 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt.errors import K4OptError
 from k4opt.evaluation import (
     EvaluationContractError,
     Evaluator,
@@ -77,7 +76,7 @@ def test_a_generation_file_is_simulated_and_its_hash_recorded(
     generation = outcome.summary["samples"]["gamma"]["stages"]["generation"]  # type: ignore[index]
     assert generation["file"] == str(hepmc)
     assert generation["sha256"] == hashlib.sha256(hepmc.read_bytes()).hexdigest()
-    assert outcome.candidate.status == "valid" and outcome.candidate.represents_candidate
+    assert outcome.candidate.status == "valid"
 
 
 def test_a_missing_generation_file_is_a_clean_error_before_any_side_effect(
@@ -93,91 +92,6 @@ def test_a_missing_generation_file_is_a_clean_error_before_any_side_effect(
 
 
 # --- stage files that the caller supplies ---------------------------------------------------
-
-
-def test_a_supplied_simulation_is_evaluated_but_never_counts_as_the_candidate(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
-) -> None:
-    events_file = tmp_path / "earlier.edm4hep.root"
-    events_file.write_bytes(b"fake")
-    supplied_file = [f"gamma/simulation={events_file}"]
-    run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a", inputs=supplied_file)
-    assert fake.calls == []  # nothing was simulated
-    summary = json.loads((tmp_path / "a" / SUMMARY_NAME).read_text())
-    supplied = (False, ["gamma/simulation"])
-    assert (summary["represents_candidate"], summary["supplied"]) == supplied
-    assert summary["samples"]["gamma"]["stages"] == {
-        "simulation": {
-            "status": "done",
-            "message": None,
-            # what it stands for, as the problem defines it for the candidate
-            # with the events the file must hold, and no seed: not made from one k4opt knows
-            "definition": {"executor": "ddsim", "events": 3, "physics.list": "FTFP_BERT"},
-            "provided": str(events_file),
-            "bytes": 4,
-            "sha256": hashlib.sha256(b"fake").hexdigest(),
-            "events_read": 3,
-            # it ran nowhere and made nothing: the file is the caller's, by its path
-            "directory": None,
-            "outputs": {},
-            "logs": {},
-            "reads": [],  # it is given, so it reads nothing
-            "blocked_by": [],
-            "varies": [RADIUS],  # what the stage it stands for depends on
-            "elapsed_seconds": summary["samples"]["gamma"]["stages"]["simulation"][
-                "elapsed_seconds"
-            ],
-            # what k4opt held while it read the file; no program ran
-            "peak_memory_bytes": {
-                "process": summary["samples"]["gamma"]["stages"]["simulation"]["peak_memory_bytes"][
-                    "process"
-                ],
-                "program": None,
-            },
-        }
-    }
-    (measured,) = summary["samples"]["gamma"]["evaluations"]["test.cell_count"]["measurements"]
-    assert measured["value"] == 3.0
-
-
-@pytest.mark.parametrize(
-    ("given", "message"),
-    [
-        ("gamma/analysis={file}", "unknown stage; use generation, simulation, reconstruction"),
-        ("gamma/simulation={missing}", "is not a file"),
-        ("gamma/generation={file}", "no evaluator of the problem reads that stage of gamma"),
-        # a stage of which sample: the problem says, even with only one
-        (
-            "simulation={file}",
-            "input 'simulation': name the sample too, as SAMPLE/simulation; the problem's "
-            "samples are gamma",
-        ),
-        ("pion/simulation={file}", "unknown sample 'pion'; the samples are gamma"),
-    ],
-)
-def test_unusable_inputs_are_rejected_before_any_side_effect(
-    tmp_path: Path,
-    problem_file: Path,
-    fake: simulation.FakeDdsim,
-    guard: list[str],
-    given: str,
-    message: str,
-) -> None:
-    supplied = tmp_path / "mine.root"
-    supplied.write_bytes(b"fake")
-    argument = given.format(file=supplied, missing=tmp_path / "gone.root")
-    if message.startswith("no evaluator"):
-        # the evaluator reads the simulation, which the caller supplies too: generation is unused
-        argument = [argument, f"gamma/simulation={supplied}"]
-    output = tmp_path / "a"
-    with pytest.raises(K4OptError, match=message):  # read by the command, or by the session
-        run_candidate(
-            problem_file,
-            [f"{RADIUS}=450"],
-            output,
-            inputs=argument if isinstance(argument, list) else [argument],
-        )
-    assert not output.exists() and fake.calls == [] and "materialize" not in guard
 
 
 def test_the_preflight_request_has_the_conditions_the_evaluation_gets(
@@ -221,15 +135,12 @@ def test_a_plain_evaluator_is_validated_before_materialization(
     else:
         doc["evaluators"]["test.cell_count"]["collections"] = {}
     problem_file.write_text(yaml.safe_dump(doc))
-    supplied = tmp_path / "events.root"
-    supplied.write_bytes(b"fake")
     with pytest.raises(EvaluationContractError, match=invalid):
         run_candidate(
             problem_file,
             [f"{RADIUS}=450"],
             tmp_path / "a",
             evaluators={"test.cell_count": Plain},
-            inputs=[f"gamma/simulation={supplied}"],
         )
     assert not (tmp_path / "a").exists() and fake.calls == []
 

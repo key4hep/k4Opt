@@ -12,7 +12,6 @@ from typing import Any
 import pytest
 
 from k4opt.problem import ProblemConfigError, parse_problem
-from k4opt.problem.config import objectives_of
 from tests.support.problems import two_samples
 
 SHOWER = "calo.single_particle_shower"
@@ -37,19 +36,6 @@ def reject(data: object, message: str) -> None:
     """Assert that ``data`` is refused with ``message`` (a literal fragment)."""
     with pytest.raises(ProblemConfigError, match=re.escape(message)):
         parse_problem(data)
-
-
-def objective(**owner: str) -> dict[str, str]:
-    """A study's objective ``a.rms`` of the simulation, of the evaluation ``owner`` names."""
-    return owner | {"metric": "a.rms", "direction": "minimize"}
-
-
-def refused(doc: dict[str, Any], objectives: list[dict[str, str]], message: str) -> None:
-    """Assert that a study's ``objectives`` of the problem ``doc`` are refused with
-    ``message``."""
-    spec = parse_problem(doc)
-    with pytest.raises(ProblemConfigError, match=re.escape(message)):
-        objectives_of(spec, objectives)
 
 
 # --- stages ----------------------------------------------------------------------------
@@ -296,12 +282,6 @@ def test_an_evaluator_measures_each_sample_it_lists(doc: dict[str, Any]) -> None
     assert list(problem.samples) == ["pion", "gamma"]
     assert problem.samples["pion"].stages["generation"].options["particle"] == "pi-"
     assert problem.evaluators[0].samples == ("gamma", "pion")
-    # the same metric of one evaluator on two samples: two objectives, not a duplicate
-    found = objectives_of(problem, [objective(sample="gamma"), objective(sample="pion")])
-    assert [o.label for o in found] == [
-        "gamma/calo.single_particle_shower/a.rms",
-        "pion/calo.single_particle_shower/a.rms",
-    ]
     assert parse_problem(problem.to_dict()) == problem
 
 
@@ -405,90 +385,6 @@ def test_the_samples_of_a_binding_are_a_list(doc: dict[str, Any]) -> None:
     doc = two_samples(doc)
     doc["evaluators"][SHOWER]["samples"] = {"gamma": {}, "pion": {"settings": {"threshold": 2}}}
     reject(doc, f"evaluators.{SHOWER}.samples: must be a list")
-
-
-@pytest.mark.parametrize(
-    ("owner", "message"),
-    [
-        (
-            {"sample": "pion"},
-            "objectives[0].sample: evaluator 'calo.single_particle_shower' does not measure "
-            "'pion'; it measures gamma",
-        ),
-        (
-            {"evaluator": "cost", "sample": "gamma"},
-            "objectives[0].sample: evaluator 'cost' measures the candidate, not a sample; remove "
-            "sample:",
-        ),
-        ({"sample": ""}, "objectives[0].sample: must be a non-empty string"),
-    ],
-)
-def test_an_objective_names_a_sample_its_evaluator_measures(
-    doc: dict[str, Any], owner: dict[str, str], message: str
-) -> None:
-    doc = two_samples(doc)
-    doc["evaluators"][SHOWER]["samples"] = ["gamma"]
-    doc["evaluators"]["cost"] = {}
-    doc["evaluators"]["calo.other"] = {"stage": "simulation", "samples": ["pion"]}
-    refused(doc, [objective(**({"evaluator": SHOWER} | owner))], message)
-
-
-def test_an_objective_may_leave_out_what_the_problem_leaves_one_choice_for(
-    doc: dict[str, Any],
-) -> None:
-    doc = two_samples(doc)
-    doc["evaluators"][SHOWER]["samples"] = ["gamma"]
-    doc["evaluators"]["calo.other"] = {"stage": "simulation", "samples": ["pion"]}
-    doc["evaluators"]["cost"] = {}
-    problem = parse_problem(doc)
-    found = objectives_of(
-        problem,
-        [
-            objective(sample="pion"),  # the sample's only evaluator
-            objective(evaluator=SHOWER),  # the evaluator's only sample
-            objective(evaluator="cost"),  # an evaluator of the candidate: no sample
-        ],
-    )
-    assert [(o.sample, o.evaluator) for o in found] == [
-        ("pion", "calo.other"),
-        ("gamma", SHOWER),
-        (None, "cost"),
-    ]
-    assert found[2].label == "cost/a.rms"
-    assert objectives_of(problem, [o.to_dict() for o in found]) == found
-
-
-@pytest.mark.parametrize(
-    ("owner", "message"),
-    [
-        (
-            {"evaluator": "calo.single_particle_shower"},
-            "objectives[0]: evaluator 'calo.single_particle_shower' measures the samples gamma, "
-            "pion; add sample: with the one this metric is measured on",
-        ),
-        (
-            {"sample": "gamma"},
-            "objectives[0]: gamma is measured by the evaluators calo.single_particle_shower, "
-            "tight; add evaluator: with one of them",
-        ),
-        (
-            {},
-            "objectives[0]: the problem has the evaluations gamma/calo.single_particle_shower, "
-            "pion/calo.single_particle_shower, gamma/tight; add evaluator: (and sample:)",
-        ),
-        (
-            {"sample": "neutron"},
-            "objectives[0].sample: 'neutron' is no single sample that an evaluator "
-            "measures; name one of gamma, pion",
-        ),
-    ],
-)
-def test_an_ambiguous_objective_is_refused_with_the_choices(
-    doc: dict[str, Any], owner: dict[str, str], message: str
-) -> None:
-    doc = two_samples(doc)
-    doc["evaluators"]["tight"] = doc["evaluators"][SHOWER] | {"samples": ["gamma"]}
-    refused(doc, [objective(**owner)], message)
 
 
 # --- shared stages ---------------------------------------------------------------------
