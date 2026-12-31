@@ -181,6 +181,8 @@ results:    runs/compass/results.csv
 What to know when you write one:
 
 - `propose` returns one design, `None` to wait for those that are still measured, or raises `Stop` when it is done.
+  `Stop` is final: `--resume` and `--repeat-failed` do not ask the strategy again, even if the candidates
+  measured again give other results.
 - The object is made anew for each proposal. All it knows is in `self.trials` and `self.running`, so a search that was
   stopped goes on as if it had not been.
 - Smaller objectives are always better. For `maximize`, the strategy sees the value with the other sign.

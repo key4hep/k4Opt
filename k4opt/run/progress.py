@@ -12,7 +12,7 @@ import re
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from types import TracebackType
 from typing import Any, TextIO
 
@@ -59,15 +59,12 @@ def line_of(line: Line, *, color: bool = False) -> str:
         same = named({**line, "candidate": line["same_as"]})
         parts.append(style.dim(f"the same as candidate {same}"))
     elif outcome == "complete":
-        numbers, runs = list(_numbers(line)), line["measured"].values()
+        numbers = _numbers(line)
         parts += [
             style.dim(f"{printable(name)}=") + style.bold(text) for name, text in numbers[:SHOWN]
         ]
-        count = sum(len(each["values"]) for run in runs for each in run["metrics"].values())
-        if rest := count - len(numbers[:SHOWN]):
-            parts.append(
-                style.dim(f"{rest} more value{'s' * (rest > 1)}" if numbers else f"{count} values")
-            )
+        if rest := len(numbers[SHOWN:]):
+            parts.append(style.dim(f"{rest} more value{'s' * (rest > 1)}"))
     else:
         parts.append(gist(as_given(line["why"])))
         if outcome == "failed" and "directory" in line:
@@ -98,17 +95,139 @@ def confirmed_of(line: Line) -> str:
     return "  ".join((head, *goals))
 
 
-def _numbers(line: Line) -> Iterator[tuple[str, str]]:
-    """The objectives of ``line``, then its other metrics that have one value."""
-    first = {each["name"]: with_unit(each, each["unit"]) for each in line.get("objectives", ())}
-    yield from first.items()
-    times = Counter(run["measurement"] for run in line["measured"].values())
+def _numbers(line: Line) -> list[tuple[str, str]]:
+    """The objectives of ``line``, then its other metrics that have one value, then the values of
+    those with several."""
+    objectives = line.get("objectives", ())
+    numbers = [(each["name"], with_unit(each, each["unit"])) for each in objectives]
+    decided = [(each.get("metric"), each.get("at", {})) for each in objectives]
+    single: list[tuple[str, str]] = []
+    several: list[tuple[str, str]] = []
+    for name, entries in _cells(line).items():
+        differ = _differing(at for at, _ in entries)
+        for at, cell in entries:
+            if "value" in cell and (name, at) not in decided:
+                place = _place(at, differ)
+                shown = f"{name}[{place}]" if place else name
+                (several if len(entries) > 1 else single).append(
+                    (shown, with_unit(cell, cell["unit"]))
+                )
+    return numbers + single + several
+
+
+type Cells = dict[str, list[tuple[Mapping[str, Any], dict[str, Any]]]]
+"""Every entry of a candidate, by metric: where it was measured, and the entry with its unit."""
+
+
+def _cells(line: Line) -> Cells:
+    """Every entry that ``line`` measured, with the unit of its metric, by metric."""
+    found: Cells = {}
     for run in line["measured"].values():
-        for metric, found in run["metrics"].items():
-            name, value = f"{run['measurement']}.{metric}", found["values"][0]
-            single = times[run["measurement"]] == 1 and len(found["values"]) == 1
-            if single and name not in first and "value" in value:
-                yield name, with_unit(value, found["unit"])
+        for metric, given in run["metrics"].items():
+            for entry in given["values"]:
+                cell = {key: value for key, value in entry.items() if key != "at"}
+                found.setdefault(f"{run['measurement']}.{metric}", []).append(
+                    (entry.get("at", {}), cell | {"unit": given["unit"]})
+                )
+    return found
+
+
+def _differing(ats: Iterable[Mapping[str, Any]]) -> list[str]:
+    """The axes in which the points ``ats`` differ."""
+    ats = list(ats)
+    axes = dict.fromkeys(axis for at in ats for axis in at)
+    return [axis for axis in axes if len({str(at.get(axis)) for at in ats}) > 1]
+
+
+def _place(at: Mapping[str, Any], differ: Sequence[str]) -> str:
+    """Where the point ``at`` is, by the axes ``differ``."""
+    return ", ".join(f"{axis}={at[axis]}" for axis in differ if axis in at)
+
+
+FEW_POINTS = 3
+"""A metric with at most so many values has a column for each in :func:`values_table`."""
+
+MOST_ROWS = 20
+"""So many candidates :func:`told_table` lists."""
+
+
+def tabled(lines: Sequence[Line]) -> bool:
+    """Whether the candidates of ``lines``, of a study without a search, have a table of values:
+    there are several, or they have values of parameters."""
+    return len(lines) > 1 or any(line["values"] for line in lines)
+
+
+def values_table(lines: Sequence[Line]) -> dict[str, Any]:
+    """The ``columns`` and ``rows`` of a table of the candidates of ``lines``: the number of each,
+    its values, how it ended unless all are complete, and each metric. A metric with few values
+    has a column for each, its entry with ``unit``, or ``None``; one with more a column with
+    ``{"values": count}``."""
+    given = [_cells(line) for line in lines]
+    parameters = dict.fromkeys(name for line in lines for name in line["values"])
+    differ = {
+        name: _differing(at for each in given for at, _ in each.get(name, ()))
+        for name in dict.fromkeys(name for each in given for name in each)
+    }
+    measured: list[dict[str, list[tuple[str, dict[str, Any]]]]] = [
+        {name: [(_place(at, differ[name]), cell) for at, cell in got] for name, got in each.items()}
+        for each in given
+    ]
+    points: dict[str, dict[str, None]] = {name: {} for name in differ}
+    repeated: set[str] = set()  # a metric with two values at one place of a candidate
+    for found in measured:
+        for name, entries in found.items():
+            places = [at for at, _ in entries]
+            points[name].update(dict.fromkeys(places))
+            if len(set(places)) < len(places):
+                repeated.add(name)
+    metrics = [
+        (name, at)
+        for name, ats in points.items()
+        for at in (ats if len(ats) <= FEW_POINTS and name not in repeated else [None])
+    ]
+    outcome = any(line["outcome"] != "complete" for line in lines)
+    columns = [
+        "candidate",
+        *parameters,
+        *(["outcome"] if outcome else []),
+        *(name if not at else f"{name}[{at}]" for name, at in metrics),
+    ]
+    rows = []
+    for line, found in zip(lines, measured, strict=True):
+        cells: list[Any] = [line["candidate"], *(line["values"].get(n) for n in parameters)]
+        cells += [line["outcome"]] if outcome else []
+        for name, at in metrics:
+            entries = found.get(name, [])
+            if at is None:
+                cells.append({"values": len(entries)} if entries else None)
+            else:
+                cells.append(next((cell for where, cell in entries if where == at), None))
+        rows.append(cells)
+    return {"columns": columns, "rows": rows}
+
+
+def told_table(found: Mapping[str, Any], table: str, most: int = MOST_ROWS) -> list[str]:
+    """The first ``most`` rows of the table of :func:`values_table` as aligned lines; ``table`` is
+    the file with all."""
+    rows = [found["columns"], *(list(map(_cell, row)) for row in found["rows"][:most])]
+    widths = [max(len(printable(row[i])) for row in rows) for i in range(len(rows[0]))]
+    lines = [
+        "  ".join(printable(c).ljust(w) for c, w in zip(row, widths, strict=True)).rstrip()
+        for row in rows
+    ]
+    if (more := len(found["rows"]) - most) > 0:
+        lines.append(f"and {more} more; {table} has all")
+    return lines
+
+
+def _cell(value: object) -> str:
+    if isinstance(value, dict):
+        if "values" in value:
+            return f"{value['values']} value{'s' * (value['values'] != 1)}"
+        return with_unit(value, value["unit"]) if "value" in value else "-"
+    if value is None:
+        return ""
+    return str(value).lower() if isinstance(value, bool) else str(value)
 
 
 def with_unit(entry: Mapping[str, Any], unit: str) -> str:

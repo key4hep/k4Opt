@@ -12,7 +12,7 @@ A class of measurements derives from `Measurement`.
 | `Events(stage, *collections, along=None, follows=False, min_points=1, min_events=1)` | The events of a sample after `"simulation"` or `"reconstruction"`. |
 | `Results(unit=None, along=None, follows=False, min_points=1)` | What another measurement found, in `unit`. |
 | `Geometry()` | The compact file of the detector, as a path. |
-| `Setting(unit=None, text="", default=..., min=None, max=None)` | What a study can choose. Its type is written before it: `threshold: float = Setting("GeV")`. |
+| `Setting(unit=None, text="", default=..., min=None, max=None, above=None, below=None)` | What a study can choose. Its type is written before it: `threshold: float = Setting("GeV")`. `min` and `max` allow the limit itself, `above` and `below` do not. |
 | `Metric(unit, text="", along=None)` | A number that is measured. `unit` can also be a `Results` of the class, whose unit it then has. |
 | `Artifact(text="")` | A file the class writes. |
 
@@ -22,6 +22,9 @@ A class of measurements derives from `Measurement`.
 - `min_points` and `min_events` refuse a study with less before it runs.
 - A setting is `float`, `int`, `str`, `bool`, `Interval`, `Bins`, or a list of one of these. Its default and limits are
   written as in a study (`default="50 keV"`), and the class receives plain numbers in `unit`.
+- `Literal["fit", "count"]` takes only these values. `float | None` may be left out by the study: the class then gets
+  `None`.
+- A setting and a metric need different names: both are attributes of the class.
 - An `Interval` is written `{min: 80 GeV, max: 100 GeV}` and received with `min` and `max`. `Bins` are written as their
   edges, `[1 GeV, 5 GeV, 20 GeV]`, and received as one `Interval` for each bin.
 
@@ -54,7 +57,8 @@ What an `Events` attribute is in `measure`, or a list of them with `along`.
 | `sample.name` | The name in the study. |
 | `sample.files` | The files with exactly these events, to open them in another way, such as `RDataFrame`. |
 
-In a test: `Sample(events, energy="10 GeV", particle="gamma")`.
+In a test: `Sample(events, energy="10 GeV", particle="gamma")`, or the events of an EDM4hep file,
+`Sample.read("photons.edm4hep.root", energy="10 GeV")`, which the class reads with its own collections.
 
 ## `Value`
 

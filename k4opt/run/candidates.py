@@ -17,7 +17,7 @@ from k4opt.plan.candidate import refused
 from k4opt.plan.settings import written
 from k4opt.run.lock import now
 from k4opt.run.results import RESULTS, Line, ResultsFile, read_results, write_table
-from k4opt.run.search import PROPOSALS, Search
+from k4opt.run.search import PROPOSALS, Search, best_of
 from k4opt.study.reading import Raw
 from k4opt.study.samples import MAX_POINTS
 from k4opt.study.values import Quantity, Value
@@ -137,7 +137,11 @@ class Candidates:
     ) -> None:
         assert self._results is not None
         self._results.close()
-        write_table(self.directory, self.sorted())
+        lines, search = self.sorted(), self.search
+        minimize = [] if search is None else [each.minimize for each in search.told.objectives]
+        best = best_of(minimize, lines) if search else None
+        constrained = search is not None and bool(search.told.limits)
+        write_table(self.directory, lines, best, constrained=constrained)
 
     @property
     def within(self) -> int | None:

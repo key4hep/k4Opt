@@ -9,7 +9,7 @@ from typing import Any, cast
 import pytest
 
 from k4opt.execution import Activity, StageCount
-from k4opt.run.progress import BAR_WIDTH, Progress, gist, line_of
+from k4opt.run.progress import BAR_WIDTH, Progress, gist, line_of, told_table, values_table
 from k4opt.run.results import Line
 from k4opt.terminal import STEP_WIDTH
 
@@ -59,13 +59,61 @@ def progress(
     return Progress(candidates, out, out, bar=True, color=color, interval=3600, clock=clock)
 
 
-def test_several_values_are_counted() -> None:
+def test_the_first_of_several_values_are_shown_after_the_single_ones() -> None:
     line = ended(1)
     found = line["measured"]["m"]["metrics"]["a"]
-    found["values"] *= 9
-    assert line_of(line) == "candidate 1:  complete      x=5 mm  9 values"
+    found["values"] = [found["values"][0] | {"at": {"energy": f"{e} GeV"}} for e in range(1, 10)]
+    shown = line_of(line)
+    assert shown.startswith("candidate 1:  complete      x=5 mm  m.a[energy=1 GeV]=0.333 ± 0.012")
+    assert shown.endswith("m.a[energy=4 GeV]=0.333 ± 0.012 mm  5 more values")
     line["measured"]["n"] = ended(1)["measured"]["m"] | {"measurement": "n"}
-    assert line_of(line).endswith("x=5 mm  n.a=0.333 ± 0.012 mm  9 more values")
+    assert "x=5 mm  n.a=0.333 ± 0.012 mm  m.a[energy=1 GeV]=" in line_of(line)
+
+
+def test_a_table_has_a_row_for_each_candidate_and_a_column_for_few_points() -> None:
+    lines = [ended(n, values={"x": f"{n} mm"}) for n in range(1, 4)] + [ended(4, "failed")]
+    lines[1]["measured"]["m"]["metrics"]["b"] = {
+        "unit": "GeV",
+        "values": [
+            {"value": 2.0, "at": {"energy": "10 GeV"}},
+            {"why": "too few", "at": {"energy": "20 GeV"}},
+        ],
+    }
+    lines[2]["measured"]["m"]["metrics"]["c"] = {"unit": "1", "values": [{"value": 1}] * 5}
+    table = values_table(lines)
+    assert table["columns"] == [
+        "candidate",
+        "x",
+        "outcome",
+        "m.a",
+        "m.b[energy=10 GeV]",
+        "m.b[energy=20 GeV]",
+        "m.c",
+    ]
+    assert table["rows"][1][4:] == [
+        {"value": 2.0, "unit": "GeV"},
+        {"why": "too few", "unit": "GeV"},
+        None,
+    ]
+    assert table["rows"][2][-1] == {"values": 5}
+    told = told_table(table, "results.csv", most=3)
+    assert told[0].startswith("candidate  x     outcome   m.a               m.b[energy=10 GeV]")
+    assert " ".join(told[2].split()) == "2 2 mm complete 0.333 ± 0.012 mm 2 GeV -"
+    assert told[3].endswith("5 values") and len(told) == 5
+    assert told[-1] == "and 1 more; results.csv has all"
+
+
+def test_a_candidate_measured_at_some_points_only_keeps_the_columns_of_the_points() -> None:
+    lines = [ended(n, values={"k": n}) for n in range(1, 4)]
+    for line in lines:
+        found = line["measured"]["m"]["metrics"]["a"]
+        found["values"] = [{"value": 1.0, "at": {"energy": f"{e} GeV"}} for e in (1, 2)]
+    del lines[1]["measured"]["m"]["metrics"]["a"]["values"][1]  # failed at 2 GeV
+    table = values_table(lines)
+    assert table["columns"] == ["candidate", "k", "m.a[energy=1 GeV]", "m.a[energy=2 GeV]"]
+    assert table["rows"][1][2:] == [{"value": 1.0, "unit": "mm"}, None]
+    lines[0]["measured"]["m"]["metrics"]["a"]["values"] *= 2  # two values at each point
+    assert told_table(values_table(lines), "results.csv")[2].endswith("  1 value")
 
 
 def test_objectives_come_first_and_a_value_that_is_missing_is_left_out() -> None:
@@ -74,6 +122,17 @@ def test_objectives_come_first_and_a_value_that_is_missing_is_left_out() -> None
     found = line["measured"]["m"]["metrics"]
     found["c"] = {"unit": "1", "values": [{"why": "too few"}]}
     assert line_of(line).endswith("x=5 mm  n.b at energy: 1 GeV=7  m.a=0.333 ± 0.012 mm")
+
+
+def test_an_objective_at_one_point_of_a_metric_is_shown_once() -> None:
+    at = {"energy": "1 GeV"}
+    objective = {"name": "m.a at energy: 1 GeV", "unit": "1", "value": 1.0, "metric": "m.a"}
+    line = ended(1, objectives=[objective | {"at": at}])
+    found = line["measured"]["m"]["metrics"]["a"]
+    found["values"] = [{"value": 1.0, "at": {"energy": f"{e} GeV"}} for e in (1, 2)]
+    assert line_of(line).endswith("m.a at energy: 1 GeV=1  m.a[energy=2 GeV]=1 mm")
+    found["values"] = [{"value": 1.0, "at": {"energy": f"{e} GeV"}} for e in range(1, 6)]
+    assert line_of(line).endswith("m.a[energy=4 GeV]=1 mm  1 more value")
 
 
 def test_a_candidate_is_one_line() -> None:

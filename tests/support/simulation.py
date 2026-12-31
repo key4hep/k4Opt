@@ -9,8 +9,7 @@ from typing import Any
 
 import pytest
 
-from k4opt import program
-from k4opt.evaluation import edm4hep
+from k4opt import edm4hep, program
 
 COLLECTION = "ECalBarrelCollection"
 HIT_TYPE = "edm4hep::SimCalorimeterHit"

@@ -7,7 +7,7 @@ runs/cell_size/
 ├── results.csv       every value, as a table
 ├── results.jsonl     one line for each candidate, with its values and their keys
 ├── results.json      all of it in one file, with the map of the study and the commands to run a candidate again, for k4Opt Studio and other programs
-├── proposals.jsonl   in a search: what the strategy proposed, in this order
+├── proposals.jsonl   in a search: what the strategy proposed, in this order; last `{"stopped": true}` once it has no more
 ├── study.json        the study as it was started: the text of its files, its event files; whether it ended
 ├── problem.json      what k4opt made of it
 ├── launch.json       the environment it was started in; it goes on in the same one
@@ -51,7 +51,7 @@ In a search, a line also has:
 
 | Key | Holds |
 | --- | --- |
-| `objectives` | The value of each objective, with its uncertainty, in the order of the study. |
+| `objectives` | The value of each objective, with its uncertainty, `metric` and the point it is `at`, in the order of the study. |
 | `violations` | How far each limit is missed, in its unit; 0 or less where it is met. First the constraints, then the limits of formulas; for a candidate that a formula excludes, only these. `null` where a formula has no value, such as the root of a negative number. |
 | `same_as` | The candidate whose values the strategy proposed again. It was not measured again, so its numbers are there. |
 | `inner` | With a search inside each candidate: the `candidate` that was the best there, which this one measures again, and the `directory` of that search. `null` if none could be used. |

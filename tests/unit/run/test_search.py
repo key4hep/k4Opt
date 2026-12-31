@@ -63,7 +63,8 @@ def outcomes(lines: list[dict[str, Any]]) -> list[str]:
 
 def proposals(root: Path, name: str = "a") -> list[dict[str, Any]]:
     text = (root / "runs" / name / "proposals.jsonl").read_text()
-    return [json.loads(line)["values"] for line in text.splitlines()]
+    found = [json.loads(line) for line in text.splitlines()]
+    return [each["values"] for each in found if "stopped" not in each]
 
 
 def test_how_a_measurement_ends_counts_where_it_decides(root: Path, run: Run) -> None:
@@ -91,6 +92,9 @@ def test_a_constraint_that_is_not_met(root: Path, run: Run) -> None:
     assert line["violations"] == [0.5, 0.5]
     [objective] = line["objectives"]
     assert objective["name"] == "hits.count at energy: 1 GeV" and objective["value"] == 1
+    assert (objective["metric"], objective["at"]["energy"]) == ("hits.count", "1 GeV")
+    head = (root / "runs/a/results.csv").read_text().partition("\n")[0]
+    assert "outcome,meets constraints,best,seconds," in head
 
 
 def test_a_detector_that_overlaps_is_not_simulated(root: Path, run: Run) -> None:
@@ -174,9 +178,10 @@ def test_a_proposal_that_was_cut_is_made_again(root: Path, run: Run) -> None:
     with path.open("a") as file:
         file.write('{"candidate": 3, "val')
     assert len(run(radius(trials=3))) == 3 and len(proposals(root)) == 3
-    path.write_text("nonsense\n")
-    code, _, err = command_again(root, radius(trials=4))
-    assert code == 1 and "proposals.jsonl:1 is damaged" in err
+    for damaged in ("nonsense", "null", "[1]", "5"):
+        path.write_text(f"{damaged}\n")
+        code, _, err = command_again(root, radius(trials=4))
+        assert code == 1 and "proposals.jsonl:1 is damaged" in err, err
 
 
 def test_several_workers(root: Path, run: Run) -> None:

@@ -75,6 +75,7 @@ class Search:
         self._ranges = ranges_of(self._level)
         self._formulas = Formulas(plan.parameters)
         self._sizes = [each.size for each in self.told.limits] + self._formulas.sizes
+        self.stopped = False  # the strategy has nothing more: the last line says so
         self.proposed = self._read()
 
     def _read(self) -> list[dict[str, Value]]:
@@ -89,7 +90,13 @@ class Search:
         *lines, rest = text.split("\n")
         for number, line in enumerate(lines, 1):
             try:
-                values = json.loads(line)["values"]
+                data = json.loads(line)
+                if not isinstance(data, dict):
+                    raise ValueError
+                if data.get("stopped") is True and number == len(lines):
+                    self.stopped = True
+                    continue
+                values = data["values"]
                 found.append({name: value_of(values[name], NOWHERE) for name in self._level})
             except (ValueError, KeyError, TypeError):
                 raise ResultsError(f"{self._path}:{number} is damaged") from None
@@ -110,7 +117,7 @@ class Search:
         decides once another candidate ended. ``ended`` are the results in the order in which they
         came, and ``running`` the numbers of those that are measured now."""
         number = len(self.proposed) + 1
-        if self.told.trials is not None and number > self.told.trials:
+        if self.stopped or (self.told.trials is not None and number > self.told.trials):
             return None
         try:
             chosen = proposed(
@@ -123,12 +130,18 @@ class Search:
                 _rng(int(digest([*self._seed, number]), 16)),
             )
         except Stop:
+            self._write({"stopped": True})
+            self.stopped = True
             return None
         if chosen is None:
             return WAIT
         if chosen in self.proposed and self.proposed.index(chosen) + 1 in running:
             return WAIT  # it is the same as one still measured: what that gives may change it
-        line = {"candidate": number, "values": {n: written(v) for n, v in chosen.items()}}
+        self._write({"candidate": number, "values": {n: written(v) for n, v in chosen.items()}})
+        self.proposed.append(chosen)
+        return chosen
+
+    def _write(self, line: Mapping[str, object]) -> None:
         try:
             with self._path.open("ab") as file:
                 file.write(compact(line).encode() + b"\n")
@@ -137,8 +150,6 @@ class Search:
         except OSError as exc:
             message = f"{self._path} cannot be written: {exc.strerror or exc}"
             raise ResultsError(message) from None
-        self.proposed.append(chosen)
-        return chosen
 
     def _numbers(self, number: int) -> dict[str, str | bool | float]:
         """The candidate ``number`` as a strategy sees it."""
@@ -187,8 +198,8 @@ class Search:
         """What the objectives are, how far each limit is missed and, for those that are, what a
         person is told, for a candidate with the entry ``value`` of each point."""
         objectives = [
-            {"name": named(each.point), "unit": each.unit}
-            | {k: v for k, v in value[each.point].items() if k in ("value", "uncertainty")}
+            {"name": named(each.point), "unit": each.unit, "metric": each.point.sample}
+            | {k: v for k, v in value[each.point].items() if k in ("at", "value", "uncertainty")}
             for each in self.told.objectives
         ]
         distances, missed = [], []

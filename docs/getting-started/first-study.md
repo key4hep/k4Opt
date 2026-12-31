@@ -66,6 +66,9 @@ After one or two minutes:
 candidate 2:  complete      cell_size=20 mm  shower.direction_error=1.269 ± 0.095 mrad  shower.cells_hit=176.3 ± 3.0
 candidate 1:  complete      cell_size=5.1 mm  shower.direction_error=0.304 ± 0.025 mrad  shower.cells_hit=369.3 ± 4.0
 candidates: 2 complete
+values:     candidate  cell_size  shower.direction_error  shower.cells_hit
+            1          5.1 mm     0.304 ± 0.025 mrad      369.3 ± 4.0
+            2          20 mm      1.269 ± 0.095 mrad      176.3 ± 3.0
 results:    runs/example/results.csv
 ```
 

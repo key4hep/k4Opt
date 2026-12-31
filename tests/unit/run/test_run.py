@@ -16,7 +16,19 @@ import pytest
 from tests.support import stack
 from tests.support.in_place import K4OPT
 from tests.support.stack import alive, eventually
-from tests.unit.run.conftest import HITS, ONE, RADIUS, SCAN, command, results, simulated, workspace
+from tests.unit.run.conftest import (
+    HEAD,
+    HITS,
+    ONE,
+    RADIUS,
+    SAMPLE,
+    SCAN,
+    TRACKER,
+    command,
+    results,
+    simulated,
+    workspace,
+)
 
 REPO = Path(__file__).parents[3]
 
@@ -52,6 +64,11 @@ def test_a_scan(root: Path, run: Run) -> None:
     with (root / "runs" / "a" / "results.csv").open() as file:
         rows = list(csv.DictReader(line for line in file if not line.startswith("#")))
     assert len(rows) >= 8 and {row["outcome"] for row in rows} == set(outcomes(lines))
+    # in a unit the study wrote: 70 keV, 1 GeV, 3 GeV, 6 GeV read best in GeV
+    by_candidate = {row["candidate"]: row["t [GeV]"] for row in rows}
+    assert [by_candidate[str(n)] for n in range(1, 5)] == ["7e-05", "1", "3", "6"]
+    assert all(float(row["seconds"]) >= 0 for row in rows)
+    assert "best" not in rows[0]  # a scan has no best and no constraints
 
 
 def test_running_again_makes_nothing_again(root: Path, run: Run) -> None:
@@ -321,8 +338,15 @@ def test_what_a_person_sees(root: Path) -> None:
     code, out, err = command("run", root / "a.yaml", "--workers", "inline")
     assert code == 0
     assert "candidates: 2 complete, 2 inconclusive, 2 invalid, 2 failed" in out
+    head = "candidate  r       t       outcome       hits.count[energy=1 GeV]  "
+    head += "hits.count[energy=2 GeV]"
+    row = "1          390 mm  70 keV  complete      1  "
+    assert f"values:     {head}\n            {row}" in out
     assert "results:    space/runs/a/results.csv" in out
     assert "Traceback" not in out + err
+    (root / "one.yaml").write_text(ONE)
+    code, out, _ = command("run", root / "one.yaml", "--workers", "inline")
+    assert code == 0 and "values:" not in out
 
 
 def test_a_study_whose_software_changed_does_not_go_on(
@@ -332,3 +356,73 @@ def test_a_study_whose_software_changed_does_not_go_on(
     monkeypatch.setenv("DD4HEP_TEST_OPTION", "1")  # compared: part of the software
     message = refused(root, ONE)
     assert "the software changed" in message and "another --output" in message
+
+
+def test_the_table_says_which_candidates_meet_the_constraints_and_are_the_best() -> None:
+    from k4opt.run.results import table
+
+    def line(number: int, outcome: str, threshold: str) -> dict[str, Any]:
+        found = {"candidate": number, "values": {"t": threshold}, "outcome": outcome, "why": ""}
+        metrics = {"count": {"unit": "1", "values": [{"value": 1.0}]}}
+        measured = {"m": {"measurement": "m", "metrics": metrics}} if number < 3 else {}
+        return found | {"measured": measured, "objectives": [], "seconds": 2.5}
+
+    lines = [
+        line(1, "complete", "50 keV"),
+        line(2, "infeasible", "2 MeV"),
+        line(3, "failed", "6 GeV"),
+    ]
+    head, *rows = table(lines, best=[1], constrained=True)
+    assert head[:6] == ["candidate", "t [MeV]", "outcome", "meets constraints", "best", "seconds"]
+    assert [row[:6] for row in rows] == [
+        [1, 0.05, "complete", True, True, 2.5],
+        [2, 2, "infeasible", False, False, 2.5],
+        [3, 6000, "failed", None, False, 2.5],
+    ]
+    head, *rows = table(lines, best=[1])  # a search without constraints
+    assert head[:5] == ["candidate", "t [MeV]", "outcome", "best", "seconds"]
+    assert rows[0][:5] == [1, 0.05, "complete", True, 2.5]
+
+
+def test_a_collection_given_as_a_list_joins_the_collections_of_the_file(root: Path) -> None:
+    # the evaluator that hosts the class reads the file of ddsim, joining what the list names
+    (root / "m.py").write_text(
+        "from k4opt import Collection, Events, Measurement, Metric, Value\n\n\n"
+        "class Count(Measurement):\n"
+        '    hits = Collection("SimTrackerHit")\n'
+        '    events = Events("simulation", hits)\n'
+        '    count = Metric("1")\n\n'
+        "    def measure(self):\n"
+        '        return {"count": Value.mean(len(event.hits) for event in self.events)}\n'
+    )
+    given = f"{{events: g, hits: [{TRACKER}, {TRACKER}]}}"
+    [line] = results(
+        root, f"{HEAD}{SAMPLE}measurements:\n  n: {{use: 'm.py:Count', with: {given}}}\n"
+    )
+    assert line["outcome"] == "complete", line["why"]
+    counts = [run["metrics"]["count"]["values"][0]["value"] for run in line["measured"].values()]
+    assert counts == [2.0, 2.0]  # one hit in each event of the file, read twice
+
+
+def test_a_curve_is_keyed_by_the_samples_the_class_holds(root: Path) -> None:
+    # the class reads each sample with its collections: the engine still finds them in the curve
+    (root / "m.py").write_text(
+        "from k4opt import Collection, Events, Measurement, Metric, Value\n\n\n"
+        "class Curve(Measurement):\n"
+        f'    c = Collection("SimTrackerHit", default="{TRACKER}")\n'
+        '    showers = Events("simulation", c, along="energy")\n'
+        '    count = Metric("1", along="energy")\n\n'
+        "    def measure(self):\n"
+        '        return {"count": {s: Value.mean(len(e.c) for e in s) for s in self.showers}}\n'
+    )
+    sample = "samples:\n  g: {particle: gamma, energy: [1 GeV, 2 GeV, 3 GeV], theta: 90 deg}\n"
+    measurement = "measurements:\n  n: {use: 'm.py:Curve', with: {showers: g}}\n"
+    [line] = results(root, HEAD + sample + measurement)
+    assert line["outcome"] == "complete", line["why"]
+    [run] = line["measured"].values()
+    found = run["metrics"]["count"]["values"]
+    assert [(each["at"]["energy"], each["value"]) for each in found] == [
+        ("1 GeV", 1.0),
+        ("2 GeV", 1.0),
+        ("3 GeV", 1.0),
+    ]

@@ -26,7 +26,7 @@ NUMBER = "1"
 UNITS: Mapping[str, tuple[str, int]] = {
     **{u: ("GeV", e) for u, e in {"eV": -9, "keV": -6, "MeV": -3, "GeV": 0, "TeV": 3}.items()},
     **{u: ("mm", e) for u, e in {"um": -3, "mm": 0, "cm": 1, "m": 3}.items()},
-    **{u: ("ns", e) for u, e in {"ps": -3, "ns": 0}.items()},
+    **{u: ("ns", e) for u, e in {"ps": -3, "ns": 0, "us": 3, "ms": 6, "s": 9}.items()},
     "deg": ("deg", 0),
     **{u: ("rad", e) for u, e in {"urad": -6, "mrad": -3, "rad": 0}.items()},
     "T": ("T", 0),

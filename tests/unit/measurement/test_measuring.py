@@ -396,3 +396,51 @@ def test_entries_are_a_count() -> None:
     assert type(Value(1, 2, np.int64(3)).entries) is int  # type: ignore[arg-type]
     with pytest.raises(TypeError):
         Value(1, 2, "many")  # type: ignore[arg-type]
+
+
+# --- events of files --------------------------------------------------------------------------
+
+
+class Matched(Measurement):
+    """Hits, and the links of reconstructed particles to the true ones."""
+
+    hits = Collection("SimCalorimeterHit")
+    links = Collection("Link<ReconstructedParticle,MCParticle>", default="RecoMCLink")
+    photons = Events("simulation", hits, links)
+    energy = Metric("GeV")
+    linked = Metric("1")
+
+    def measure(self) -> dict[str, Value]:
+        energy = [sum(h.getEnergy() for h in e.hits) for e in self.photons]
+        return {
+            "energy": Value.mean(energy),
+            "linked": Value.mean(len(e.links) for e in self.photons),
+        }
+
+
+def test_a_class_reads_its_collections_of_a_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from tests.support.simulation import COLLECTION, Event, Hit, Hits
+    from tests.support.simulation import Collection as Elements
+
+    link = "podio::Link<edm4hep::ReconstructedParticle,edm4hep::MCParticle>"
+    events = [
+        Event(**{COLLECTION: Hits([Hit(1, 2.0), Hit(2, 4.0)]), "RecoMCLink": Elements([1], link)}),
+        Event(**{COLLECTION: Hits([Hit(3, 3.0)]), "RecoMCLink": Elements([1, 2], link)}),
+    ]
+    from k4opt import edm4hep
+
+    monkeypatch.setattr(edm4hep, "_frames", lambda path: events)
+    path = tmp_path / "photons.edm4hep.root"
+    path.write_bytes(b"")
+    photons = Sample.read(path, energy="10 GeV")
+    assert len(photons) == 2 and photons.files == (path,) and photons.at("energy", "GeV") == 10
+    result = Matched(photons=photons, hits=COLLECTION)()
+    assert (result.energy.value, result.linked.value) == (4.5, 1.5)
+    with pytest.raises(TypeError, match="give the events to a class"):
+        list(photons)
+    with pytest.raises(FileNotFoundError, match="no file"):
+        Sample.read(tmp_path / "missing.edm4hep.root")
+    with pytest.raises(ValueError, match=r"not root://eos/a\.root: copy it with xrdcp"):
+        Sample.read("root://eos/a.root")

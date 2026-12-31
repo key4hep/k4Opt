@@ -11,8 +11,10 @@ import contextlib
 import csv
 import io
 import json
+import math
 import os
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections import Counter
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -99,13 +101,21 @@ class ResultsFile:
             self._file.close()
 
 
-def write_table(directory: Path, lines: Iterable[Line]) -> Path:
+def write_table(
+    directory: Path,
+    lines: Iterable[Line],
+    best: Collection[int] | None = None,
+    *,
+    constrained: bool = False,
+) -> Path:
     """Write ``results.csv``: a row for each value that was measured, with the values of the
     parameters and the coordinates of its point. A candidate that failed, or is
-    invalid, has a row that says why."""
+    invalid, has a row that says why. ``best`` are the numbers of the best candidates of a
+    search, which adds whether each is one of them and, if the search is ``constrained``, whether
+    it meets the constraints."""
     path = directory / TABLE
     text = io.StringIO()
-    csv.writer(text, lineterminator="\n").writerows(table(lines))
+    csv.writer(text, lineterminator="\n").writerows(table(lines, best, constrained=constrained))
     try:
         replace(path, text.getvalue())
     except OSError as exc:
@@ -113,7 +123,9 @@ def write_table(directory: Path, lines: Iterable[Line]) -> Path:
     return path
 
 
-def table(lines: Iterable[Line]) -> Iterator[Sequence[object]]:
+def table(
+    lines: Iterable[Line], best: Collection[int] | None = None, *, constrained: bool = False
+) -> Iterator[Sequence[object]]:
     """The rows of :func:`write_table`, the first with the names of the columns."""
     rows = [(line, *each) for line in lines for each in _entries(line)]
     parameters = dict.fromkeys(name for line, *_ in rows for name in line["values"])
@@ -130,6 +142,9 @@ def table(lines: Iterable[Line]) -> Iterator[Sequence[object]]:
         "candidate",
         *(title for column in values for title in column.titles),
         "outcome",
+        *(("meets constraints",) if best is not None and constrained else ()),
+        *(("best",) if best is not None else ()),
+        "seconds",
         "measurement",
         *(title for column in places for title in column.titles),
         "metric",
@@ -144,6 +159,8 @@ def table(lines: Iterable[Line]) -> Iterator[Sequence[object]]:
             line["candidate"],
             *(cell for column in values for cell in column.cells(i)),
             line["outcome"],
+            *(() if best is None else _judged(line, best, constrained)),
+            line.get("seconds"),
             name,
             *(cell for column in places for cell in column.cells(i)),
             metric,
@@ -153,6 +170,14 @@ def table(lines: Iterable[Line]) -> Iterator[Sequence[object]]:
             entry.get("entries"),
             entry.get("why") or (None if metric else line.get("why")),
         ]
+
+
+def _judged(line: Line, best: Collection[int], constrained: bool) -> tuple[bool | None, ...]:
+    """If ``constrained``, whether the candidate of ``line`` meets the constraints of its search,
+    unknown where not all was measured; then whether it is one of the best."""
+    meets = {"complete": True, "infeasible": False}.get(line["outcome"])
+    chosen = line["candidate"] in best and "same_as" not in line
+    return (meets, chosen) if constrained else (chosen,)
 
 
 def _entries(line: Line) -> Iterator[tuple[str | None, str | None, str | None, dict[str, Any]]]:
@@ -178,7 +203,7 @@ class _Column:
         self._ranges = any(isinstance(each, Interval) for each in there)
         self.titles: tuple[str, ...]
         if len(numbers) == len(ends) and len({each.unit for each in numbers}) == 1:
-            unit = numbers[0].written
+            unit = _readable(numbers)
             named = "" if unit == NUMBER else f" [{unit}]"
             names = (f"{name} min", f"{name} max") if self._ranges else (name,)
             self.titles = tuple(f"{each}{named}" for each in names)
@@ -194,6 +219,18 @@ class _Column:
 
     def cells(self, row: int) -> tuple[object, ...]:
         return self._cells[row]
+
+
+def _readable(numbers: Sequence[Quantity]) -> str:
+    """Of the units that ``numbers``, all of one kind, were written in, the one in which they read
+    best: the one that keeps most of them nearest to 1 to 1000."""
+    written = Counter(each.written for each in numbers)
+
+    def apart(unit: str) -> float:  # how far, in powers of ten, they are outside 1 to 1000
+        found = (abs(each.to(unit)) for each in numbers if each.value)
+        return math.fsum(max(-math.log10(x), math.log10(x) - 3, 0) for x in found)
+
+    return min(written, key=lambda unit: (round(apart(unit), 9), -written[unit]))
 
 
 def _value(given: object) -> Value | str:

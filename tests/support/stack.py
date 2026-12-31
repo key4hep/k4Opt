@@ -1,7 +1,7 @@
 """A fake Key4hep stack for tests whose tasks run in worker processes: a ``ddsim`` script and a
 ``podio`` package (``fake_stack/``), which the workers find as the real ones, on ``PATH`` and
 the coordinator's ``sys.path``. The coordinator itself reads the same files through a patched
-:func:`k4opt.evaluation.edm4hep._frames`, so the real ``podio`` it may import stays untouched."""
+:func:`k4opt.edm4hep._frames`, so the real ``podio`` it may import stays untouched."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from k4opt.evaluation import edm4hep
+from k4opt import edm4hep
 
 FAKE_STACK = Path(__file__).with_name("fake_stack")
 

@@ -131,7 +131,7 @@ have `at: every`: each of the values has to meet it.
 | --- | --- |
 | Energy, momentum, mass | `eV`, `keV`, `MeV`, `GeV`, `TeV` |
 | Length | `um`, `mm`, `cm`, `m` |
-| Time | `ps`, `ns` |
+| Time | `ps`, `ns`, `us`, `ms`, `s` |
 | Angle | `deg`, `rad`, `mrad`, `urad` |
 | Magnetic field | `T` |
 | Cross-section | `fb`, `pb`, `nb`, `ub`, `mb`, `b` |

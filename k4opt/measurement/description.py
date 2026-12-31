@@ -72,8 +72,17 @@ def _input(name: str, each: Input[object], lead: str | None) -> Json:
 
 
 def _setting(each: SettingPart) -> Json:
-    entry = _filled({"type": _type(each.type), "unit": each.unit, "text": each.text})
-    for key, value in (("default", each.default), ("min", each.min), ("max", each.max)):
+    entry = _filled(
+        {
+            "type": _type(each.type),
+            "unit": each.unit,
+            "text": each.text,
+            "choices": _plain(each.choices) if each.choices else None,
+            "optional": each.optional,
+        }
+    )
+    for key in ("default", "min", "max", "above", "below"):
+        value = getattr(each, key)
         if value is not NEEDED and value is not None:
             entry[key] = _plain(value)
     return entry

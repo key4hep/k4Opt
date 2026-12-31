@@ -11,15 +11,14 @@ is also what a measurement of results reads.
 from __future__ import annotations
 
 import copyreg
-import itertools
 import json
 import traceback
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping
 from functools import cache
 from pathlib import Path
-from typing import Any, cast, overload
+from typing import Any, cast
 
-from k4opt.evaluation import edm4hep
+from k4opt import edm4hep
 from k4opt.evaluation.base import Evaluator
 from k4opt.evaluation.errors import CandidateRejected, EvaluationFailed, EvaluationInvalid
 from k4opt.evaluation.inputs import Events, Geometry, Results
@@ -35,56 +34,6 @@ RESULT = "result"
 """The artifact that holds what was measured."""
 
 _INPUT = "in_{}"  # so that an input may have any name, such as events or seed
-
-
-class _Joined(list[Any]):
-    """The elements of several collections of one event, which are kept as long as this is."""
-
-    def __init__(self, parts: Sequence[Sequence[Any]]) -> None:
-        super().__init__(itertools.chain.from_iterable(parts))
-        self.parts = parts
-
-
-class _FileEvents(Sequence[edm4hep.Event]):
-    """The events of ``files``, read each time they are gone through. ``collections`` maps each
-    attribute of an event to the collections it joins, and their type."""
-
-    def __init__(
-        self, files: Sequence[Path], collections: Mapping[str, tuple[list[str], str]]
-    ) -> None:
-        self._files, self._collections = files, collections
-        self._count: int | None = None
-
-    def __iter__(self) -> Iterator[edm4hep.Event]:
-        wanted = {
-            f"{key}/{i}": (name, kind)
-            for key, (names, kind) in self._collections.items()
-            for i, name in enumerate(names)
-        }
-        for path in self._files:
-            for event in edm4hep.read_events(path, wanted):
-                found = {}
-                for key, (names, _) in self._collections.items():
-                    parts = [event._collections[f"{key}/{i}"] for i in range(len(names))]
-                    found[key] = parts[0] if len(parts) == 1 else _Joined(parts)
-                yield edm4hep.Event(**found)
-
-    def __len__(self) -> int:
-        if self._count is None:
-            self._count = sum(map(edm4hep.count_events, self._files))
-        return self._count
-
-    @overload
-    def __getitem__(self, index: int) -> edm4hep.Event: ...
-    @overload
-    def __getitem__(self, index: slice) -> list[edm4hep.Event]: ...
-    def __getitem__(self, index: int | slice) -> Any:
-        places = range(len(self))[index]
-        if isinstance(places, range):
-            if places.step < 0:
-                return list(self)[index]
-            return list(itertools.islice(self, places.start, places.stop, places.step))
-        return next(itertools.islice(self, places, None))
 
 
 class _Made(type):
@@ -188,14 +137,9 @@ class Hosted(Evaluator, metaclass=_Made):
             unit = each.unit if isinstance(each, ResultsOf) else None
             values: list[Any] = []
             for point in points:
-                if isinstance(each, EventsOf):
+                if isinstance(each, EventsOf):  # the class says which collections it reads
                     there = [files[name, point["of"]]] if files else []
-                    collections = {
-                        key: (_listed(given.get(key, part.default)), part.type)
-                        for key, part in declared.collections.items()
-                        if key in each.collections
-                    }
-                    events = _FileEvents(there, collections)
+                    events = edm4hep.FileEvents(there)
                     values.append(sample_of(point["sample"], point["at"], events, there))
                 else:
                     if each.along == "sample":  # these tell equal values apart
@@ -206,10 +150,6 @@ class Hosted(Evaluator, metaclass=_Made):
         for name in declared.geometry:
             given[name] = getattr(self, _INPUT.format(name))
         return given
-
-
-def _listed(names: object) -> list[str]:
-    return [str(name) for name in names] if isinstance(names, list) else [str(names)]
 
 
 def _plain(value: Value) -> dict[str, Any]:

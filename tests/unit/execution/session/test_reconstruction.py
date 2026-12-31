@@ -13,7 +13,8 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt.evaluation import EvaluationContractError, edm4hep
+from k4opt import edm4hep
+from k4opt.evaluation import EvaluationContractError
 from k4opt.execution import EvaluationSession, ProvenanceError, Rejected, RunError
 from k4opt.k4run import properties
 from k4opt.problem import Statistics

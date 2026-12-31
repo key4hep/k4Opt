@@ -19,6 +19,14 @@ Typical use::
             return {"answer": 42}  # no inputs: nothing runs first
 """
 
+from k4opt.edm4hep import (
+    Event,
+    available_collections,
+    collection_types,
+    count_events,
+    ends_empty,
+    read_events,
+)
 from k4opt.evaluation.base import Evaluator
 from k4opt.evaluation.declaration import (
     Declaration,
@@ -30,14 +38,6 @@ from k4opt.evaluation.declaration import (
     declared_roles,
     declared_stage,
     metric_units,
-)
-from k4opt.evaluation.edm4hep import (
-    Event,
-    available_collections,
-    collection_types,
-    count_events,
-    ends_empty,
-    read_events,
 )
 from k4opt.evaluation.errors import (
     CandidateRejected,

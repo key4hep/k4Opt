@@ -28,7 +28,14 @@ from k4opt.run.candidates import CANDIDATES, CONFIRM, INSIDE
 from k4opt.run.compare import as_data, compared, line_of, told
 from k4opt.run.describe import described, offered, offers
 from k4opt.run.files import ignored, named
-from k4opt.run.progress import Progress, confirmed_of, told_of
+from k4opt.run.progress import (
+    Progress,
+    confirmed_of,
+    tabled,
+    told_of,
+    told_table,
+    values_table,
+)
 from k4opt.run.publish import Files, publish
 from k4opt.run.results import OUTCOMES, TABLE, Line, read_results
 from k4opt.run.running import Told, finished
@@ -431,6 +438,11 @@ def _ended(
             print(f"{' ' * 12}on new events; {CONFIRM}/results.csv has all values", file=out)
     table, here = output / TABLE, _here()
     where = table.relative_to(here) if table.is_relative_to(here) else table
+    if best is None and tabled(lines):  # a scan
+        rows = told_table(values_table(lines), TABLE)
+        print(f"{style.dim('values:')}     {rows[0]}", file=out)
+        for row in rows[1:]:
+            print(f"{' ' * 12}{row}", file=out)
     print(f"{style.dim('results:')}    {printable(where)}", file=out)
 
 

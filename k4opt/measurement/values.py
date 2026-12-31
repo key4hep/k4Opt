@@ -10,6 +10,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Self, cast
 
+from k4opt.edm4hep import FileEvents
 from k4opt.study.errors import Place, StudyError
 from k4opt.study.reading import List, Map, Raw
 from k4opt.study.samples import MASSES, Coordinate, Point
@@ -154,7 +155,7 @@ class Sample(_Located):
     ``files`` holds the files of exactly these events, for a class that opens them itself.
     """
 
-    __slots__ = ("_events", "_values", "files", "name")
+    __slots__ = ("_events", "_of", "_values", "files", "name")
 
     def __init__(
         self,
@@ -169,6 +170,26 @@ class Sample(_Located):
         self.files = tuple(map(Path, [files] if isinstance(files, str | Path) else files))
         self._events = events if isinstance(events, Sequence) else list(events)
         self._values = _axes_of(values)
+        self._of: Sample | None = None  # the sample it reads with a class's collections
+
+    @classmethod
+    def read(
+        cls, files: str | Path | Sequence[str | Path], name: str = "sample", **values: object
+    ) -> Sample:
+        """The events of EDM4hep ``files``, which a class reads with its own collections::
+
+        Hits(photons=Sample.read("photons.edm4hep.root", energy="10 GeV"), hits="ECal")()
+        """
+        given = [files] if isinstance(files, str | Path) else files
+        if remote := next((each for each in given if "://" in str(each)), None):
+            raise ValueError(f"Sample.read takes paths, not {remote}: copy it with xrdcp")
+        paths = [Path(each) for each in given]
+        for path in paths:
+            if not path.is_file():
+                raise FileNotFoundError(f"no file {path}")
+        sample = cls(FileEvents(paths), name, paths)
+        sample._values = _axes_of(values)
+        return sample
 
     def __iter__(self) -> Iterator[Any]:
         return iter(self._events)
@@ -179,8 +200,30 @@ class Sample(_Located):
     def __repr__(self) -> str:
         return f"<{self.name}: {len(self)} events>"
 
+    def __eq__(self, other: object) -> bool:  # a curve may be keyed by either
+        return isinstance(other, Sample) and _first(self) is _first(other)
+
+    def __hash__(self) -> int:
+        return object.__hash__(_first(self))
+
     def _axes(self) -> tuple[tuple[str, Coordinate], ...]:
         return self._values
+
+
+def reading(sample: Sample, collections: Mapping[str, tuple[list[str], str]]) -> Sample:
+    """``sample``, whose events of files are read with ``collections``: by attribute, the names of
+    the collections and their type. A sample of other events stays as it is. The sample read is
+    equal to ``sample``, so that the engine finds the entries of a curve the class keys by it."""
+    if not isinstance(sample._events, FileEvents):
+        return sample
+    found = Sample(sample._events.reading(collections), sample.name, sample.files)
+    found._values, found._of = sample._values, _first(sample)
+    return found
+
+
+def _first(sample: Sample) -> Sample:
+    """The sample that ``sample`` reads with a class's collections, or itself."""
+    return sample if sample._of is None else sample._of
 
 
 def sample_of(

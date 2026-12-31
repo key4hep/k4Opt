@@ -10,13 +10,13 @@ from typing import Any
 
 import pytest
 
+from k4opt import edm4hep
 from k4opt.evaluation import (
     EvaluationFailed,
     ReaderUnavailable,
     available_collections,
     collection_types,
     count_events,
-    edm4hep,
     read_events,
 )
 from k4opt.event_files import type_name

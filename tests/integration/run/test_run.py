@@ -69,7 +69,7 @@ def cells(workspace: Path) -> tuple[Path, list[dict[str, Any]]]:
 def test_each_candidate_is_simulated_in_its_own_detector_with_the_same_photons(
     cells: tuple[Path, list[dict[str, Any]]],
 ) -> None:
-    from k4opt.evaluation.edm4hep import read_events
+    from k4opt.edm4hep import read_events
 
     output, lines = cells
     photons, cell_counts = [], []

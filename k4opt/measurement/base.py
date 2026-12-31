@@ -24,7 +24,7 @@ from k4opt.measurement.declarations import (
     SettingPart,
 )
 from k4opt.measurement.errors import InconclusiveError, InvalidError
-from k4opt.measurement.values import NOWHERE, Sample, Value, raw_of
+from k4opt.measurement.values import NOWHERE, Sample, Value, raw_of, reading
 from k4opt.study.errors import StudyError
 from k4opt.study.schema import near
 
@@ -183,6 +183,21 @@ def _read(
             raise TypeError(f"{name} is a ClassVar, so it is no setting")
     for name, value in own.items():
         before = parts.get(name)
+        if value is NEEDED and _other_kind(before):  # an annotation alone over a part types it
+            continue
+        # an annotation over a metric or a collection in one class only types it
+        setting = not _other_kind(value) and (name in typed or isinstance(value, SettingPart))
+        other = value if isinstance(before, SettingPart) else before if setting else None
+        if isinstance(other, Collection) and isinstance(value, str | list):
+            raise TypeError(
+                f"{name} is a collection: to give its name, write {name} = {value!r} without a type"
+            )
+        if _other_kind(other):
+            assert isinstance(other, Part)
+            raise TypeError(
+                f"{name} is a setting and {_kind_text(other)}, which share the attributes of the "
+                "class: give one of them another name"
+            )
         if isinstance(value, Part) and not isinstance(value, SettingPart):
             parts[name] = _resolved(value.named(name), names)
         elif name in typed or (
@@ -196,6 +211,17 @@ def _read(
             parts[name].default = value  # type: ignore[attr-defined]
         else:
             parts.pop(name, None)  # a method in its place
+
+
+def _other_kind(part: object) -> bool:
+    """Whether ``part`` is declared, and no setting."""
+    return isinstance(part, Part) and not isinstance(part, SettingPart)
+
+
+def _kind_text(part: Part) -> str:
+    kinds = {Metric: "a metric", Collection: "a collection", Input: "an input"}
+    found = (text for kind, text in kinds.items() if isinstance(part, kind))
+    return next(found, "a file" if isinstance(part, Artifact) else "the geometry")
 
 
 def _is_value(name: str, value: object, annotations: Mapping[str, object]) -> bool:
@@ -236,7 +262,7 @@ def _resolved(part: Part, names: Mapping[int, str]) -> Part:
 def _setting(name: str, value: object, before: Part | None) -> SettingPart:
     """The setting that ``name: type = value`` declares; what it does not say it keeps from the
     setting it replaces."""
-    part = value if isinstance(value, SettingPart) else SettingPart(None, "", value, None, None)
+    part = value if isinstance(value, SettingPart) else SettingPart(None, "", value)
     part = part.named(name)
     return part.over(before) if isinstance(before, SettingPart) else part
 
@@ -293,6 +319,7 @@ class Measurement(
         declared = type(self).k4opt
         takes = {**declared.taken, **declared.geometry}
         configure(self, takes, given)
+        _read_files(self)
         along = {metric.along for metric in declared.metrics.values()}
         along |= {name for name, each in declared.inputs.items() if each.along}
         self.__lists = {name: list(getattr(self, name)) for name in takes if name in along}
@@ -415,12 +442,33 @@ def configure(made: Configured, takes: Mapping[str, Part], given: Mapping[str, A
     for name, part in takes.items():
         default = getattr(part, "default", None)
         value = given.get(name, default)
-        if name not in given and (default is None or default is NEEDED):
+        needed = default is NEEDED or (default is None and not getattr(part, "optional", False))
+        if name not in given and needed:
             raise TypeError(f"{cls.__name__} needs {name}")
         try:
             vars(made)[name] = _given(part, value)
         except (TypeError, StudyError) as exc:
             raise TypeError(f"{cls.__name__}: {_about(name, exc)}") from None
+
+
+def _read_files(made: Measurement) -> None:
+    """Let the samples of files that ``made`` is given read the collections it names."""
+    declared = type(made).k4opt
+    for name, part in declared.inputs.items():
+        if not isinstance(part, Events):
+            continue
+        collections = {}
+        for key in part.collections:
+            names = vars(made)[key]
+            collections[key] = (
+                names if isinstance(names, list) else [names],
+                declared.collections[key].type,
+            )
+        given = vars(made)[name]
+        if isinstance(given, list):
+            vars(made)[name] = [reading(each, collections) for each in given]
+        else:
+            vars(made)[name] = reading(given, collections)
 
 
 def _missing(made: Measurement) -> str:

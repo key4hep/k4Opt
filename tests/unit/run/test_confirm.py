@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import itertools
 import json
 from collections.abc import Callable
@@ -75,6 +76,14 @@ def test_the_best_is_measured_again_on_new_events(root: Path, run: Run) -> None:
     assert best["objectives"][0]["value"] < -1  # the best of 20 was lucky
     assert abs(again["objectives"][0]["value"]) < 3  # and is not on new events
     assert simulations(root) == 2  # the search shares one, the confirmation has its own
+    with (root / "runs/a/results.csv").open() as file:
+        rows = {row["candidate"]: row for row in csv.DictReader(file)}
+    assert {number for number, row in rows.items() if row["best"] == "True"} == {
+        str(best["candidate"])
+    }
+    assert "meets constraints" not in rows[str(best["candidate"])]  # the search has none
+    with (root / "runs/a/confirm/results.csv").open() as file:
+        assert "best" not in next(csv.DictReader(file))  # no verdict on new events
     code, _, _ = command("run", root / "a.yaml", "--workers", "inline")
     assert code == 0 and simulations(root) == 2 and len(confirmed(root)) == 1
 

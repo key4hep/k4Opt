@@ -6,10 +6,10 @@ The results of `studies/cell_size.yaml` are in `runs/cell_size/`, or where `--ou
 with one row for each value, for a spreadsheet or for pandas:
 
 ```text
-candidate,cell_size [mm],outcome,measurement,particle,energy [GeV],...,metric,value,uncertainty,unit,entries,why
-1,2.5,complete,shower,gamma,10,...,direction_error,0.3466,0.0062,mrad,915,
-1,2.5,complete,shower,gamma,10,...,cells_hit,543.69,1.07,1,915,
-2,5.1,complete,shower,gamma,10,...,direction_error,0.3612,0.0063,mrad,915,
+candidate,cell_size [mm],outcome,seconds,measurement,particle,energy [GeV],...,metric,value,uncertainty,unit,entries,why
+1,2.5,complete,...,shower,gamma,10,...,direction_error,0.3466,0.0062,mrad,915,
+1,2.5,complete,...,shower,gamma,10,...,cells_hit,543.69,1.07,1,915,
+2,5.1,complete,...,shower,gamma,10,...,direction_error,0.3612,0.0063,mrad,915,
 ```
 
 <small>Some columns are left out here, and the numbers are shortened.</small>
@@ -25,8 +25,10 @@ errors.plot(x="cell_size [mm]", y="value", yerr="uncertainty", marker="o")
 | Column | Holds |
 | --- | --- |
 | `candidate` | The number of the candidate. Its files are in `candidates/`. |
-| the parameters | Their values, with the unit in the title. |
+| the parameters | Their values, with the unit in the title: of those the study wrote, the one in which the numbers read best. |
 | `outcome` | How the candidate ended. |
+| `meets constraints`, `best` | In a search, after `outcome`: whether the candidate meets all constraints (empty if that is not known; only if the search has constraints), and whether it is one of the best. |
+| `seconds` | How long the candidate took. |
 | `measurement`, `metric` | What was measured. |
 | the axes | Energy, angle and so on, where the value was measured; `at energy` if a parameter is called `energy`. |
 | `value`, `uncertainty`, `unit` | The value and one standard deviation. |
@@ -120,8 +122,12 @@ k4opt show runs/fewest_channels:N shows one of the candidates
 ```
 
 `to finish` counts the candidates and confirmations that are still missing; the same `k4opt run` goes on with them. A
-search without `trials` ends when its strategy has nothing more to propose, so how many are left is not known. Failed
-candidates are listed with their numbers, and `running` says which process works on the study now.
+search without `trials` ends when its strategy has nothing more to propose; until then how many are left is not known.
+Failed candidates are listed with their numbers, and `running` says which process works on the study now.
+
+For a scan, `values` lists the candidates with their values and what was measured, as `k4opt run` does at the end.
+A metric with up to three values has a column for each, named by where it was measured; one with more says how many it
+has. The first 20 candidates are listed; `results.csv` has all.
 
 `k4opt show runs/fewest_channels:17` shows one candidate:
 

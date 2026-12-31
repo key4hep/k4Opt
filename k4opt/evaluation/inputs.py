@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, cast, overload
 
-from k4opt.evaluation.edm4hep import Event, read_events
+from k4opt.edm4hep import Event, read_events
 from k4opt.evaluation.errors import (
     EvaluationContractError,
     EvaluationFailed,

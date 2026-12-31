@@ -18,7 +18,15 @@ from k4opt.errors import ConfigError
 from k4opt.run.candidates import CONFIRM, INSIDE, SELECTED
 from k4opt.run.compare import named_line
 from k4opt.run.lock import LOCK_NAME, alive
-from k4opt.run.progress import confirmed_of, gist, told_of, with_unit
+from k4opt.run.progress import (
+    confirmed_of,
+    gist,
+    tabled,
+    told_of,
+    told_table,
+    values_table,
+    with_unit,
+)
 from k4opt.run.results import OUTCOMES, RESULTS, TABLE, Line, ResultsError, read_results
 from k4opt.run.search import PROPOSALS, best_of, to_confirm
 from k4opt.run.study import STUDY
@@ -38,12 +46,14 @@ def study_shown(directory: Path) -> dict[str, Any]:
     study = _study(directory)
     search: Mapping[str, Any] | None = study["search"]
     lines = _lines(directory)
-    ended = list(lines.values())
+    ended = [lines[number] for number in sorted(lines)]  # --repeat-failed writes one at the end
     document = study["document"]
     planned = study.get("candidates") if search is None else search.get("trials")
     left = None if planned is None else max(planned - len(ended), 0)
-    if search is not None and planned is None and _selected(directory):  # the search ended
-        left = max(_proposed(directory) - len(ended), 0)
+    if search is not None:
+        proposed, stopped = _proposed(directory)
+        if stopped or _selected(directory):  # the strategy has nothing more
+            planned, left = proposed, max(proposed - len(ended), 0)
     confirmed = _lines(directory / CONFIRM) if search else {}
     found: dict[str, Any] = {
         "study": Path(study["study"]).stem,
@@ -63,6 +73,7 @@ def study_shown(directory: Path) -> dict[str, Any]:
             },
         },
         "best": None,
+        "values": values_table(ended) if search is None and tabled(ended) else None,
         "confirmed": None,
         "to_finish": {
             "candidates": left,
@@ -183,14 +194,16 @@ def _selected(directory: Path) -> list[int]:
         raise ConfigError(f"{directory / CONFIRM / SELECTED} cannot be read: {exc}") from None
 
 
-def _proposed(directory: Path) -> int:
-    """How many candidates the strategy proposed."""
+def _proposed(directory: Path) -> tuple[int, bool]:
+    """How many candidates the strategy proposed, and whether it has nothing more."""
     try:
-        return len((directory / PROPOSALS).read_text(encoding="utf-8").splitlines())
+        *lines, _ = (directory / PROPOSALS).read_text(encoding="utf-8").split("\n")  # whole lines
+        stopped = bool(lines) and json.loads(lines[-1]).get("stopped") is True
     except FileNotFoundError:
-        return 0
-    except OSError as exc:
+        return 0, False
+    except (OSError, ValueError, AttributeError) as exc:
         raise ConfigError(f"{directory / PROPOSALS} cannot be read: {exc}") from None
+    return len(lines) - stopped, stopped
 
 
 def _running(directory: Path) -> dict[str, Any] | None:
@@ -306,6 +319,8 @@ def told_study(found: Mapping[str, Any], place: str, *, color: bool = False) -> 
     lines = {each["candidate"]: each for each in found["best"] or ()}
     if found["best"] is not None:
         add("best", *_best(found, lines))
+    if found["values"] and found["values"]["rows"]:
+        add("values", *told_table(found["values"], TABLE))
     if found["confirmed"]:
         add("again", *(confirmed_of(_whole(each)) for each in found["confirmed"]))
     add("to finish", _to_finish(found))

@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt import program
+from k4opt import edm4hep, program
 from k4opt.errors import K4OptError
 from k4opt.evaluation import (
     EvaluationContractError,
@@ -26,7 +26,6 @@ from k4opt.evaluation import (
     RoleInput,
     Setting,
     Value,
-    edm4hep,
     load_evaluator,
 )
 from k4opt.evaluation.inputs import Input

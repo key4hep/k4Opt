@@ -12,7 +12,7 @@ from typing import Any, ClassVar
 
 import pytest
 
-from k4opt import program
+from k4opt import edm4hep, program
 from k4opt.ddsim import DdsimError
 from k4opt.evaluation import (
     EvaluationContractError,
@@ -27,7 +27,6 @@ from k4opt.evaluation import (
     Returned,
     Status,
     Verdict,
-    edm4hep,
 )
 from k4opt.execution import _stages as stages_module
 from k4opt.execution._binding import _bind

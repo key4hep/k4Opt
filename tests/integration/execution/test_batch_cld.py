@@ -95,7 +95,7 @@ def summary(output: Path, line: dict[str, Any]) -> dict[str, Any]:
 def hits(output: Path, line: dict[str, Any]) -> list[list[Any]]:
     """The cells hit and their energies, for each event: the files themselves also say when they
     were written."""
-    from k4opt.evaluation.edm4hep import read_events
+    from k4opt.edm4hep import read_events
 
     file = output / line["events"]["photons/simulation"]
     events = read_events(file, {"hits": ("ECalBarrelCollection", "SimCalorimeterHit")})

@@ -174,6 +174,16 @@ def test_energy_sum():
     assert result.energy.value == 5
 ```
 
+To try it on a file that `ddsim` or a reconstruction wrote, read the file. The class takes the collections it needs,
+by the names you give, as in a study (this needs the Key4hep stack):
+
+```python
+photons = Sample.read("photons.edm4hep.root", energy="10 GeV")
+print(EnergySum(photons=photons, hits="ECalBarrelCollection")().energy)
+```
+
+Give a path, not a `root://` URL; copy such a file with `xrdcp` first.
+
 ## Helper files
 
 A class can import other Python files beside its own: `import fits` finds `measurements/fits.py`. They are recorded

@@ -36,6 +36,11 @@ candidate 3:  complete      cell_size=10 mm  shower.direction_error=0.4265 ± 0.
 candidate 4:  complete      cell_size=20 mm  shower.direction_error=1.138 ± 0.020 mrad  shower.cells_hit=172.54 ± 0.44
 candidate 1:  complete      cell_size=2.5 mm  shower.direction_error=0.3466 ± 0.0062 mrad  shower.cells_hit=543.7 ± 1.1
 candidates: 4 complete
+values:     candidate  cell_size  shower.direction_error  shower.cells_hit
+            1          2.5 mm     0.3466 ± 0.0062 mrad    543.7 ± 1.1
+            2          5.1 mm     0.3612 ± 0.0063 mrad    369.56 ± 0.79
+            3          10 mm      0.4265 ± 0.0073 mrad    254.58 ± 0.59
+            4          20 mm      1.138 ± 0.020 mrad      172.54 ± 0.44
 results:    runs/cell_size/results.csv
 ```
 

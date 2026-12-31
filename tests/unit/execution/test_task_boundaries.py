@@ -666,7 +666,7 @@ def test_an_evaluator_whose_reader_cannot_be_loaded_is_lost_never_failed(
     def unavailable(path: Path) -> Any:
         raise ReaderUnavailable("podio is not available (is the Key4hep environment set up?)")
 
-    from k4opt.evaluation import edm4hep
+    from k4opt import edm4hep
 
     with EvaluationSession.open(
         problem, classes_of(problem), judgings=[GAMMA_CELLS], observe="none"
@@ -714,7 +714,7 @@ def reading(
     stack.install(monkeypatch)
     probe(monkeypatch)
     problem = write_problem(tmp_path / "probe.yaml", doc, ("p",))
-    from k4opt.evaluation import edm4hep
+    from k4opt import edm4hep
 
     with EvaluationSession.open(
         problem, classes_of(problem), judgings=[GAMMA_CELLS], observe="none"

@@ -73,8 +73,13 @@ def _inputs(inputs: Mapping[str, Any]) -> Iterator[_Row]:
 def _settings(settings: Mapping[str, Any]) -> Iterator[_Row]:
     for name, each in settings.items():
         what = each["type"] + (f" in {each['unit']}" if each.get("unit", "1") != "1" else "")
-        said = [f"{key} {_text(each[key])}" for key in ("default", "min", "max") if key in each]
-        if "default" not in each:
+        if "choices" in each:
+            what += f", one of {', '.join(map(_text, each['choices']))}"
+        keys = ("default", "min", "max", "above", "below")
+        said = [f"{key} {_text(each[key])}" for key in keys if key in each]
+        if each.get("optional"):
+            said.insert(0, "may be left out")
+        elif "default" not in each:
             said.insert(0, "needed")
         text = each.get("text", "")
         yield name, ", ".join((what, *said)), text

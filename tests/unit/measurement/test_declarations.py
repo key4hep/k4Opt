@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import ClassVar, Literal
 
 import numpy as np
 import pytest
@@ -312,7 +312,7 @@ H = Collection("SimCalorimeterHit")
             lambda: {"__annotations__": {"cut": float}, "cut": Setting(min=2, max=1)},
             "min 2 is above max 1",
         ),
-        (lambda: {"__annotations__": {"cut": str}, "cut": Setting(min=2)}, "which has no min"),
+        (lambda: {"__annotations__": {"cut": str}, "cut": Setting(min=2)}, "which has no limits"),
     ],
 )
 def test_a_class_that_cannot_work_is_refused_when_python_reads_it(body, words: str) -> None:  # type: ignore[no-untyped-def]
@@ -441,3 +441,134 @@ def test_a_sample_takes_one_file_and_no_text_as_events() -> None:
     assert [str(path) for path in Sample(files="toy.root").files] == ["toy.root"]
     with pytest.raises(TypeError, match=r"a file is files='toy.root'"):
         Sample("toy.root")
+
+
+def test_a_setting_may_be_one_of_some_values_or_left_out() -> None:
+    class Picked(Measurement):
+        method: Literal["fit", "count"] = Setting(text="how the peak is found", default="fit")
+        layers: Literal[20, 40] = 40
+        window: float | None = Setting("ns")
+        note: str | None = "none"
+        value = Metric("1")
+
+    made = Picked(method="count", window="2 us")
+    assert (made.method, made.layers, made.window, made.note) == ("count", 40, 2000.0, "none")
+    assert Picked().window is None
+    assert Picked(window=None, note=None).note is None
+    with pytest.raises(TypeError, match="method is one of 'fit', 'count', got fast"):
+        Picked(method="fast")
+    with pytest.raises(TypeError, match="layers is one of 20, 40, got 30"):
+        Picked(layers=30)
+    found = describe(Picked)["settings"]
+    assert found["method"] == {  # type: ignore[index]
+        "type": "str",
+        "unit": "1",
+        "text": "how the peak is found",
+        "choices": ("fit", "count"),
+        "default": "fit",
+    }
+    assert found["window"] == {"type": "float", "unit": "ns", "optional": True}  # type: ignore[index]
+    described = described_text(Picked)
+    assert "str, one of fit, count, default fit" in described
+    assert "float in ns, may be left out" in described
+
+
+def test_a_limit_may_leave_out_the_value_itself() -> None:
+    class Positive(Measurement):
+        width: float = Setting("mm", above=0, below="1 m")
+        value = Metric("1")
+
+    assert Positive(width="1 um").width == 0.001
+    for given, words in (("0 mm", "width must be above 0, got 0 mm"), ("1 m", "below 1 m")):
+        with pytest.raises(TypeError, match=words):
+            Positive(width=given)
+    assert describe(Positive)["settings"]["width"]["above"] == 0  # type: ignore[index]
+    assert "above 0, below 1 m" in described_text(Positive)
+
+
+def test_a_subclass_may_swap_a_limit_for_one_that_leaves_out_the_value() -> None:
+    class Parent(Measurement):
+        width: float = Setting("mm", min=0, max="1 m")
+        value = Metric("1")
+
+    class Child(Parent):
+        width: float = Setting(above=0, below="2 m")
+
+    width = Child.k4opt.settings["width"]
+    assert (width.min, width.above, width.max, width.below) == (None, 0, None, "2 m")
+    with pytest.raises(TypeError, match="give min or above, not both"):
+
+        class Both(Parent):
+            width: float = Setting(min=1, above=0)
+
+
+def described_text(cls: type[Measurement]) -> str:
+    from k4opt.run.describe import described
+
+    return described(describe(cls))
+
+
+@pytest.mark.parametrize(
+    ("body", "words"),
+    [
+        (
+            lambda: {"__annotations__": {"cut": float}, "cut": Setting(min=0, above=0)},
+            "min or above",
+        ),
+        (lambda: {"__annotations__": {"cut": float}, "cut": Setting(above=1, below=1)}, "no value"),
+        (lambda: {"__annotations__": {"cut": Literal["a", 1]}}, "of one type"),
+        (lambda: {"__annotations__": {"cut": Literal[1, 2]}, "cut": Setting("mm")}, "no unit"),
+        (lambda: {"__annotations__": {"cut": list[Literal[1, 2]]}}, r"\(not in a list\)"),
+        (lambda: {"h": Collection("Link<Track MCParticle>")}, "an EDM4hep type such as"),
+    ],
+)
+def test_settings_that_cannot_work_are_refused_when_python_reads_them(body, words: str) -> None:  # type: ignore[no-untyped-def]
+    with pytest.raises(TypeError, match=words):
+        type("Wrong", (Measurement,), {"__module__": __name__, **body()})
+
+
+def test_a_metric_cannot_take_the_name_of_a_setting_of_a_parent() -> None:
+    class Parent(Measurement):
+        signal_efficiency: float = 0.5
+
+    with pytest.raises(TypeError, match="signal_efficiency is a setting and a metric"):
+
+        class Child(Parent):
+            signal_efficiency = Metric("1")
+
+
+def test_a_type_over_a_metric_or_a_collection_keeps_it() -> None:
+    class Typed(Measurement):
+        energy: Value = Metric("GeV")
+        hits: str = Collection("SimCalorimeterHit")
+
+    declared = Typed.k4opt
+    assert (list(declared.metrics), list(declared.collections), declared.settings) == (
+        ["energy"],
+        ["hits"],
+        {},
+    )
+    with pytest.raises(TypeError, match=r"hits is a collection: .* write hits = 'ECal' without a"):
+
+        class Other(Typed):
+            hits: str = "ECal"
+
+
+def test_a_type_alone_over_an_inherited_part_keeps_it() -> None:
+    class Parent(Measurement):
+        hits = Collection("SimCalorimeterHit")
+        events = Events("simulation", hits)
+        energy = Metric("GeV")
+
+    class Child(Parent):
+        hits: str
+        events: Sample
+        energy: Value
+
+    declared = Child.k4opt
+    assert (list(declared.inputs), list(declared.collections), list(declared.metrics)) == (
+        ["events"],
+        ["hits"],
+        ["energy"],
+    )
+    assert declared.settings == {}

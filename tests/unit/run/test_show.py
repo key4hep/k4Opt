@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from tests.unit.run.conftest import SCAN, command
+from tests.unit.run.conftest import ONE, SCAN, command
 from tests.unit.run.test_confirm import NOISY, study
 from tests.unit.run.test_inner import CUT, nested
 
@@ -29,6 +29,7 @@ STUDY_KEYS = {
     "directory",
     "candidates",
     "best",
+    "values",
     "confirmed",
     "to_finish",
     "running",
@@ -82,17 +83,31 @@ def shown(*argv: object) -> dict[str, Any]:
 def test_a_scan(root: Path, run: Run, bare: Callable[[], None]) -> None:
     run(SCAN)
     bare()
+    results = root / "runs/a/results.jsonl"  # --repeat-failed writes a candidate again at the end
+    results.write_text("".join(results.read_text().splitlines(keepends=True)[::-1]))
     out = show(root / "runs/a")
     assert "8 of 8 ended: 2 complete, 2 inconclusive, 2 invalid, 2 failed" in out
     assert "to finish:  nothing" in out
+    assert "\n            1          390 mm  70 keV  complete      1  " in out
     assert "candidates 4, 8: --repeat-failed runs again" in out
     assert f"{root}/runs/a/results.csv" in out
     found = shown(root / "runs/a")
     assert found.keys() == STUDY_KEYS
     assert (found["study"], found["kind"], found["best"]) == ("a", "scan", None)
     assert found["candidates"]["planned"] == 8
+    assert found["values"]["columns"][:4] == ["candidate", "r", "t", "outcome"]
+    rows = found["values"]["rows"]
+    assert [row[0] for row in rows] == [1, 2, 3, 4, 5, 6, 7, 8]
+    assert rows[0][:4] == [1, "390 mm", "70 keV", "complete"] and "value" in rows[0][4]
     assert found["to_finish"] == {"candidates": 0, "confirm": 0, "failed": [4, 8]}
     assert found["files"] == ["results.csv", "results.json", "candidates"]
+
+
+def test_an_evaluation_has_no_table_of_values(root: Path, run: Run) -> None:
+    run(ONE)
+    found = shown(root / "runs/a")
+    assert (found["kind"], found["values"]) == ("evaluation", None)
+    assert "values:" not in show(root / "runs/a")
 
 
 def test_a_candidate(root: Path, run: Run, bare: Callable[[], None]) -> None:
@@ -180,6 +195,18 @@ def test_a_search_inside_each_candidate(root: Path, run: Run, bare: Callable[[],
     assert inside["files"]["directory"] == "inner/000002/candidates/000003"
     code, _, err = command("show", root / "runs/a/inner/000002")
     assert code == 1 and "name a candidate" in err
+    # the grid has nothing more, which its proposals say at their end
+    assert (root / "runs/a/proposals.jsonl").read_text().splitlines()[-1] == '{"stopped":true}'
+    assert "to finish:  nothing" in show(root / "runs/a")
+    assert shown(root / "runs/a")["to_finish"]["candidates"] == 0
+    kept = (root / "runs/a/study.json").read_text()
+    study = json.loads(kept)
+    study["search"]["trials"] = 20  # more than the grid has
+    (root / "runs/a/study.json").write_text(json.dumps(study))
+    out = show(root / "runs/a")
+    assert "2 of 2 ended" in out and "to finish:  nothing" in out
+    (root / "runs/a/study.json").write_text(kept)
+    (root / "runs/a/proposals.jsonl").write_text('{"candidate":1,"values":{"r":"390 mm"}}\n')
     assert "unknown, as the strategy decides" in show(root / "runs/a")
 
 

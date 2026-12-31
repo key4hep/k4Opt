@@ -9,7 +9,7 @@ A strategy is a class that derives from `Strategy`, with one method:
 | --- | --- |
 | returns `{parameter: value}` | The next candidate, with a value for each parameter. |
 | returns `None` | Waits until one of the running candidates has ended, and is asked again. |
-| raises `Stop` | The search is finished. |
+| raises `Stop` | The search is finished, for good: it is not asked again, not even after `--repeat-failed`. |
 
 ## What it says of itself
 
