@@ -142,7 +142,7 @@ k4opt publish [-h] --to DIR [--files] [--artifact NAME[.FILE]] [--file PATH] [--
 
 ## `k4opt compare`
 
-Say for each result of two candidates, of one study or of two, which parts of its key are the same and which differ: detector, simulation or reconstruction, events, class or settings, results read, software. A candidate is DIR:N, the directory of a study and its number; DIR alone for a study of one candidate.
+Say for each result of two candidates, of one study or of two, which parts of its key are the same and which differ: detector, simulation or reconstruction, events, class or settings, results read, software; and the values of both side by side. Before that, what the candidates were measured with that differs: parameter values, and of two studies the study file, classes, files and software. A candidate is DIR:N, the directory of a study and its number; DIR alone for a study of one candidate.
 
 ```text
 k4opt compare [-h] [--json] A B

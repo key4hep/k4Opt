@@ -158,6 +158,7 @@ def test_the_output_names_every_file_and_the_whole_first_workflow() -> None:
     assert commands == [
         "k4opt explain studies/example.yaml",
         "k4opt run studies/example.yaml --workers 2",
+        "k4opt show runs/example",
     ]
     assert "\x1b" not in out  # no colors outside a terminal
 

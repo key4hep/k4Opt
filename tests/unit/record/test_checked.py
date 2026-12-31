@@ -409,9 +409,12 @@ def test_a_record_is_checked_against_the_problem_it_is_read_for(
     session: EvaluationSession, tmp_path: Path
 ) -> None:
     data = summary_of(session, 450.0, tmp_path / "run")
-    other = parse_problem({**data["problem"]["definition"], "timeout": 60})
-    with pytest.raises(RecordError, match="another problem: its timeout differ"):
+    other = parse_problem({**data["problem"]["definition"], "geometry": "other.xml"})
+    with pytest.raises(RecordError, match="another problem: its geometry differ"):
         CheckedRecord.from_summary(other, data)
+    # a time limit changes no result: a record is of the problem whatever its limit
+    timed = parse_problem({**data["problem"]["definition"], "timeout": 60})
+    CheckedRecord.from_summary(timed, data)
     with pytest.raises(RecordError, match="record must be a mapping"):
         CheckedRecord.from_summary(session.spec, [])  # type: ignore[arg-type]
 

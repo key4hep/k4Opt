@@ -29,6 +29,7 @@ from k4opt.plan import Candidate, Checked, Plan
 from k4opt.plan.check import example_of
 from k4opt.plan.explain import explained_search
 from k4opt.plan.search import Search
+from k4opt.problem.models import untimed
 from k4opt.program import Observation
 from k4opt.revision import origin_of
 from k4opt.run.candidates import Row, rows_of
@@ -275,7 +276,7 @@ def _definition(problem: Problem, rows: Sequence[Row]) -> str:
     """The digest of what the files and the detector of a study make of it: its problem and its
     candidates, without the random numbers of its measurements, which follow from their classes
     and change with them (those are compared with ``code``)."""
-    definition = _plain(problem.definition)
+    definition = _plain(untimed(problem.definition))  # a time limit changes no result
     for evaluator in definition["evaluators"].values():
         evaluator["settings"].pop("random", None)
     for parameter in definition["parameters"].values():
@@ -348,7 +349,7 @@ def refuse_changed(
             f"these results are of {study['study']}, not of {document.name}: "
             f"give {document.name} another --output"
         )
-    changes = list(_differences(study["document"], _plain(document.data), ()))
+    changes = list(_differences(_unlimited(study["document"]), _unlimited(document.data), ()))
     edited = _edited(study["code"].values(), document)
     changes += _edited(filter(None, study["strategies"]), document)
     then, there = study["contents"], contents(document)
@@ -451,6 +452,26 @@ def _differences(then: object, current: object, keys: tuple[str, ...]) -> Iterat
             yield from _differences(old, new, (*keys, str(i)))
     elif then != current:
         yield f"{'.'.join(keys)} was {_short(then)}, and is {_short(current)}"
+
+
+def _unlimited(document: object) -> Any:
+    """``document`` without the time limits of its stages and measurements, which change how long
+    they may take and not what they make, and without the sections that only held a limit."""
+    found = _plain(document)
+    samples = found.get("samples")
+    samples = samples.values() if isinstance(samples, dict) else ()
+    for parent in (found, *(each for each in samples if isinstance(each, dict))):
+        for stage in ("simulation", "reconstruction"):
+            section = parent.get(stage)
+            if isinstance(section, dict):
+                section.pop("timeout", None)
+                if not section:
+                    del parent[stage]
+    measurements = found.get("measurements")
+    for measured in measurements.values() if isinstance(measurements, dict) else ():
+        if isinstance(measured, dict):
+            measured.pop("timeout", None)
+    return found
 
 
 def _titled(recorded: dict[str, Any] | None, search: Search | None) -> None:

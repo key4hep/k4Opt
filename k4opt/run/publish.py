@@ -60,11 +60,24 @@ class PublicationError(K4OptError):
 
 @dataclass(frozen=True, slots=True)
 class Published:
-    """A study as it was published: its id, where its snapshot is in the publication, and what is
-    to be said of it (``warning``), such as that it has not ended."""
+    """A study as it was published: its ``id`` and ``title``, the ``directory`` of its results,
+    where its ``snapshot`` and its ``sheet`` are in the publication, whether the snapshot is
+    ``new``, how many candidates had each outcome, the ``files`` published with it, whether the
+    commands to run a candidate again are, what a rerun from what is public still ``misses``, and
+    what was ``withheld``, and why, and what is to be said of it (``warning``), such as that
+    it has not ended."""
 
     id: str
     snapshot: str
+    title: str
+    directory: Path
+    sheet: str
+    new: bool
+    outcomes: Mapping[str, int]
+    files: Sequence[str]
+    commands: bool
+    misses: Sequence[str]
+    withheld: Sequence[str]
     warning: str | None
 
 
@@ -96,9 +109,9 @@ def publish(
     cannot be withheld, before anything is written; and for an approved file that changed since
     it was checked, before the catalog names it. The studies are only read; one publication is
     changed by one command at a time, and held from the first check to the end. ``warn`` is told
-    what the parameter effects of a study lack, what was withheld or left out, each thing once,
+    what the parameter effects of a study lack and what was left out, each thing once,
     and ``status`` which effects are made: those of a ``results.json`` made from the same are
-    kept."""
+    kept. What was withheld each :class:`Published` says."""
     said: set[str] = set()
 
     def once(message: str) -> None:
@@ -156,6 +169,7 @@ class _Made:
     files: list[Offered]
     sheet: dict[str, object]
     entry: dict[str, Any]
+    withheld: list[str]
     warning: str | None
 
 
@@ -202,10 +216,11 @@ def _export(
 ) -> _Made:
     """The study in ``directory``, whose ``study.json`` is ``study``, as it is published."""
     withheld: list[str] = []
+    why: list[str] = []  # what was withheld, and why
 
     def hold(where: str) -> None:
         withheld.append(where.partition(" looks like")[0])
-        warn(f"{where}: published as a note saying so")
+        why.append(f"{where}: published as a note saying so")
 
     try:
         study = json.loads((directory / "study.json").read_text(encoding="utf-8"))
@@ -219,9 +234,9 @@ def _export(
         data: dict[str, Any] = cleaned(written, "results", hold)  # type: ignore[assignment]
         _apart(directory, written["parameters"], data["parameters"])
         if commands is not None:
-            commands = _commands(commands, hold, warn)
+            commands = _commands(commands, hold, why.append)
         found = offered(directory, files.own, files.artifacts, files.named, warn)
-        approved, left = checked(found, files.most, warn)
+        approved, left = checked(found, files.most, warn, why.append)
         sheet = software(directory, approved, [*withheld, *left])
         sheet = cleaned(sheet, "the software sheet", hold)  # type: ignore[assignment]
     except (SecretError, FilesError) as exc:
@@ -243,7 +258,7 @@ def _export(
         else f"{directory} has not ended: {measured} candidate{'' if measured == 1 else 's'} "
         "measured; k4opt run on it again finishes it"
     )
-    return _Made(directory, text, data, study, commands, approved, sheet, entry, warning)
+    return _Made(directory, text, data, study, commands, approved, sheet, entry, why, warning)
 
 
 def _apart(
@@ -315,9 +330,26 @@ def _publish(made: Sequence[_Made], to: Path) -> list[Published]:
             held = {"format": COMMANDS, "snapshot": digest, **commands}
             entry["commands"] = _beside(to, identity, "commands", held)
         before = entries.get(identity) or {}
-        same = (before.get("snapshot") or {}).get("sha256") == digest  # nothing new
-        entries[identity] = {**entry, "published": before["published"] if same else now()}
-        done.append(Published(identity, path, each.warning))
+        new = (before.get("snapshot") or {}).get("sha256") != digest
+        entry["published"] = now() if new else before["published"]  # as it was: nothing new
+        entries[identity] = entry
+        rerun = each.sheet.get("rerun")
+        done.append(
+            Published(
+                identity,
+                path,
+                title=str(entry["title"]),
+                directory=each.directory,
+                sheet=f"studies/{identity}/software/{entry['software']['sha256'][:16]}.json",
+                new=new,
+                outcomes={k: v for k, v in entry["outcomes"].items() if v},
+                files=[file.name for file in each.files],
+                commands=commands is not None,
+                misses=list(rerun.get("missing") or []) if isinstance(rerun, Mapping) else [],
+                withheld=each.withheld,
+                warning=each.warning,
+            )
+        )
     ordered = sorted(entries.values(), key=lambda e: e["published"], reverse=True)
     replace(to / CATALOG, json.dumps({"format": FORMAT, "studies": ordered}, indent=1) + "\n")
     return done

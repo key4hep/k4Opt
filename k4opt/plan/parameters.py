@@ -361,7 +361,8 @@ class _Reading:
         first, where = found[0]
         for value, at in found:
             if _kind(value) != _kind(first):
-                message = f"{name} is {_kind(first)} in one place, and {_kind(value)} here"
+                there = f"{where.file}:{where.line}"
+                message = f"{name} is {_kind(first)} at {there}, and {_kind(value)} here"
                 seen = {each.written for each, _ in found if isinstance(each, Quantity)}
                 bare = isinstance(value, Quantity) and value.written == NUMBER
                 others = seen - {NUMBER}

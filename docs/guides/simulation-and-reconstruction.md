@@ -17,6 +17,17 @@ such an option is given as a quantity, `0.7 mm`.
 
 `numberOfThreads: 4` lets one simulation use four cores. The events are the same, but not their showers.
 
+`k4opt check` asks `ddsim` which options it has (`ddsim --dumpSteeringFile`), once for each Key4hep build, and refuses
+a name it does not have. A physics list that is none of Geant4's reference lists is noted; the simulation says whether
+Geant4 has it:
+
+```text
+studies/cells.yaml:7:21: simulation.physics.rangcut: ddsim has no option physics.rangcut
+    did you mean physics.rangecut?
+```
+
+A `timeout` limits how long one simulation may run: see [Limit the time of a stage](large-studies.md#limit-the-time-of-a-stage).
+
 ## A k4run job
 
 ```yaml

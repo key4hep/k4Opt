@@ -110,7 +110,7 @@ def _store(directory: Path) -> Store:
     return Store(directory / DIRECTORY)
 
 
-def _kept(directory: Path) -> dict[str, Any]:
+def kept_software(directory: Path) -> dict[str, Any]:
     """What the first session of the study kept of its software; a study goes on only with the
     software it was started with. Empty if nothing was kept."""
     for path in sorted((directory / DIRECTORY).glob("software-*.json")):
@@ -128,7 +128,7 @@ def _own(directory: Path, study: Mapping[str, Any], said: Callable[[str], None])
     found = [
         Offered(name, "study", text.encode()) for name, text in sorted(study["sources"].items())
     ]
-    store, kept = _store(directory), _kept(directory)
+    store, kept = _store(directory), kept_software(directory)
 
     def take(name: str, role: str, sha256: object) -> None:
         if not isinstance(sha256, str):
@@ -298,13 +298,17 @@ def _samples_of(study: Mapping[str, Any]) -> list[Any]:
 
 
 def checked(
-    files: Sequence[Offered], most: int | None, said: Callable[[str], None]
+    files: Sequence[Offered],
+    most: int | None,
+    said: Callable[[str], None],
+    held: Callable[[str], None] | None = None,
 ) -> tuple[list[Offered], list[str]]:
     """Which of ``files`` are published, each with its SHA-256 and size (a file on disk is read
     again to be published, not kept in memory), and the names of those withheld: none that looks
-    like it holds a secret or is named like a file with credentials, ``said`` so. Raises
-    :class:`FilesError` if they come to more than ``most`` bytes, before any is read, or if one
-    cannot be read."""
+    like it holds a secret or is named like a file with credentials, ``held`` so (``said`` if not
+    given), and ``said`` the paths of this machine in the others. Raises :class:`FilesError` if
+    they come to more than ``most`` bytes, before any is read, or if one cannot be read."""
+    held = held or said
     try:
         sizes: dict[Path | bytes, int] = {}
         for each in files:  # each file once, also if it is offered twice
@@ -323,7 +327,7 @@ def checked(
         for file in files:
             if credentials_named(file.name):
                 withheld.append(file.name)
-                said(f"{file.name} is not published: it looks like it holds credentials")
+                held(f"{file.name} is not published: it looks like it holds credentials")
                 continue
             # read here to be checked, not kept: it is read again to be published
             data = file.data.read_bytes() if isinstance(file.data, Path) else file.data
@@ -335,7 +339,7 @@ def checked(
                     said(f"{file.name} is published as it is, with paths of this machine: {shown}")
             else:
                 withheld.append(file.name)
-                said(f"{file.name} is not published: it looks like it holds {what}")
+                held(f"{file.name} is not published: it looks like it holds {what}")
     except OSError as exc:
         raise FilesError(f"{exc.filename or 'a file'} cannot be read: {exc.strerror}") from None
     return kept, withheld
@@ -391,7 +395,7 @@ def software(
     """The sheet of the study in ``directory``, but for ``format``, ``study`` and ``snapshot``:
     see the module. ``files`` are those published, ``withheld`` where something was not."""
     study = json.loads((directory / "study.json").read_text(encoding="utf-8"))
-    kept, observed = _kept(directory), _environment(directory)
+    kept, observed = kept_software(directory), _environment(directory)
     system = (observed.get("software") or {}).get("system") or {}
     source = observed.get("k4opt_source") or {}
     git = source.get("git") or {}
@@ -490,6 +494,7 @@ __all__: Sequence[str] = (
     "FilesError",
     "Offered",
     "checked",
+    "kept_software",
     "key4hep",
     "offered",
     "software",

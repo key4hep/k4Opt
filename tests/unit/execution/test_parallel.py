@@ -691,12 +691,12 @@ def test_an_exception_in_a_worker_fails_its_measurement_with_its_traceback(
     outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     (failed,) = outcome.candidate.diagnostics
     assert (failed.id.label, failed.status) == ("p", "failed")
-    # the line of the measurement, and its traceback in its log
+    # the line of the measurement, its file as the study names it, and its traceback in its log
     said = re.search(
-        r"ValueError: no measurement here \((/.*measured\.py):(\d+)\)$", failed.message or ""
+        r"ValueError: no measurement here \(([^/()]*measured\.py):(\d+)\)$", failed.message or ""
     )
     assert said is not None, failed.message
-    assert "raise " in Path(said[1]).read_text().splitlines()[int(said[2]) - 1]
+    assert "raise " in (tmp_path / said[1]).read_text().splitlines()[int(said[2]) - 1]
     log = tmp_path / "a" / verified(outcome)["evaluations"]["p"]["log"]
     assert (
         log.read_text().startswith("Traceback") and f"line {said[2]}, in measure" in log.read_text()

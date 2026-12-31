@@ -53,7 +53,7 @@ see that everything works, look at the uncertainties, and then choose the number
 
 **All candidates of a scan see the same particles**, those that the `seed` decides. The difference between two cell
 sizes is therefore more precise than the uncertainties of the two values suggest. Another seed gives other
-particles, which is an independent check of a result.
+particles, which is an independent check of a result. [Statistical precision](precision.md) says more.
 
 Two samples that ask for the same events, such as a calibration with the same gun, are refused until you say what
 you want. To give one of them events of its own:

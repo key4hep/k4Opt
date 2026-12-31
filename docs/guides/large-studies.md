@@ -59,6 +59,27 @@ If `k4opt` was killed, or its machine went down, it could not remove the file `.
 then says which process on which machine was working on the study. Make sure that nothing does any more, and delete
 the file.
 
+## Limit the time of a stage
+
+A simulation, reconstruction or measurement that may hang needs a time limit. Without one, a study waits for it
+for ever:
+
+```yaml
+simulation: {timeout: 2 h}
+reconstruction: {use: CLDReconstruction.py, timeout: 30 min}
+measurements:
+  shower: {use: classes.py:PhotonShower, with: {photons: photons}, timeout: 10 min}
+```
+
+A sample can give its own: `samples.NAME.simulation.timeout`. One that runs longer is stopped, and its candidate ends
+as `failed`, with why: `ddsim ran longer than 2 h and was killed`. The study goes on with the next candidate.
+`k4opt explain` shows the limits under Events and Measured. On a batch system, a job must be allowed to run 10 min
+longer than the longest limit: k4opt leaves its job that time beyond the limit, and refuses a study whose jobs may not
+run as long.
+
+A limit changes no result. If it was too short, raise it in the study and run it again with `--repeat-failed`: only
+what failed runs again.
+
 ## Keep working while it runs
 
 When a study starts, k4opt copies what it runs: your workspace, k4opt, your Python packages, and your own builds of

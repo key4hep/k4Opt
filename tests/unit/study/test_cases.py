@@ -1073,7 +1073,7 @@ CHANGED = [
         expected=Refused(
             "unit-wrong",
             "studies/case.yaml:21:3",
-            "cell_size is in mm in one place, and in GeV here: 3 GeV",
+            "cell_size is in mm at configurations/cld.yaml:14, and in GeV here: 3 GeV",
         ),
     ),
     Changed(

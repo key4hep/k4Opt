@@ -496,6 +496,26 @@ def test_a_class_is_told_how_it_reaches_its_helpers(make: Make, tmp_path: Path, 
     assert error.hint.endswith("by their names alone: import NAME for own/NAME.py")
 
 
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        ("class X(\n", "SyntaxError: '(' was never closed (own/bad.py:1)"),
+        (
+            "import divides_by_zero\n",
+            "ZeroDivisionError: division by zero (own/divides_by_zero.py:2)",
+        ),
+    ],
+)
+def test_a_class_that_cannot_be_imported_is_named_as_the_study_names_it(
+    make: Make, tmp_path: Path, text: str, said: str
+) -> None:
+    (tmp_path / "own").mkdir()
+    (tmp_path / "own" / "bad.py").write_text(text)
+    (tmp_path / "own" / "divides_by_zero.py").write_text("x = 1\ny = x / 0\n")
+    error = refused(make, BASE + HITS.replace("m.py:", "own/bad.py:"))
+    assert error.message == f"importing own/bad.py failed: {said}"
+
+
 @pytest.mark.parametrize("where", ["", "    def check(self):\n        "])
 def test_a_class_cannot_end_the_program(make: Make, tmp_path: Path, where: str) -> None:
     text = f"{CLASSES}\n\nclass Leaves(Radii):\n    x = 1\n{where}raise SystemExit(1)\n"

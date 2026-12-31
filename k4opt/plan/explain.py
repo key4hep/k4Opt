@@ -17,8 +17,9 @@ from k4opt.plan.settings import written
 from k4opt.study.document import Replaced
 from k4opt.study.reading import List, Map, Raw
 from k4opt.study.samples import DEFAULTS, Coordinate, Point, Sample
-from k4opt.study.schema import shown
+from k4opt.study.schema import seconds, shown
 from k4opt.study.values import Interval
+from k4opt.terminal import duration
 
 
 def explain(plan: Plan, cost: Cost) -> str:
@@ -107,13 +108,15 @@ def _events(plan: Plan) -> Iterator[tuple[str, str]]:
             if list(values) != [DEFAULTS.get(axis)]:
                 yield f"  {axis}", _some([_text(value) for value in values if value is not None])
         stages = {stage for point in points for stage in plan.jobs[point]}
-        for stage in ("simulation", "reconstruction") if several else ():
-            if stage in stages:
+        for stage in ("simulation", "reconstruction"):
+            said = []
+            if several and stage in stages:
                 names = changed_by(plan, name, stage)
-                yield (
-                    f"  {stage}",
-                    f"changes with {', '.join(names)}" if names else "the same in all",
-                )
+                said.append(f"changes with {', '.join(names)}" if names else "the same in all")
+            if stage in stages and stage in sample.timeouts:
+                said.append(f"at most {duration(sample.timeouts[stage])} each")
+            if said:
+                yield f"  {stage}", ", ".join(said)
 
 
 def _some(texts: Sequence[str]) -> str:
@@ -135,7 +138,10 @@ def _measured(plan: Plan) -> Iterator[str]:
         entry = _map(_map(plan.document.data, "measurements"), name)
         axes = _and(measured.runs[0].at.varied)
         times = "once" if len(measured.runs) == 1 else f"{len(measured.runs)}x"
-        rows.append((name, f"{entry['use']}, {times}" + (f", for each {axes}" if axes else "")))
+        text = f"{entry['use']}, {times}" + (f", for each {axes}" if axes else "")
+        if (limit := seconds(entry.get("timeout"))) is not None:
+            text += f", at most {duration(limit)} each"
+        rows.append((name, text))
         for key, raw in _map(entry, "with").items():
             part = measured.cls.k4opt.inputs.get(key)
             text = shown(raw) if part is None else _input(raw, part)
@@ -290,6 +296,7 @@ def explained(plan: Plan, cost: Cost) -> dict[str, Json]:
         "measurements": {
             name: {
                 "class": measured.cls.__name__,
+                "timeout": seconds(_map(_map(document.data, "measurements"), name).get("timeout")),
                 "runs": tuple(_run(run) for run in measured.runs),
                 "metrics": {
                     key: {
@@ -359,6 +366,7 @@ def _sample(plan: Plan, sample: Sample, points: list[Point]) -> Json:
         "skip": sample.skip,
         "points": tuple(map(_at, points)),
         "of_points": len(sample.points),
+        "timeouts": {stage: sample.timeouts[stage] for stage in sample.timeouts if stage in stages},
         "changes_with": {
             stage: changed_by(plan, sample.name, stage)
             for stage in ("simulation", "reconstruction")

@@ -139,13 +139,13 @@ def test_what_no_formula_has(text: str, message: str) -> None:
         (
             "parameters: {a: {sets: geometry.a, min: 1 mm}}\nscan: {a: [1 mm, 2 deg]}",
             "unit-wrong",
-            "a is in mm in one place, and in deg here: 2 deg",
+            "a is in mm at study.yaml:3, and in deg here: 2 deg",
             None,
         ),
         (
             "parameters: {a: {sets: geometry.a, min: 0}}\nscan: {a: [1 mm]}",
             "unit-wrong",
-            "a is in mm in one place, and without a unit here: 0",
+            "a is in mm at study.yaml:3, and without a unit here: 0",
             "write 0 mm",
         ),
         (
@@ -363,13 +363,13 @@ def test_what_no_formula_has(text: str, message: str) -> None:
         (
             "parameters: {a: {sets: geometry.a, min: 0.05}}\nscan: {a: [1 %, 10 %]}",
             "unit-wrong",
-            "a is in % in one place, and without a unit here: 0.05",
+            "a is in % at study.yaml:3, and without a unit here: 0.05",
             "write 0.05 %, or 5 % if it is a share of 1",
         ),
         (
             "parameters: {a: {sets: geometry.a, min: 5}}\nscan: {a: [1 mm, 10 um]}",
             "unit-wrong",
-            "a is in mm in one place, and without a unit here: 5",
+            "a is in mm at study.yaml:3, and without a unit here: 5",
             None,
         ),
         (
@@ -735,8 +735,12 @@ def test_limits_are_those_of_what_the_place_receives(refused, parameters: Read) 
 @pytest.mark.parametrize(
     ("offered", "scan", "message"),
     [
-        ("sets: reconstruction.D.P, min: 0", "0.1 GeV", "without a unit in one place, and in GeV"),
-        ("sets: geometry.a, min: 0.5 mm", "1", "in mm in one place, and without a unit here: 1"),
+        (
+            "sets: reconstruction.D.P, min: 0",
+            "0.1 GeV",
+            "without a unit at base.yaml:2, and in GeV",
+        ),
+        ("sets: geometry.a, min: 0.5 mm", "1", "in mm at base.yaml:2, and without a unit here: 1"),
         ("sets: reconstruction.D.P", "1 mm", "takes a bare number"),
         ("sets: {reconstruction.D.P: mm}", "1", "is given in mm, and a has no unit"),
     ],

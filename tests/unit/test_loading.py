@@ -763,6 +763,21 @@ def test_a_file_that_fails_to_import_is_a_load_error_and_can_be_fixed(tmp_path: 
     assert load(f"{broken}:Good").name == "demo.good"
 
 
+def test_an_import_that_fails_in_installed_code_is_said_at_the_users_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = tmp_path / "venv" / "site"  # a virtual environment in the workspace
+    site.mkdir(parents=True)
+    (site / "failing_package_x.py").write_text("raise RuntimeError('boom')\n")
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "venv"))
+    monkeypatch.syspath_prepend(str(site))
+    broken = tmp_path / "broken.py"
+    broken.write_text("import os\nimport failing_package_x\n", encoding="utf-8")
+    with pytest.raises(CodeLoadError) as info:
+        load(f"{broken}:Good")
+    assert str(info.value).endswith("RuntimeError: boom (broken.py:2)")
+
+
 SIBLING = """
 from {helper} import resolution
 

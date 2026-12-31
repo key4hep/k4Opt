@@ -70,7 +70,7 @@ def cmd_init(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     to = f"./{directory}" if str(directory).startswith("-") else str(directory)  # no option of cd
     inspect = [] if here else [f"cd {shlex.quote(to)}"]
     inspect.append("k4opt explain studies/example.yaml")
-    run = ["k4opt run studies/example.yaml --workers 2"]
+    run = ["k4opt run studies/example.yaml --workers 2", "k4opt show runs/example"]
     for title, lines in (("Inspect your study", inspect), ("Run with Key4hep", run)):
         print(f"\n  {style.bold(title)}\n", file=out)
         for line in lines:

@@ -75,7 +75,7 @@ def placed(
     default: int | Literal["auto", "inline"],
     err: TextIO | None = None,
     stdin: TextIO | None = None,
-    check: Callable[[], object] | None = None,
+    check: Callable[[Workers | None], object] | None = None,
 ) -> Workers:
     """Where the tasks of the command ``args`` was read for run: its profile (``--on``), with
     ``--workers``, or ``--jobs`` and ``--runtime``; ``default`` is the workers of this machine
@@ -86,7 +86,8 @@ def placed(
     a copy of the code, or, for a resume, those it was started with; for a batch profile also how
     long a job may run (asked at ``stdin`` if no option says), and what will be used is printed on
     ``err``. ``check`` raises for a command that could not run (a mistake in the study's file),
-    before anything is copied. This process then becomes the same
+    before anything is copied; it is given the workers of this machine, ``None`` for a batch
+    system. This process then becomes the same
     command run in that environment (:mod:`k4opt.execution._restart`): it returns only in that
     process, which reads what was settled and settles nothing again. Raises
     :class:`~k4opt.execution.profiles.ProfileError` for a profile that is not there or options
@@ -221,7 +222,7 @@ def placed(
         if not getattr(args, "resume", False):
             _check_output(output, unreachable)
         if check is not None and not profile.environment:  # else its lines set the variables
-            check()
+            check(None)
         if runtime is not None:
             profile = replace(profile, runtime=runtime)
         elif not profile.limited:
@@ -363,7 +364,7 @@ def _started_here(
     workers: Workers,
     err: TextIO,
     steps: Steps,
-    check: Callable[[], object] | None = None,
+    check: Callable[[Workers | None], object] | None = None,
 ) -> Workers:
     """Start the command of ``args`` again on ``workers`` of this machine, from copies of its code
     in the environment of this shell; a resume, from the copies and in the environment its study
@@ -394,7 +395,7 @@ def _started_here(
             _runs_here(profile, [args.study, args.output], steps)
             return workers
         if check is not None:
-            check()
+            check(workers)
         copies = output.parent / _placement.SNAPSHOTS
         copy = _placement.copied(
             find_root(args.study),

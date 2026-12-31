@@ -22,7 +22,7 @@ from k4opt.frozen import Json
 from k4opt.study.document import Document
 from k4opt.study.errors import Code, Place, StudyError
 from k4opt.study.reading import List, Map, Raw
-from k4opt.study.schema import SOURCES
+from k4opt.study.schema import SOURCES, seconds
 from k4opt.study.values import Interval, Quantity, Value, require_unit, value_of
 
 MASSES: Mapping[str, float] = {
@@ -118,7 +118,8 @@ class Sample:
     ``events`` is the number at each point after the first ``skip``, ``None`` if the study does not
     say: of files that is all they hold, and a gun needs a number. ``simulation``
     holds the options of ddsim, and ``reconstruction`` what the study says of k4run (``None`` if
-    nothing), each joined with what is given for all samples.
+    nothing), each joined with what is given for all samples. ``timeouts`` are the seconds each
+    stage may run, if the study limits it.
     """
 
     name: str
@@ -131,6 +132,7 @@ class Sample:
     events: int | None
     simulation: Map
     reconstruction: Map | None
+    timeouts: Mapping[Stage, float]
 
 
 def samples_of(document: Document, most: int = MAX_POINTS) -> dict[str, Sample]:
@@ -189,6 +191,7 @@ def _sample(name: str, study: Map, most: int) -> Sample:
         events=_whole(given, "events_per_point") or _whole(study, "events_per_point"),
         simulation=_simulation(name, source, study, given),
         reconstruction=None if source == "reconstructed" else _reconstruction(study, given),
+        timeouts=_timeouts(study, given),
     )
 
 
@@ -432,10 +435,26 @@ def _reconstruction(study: Map, sample: Map) -> Map | None:
     if own.get("use") not in (None, everyone.get("use")):
         everyone = Map()  # another job: nothing given for the first is meant for it
     result = _over(everyone, own)
+    if "timeout" in result:  # how long it may take, which is no part of the job
+        del result["timeout"], result.places["timeout"]
     if "with" in result:
         options = _over(_section(everyone, "with"), _section(own, "with"))
         result.put("with", options, result.places["with"])
     return result or None
+
+
+def _timeouts(study: Map, sample: Map) -> dict[Stage, float]:
+    """How long each stage of ``sample`` may run: its own limit, else the one of all samples (of a
+    reconstruction, only for the same job)."""
+    found: dict[Stage, float] = {}
+    for stage in ("simulation", "reconstruction"):
+        own, everyone = _section(sample, stage), _section(study, stage)
+        if own.get("use") not in (None, everyone.get("use")):
+            everyone = Map()  # another job, as in _reconstruction
+        given = own.get("timeout")
+        if (limit := seconds(everyone.get("timeout") if given is None else given)) is not None:
+            found[stage] = limit
+    return found
 
 
 # --- which events they are -----------------------------------------------------------------------

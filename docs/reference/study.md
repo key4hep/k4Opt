@@ -15,7 +15,7 @@ examples. Paths start at the [workspace](../guides/study-file.md#paths), and can
 | `include` | no | Files whose content is taken over. What this file says wins. |
 | `problem` | no | One file whose content is taken over and cannot be changed. |
 | `geometry` | for events made here | The compact file, relative to `$K4GEO`. Or `{use: FILE, with: {CONSTANT: VALUE}}`, to change constants. |
-| `simulation` | no | `{with: {OPTION: VALUE}}`: [options of `ddsim`](../guides/simulation-and-reconstruction.md#options-of-ddsim). |
+| `simulation` | no | `{with: {OPTION: VALUE}}`: [options of `ddsim`](../guides/simulation-and-reconstruction.md#options-of-ddsim). With `timeout: 2 h`, a simulation that runs longer fails. |
 | `reconstruction` | if a class reads it | The [`k4run` job](#reconstruction). |
 | `samples` | for events | The [events](#samples), by name. |
 | `parameters` | no | What can [change](#parameters), by name. |
@@ -64,8 +64,8 @@ One of the first four keys is required.
 | `properties` | For files: other facts, such as `{cross_section: 0.2 pb}`. |
 | `skip` | For files: leave out the first events. |
 | `events_per_point` | Events at each point of this sample. |
-| `simulation` | `{with: {OPTION: VALUE}}`: options of `ddsim` for this sample, over those of the study. |
-| `reconstruction` | The reconstruction of this sample. |
+| `simulation` | `{with: {OPTION: VALUE}}`: options of `ddsim` for this sample, over those of the study. `timeout:` replaces that of the study. |
+| `reconstruction` | The reconstruction of this sample, over that of the study. `timeout:` replaces that of the study. With another `use`, nothing of the study's is taken, its `timeout` included. |
 
 ## `reconstruction`
 
@@ -78,6 +78,7 @@ A text alone is the options file.
 | `directory` | The directory the job must run in. |
 | `geometry_option` | The job's own option for the detector. |
 | `input_option` | The job's own option for its input files. |
+| `timeout` | How long one reconstruction may run, such as `30 min`. One that runs longer fails. |
 
 ## `parameters`
 
@@ -111,6 +112,7 @@ A text alone is the class.
 | --- | --- |
 | `use` | The class: `FILE.py:Class`, or `package.module:Class` of an installed package. |
 | `with` | Its events, collections and settings, by the names in the class. |
+| `timeout` | How long one measurement may run, such as `10 min`. One that runs longer fails. |
 
 Under `with`, plain values are given to the class as they are. A mapping says where a value comes from:
 
@@ -152,6 +154,8 @@ have `at: every`: each of the values has to meet it.
 | Cross-section | `fb`, `pb`, `nb`, `ub`, `mb`, `b` |
 | Luminosity | `1/pb`, `1/fb`, `1/ab` |
 | Share | `%` |
+
+A `timeout` takes `s`, `min`, `h` or `d`: `90 s`, `30 min`, `2 h`.
 
 A number without a unit has none. A metric can have any other unit, such as `% sqrt(GeV)`: it is shown and never
 converted.

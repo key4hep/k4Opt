@@ -42,6 +42,7 @@ from k4opt.hashing import stat_of
 from k4opt.revision import tracked_revision
 from k4opt.software.observe import identity as identity_of
 from k4opt.software.reads import inputs, reading, unidentified, united
+from k4opt.workspace import find_root
 
 # by class, not module: importlib.reload() runs new code in the same module object, and the
 # classes it creates must not inherit the identity of the code they replace
@@ -128,15 +129,30 @@ def raised(error: BaseException, cls: type) -> str:
     if not isinstance(error, K4OptError):
         said = f"{type(error).__name__}: {said}" if said else type(error).__name__
     path = source_of(cls).get("path")
-    if not isinstance(path, str):
-        return said
+    return said + _line(error, path) if isinstance(path, str) else said
+
+
+def _line(error: BaseException, path: str) -> str:
+    """`` (FILE:LINE)``, the last line of the code in the directory of ``path``, or below it, that
+    ``error`` came through, its place in a file of a syntax error; the file relative to the
+    workspace. Empty if it came through none, or only through installed code."""
     own = os.path.join(os.path.dirname(os.path.abspath(path)), "")
-    installed = os.path.join(sys.prefix, "")  # a virtual environment may lie in the workspace
-    for frame in reversed(traceback.extract_tb(error.__traceback__)):
-        file = os.path.abspath(frame.filename)
-        if file.startswith(own) and not file.startswith(installed):
-            return f"{said} ({frame.filename}:{frame.lineno})"
-    return said
+    places = [(frame.filename, frame.lineno) for frame in traceback.extract_tb(error.__traceback__)]
+    if isinstance(error, SyntaxError) and error.filename:
+        places.append((error.filename, error.lineno))
+    beside = os.path.join(sys.prefix, "")  # a virtual environment may lie in the workspace
+    for name, number in reversed(places):
+        file = os.path.abspath(name)
+        if file.startswith(own) and not file.startswith(beside):
+            return f" ({_relative(file, Path(path))}:{number})"
+    return ""
+
+
+def _relative(file: str, near: Path) -> str:
+    """``file`` relative to the workspace of ``near``, as a study names it, if it is in it."""
+    root = find_root(near)
+    relative = os.path.relpath(file, root)
+    return file if relative.startswith("..") else relative
 
 
 def _identity(
@@ -527,7 +543,11 @@ def _load_file(path: Path, before: Collection[str], what: str) -> ModuleType:
             raise
         if not isinstance(exc, Exception):
             raise
-        raise CodeLoadError(f"importing {path} failed: {type(exc).__name__}: {exc}") from exc
+        said = exc.msg if isinstance(exc, SyntaxError) else str(exc)
+        said = f"{type(exc).__name__}: {said}" if said else type(exc).__name__
+        at = _line(exc, str(path))
+        shown = _relative(str(path), path)
+        raise CodeLoadError(f"importing {shown} failed: {said}{at}") from exc
     _EXECUTED[name] = identity, local
     return module
 

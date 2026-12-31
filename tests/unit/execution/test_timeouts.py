@@ -116,7 +116,7 @@ def test_an_evaluation_that_runs_too_long_fails_and_its_worker_is_replaced(
     # an execution failure of the candidate, recorded: never a framework error
     assert outcome.candidate.status == Status.FAILED
     message = outcome.candidate.message or ""
-    assert "p failed: p ran longer than the evaluator timeout (1 s)" in message
+    assert "p failed: p ran longer than its timeout (1 s) and was stopped" in message
     summary = verified(outcome)  # the record holds up, read back without the session
     log = tmp_path / "a" / summary["evaluations"]["p"]["log"]
     assert log.is_file()  # its log is kept
@@ -198,7 +198,9 @@ def test_tasks_that_run_out_of_time_one_after_another_never_stop_the_session(
     for name in "abcd":
         outcome = evaluated(opened, tmp_path / name)
         assert outcome.candidate.status == Status.FAILED
-        assert "the evaluator timeout (0.5 s)" in (outcome.candidate.message or "")
+        assert "ran longer than its timeout (0.5 s) and was stopped" in (
+            outcome.candidate.message or ""
+        )
 
 
 def test_only_the_task_that_ran_out_of_time_fails(
@@ -262,7 +264,9 @@ def test_the_problem_s_timeout_limits_every_stage_and_evaluation_without_one_of_
 ) -> None:
     probe(monkeypatch, p={"sleep": 600})
     outcome = evaluated(session(default=2.0, simulation=60), tmp_path / "a")
-    assert "p ran longer than the evaluator timeout (2 s)" in (outcome.candidate.message or "")
+    assert "p ran longer than its timeout (2 s) and was stopped" in (
+        outcome.candidate.message or ""
+    )
     summary = verified(outcome)
     assert summary["problem"]["definition"]["timeout"] == 2.0  # the problem, as the record has it
     stages = summary["samples"]["gamma"]["stages"]

@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from k4opt.run.compare import compared
+from k4opt.run.compare import _study, compared
 from tests.support.geometry import MINI_COMPACT
 from tests.unit.run.conftest import HEAD, RADIUS, command, results, workspace
 from tests.unit.run.test_files import from_copies
@@ -178,6 +178,8 @@ def test_a_module_that_a_class_imports(root: Path, run: Run) -> None:
     found = json.loads(out)["results"]  # the software of the tests differs between processes
     assert "measurement" in found["channels"]["different"]
     assert "measurement" in found["same"]["same"]
+    code, out, _ = command("compare", root / "runs/before", root / "runs/a")
+    assert "  class:    divisor.py, which channels imports, differs\n" in out
 
 
 def test_what_compare_says(root: Path, run: Run) -> None:
@@ -186,6 +188,9 @@ def test_what_compare_says(root: Path, run: Run) -> None:
     one, two = root / "runs/one", root / "runs/two"
     code, out, _ = command("compare", f"{one}:1", two)
     assert code == 0
+    assert "  study:    measurements.hits.with.threshold: 70 keV | 80 keV\n" in out
+    assert "  hits at energy 2 GeV  differs in the class or its settings\n    count  1 | 1\n" in out
+    assert "  channels              the same\n    channels  80 | 80\n" in out
     assert f"{one}:1 and {two}\n" in out
     assert "  hits at energy 2 GeV  differs in the class or its settings\n" in out
     assert "  largest" in out and "differs in a result that is read" in out
@@ -193,6 +198,7 @@ def test_what_compare_says(root: Path, run: Run) -> None:
     _, out, _ = command("compare", one, two, "--json")
     found = json.loads(out)["results"]
     assert found["hits.2"]["different"] == ["measurement"] and found["yield"]["different"] == []
+    assert found["yield"]["values"] == [{"metric": "ratio", "first": "0.125", "second": "0.125"}]
     assert found["hits.2"]["at"]["energy"] == "2 GeV"
     run(STUDY.replace("[1 GeV, 2 GeV, 3 GeV]", "[3 GeV, 2 GeV]"), name="three")
     _, out, _ = command("compare", one, root / "runs/three")
@@ -223,6 +229,29 @@ def test_what_compare_says(root: Path, run: Run) -> None:
     assert code == 1 and "has no candidate 7" in err
     code, _, err = command("compare", root, two)
     assert code == 1 and "holds no results of a study" in err
+
+
+def test_compare_puts_the_values_of_one_point_side_by_side() -> None:
+    def line(*energies: int) -> dict[str, Any]:
+        values = [{"at": {"energy": f"{e} GeV", "theta": "90 deg"}, "value": e} for e in energies]
+        res = {"measurement": "res", "key": {}, "metrics": {"res": {"unit": "%", "values": values}}}
+        return {"measured": {"res": res}}
+
+    [each] = compared(line(1, 10), line(10, 100)).both.values()
+    assert each.metrics == (
+        ("res[energy=1 GeV]", "1 %", "-"),
+        ("res[energy=10 GeV]", "10 %", "10 %"),
+        ("res[energy=100 GeV]", "-", "100 %"),
+    )
+
+
+def test_results_inside_a_study_named_from_where_they_are_find_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "inner/000003").mkdir(parents=True)
+    (tmp_path / "study.json").write_text("{}")
+    monkeypatch.chdir(tmp_path / "inner")
+    assert _study(Path("000003")) == tmp_path.resolve()
 
 
 def made_here(directory: Path) -> dict[str, list[str]]:

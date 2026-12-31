@@ -21,13 +21,14 @@ from typing import Any, TextIO
 
 from k4opt._imports import local_modules
 from k4opt.errors import CodeLoadError, ConfigError, K4OptError
+from k4opt.execution import Workers
 from k4opt.execution.cli import add_placement, placed
 from k4opt.measurement import Measurement, describe
 from k4opt.plan import Checked, Cost, Plan, check, cost_of, explain, explained, plan_of
 from k4opt.plan.check import InputFile
 from k4opt.record.write import SUMMARY_NAME
 from k4opt.run.candidates import CANDIDATES, CONFIRM, INSIDE
-from k4opt.run.compare import as_data, compared, line_of, told
+from k4opt.run.compare import as_data, compared, differing, located, told
 from k4opt.run.describe import described, offered, offers
 from k4opt.run.files import ignored, named
 from k4opt.run.progress import (
@@ -38,7 +39,7 @@ from k4opt.run.progress import (
     told_table,
     values_table,
 )
-from k4opt.run.publish import Files, publish
+from k4opt.run.publish import Files, Published, publish
 from k4opt.run.results import OUTCOMES, TABLE, Line, read_results
 from k4opt.run.running import RUNS, Told
 from k4opt.run.search import best_of, strategy_of
@@ -46,10 +47,10 @@ from k4opt.run.sheet import LARGEST
 from k4opt.run.show import candidate_shown, place_of, study_shown, told_candidate, told_study
 from k4opt.run.study import is_study, recorded, refuse_changed, refuse_used, run
 from k4opt.strategy import Strategy
-from k4opt.study import StudyError, json_schema, load
+from k4opt.study import Document, StudyError, json_schema, load
 from k4opt.study.reading import Map
 from k4opt.study.samples import MAX_POINTS
-from k4opt.terminal import Steps, Style, color, interactive, printable, say_notes
+from k4opt.terminal import Steps, Style, color, homed, interactive, printable, say_notes
 from k4opt.usercode import load_class
 from k4opt.workspace import copied_from, find_root
 
@@ -179,8 +180,10 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         "why the results of two candidates differ",
         "Say for each result of two candidates, of one study or of two, which parts of its key "
         "are the same and which differ: detector, simulation or reconstruction, events, class or "
-        "settings, results read, software. A candidate is DIR:N, the directory of a study and "
-        "its number; DIR alone for a study of one candidate.",
+        "settings, results read, software; and the values of both side by side. Before that, "
+        "what the candidates were measured with that differs: parameter values, and of two "
+        "studies the study file, classes, files and software. A candidate is DIR:N, the "
+        "directory of a study and its number; DIR alone for a study of one candidate.",
     )
     parser.add_argument("first", metavar="A", help="a candidate: runs/STUDY:N")
     parser.add_argument("second", metavar="B", help="another, of the same study or another")
@@ -331,11 +334,11 @@ def cmd_run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         for note in ignored(document):  # nothing in a copy, which has none of them
             print(f"k4opt: note: {printable(note)}", file=err)
 
-    def settled() -> Checked:
-        return _allowed(args, output)
+    def settled(workers: Workers | None) -> Checked:
+        return _allowed(args, output, workers)
 
     where = placed(args, 1, err, check=settled)
-    checked = settled()
+    checked = settled(where)
     if goes_on:
         print(goes_on, file=err)
     plan = checked.plan
@@ -412,9 +415,14 @@ def _imported_by(path: Path) -> list[Path]:
         sys.path.remove(str(path.parent))
 
 
-def _allowed(args: argparse.Namespace, output: Path) -> Checked:
-    """The study, if it can run and may."""
+def _allowed(args: argparse.Namespace, output: Path, workers: Workers | None) -> Checked:
+    """The study, if it can run on ``workers`` (``None``: a batch system) and may."""
     document = load(args.study)
+    if workers == "inline" and (limited := _limited(document)):
+        raise ConfigError(
+            f"measurements.{limited[0]}.timeout: a measurement is stopped in time only in a "
+            "worker process; leave out --workers inline"
+        )
     plan = plan_of(document, args.max_points)
     if plan.search is not None and args.trials is not None:
         plan = replace(plan, search=replace(plan.search, trials=args.trials or None))
@@ -437,6 +445,16 @@ def _allowed(args: argparse.Namespace, output: Path) -> Checked:
             for sample, files in recorded(output)["files"].items()
         }
     return check(plan, listed)
+
+
+def _limited(document: Document) -> list[str]:
+    """The measurements of ``document`` that have a time limit."""
+    given = document.data.get("measurements")
+    return [
+        name
+        for name, how in (given.items() if isinstance(given, Map) else ())
+        if isinstance(how, Map) and "timeout" in how
+    ]
 
 
 def _place(path: str) -> Any:
@@ -549,16 +567,49 @@ def cmd_publish(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         if each.warning is not None:
             print(f"k4opt: warning: {printable(each.warning)}", file=err)
     if args.json:
-        _print({"published": [{"id": each.id, "snapshot": each.snapshot} for each in done]}, out)
+        _print({"published": [_published(each) for each in done]}, out)
     else:
-        for each in done:
-            print(f"{each.id}  {printable(str(to / each.snapshot))}", file=out)
+        out.write("\n".join(told_published(each, to, color(out)) for each in done))
     return 0
 
 
+def _published(each: Published) -> dict[str, object]:
+    return {
+        "id": each.id,
+        "title": each.title,
+        "snapshot": each.snapshot,
+        "new": each.new,
+        "sheet": each.sheet,
+        "outcomes": dict(each.outcomes),
+        "files": list(each.files),
+        "commands": each.commands,
+        "missing": list(each.misses),
+        "withheld": list(each.withheld),
+    }
+
+
+def told_published(each: Published, to: Path, colored: bool = False) -> str:
+    """What ``k4opt publish`` says of a study it published into ``to``."""
+    style = Style(colored)
+    lines = [f"published {printable(homed(str(each.directory)))}: {printable(each.title)}"]
+    told = ", ".join(f"{count} {name}" for name, count in each.outcomes.items())
+    rows = [("candidates", told or "none")]
+    rows.append(("snapshot", each.snapshot + ("" if each.new else ", unchanged")))
+    rows.append(("sheet", each.sheet))
+    files = ", ".join(each.files[:3]) + f", and {len(each.files) - 3} more" * (len(each.files) > 3)
+    rows.append(("files", files or "none; --files, --artifact or --file publish some"))
+    rows.append(("commands", "to run each candidate again" if each.commands else "none"))
+    rows.append(("rerun", f"needs {', '.join(each.misses)}" if each.misses else "ready"))
+    rows += [("withheld", why) for why in each.withheld]
+    rows.append(("Studio", f"in the catalog of {homed(str(to))}, as ?study={each.id}"))
+    lines += [f"  {style.dim(f'{label}:'.ljust(11))} {printable(text)}" for label, text in rows]
+    return "\n".join(lines) + "\n"
+
+
 def cmd_compare(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    lines = line_of(args.first), line_of(args.second)
-    comparison = compared(*lines, (args.first, args.second))
+    first, second = located(args.first), located(args.second)
+    differences = differing(first, second)
+    comparison = compared(first[1], second[1], (args.first, args.second), differences)
     if args.json:
         _print(as_data(comparison), out)
     else:

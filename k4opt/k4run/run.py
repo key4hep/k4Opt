@@ -30,6 +30,7 @@ from k4opt.frozen import Json
 from k4opt.k4run.command import check_options, k4run_arguments, map_keys, wiring
 from k4opt.k4run.errors import K4runError
 from k4opt.k4run.joboptions import verify
+from k4opt.terminal import duration
 from k4opt.xmlio import Applied, Edit, apply_edits, identity
 
 OUTPUT = "events.edm4hep.root"
@@ -504,8 +505,8 @@ def reconstruct(
         failed = f"cannot prepare the reconstruction in {workdir}: {exc}"
         return made((), None, failed, infrastructure=True)
     remaining = None if timeout is None else timeout - (time.monotonic() - began)
-    if remaining is not None and remaining <= 0:
-        return made((), None, f"copying the job's directory took longer than {timeout:g} s")
+    if timeout is not None and remaining is not None and remaining <= 0:
+        return made((), None, f"copying the job's directory took longer than {duration(timeout)}")
     arguments = k4run_arguments(
         files=_run_files(files, directory),
         k4opt_options=paths["options"],
@@ -532,10 +533,11 @@ def reconstruct(
         error = f"{error.partition(chr(10))[0]}\n{_said(run)}"
     # its limit is what the copy left of the reconstruction's
     killed = run.returncode is None and remaining is not None and run.argv
-    if killed and error is not None and error.startswith("k4run ran longer than"):
+    if killed and timeout is not None and error and error.startswith("k4run ran longer than"):
         error = (
-            f"k4run ran longer than the reconstruction's {timeout:g} s (the copy of the job's "
-            f"directory included) and was killed (logs in {workdir}):\n" + program.tail(run.stderr)
+            f"k4run ran longer than the reconstruction's {duration(timeout)} (the copy of the "
+            f"job's directory included) and was killed (logs in {workdir}):\n"
+            + program.tail(run.stderr)
         )
     if error is None:
         geometry, input_argument = wiring(options)

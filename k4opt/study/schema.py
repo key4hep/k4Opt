@@ -17,6 +17,7 @@ from typing import Any, cast
 from k4opt.study.errors import Place, StudyError
 from k4opt.study.reading import List, Map, Raw
 from k4opt.study.values import NUMBER, NUMBER_PATTERN, UNITS, Interval, value_of
+from k4opt.terminal import TIME_UNITS
 
 NAME = r"[A-Za-z_][A-Za-z0-9_]*"
 """The name of an entry (a sample, a parameter, a measurement): it has no dots, so that
@@ -199,6 +200,30 @@ class Some(Shape):
         if self.count:
             several["maxItems"] = self.count
         return {"anyOf": [item, several]} if self.single else several
+
+
+_TIME = re.compile(rf"({NUMBER_PATTERN}) +({'|'.join(TIME_UNITS)}) *")
+
+
+def seconds(raw: Raw) -> float | None:
+    """The seconds of a time limit as :class:`Duration` reads it, ``None`` if there is none."""
+    found = _TIME.fullmatch(raw) if isinstance(raw, str) else None
+    return float(found[1]) * TIME_UNITS[found[2]] if found else None
+
+
+@dataclass(frozen=True)
+class Duration(Shape):
+    """A time limit: a positive number with a unit of :data:`~k4opt.terminal.TIME_UNITS`, such
+    as ``2 h``."""
+
+    def read(self, raw: Raw, place: Place, where: str, whole: bool) -> Raw:
+        if not (seconds(raw) or 0) > 0:
+            raise _wrong(where, "a time such as 30 min or 2 h", raw, place)
+        return raw
+
+    def json(self, whole: bool) -> Json:
+        units = "|".join(TIME_UNITS)
+        return {"type": "string", "pattern": rf"^{NUMBER_PATTERN} +(?:{units}) *$"}
 
 
 @dataclass(frozen=True)
@@ -440,7 +465,10 @@ class _IntervalOrReference(Shape):
 OPTIONS = Entries(Setting(FILE), name=r"[^\s]+", called="the name of an option")
 SETTINGS = Entries(Setting(_IntervalOrReference()))
 
-SIMULATION = Section({"with": Key(OPTIONS, "options of ddsim, by their own names")})
+TIMEOUT = Key(Duration(), "how long it may run: one that runs longer fails")
+SIMULATION = Section(
+    {"with": Key(OPTIONS, "options of ddsim, by their own names"), "timeout": TIMEOUT}
+)
 RECONSTRUCTION = Section(
     {
         "use": Key(PATH, "the options file of k4run"),
@@ -448,6 +476,7 @@ RECONSTRUCTION = Section(
         "directory": Key(PATH, "where the job must run"),
         "geometry_option": Key(TEXT, "the option of the job that takes the detector"),
         "input_option": Key(TEXT, "the option of the job that takes its input files"),
+        "timeout": TIMEOUT,
     },
     short="use",
     choice=("use",),
@@ -479,7 +508,7 @@ SAMPLE = Section(
         "skip": Key(Whole(0), "leave out the first events of the files"),
         "events_per_point": EVENTS,
         "simulation": Key(
-            Section({"with": Key(OWN_OPTIONS, SIMULATION.keys["with"].about)}),
+            Section({"with": Key(OWN_OPTIONS, SIMULATION.keys["with"].about), "timeout": TIMEOUT}),
             "options of ddsim for this sample only",
         ),
         "reconstruction": Key(
@@ -574,6 +603,7 @@ MEASUREMENT = Section(
     {
         "use": Key(TEXT, "the class that measures, as FILE.py:Class or package.module:Class", True),
         "with": Key(SETTINGS, "its samples, collections and settings"),
+        "timeout": TIMEOUT,
     },
     short="use",
     choice=("use",),

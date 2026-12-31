@@ -46,6 +46,7 @@ from k4opt.study.samples import (
     identity,
     random_seed,
 )
+from k4opt.study.schema import seconds
 from k4opt.study.values import Interval, Quantity
 
 NO_DETECTOR = "no-detector/none.xml"
@@ -367,10 +368,11 @@ def _stages(
         name = "simulation" if sample.source == "simulated" else "reconstruction"
         paths = [str(each.path) for each in checked.files[sample.name]]
         stages[name] = {"executor": "files", "files": paths}
-    if "simulation" in jobs:
-        stages["simulation"] = {"executor": "ddsim", **options["simulation"]}
-    if "reconstruction" in jobs:
-        stages["reconstruction"] = {"executor": "k4run", **options["reconstruction"]}
+    made: tuple[tuple[Stage, str], ...] = (("simulation", "ddsim"), ("reconstruction", "k4run"))
+    for stage, executor in made:
+        if stage in jobs:
+            limit = {"timeout": sample.timeouts[stage]} if stage in sample.timeouts else {}
+            stages[stage] = {"executor": executor, **limit, **options[stage]}
     return stages
 
 
@@ -483,9 +485,11 @@ def _evaluator(
             )
         inputs[key] = list(reads.values())
         points[key] = there
-    use = _section(checked.plan.document.data, "measurements", measured.name)["use"]
+    own = _section(checked.plan.document.data, "measurements", measured.name)
+    limit = seconds(own.get("timeout"))
     return {
-        "implementation": os.path.expandvars(str(use)),
+        "implementation": os.path.expandvars(str(own["use"])),
+        **({"timeout": limit} if limit is not None else {}),
         **({"inputs": inputs} if inputs else {"stage": None}),
         "settings": {"points": json.dumps(points), **settings},
     }

@@ -195,6 +195,14 @@ def test_a_sample_has_what_all_have_with_its_own_over_it(workspace: Write) -> No
     assert sample(workspace, GUN).reconstruction is None
 
 
+def test_the_time_limit_of_a_reconstruction_is_for_its_job(workspace: Write) -> None:
+    top = "reconstruction: {use: a.py, timeout: 1 h}\n"
+    assert sample(workspace, GUN, top).timeouts == {"reconstruction": 3600}
+    assert sample(workspace, f"{GUN}, reconstruction: b.py", top).timeouts == {}
+    own = f"{GUN}, reconstruction: {{use: b.py, timeout: 2 h}}"
+    assert sample(workspace, own, top).timeouts == {"reconstruction": 7200}
+
+
 # --- which events ------------------------------------------------------------------------------
 
 

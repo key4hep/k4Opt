@@ -117,11 +117,11 @@ def test_an_error_is_said_with_the_last_line_of_the_users_code(tmp_path: Path) -
     mine = load_class(f"{path}:Mine", "strategy")
     with pytest.raises(ZeroDivisionError) as info:
         mine().in_helper()
-    where = f"{tmp_path / 'helper_of_mine.py'}:2"
-    assert raised(info.value, mine) == f"ZeroDivisionError: division by zero ({where})"
+    # the file as a study names it, relative to the workspace
+    assert raised(info.value, mine) == "ZeroDivisionError: division by zero (helper_of_mine.py:2)"
     with pytest.raises(ValueError, match="Expecting value") as inside:  # below it, a library's
         mine().in_library()
-    assert raised(inside.value, mine).endswith(f" ({path}:10)")
+    assert raised(inside.value, mine).endswith(" (mine.py:10)")
     # raised nowhere in it: no line; k4opt's own errors say what is wrong without their type
     assert raised(KeyError(), mine) == "KeyError"
     assert raised(CodeLoadError("no such file"), mine) == "no such file"

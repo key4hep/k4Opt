@@ -89,11 +89,17 @@ tried inside:
 k4opt compare runs/tuned_cells:2 runs/tuned_cells/inner/000002:1
 ```
 
-```text
-runs/tuned_cells:2 and runs/tuned_cells/inner/000002:1
-  separation  differs in the events
-  readout     the same
-```
+For each result it says which parts differ, and puts the values of both side by side, `first | second`, point by
+point: `-` where one has no value at that point. Above them it says what the two candidates were measured with that
+differs:
+
+| Line | What differs |
+| --- | --- |
+| `values:` | A parameter, with both values. |
+| `study:` | A place in the study file, with both values, for candidates of two studies. |
+| `class:` | The file of a class, or a file it imports. |
+| `file:` | A file that the study names. |
+| `software:` | The Key4hep build, k4opt, a package with both versions, local code, or an environment variable. |
 
 A part is there only if the result depends on it. Titles, the order of the candidates and the machine are in none. Names
 are in none either, except where a class is given them, to tell its samples or its values apart.
@@ -161,6 +167,22 @@ and a `description` in its study file, which the list of studies shows:
 k4opt publish runs/cell_size runs/fewest_channels --to /path/served/by/studio
 ```
 
+It says what it published of each study:
+
+```text
+published runs/cell_size: cell_size
+  candidates: 2 complete, 2 inconclusive, 2 invalid, 2 failed
+  snapshot:   studies/7665665c3ce07eaa16d39417d2260ede/snapshots/e71cbf49d7cc161f.json
+  sheet:      studies/7665665c3ce07eaa16d39417d2260ede/software/9d889f8eb96a1ded.json
+  files:      none; --files, --artifact or --file publish some
+  commands:   to run each candidate again
+  rerun:      needs the study file, the measurement classes of the study
+  Studio:     in the catalog of /path/served/by/studio, as ?study=7665665c3ce07eaa16d39417d2260ede
+```
+
+`unchanged` after the snapshot means that the results were published before. `withheld:` lines name what was not
+published, and why. The study's link in Studio is the address of Studio followed by what `as` says.
+
 Each study becomes a snapshot named by its content, and an entry of the catalog that the list of studies shows. Beside
 the snapshot is a file with the commands to run each candidate again and the detector and job files k4opt changed. A
 study published again adds a snapshot if its results changed; links to the old one keep showing what they showed.
@@ -193,8 +215,8 @@ measurement's file that leads outside the study, such as a link to your home dir
 
 - Text that looks like it holds a secret (a token, a key, a password, or any value under a key such as
   `password:` or `api_key:`) in why a candidate failed or in a message of a program is published as a note
-  saying so. A file that looks like it holds one is not published. Both are
-  named in the software sheet and in what `k4opt publish` prints.
+  saying so. A file that looks like it holds one is not published. Both are named in the software sheet and
+  under `withheld:` in what `k4opt publish` prints.
 - A secret anywhere else, such as in a setting of the study, stops the publication: remove it, then publish.
 - Paths of your machine are cut to their last part: `/home/you/space/m.py:16` becomes `…/m.py:16`, and a home
   directory such as `/afs/cern.ch/user/y/you` becomes `…/home`, also in addresses such as

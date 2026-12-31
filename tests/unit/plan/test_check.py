@@ -657,6 +657,53 @@ def test_the_job_is_tried(  # type: ignore[no-untyped-def]
     assert "k4run is not found here, so the reconstruction jobs are not tried" in notes
 
 
+def test_the_options_of_ddsim_are_asked_once_for_each_build(  # type: ignore[no-untyped-def]
+    workspace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("K4GEO", str(MINI_GEO))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    (tmp_path / "m.py").write_text(CLASSES)
+    (tmp_path / "asked").mkdir()
+    stack.install(monkeypatch, dump={"dir": str(tmp_path / "asked")})
+
+    def tried(text: str) -> Checked:
+        return check(plan_of(load(workspace(study=text))), trying=lambda said: None)
+
+    def refused(text: str) -> StudyError:
+        with pytest.raises(StudyError) as caught:
+            tried(text)
+        return caught.value
+
+    tried(study("simulation: {with: {physics.list: QGSP_BERT_EMZ, part.keepAllParticles: true}}"))
+    error = refused(study("simulation: {with: {physics.rangcut: 0.7}}"))
+    assert error.message == "simulation.physics.rangcut: ddsim has no option physics.rangcut"
+    assert (error.hint, str(error.place)) == ("did you mean physics.rangecut?", "study.yaml:7:21")
+    error = refused(
+        study("parameters: {c: {sets: simulation.part.minimalKinetic}}\nscan: {c: [1]}")
+    )
+    assert error.message.endswith("ddsim has no option part.minimalKinetic")
+    assert error.hint == "did you mean part.minimalKineticEnergy?"
+    # a physics list k4opt does not know is said: Geant4's own list decides when ddsim starts
+    notes = " ".join(tried(study("simulation: {with: {physics.list: FTFP_BRT}}")).notes)
+    assert "the physics list FTFP_BRT is none that k4opt knows (did you mean FTFP_BERT?)" in notes
+    more = "parameters: {l: {sets: simulation.physics.list}}\nscan: {l: [FTFP_BERT, QGSP_BRT]}"
+    assert any("QGSP_BRT" in note for note in tried(study(more)).notes)
+    assert len(list((tmp_path / "asked").iterdir())) == 1  # kept for this build
+    assert len(list((tmp_path / "cache" / "k4opt" / "ddsim").iterdir())) == 1
+
+    # where ddsim cannot say, or is not there, the names are not checked, and that is noted
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "other"))
+    stack.install(monkeypatch, dump={"exit": 1})
+    notes = tried(study("simulation: {with: {physics.rangcut: 0.7}}")).notes
+    assert (
+        "ddsim --dumpSteeringFile failed: fake ddsim: cannot dump, so the names of its options are "
+        "not checked"
+    ) in notes
+    monkeypatch.setenv("PATH", str(tmp_path / "nothing"))
+    notes = tried(study()).notes
+    assert "ddsim is not found here, so the names of its options are not checked" in notes
+
+
 def test_a_value_in_a_file_of_the_job(checked: Make, refused, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
     job = tmp_path / "job"
     (job / "P").mkdir(parents=True)

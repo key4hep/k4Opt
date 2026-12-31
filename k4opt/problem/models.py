@@ -718,10 +718,11 @@ def _merged(changes: object) -> dict[str, str] | None:
 def essential(definition: Mapping[str, object]) -> dict[str, object]:
     """``definition`` (:meth:`ProblemSpec.to_dict` data) as two are compared: :func:`ordered`,
     without what only names or explains things for a reader, its ``name``, every ``title`` and what
-    it says of the geometry (:func:`_written`), and without
-    where the evaluators' classes are (``implementation``), which their identity covers. Two
-    problems that differ only in those are one problem: a study goes on, and keeps its records."""
-    found = ordered(definition)
+    it says of the geometry (:func:`_written`), without its time limits (:func:`untimed`), and
+    without where the evaluators' classes are (``implementation``), which their identity covers.
+    Two problems that differ only in those are one problem: a study goes on, and keeps its
+    records."""
+    found = ordered(untimed(definition))
     found.pop("name", None)
     if "geometry" in found:
         found["geometry"] = _written(found["geometry"])
@@ -740,6 +741,32 @@ def essential(definition: Mapping[str, object]) -> dict[str, object]:
             for entry in value
         ]
     return found
+
+
+def untimed(definition: Mapping[str, object]) -> dict[str, object]:
+    """``definition`` without the ``timeout`` of the problem, of its stages and of its evaluators:
+    how long each may take changes nothing that it makes."""
+    found = {key: value for key, value in definition.items() if key != "timeout"}
+    samples, evaluators = found.get("samples"), found.get("evaluators")
+    if isinstance(samples, Mapping):  # its stages, beside its title and properties
+        found["samples"] = {
+            name: {
+                key: item if key in ("title", "properties") else _untimed(item)
+                for key, item in sample.items()
+            }
+            if isinstance(sample, Mapping)
+            else sample
+            for name, sample in samples.items()
+        }
+    if isinstance(evaluators, Mapping):
+        found["evaluators"] = {name: _untimed(entry) for name, entry in evaluators.items()}
+    return found
+
+
+def _untimed(entry: object) -> object:
+    if isinstance(entry, Mapping):
+        return {key: value for key, value in entry.items() if key != "timeout"}
+    return entry
 
 
 def without_implementation(entry: object) -> object:

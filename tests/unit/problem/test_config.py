@@ -175,6 +175,17 @@ def test_titles_are_kept_and_change_nothing_but_what_a_reader_is_shown(
     assert essential(spec.to_dict()) == essential(plain.to_dict())
 
 
+def test_time_limits_change_nothing_a_record_is_of(doc: dict[str, Any]) -> None:
+    plain = parse_problem(copy.deepcopy(doc)).to_dict()
+    doc["timeout"] = 60
+    doc["samples"]["gamma"]["generation"]["timeout"] = 30
+    for entry in doc["evaluators"].values():
+        entry["timeout"] = 10
+    limited = parse_problem(doc).to_dict()
+    assert limited != plain
+    assert essential(limited) == essential(plain)
+
+
 # --- schema errors ---------------------------------------------------------------------
 
 

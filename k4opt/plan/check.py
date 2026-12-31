@@ -24,8 +24,9 @@ from random import Random
 
 from k4opt import event_files, k4run, xmlio, xrootd
 from k4opt.ddsim import DdsimError, output_collections
-from k4opt.ddsim.command import option_args
+from k4opt.ddsim.command import PHYSICS_LIST, option_args
 from k4opt.ddsim.command import settable_option as settable_in_ddsim
+from k4opt.ddsim.steering import PHYSICS_LISTS, options_of
 from k4opt.errors import XmlError
 from k4opt.event_files import EventFile, EventFilesError
 from k4opt.geometry import Catalog, GeometryError, GeometrySource, Parameter, TargetError
@@ -111,8 +112,9 @@ def check(
 ) -> Checked:
     """Look at all that ``plan`` needs. Raises :class:`StudyError` for what cannot work. ``listed``
     are the files of a study that was started before, which are still those of its samples. With
-    ``trying``, each reconstruction job is also tried (``k4run --dry-run``), last, as each takes
-    seconds; ``trying`` is told first how many there are."""
+    ``trying``, ddsim is asked for its options and each reconstruction job is tried
+    (``k4run --dry-run``), last, as each takes seconds; ``trying`` is told first how many jobs
+    there are."""
     if plan.unknown:
         name, why = next(iter(plan.unknown.items()))
         place = _section(plan.document.data, "measurements").places[name]
@@ -166,6 +168,7 @@ def check(
         if search.own is not None:
             _check_strategy(search, search.own, level)
     if trying is not None:
+        notes += _ask_ddsim(plan, candidates)
         notes += _try_jobs(plan, source, trying)
     return Checked(plan, source, catalog, files, opened, tuple(dict.fromkeys(notes)))
 
@@ -661,6 +664,48 @@ def _check_options(plan: Plan, candidates: Iterable[Candidate]) -> None:
                     check_job(job)
             except (DdsimError, K4runError) as exc:
                 raise _error("option-refused", str(exc), plan.samples[name].place) from None
+
+
+def _ask_ddsim(plan: Plan, candidates: Sequence[Candidate]) -> list[str]:
+    """Raise if the study gives ddsim an option it does not have, as ``ddsim --dumpSteeringFile``
+    lists them, or a physics list that Geant4 does not have. Returns what could not be asked."""
+    names = [name for name, stages in _stages(plan).items() if "simulation" in stages]
+    if not names:
+        return []
+    ddsim = shutil.which("ddsim")
+    if ddsim is None:
+        return ["ddsim is not found here, so the names of its options are not checked"]
+    known, why = options_of(ddsim)
+    if known is None:
+        return [f"{why}, so the names of its options are not checked"]
+    given = [
+        (key, plan.samples[name].simulation.places[key])
+        for name in names
+        for key in plan.samples[name].simulation
+    ]
+    given += [
+        (target.option, target.place)
+        for parameter in plan.parameters.each.values()
+        for target in parameter.targets
+        if parameter.known and target.kind == "simulation" and target.of in (None, *names)
+    ]
+    for key, place in given:
+        if key not in known:
+            message = f"simulation.{key}: ddsim has no option {key}"
+            raise _error("option-refused", message, place, near(key, sorted(known)))
+    # the list of k4opt is not Geant4's: a name it does not know is said, and ddsim decides
+    noted: dict[str, str] = {}
+    for candidate in candidates:
+        for name in names:
+            chosen = candidate.simulation[name].get(PHYSICS_LIST)
+            if isinstance(chosen, str) and chosen not in PHYSICS_LISTS and chosen not in noted:
+                close = near(chosen, PHYSICS_LISTS)
+                hint = f" ({close})" if close else ""
+                noted[chosen] = (
+                    f"the physics list {chosen} is none that k4opt knows{hint}: "
+                    "the simulation says if Geant4 has it"
+                )
+    return list(noted.values())
 
 
 def _try_jobs(

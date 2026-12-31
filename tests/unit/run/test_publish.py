@@ -88,6 +88,28 @@ def test_a_scan_and_a_search_are_published(root: Path, run: Run, tmp_path: Path)
     assert {e["id"]: e["published"] for e in again}[search["id"]] == search["published"]
 
 
+def test_publish_says_what_it_published(root: Path, run: Run, tmp_path: Path) -> None:
+    run(SCAN + ABOUT, name="scan")
+    to = tmp_path / "p"
+    code, out, err = command("publish", root / "runs/scan", "--to", to, "--json")
+    assert code == 0, err
+    [said] = json.loads(out)["published"]
+    [entry] = json.loads((to / "catalog.json").read_text())["studies"]
+    sheet = f"studies/{entry['id']}/software/{entry['software']['sha256'][:16]}.json"
+    assert said["sheet"] == sheet and (to / sheet).is_file() and said["new"]
+    assert said["outcomes"] == {"complete": 2, "inconclusive": 2, "invalid": 2, "failed": 2}
+    assert said["files"] == [] and said["commands"] and said["withheld"] == []
+    assert "the study file" in said["missing"]
+    code, out, _ = command("publish", root / "runs/scan", "--to", to, "--files")
+    lines = out.splitlines()
+    assert lines[0] == f"published {root / 'runs/scan'}: A study"
+    assert lines[1] == "  candidates: 2 complete, 2 inconclusive, 2 invalid, 2 failed"
+    assert lines[2] == f"  snapshot:   {said['snapshot']}, unchanged"  # the same results
+    assert lines[4].startswith("  files:      scan.yaml, m.py, ") and lines[4].endswith(" more")
+    assert lines[5] == "  commands:   to run each candidate again"
+    assert lines[-1] == f"  Studio:     in the catalog of {to}, as ?study={entry['id']}"
+
+
 def test_a_study_is_only_read_and_a_place_that_cannot_be_written_is_said(
     root: Path, run: Run, tmp_path: Path
 ) -> None:
@@ -594,10 +616,14 @@ def test_files_beyond_the_limit_are_refused_unless_allowed(
 def test_a_secret_is_withheld_and_said(root: Path, run: Run, tmp_path: Path) -> None:
     run(plotted(root, "secret") + ABOUT, name="one")
     to = tmp_path / "p"
-    code, _, err = command("publish", root / "runs/one", "--to", to, "--artifact", "hits")
+    code, out, err = command("publish", root / "runs/one", "--to", to, "--artifact", "hits")
     assert code == 0, err
     entry, sheet = published(to)
-    assert "published as a note saying so" in err and "log.txt is not published" in err
+    assert (
+        "  withheld:   results.candidates[0].why looks like it holds a GitHub token: published as "
+        "a note saying so\n"
+    ) in out
+    assert "  withheld:   log.txt is not published: it looks like it holds a GitHub token\n" in out
     assert "ghp_" not in everything(to)
     snapshot = (
         to / "studies" / entry["id"] / "snapshots" / f"{entry['snapshot']['sha256'][:16]}.json"
