@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -98,6 +99,13 @@ def workspace(directory: Path, monkeypatch: pytest.MonkeyPatch, **told: object) 
     (root / ".k4opt-root").touch()
     (root / "m.py").write_text(CLASSES)
     return root
+
+
+def edit(classes: Path, text: str) -> None:
+    """Write ``text`` into ``classes``, which this process imports again, as a new one would."""
+    classes.write_text(text)
+    for name in [each for each in sys.modules if each.startswith(f"k4opt_user_{classes.stem}_")]:
+        del sys.modules[name]
 
 
 def command(*argv: object) -> tuple[int, str, str]:

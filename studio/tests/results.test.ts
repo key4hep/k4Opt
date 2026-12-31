@@ -406,6 +406,13 @@ it("reads a parameter named as something every object of JavaScript has", () => 
   expect(readResults(without).parameters[0]).toMatchObject({ domain: null, held: null });
 });
 
+it("says whether a fixed class is measuring the results again", () => {
+  const data = copy();
+  expect(readResults(data).isMeasuredAgain).toBe(false);
+  data.study.measuring_again = true;
+  expect(readResults(data).isMeasuredAgain).toBe(true);
+});
+
 describe("whole numbers JavaScript cannot hold", () => {
   const seeded = (seed: string) => JSON.stringify(copy()).replace(/"seed":null/, `"seed":${seed}`);
   const seedOf = (results: Results) =>

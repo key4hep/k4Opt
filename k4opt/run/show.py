@@ -17,6 +17,7 @@ from typing import Any
 from k4opt.errors import ConfigError
 from k4opt.run.candidates import CONFIRM, INSIDE, SELECTED
 from k4opt.run.compare import named_line
+from k4opt.run.export import AGAIN
 from k4opt.run.lock import LOCK_NAME, alive
 from k4opt.run.progress import (
     confirmed_of,
@@ -79,6 +80,7 @@ def study_shown(directory: Path) -> dict[str, Any]:
             "candidates": left,
             "confirm": 0,
             "failed": [line["candidate"] for line in ended if line["outcome"] == "failed"],
+            "again": bool(study.get(AGAIN)),
         },
         "running": _running(directory),
         "files": [
@@ -364,6 +366,8 @@ def _to_finish(found: Mapping[str, Any]) -> str:
         parts.append(f"{left['confirm']} to measure again on new events")
     if left["candidates"] is None:
         parts.insert(0, "unknown, as the strategy decides when the search ends")
+    if left["again"]:
+        parts.insert(0, "results of a class before its fix (--repeat-failed measures them again)")
     return ", ".join(parts) or "nothing"
 
 

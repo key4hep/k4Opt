@@ -38,9 +38,21 @@ k4opt run studies/cell_size.yaml --on condor --output /eos/user/j/jdoe/runs/cell
 Ctrl-C stops a study. **The same command goes on with it**, also after a crash or in another shell. What is finished
 is not repeated: each simulation, reconstruction and measurement is kept as soon as it ends.
 
-- A study goes on only as it was started. If you changed the study file or a class, k4opt says what changed. Give
-  the changed study another `--output`. Only the `trials` of a search may change, to go on for longer.
+- A study goes on only as it was started. If you changed the study file, a file it names or the software, k4opt says
+  what changed, for example a variable of the environment, and gives the command that starts the changed study in a
+  new `--output`. After a change of the study file or a file it names, that command takes over what is still the
+  same with `--reuse`; after a change of the software nothing can be taken over. Only the `trials` of a search may
+  change, to go on for longer.
 - `--repeat-failed` measures again what failed, for example after a full disk.
+- After you fix a class of measurements, or a module it imports, `--repeat-failed` measures every result of that
+  class again, the complete ones too, and the study goes on with the fixed class. Simulations and reconstructions are
+  taken over, so this is quick, unless an earlier run deleted their events with `--delete-events`: then they are
+  simulated again. In a search, the candidates to confirm are chosen again, but the search keeps the trials it
+  proposed, and where it stopped: for trials chosen with the fixed class, start a new study. Without
+  `--repeat-failed`, k4opt refuses to go on and names this command. The fixed class runs with the files the study
+  names as they are now, and every other file as the study was started with: a calibration file a class opens that
+  you changed since is not used. Until all results of the class are measured again, `k4opt show` says so and
+  `k4opt publish` refuses the study: run the same command again to finish.
 - Five candidates in a row that fail stop a study, since the cause is then most likely not the detector.
 
 If `k4opt` was killed, or its machine went down, it could not remove the file `.lock` in the results. The next start

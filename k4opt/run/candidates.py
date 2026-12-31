@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
@@ -124,6 +124,15 @@ class Candidates:
         }
         self._left = iter([self.rows[number - 1] for number in self.missing])
         self._results: ResultsFile | None = None
+        self.again: set[int] = set()
+
+    def measure_again(self, numbers: Iterable[int]) -> None:
+        """Measure the candidates ``numbers`` again, though they ended, and those that are the
+        same; ``again`` holds them all."""
+        numbers = set(numbers)
+        self.again |= {row.number for row in self.rows if self._first(row.number) in numbers}
+        self.missing = dict.fromkeys(sorted({*self.missing, *self.again}))
+        self._left = iter([self.rows[number - 1] for number in self.missing])
 
     def __enter__(self) -> Candidates:
         self._results = ResultsFile(self.directory)
@@ -277,6 +286,17 @@ class Confirmations:
             raise RunError(f"{path} cannot be written: {exc.strerror or exc}") from None
         self.rounds |= dict.fromkeys(new, round_)
         return round_
+
+    def forget(self) -> None:
+        """Drop the candidates chosen and their confirmations: results measured again may make
+        others the best, which are chosen once the search ended, as in a new study."""
+        for name in (SELECTED, RESULTS):
+            path = self.directory / name
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as exc:
+                raise RunError(f"{path} cannot be removed: {exc.strerror or exc}") from None
+        self.rounds, self.lines = {}, {}
 
     def missing(self, repeat_failed: bool) -> list[int]:
         """The candidates chosen whose confirmation did not end, or failed if ``repeat_failed``."""

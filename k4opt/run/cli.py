@@ -13,12 +13,14 @@ import contextlib
 import json
 import os
 import shutil
+import sys
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, TextIO
 
-from k4opt.errors import ConfigError, K4OptError
+from k4opt._imports import local_modules
+from k4opt.errors import CodeLoadError, ConfigError, K4OptError
 from k4opt.execution.cli import add_placement, placed
 from k4opt.measurement import Measurement, describe
 from k4opt.plan import Checked, Cost, Plan, check, cost_of, explain, explained, plan_of
@@ -38,7 +40,7 @@ from k4opt.run.progress import (
 )
 from k4opt.run.publish import Files, publish
 from k4opt.run.results import OUTCOMES, TABLE, Line, read_results
-from k4opt.run.running import Told, finished
+from k4opt.run.running import RUNS, Told
 from k4opt.run.search import best_of, strategy_of
 from k4opt.run.sheet import LARGEST
 from k4opt.run.show import candidate_shown, place_of, study_shown, told_candidate, told_study
@@ -50,9 +52,6 @@ from k4opt.study.samples import MAX_POINTS
 from k4opt.terminal import Steps, Style, color, interactive, printable, say_notes
 from k4opt.usercode import load_class
 from k4opt.workspace import copied_from, find_root
-
-RUNS = "runs"
-"""Where the results of a study go, in its workspace, if nothing else is said."""
 
 MOST_BEST = 5
 """So many of the best candidates are listed at the end."""
@@ -119,7 +118,8 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
     parser.add_argument(
         "--repeat-failed",
         action="store_true",
-        help="measure again what failed when the study ran before",
+        help="measure again what failed when the study ran before, and every result of a class "
+        "that was edited since",
     )
     # what the study says now, for one that goes on from its copy; 0: as many as the strategy has
     parser.add_argument("--trials", type=int, help=argparse.SUPPRESS)
@@ -299,10 +299,20 @@ def cmd_run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             raise ConfigError(f"--reuse {other} holds no study")
     # also where it goes on from the copy of its workspace
     args.reuse = [os.path.abspath(Path(other).expanduser()) for other in args.reuse]
-    goes_on = ""
+    goes_on, args.edited = "", []
     if args.resume:  # before it goes on from the copy of what it was started with
         document = load(args.study)
-        refuse_changed(recorded(output), document)
+        edited = refuse_changed(
+            recorded(output),
+            document,
+            output,
+            repeat_failed=args.repeat_failed,
+            command=args.argv,
+        )
+        if edited:  # a new copy of the workspace takes these, and the files the study names
+            args.names = list(named(document).values())
+            args.edited = [document.root / each for each in edited]
+            args.edited += [each for path in args.names for each in _imported_by(path)]
         search = document.data.get("optimize")
         if isinstance(search, Map):
             if args.trials is None:  # else this is the copy, which holds the study as it was
@@ -336,10 +346,9 @@ def cmd_run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     for note in checked.notes:
         print(f"k4opt: note: {printable(note)}", file=err)
     screen = err if quiet else out
-    before = finished(output, cost.inner, args.repeat_failed) if args.resume else 0
     try:
         with Progress(
-            max(cost.candidates * (1 + cost.inner) + cost.confirmed - before, 0),
+            cost.candidates * (1 + cost.inner) + cost.confirmed,
             screen,
             err,
             bar=interactive(screen),
@@ -354,7 +363,13 @@ def cmd_run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
                 reuse=[Path(each).expanduser() for each in args.reuse],
                 repeat_failed=args.repeat_failed,
                 command=args.argv,
-                told=Told(progress.warning, progress.candidate, progress.activity, progress.status),
+                told=Told(
+                    progress.warning,
+                    progress.candidate,
+                    progress.activity,
+                    progress.status,
+                    lambda ended, others: progress.going_on(ended * (1 + cost.inner) + others),
+                ),
             )
     except KeyboardInterrupt as stopped:
         print("k4opt: stopped; the same command goes on with the study", file=err)
@@ -380,6 +395,21 @@ def cmd_run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         if args.reuse:
             print(f"{Style(color(out)).dim('reused:')}     {_reused(output)}", file=out)
     return 0 if any(line["outcome"] == "complete" for line in lines) else 1
+
+
+def _imported_by(path: Path) -> list[Path]:
+    """The files of the modules beside the file ``path`` of a class that it imports, as Python
+    finds them once it runs: none if it is no class, or if they cannot be found (the run says
+    why)."""
+    if path.suffix != ".py":
+        return []
+    sys.path.insert(0, str(path.parent))
+    try:
+        return list(local_modules(path, path.parent).values())
+    except CodeLoadError:
+        return []
+    finally:
+        sys.path.remove(str(path.parent))
 
 
 def _allowed(args: argparse.Namespace, output: Path) -> Checked:

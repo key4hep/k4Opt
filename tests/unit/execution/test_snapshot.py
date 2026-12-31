@@ -1583,12 +1583,19 @@ def test_a_resume_knows_of_the_copy_all_that_its_launch_says(
     copy = _placement.copied(root, tmp_path / "runs" / "scan", seen(), software=True, named=[given])
     launch = json.loads(json.dumps({"snapshot": copy.to_dict()}))
     err = io.StringIO()
-    again = execution_cli._recorded_copy(launch, str(given), err)
+    again = execution_cli._recorded_copy(
+        launch, argparse.Namespace(study=str(given)), err, lambda paths: []
+    )
     assert again.to_dict() == copy.to_dict() and again.checkouts and again.kept
     assert err.getvalue() == ""  # nothing changed
     shutil.rmtree(root / ".git")
     monkeypatch.setattr(_snapshot, "MOST", 1)  # what is in the workspace by now is not copied
-    assert execution_cli._recorded_copy(launch, str(given), err).to_dict() == copy.to_dict()
+    assert (
+        execution_cli._recorded_copy(
+            launch, argparse.Namespace(study=str(given)), err, lambda paths: []
+        ).to_dict()
+        == copy.to_dict()
+    )
     # a file git ignores that the command names by a link is there by that name
     held = _placement.moved(given, copy)
     assert held.read_text() == "a: 1\n" and held.resolve().is_relative_to(copy.root)

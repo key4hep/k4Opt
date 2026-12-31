@@ -88,6 +88,12 @@ export function Overview(props: Props) {
           The map of this study cannot be shown: {refused}. Its results are complete.
         </p>
       )}
+      {results.isMeasuredAgain && (
+        <p className="refused" role="note">
+          Some results are still of a class before its fix; the same k4opt run command measures them
+          again.
+        </p>
+      )}
       {view === "results" && intro && <p className="intro">{intro}</p>}
       {view === "results" && <Breadcrumbs level={level} onGo={onGo} />}
       {view === "results" && isOpen && (

@@ -25,6 +25,7 @@ from k4opt.plan.check import Checked, InputFile
 from k4opt.plan.inputs import Run, meant
 from k4opt.plan.plan import Measured
 from k4opt.plan.search import SEARCH, Use
+from k4opt.software import Software, SoftwareError
 from k4opt.study.reading import List, Map, Raw
 from k4opt.study.samples import DEFAULTS, Coordinate, Point, Sample, identity
 from k4opt.study.values import Interval, Quantity
@@ -58,7 +59,7 @@ class Keys:
     (:meth:`~k4opt.execution.EvaluationSession.identity`) measures for ``problem``."""
 
     def __init__(self, problem: Problem, identity: Mapping[str, Any]) -> None:
-        self._problem = problem
+        self._problem, self._identity = problem, identity
         self._inputs: Mapping[str, Mapping[str, Any]] = identity["inputs"]
         geometry = identity["geometry"]
         self._detector = {
@@ -72,6 +73,33 @@ class Keys:
                 "k4opt": identity["k4opt"]["sha256"],
             }
         )
+
+    def software_changes(self, summary: Path, kept: Path) -> list[str]:
+        """How what the run whose record is ``summary`` ran on differs from what this session
+        runs on, for a person: the variables, the build, the programs, k4opt. ``kept`` is the
+        ``software/`` directory of the study (:mod:`k4opt.software.keep`), which names the
+        variables of the software that the study ran on."""
+        try:
+            observed = json.loads(summary.read_text(encoding="utf-8"))["environment"]["observed"]
+            then, programs = observed["software"]["id"], observed["programs"]
+            code = observed["k4opt_source"]["sha256"]
+            now = Software.from_dict(self._identity["software"])
+        except (OSError, ValueError, LookupError, TypeError, SoftwareError):
+            return []
+        found = []
+        if then != now.id:
+            before = _kept_software(kept, then)
+            said = before.differences(now) if before is not None else []
+            found += said or ["the build, the system or the variables differ"]
+        others = _contents(self._identity["programs"])
+        found += [
+            f"{name} is another program"
+            for name in sorted({*programs, *others})
+            if _contents(programs).get(name) != others.get(name)
+        ]
+        if code != self._identity["k4opt"]["sha256"]:
+            found.append("k4opt is another version")
+        return found
 
     def of(self, candidate: Candidate, use: Use = SEARCH) -> dict[str, Key]:
         """The key of each run of a measurement for ``candidate`` on the events of ``use``, by its
@@ -328,6 +356,19 @@ def _content(raw: Raw, root: Path) -> object:
         there = sorted(each for each in path.rglob("*") if each.is_file())
         return {str(each.relative_to(path)): sha256_of(each) for each in there}
     return sha256_of(path)
+
+
+def _kept_software(kept: Path, identifier: str) -> Software | None:
+    """The software with ``identifier`` as the study whose ``software/`` directory is ``kept``
+    keeps it, with its variables; ``None`` if it keeps none."""
+    for path in sorted(kept.glob("software-*.json")):
+        try:
+            said = json.loads(path.read_text(encoding="utf-8"))["software"]
+            if said["id"] == identifier:
+                return Software.from_dict(said)
+        except (OSError, ValueError, LookupError, TypeError, SoftwareError):
+            continue
+    return None
 
 
 def _contents(files: Mapping[str, Any]) -> dict[str, object]:

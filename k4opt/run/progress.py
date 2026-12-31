@@ -85,14 +85,14 @@ def confirmed_of(line: Line) -> str:
     head = f"candidate {line['candidate']}"
     if line["outcome"] != "complete":
         return f"{head}  {line['outcome']}: {gist(as_given(line['why']))}"
-    goals = [f"{each['name']}={with_unit(each, each['unit'])}" for each in line["objectives"]]
-    for each in line["limits"]:
-        said = f"{each['name']}={with_unit(each, each['unit'])}"
+    said = {each["name"]: with_unit(each, each["unit"]) for each in line["objectives"]}
+    for each in line["limits"]:  # a metric that is an objective too is said once
+        text = said.get(each["name"]) or with_unit(each, each["unit"])
         if (sigmas := each["sigmas"]) is not None:
             side = "beyond" if sigmas > 0 else "within"
-            said += f", {abs(sigmas):.1f} σ {side} {each['goal']}"
-        goals.append(said)
-    return "  ".join((head, *goals))
+            text += f", {abs(sigmas):.1f} σ {side} {each['goal']}"
+        said[each["name"]] = text
+    return "  ".join((head, *(f"{name}={text}" for name, text in said.items())))
 
 
 def _numbers(line: Line) -> list[tuple[str, str]]:
@@ -336,6 +336,12 @@ class Progress:
             self.ended += 1
             self._last = self.clock()
             self._print(line_of(line, color=self.color), self.out)
+
+    def going_on(self, ended: int) -> None:
+        """A study goes on, in which ``ended`` of the ``candidates`` ended before: they are not
+        counted."""
+        with self._lock:
+            self.candidates = max(self.candidates - ended, 0)
 
     def activity(self, activity: Activity) -> None:
         """Take what runs now: the candidates under way and the busy slots."""

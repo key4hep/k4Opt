@@ -56,7 +56,7 @@ one line for each candidate, written as soon as it ends.
 | `infeasible` | In a search: everything was measured, and a constraint is not met. | Nothing: this is a result. |
 | `inconclusive` | A measurement could not tell, for example with too few events. | Read `why`; use more events. |
 | `invalid` | The detector is wrong: layers overlap, or a formula is beyond its limits. | Nothing: this is a result. |
-| `failed` | Something went wrong: an error in a class, an option the reconstruction does not know, or `ddsim` stopped. | Read `why`. Correct the study or the class and start again with another `--output`. If the cause was elsewhere, use `--repeat-failed`. |
+| `failed` | Something went wrong: an error in a class, an option the reconstruction does not know, or `ddsim` stopped. | Read `why`. After fixing the class, or if the cause was elsewhere, use `--repeat-failed`. After changing the study, start again with another `--output`. |
 
 In a search only what decides has to succeed: the measurements that the objectives and constraints read, and those that
 read no events. If another one fails, the candidate is still `complete`. `invalid` counts wherever it is said.
@@ -271,7 +271,11 @@ against the parameter it varies if it varies one, as dots of the value alone if 
 The same study file on the same software shoots the same particles again. Two things to know:
 
 - A study only goes on with the software it was started with, and Key4hep's nightly builds are replaced after a week.
-  Finish it within that week, or start again on the new build with another `--output`.
+  Finish it within that week, or start again on the new build with another `--output`. If the software changed,
+  k4opt says what differs and gives the command for this, `k4opt run STUDY --output NEW`.
+- If you fixed a class, `k4opt run STUDY --repeat-failed` measures all of its results again with the fixed class. The
+  simulations and reconstructions are used again, unless their events were deleted with `--delete-events`, and the
+  study records the new class.
 - For an independent check of a result, use another `seed`. A value that was picked because it was the best of many is
   on average a little too good.
 

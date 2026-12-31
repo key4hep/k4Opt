@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import os
 import signal
@@ -13,6 +14,10 @@ from typing import Any
 
 import pytest
 
+from k4opt.run.progress import Progress
+from k4opt.run.running import again, elsewhere
+from k4opt.study import load
+from k4opt.workspace import copied
 from tests.support import stack
 from tests.support.in_place import K4OPT
 from tests.support.stack import alive, eventually
@@ -25,6 +30,7 @@ from tests.unit.run.conftest import (
     SCAN,
     TRACKER,
     command,
+    edit,
     results,
     simulated,
     workspace,
@@ -116,7 +122,10 @@ def test_a_study_that_changed_is_not_mixed_with_the_old(
     run(ONE)
     message = refused(root, ONE.replace(old, new))
     assert message.startswith("the study changed since it was started: ") and said in message
-    assert "another --output" in message
+    assert message.endswith(
+        "takes over what is still the same: "
+        "k4opt run space/a.yaml --output space/runs/a-2 --reuse space/runs/a"
+    )
     run(ONE.replace("k4opt: 1\n", "k4opt: 1\ntitle: Another title\n"))
     run(ONE.replace(old, new), "--output", root / "elsewhere")
 
@@ -157,7 +166,147 @@ def test_a_class_that_changed_is_not_mixed_with_the_old(root: Path, run: Run) ->
     (root / "helper.py").write_text("x = 1\n")
     run(ONE)
     (root / "helper.py").write_text("x = 2\n")
-    assert "since it was started: helper.py was edited" in refused(root, ONE)
+    assert refused(root, ONE) == (
+        "helper.py changed since the study was started. Measure the results of its classes "
+        "again: k4opt run space/a.yaml --repeat-failed; or start a new study that takes over "
+        "what is still the same: k4opt run space/a.yaml --output space/runs/a-2 --reuse "
+        "space/runs/a"
+    )
+
+
+def test_the_commands_given_keep_the_output_the_profile_and_the_limits(
+    root: Path, run: Run
+) -> None:
+    where = ("--output", root / "elsewhere", "--on", "local", "--max-events", "1000")
+    run(ONE, *where, "--delete-events")
+    classes = root / "m.py"
+    edit(classes, classes.read_text().replace("len(event.c)", "2 * len(event.c)"))
+    kept = "--on local --max-events 1000 --delete-events"
+    assert refused(root, ONE, *where, "--delete-events").endswith(
+        f"again: k4opt run space/a.yaml --output space/elsewhere {kept} --repeat-failed; or "
+        "start a new study that takes over what is still the same: k4opt run space/a.yaml "
+        f"--output space/elsewhere-2 {kept} --reuse space/elsewhere"
+    )
+
+
+def test_the_commands_given_are_of_the_workspace_in_a_copy_of_it(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    copy = root.parent / "copy"
+    (copy / "runs").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(root.parent))
+    copied(copy, root)
+    monkeypatch.chdir(copy)
+    (copy / "a.yaml").write_text(ONE)
+    document = load(copy / "a.yaml")
+    assert again(document, root / "runs" / "a") == "k4opt run a.yaml --repeat-failed"
+    monkeypatch.chdir(root.parent / "marks")
+    assert elsewhere(document, root / "runs" / "a") == (
+        "k4opt run ~/space/a.yaml --output ~/space/runs/a-2 --reuse ~/space/runs/a"
+    )
+
+
+def test_a_class_that_was_fixed_measures_again(root: Path, run: Run) -> None:
+    lines = run(SCAN)
+    classes = root / "m.py"
+    fixed = classes.read_text().replace(
+        'return {"count": Value.mean([len(event.c) for event in self.events])}',
+        'return {"count": Value.mean([2 * len(event.c) for event in self.events])}',
+    )
+    edit(classes, fixed.replace('raise ValueError("cannot do this")', "pass"))
+    message = refused(root, SCAN)
+    assert (
+        message.startswith("m.py changed since the study was started")
+        and "--repeat-failed" in message
+    )
+    again = run(SCAN, "--repeat-failed")
+    assert outcomes(again) == ["complete", "inconclusive", "invalid", "invalid"] * 2
+    for before, after in zip(lines, again, strict=True):
+        if before["outcome"] == after["outcome"] == "complete":
+            then, now = (line["measured"]["hits.1"] for line in (before, after))
+            assert (
+                now["metrics"]["count"]["values"][0]["value"]
+                == 2 * then["metrics"]["count"]["values"][0]["value"]
+            )
+            assert {part for part in now["key"] if now["key"][part] != then["key"][part]} == {
+                "measurement"
+            }
+    assert simulated(root) == 4  # what was simulated serves again
+    study = json.loads((root / "runs" / "a" / "study.json").read_text())
+    digest = hashlib.sha256(classes.read_bytes()).hexdigest()
+    assert study["code"]["hits"]["sha256"] == study["contents"]["m.py"] == digest
+    assert run(SCAN) == again  # it goes on with the fixed class, which measures nothing again
+    exported = json.loads((root / "runs" / "a" / "results.json").read_text())
+    assert [each["outcome"] for each in exported["candidates"]] == outcomes(again)
+
+
+def test_a_class_measures_again_what_was_left_with_the_old_one(
+    root: Path, run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run(SCAN)
+    classes = root / "m.py"
+    first = classes.read_text()
+    edit(classes, first.replace("if self.threshold > 5:", "if True:"))
+    message = refused(root, SCAN, "--repeat-failed")  # it stops after five that failed
+    assert message.startswith("5 candidates in a row failed")
+    directory = root / "runs" / "a"  # some of its results are of the class before
+    assert json.loads((directory / "study.json").read_text())["measuring_again"] is True
+    assert json.loads((directory / "results.json").read_text())["study"]["measuring_again"]
+    assert "results of a class before its fix" in command("show", directory)[1]
+    code, _, err = command("publish", directory, "--to", root.parent / "publication")
+    assert code == 1 and "is being measured again with a fixed class: finish it" in err
+    message = refused(root, SCAN)
+    assert message.startswith("the class of hits changed since it was measured for candidate 6")
+    assert "k4opt run space/a.yaml --repeat-failed" in message and "--reuse space/runs/a" in message
+    totals: list[int] = []
+    ends = Progress.__exit__
+
+    def counted(self: Progress, *stopped: Any) -> None:
+        totals.append(self.candidates)
+        ends(self, *stopped)
+
+    monkeypatch.setattr(Progress, "__exit__", counted)
+    refused(root, SCAN, "--repeat-failed")
+    assert totals == [8]  # all: five failed, and three were measured with the old class
+    edit(classes, first.replace("len(event.c)", "3 * len(event.c)"))
+    again = run(SCAN, "--repeat-failed")
+    assert outcomes(again) == ["complete", "inconclusive", "invalid", "failed"] * 2
+    assert again[0]["measured"]["hits.1"]["metrics"]["count"]["values"][0]["value"] == 3
+    assert "measuring_again" not in json.loads((directory / "study.json").read_text())
+    assert not json.loads((directory / "results.json").read_text())["study"]["measuring_again"]
+
+
+def test_a_fixed_class_keeps_the_events_that_it_measures(root: Path, run: Run) -> None:
+    run(SCAN)
+    classes = root / "m.py"
+    edit(classes, classes.read_text().replace("len(event.c)", "2 * len(event.c)"))
+    run(SCAN, "--repeat-failed", "--delete-events")
+    assert simulated(root) == 4  # none deleted before it is measured again
+
+
+def test_what_a_fixed_class_does_not_explain_is_refused(root: Path, run: Run) -> None:
+    run(ONE)
+    (root / "runs" / "a" / "results.jsonl").unlink()  # stopped before a candidate ended
+    file = root / "runs" / "a" / "study.json"
+    file.write_text(json.dumps(json.loads(file.read_text()) | {"definition": "another detector"}))
+    classes = root / "m.py"
+    edit(classes, classes.read_text().replace("len(event.c)", "2 * len(event.c)"))
+    message = refused(root, ONE, "--repeat-failed")
+    assert message.startswith("the study changed since it was started: what its files or its")
+
+
+def test_a_change_of_the_software_is_named(
+    root: Path, run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run(ONE)
+    monkeypatch.setenv("K4OPT_TEST_SETTING", "1")
+    assert refused(root, ONE) == (
+        "the software changed since hits was measured for candidate 1 (the environment differs "
+        "in K4OPT_TEST_SETTING). Undo the change, or start a new study: "
+        "k4opt run space/a.yaml --output space/runs/a-2"
+    )
+    (root / "runs" / "a-2").mkdir(parents=True)
+    assert refused(root, ONE, "--repeat-failed").endswith("--output space/runs/a-3")
 
 
 def test_a_file_that_changed_is_not_mixed_with_the_old(root: Path, run: Run) -> None:
@@ -355,7 +504,8 @@ def test_a_study_whose_software_changed_does_not_go_on(
     run(ONE)
     monkeypatch.setenv("DD4HEP_TEST_OPTION", "1")  # compared: part of the software
     message = refused(root, ONE)
-    assert "the software changed" in message and "another --output" in message
+    assert "the software changed" in message and "DD4HEP_TEST_OPTION" in message
+    assert "--reuse" not in message  # nothing is taken over on other software
 
 
 def test_the_table_says_which_candidates_meet_the_constraints_and_are_the_best() -> None:

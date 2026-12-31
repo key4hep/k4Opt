@@ -99,7 +99,7 @@ def test_a_scan(root: Path, run: Run, bare: Callable[[], None]) -> None:
     rows = found["values"]["rows"]
     assert [row[0] for row in rows] == [1, 2, 3, 4, 5, 6, 7, 8]
     assert rows[0][:4] == [1, "390 mm", "70 keV", "complete"] and "value" in rows[0][4]
-    assert found["to_finish"] == {"candidates": 0, "confirm": 0, "failed": [4, 8]}
+    assert found["to_finish"] == {"candidates": 0, "confirm": 0, "failed": [4, 8], "again": False}
     assert found["files"] == ["results.csv", "results.json", "candidates"]
 
 
@@ -167,7 +167,7 @@ def test_a_search_with_its_confirmation(root: Path, run: Run, bare: Callable[[],
     [best] = found["best"]
     [again] = found["confirmed"]
     assert again["candidate"] == best["candidate"] and again["round"] == 1
-    assert found["to_finish"] == {"candidates": 0, "confirm": 0, "failed": []}
+    assert found["to_finish"] == {"candidates": 0, "confirm": 0, "failed": [], "again": False}
     out = show(root / "runs/a")
     assert f"best:       candidate {best['candidate']}  x=" in out
     assert f"again:      candidate {best['candidate']}  n.noise=" in out

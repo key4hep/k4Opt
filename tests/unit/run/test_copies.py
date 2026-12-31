@@ -84,9 +84,9 @@ class Scan:
             "PATH": f"{slurm.bin}:{shell.environment()['PATH']}",
         }
 
-    def start(self, on: str) -> subprocess.Popen[str]:
+    def start(self, on: str, *more: str) -> subprocess.Popen[str]:
         study = str(self.workspace / "studies" / "scan.yaml")
-        command = ["run", study, "--on", on, "--output", str(self.output)]
+        command = ["run", study, "--on", on, "--output", str(self.output), *more]
         return subprocess.Popen(
             ["python3", "-P", "-m", "k4opt", *command],
             env=self.shell.environment(),
@@ -206,3 +206,55 @@ def test_a_study_that_changed_is_refused_and_not_run_from_its_copy(
     study.write_text(study.read_text().replace("3 mm", "4 mm"))
     said, _ = (again := scan.start("local")).communicate(timeout=120)
     assert again.returncode == 1 and "scan" in said and "--output" in said
+
+
+def test_a_fixed_class_runs_from_a_new_copy(tmp_path: Path, slurm: FakeSlurm) -> None:
+    scan = Scan(tmp_path, slurm)
+    classes = scan.workspace / "measurements" / "versions.py"
+    classes.write_text(classes.read_text().replace('"MY_NOTE"]))', '"MY_NOTE"]), os.getcwd())'))
+    write(scan.workspace / ".gitignore", "measurements/versions.py\n")  # named: copied all the same
+    for command in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "a study"]):
+        git = ["git", "-c", "user.name=a", "-c", "user.email=a@b", "-C", str(scan.workspace)]
+        subprocess.run([*git, *command], check=True, capture_output=True)
+    scan.shell.at = scan.workspace / "measurements"
+    said, _ = (first := scan.start("local")).communicate(timeout=120)
+    assert first.returncode == 0, said
+    write(scan.workspace / "measurements" / "helper.py", "WHERE = 'fixed'\n")
+    classes.write_text(
+        classes.read_text().replace('"RAN", helper.WHERE', '"RAN", helper.WHERE + "!"')
+    )
+    said, _ = (refused := scan.start("local")).communicate(timeout=120)
+    assert refused.returncode == 1 and "--repeat-failed" in said, said
+    said, _ = (again := scan.start("local", "--repeat-failed")).communicate(timeout=120)
+    assert again.returncode == 0 and "k4opt: copying what the study runs to" in said, said
+    copy = json.loads((scan.output / "launch.json").read_text())["snapshot"]
+    fixed = [line for line in scan.ran() if line.startswith("RAN fixed!")]  # git ignores the class
+    assert len(fixed) == 3 and all(
+        line.endswith(f"{copy['workspace']}/measurements") for line in fixed
+    )
+    said_of = copy["checkouts"][copy["workspace"]]  # the copy is not the commit
+    assert said_of["dirty"] and "measurements/helper.py" in said_of["origin"]["changed"]
+    said, _ = (then := scan.start("local")).communicate(timeout=120)  # from the new copy
+    assert then.returncode == 0 and "changed" not in said, said
+
+
+def test_a_fixed_class_measures_with_the_other_files_as_they_were(
+    tmp_path: Path, slurm: FakeSlurm
+) -> None:
+    scan = Scan(tmp_path, slurm)
+    write(scan.workspace / "calibration.txt", "1\n")  # which a class may open by its path
+    said, _ = (first := scan.start("local")).communicate(timeout=120)
+    assert first.returncode == 0, said
+    classes = scan.workspace / "measurements" / "versions.py"
+    classes.write_text(classes.read_text().replace("import helper,", "import fixed as helper,"))
+    write(scan.workspace / "measurements" / "fixed.py", "WHERE = 'fixed'\n")  # imported now
+    write(scan.workspace / "calibration.txt", "2\n")
+    write(scan.workspace / "studies" / "debug.yaml", "k4opt: 1\n")
+    said, _ = (again := scan.start("local", "--repeat-failed")).communicate(timeout=120)
+    assert again.returncode == 0, said
+    assert "the fixed classes and the files the study was started with; 2 of" in said
+    assert len([line for line in scan.ran() if line.startswith("RAN fixed")]) == 3
+    copy = json.loads((scan.output / "launch.json").read_text())["snapshot"]
+    workspace = Path(copy["root"]) / copy["workspace"]
+    assert (workspace / "calibration.txt").read_text() == "1\n"
+    assert not (workspace / "studies" / "debug.yaml").exists()

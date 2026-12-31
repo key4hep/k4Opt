@@ -143,6 +143,9 @@ export interface Results {
   strategy: string;
   /** What the study was made with, a row per fact; a digest or id apart from what it identifies. */
   provenance: Fact[];
+  /** Whether a fixed class is measuring the results again: until it is done, some are of the
+   * class before. */
+  isMeasuredAgain: boolean;
   /** Of the study a file is the export of: its map, with its parameters (map/model.ts); and the
    * averages of its parameters (effects.ts) and the commands to run its trials again
    * (commands.ts), if the file holds them. */
@@ -330,6 +333,7 @@ function level(held: Fields, place: Place): Results {
     events: eventsOf(events),
     strategy: optional(study.strategy, "study.strategy", text) ?? "scan",
     provenance: provenance(study, place.id),
+    isMeasuredAgain: study.measuring_again === true,
     // the map, the averages and the commands to run trials again are the study's: none of an
     // inner search
     plan:

@@ -41,7 +41,7 @@ import yaml
 from k4opt.errors import K4OptError
 from k4opt.jsonio import publish as create
 from k4opt.jsonio import replace
-from k4opt.run.export import exported
+from k4opt.run.export import AGAIN, exported
 from k4opt.run.lock import LOCK_NAME, holder, now
 from k4opt.run.private import SecretError, cleaned
 from k4opt.run.results import OUTCOMES
@@ -172,6 +172,11 @@ def _study(directory: Path) -> dict[str, Any]:
         )
     try:
         study: dict[str, Any] = json.loads((directory / "study.json").read_text(encoding="utf-8"))
+        if study.get(AGAIN):
+            raise PublicationError(
+                f"{directory} is being measured again with a fixed class: finish it with the same "
+                "k4opt run command first"
+            )
         document = study["document"]
         if "ended" not in study:  # of a k4opt that did not say whether it ended
             raise KeyError("ended")
@@ -203,6 +208,12 @@ def _export(
         warn(f"{where}: published as a note saying so")
 
     try:
+        study = json.loads((directory / "study.json").read_text(encoding="utf-8"))
+        if isinstance(study, dict) and study.get(AGAIN):
+            raise PublicationError(
+                f"{directory} is being measured again with a fixed class: finish it with the same "
+                "k4opt run command first"
+            )
         written = exported(directory, warn, status=status)
         commands = written.pop("commands", None)
         data: dict[str, Any] = cleaned(written, "results", hold)  # type: ignore[assignment]

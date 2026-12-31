@@ -12,7 +12,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -31,13 +31,13 @@ from k4opt.plan.explain import explained_search
 from k4opt.program import Observation
 from k4opt.revision import origin_of
 from k4opt.run.candidates import Row, rows_of
-from k4opt.run.export import write_export
+from k4opt.run.export import AGAIN, write_export
 from k4opt.run.files import contents
 from k4opt.run.keys import digest
 from k4opt.run.lock import LOCK_NAME, Lock, now, terminate_as_interrupt
 from k4opt.run.problem import NO_DETECTOR, Problem, problem_of
 from k4opt.run.results import Line
-from k4opt.run.running import Running, Told
+from k4opt.run.running import Running, Told, again, elsewhere
 from k4opt.run.studymap import study_map
 from k4opt.study import Document
 from k4opt.study.reading import Map
@@ -112,9 +112,13 @@ def run(
         held.enter_context(terminate_as_interrupt())
         lock = held.enter_context(Lock(output))
         going_on = is_study(output)  # now that no other process can start it
+        edited: list[str] = []
         if going_on:
             study = recorded(output)
-            _same_study(study, checked, problem, rows)
+            edited = _same_study(study, checked, problem, rows, output, repeat_failed, command)
+            if edited:  # its results are measured again: the study is of the edited classes
+                plan = checked.plan
+                study |= {"code": _code(plan), "contents": contents(plan.document), AGAIN: True}
             # what may change is taken as the file says it now: titles, descriptions, authors
             study["document"] = _plain(checked.plan.document.data)
             study["sources"] = _sources(checked.plan)
@@ -162,13 +166,14 @@ def run(
             delete_events=delete_events,
             reuse=reuse,
             repeat_failed=repeat_failed,
+            command=command,
         )
         running.check()
         root = checked.plan.document.root
         held.enter_context(
             session.owned(lock, study["id"], read=[root], write=output, status=told.status)
         )
-        if not going_on:
+        if not going_on or edited:  # a resume runs from the copy of the edited classes
             _keep_launch(output)
         study["ended"] = False
         replace(output / STUDY, json.dumps(study, indent=2, ensure_ascii=False) + "\n")
@@ -177,6 +182,7 @@ def run(
         except BaseException:
             _export(output, told, full=False)  # at once: what stopped it is told
             raise
+        study.pop(AGAIN, None)  # every result is of the fixed classes now
         study["ended"] = True  # every candidate measured, and confirmed where it is asked
         replace(output / STUDY, json.dumps(study, indent=2, ensure_ascii=False) + "\n")
         _export(output, told, full=False)
@@ -259,8 +265,21 @@ def _new(
         "contents": contents(plan.document),
         "candidates": len(rows) or None,  # of a search it is not known
         "search": explained_search(plan.search),
-        "definition": digest(_plain([problem.definition, [dict(row.values) for row in rows]])),
+        "definition": _definition(problem, rows),
     }
+
+
+def _definition(problem: Problem, rows: Sequence[Row]) -> str:
+    """The digest of what the files and the detector of a study make of it: its problem and its
+    candidates, without the random numbers of its measurements, which follow from their classes
+    and change with them (those are compared with ``code``)."""
+    definition = _plain(problem.definition)
+    for evaluator in definition["evaluators"].values():
+        evaluator["settings"].pop("random", None)
+    for parameter in definition["parameters"].values():
+        if "random" in (parameter["targets"].get("evaluators") or {}).values():
+            parameter.pop("choices")
+    return digest([definition, _plain([dict(row.values) for row in rows])])
 
 
 def _sources(plan: Plan) -> dict[str, str]:
@@ -292,45 +311,79 @@ def _plain(data: object) -> Any:
 
 
 def _same_study(
-    study: Mapping[str, Any], checked: Checked, problem: Problem, rows: Sequence[Row]
-) -> None:
-    """Raise if what is asked for now is not what ``study`` was started with."""
-    refuse_changed(study, checked.plan.document)
-    if study["definition"] != _new(checked, problem, rows, ())["definition"]:
-        raise _changed(["what its files or its detector make of it"])
+    study: Mapping[str, Any],
+    checked: Checked,
+    problem: Problem,
+    rows: Sequence[Row],
+    output: Path,
+    repeat_failed: bool,
+    command: Sequence[str],
+) -> list[str]:
+    """Raise if what is asked for now is not what ``study`` was started with; the files of classes
+    that were edited, which ``repeat_failed`` measures again with."""
+    document = checked.plan.document
+    edited = refuse_changed(study, document, output, repeat_failed=repeat_failed, command=command)
+    if study["definition"] != _definition(problem, rows):
+        raise _changed(["what its files or its detector make of it"], document, output, command)
+    return edited
 
 
-def refuse_changed(study: Mapping[str, Any], document: Document) -> None:
-    """Raise if ``document`` is not what ``study`` was started with: its text, the files that it
-    names, or those that its classes import. The classes are read and not run: the software they
-    need may not be here."""
+def refuse_changed(
+    study: Mapping[str, Any],
+    document: Document,
+    output: Path,
+    *,
+    repeat_failed: bool = False,
+    command: Sequence[str] = (),
+) -> list[str]:
+    """Raise if ``document`` is not what ``study`` in ``output`` was started with: its text, the
+    files that it names, or those that its classes import. The classes are read and not run: the
+    software they need may not be here. A file of a class of measurements that was edited is
+    accepted with ``repeat_failed``, which measures its results again: those files are
+    returned. The commands a refusal gives keep the profile of ``command``, the one given now."""
     if study["study"] != document.name:
         raise RunError(
             f"these results are of {study['study']}, not of {document.name}: "
             f"give {document.name} another --output"
         )
     changes = list(_differences(study["document"], _plain(document.data), ()))
-    for code in filter(None, (*study["code"].values(), *study["strategies"])):
+    edited = _edited(study["code"].values(), document)
+    changes += _edited(filter(None, study["strategies"]), document)
+    then, there = study["contents"], contents(document)
+    changes += [
+        f"{name} was edited" if name in there else f"{name} is no longer there"
+        for name in then
+        if then[name] != there.get(name) and f"{name} was edited" not in edited
+    ]
+    if not changes and _varied(study["document"]) != _varied(document.data):
+        changes = ["the order of what is varied"]  # which that of its candidates follows
+    if changes:
+        raise _changed(list(dict.fromkeys(changes + edited)), document, output, command)
+    if edited and not repeat_failed:
+        files = " and ".join(each.removesuffix(" was edited") for each in edited)
+        raise RunError(
+            f"{files} changed since the study was started. Measure the results of its classes "
+            f"again: {again(document, output, command)}; or start a new study that takes over "
+            f"what is still the same: {elsewhere(document, output, command)}"
+        )
+    return [each.removesuffix(" was edited") for each in edited]
+
+
+def _edited(codes: Iterable[Mapping[str, Any]], document: Document) -> list[str]:
+    """What changed of the files of the classes ``codes`` and of those that they import."""
+    found = []
+    for code in codes:
         where = code["class"].rpartition(":")[0]
         if where.endswith(".py"):  # else it is installed: software, which the study keeps
             file = document.root / where
             files = {file: code["sha256"]}
             files |= {file.parent / name: helper for name, helper in code["helpers"].items()}
-            changes += [
+            found += [
                 f"{os.path.relpath(path, document.root)} was edited"
                 for path, digested in files.items()
                 if not path.is_file() or sha256_of(path) != digested
             ]
-    then, there = study["contents"], contents(document)
-    changes += [
-        f"{name} was edited" if name in there else f"{name} is no longer there"
-        for name in then
-        if then[name] != there.get(name)
-    ]
-    if not changes and _varied(study["document"]) != _varied(document.data):
-        changes = ["the order of what is varied"]  # which that of its candidates follows
-    if changes:
-        raise _changed(list(dict.fromkeys(changes)))
+    return list(dict.fromkeys(found))
 
 
 def _varied(document: Mapping[str, Any]) -> list[list[str]]:
@@ -339,11 +392,14 @@ def _varied(document: Mapping[str, Any]) -> list[list[str]]:
     return [list(each or ()) for each in (*blocks, (search.get("inner") or {}).get("parameters"))]
 
 
-def _changed(changes: Sequence[str]) -> RunError:
+def _changed(
+    changes: Sequence[str], document: Document, output: Path, command: Sequence[str]
+) -> RunError:
     more = f", and {len(changes) - 3} more" if len(changes) > 3 else ""
     return RunError(
         f"the study changed since it was started: {'; '.join(changes[:3])}{more}. A study is "
-        "one set of results: start the changed one with another --output"
+        "one set of results: start the changed one as a new study, which takes over what is "
+        f"still the same: {elsewhere(document, output, command)}"
     )
 
 

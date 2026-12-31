@@ -15,7 +15,7 @@ import pytest
 from k4opt.problem.plan import ATTEMPTS
 from k4opt.run.results import read_results
 from k4opt.run.search import to_confirm
-from tests.unit.run.conftest import HEAD, command
+from tests.unit.run.conftest import HEAD, command, edit
 
 type Run = Callable[..., list[dict[str, Any]]]
 
@@ -185,6 +185,40 @@ def test_a_failed_confirmation_is_reported_and_not_replaced(root: Path, run: Run
     assert "too many" in confirmed(root)[0]["why"]
     run(text, "--repeat-failed")
     assert len(list((root / "runs/a/confirm/candidates").glob("*-2"))) == 2
+
+
+def test_a_fixed_class_measures_the_search_and_its_confirmation_again(root: Path, run: Run) -> None:
+    text = study("trials: 4", "constraints: [{metric: n.size, max: 30}]")
+    run(text)
+    classes = root / "m.py"
+    edit(
+        classes,
+        classes.read_text().replace(
+            '"size": Value(self.x, 0.1)', '"size": Value(10 * self.x, 0.1)'
+        ),
+    )
+    lines = run(text, "--repeat-failed")
+    sizes = [line["measured"]["n"]["metrics"]["size"]["values"][0]["value"] for line in lines]
+    assert sizes == [10 * line["values"]["x"] for line in lines] and confirmed(root)
+    for line in confirmed(root):
+        [limit] = line["limits"]
+        assert limit["value"] == 10 * line["values"]["x"] and limit["goal"] == "max 30"
+
+
+def test_a_fixed_class_chooses_the_candidates_to_confirm_again(root: Path, run: Run) -> None:
+    text = study(objectives="[{minimize: n.size}]")
+    run(text)
+    classes = root / "m.py"
+    edit(classes, classes.read_text().replace("Value(self.x, 0.1)", "Value(-self.x, 0.1)"))
+    (root / "a.yaml").write_text(text)
+    _, _, err = command("run", root / "a.yaml", "--workers", "inline", "--json", "--repeat-failed")
+    assert "20 candidates are measured again" in err  # and the one to confirm chosen again
+    run(text, "--output", root / "runs" / "fresh")
+    again, fresh = (
+        [(line["candidate"], line["round"], line["objectives"]) for line in confirmed(root, name)]
+        for name in ("a", "fresh")
+    )
+    assert again == fresh and [each[:2] for each in fresh] == [(20, 1)]
 
 
 def test_several_objectives_need_as_many_candidates(root: Path) -> None:

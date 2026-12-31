@@ -9,7 +9,15 @@ from typing import Any, cast
 import pytest
 
 from k4opt.execution import Activity, StageCount
-from k4opt.run.progress import BAR_WIDTH, Progress, gist, line_of, told_table, values_table
+from k4opt.run.progress import (
+    BAR_WIDTH,
+    Progress,
+    confirmed_of,
+    gist,
+    line_of,
+    told_table,
+    values_table,
+)
 from k4opt.run.results import Line
 from k4opt.terminal import STEP_WIDTH
 
@@ -144,6 +152,20 @@ def test_a_candidate_is_one_line() -> None:
     for line in (ended(1), failed, ended(2, "invalid", why="no")):
         colored = line_of(line, color=True)
         assert colored != line_of(line) and ANSI.sub("", colored) == line_of(line)
+
+
+def test_a_metric_that_is_objective_and_constraint_is_said_once_again() -> None:
+    value = {"name": "hits.count", "unit": "1", "value": 1.0, "uncertainty": 0.0}
+    limit = value | {"sigmas": -0.5, "goal": "max 2"}
+    line = {
+        "candidate": 3,
+        "outcome": "complete",
+        "objectives": [value],
+        "limits": [limit, value | {"name": "hits.mean", "sigmas": None, "goal": "min 0"}],
+    }
+    assert confirmed_of(cast(Line, line)) == (
+        "candidate 3  hits.count=1, 0.5 σ within max 2  hits.mean=1"
+    )
 
 
 @pytest.mark.parametrize(

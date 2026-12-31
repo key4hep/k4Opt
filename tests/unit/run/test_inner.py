@@ -13,7 +13,7 @@ import pytest
 from k4opt.problem.plan import ATTEMPTS
 from k4opt.run.results import read_results
 from tests.support import stack
-from tests.unit.run.conftest import HEAD, RADIUS, command
+from tests.unit.run.conftest import HEAD, RADIUS, command, edit
 from tests.unit.run.test_stages import RECONSTRUCTED
 
 type Run = Callable[..., list[dict[str, Any]]]
@@ -109,6 +109,15 @@ def test_a_search_inside_goes_on(root: Path, run: Run, delete: tuple[str, ...]) 
     assert [line["objectives"] for line in again] == [line["objectives"] for line in whole]
     assert simulated(root) == 4 and [line["candidate"] for line in inside(root, 2)] == [1, 2, 3]
     assert not (delete and events(root))
+
+
+def test_a_fixed_class_counts_what_ended_as_measured_again(root: Path, run: Run) -> None:
+    run(nested())
+    cut_short(root / "runs/a/results.jsonl", 1)  # the second candidate was searching inside
+    classes = root / "m.py"
+    edit(classes, classes.read_text().replace("self.radius / 1000", "self.radius / 100"))
+    code, _, err = command("run", root / "a.yaml", "--workers", "inline", "--repeat-failed")
+    assert code == 0 and "1 candidate is measured again" in err, err
 
 
 def test_events_are_deleted_once_nothing_needs_them(root: Path, run: Run) -> None:

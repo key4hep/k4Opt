@@ -8,8 +8,11 @@ winner looks better on the events that selected it than it is.
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import math
+import os
+import shlex
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -45,11 +48,20 @@ from k4opt.run.keep import Keeper
 from k4opt.run.keys import TOLD, Keys, changed
 from k4opt.run.measured import Reader
 from k4opt.run.problem import Problem
-from k4opt.run.results import Line, named, read_results
+from k4opt.run.results import Line, named
 from k4opt.run.search import Search, to_confirm
+from k4opt.software.keep import DIRECTORY as KEPT
+from k4opt.study import Document
 from k4opt.study.values import value_of
 from k4opt.terminal import homed
 from k4opt.usercode import source_of
+from k4opt.workspace import as_given
+
+_CLASS = {"measurement", "results"}
+"""The parts of a key that a class changes: its own, and those of what reads its results."""
+
+RUNS = "runs"
+"""The directory of a workspace that its studies go into without ``--output``, by their names."""
 
 STOPS_AFTER = 5
 """So many candidates that fail in a row stop a study: what fails them is not the candidates."""
@@ -58,12 +70,15 @@ STOPS_AFTER = 5
 @dataclass(slots=True)
 class Told:
     """Who is told what happens: ``warn`` of what a person should know, ``ended`` of each candidate
-    as it ends, ``activity`` of what runs, and ``status`` of what is waited for."""
+    as it ends, ``activity`` of what runs, and ``status`` of what is waited for. ``going_on`` is
+    told, as a study goes on, how many of its candidates ended before and are not measured again,
+    and how many trials inside the others and confirmations."""
 
     warn: Callable[[str], None] = field(default=lambda message: None)
     ended: Callable[[Line], None] = field(default=lambda line: None)
     activity: Callable[[Activity], None] | None = None
     status: Callable[[str], None] | None = None
+    going_on: Callable[[int, int], None] = field(default=lambda candidates, others: None)
 
 
 @dataclass(slots=True)
@@ -88,7 +103,8 @@ class _Asked:
 
 
 class Running:
-    """The study in ``output`` while it runs: the ``rows`` of a scan, or a search."""
+    """The study in ``output`` while it runs: the ``rows`` of a scan, or a search; ``command``,
+    the one it runs with, says the profile that the commands it suggests keep."""
 
     def __init__(
         self,
@@ -103,8 +119,10 @@ class Running:
         delete_events: bool,
         reuse: Sequence[Path] = (),
         repeat_failed: bool,
+        command: Sequence[str] = (),
     ) -> None:
         self.output, self.study, self.checked, self.problem = output, study, checked, problem
+        self._command = command
         self.session, self.told, self._repeat = session, told, repeat_failed
         plan = checked.plan
         search = None if plan.search is None else Search(plan, plan.search, output)
@@ -132,32 +150,82 @@ class Running:
         return SEARCH if search is None else search.uses[-1]
 
     def check(self) -> None:
-        """Raise if what is finished was not measured with what is there now."""
+        """Raise if what is finished was not measured with what is there now. With
+        ``repeat_failed``, what was measured with a class that changed since is measured again,
+        and the candidates to confirm are chosen again if a candidate is."""
+        stale = {
+            row.number
+            for row in self.top.rows
+            if (line := self.top.lines.get(row.number))
+            and self._stale(self._whole(row, line), line, self._last)
+        }
         inner = self.checked.plan.search is not None and self.checked.plan.search.inner is not None
-        for row in self.top.rows:
-            if line := self.top.lines.get(row.number):
-                self._check(self._whole(row, line), line, self._last)
-            if inner and row.number in self.top.missing and self._inner(row).is_dir():
-                tried = self._tried(row)
-                for each in tried.rows:
-                    if line := tried.lines.get(each.number):
-                        self._check(each, line, SEARCH)
-        if self.confirmations is not None and (search := self.top.search) is not None:
-            for number, line in self.confirmations.lines.items():
+        tried = {
+            row.number: self._tried(row)
+            for row in (self.top.rows if inner else ())
+            if self._inner(row).is_dir()
+        }
+        stale |= {number for number, each in tried.items() if each.again}  # then the candidate
+        self.top.measure_again(stale)
+        confirmations, search = self.confirmations, self.top.search
+        if confirmations is not None and search is not None:
+            for number, line in confirmations.lines.items():  # raises if more than a class changed
                 row = self._whole(self.top.rows[number - 1], self.top.lines[number])
-                self._check(row, line, search.told.confirming(line["round"]))
+                self._stale(row, line, search.told.confirming(line["round"]))  # then so is number
+        if stale and confirmations is not None:  # the best may be others now
+            confirmations.forget()
+        if again := len(stale & self.top.lines.keys()):  # of those that ended
+            are, then = ("are", "they were") if again > 1 else ("is", "it was")
+            self.told.warn(
+                f"{again} candidate{'s' * (again > 1)} {are} measured again: a class changed "
+                f"since {then} measured"
+            )
+        ended = [number for number in self.top.lines if number not in self.top.missing]
+        others = sum(
+            len(each.lines.keys() - each.missing.keys())
+            for number, each in tried.items()
+            if number in self.top.missing
+        )
+        if confirmations is not None:
+            others += len(confirmations.lines.keys() - set(confirmations.missing(self._repeat)))
+        self.told.going_on(len(ended), others)
 
-    def _check(self, row: Row, line: Line, use: Use) -> None:
+    def _stale(self, row: Row, line: Line, use: Use) -> bool:
+        """Whether the result ``line`` of ``row`` is to be measured again, as its class changed
+        and ``repeat_failed`` asks for it. Raises if anything else changed."""
         if row.candidate is None or not line["measured"]:
-            return
-        now = self.keys.of(row.candidate, use)
+            return False
+        now, stale = self.keys.of(row.candidate, use), False
         for binding, run_ in line["measured"].items():
-            if parts := list(changed(run_["key"], now[binding])):
-                told = " and ".join(TOLD[part] for part in parts)
+            parts = list(changed(run_["key"], now[binding]))
+            if not parts:
+                continue
+            measurement, document = run_["measurement"], self.checked.plan.document
+            given = (document, self.output, self._command)
+            if set(parts) <= _CLASS and self._repeat:
+                stale = True
+                continue
+            if set(parts) <= _CLASS:
                 raise RunError(
-                    f"{told} changed since {run_['measurement']} was measured for candidate "
-                    f"{named(line)}: start again with another --output, or undo the change"
+                    f"the class of {measurement} changed since it was measured for candidate "
+                    f"{named(line)}. Measure the results of it again: {again(*given)}; or start "
+                    f"a new study that takes over what is still the same: {elsewhere(*given)}"
                 )
+            told = " and ".join(TOLD[part] for part in parts)
+            head = f"{told} changed since {measurement} was measured for candidate {named(line)}"
+            if "software" in parts:  # on other software, nothing is taken over
+                summary = self.output / line.get("directory", "") / SUMMARY_NAME
+                if how := "; ".join(self.keys.software_changes(summary, self.output / KEPT)):
+                    head += f" ({how})"
+                raise RunError(
+                    f"{head}. Undo the change, or start a new study: "
+                    f"{elsewhere(*given, reuse=False)}"
+                )
+            raise RunError(
+                f"{head}. Undo the change, or start a new study that takes over what is still the "
+                f"same: {elsewhere(*given)}"
+            )
+        return stale
 
     def _whole(self, row: Row, line: Line) -> Row:
         """``row`` with what a search inside chose, as its ``line`` says."""
@@ -176,8 +244,9 @@ class Running:
             for row in self.top.waiting():
                 self.events.wanted(row)
             for line in self.top.lines.values():
-                row = self._whole(self.top.rows[line["candidate"] - 1], line)
-                self.events.made(row, line, self._last)
+                if line["candidate"] not in self.top.missing:  # else its events serve again
+                    row = self._whole(self.top.rows[line["candidate"] - 1], line)
+                    self.events.made(row, line, self._last)
         try:
             with contextlib.ExitStack() as held:
                 held.enter_context(self.top)
@@ -305,7 +374,8 @@ class Running:
             for each in tried.waiting():
                 self.events.wanted(each, within=row.number)
             for line in tried.lines.values():
-                self.events.made(tried.rows[line["candidate"] - 1], line, within=row.number)
+                if line["candidate"] not in tried.missing:
+                    self.events.made(tried.rows[line["candidate"] - 1], line, within=row.number)
         return None
 
     def _inside(self, inside: _Inside) -> RunRequest | None:
@@ -372,9 +442,15 @@ class Running:
         search = Search(plan, plan.search.inner, directory)
         directory.mkdir(parents=True, exist_ok=True)
         repeat = self._repeat
-        return Candidates(
+        tried = Candidates(
             self.checked, directory, (), search, row, repeat_failed=repeat, ended=self._told
         )
+        tried.measure_again(
+            each.number
+            for each in tried.rows
+            if (line := tried.lines.get(each.number)) and self._stale(each, line, SEARCH)
+        )
+        return tried
 
     # --- what ended -------------------------------------------------------------------------------
 
@@ -452,19 +528,60 @@ def _missed(violations: Sequence[float]) -> float:
     return math.fsum(max(each, 0) for each in violations)
 
 
-def finished(output: Path, inner: int, repeat_failed: bool) -> int:
-    """How many candidates of the study in ``output`` are not measured again, each with the
-    ``inner`` ones that it may have."""
-
-    def there(directory: Path) -> set[int]:
-        lines = read_results(directory).values()
-        failed = "failed" if repeat_failed else None
-        return {line["candidate"] for line in lines if line["outcome"] != failed}
-
-    whole = there(output)
-    others = [each for each in (output / INSIDE).glob("*") if int(each.name) not in whole]
-    confirmed = len(there(output / CONFIRM))
-    return len(whole) * (1 + inner) + sum(len(there(each)) for each in others) + confirmed
+def again(document: Document, output: Path, command: Sequence[str] = ()) -> str:
+    """The command that goes on with the study of ``document`` in ``output``, measuring again what
+    failed and what a class that changed measured, as a person types it here; on the profile of
+    ``command``, the one the study runs with now."""
+    return _typed([*_run(document, output, command), "--repeat-failed"])
 
 
-__all__: Sequence[str] = ("Running", "Told", "finished")
+def elsewhere(
+    document: Document, output: Path, command: Sequence[str] = (), *, reuse: bool = True
+) -> str:
+    """The command that starts the study of ``document`` in ``output`` again as a new study, which
+    with ``reuse`` takes over what is still the same, as a person types it here; on the profile of
+    ``command``, the one the study runs with now."""
+    new = next(
+        path
+        for number in itertools.count(2)
+        if not (path := output.with_name(f"{output.name}-{number}")).exists()
+    )
+    words = _run(document, new, command)
+    return _typed([*words, *(("--reuse", _shown(output)) if reuse else ())])
+
+
+def _run(document: Document, output: Path, command: Sequence[str]) -> list[str]:
+    """``k4opt run`` of ``document`` into ``output`` (named unless it is the one of no
+    ``--output``), with the ``--on``, ``--max-events`` and ``--delete-events`` of ``command``."""
+    words = ["k4opt", "run", _shown(document.root / document.name)]
+    default = as_given(str(document.root / RUNS / Path(document.name).stem))
+    if os.path.realpath(as_given(str(output))) != os.path.realpath(default):
+        words += ["--output", _shown(output)]
+    if command:
+        from k4opt.cli import build_parser
+
+        given = build_parser().parse_args(command)
+        if on := getattr(given, "on", None):
+            words += ["--on", on]
+        if (most := getattr(given, "max_events", None)) is not None:
+            words += ["--max-events", str(most)]
+        words += ["--delete-events"] if getattr(given, "delete_events", False) else []
+    return words
+
+
+def _typed(words: Sequence[str]) -> str:
+    """``words`` as a shell reads them: a path in the home directory as ``~/...``, which it
+    expands."""
+    return " ".join(
+        f"~/{shlex.quote(word[2:])}" if word.startswith("~/") else shlex.quote(word)
+        for word in words
+    )
+
+
+def _shown(path: Path) -> str:
+    """``path`` as a person has it: relative to here if it is below, else with ``~``."""
+    given, here = as_given(str(path)), as_given(os.getcwd())
+    return os.path.relpath(given, here) if given.startswith(f"{here}/") else homed(given)
+
+
+__all__: Sequence[str] = ("RUNS", "Running", "Told", "again", "elsewhere")

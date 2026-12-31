@@ -30,6 +30,9 @@ from k4opt.study.values import NUMBER, Interval, Quantity, value_of
 
 FORMAT = "k4opt.results/1"
 EXPORT = "results.json"
+AGAIN = "measuring_again"
+"""The key of ``study.json`` and of the study in ``results.json`` that says its results are being
+measured again with a fixed class: until all are, some are of the class before."""
 LARGEST = 50 * 2**20
 """The largest file k4Opt Studio opens (``LARGEST`` in ``studio/src/results/read.ts``)."""
 
@@ -91,6 +94,7 @@ def exported(
             "strategy": None if search is None else search["strategy"],
             "confirm": None if search is None else search.get("confirm"),
             "sources": _sources(study),
+            AGAIN: bool(study.get(AGAIN)),
         },
         "parameters": parameters,
         "map": study.get("map"),

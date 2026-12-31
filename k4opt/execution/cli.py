@@ -214,7 +214,7 @@ def placed(
         if profile.memory is None and not before.batch:
             profile = replace(profile, memory=_placement.asked_memory(stdin, err))
         _admitted(profile)
-        copy = _recorded_copy(recorded, args.study, err)
+        copy = _recorded_copy(recorded, args, err, unreachable)
     else:
         # what refuses the command is said before anything is asked; a resume of a study killed
         # before its study.json was written is set up as a new start is
@@ -262,8 +262,8 @@ def placed(
     )
     print(f"\n{shown}\n", file=err)
     here, there = _run_from(copy, output, unreachable)
-    if recorded is not None and not unreachable([Path(recorded["cwd"])]):
-        there = Path(recorded["cwd"])  # where its recipe ran, wherever given now
+    if recorded is not None and not unreachable([ran := _ran_in(recorded, copy)]):
+        there = ran  # where its recipe ran, wherever given now
     _placement.private(profile.directory)  # which the jobs read the environment from
     kept = (
         _placement.keep_environment(profile, unreachable)
@@ -386,7 +386,7 @@ def _started_here(
             steps.warn(said)
             if not _where.container():  # in one, the host saw to them
                 _placement.ensure_credentials(afs=str(before.directory).startswith("/afs/"))
-        copy = _recorded_copy(recorded, args.study, err)
+        copy = _recorded_copy(recorded, args, err, seen)
         profile = replace(profile, environment=before.environment)
         kept = recorded["environment"]
     else:
@@ -417,8 +417,8 @@ def _started_here(
                 steps.warn(f"the study can be resumed on this machine only: {exc}")
         kept = kept or _placement.keep_environment(profile, seen)
     here, there = _run_from(copy, output, seen)
-    if recorded is not None and Path(recorded["cwd"]).is_dir():
-        there = Path(recorded["cwd"])  # where its recipe ran
+    if recorded is not None and (ran := _ran_in(recorded, copy)).is_dir():
+        there = ran  # where its recipe ran
     _placement.private(profile.directory)  # the environment is written there too
     launch = _placement.launch_of(profile, None, copy, kept, there)
     path = _placement.write_launch(launch, profile.directory)
@@ -482,6 +482,18 @@ def _run_from(
     return here, there
 
 
+def _ran_in(launch: Mapping[str, Any], copy: Any) -> Path:
+    """Where the recipe of the study of ``launch`` ran; in a workspace that was copied again
+    (:func:`_recorded_copy`), the same place in the new copy."""
+    said = launch["snapshot"]
+    cwd, old = Path(launch["cwd"]), Path(said["root"], said["workspace"])
+    if copy.workspace == said["workspace"] or not cwd.is_relative_to(old):
+        return cwd
+    workspace: Path = Path(copy.root) / copy.workspace
+    new = workspace / cwd.relative_to(old)
+    return new if new.is_dir() else workspace
+
+
 def _verified(launch: Mapping[str, Any]) -> None:
     """Raise :class:`~k4opt.execution.RunError` unless the copy of its code a study was started
     with, as its ``launch`` says, is still there, whole and unchanged."""
@@ -492,32 +504,49 @@ def _verified(launch: Mapping[str, Any]) -> None:
         _snapshot.verified(Path(said["root"]) / name)
 
 
-def _recorded_copy(launch: Mapping[str, Any], study: str, err: TextIO) -> Any:
+def _changed_since(launch: Mapping[str, Any]) -> list[Path]:
+    """The files of the workspace that the copy ``launch`` says of was taken from that differ from
+    it now; empty if they cannot be compared now."""
+    from k4opt.execution import _snapshot
+
+    said = launch["snapshot"]
+    if Path(said["origin"]).is_dir():
+        with contextlib.suppress(OSError, RunError):
+            return _snapshot.changed(Path(said["root"]) / said["workspace"], Path(said["origin"]))
+    return []
+
+
+def _recorded_copy(
+    launch: Mapping[str, Any], args: argparse.Namespace, err: TextIO, unreachable: Any
+) -> Any:
     """The copy of its code a study was started with, as its launch says, which must still be
     there; says on ``err`` if the workspace it was taken from changed since, apart from the
-    ``study`` itself, whose changes the command looks at."""
-    from k4opt.execution import _placement, _snapshot
+    study of ``args`` itself, whose changes the command looks at. Where the command measures
+    again with classes that were edited (``args.edited``: their files and those they import), a
+    new workspace part is made from that copy with those files and the ones the study names
+    (``args.names``) as they are now; nothing else of it changes, and the software stays as it was
+    started with."""
+    from k4opt.execution import _placement
     from k4opt.revision import Checkout
 
     said = launch["snapshot"]
     root, origin = Path(said["root"]), Path(said["origin"])
     counts: dict[str, tuple[int, int]] = {}
-    given = os.path.realpath(Path(study).expanduser())
+    study = args.study
+    edited = getattr(args, "edited", [])
+    taken = [Path(study).expanduser(), *(getattr(args, "names", ()) if edited else ()), *edited]
     _verified(launch)
-    differ = 0
-    if origin.is_dir():
-        with contextlib.suppress(OSError, RunError):  # only said: it cannot be compared now
-            others = _snapshot.changed(root / said["workspace"], origin)
-            differ = sum(os.path.realpath(each) != given for each in others)
-        if differ:
-            print(
-                f"k4opt: going on with the files the study was started with; {differ} of "
-                f"{origin} changed since, and are not used",
-                file=err,
-            )
+    new = {os.path.realpath(each) for each in taken}
+    if differ := sum(os.path.realpath(each) not in new for each in _changed_since(launch)):
+        going = "the fixed classes and " if edited else ""
+        print(
+            f"k4opt: going on with {going}the files the study was started with; {differ} of "
+            f"{origin} changed since, and are not used",
+            file=err,
+        )
     software, kept = tuple(said["software"]), tuple(said["kept"])
     checkouts = {name: Checkout.from_dict(each) for name, each in said["checkouts"].items()}
-    return _placement.Copied(
+    copy = _placement.Copied(
         root,
         said["workspace"],
         software,
@@ -527,6 +556,10 @@ def _recorded_copy(launch: Mapping[str, Any], study: str, err: TextIO) -> Any:
         kept=kept,
         originals=said["originals"],
     )
+    if not edited:
+        return copy
+    bar = _placement.progress_bar(err, root)
+    return _placement.recopied(copy, find_root(study), unreachable, taken, bar)
 
 
 def relocated(args: argparse.Namespace, copy: Any, cwd: Path) -> argparse.Namespace:
