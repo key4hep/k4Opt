@@ -70,11 +70,11 @@ def test_every_key_and_item_knows_where_it_was_written() -> None:
         ("a:\n  1: x\n", "key-invalid", 2, 3),
         ("true: x\n", "key-invalid", 1, 1),
         ("? [a]\n: x\n", "key-invalid", 1, 3),
-        ("a: &x 1\n", "yaml-unsupported", 1, 4),
-        ("a: *x\n", "yaml-unsupported", 1, 4),
+        ("a: *x\n", "yaml-invalid", 1, 4),
         ("a: !include b.yaml\n", "yaml-unsupported", 1, 4),
         ("a: !!python/name:os.system x\n", "yaml-unsupported", 1, 4),
-        ("a:\n  <<: {b: 1}\n", "yaml-unsupported", 2, 3),
+        ("a:\n  <<: 1\n", "value-invalid", 2, 3),
+        ("a: {<<: {b: 1}, <<: {c: 1}}\n", "key-duplicate", 1, 17),
         ("a: 1e999\n", "number-invalid", 1, 4),
         ("a: [1, 1e-999]\n", "number-invalid", 1, 8),
         ("a: 1e-99999999999999999999\n", "number-invalid", 1, 4),
@@ -92,6 +92,47 @@ def test_what_a_study_file_does_not_use_is_refused_where_it_stands(
     assert (error.code, error.place) == (code, Place("study.yaml", line, column))
     assert str(error).startswith(f"study.yaml:{line}:{column}: ")
     assert len(str(error)) < 300
+
+
+def test_what_is_shared_is_written_once_and_keeps_its_place() -> None:
+    document = parse(
+        "a: &halo {radius: 10 mm, bins: 100}\nb: {<<: *halo, bins: 50, signal: g}\nc: [*halo]\n",
+        "study.yaml",
+    )
+    assert document["b"] == {"radius": "10 mm", "bins": 50, "signal": "g"}
+    b, c = document["b"], document["c"]
+    assert isinstance(b, Map) and isinstance(c, List)
+    assert [str(b.places[key]) for key in b] == [
+        "study.yaml:1:11",
+        "study.yaml:2:16",
+        "study.yaml:2:26",
+    ]
+    assert c == [{"radius": "10 mm", "bins": 100}]
+    assert c[0] is not document["a"]  # each place has a value of its own
+
+
+def test_an_error_in_a_merged_value_also_names_where_it_is_merged() -> None:
+    document = parse("a: &x {r: {u: 1}}\nb: {<<: *x}\n", "study.yaml")
+    a, b = document["a"], document["b"]
+    assert isinstance(a, Map) and isinstance(b, Map) and isinstance(r := b["r"], Map)
+    assert a.places["r"].merged is None
+    assert str(b.places["r"].merged) == str(r.places["u"].merged) == "study.yaml:2:5"
+    error = StudyError("value-invalid", "wrong", b.places["r"], "write 2")
+    assert str(error) == "study.yaml:1:8: wrong\n    write 2; merged by << at study.yaml:2:5"
+
+
+def test_a_mapping_merges_the_first_of_several_and_its_own_keys_win() -> None:
+    document = parse("a: {<<: [{x: 1, y: 1}, {x: 2, z: 2}], y: 3}\n", "study.yaml")
+    assert document["a"] == {"x": 1, "y": 3, "z": 2}
+
+
+def test_aliases_that_make_a_file_too_large_are_refused() -> None:
+    text = "a: &a [1, 1, 1, 1, 1, 1, 1, 1, 1, 1]\n"
+    text += "".join(
+        f"{n}: &{n} [{', '.join([f'*{p}'] * 10)}]\n" for p, n in zip("abcd", "bcde", strict=True)
+    )
+    error = refused(text)
+    assert error.code == "yaml-invalid" and "more than 100000 values" in str(error)
 
 
 def test_a_mistake_found_late_names_where_it_began() -> None:

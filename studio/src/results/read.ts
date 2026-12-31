@@ -272,17 +272,22 @@ interface Place {
 /** The results of one level of a study: its objectives, limits and candidates. */
 function level(held: Fields, place: Place): Results {
   const { study } = place;
+  const titles = new Map<string, string>();
   const objectives = list(held.objectives, "objectives").map((each, i) => {
     const o = fields(each, `objectives[${i}]`);
     const label = text(o.name, `objectives[${i}]'s name`);
+    const title = optional(o.title, `objectives[${i}]'s title`, text);
+    if (title !== null) titles.set(label, title);
     return { label, called: label, direction: text(o.goal, `objectives[${i}]'s goal`) };
   });
   const constraints = list(held.constraints, "constraints");
   const candidates = list(held.candidates, "candidates");
-  const called = calledOf(
+  const named = calledOf(
     candidates,
     objectives.map(({ label }) => label),
   );
+  // an objective is called by its title, wherever its value is shown
+  const called = (label: string) => titles.get(label) ?? named(label);
   for (const each of objectives) each.called = called(each.label);
   const isNested = candidates.some((each) => fields(each, "a candidate").inner != null);
   const trials = candidates.map((each, i) => trial(each, i, place, isNested, called));

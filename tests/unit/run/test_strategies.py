@@ -96,6 +96,16 @@ def test_random_numbers_are_the_same_when_a_search_goes_on(root: Path, run: Run)
     assert len({each["x"] for each in proposals(root)}) == 6
 
 
+def test_a_strategy_has_random_numbers_of_its_own_if_it_has_a_seed(root: Path, run: Run) -> None:
+    run(bowl("'s.py:Random'", trials=3), name="study")
+    run(bowl("{use: 's.py:Random', seed: 1}", trials=3), name="same")  # the seed of the study
+    run(bowl("{use: 's.py:Random', seed: 2}", trials=3), name="other")
+    study, same, other = (proposals(root, name) for name in ("study", "same", "other"))
+    assert same == study and not {each["x"] for each in other} & {each["x"] for each in study}
+    run(bowl("{use: optuna, seed: 2}", trials=3), name="optuna")
+    assert len(proposals(root, "optuna")) == 3
+
+
 @pytest.mark.parametrize("workers", ["inline", 3])
 def test_a_repeated_proposal_counts_and_is_not_measured_again(
     root: Path, run: Run, workers: object

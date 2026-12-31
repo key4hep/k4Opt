@@ -103,6 +103,13 @@ def test_the_example_searches_cost_at_most(
         (searching("{minimize: a.cuont, at: {energy: 1 GeV}}"), "no metric a.cuont", "a.count"),
         (searching("{minimize: a.count, at: {energy: 12 GeV}}"), "12 GeV", ""),
         (searching(f"{HIGH}, {HIGH}"), "is given twice as an objective", None),
+        (
+            searching(
+                f"{HIGH[:-1]}, title: T}}, {LOW[:-1]}, title: T}}", end="confirm: {candidates: 2}"
+            ),
+            "the title T is given to two objectives",
+            "give each its own",
+        ),
         (searching(HIGH, "{metric: a.count, at: every}"), "a constraint needs a limit", "min: "),
         (searching(HIGH, "{metric: a.count, max: 5}"), "a.count has 2 values", "or at: every"),
         (searching(HIGH, "{metric: a.count, at: every, min: 7, max: 5}"), "below its min", None),
@@ -111,6 +118,7 @@ def test_the_example_searches_cost_at_most(
         (searching(HIGH, strategy="opuna"), "there is no strategy opuna", "optuna, grid"),
         (searching(HIGH, strategy="{use: grid, with: {n: 3}}"), "grid has no setting n", None),
         (searching(HIGH, strategy="grid"), "a grid needs values of r", "add step:"),
+        (searching(HIGH, strategy="{use: grid, seed: 2}"), "grid draws no random numbers", None),
         (searching(f"{HIGH}, {LOW}", end=""), "several objectives have no single", "N}"),
         (searching(f"{HIGH}, {LOW}", end="confirm: {candidates: 1}"), "need at least 2", None),
         (
@@ -205,10 +213,21 @@ def test_what_a_person_reads_of_a_search(make: Make) -> None:
             "metric": "a.count",
             "at": _at("10 GeV"),
             "unit": "1",
+            "title": None,
             "goal": "maximize",
         },
     )
     assert search["trials"] == 10
+
+
+def test_an_objective_has_a_title_and_a_strategy_a_seed(make: Make) -> None:
+    objective = "{maximize: a.count, at: {energy: 10 GeV}, title: Hits of a photon}"
+    plan = make(searching(objective, strategy="{use: optuna, seed: 7}"))
+    assert plan.search is not None and plan.search.seed == 7
+    assert plan.search.objectives[0].title == "Hits of a photon"
+    text = explain(plan, cost_of(plan))
+    assert "  strategy  optuna, seed 7\n" in text
+    assert "  maximize  a.count at energy: 10 GeV: Hits of a photon\n" in text
 
 
 def test_a_person_reads_which_metrics_decide_and_what_runs_again(make: Make) -> None:

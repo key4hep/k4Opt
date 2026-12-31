@@ -590,6 +590,16 @@ def test_results_are_matched_like_events(planned, refused) -> None:  # type: ign
     assert len(planned("Alone", "{events: [old, new]}", two, both).runs["r"]) == 2
 
 
+def test_results_of_two_samples_of_one_measurement_are_read_apart(planned) -> None:  # type: ignore[no-untyped-def]
+    samples = gun("photons", "50 GeV", "90 deg") + gun("pions", "50 GeV", "90 deg", "", "pi0")
+    pick = "{{metric: m.size, at: {{sample: {}}}}}"
+    given = f"x: {pick.format('photons')}, y: {pick.format('pions')}"
+    more = f"  r: {{use: 'm.py:Ratio', with: {{{given}}}}}\n"
+    plan = planned("Alone", "{events: [photons, pions]}", samples, more)
+    [run] = plan.runs["r"]
+    assert [run.inputs[name][0].get("particle") for name in "xy"] == ["gamma", "pi0"]
+
+
 def test_results_have_the_unit_that_is_read(refused, planned) -> None:  # type: ignore[no-untyped-def]
     ratio = "  r: {use: 'm.py:Ratio', with: {x: m.significance, y: m.significance}}\n"
     samples = gun("s", "1 GeV", "90 deg") + gun("b", "1 GeV", "90 deg", "", "e-")

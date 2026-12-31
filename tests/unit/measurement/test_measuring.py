@@ -216,6 +216,33 @@ def test_what_measure_returns_is_explained() -> None:
             Wrong(given=given)()
 
 
+def test_a_class_reads_the_files_written_with_a_value(tmp_path: Path) -> None:
+    class Widest(Measurement):
+        shower = Results()
+        widest = Metric("mm")
+
+        def measure(self) -> Any:
+            widths = self.shower.files["widths"].read_text().split()
+            return {"widest": max(map(float, widths))}
+
+    (tmp_path / "w.txt").write_text("3 5 4")
+    shower = Value(1.0, files={"widths": tmp_path / "w.txt"})
+    assert Widest(shower=shower)().widest.value == 5.0
+    assert shower.files["widths"] == tmp_path / "w.txt" and Value(1.0).files == {}
+    assert shower == Value(1.0)  # the files do not make it another value
+
+
+def test_a_measurement_fails_by_raising() -> None:
+    class Old(Measurement):
+        x = Metric("1")
+
+        def measure(self) -> Any:
+            self.fail("no tracks")  # type: ignore[attr-defined]
+
+    with pytest.raises(AttributeError, match=r"Old has no fail\(\): raise an exception, such as"):
+        Old()()
+
+
 # --- the example classes -----------------------------------------------------------------------
 
 

@@ -14,7 +14,7 @@ import json
 import os
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from k4opt.execution import (
     EvaluationSession,
@@ -28,6 +28,7 @@ from k4opt.jsonio import replace, staged_for
 from k4opt.plan import Candidate, Checked, Plan
 from k4opt.plan.check import example_of
 from k4opt.plan.explain import explained_search
+from k4opt.plan.search import Search
 from k4opt.program import Observation
 from k4opt.revision import origin_of
 from k4opt.run.candidates import Row, rows_of
@@ -125,6 +126,7 @@ def run(
             study["origin"] = _origin(checked.plan)  # the commit of the files as they are now
             if study["search"] is not None:  # it may go on to more trials
                 study["search"]["trials"] = checked.plan.search and checked.plan.search.trials
+                _titled(study["search"], checked.plan.search)
         else:
             refuse_used(output, held=True)
             study = _new(checked, problem, rows, command)
@@ -433,6 +435,7 @@ def _differences(then: object, current: object, keys: tuple[str, ...]) -> Iterat
     if isinstance(then, dict) and isinstance(current, dict):
         for key in dict.fromkeys((*then, *current)):
             told = not keys or (keys[0] == "parameters" and len(keys) == 2)
+            told |= keys[-2:-1] == ("objectives",)
             more = keys == ("optimize",) and key == "trials"  # a search may go on
             more |= keys == ("optimize", "confirm") and key == "candidates"  # in a new round
             if not (more or (told and key in _FOR_PEOPLE)):
@@ -441,8 +444,27 @@ def _differences(then: object, current: object, keys: tuple[str, ...]) -> Iterat
                     default = {"candidates": 1, "events_factor": 1}
                     old, new = ({**default, **(each or {})} for each in (old, new))
                 yield from _differences(old, new, (*keys, key))
+    elif keys[-1:] == ("objectives",) and _lists(then, current):
+        for i, (old, new) in enumerate(
+            zip(cast(list[Any], then), cast(list[Any], current), strict=True)
+        ):
+            yield from _differences(old, new, (*keys, str(i)))
     elif then != current:
         yield f"{'.'.join(keys)} was {_short(then)}, and is {_short(current)}"
+
+
+def _titled(recorded: dict[str, Any] | None, search: Search | None) -> None:
+    """Give the objectives ``recorded`` of a search, and of the one inside, the titles of
+    ``search``."""
+    while recorded is not None and search is not None:
+        for each, objective in zip(recorded["objectives"], search.objectives, strict=True):
+            each["title"] = objective.title
+        recorded, search = recorded.get("inner"), search.inner
+
+
+def _lists(then: object, current: object) -> bool:
+    """Whether both are lists of as many entries."""
+    return isinstance(then, list) and isinstance(current, list) and len(then) == len(current)
 
 
 def _short(data: object) -> str:

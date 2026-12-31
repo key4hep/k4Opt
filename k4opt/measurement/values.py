@@ -8,6 +8,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Self, cast
 
 from k4opt.edm4hep import FileEvents
@@ -241,9 +242,11 @@ def value_of_point(
     uncertainty: float | None = None,
     entries: int | None = None,
     why: str = "",
+    files: Mapping[str, Path] = MappingProxyType({}),
 ) -> Value:
-    """A value that was measured at ``axes``, written as in a study."""
-    return Value(value, uncertainty, entries, why, axes)
+    """A value that was measured at ``axes``, written as in a study, with the ``files`` that were
+    written with it."""
+    return Value(value, uncertainty, entries, why, axes, files)
 
 
 def converted(number: float, unit: str, to: str) -> float:
@@ -268,7 +271,9 @@ class Value(_Located):
 
     ``entries`` counts what it was made of. ``value`` is ``None`` if it could not be measured, for
     the reason ``why``. A value read from another measurement knows at which point it was measured
-    (:meth:`at`); a test says it with ``axes={"theta": "20 deg"}``.
+    (:meth:`at`); a test says it with ``axes={"theta": "20 deg"}``. Its ``files`` are those that
+    measurement wrote with it, by the name of their :class:`Artifact`; a test gives them with
+    ``files={"histogram": "h.json"}``.
     """
 
     value: Any  # a float, or None: never None in what a class is given
@@ -276,6 +281,7 @@ class Value(_Located):
     entries: int | None = None
     why: str = ""
     axes: Mapping[str, object] = field(default_factory=dict, repr=False, compare=False)
+    files: Mapping[str, Path] = field(default_factory=dict, repr=False, compare=False)
     _at: tuple[tuple[str, Coordinate], ...] = field(init=False)
 
     def __post_init__(self) -> None:
@@ -298,6 +304,8 @@ class Value(_Located):
         if self.value is None and self.uncertainty is not None:
             raise ValueError("a value that is missing has no uncertainty")
         object.__setattr__(self, "_at", _axes_of(self.axes))
+        files = {str(name): Path(path) for name, path in self.files.items()}
+        object.__setattr__(self, "files", MappingProxyType(files))
 
     @classmethod
     def missing(cls, why: str) -> Self:

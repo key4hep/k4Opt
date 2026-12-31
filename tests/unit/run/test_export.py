@@ -54,7 +54,9 @@ def test_a_search_with_its_confirmation(root: Path, run: Run) -> None:
         file.write(NOISY)
     run(study("constraints: [{metric: n.size, max: 3}]"))
     found = exported(root)
-    assert found["objectives"] == [{"name": "n.noise", "unit": "1", "goal": "minimize"}]
+    assert found["objectives"] == [
+        {"name": "n.noise", "title": None, "unit": "1", "goal": "minimize"}
+    ]
     assert found["constraints"] == [{"name": "n.size", "unit": "1", "min": None, "max": 3.0}]
     [best] = [c for c in found["candidates"] if c["best"]]
     assert best["confirmed"]["round"] == 1 and best["confirmed"]["limits"][0]["goal"] == "max 3"

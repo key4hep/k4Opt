@@ -179,7 +179,12 @@ def _level(
         candidates.append(found)
     return {
         "objectives": [
-            {"name": _named(each), "unit": each["unit"], "goal": each["goal"]}
+            {
+                "name": _named(each),
+                "title": each.get("title"),
+                "unit": each["unit"],
+                "goal": each["goal"],
+            }
             for each in (search or {}).get("objectives", ())
         ],
         "constraints": [

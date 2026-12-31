@@ -67,11 +67,17 @@ in GeV, `hit.getPosition().x` in mm, `particle.getMomentum().z` in GeV.
 
 An uncertainty is one standard deviation. A plain number has none.
 
+A metric that no objective or constraint names decides nothing: it is recorded and shown with each candidate. Declare
+one for every value you want to look at later, such as the number of clusters or a fit quality.
+
 If something is wrong, say what:
 
 - `self.inconclusive("no photon reached the calorimeter")`: this measurement cannot tell, for example because
   there are too few events.
-- `self.invalid("two layers overlap")`: this detector is wrong. It is not measured any further.
+- `self.invalid("two layers overlap")`: this detector is wrong. It is not measured any further, and nothing it measured
+  is kept. If the detector can be measured but is not good enough, give the metric a constraint in the study instead:
+  the value is kept, and the strategy learns how far off it is.
+- `raise ValueError("the fit did not converge")`: the measurement failed. Any exception does this.
 
 An error of Python counts as `failed`, and the message says where it happened. What the class printed is in
 `evaluator.log`, below `evaluators/<measurement>/` in the directory of the candidate.
@@ -107,6 +113,47 @@ class EfficiencyCurve(Measurement):
 ```
 
 The study writes the edges, `true_momentum: [1 GeV, 2 GeV, 5 GeV, 10 GeV]`. In the results, each bin has a row.
+
+## Read what another measurement wrote
+
+A class can read the results of another one with `Results()`. With each value it gets the files that the other class
+wrote, by the names of their `Artifact`s:
+
+```python
+import json
+
+from k4opt import Measurement, Metric, Results, Setting, Value
+
+
+class Rejection(Measurement):
+    """Background rejected by a cut on the halo fraction that keeps a share of the signal."""
+
+    signal = Results()
+    background = Results(follows=True)
+    kept: float = Setting(default=0.9, text="share of the signal that is kept")
+    rejection = Metric("1", "share of the background that is rejected")
+
+    def measure(self):
+        signal, background = (
+            json.loads(value.files["fractions"].read_text()) for value in (self.signal, self.background)
+        )
+        cut = sorted(signal)[int(self.kept * (len(signal) - 1))]
+        return {"rejection": Value.fraction([each > cut for each in background])}
+```
+
+```yaml
+measurements:
+  shower:
+    use: measurements/shape.py:HaloFraction  # writes fractions = Artifact(...)
+    with: {showers: [photons, pions], hits: ECalBarrelCollection}
+  rejection:
+    use: measurements/shape.py:Rejection
+    with:
+      signal: {metric: shower.halo, at: {sample: photons}}
+      background: {metric: shower.halo, at: {sample: pions}}
+```
+
+The halo is computed once. A result of `rejection` is used again only where that of `shower` is.
 
 ## Look at the detector
 

@@ -212,10 +212,16 @@ def _decides(search: Search | None, inside: bool) -> Iterator[tuple[str, str]]:
     if search is not None:
         settings = search.own.settings if search.own is not None else {}
         given = ", ".join(f"{name}: {shown(value)}" for name, value in settings.items())
-        yield "strategy", f"{search.strategy} ({given})" if given else search.strategy
-        yield from ((each.goal, named(each.point)) for each in search.objectives)
+        seed = f", seed {search.seed}" if search.seed is not None else ""
+        yield "strategy", f"{search.strategy} ({given}){seed}" if given else search.strategy + seed
+        yield from ((each.goal, _titled(each)) for each in search.objectives)
         yield from ((each.goal, named(each.point)) for each in search.limits)
         yield "confirm", _confirmed(search) if not inside else _BEST_INSIDE
+
+
+def _titled(objective: Objective) -> str:
+    name = named(objective.point)
+    return f"{name}: {objective.title}" if objective.title else name
 
 
 _BEST_INSIDE = "the best again, on new events, with every measurement"
@@ -403,7 +409,10 @@ def explained_search(search: Search | None) -> Json:
         if search.own is None
         else cast(Json, thaw(freeze(dict(search.own.settings), "settings", ValueError))),
         "trials": search.trials,
-        "objectives": tuple({**of(each), "goal": each.goal} for each in search.objectives),
+        "seed": search.seed,
+        "objectives": tuple(
+            {**of(each), "title": each.title, "goal": each.goal} for each in search.objectives
+        ),
         "constraints": tuple(
             {
                 **of(each),

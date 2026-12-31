@@ -2,7 +2,10 @@
 
 The file is YAML 1.2 without what makes a study hard to read: only ``true`` and ``false`` are
 booleans (``yes``, ``on`` and ``no`` are texts), a date is a text, a key is a text and given once,
-and there are no tags, no anchors and no merge keys. A number is an ``int`` or a ``float``.
+and there are no tags. A number is an ``int`` or a ``float``. What is written once and used in
+several places is an anchor (``&halo``) and its aliases (``*halo``); ``<<: *halo`` takes over the
+keys of a mapping, which the mapping itself may give again. Each value keeps the place where it is
+written, also where an alias uses it, and what ``<<`` takes over also the place of that ``<<``.
 """
 
 from __future__ import annotations
@@ -10,6 +13,7 @@ from __future__ import annotations
 import math
 import os
 import re
+from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, cast
@@ -66,17 +70,12 @@ class _Loader(yaml.SafeLoader):
 
     def compose_node(self, parent: yaml.Node | None, index: Any) -> yaml.Node:
         event = cast(Any, self).peek_event()
-        kind = None
-        if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None) is not None:
-            kind = "anchors (&name) and aliases (*name) are"
-        elif getattr(event, "tag", None) is not None:
-            kind = f"the tag {short(event.tag)} is"
-        if kind is not None:
+        if getattr(event, "tag", None) is not None:
             raise StudyError(
                 "yaml-unsupported",
-                f"{kind} not used in a study file",
+                f"the tag {short(event.tag)} is not used in a study file",
                 _place(self.file, event.start_mark),
-                "write the value itself; quote a text that begins with &, * or !",
+                "write the value itself; quote a text that begins with !",
             )
         node: yaml.Node = cast(Any, super()).compose_node(parent, index)
         return node
@@ -114,7 +113,7 @@ def parse(text: str, name: str) -> Map:
             node = loader.get_single_node()
         finally:
             loader.dispose()
-        value = None if node is None else _value(node, name)
+        value = None if node is None else _value(node, name, [MOST])
     except yaml.MarkedYAMLError as exc:
         # what the parser was reading, and where that began, is where most mistakes are
         mark, began = exc.problem_mark or exc.context_mark, exc.context_mark
@@ -140,13 +139,22 @@ def parse(text: str, name: str) -> Map:
     return value
 
 
-def _value(node: yaml.Node, file: str) -> Raw:
+MOST = 100_000
+"""The most values a file may hold, its aliases written out."""
+
+
+def _value(node: yaml.Node, file: str, left: list[int]) -> Raw:
+    """The data of ``node``; ``left`` counts down the values that may still be made."""
+    left[0] -= 1
+    if left[0] < 0:
+        message = f"{file} holds more than {MOST} values, its aliases written out"
+        raise StudyError("yaml-invalid", message, _place(file, node.start_mark))
     if isinstance(node, yaml.MappingNode):
-        return _mapping(node, file)
+        return _mapping(node, file, left)
     if isinstance(node, yaml.SequenceNode):
         items = List()
         for item in node.value:
-            items.put(_value(item, file), _place(file, item.start_mark))
+            items.put(_value(item, file, left), _place(file, item.start_mark))
         return items
     text = _text(node, file)
     match node.tag.removeprefix(_TAG):
@@ -159,8 +167,9 @@ def _value(node: yaml.Node, file: str) -> Raw:
     return text
 
 
-def _mapping(node: yaml.MappingNode, file: str) -> Map:
-    result = Map()
+def _mapping(node: yaml.MappingNode, file: str, left: list[int]) -> Map:
+    own: dict[str, Place] = {}  # the keys written in the mapping itself
+    entries: list[tuple[str, Raw, Place, bool]] = []  # and whether each was merged
     for key, item in node.value:
         place = _place(file, key.start_mark)
         if not isinstance(key, yaml.ScalarNode):
@@ -170,16 +179,59 @@ def _mapping(node: yaml.MappingNode, file: str) -> Map:
             hint = f'quote it: "{short(text)}"' if text else None
             message = f"the key {short(text) or 'before :'} is no text"
             raise StudyError("key-invalid", message, place, hint)
-        if text == "<<" and key.style is None:
-            message = "the merge key << is not used in a study file"
-            raise StudyError("yaml-unsupported", message, place, "write the keys themselves")
-        if text in result:
-            first = result.places[text]
-            raise StudyError(
-                "key-duplicate", f"{shown(text)} is given twice, first at {first}", place
-            )
-        result.put(text, _value(item, file), place)
+        merge = text == "<<" and key.style is None
+        if text in own:
+            first = own[text]
+            what = "the merge key <<" if merge else shown(text)
+            raise StudyError("key-duplicate", f"{what} is given twice, first at {first}", place)
+        own[text] = place
+        if merge:
+            entries += [(*each, True) for each in _merged(item, file, place, left)]
+        else:
+            entries.append((text, _value(item, file, left), place, False))
+    result = Map()
+    for text, value, place, merged in entries:
+        if not merged or (text not in own and text not in result):  # the first one counts
+            result.put(text, value, place)
     return result
+
+
+def _merged(
+    node: yaml.Node, file: str, place: Place, left: list[int]
+) -> list[tuple[str, Raw, Place]]:
+    """The keys that ``<<: node``, written at ``place``, takes over."""
+    found = []
+    for each in node.value if isinstance(node, yaml.SequenceNode) else [node]:
+        if not isinstance(each, yaml.MappingNode):
+            message = "the merge key << takes the keys of a mapping, or of a list of them"
+            raise StudyError(
+                "value-invalid", message, place, "<<: *name, with &name before a {...}"
+            )
+        taken = _mapping(each, file, left)
+        found += [
+            (key, _by(value, place), _by_at(taken.places[key], place))
+            for key, value in taken.items()
+        ]
+    return found
+
+
+def _by(value: Raw, merge: Place) -> Raw:
+    """``value`` with each of its places saying that the ``<<`` at ``merge`` took it over."""
+    if isinstance(value, Map):
+        result = Map()
+        for key, each in value.items():
+            result.put(key, _by(each, merge), _by_at(value.places[key], merge))
+        return result
+    if isinstance(value, List):
+        items = List()
+        for each, place in zip(value, value.places, strict=True):
+            items.put(_by(each, merge), _by_at(place, merge))
+        return items
+    return value
+
+
+def _by_at(place: Place, merge: Place) -> Place:
+    return place if place.merged else replace(place, merged=merge)  # the first << counts
 
 
 def _number(text: str, whole: bool, place: Place) -> int | float:

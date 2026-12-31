@@ -104,6 +104,10 @@ design should no longer change towards the end. To go on, raise `trials` in the 
 What was measured counts. Anything else that you change, such as a limit or the number of events, makes it another
 study, with another `--output`.
 
+To see whether another run of the search would find the same, give the strategy a seed of its own,
+`strategy: {use: optuna, seed: 2}`, and run it with another `--output` and `--reuse` of the first: the events stay the
+same, so every design that both propose is simulated once.
+
 ## Tune each design
 
 A design is judged fairly only if the rest is tuned for it. Pandora's threshold that suits small cells may not suit large

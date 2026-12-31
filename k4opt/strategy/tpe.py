@@ -1,7 +1,9 @@
 """The sampler TPE of Optuna, which learns from every trial with values where to look next.
 
 This is the only module that imports Optuna. Nothing is kept: each proposal comes from an Optuna
-study in memory that holds the trials so far, and from a seed of its own.
+study in memory that holds the trials so far, and from a seed of its own. It works with Optuna 4.4,
+which the Key4hep stack brings, and with Optuna 5: the limits of a trial are written as both read
+them, and Optuna 4 is told to read them.
 """
 
 from __future__ import annotations
@@ -33,6 +35,16 @@ DIGITS = 6
 
 type _Params = dict[str, Any]
 
+_OPTUNA_5 = int(optuna.__version__.split(".")[0]) >= 5
+"""Whether Optuna reads the limits of every trial by itself."""
+_LIMITS = "constraints"
+"""Where both versions read the limits of a trial: a list, above 0 where one is violated."""
+
+
+def _limits(trial: FrozenTrial) -> list[float]:
+    """The limits of ``trial``, for Optuna 4."""
+    return list(trial.system_attrs.get(_LIMITS, ()))
+
 
 class TPE(Strategy):
     """Proposes what is most likely to be better than what was measured. A limit that is violated
@@ -62,7 +74,10 @@ class TPE(Strategy):
         )  # else it would take the first candidate for the best
         startup = STARTUP if learned else len(self.trials) + ATTEMPTS + 1
         sampler = TPESampler(
-            seed=int(self.rng.integers(2**32)), n_startup_trials=startup, constant_liar=True
+            seed=int(self.rng.integers(2**32)),
+            n_startup_trials=startup,
+            constant_liar=True,
+            constraints_func=None if _OPTUNA_5 else _limits,
         )
         study = optuna.create_study(directions=["minimize"] * max(measured, 1), sampler=sampler)
         study.add_trials([self._told(trial, space) for trial in (*self.trials, *self.running)])
@@ -86,24 +101,24 @@ class TPE(Strategy):
         return float(self.rng.uniform(domain.low, domain.high))
 
     def _told(self, trial: Trial, space: dict[str, BaseDistribution]) -> FrozenTrial:
-        state, constraints = TrialState.FAIL, {}  # it learns nothing
+        state, constraints = TrialState.FAIL, list[float]()  # it learns nothing
         if trial.state == "running":
             state = TrialState.RUNNING
         elif trial.objectives or trial.state == "invalid":
             state = TrialState.COMPLETE if trial.objectives else TrialState.PRUNED
             first = len(self.limit_sizes) - len(trial.violations)
-            constraints = {
-                f"limit {i}": distance / (self.limit_sizes[i] or 1)
+            constraints = [
+                distance / (self.limit_sizes[i] or 1)
                 for i, distance in enumerate(trial.violations, first)
-            }
+            ]
             if trial.state == "invalid" and not any(each > 0 for each in trial.violations):
-                constraints = {"invalid": math.inf}  # not for a limit whose distance is known
+                constraints = [math.inf]  # not for a limit whose distance is known
         return create_trial(
             state=state,
             params=self._params(trial.candidate),
             distributions=space,
             values=list(trial.objectives) if state == TrialState.COMPLETE else None,
-            constraints=constraints,
+            system_attrs={} if state == TrialState.RUNNING else {_LIMITS: constraints},
         )
 
     def _params(self, candidate: Mapping[str, Number]) -> _Params:

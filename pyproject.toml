@@ -46,7 +46,7 @@ k4opt = ["py.typed", "init/template/*"]
 # Supported development-tool minimums; hook and bootstrap versions are pinned separately.
 [project.optional-dependencies]
 # strategy: optuna of a study; everything else works without it
-optimize = ["optuna>=5.0,<6"]
+optimize = ["optuna>=4.4,<6"]
 # effects: parameter effects of searches that did not measure every combination; without it, only
 # those of complete grids
 effects = ["scikit-learn>=1.7"]
@@ -54,7 +54,7 @@ test = [
     "pytest>=9.1",
     "pytest-cov>=7.1",
     "pytest-xdist>=3.8",
-    "optuna>=5.0,<6",
+    "optuna>=4.4,<6",
     "scikit-learn>=1.7",
     "jsonschema>=4.23",
 ]
@@ -62,7 +62,7 @@ dev = [
     "pytest>=9.1",
     "pytest-cov>=7.1",
     "pytest-xdist>=3.8",
-    "optuna>=5.0,<6",
+    "optuna>=4.4,<6",
     "scikit-learn>=1.7",
     "jsonschema>=4.23",
     "ruff>=0.17.2",

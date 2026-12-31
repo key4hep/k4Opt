@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, ClassVar, NoReturn, get_args, get_origin
 
 from k4opt.measurement.declarations import (
+    MADE,
     NEEDED,
     Artifact,
     Collection,
@@ -65,10 +66,14 @@ class Configured:
         cls, reserved: Sequence[str] = (), own: Sequence[str] = (), **kwargs: Any
     ) -> None:
         super().__init_subclass__(**kwargs)
+        made = vars(cls).get(MADE, ())
+        if made:
+            delattr(cls, MADE)
         if _is_kind(cls):
             _KINDS[cls] = _Kind(frozenset(reserved), frozenset(own))
         else:
             cls.k4opt = _declared(cls)
+            _check_replaced(cls, made)
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +89,18 @@ class _Kind:
 
 
 _KINDS: dict[type, _Kind] = {}
+
+
+def _check_replaced(cls: type, made: Sequence[tuple[Part, int]]) -> None:
+    """Raise if a part ``made`` in the body of ``cls`` is no attribute of it: a later attribute of
+    the same name took its place."""
+    kept = {id(value) for value in vars(cls).values()}
+    for part, line in made:
+        if id(part) not in kept:
+            raise TypeError(
+                f"{cls.__name__}: {_kind_text(part)} of line {line} is replaced by a later "
+                "attribute of the same name: give one of them another name"
+            )
 
 
 def _is_kind(cls: type) -> bool:
@@ -220,6 +237,7 @@ def _other_kind(part: object) -> bool:
 
 def _kind_text(part: Part) -> str:
     kinds = {Metric: "a metric", Collection: "a collection", Input: "an input"}
+    kinds |= {SettingPart: "a setting"}
     found = (text for kind, text in kinds.items() if isinstance(part, kind))
     return next(found, "a file" if isinstance(part, Artifact) else "the geometry")
 
@@ -376,7 +394,12 @@ class Measurement(
                 {name: _no_value(self, metric, why) for name, metric in declared.metrics.items()}
                 | dict.fromkeys(declared.artifacts)
             )
-        returned = self.measure()
+        try:
+            returned = self.measure()
+        except AttributeError as exc:
+            if exc.name == "fail" and exc.obj is self:  # as an Evaluator of before had it
+                exc.args = (f"{cls.__name__} has no fail(): raise an exception, such as {_FAIL}",)
+            raise
         if not isinstance(returned, Mapping):
             if returned is not None or declared.metrics or declared.artifacts:
                 got = "nothing" if returned is None else type(returned).__name__
@@ -410,6 +433,9 @@ class Measurement(
             except (TypeError, ValueError) as exc:
                 raise type(exc)(f"{cls.__name__}.{name}: {exc}") from None
         return result
+
+
+_FAIL = "ValueError(why), to say that the measurement failed"
 
 
 def measured(made: Measurement, seed: int, workdir: Path) -> Any:

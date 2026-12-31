@@ -220,6 +220,20 @@ scan: {{x: [6 mm, 7 mm]}}
         cost(make, study)
 
 
+def test_settings_written_once_serve_several_measurements(make: Make) -> None:
+    shared = "  a: {use: 'm.py:Hits', with: &hits {events: g, threshold: 1 GeV, layers: 2}}\n"
+    plan = make(
+        f"{BASE}measurements:\n{shared}  b: {{use: 'm.py:Hits', with: {{<<: *hits, layers: 4}}}}\n"
+    )
+    a, b = (plan.measurements[name].given for name in "ab")
+    assert (a["threshold"], a["layers"], b["threshold"], b["layers"]) == ("1 GeV", 2, "1 GeV", 4)
+    error = refused(
+        make, f"{BASE}measurements:\n{shared}  b: {{use: 'm.py:Tracks', with: *hits}}\n"
+    )
+    assert "b takes no threshold" in str(error) and error.place is not None
+    assert (error.place.line, error.place.column) == (7, 49)  # in a, where it is written
+
+
 # --- what cannot work -----------------------------------------------------------------------------
 
 HITS = measures(a="Hits events: g")

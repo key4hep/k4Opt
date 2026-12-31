@@ -75,6 +75,19 @@ def test_every_yaml_example_is_a_part_of_a_study_or_a_profile(
 RUNS = ("on-htcondor", "on-slurm", "in-a-container")
 
 
+@pytest.mark.parametrize(("page", "body"), [x for x in blocks("yaml") if "<<:" in x[1]], ids=ids)
+def test_every_example_of_shared_settings_measures_with_them(
+    page: Path, body: str, tmp_path: Path
+) -> None:
+    shutil.copytree(WORKSPACE, tmp_path / "w", ignore=shutil.ignore_patterns("runs", "__pycache__"))
+    (tmp_path / "w" / "studies" / "shared.yaml").write_text(f"k4opt: 1\n{body}")
+    plan = plan_of(load(tmp_path / "w" / "studies" / "shared.yaml"))
+    written = yaml.safe_load(body)["measurements"]  # PyYAML merges as a study file does
+    assert not plan.unknown and {n: m.given for n, m in plan.measurements.items()} == {
+        name: each["with"] for name, each in written.items()
+    }
+
+
 @pytest.mark.parametrize(
     ("page", "body"), [x for x in blocks("python") if "(Measurement)" in x[1]], ids=ids
 )

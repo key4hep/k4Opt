@@ -32,6 +32,7 @@ class Objective:
     point: Point
     unit: str
     minimize: bool
+    title: str | None = None
 
     @property
     def goal(self) -> str:
@@ -106,7 +107,8 @@ class Search:
     """A search, written at ``place``: its ``objectives``, its ``limits`` in the order of the study
     (one for each point with ``at: every``), and its ``strategy``, which proposes at most
     ``trials`` candidates (``None``: as many as it has). ``own`` is that strategy if it is none of
-    k4Opt's. With ``inner``, that search finds the best of the parameters it varies for each
+    k4Opt's; its random numbers follow from ``seed``, ``None`` for the seed of the study. With
+    ``inner``, that search finds the best of the parameters it varies for each
     candidate of this one, and its limits are also among those of this one. ``confirm`` says how
     the best are measured again, ``None`` if they are not.
 
@@ -124,6 +126,7 @@ class Search:
     judging: frozenset[str]
     inner: Search | None = None
     confirm: Confirm | None = None
+    seed: int | None = None
 
     @property
     def uses(self) -> tuple[Use, ...]:
@@ -175,6 +178,13 @@ def search_of(
             f"the min or max of the formula {name}" for name in Formulas(parameters).names
         ]
         strategy, own = _strategy(block, root, ranges, len(objectives), constraints)
+        given = block["strategy"]
+        assert isinstance(given, Map)  # by the shape of the file
+        seed = given.get("seed")
+        if strategy == "grid" and seed is not None:
+            message = "grid draws no random numbers, so it has no seed"
+            raise _error("key-unknown", message, given.places["seed"])
+        assert seed is None or isinstance(seed, int)
         trials = block.get("trials")
         assert trials is None or isinstance(trials, int)
         if trials is None and strategy != "grid":
@@ -195,6 +205,7 @@ def search_of(
             without_events,
             inner,
             confirm,
+            seed,
         )
 
     return of(data, "optimize", 0)
@@ -232,9 +243,14 @@ def _objectives(
     for raw, at in _entries(block, "objectives"):
         goal = "minimize" if "minimize" in raw else "maximize"
         for metric, point in _points(raw, goal, at, outputs, unknown):
-            found = Objective(metric, point, outputs[metric].unit, goal == "minimize")
+            title = raw.get("title")
+            assert title is None or isinstance(title, str)
+            found = Objective(metric, point, outputs[metric].unit, goal == "minimize", title)
             if any(each.point == point for each in objectives):
                 raise _error("points-mixed", f"{named(point)} is given twice as an objective", at)
+            if title is not None and any(each.title == title for each in objectives):
+                message = f"the title {shown(title)} is given to two objectives"
+                raise _error("value-invalid", message, raw.places["title"], "give each its own")
             objectives[found] = None
     return tuple(objectives)
 

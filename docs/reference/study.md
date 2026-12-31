@@ -28,6 +28,21 @@ examples. Paths start at the [workspace](../guides/study-file.md#paths), and can
 A name is made of letters, digits and `_`. `null` removes what an included file says. Text, lists and quantities are
 YAML 1.2: only `true` and `false` are booleans, and a key given twice is an error.
 
+What several places share is written once, as an anchor `&NAME` before a value, and used with `*NAME`. In a mapping,
+`<<: *NAME` takes over the keys of another mapping, and what the mapping itself says wins:
+
+```yaml
+measurements:
+  fine:
+    use: measurements/readout.py:BarrelChannels
+    with: &barrel {radius: 2150 mm, length: 4420 mm, layers: 40, cell: 5 mm}
+  coarse:
+    use: measurements/readout.py:BarrelChannels
+    with: {<<: *barrel, cell: 10 mm}
+```
+
+An error in a shared value names the line where it is written, and the `<<` that took it over.
+
 ## `samples`
 
 One of the first four keys is required.
@@ -115,9 +130,9 @@ Under `with`, plain values are given to the class as they are. A mapping says wh
 | Key | Required | Meaning |
 | --- | --- | --- |
 | `parameters` | yes | What the search may change: `{PARAMETER: {min: A, max: B}}`, with `step:` for whole steps, or a list of values. |
-| `objectives` | yes | What to improve, a list: `{minimize: NAME.METRIC}` or `{maximize: NAME.METRIC}`. |
+| `objectives` | yes | What to improve, a list: `{minimize: NAME.METRIC}` or `{maximize: NAME.METRIC}`, with `title:` to call it so in figures and Studio, a title of its own. |
 | `constraints` | no | What a design has to meet, a list: `{metric: NAME.METRIC, max: VALUE}`, or `min`, or both. |
-| `strategy` | yes | What proposes the candidates: `optuna`, `grid` for every combination, or [a class of your own](strategy-api.md), `strategies/FILE.py:CLASS`. With settings: `{use: ..., with: {NAME: VALUE}}`. |
+| `strategy` | yes | What proposes the candidates: `optuna`, `grid` for every combination, or [a class of your own](strategy-api.md), `strategies/FILE.py:CLASS`. With settings: `{use: ..., with: {NAME: VALUE}}`. `seed: N` gives it random numbers of its own, so that a search can be repeated differently on the same events, which are then reused; without it, the `seed` of the study decides them, and the same value gives the same candidates. |
 | `trials` | except with `grid` | At most so many candidates. |
 | `inner` | no | A search [inside each candidate](../guides/search.md#tune-each-design), with its own `parameters`, `objectives` (one), `constraints`, `strategy` and `trials`. |
 | `confirm` | with several objectives | How many of the best candidates are [measured again on new events](../guides/search.md#measure-the-best-again), `{candidates: 3}`, with `events_factor: 10` for ten times the events of every sample. Without it, the best one is measured again with as many events. `{candidates: 0}`: none. |

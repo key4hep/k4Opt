@@ -5,7 +5,7 @@ inputs are those of the class, and its settings (:mod:`k4opt.run.problem` writes
 ``points`` and ``given``: which points each input receives, with their coordinates, and what the
 study gives the class; and ``random``, the seed of its random numbers. What it measured is its
 artifact ``result``, a JSON file with the values of every metric in the order of their points, which
-is also what a measurement of results reads.
+is also what a measurement of results reads, with the files it names beside it.
 """
 
 from __future__ import annotations
@@ -66,15 +66,16 @@ class Hosted(Evaluator, metaclass=_Made):
             return
 
     def evaluate(self) -> Returned:
-        results: dict[tuple[str, str], Mapping[str, Any]] = {}
+        results: dict[tuple[str, str], tuple[Mapping[str, Any], Path]] = {}
         files: dict[tuple[str, str], Path] = {}
         for name, each in self.measurement.k4opt.inputs.items():
             for item in getattr(self, _INPUT.format(name)):
                 if isinstance(each, EventsOf):
                     files[name, item.name] = item.path
                 else:
-                    text = item.artifacts[RESULT].read_text(encoding="utf-8")
-                    results[name, item.evaluator] = json.loads(text)
+                    path = item.artifacts[RESULT]
+                    found = json.loads(path.read_text(encoding="utf-8"))
+                    results[name, item.evaluator] = found, path.parent
         declared = self.measurement.k4opt
         out: dict[str, Any] = {"metrics": {}, "files": {}}
         try:
@@ -127,7 +128,7 @@ class Hosted(Evaluator, metaclass=_Made):
     def _given(
         self,
         files: Mapping[tuple[str, str], Path],
-        results: Mapping[tuple[str, str], Mapping[str, Any]] = {},
+        results: Mapping[tuple[str, str], tuple[Mapping[str, Any], Path]] = {},
     ) -> dict[str, Any]:
         """What the class is given; the events of ``files``, by input and sample."""
         declared = self.measurement.k4opt
@@ -145,7 +146,7 @@ class Hosted(Evaluator, metaclass=_Made):
                     if each.along == "sample":  # these tell equal values apart
                         point["at"].setdefault("sample", point["sample"])
                         point["at"].setdefault("metric", point["sample"])
-                    values.append(_value(results[name, point["of"]], point, unit))
+                    values.append(_value(*results[name, point["of"]], point, unit))
             given[name] = values if each.along is not None else values[0]
         for name in declared.geometry:
             given[name] = getattr(self, _INPUT.format(name))
@@ -157,17 +158,24 @@ def _plain(value: Value) -> dict[str, Any]:
     return {**found, "why": value.why} if value.value is None else found
 
 
-def _value(result: Mapping[str, Any], point: Mapping[str, Any], unit: str | None) -> Value:
-    """The value at ``point`` of what another class measured, in ``unit``."""
+def _value(
+    result: Mapping[str, Any], directory: Path, point: Mapping[str, Any], unit: str | None
+) -> Value:
+    """The value at ``point`` of what another class measured, in ``unit``, with the files it wrote
+    into ``directory``."""
+    files = {
+        name: directory / where for name, where in result["files"].items() if where is not None
+    }
     found = result["metrics"][point["metric"]]
     if isinstance(found, str):  # nothing was measured
-        return value_of_point(point["at"], None, why=found)
+        return value_of_point(point["at"], None, why=found, files=files)
     entry = found[point["entry"]]
     value, uncertainty = (
         None if entry[key] is None else converted(entry[key], point["unit"], unit or point["unit"])
         for key in ("value", "uncertainty")
     )
-    return value_of_point(point["at"], value, uncertainty, entry["entries"], entry.get("why", ""))
+    why = entry.get("why", "")
+    return value_of_point(point["at"], value, uncertainty, entry["entries"], why, files)
 
 
 def _said(exc: Exception, cls: type[Measurement]) -> str:

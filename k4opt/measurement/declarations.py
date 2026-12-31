@@ -7,6 +7,8 @@ Type checkers see each as what it is in ``measure``: a collection is its name, e
 from __future__ import annotations
 
 import copy
+import inspect
+import sys
 from itertools import pairwise
 from types import UnionType
 from typing import Any, Literal, Self, Union, get_args, get_origin, overload
@@ -25,11 +27,36 @@ NEEDED: Any = object()
 """The default of a setting that a study has to give."""
 
 
+MADE = "__k4opt_made__"
+"""Where a class body keeps each part written in it, with its line: one that is no attribute of
+the class at its end was replaced by another of the same name."""
+
+
+class _Made(list[tuple["Part", int]]):
+    """The parts a class body made. Only a measurement or a strategy keeps them, until it has
+    checked them; any other class drops them at once."""
+
+    def __set_name__(self, owner: type, name: str) -> None:
+        from k4opt.measurement.base import Configured  # which imports this module
+
+        if not issubclass(owner, Configured):
+            delattr(owner, name)
+
+
 class Part:
     """An attribute of a class that k4Opt reads. Each class that has it gets a copy of its own
     (:meth:`named`), so that one declaration can serve several classes."""
 
     name = ""
+
+    def __new__(cls, *args: Any, **kwargs: Any) -> Self:
+        part = super().__new__(cls)
+        frame = sys._getframe(1)
+        while frame.f_back is not None and frame.f_globals.get("__name__") == __name__:
+            frame = frame.f_back  # Setting() makes the part of the line that calls it
+        if not frame.f_code.co_flags & inspect.CO_OPTIMIZED and "__qualname__" in frame.f_locals:
+            frame.f_locals.setdefault(MADE, _Made()).append((part, frame.f_lineno))  # a class body
+        return part
 
     def named(self, name: str) -> Self:
         part = copy.copy(self)

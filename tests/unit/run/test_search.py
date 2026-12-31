@@ -238,6 +238,33 @@ def test_a_strategy_that_is_not_installed(root: Path, monkeypatch: pytest.Monkey
     assert command_again(root, threshold("hits"))[0] == 0
 
 
+def test_an_optuna_older_than_that_of_the_stack_is_refused(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import optuna
+
+    monkeypatch.setattr(optuna, "__version__", "4.3.0")
+    code, _, err = command("check", _written(root, radius()))
+    assert code == 1 and "optuna needs Optuna 4.4 or newer, this is 4.3.0" in err
+    assert "python -m pip install 'optuna>=4.4,<6'" in err
+
+
+def test_an_objective_has_a_title_that_may_change(root: Path, run: Run) -> None:
+    titled = threshold("hits").replace("at: {energy: 1 GeV}}", "at: {energy: 1 GeV}, title: Hits}")
+    run(titled)
+    exported = json.loads((root / "runs/a/results.json").read_text())
+    assert [each["title"] for each in exported["objectives"]] == ["Hits"]
+    code, _, err = command_again(root, titled.replace("title: Hits", "title: Hits at 1 GeV"))
+    assert code == 0, err
+    exported = json.loads((root / "runs/a/results.json").read_text())
+    assert [each["title"] for each in exported["objectives"]] == ["Hits at 1 GeV"]
+
+
+def _written(root: Path, text: str) -> Path:
+    (root / "a.yaml").write_text(text)
+    return root / "a.yaml"
+
+
 ODD = """
 class Odd(Measurement):
     radius: float = Setting("mm", min="395 mm")

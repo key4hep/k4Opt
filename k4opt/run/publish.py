@@ -438,7 +438,7 @@ def entry_of(
         "objectives": [
             {
                 "label": o["name"],
-                "title": o["name"],
+                "title": o.get("title") or o["name"],
                 "metric": o["name"],
                 "direction": o["goal"],
                 "level": level,
@@ -658,7 +658,7 @@ class _Axis:
 def _objective(data: Mapping[str, Any], shown: Sequence[_Candidate], index: int) -> _Axis:
     objective = data["objectives"][index]
     return _Axis(
-        objective["name"],
+        objective.get("title") or objective["name"],
         lambda candidate: candidate["objectives"][index]["value"],
         shown,
         unit=shown[0]["objectives"][index].get("unit"),

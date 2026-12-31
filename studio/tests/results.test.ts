@@ -175,6 +175,19 @@ describe("what was measured beside the objectives", () => {
   });
 });
 
+describe("the title of an objective", () => {
+  it("calls the objective by it, and its values wherever they are shown", () => {
+    const data = copy();
+    data.objectives[0].title = "Width of the shower";
+    const results = readResults(data);
+    expect(results.objectives.map(({ called }) => called)).toEqual(["Width of the shower", "b"]);
+    expect(results.trials[0]?.limits[0]).toMatchObject({
+      label: "test.trade_off/a",
+      called: "Width of the shower",
+    });
+  });
+});
+
 describe("a file that is no export Studio reads", () => {
   const refused = (change: (data: Any) => void) => {
     const data = copy();

@@ -29,7 +29,7 @@ A study that needs what the class does not say is refused.
 | `self.parameters` | By name, a `Range` with `unit`, `min`, `max` and `step`, or for a list a `Choice` with `unit` and `values`. |
 | `self.trials` | The candidates that ended, in this order. |
 | `self.running` | Those that are measured now. |
-| `self.rng` | Random numbers of numpy, others for each proposal, and the same when a search goes on. |
+| `self.rng` | Random numbers of numpy, others for each proposal, and the same when a search goes on. They follow from the `seed` of the strategy in the study, or else of the study. |
 | `self.limit_sizes` | The size of each limit, in the order of `violations`: divided by it, several can be compared. |
 
 Each entry of `self.trials` and `self.running` is a `Trial`:
@@ -55,7 +55,8 @@ only the `violations` of formulas.
 ## Built in
 
 `optuna` and `grid` in a study are the classes `TPE` of `k4opt.strategy.tpe` and `Grid` of `k4opt.strategy`, which
-proposes every combination of the values, the last parameter first.
+proposes every combination of the values, the last parameter first. `optuna` works with Optuna 4.4, which the Key4hep
+stack brings, and with Optuna 5; `k4opt check` says how to install it where there is none.
 
 ## In a test
 

@@ -23,6 +23,7 @@ from k4opt import (
     Value,
 )
 from k4opt.measurement import describe
+from k4opt.measurement.declarations import MADE
 
 
 class Hits(Measurement):
@@ -572,3 +573,32 @@ def test_a_type_alone_over_an_inherited_part_keeps_it() -> None:
         ["energy"],
     )
     assert declared.settings == {}
+
+
+def test_a_metric_that_a_later_attribute_of_its_name_replaces_is_refused() -> None:
+    with pytest.raises(TypeError, match=r"Cut: a metric of line \d+ is replaced by a later"):
+
+        class Cut(Measurement):
+            signal_efficiency = Metric("1")
+            signal_efficiency: float = Setting(default=0.9)  # type: ignore[no-redef]
+
+    with pytest.raises(TypeError, match="Count: a metric of line"):
+
+        class Count(Measurement):
+            count = Metric("1")
+
+            def count(self) -> int:  # type: ignore[no-redef]  # noqa: F811
+                return 1
+
+    class Shared(Measurement):  # a part made elsewhere, and one used again, are no mistake
+        hits = H
+        events = Events("simulation", hits)
+
+    assert list(Shared.k4opt.collections) == ["hits"]
+
+
+def test_a_class_keeps_nothing_of_the_parts_made_in_it() -> None:
+    class Plain:
+        hits = Collection("SimCalorimeterHit")
+
+    assert MADE not in vars(Plain) and MADE not in vars(Hits)

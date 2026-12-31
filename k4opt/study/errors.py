@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from k4opt.errors import ConfigError
@@ -10,7 +10,7 @@ from k4opt.errors import ConfigError
 Code = Literal[
     "file-unreadable",  # no such file, no permission, not UTF-8
     "yaml-invalid",  # not YAML
-    "yaml-unsupported",  # YAML, but of a kind a study file does not use: tags, anchors, <<
+    "yaml-unsupported",  # YAML, but of a kind a study file does not use: tags
     "key-duplicate",
     "key-invalid",  # not a text
     "number-invalid",  # starts like a number and is none, or is beyond what can be computed with
@@ -54,11 +54,13 @@ Code = Literal[
 
 @dataclass(frozen=True, slots=True)
 class Place:
-    """Where something was written: the file as it is referenced, line and column from 1."""
+    """Where something was written: the file as it is referenced, line and column from 1, and
+    where ``<<`` took it over into another mapping, if it did."""
 
     file: str
     line: int
     column: int
+    merged: Place | None = field(default=None, compare=False)
 
     def __str__(self) -> str:
         return f"{self.file}:{self.line}:{self.column}"
@@ -72,6 +74,9 @@ class StudyError(ConfigError):
     def __init__(
         self, code: Code, message: str, place: Place | None = None, hint: str | None = None
     ) -> None:
+        if place is not None and place.merged is not None:
+            merged = f"merged by << at {place.merged}"
+            hint = f"{hint}; {merged}" if hint else merged
         self.code: Code = code
         self.message = message
         self.place = place

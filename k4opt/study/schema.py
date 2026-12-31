@@ -583,6 +583,7 @@ DOMAIN = Entries(Either(Span(), Some(VALUE, example=_VALUES)), least=1)
 METRIC = Text(pattern=rf"{NAME}\.{NAME}", wanted="measurement.metric")
 OBJECTIVE = Section(
     {
+        "title": Key(TEXT, "what it is, for people"),
         "minimize": Key(METRIC, "the metric to make small, as measurement.metric"),
         "maximize": Key(METRIC, "the metric to make large, as measurement.metric"),
         "at": Key(
@@ -620,6 +621,7 @@ INNER = Section(
                 {
                     "use": Key(TEXT, "optuna, grid, or a class", needed=True),
                     "with": Key(SETTINGS, "its settings"),
+                    "seed": Key(Whole(0), "decides its random numbers, else the study's seed does"),
                 },
                 short="use",
                 choice=("use",),

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
@@ -39,16 +40,16 @@ def strategy_of(search: Told) -> type[Strategy]:
         return search.own.cls
     if search.strategy == "grid":
         return Grid
-    install = "python -m pip install 'optuna>=5.0,<6'"
+    install = "python -m pip install 'optuna>=4.4,<6'"
     try:
         import optuna  # installed only where it is used
     except ModuleNotFoundError:
         raise ConfigError(
             f"strategy: optuna needs Optuna, which is not installed here: {install}"
         ) from None
-    if int(optuna.__version__.split(".")[0]) < 5:
+    if tuple(map(int, re.findall(r"\d+", optuna.__version__)[:2])) < (4, 4):
         raise ConfigError(
-            f"strategy: optuna needs Optuna 5, this is {optuna.__version__}: {install}"
+            f"strategy: optuna needs Optuna 4.4 or newer, this is {optuna.__version__}: {install}"
         )
     from k4opt.strategy.tpe import TPE
 
@@ -68,7 +69,8 @@ class Search:
     def __init__(self, plan: Plan, told: Told, directory: Path) -> None:
         self.told = told
         level = plan.searches.index(told)
-        self._seed = [plan.document.data.get("seed"), *["inner"] * level, "strategy"]
+        seed = plan.document.data.get("seed") if told.seed is None else told.seed
+        self._seed = [seed, *["inner"] * level, "strategy"]
         self._strategy = strategy_of(told)
         self._path = directory / PROPOSALS
         self._level = plan.parameters.levels[level]

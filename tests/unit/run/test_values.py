@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tests.unit.run.conftest import HEAD, HITS, ONE, RADIUS, command, simulated
+from tests.unit.run.conftest import HEAD, HITS, ONE, RADIUS, SAMPLE, command, simulated
 
 type Run = Callable[..., list[dict[str, Any]]]
 
@@ -102,6 +103,45 @@ class Curve(Measurement):
     def measure(self):
         return {"c": {each: each.value for each in self.KEYS}}
 """
+
+
+FILES = """
+import json
+from k4opt import Artifact, Collection, Events, Measurement, Metric, Results, Value
+
+class Written(Measurement):
+    c = Collection("SimTrackerHit", default="InnerTrackerBarrelCollection")
+    events = Events("simulation", c)
+    count = Metric("1")
+    hits = Artifact("the hits of each event")
+
+    def measure(self):
+        hits = [len(event.c) for event in self.events]
+        (self.workdir / "hits.json").write_text(json.dumps(hits))
+        return {"count": Value.mean(hits), "hits": "hits.json"}
+
+class Reread(Measurement):
+    written = Results()
+    most = Metric("1")
+
+    def measure(self):
+        hits = json.loads(self.written.files["hits"].read_text())
+        return {"most": max(hits) + self.written.at("energy", "GeV")}
+"""
+
+
+def test_a_class_reads_the_files_that_another_wrote(root: Path, run: Run) -> None:
+    (root / "f.py").write_text(FILES)
+    [line] = run(
+        f"{HEAD}{SAMPLE}measurements:\n  written: {{use: 'f.py:Written', with: {{events: g}}}}\n"
+        "  reread: {use: 'f.py:Reread', with: {written: written.count}}\n"
+    )
+    assert line["outcome"] == "complete", line["why"]
+    measured = line["measured"]
+    files = [measured[f"written.{n}"]["files"]["hits"] for n in (1, 2)]
+    most = [max(json.loads((root / "runs/a" / each).read_text())) for each in files]
+    values = [measured[f"reread.{n}"]["metrics"]["most"]["values"][0] for n in (1, 2)]
+    assert [each["value"] for each in values] == [most[0] + 1, most[1] + 2]  # each its own
 
 
 @pytest.mark.parametrize("keys", ["first", "second"])
