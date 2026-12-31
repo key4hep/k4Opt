@@ -12,8 +12,7 @@ phase, once the samples and evaluators are known, resolves each destination agai
 samples a stage target leaves to the problem, the stage and evaluator binding each names, an
 executor that lets a parameter set a value in its files),
 refuses a destination set twice or also written by the problem, and checks that the parameter's
-values can be written where it sends them. What a study searches of it (its domain) is checked
-when the study is read (:func:`k4opt.problem.domains.check_domains`). What the executors of the
+values can be written where it sends them. What the executors of the
 stages say of the values (a positive energy, a known option) is checked with the samples
 (:func:`k4opt.problem._samples._check_options`). Where a value in a file is, whether the file
 exists and holds it once, needs the directory, which the session that runs the stage finds
@@ -575,8 +574,7 @@ def _check_exact(item: _Declared, path: str) -> None:
     """Every number the problem gives of the parameter (its choices, its default) is a double
     exactly: a destination reads its value as text that DD4hep or Geant4 evaluates as a double,
     and the record says that text, so a value the tool would round is refused rather than
-    recorded as something it never used. A study's domain is checked so when the study is read
-    (:func:`k4opt.problem.domains.check_domains`), and each candidate's value when it is
+    recorded as something it never used. Each candidate's value is checked so when it is
     configured."""
     reason = "is written as text the destination reads as a double, which cannot hold"
     numbers = [c for c in item.choices or () if _is_number(c)]

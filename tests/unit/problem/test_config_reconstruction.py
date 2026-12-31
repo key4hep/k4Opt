@@ -10,7 +10,6 @@ import pytest
 
 from k4opt.problem import ProblemConfigError, parse_problem
 from k4opt.problem.candidate import configure, validate_candidate
-from k4opt.problem.domains import check_domains, domain_of
 from k4opt.problem.models import Stage, StageDestination
 from k4opt.problem.plan import Kind, judged_plan, rejecting
 from k4opt.problem.statistics import stage_seed
@@ -201,28 +200,6 @@ def test_a_parameter_sets_a_key_of_a_map_of_the_job(reco: dict[str, Any]) -> Non
     }
     problem = parse_problem(reco)
     assert problem.parameters[1].targets == (StageDestination("reconstruction", key, ("gamma",)),)
-
-
-def test_a_flag_cannot_be_switched_off_so_a_boolean_parameter_is_refused_at_false(
-    reco: dict[str, Any],
-) -> None:
-    del reco["samples"]["gamma"]["reconstruction"]["truthTracking"]
-    reco["parameters"]["truth"] = {
-        "type": "categorical",
-        "choices": [True, False],
-        "targets": {"reconstruction": "truthTracking"},
-    }
-    problem = parse_problem(reco)  # a value that exists: whether a study may search it is checked
-    (truth,) = (p for p in problem.parameters if p.name == "truth")
-    with pytest.raises(
-        ProblemConfigError,
-        match=re.escape(
-            "parameters.truth: at its value False, samples.gamma.reconstruction.truthTracking: "
-            "false cannot be passed"
-        ),
-    ):
-        check_domains(problem, {"truth": domain_of(truth, {}, "optimization.parameters.truth")})
-    check_domains(problem, {"truth": domain_of(truth, {"values": [True]}, "truth")})
 
 
 def test_a_reconstruction_rejects_candidates_only_where_a_parameter_sets_its_arguments(

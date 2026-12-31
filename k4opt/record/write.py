@@ -4,9 +4,8 @@
 candidate's status, message, required tasks, diagnostics and metrics derive from them, as
 :meth:`~k4opt.record.CheckedRecord.from_summary` derives them again. Every path the record holds
 of a file in the run directory is relative to it, so a record stays true wherever the directory
-is moved; the run directory itself is recorded once, as ``run_dir``. :func:`peak_memory` reads
-back what a record says of the memory its tasks took, :func:`observed_stages` what its stages used
-and :func:`unused_local` the local builds none of them read.
+is moved; the run directory itself is recorded once, as ``run_dir``. :func:`observed_stages`
+reads back what its stages used and :func:`unused_local` the local builds none of them read.
 """
 
 from __future__ import annotations
@@ -24,8 +23,8 @@ from k4opt.problem.models import EvaluatorSpec, ProblemSpec, Stage
 from k4opt.problem.plan import GEOMETRY, Judging, Kind, Task, attempt_directory, evaluations
 from k4opt.problem.statistics import Statistics
 from k4opt.record.assess import Assessment
-from k4opt.record.read import SUMMARY_SCHEMA, _measurement, _within, peak
-from k4opt.record.results import DONE, CandidateRecord, PeakMemory, TaskResult
+from k4opt.record.read import SUMMARY_SCHEMA, _measurement, _within
+from k4opt.record.results import DONE, CandidateRecord, TaskResult
 from k4opt.software import Software
 
 
@@ -320,29 +319,6 @@ def assemble(
             },
         },
     }
-
-
-def peak_memory(summary: Mapping[str, object]) -> dict[str, PeakMemory]:
-    """The peak memory of each task a ``summary.json`` records, by the task's label
-    (``geometry``, ``gamma/simulation``, ``gamma/calo.photon``, ``pi0_rejection``), for the tasks
-    that ran; read as the record holds it, in bytes. Raises
-    :class:`~k4opt.record.RecordError` for one that is not a peak memory."""
-    entries: dict[str, object] = {"geometry": summary.get("geometry")}
-    samples = summary.get("samples")
-    for sample, part in (samples if isinstance(samples, Mapping) else {}).items():
-        for kind in ("stages", "evaluations"):
-            tasks = part.get(kind) if isinstance(part, Mapping) else None
-            for name, entry in (tasks if isinstance(tasks, Mapping) else {}).items():
-                entries[f"{sample}/{name}"] = entry
-    evaluations = summary.get("evaluations")
-    entries |= dict(evaluations) if isinstance(evaluations, Mapping) else {}
-    found: dict[str, PeakMemory] = {}
-    for label, entry in entries.items():
-        value = entry.get("peak_memory_bytes") if isinstance(entry, Mapping) else None
-        memory = peak(value, f"{label}: peak_memory_bytes")
-        if memory is not None:
-            found[label] = memory
-    return found
 
 
 def observed_stages(summary: Mapping[str, object]) -> dict[str, Mapping[str, object]]:

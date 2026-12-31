@@ -321,9 +321,8 @@ def _check_options(
     parameters: tuple[Parameter, ...],
 ) -> None:
     """The options of each stage that runs, as its executor checks them: as the problem writes
-    them, with the options parameters set pending. Each value a study searches is checked when
-    the study is read (:func:`k4opt.problem.domains.check_domains`), and each candidate's when it
-    is evaluated."""
+    them, with the options parameters set pending. Each candidate's value is checked when it is
+    evaluated."""
     for name, sample in samples.items():
         fired = "generation" in sample.stages and sample.stages["generation"].executor == "gun"
         for stage_name, stage in sample.stages.items():

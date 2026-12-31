@@ -11,7 +11,7 @@ measured on (each with its pipeline stages, each stage run by an executor, or a 
 and the ``evaluators`` (bindings of evaluator implementations, keyed by binding, each measuring
 its samples or the candidate, or combining the evaluations of several samples by role,
 :class:`Reference`). What to optimize of a problem is no part of it: the
-search domains (:class:`Domain`, :mod:`k4opt.problem.domains`) and the objectives and constraints,
+search domains (:class:`Domain`) and the objectives and constraints,
 each on a metric of one evaluation (:class:`MetricRef`), read against a problem by
 :func:`k4opt.problem.config.objectives_of` and :func:`~k4opt.problem.config.constraints_of`.
 Every relative path it names is relative to its workspace root (:mod:`k4opt.workspace`).

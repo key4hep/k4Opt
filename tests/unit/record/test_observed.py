@@ -7,7 +7,8 @@ from typing import Any
 
 import pytest
 
-from k4opt.record import observed_stages, unused_local
+from k4opt.record import unused_local
+from k4opt.record.write import observed_stages
 
 
 def record(stages: dict[str, Any], *local: str) -> dict[str, Any]:

@@ -1,4 +1,4 @@
-# A problem as k4opt writes one down for a study: for tests, and tests/benchmarks/parallel.py
+# A problem as k4opt writes one down for a study: for tests
 schema_version: k4opt.problem/v1alpha1
 name: cld-ecal-granularity
 

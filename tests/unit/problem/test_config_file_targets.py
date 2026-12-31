@@ -9,9 +9,8 @@ from typing import Any
 
 import pytest
 
-from k4opt.problem import Domain, ProblemConfigError, parse_problem
+from k4opt.problem import ProblemConfigError, parse_problem
 from k4opt.problem.candidate import configure, validate_candidate
-from k4opt.problem.domains import check_domains
 from k4opt.problem.models import FileDestination, StageDestination
 from k4opt.problem.plan import Kind, judged_plan, rejecting
 from k4opt.xmlio import Edit
@@ -225,11 +224,3 @@ def test_a_value_in_a_file_is_written_exactly_whatever_its_size(reco: dict[str, 
         .edits
     )
     assert edit.text == str(2**60 - 1)
-    # a destination that reads a double still refuses such a domain
-    reco["parameters"]["cone"]["targets"]["reconstruction"] = [
-        reco["parameters"]["cone"]["targets"]["reconstruction"],
-        "cms",
-    ]
-    problem = parse_problem(reco)
-    with pytest.raises(ProblemConfigError, match=re.escape("cannot hold every integer beyond")):
-        check_domains(problem, {"cone": Domain(range=(0, 2**60))})
