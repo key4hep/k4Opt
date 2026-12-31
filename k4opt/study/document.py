@@ -76,12 +76,18 @@ def load(study: str | os.PathLike[str], whole: bool = True) -> Document:
         problem = files.included(str(reference), own.data.places["problem"], (real,)).data
         problem = _unmarked(_without(problem, NAMES), files.removed)
         data = _under(_without(problem, OWN), own, name, files.removed)
-        problem = _options(problem, str(reference), files.taken)
+        problem = _options(problem, file_name(str(reference)), files.taken)
     elif own.empty:
         raise nothing_to_remove(".".join(own.empty[0][0]), own.empty[0][1])
     data = _options(_unmarked(data, files.removed), name, files.taken)
     data = read_keys(data, Place(name, 1, 1), whole=whole)
     return Document(name, root, data, tuple(files.replaced), problem, tuple(files.names))
+
+
+def file_name(reference: str) -> str:
+    """The name of the file a study names as ``reference``: its path from the workspace, the same
+    for ``./problems/p.yaml`` and ``problems/p.yaml``."""
+    return os.path.normpath(reference)
 
 
 type Given = tuple[Raw, Place]
@@ -127,7 +133,7 @@ class _Files:
             check_belongs(self.root, path, reference)
         except ConfigError as exc:
             raise StudyError("include-invalid", str(exc), at) from None
-        composed = self.composed(reference, path, chain, at)
+        composed = self.composed(file_name(reference), path, chain, at)
         if composed.empty:
             keys, place = composed.empty[0]
             raise nothing_to_remove(".".join(keys), place)
@@ -157,7 +163,7 @@ class _Files:
             if reference is not None and at is not None:
                 file = self.included(str(reference), at, (*chain, real))
                 given.append(_without(file.data, (*OWN, *NAMES)))
-                names = {str(reference)}.union(*(names for _, _, names in file.included))
+                names = {file_name(str(reference))}.union(*(names for _, _, names in file.included))
                 included.append((str(reference), at, names))
 
         def disagree(keys: Keys, first: Given, second: Given) -> StudyError:

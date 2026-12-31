@@ -20,6 +20,7 @@ from k4opt import __version__
 from k4opt.auth import cli as auth_cli
 from k4opt.errors import K4OptError
 from k4opt.geometry import cli as geometry_cli
+from k4opt.hub import cli as hub_cli
 from k4opt.init import cli as init_cli
 from k4opt.run import cli as run_cli
 from k4opt.software import cli as software_cli
@@ -38,6 +39,7 @@ def build_parser() -> argparse.ArgumentParser:
     software_cli.register(commands)
     run_cli.register(commands)
     auth_cli.register(commands)
+    hub_cli.register(commands)
     return parser
 
 

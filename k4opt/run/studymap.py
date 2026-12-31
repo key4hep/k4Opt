@@ -27,7 +27,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from k4opt.plan import Checked
+from k4opt.plan import Checked, Parameter
 from k4opt.plan.search import SEARCH, Limit, Objective, Search, named
 from k4opt.problem import ProblemSpec, parse_problem
 from k4opt.problem.plan import Kind, Plan, TaskId, judged_plan, reference_task
@@ -61,7 +61,8 @@ def study_map(checked: Checked, problem: Problem, candidates: int | None) -> dic
     of = {name: point.sample for point, name in problem.samples.items()}
     nodes: list[Node] = [
         _node(f"parameter:{name}", "parameter", searched.get(name), name=name)
-        for name in plan.parameters.each
+        for name, parameter in plan.parameters.each.items()
+        if _changes(parameter)
     ]
     edges: list[Edge] = []
     for level in range(max(1, len(searches))):
@@ -200,6 +201,8 @@ def _sets(
     ``level`` it sets something of."""
     edges: list[Edge] = []
     for name, parameter in checked.plan.parameters.each.items():
+        if not _changes(parameter):
+            continue
         at = searched.get(name)
         source = f"parameter:{name}" if at is None or at <= level else _choice(level + 1, domains)
         for target in parameter.targets:
@@ -208,6 +211,12 @@ def _sets(
                 what = f"{target.file} {target.option}" if target.file else target.option
                 edges.append(edge | {"what": what, "parameter": name})
     return edges
+
+
+def _changes(parameter: Parameter) -> bool:
+    """Whether ``parameter`` changes anything: one without values leaves its places as they are,
+    and ``results.json`` leaves it out."""
+    return parameter.varied or parameter.formula is not None or parameter.value is not None
 
 
 def _targets(

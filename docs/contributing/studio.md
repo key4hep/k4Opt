@@ -54,16 +54,16 @@ Without `study`, the address is that of the list, and says what is searched, fil
 ## The Hub
 
 `?hub` opens the map of what k4OptHub offers. Its list has a tab for each kind (`?hub&kind=evaluator`) and one search
-for all (`?hub&q=photon`). `?hub=KEY` opens an entry, by the file and class of an evaluator, the file of a problem,
+for all (`?hub&q=photon`). `?hub=KEY` opens an entry, by the file and class of a measurement, the file of a problem,
 the key of samples, or the directory of a study.
 
-- **Everything comes from `hub.json`**, which k4OptHub publishes with each
+- **Everything comes from `hub.json`**, which `k4opt hub export` writes and k4OptHub publishes with each
   merge into its `main`. A new entry is in Studio soon after, without a change here.
 - **It is apart from Results.** Either works while the other is out of reach, and neither list asks for the files of
   the other. Only a published study asks for `hub.json`, once it is shown, for its link "Recipe in k4OptHub"
   (`src/hub/recipe.ts`). The links in the header lead back to what was shown last in each: a list, a study or an entry.
 - **How entries are connected** is worked out in `src/hub/connections.ts`, both ways, from what the entries name
-  themselves: `problem` of a configuration, `samples` and `bindings` of a problem.
+  themselves: `problem` of a configuration, `samples` and `measurements` of a problem.
   The pages, the search and "Recipe in k4OptHub" all ask it. `files` only lists what a recipe is made of and is no
   connection. An entry that is named but not in the Hub is shown as such. A row of the list and the page of its entry
   say how much uses it in the same words (`connectedText` in `src/hub/Connected.tsx`).
@@ -79,11 +79,11 @@ the key of samples, or the directory of a study.
   scheme, name it there and give it its colors for the light and the dark theme in `src/styles/schemes.css`.
 - The map of an entry is the map of a study without results, drawn by the same code (`mapOfPlan` in
   `src/map/model.ts`).
-- A published study finds its problem in the Hub by its name alone, so the problem may have changed since, and its
-  evaluators by their code alone. For a published study `src/hub/compare.ts` says whether it has: it compares the path and the checksum of every
-  file the run recorded with those the same study file uses in k4OptHub now. The recorded problem says where each input
-  was; the content alone never makes a file "the same". A file from outside k4OptHub, such as a steering file of the
-  reconstruction, leaves it open. While a file of the run may be any file of k4OptHub, none of them is called added.
+- A published study finds itself in the Hub by the path of its study file, else its problem by its path, so either
+  may have changed since, and its measurements by their code alone. `src/hub/compare.ts` says whether they have: it
+  compares the path and the SHA-256 of every file the run read (`study.sources` of `results.json`) and of the code of
+  each measurement (`map.measurements`) with those the same study file uses in k4OptHub now; the content alone never
+  makes a file "the same". A file the run read without its SHA-256 leaves it open.
 
 ## The map of a study
 

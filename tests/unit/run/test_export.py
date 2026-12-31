@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from k4opt.run.export import _measured, _parameters, _places
-from tests.unit.run.conftest import SCAN
+from tests.unit.run.conftest import ONE, SCAN
 from tests.unit.run.test_confirm import NOISY, study
 from tests.unit.run.test_inner import CUT, nested
 
@@ -102,3 +103,14 @@ def test_a_range_with_steps_has_its_step() -> None:
     levels = [{"r": {"min": "39 cm", "max": "41 cm", "step": "10 mm"}}]
     [r] = _parameters(document, levels, {})
     assert (r["unit"], r["range"], r["step"]) == ("cm", [39.0, 41.0], 1.0)
+
+
+def test_the_files_a_study_names_are_among_its_sources(root: Path, run: Run) -> None:
+    """With their SHA-256, as the study kept them; the code of its classes is in the map."""
+    (root / "cuts.txt").write_bytes(b"1\r\n")
+    run(ONE.replace("{events: g}", "{events: g, table: {file: cuts.txt}}"))
+    sources = {each["name"]: each["sha256"] for each in exported(root)["study"]["sources"]}
+    assert sources == {
+        "a.yaml": hashlib.sha256((root / "a.yaml").read_text().encode()).hexdigest(),
+        "cuts.txt": hashlib.sha256(b"1\r\n").hexdigest(),
+    }

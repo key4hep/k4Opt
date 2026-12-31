@@ -184,9 +184,13 @@ def test_a_study_shares_the_files_it_includes_but_not_its_own_or_its_problem(
     root: Path, run: Run, tmp_path: Path
 ) -> None:
     (root / "base.yaml").write_text("k4opt: 1\n" + SAMPLE + HITS)
-    problem = f"k4opt: 1\ngeometry: {MINI_COMPACT}\nevents_per_point: 3\ninclude: base.yaml\n"
+    problem = f"k4opt: 1\ngeometry: {MINI_COMPACT}\nevents_per_point: 3\ninclude: ./base.yaml\n"
     (root / "problem.yaml").write_text(problem)
-    run("k4opt: 1\nproblem: problem.yaml\nseed: 1\n" + ABOUT, name="shared")
+    run("k4opt: 1\nproblem: ./problem.yaml\nseed: 1\n" + ABOUT, name="shared")
+    # each file by its path from the workspace, as the Hub names it
+    written = json.loads((root / "runs/shared/results.json").read_text())
+    names = {each["name"] for each in written["study"]["sources"]}
+    assert {"problem.yaml", "base.yaml"} <= names and not any(n.startswith("./") for n in names)
     code, _, err = command("publish", root / "runs/shared", "--to", tmp_path / "p")
     assert code == 0, err
     [entry] = json.loads((tmp_path / "p/catalog.json").read_text())["studies"]

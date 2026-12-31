@@ -90,7 +90,7 @@ def exported(
             "kind": "search" if search else "scan" if "scan" in document else "evaluation",
             "strategy": None if search is None else search["strategy"],
             "confirm": None if search is None else search.get("confirm"),
-            "sources": [{"name": name} for name in study["sources"]],
+            "sources": _sources(study),
         },
         "parameters": parameters,
         "map": study.get("map"),
@@ -316,6 +316,29 @@ def _levels(document: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return levels
 
 
+def _sources(study: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The files the study was started with, each with its SHA-256: its study files, and the other
+    files it names (options files, a detector in its folder), but for the code of its classes,
+    which ``map.measurements`` holds by its content."""
+    found = [
+        {"name": name, "sha256": hashlib.sha256(text.encode()).hexdigest()}
+        for name, text in study["sources"].items()
+    ]
+    classes = [*study["code"].values(), *filter(None, study.get("strategies") or ())]
+    code = {str(each["class"]).rpartition(":")[0] for each in classes}
+    found += [
+        {"name": name, "sha256": sha256}
+        for name, sha256 in sorted(study["contents"].items())
+        if name not in study["sources"] and name not in code
+    ]
+    return found
+
+
+def parameter_entries(document: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The parameters of the study ``document`` as ``results.json`` has them, before it ran."""
+    return _parameters(document, _levels(document), {})
+
+
 def _parameters(
     document: Mapping[str, Any], levels: Sequence[Mapping[str, Any]], seen: Mapping[str, Any]
 ) -> list[dict[str, Any]]:
@@ -415,4 +438,4 @@ def _section(data: Mapping[str, Any], key: str) -> Mapping[str, Any]:
     return found if isinstance(found, Mapping) else {}
 
 
-__all__: Sequence[str] = ("EXPORT", "FORMAT", "exported", "write_export")
+__all__: Sequence[str] = ("EXPORT", "FORMAT", "exported", "parameter_entries", "write_export")

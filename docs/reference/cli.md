@@ -210,3 +210,24 @@ Remove the key. A study under way goes on until its ticket ends.
 ```text
 k4opt auth disable [-h]
 ```
+
+## `k4opt hub`
+
+Work on a checkout of k4OptHub, the shared studies and measurements.
+
+```text
+k4opt hub [-h] ACTION ...
+```
+
+### `k4opt hub export`
+
+Write what a k4OptHub checkout holds to one JSON file, which k4Opt Studio shows. The classes of measurements are loaded, which runs their files, and every study is checked as k4opt check does; nothing is simulated. Only files that git tracks are read.
+
+```text
+k4opt hub export [-h] [--output FILE] [DIRECTORY]
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `DIRECTORY` | the k4OptHub checkout (default: the current directory) |
+| `--output FILE`, `-o FILE` | default: hub.json |

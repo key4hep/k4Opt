@@ -61,7 +61,7 @@ export function StudyHeading(props: Props) {
         <a
           className="recipe"
           href={recipe}
-          title="What k4OptHub holds for the same problem, by its name."
+          title="What k4OptHub holds of this study, found by its file."
           onClick={(event) => isPlain(event) && follow(event, () => onRecipe(recipe))}
         >
           Recipe in k4OptHub

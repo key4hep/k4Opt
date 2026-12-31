@@ -10,8 +10,9 @@ import type { Sheet } from "../components/Software";
 import { StudyHeading } from "../components/StudyHeading";
 import { StudyView } from "../components/StudyView";
 import type { Theme } from "../figure/figure";
+import type { Comparison } from "../hub/compare";
 import { linkToHub } from "../hub/link";
-import { findEvaluators, findRecipe } from "../hub/recipe";
+import { findComparison, findEvaluators, findRecipe } from "../hub/recipe";
 import { follow as followLink, isPlain } from "../links";
 import type { Shelf } from "../map/trials";
 import {
@@ -26,7 +27,7 @@ import {
 } from "../publication";
 import type { Commands } from "../results/commands";
 import { averagesIn } from "../results/effects";
-import { shortName, type TrialRef } from "../results/read";
+import { type Fields, type Results, shortName, type TrialRef } from "../results/read";
 import { placeOf, selectedOf, useOpening, type View, type Wanted } from "../useOpening";
 
 /** The snapshot shown, and what the link followed asks for, if one was. */
@@ -71,19 +72,41 @@ function useRerun(
   }, [isLatest, id, sha256, commands, sheet]);
 }
 
-/** The address of what k4OptHub holds of the problem named `problem`, once it is known to hold it. */
-function useRecipe(problem: string | null): string | null {
-  const [found, setFound] = useState<{ problem: string; key: string | null } | null>(null);
+/** The address of what k4OptHub holds of the study of the file `file`, or of its problem, the file
+ * `problem`, once it is known to hold it. */
+function useRecipe(file: string | null, problem: string | null): string | null {
+  const asked = file === null ? null : `${file} ${problem}`;
+  const [found, setFound] = useState<{ asked: string; key: string | null } | null>(null);
   useEffect(() => {
-    if (problem === null) return;
+    if (asked === null) return;
     let isWanted = true;
-    void findRecipe(problem).then((key) => isWanted && setFound({ problem, key }));
+    void findRecipe(file, problem).then((key) => isWanted && setFound({ asked, key }));
     return () => {
       isWanted = false;
     };
-  }, [problem]);
-  if (found === null || found.key === null || found.problem !== problem) return null;
+  }, [asked, file, problem]);
+  if (found === null || found.key === null || found.asked !== asked) return null;
   return linkToHub({ key: found.key });
+}
+
+/** How the files of the study `top` compare with those of k4OptHub, once it is known. */
+function useComparison(top: Results | null): Comparison | null {
+  const [found, setFound] = useState<{ top: Results; comparison: Comparison | null } | null>(null);
+  useEffect(() => {
+    if (top === null) return;
+    let isWanted = true;
+    const map = top.plan?.map as { measurements?: Fields } | null | undefined;
+    const recipe = {
+      file: top.problem,
+      sources: top.sources,
+      measurements: map ? (map.measurements ?? {}) : null,
+    };
+    void findComparison(recipe).then((comparison) => isWanted && setFound({ top, comparison }));
+    return () => {
+      isWanted = false;
+    };
+  }, [top]);
+  return found?.top === top ? found.comparison : null;
 }
 
 /** What k4OptHub holds of the evaluators, once it is known. */
@@ -289,7 +312,8 @@ export function Study(props: Props) {
 
   const current = entryOf(shown?.about.id);
   const title = shown && (current?.title ?? shortName(shown.top));
-  const recipe = useRecipe(shown ? (current?.problem ?? null) : null);
+  const recipe = useRecipe(shown?.top.problem ?? null, current?.problem ?? null);
+  const comparison = useComparison(recipe === null ? null : (shown?.top ?? null));
   useEffect(() => {
     if (title === null) return;
     const before = document.title;
@@ -342,7 +366,7 @@ export function Study(props: Props) {
               onList={onList}
               recipe={recipe}
               onRecipe={onGo}
-              comparison={null}
+              comparison={comparison}
             />
           }
           origin={{

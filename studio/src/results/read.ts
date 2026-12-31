@@ -147,6 +147,8 @@ export interface Results {
    * averages of its parameters (effects.ts) and the commands to run its trials again
    * (commands.ts), if the file holds them. */
   plan: { map: unknown; parameters: unknown } | null;
+  /** The files the study was read from, by their path in its workspace, the study file first. */
+  sources: { name: string; sha256: string | null }[];
   effects: unknown;
   commands: unknown;
 }
@@ -334,6 +336,11 @@ function level(held: Fields, place: Place): Results {
       place.level > 0 || held.map === undefined || held.map === null
         ? null
         : { map: held.map, parameters: held.parameters },
+    sources: list(study.sources ?? [], "study.sources").map((each, i) => {
+      const source = fields(each, `study.sources[${i}]`);
+      const at = `study.sources[${i}]`;
+      return { name: text(source.name, at), sha256: optional(source.sha256, at, text) };
+    }),
     effects: place.level > 0 ? null : (held.effects ?? null),
     commands: place.level > 0 ? null : (held.commands ?? null),
   };

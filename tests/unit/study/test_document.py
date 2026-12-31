@@ -513,6 +513,23 @@ def test_a_study_cannot_take_back_what_its_problem_says(workspace: Write, key: s
     assert refused(study).code == "problem-fixed"
 
 
+def test_a_file_is_named_by_its_path_from_the_workspace(workspace: Write) -> None:
+    study = workspace(
+        base="seed: 1\n",
+        config="geometry: X\n",
+        problem="include: ./config.yaml\n" + MEASURED,
+        study="problem: ./problem.yaml\ninclude: [./base.yaml, ./config.yaml]\n",
+    )
+    with pytest.raises(StudyError) as caught:
+        load(study)
+    assert caught.value.message == "config.yaml:2:1 says geometry, which is fixed by the problem"
+    study.write_text("k4opt: 1\nproblem: ./problem.yaml\ninclude: ./base.yaml\n")
+    document = load(study)
+    assert document.files == ("study.yaml", "base.yaml", "problem.yaml", "config.yaml")
+    assert document.problem is not None
+    assert document.problem.places["geometry"].file == "config.yaml"
+
+
 def test_a_study_with_a_problem_includes_no_configuration(workspace: Write) -> None:
     study = workspace(
         config="geometry: X\n",

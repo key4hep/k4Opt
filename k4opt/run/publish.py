@@ -46,6 +46,7 @@ from k4opt.run.lock import LOCK_NAME, holder, now
 from k4opt.run.private import SecretError, cleaned
 from k4opt.run.results import OUTCOMES
 from k4opt.run.sheet import LARGEST, SHEET, FilesError, Offered, checked, key4hep, offered, software
+from k4opt.study import file_name
 
 CATALOG = "catalog.json"
 FORMAT = "k4opt.catalog/1"
@@ -393,6 +394,7 @@ def entry_of(
     about, document = data["study"], study["document"]
     own = yaml.safe_load(study["sources"].get(study["study"], "")) or {}
     problem = own.get("problem") if isinstance(own, Mapping) else None
+    problem = file_name(problem) if isinstance(problem, str) else None
     levels = _levels(data, study)
     return {
         "id": about["id"],

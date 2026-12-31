@@ -29,6 +29,7 @@ ORDER = (
     "record",
     "execution",
     "run",
+    "hub",
 )
 
 
