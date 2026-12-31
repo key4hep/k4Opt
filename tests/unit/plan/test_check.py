@@ -9,11 +9,12 @@ from pathlib import Path
 
 import pytest
 
-from k4opt import event_files
+from k4opt import event_files, k4run
 from k4opt.event_files import EventFile
 from k4opt.hashing import stat_of
 from k4opt.plan import Checked, candidate_of, check, plan_of, settings_with
 from k4opt.study import StudyError, load
+from tests.support import stack
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 
 CLASSES = '''
@@ -573,6 +574,87 @@ def test_the_options_of_a_reconstruction(checked: Make, refused, tmp_path: Path)
     error = refused(job("geometry: a"))
     assert error.message.startswith("geometry is a name of k4Opt's own")
     assert error.hint is not None and "geometry_option:" in error.hint
+
+
+def _job(given: str, more: str = "") -> str:
+    return study(f"reconstruction: {{use: reco.py, with: {{{given}}}}}\n{more}", cls="Tracks")
+
+
+def test_the_job_is_tried(  # type: ignore[no-untyped-def]
+    workspace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("K4GEO", str(MINI_GEO))
+    (tmp_path / "m.py").write_text(CLASSES)
+    (tmp_path / "reco.py").touch()
+    stack.install_k4run(
+        monkeypatch, components={"MyDDMarlinPandora_10ns": {"Parameters": ["ECalMip"]}}
+    )
+
+    told: list[str] = []
+
+    def tried(text: str) -> Checked:
+        return check(plan_of(load(workspace(study=text))), trying=told.append)
+
+    assert (
+        tried(_job("'MyDDMarlinPandora_10ns.Parameters[ECalMip]': 1")).notes[1:] == ()
+    )  # only that its collections are not checked
+    assert told == ["trying the reconstruction job (k4run --dry-run)"]
+    with pytest.raises(StudyError) as caught:
+        tried(_job("cms: 91, 'MyDDMarlinPandora_10s.Parameters[ECalMip]': 1"))
+    error = caught.value
+    assert error.code == "option-refused"
+    assert error.message == (
+        "the reconstruction of g fails its dry run: the job has no component MyDDMarlinPandora_10s"
+    )
+    assert error.hint == "close: MyDDMarlinPandora_10ns"
+    assert str(error.place) == "study.yaml:7:48"  # the option, not cms
+    with pytest.raises(StudyError) as caught:
+        tried(_job("'MyDDMarlinPandora_10ns.Parameters[ECalMipp]': 1"))
+    assert caught.value.message.endswith("MyDDMarlinPandora_10ns.Parameters has no key ECalMipp")
+    assert caught.value.hint == "close: ECalMip"
+    # the key it names, not the first of its component
+    stack.install_k4run(monkeypatch, components={"P": {"Parameters": ["A"]}})
+    with pytest.raises(StudyError) as caught:
+        tried(_job("\n  'P.Parameters[A]': 1,\n  'P.Parameters[Bx]': 2"))
+    assert caught.value.message.endswith("P.Parameters has no key Bx")
+    assert str(caught.value.place) == "study.yaml:9:3"
+    # the study's own key, not what a parameter sets, of the same component
+    more = "parameters: {c: {sets: 'reconstruction.P.Parameters[A]'}}\nscan: {c: [1, 2]}\n"
+    with pytest.raises(StudyError) as caught:
+        tried(_job("'P.Parameters[Bx]': 2", more))
+    assert caught.value.message.endswith("P.Parameters has no key Bx")
+    assert str(caught.value.place) == "study.yaml:7:39"
+
+    # a value of a parameter that the job refuses: at the parameter, with its value
+    stack.install_k4run(monkeypatch, refuse_args={"--cms=250": "argument --cms: invalid choice"})
+    more = "parameters: {c: {sets: reconstruction.cms}}\nscan: {c: [91, 250]}\n"
+    with pytest.raises(StudyError) as caught:
+        tried(_job("", more))
+    error = caught.value
+    assert error.message == (
+        "the reconstruction of g fails its dry run: the job does not take its arguments: "
+        "k4run: error: argument --cms: invalid choice (with c = 250)"
+    )
+    assert str(error.place) == "study.yaml:8:18"  # what the parameter sets
+    with pytest.raises(StudyError) as caught:  # in the first candidate too
+        tried(_job("", more.replace("[91, 250]", "[250, 91]")))
+    assert caught.value.message.endswith("invalid choice (with c = 250)")
+    assert told[-1] == "trying 2 reconstruction jobs (k4run --dry-run)"
+
+    # a dry run the machine fails: the others are not tried, and it says so
+    def failed(**_: object) -> None:
+        raise OSError("k4run ran out of its time")
+
+    monkeypatch.setattr(k4run, "dry_run", failed)
+    assert tried(_job("", more)).notes[-1] == (
+        "the reconstruction job of g could not be tried: k4run ran out of its time; "
+        "1 more is not tried"
+    )
+
+    # where k4run is not found, the job is not tried
+    monkeypatch.setenv("PATH", str(tmp_path / "nothing"))
+    notes = tried(_job("'MyDDMarlinPandora_10s.Parameters[ECalMip]': 1")).notes
+    assert "k4run is not found here, so the reconstruction jobs are not tried" in notes
 
 
 def test_a_value_in_a_file_of_the_job(checked: Make, refused, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]

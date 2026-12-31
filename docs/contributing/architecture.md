@@ -23,7 +23,7 @@ run                                  a study from beginning to end, and the comm
 | `measurement` | The class that measures: what it declares, receives and returns. |
 | `strategy` | Propose the candidates of a search: Optuna, a grid, and the base of one's own. |
 | `evaluation` | Call such a class on EDM4hep events. |
-| `plan` | What a study comes down to: which class on which points, what is changed, which events and what cost (`k4opt explain`). `check` opens the detector and the files, before anything runs (`k4opt check`). |
+| `plan` | What a study comes down to: which class on which points, what is changed, which events and what cost (`k4opt explain`). `check` opens the detector and the files, and tries each reconstruction job, before anything runs (`k4opt check`). |
 | `problem` | The tasks of a candidate, as `execution` runs them. |
 | `record` | What a candidate ran and measured (`summary.json`): written, read back and checked. |
 | `execution` | Run the tasks of candidates on workers or as batch jobs, each once. |

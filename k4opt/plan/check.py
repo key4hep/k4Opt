@@ -6,19 +6,23 @@ for any candidate, and notes what is only known later.
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import itertools
+import json
 import math
 import os
 import re
+import shutil
 import sys
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+import tempfile
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
 from random import Random
 
-from k4opt import event_files, xmlio, xrootd
+from k4opt import event_files, k4run, xmlio, xrootd
 from k4opt.ddsim import DdsimError, output_collections
 from k4opt.ddsim.command import option_args
 from k4opt.ddsim.command import settable_option as settable_in_ddsim
@@ -99,9 +103,16 @@ class Checked:
     notes: tuple[str, ...]
 
 
-def check(plan: Plan, listed: Mapping[str, Sequence[InputFile]] | None = None) -> Checked:
+def check(
+    plan: Plan,
+    listed: Mapping[str, Sequence[InputFile]] | None = None,
+    *,
+    trying: Callable[[str], None] | None = None,
+) -> Checked:
     """Look at all that ``plan`` needs. Raises :class:`StudyError` for what cannot work. ``listed``
-    are the files of a study that was started before, which are still those of its samples."""
+    are the files of a study that was started before, which are still those of its samples. With
+    ``trying``, each reconstruction job is also tried (``k4run --dry-run``), last, as each takes
+    seconds; ``trying`` is told first how many there are."""
     if plan.unknown:
         name, why = next(iter(plan.unknown.items()))
         place = _section(plan.document.data, "measurements").places[name]
@@ -154,6 +165,8 @@ def check(plan: Plan, listed: Mapping[str, Sequence[InputFile]] | None = None) -
     for search, level in zip(plan.searches, plan.parameters.levels, strict=False):
         if search.own is not None:
             _check_strategy(search, search.own, level)
+    if trying is not None:
+        notes += _try_jobs(plan, source, trying)
     return Checked(plan, source, catalog, files, opened, tuple(dict.fromkeys(notes)))
 
 
@@ -648,6 +661,122 @@ def _check_options(plan: Plan, candidates: Iterable[Candidate]) -> None:
                     check_job(job)
             except (DdsimError, K4runError) as exc:
                 raise _error("option-refused", str(exc), plan.samples[name].place) from None
+
+
+def _try_jobs(
+    plan: Plan, source: GeometrySource | None, trying: Callable[[str], None]
+) -> list[str]:
+    """Raise if a reconstruction job does not take what the study gives it: ``k4run --dry-run``
+    on the detector as it is, once for each distinct job, of the first candidate and of each
+    other value of a parameter that changes the job, one parameter at a time. ``trying`` is told
+    how many first. Returns what could not be tried."""
+    names = [name for name, stages in _stages(plan).items() if "reconstruction" in stages]
+    if not names or source is None:
+        return []
+    if shutil.which("k4run") is None:
+        return ["k4run is not found here, so the reconstruction jobs are not tried"]
+    reaching = [
+        name
+        for name in _varied(plan)
+        if any(target.kind == "reconstruction" for target in plan.parameters.reached(name))
+    ]
+    variants: list[tuple[str | None, Mapping[str, Value]]]
+    variants = [(None, values) for values in itertools.islice(_examples(plan, ()), 1)]
+    variants += [(name, values) for name in reaching for values in _examples(plan, [name])]
+    jobs: dict[str, tuple[str | None, Candidate, str, list[xmlio.Edit]]] = {}
+    for changed, values in variants:
+        candidate = candidate_of(plan, values)
+        for name in names:
+            edits = [
+                xmlio.Edit(file, xpath, xmlio.xml_text(value))
+                for (file, xpath), value in candidate.files[name].items()
+            ]
+            job = candidate.reconstruction[name]
+            key = json.dumps([job, [edit.to_dict() for edit in edits]], sort_keys=True)
+            jobs.setdefault(key, (changed, candidate, name, edits))
+    many = f"{len(jobs)} reconstruction jobs" if len(jobs) > 1 else "the reconstruction job"
+    trying(f"trying {many} (k4run --dry-run)")
+    with tempfile.TemporaryDirectory(prefix="k4opt-dry-run-") as scratch:
+        for index, (changed, candidate, name, edits) in enumerate(jobs.values()):
+            job = candidate.reconstruction[name]
+            directory = Path(str(job["directory"])) if "directory" in job else None
+            files = [(directory or Path()) / each for each in k4run.options_files(job)]
+            try:
+                reason = k4run.dry_run(
+                    files=files,
+                    directory=directory,
+                    compact=source.compact_path,
+                    workdir=Path(scratch) / f"dry-run-{index + 1}",
+                    options=job,
+                    data=k4run.data_arguments(job),
+                    seed=1,  # a job is tried seeded, as it runs
+                    edits=edits,
+                    placeholder=Path(scratch) / "placeholder.edm4hep.root",
+                )
+            except OSError as exc:
+                note = f"the reconstruction job of {name} could not be tried: {exc}"
+                if rest := len(jobs) - index - 1:
+                    note += f"; {rest} more {'is' if rest == 1 else 'are'} not tried"
+                return [note]
+            except K4runError as exc:
+                raise _error("option-refused", str(exc), plan.samples[name].place) from None
+            if reason is not None:
+                raise _refused_job(plan, name, reason, changed, candidate)
+    return []
+
+
+def _refused_job(
+    plan: Plan, sample: str, reason: str, changed: str | None, candidate: Candidate
+) -> StudyError:
+    """The error of the reconstruction job of ``sample`` that its dry run refused for ``reason``,
+    at the option the job names most closely (the study's own ``with:`` first, unless a parameter
+    was ``changed``), else at the parameter ``changed``, else at the job. It names the value of
+    ``changed``, or of the parameters that set the option or, if none is named, the job."""
+    lines = [line.strip() for line in reason.splitlines() if line.strip()]
+    said = next((line.split("k4opt: ", 1)[1] for line in lines if "k4opt: " in line), None)
+    if said is None:  # the first line, without the logs of a dry run that is gone
+        said = re.sub(r" \(logs in [^)]*\)", "", lines[0]).rstrip(":")
+        if len(lines) > 1:
+            said += f": {lines[-1]}"
+    said, _, close = said.partition("; close: ")
+    hint = None
+    with contextlib.suppress(ValueError, SyntaxError):
+        if close and (names := ast.literal_eval(close)):
+            hint = "close: " + ", ".join(map(str, names))
+    how = plan.samples[sample].reconstruction or Map()
+    given = _section(how, "with")
+    setting = [  # the parameters that set an option of the job, and the target
+        (name, target)
+        for name in ([changed] if changed is not None else []) + list(plan.parameters.each)
+        for target in plan.parameters.reached(name)
+        if target.kind == "reconstruction" and target.of in (None, sample)
+    ]
+    places: list[tuple[str, Place, tuple[str, ...]]]
+    places = [(t.option, t.place, (name,)) for name, t in setting if not t.file]
+    own: list[tuple[str, Place, tuple[str, ...]]] = [(key, given.places[key], ()) for key in given]
+    places = places + own if changed is not None else own + places
+    found = max(places, key=lambda each: _mentions(said, each[0]), default=None)  # the first
+    if found is not None and _mentions(said, found[0]):
+        _, place, named = found
+    else:
+        ones = [t.place for name, t in setting if name == changed]
+        place = ones[0] if ones else how.places["use"]
+        named = tuple(dict.fromkeys(name for name, _ in setting if name in _varied(plan)))
+    if changed is not None:
+        named = (changed,)
+    message = f"the reconstruction of {sample} fails its dry run: {said}"
+    if named:
+        message += f" (with {', '.join(f'{n} = {candidate.values[n]}' for n in named)})"
+    return _error("option-refused", message, place, hint)
+
+
+def _mentions(text: str, option: str) -> int:
+    """How closely ``text`` names the option ``option`` of a job: 0 if not its component or
+    argument, else how many of its component, property and key it names."""
+    name, *rest = (part for part in re.split(r"[.\[\]]", option) if part)
+    if re.search(rf"(?<![\w.]){re.escape(name)}\b", text) is None:
+        return 0
+    return 1 + sum(re.search(rf"(?<!\w){re.escape(part)}(?!\w)", text) is not None for part in rest)
 
 
 def _known(unit: str) -> bool:

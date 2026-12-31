@@ -21,8 +21,10 @@ many events of a JSON input out of the output; ``write`` writes, in the working 
 text of each file it maps, and ``read`` reads each file it lists there, printing it to the
 standard output; ``keep_maps`` ignores the keys of map properties k4opt's options file sets, as a
 job that sets its map again would, and ``keep_seed`` the seed it sets, as a job that seeds its
-random numbers itself would. The seed is dumped as Gaudi dumps it, ``UniqueIDGenSvc.Seed`` as
-unused.
+random numbers itself would. ``components`` maps each component of the job to its map
+properties and their keys (``{"Pandora": {"Parameters": ["A"]}}``): a dry run then refuses a key
+k4opt's options file sets that is not among them, as that file does in a real job. The seed is
+dumped as Gaudi dumps it, ``UniqueIDGenSvc.Seed`` as unused.
 """
 
 import ast
@@ -57,6 +59,21 @@ if refused:
     sys.stderr.write(f"usage: k4run [options] config_files\nk4run: error: {refused}\n")
     sys.exit(2)
 if "dry-run" in options:
+    from difflib import get_close_matches
+
+    components = control.get("components")
+    calls = re.findall(r"^_set\((.*)\)$", Path(files[-1]).read_text(), re.MULTILINE)
+    for call in calls if components is not None else ():
+        component, name, key, _ = ast.literal_eval(f"({call})")
+        if component not in components:
+            close = get_close_matches(component, list(components), 3)
+            sys.exit(f"k4opt: the job has no component {component}; close: {close}")
+        if name not in components[component]:
+            close = get_close_matches(name, list(components[component]), 3)
+            sys.exit(f"k4opt: {component} has no map property {name}; close: {close}")
+        if key not in components[component][name]:
+            close = get_close_matches(key, components[component][name], 3)
+            sys.exit(f"k4opt: {component}.{name} has no key {key}; close: {close}")
     sys.exit(0)
 if control.get("sleep"):
     time.sleep(control["sleep"])

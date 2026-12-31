@@ -8,8 +8,8 @@ k4opt explain studies/cell_size.yaml
 
 prints how many simulations, reconstructions and events a study needs. Run it once with few events, to learn how
 long an event takes and how much memory `ddsim` needs: set `events_per_point: 50` in a copy of the study.
-This also shows what `k4opt check` cannot know: whether the events hold what a class reads, and whether the
-reconstruction knows its options.
+This also shows what `k4opt check` cannot know: whether the events that the reconstruction writes hold what a class
+reads.
 
 For scale: a CLD simulation of 1,000 photons of 10 GeV took five minutes on one core of lxplus and needed 2.2 GB of
 memory. About 45 s of it are the start of `ddsim`, whatever the number of events.

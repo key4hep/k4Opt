@@ -265,6 +265,15 @@ def _behind(plan: Plan, name: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(root for each in used for root in _behind(plan, each)))
 
 
+def changed_by(plan: Plan, sample: str, stage: Stage) -> tuple[str, ...]:
+    """The varied parameters that make ``stage`` of ``sample`` run again, also through formulas."""
+    return tuple(
+        dict.fromkeys(
+            root for each in _changing(plan, sample, stage) for root in _behind(plan, each)
+        )
+    )
+
+
 def needed_again(plan: Plan) -> list[set[tuple[str, Stage]]]:
     """The events, by sample and stage, that a candidate which a search has not proposed yet may
     share with one that was measured; then those that one of the search inside may share with
@@ -274,9 +283,7 @@ def needed_again(plan: Plan) -> list[set[tuple[str, Stage]]]:
     for search, level in zip(plan.searches, plan.parameters.levels, strict=False):
         once |= {name for name, size in _sizes(level).items() if size is None and not search.own}
     changing = {
-        (sample, stage): {
-            root for each in _changing(plan, sample, stage) for root in _behind(plan, each)
-        }
+        (sample, stage): set(changed_by(plan, sample, stage))
         for sample, stage in {
             (p.sample, stage) for p, stages in plan.jobs.items() for stage in stages
         }

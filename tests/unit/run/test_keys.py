@@ -280,6 +280,16 @@ def test_the_content_of_a_file_of_the_simulation_counts_for_reuse(root: Path, ru
     assert made_here(root / "runs/second") == EVERY
 
 
+def test_a_run_says_how_much_it_took_over(root: Path, run: Run) -> None:
+    run(STUDY, name="first")
+    (root / "b.yaml").write_text(STUDY.replace("threshold: 70 keV", "threshold: 80 keV"))
+    code, out, err = command(
+        "run", root / "b.yaml", "--workers", "inline", "--reuse", root / "runs/first"
+    )
+    assert code == 0, err
+    assert "reused:     6 simulations of the other studies" in out
+
+
 def test_deleting_events_leaves_those_of_the_other_study(root: Path, run: Run) -> None:
     run(STUDY, name="first")
     events = sorted((root / "runs/first").rglob("events.edm4hep.root"))

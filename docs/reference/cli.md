@@ -73,7 +73,7 @@ k4opt explain [-h] [--max-points N] [--json] STUDY
 
 ## `k4opt check`
 
-Check whether a study can run: open its detector and its files, compare the collections and settings, and ask its classes. Nothing is simulated.
+Check whether a study can run: open its detector and its files, compare the collections and settings, ask its classes, and try each reconstruction job (k4run --dry-run). Nothing is simulated.
 
 ```text
 k4opt check [-h] [--max-points N] [--json] STUDY

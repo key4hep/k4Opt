@@ -17,7 +17,7 @@ Before anything runs, look at what k4opt makes of it:
 
 ```bash
 k4opt explain studies/cell_size.yaml   # what is measured, on which events, and how many
-k4opt check studies/cell_size.yaml     # also opens the detector and the files
+k4opt check studies/cell_size.yaml     # also opens the detector and the files, and tries the reconstruction
 ```
 
 A mistake is reported with its line, and mostly with what was meant:

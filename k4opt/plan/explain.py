@@ -8,7 +8,7 @@ from typing import cast
 
 from k4opt.frozen import Json, freeze, thaw
 from k4opt.measurement.declarations import Input
-from k4opt.plan.cost import Cost
+from k4opt.plan.cost import Cost, changed_by
 from k4opt.plan.inputs import Run
 from k4opt.plan.parameters import Domain, Parameter
 from k4opt.plan.plan import Plan
@@ -89,6 +89,7 @@ def _set_by(plan: Plan, place: str) -> str | None:
 
 
 def _events(plan: Plan) -> Iterator[tuple[str, str]]:
+    several = plan.search is not None or "scan" in plan.document.data
     for name, points in _used(plan).items():
         sample = plan.samples[name]
         events = f"{_count(sample.events, 'event')} each" if sample.events else "all events"
@@ -105,6 +106,14 @@ def _events(plan: Plan) -> Iterator[tuple[str, str]]:
             values = dict.fromkeys(point.get(axis) for point in points)
             if list(values) != [DEFAULTS.get(axis)]:
                 yield f"  {axis}", _some([_text(value) for value in values if value is not None])
+        stages = {stage for point in points for stage in plan.jobs[point]}
+        for stage in ("simulation", "reconstruction") if several else ():
+            if stage in stages:
+                names = changed_by(plan, name, stage)
+                yield (
+                    f"  {stage}",
+                    f"changes with {', '.join(names)}" if names else "the same in all",
+                )
 
 
 def _some(texts: Sequence[str]) -> str:
@@ -131,7 +140,32 @@ def _measured(plan: Plan) -> Iterator[str]:
             part = measured.cls.k4opt.inputs.get(key)
             text = shown(raw) if part is None else _input(raw, part)
             rows.append((f"  {key}", _set_by(plan, f"measurements.{name}.{key}") or text))
+        for key in measured.cls.k4opt.metrics:
+            metric = f"{name}.{key}"
+            marks = "; ".join(_goals(plan, metric))
+            rows.append(
+                (f"  → {key}", f"[{plan.outputs[metric].unit}]" + f"  {marks}" * bool(marks))
+            )
     yield from _table(rows)
+
+
+def _goals(plan: Plan, metric: str) -> Iterator[str]:
+    """What the searches of ``plan`` do with ``metric``: ``▼ minimize``, ``max 5 mrad``."""
+    for search in plan.searches:
+        inside = " inside each candidate" * (search is not plan.search)
+        for objective in search.objectives:
+            if objective.metric == metric:
+                arrow = "▼" if objective.minimize else "▲"
+                yield f"{arrow} {objective.goal}{_where(objective.point, metric)}{inside}"
+    limits = dict.fromkeys(each for search in plan.searches[:1] for each in search.limits)
+    for limit in limits:
+        if limit.metric == metric:
+            yield f"{limit.goal}{_where(limit.point, metric)}"
+
+
+def _where(point: Point, metric: str) -> str:
+    """`` at energy: 5 GeV``, where a goal is of one value of a curve or of several runs."""
+    return named(point).removeprefix(metric)
 
 
 def _map(data: Map, key: str) -> Map:
@@ -181,8 +215,10 @@ def _decides(search: Search | None, inside: bool) -> Iterator[tuple[str, str]]:
         yield "strategy", f"{search.strategy} ({given})" if given else search.strategy
         yield from ((each.goal, named(each.point)) for each in search.objectives)
         yield from ((each.goal, named(each.point)) for each in search.limits)
-        if not inside:
-            yield "confirm", _confirmed(search)
+        yield "confirm", _confirmed(search) if not inside else _BEST_INSIDE
+
+
+_BEST_INSIDE = "the best again, on new events, with every measurement"
 
 
 def _confirmed(search: Search) -> str:
@@ -243,7 +279,7 @@ def explained(plan: Plan, cost: Cost) -> dict[str, Json]:
         "study": document.name,
         "kind": "search" if plan.search else "scan" if "scan" in document.data else "evaluation",
         "samples": {
-            name: _sample(plan.samples[name], points) for name, points in _used(plan).items()
+            name: _sample(plan, plan.samples[name], points) for name, points in _used(plan).items()
         },
         "measurements": {
             name: {
@@ -308,7 +344,8 @@ def _coordinate(value: Coordinate) -> Json:
     return _plain(written(value))
 
 
-def _sample(sample: Sample, points: list[Point]) -> Json:
+def _sample(plan: Plan, sample: Sample, points: list[Point]) -> Json:
+    stages = {stage for point in points for stage in plan.jobs[point]}
     return {
         "source": sample.source,
         "files": sample.files,
@@ -316,6 +353,11 @@ def _sample(sample: Sample, points: list[Point]) -> Json:
         "skip": sample.skip,
         "points": tuple(map(_at, points)),
         "of_points": len(sample.points),
+        "changes_with": {
+            stage: changed_by(plan, sample.name, stage)
+            for stage in ("simulation", "reconstruction")
+            if stage in stages
+        },
     }
 
 

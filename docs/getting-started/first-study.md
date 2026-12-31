@@ -35,11 +35,14 @@ Events
     energy        10 GeV
     theta         {min: 80 deg, max: 100 deg}
     distribution  uniform
+    simulation    changes with cell_size
 
 Measured for each candidate
-  shower     measurements/example.py:PhotonShower, once
-    photons  photons
-    hits     ECalBarrelCollection
+  shower               measurements/example.py:PhotonShower, once
+    photons            photons
+    hits               ECalBarrelCollection
+    → direction_error  [mrad]
+    → cells_hit        [1]
 
 Varied
   cell_size  5.1 mm; 20 mm  geometry.ECal_cell_size
@@ -48,7 +51,8 @@ Cost
   2 simulations (100 events)
 ```
 
-A *candidate* is one version of the detector: here, one cell size.
+A *candidate* is one version of the detector: here, one cell size. Each `→` line is a metric the measurement
+gives, with its unit; a search marks those it decides by.
 
 ## Run it
 

@@ -23,7 +23,8 @@ from k4opt.execution.cli import add_placement, placed
 from k4opt.measurement import Measurement, describe
 from k4opt.plan import Checked, Cost, Plan, check, cost_of, explain, explained, plan_of
 from k4opt.plan.check import InputFile
-from k4opt.run.candidates import CONFIRM
+from k4opt.record.write import SUMMARY_NAME
+from k4opt.run.candidates import CANDIDATES, CONFIRM, INSIDE
 from k4opt.run.compare import as_data, compared, line_of, told
 from k4opt.run.describe import described, offered, offers
 from k4opt.run.files import ignored, named
@@ -73,7 +74,8 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         cmd_check,
         "whether a study can run: its detector, files, collections and settings",
         "Check whether a study can run: open its detector and its files, compare the collections "
-        "and settings, and ask its classes. Nothing is simulated.",
+        "and settings, ask its classes, and try each reconstruction job (k4run --dry-run). "
+        "Nothing is simulated.",
     )
     _study(parser)
     parser = command(
@@ -261,7 +263,7 @@ def cmd_explain(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 def cmd_check(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     plan, cost = _planned(args)
-    checked = check(plan)
+    checked = check(plan, trying=lambda text: print(f"k4opt: {text}", file=err))
     for search in plan.searches:
         strategy_of(search)  # says if what it needs is missing
     notes = [*plan.notes, *cost.notes, *checked.notes, *ignored(plan.document)]
@@ -368,6 +370,8 @@ def cmd_run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         _print({**named_, **found, "candidates": lines}, out)
     else:
         _ended(lines, best, output, out, confirmed)
+        if args.reuse:
+            print(f"{Style(color(out)).dim('reused:')}     {_reused(output)}", file=out)
     return 0 if any(line["outcome"] == "complete" for line in lines) else 1
 
 
@@ -428,6 +432,22 @@ def _ended(
     table, here = output / TABLE, _here()
     where = table.relative_to(here) if table.is_relative_to(here) else table
     print(f"{style.dim('results:')}    {printable(where)}", file=out)
+
+
+def _reused(output: Path) -> str:
+    """How many simulations and reconstructions the study in ``output`` took over from other
+    studies, whose run directories its records name by their absolute path."""
+    counts = {"simulation": 0, "reconstruction": 0}
+    for where in (CANDIDATES, f"{INSIDE}/*/{CANDIDATES}", f"{CONFIRM}/{CANDIDATES}"):
+        for path in output.glob(f"{where}/*/{SUMMARY_NAME}"):
+            with contextlib.suppress(OSError, ValueError):
+                for sample in json.loads(path.read_bytes()).get("samples", {}).values():
+                    for stage, part in sample.get("stages", {}).items():
+                        reused = part.get("reused") or {}
+                        if stage in counts and os.path.isabs(str(reused.get("run_dir", ""))):
+                            counts[stage] += 1
+    told = [f"{n} {stage}{'s' * (n != 1)}" for stage, n in counts.items() if n]
+    return " and ".join(told) + " of the other studies" if told else "nothing of the other studies"
 
 
 def _best(lines: list[Line], best: list[int]) -> str:

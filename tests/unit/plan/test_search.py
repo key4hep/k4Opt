@@ -211,6 +211,17 @@ def test_what_a_person_reads_of_a_search(make: Make) -> None:
     assert search["trials"] == 10
 
 
+def test_a_person_reads_which_metrics_decide_and_what_runs_again(make: Make) -> None:
+    plan = make(searching(LOW, parameters=BOTH) + inner("n: [1, 2]"))
+    text = explain(plan, cost_of(plan))
+    assert "    → count  [1]  ▲ maximize at energy: 10 GeV inside each candidate\n" in text
+    assert "    → count  [1]  ▼ minimize at energy: 1 GeV\n" in text
+    assert "    simulation  changes with r\n" in text
+    assert "  confirm   the best again, on new events, with every measurement\n" in text
+    data = explained(plan, cost_of(plan))
+    assert data["samples"]["g"]["changes_with"] == {"simulation": ("r",)}  # type: ignore[index]
+
+
 def _at(energy: str) -> dict[str, object]:
     return {"particle": "gamma", "energy": energy, "theta": "90 deg"}
 

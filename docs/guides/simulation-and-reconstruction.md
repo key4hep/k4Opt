@@ -37,7 +37,13 @@ reconstruction:
 | `with` | The job's own options, and properties of its algorithms, by the names they have in the job: `ALGORITHM.PROPERTY: VALUE`. |
 
 Before `k4opt run` simulates a candidate, it runs the job without events (`k4run --dry-run`). A property that does not
-exist or a value of the wrong kind is found there, and not after an hour of simulation.
+exist or a value of the wrong kind is found there, and not after an hour of simulation. `k4opt check` does the same
+before you start, and names the line of the study and what the job has that comes close:
+
+```text
+configurations/cld.yaml:15:19: the reconstruction of pions fails its dry run: the job has no component MyDDMarlinPandora_10s
+    close: MyDDMarlinPandora_10ns
+```
 
 A sample is reconstructed only if a measurement reads its reconstruction.
 

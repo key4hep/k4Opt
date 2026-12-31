@@ -550,14 +550,16 @@ Detector
   detector.xml
 
 Events
-  g           2 points, 1,000 events each
-    particle  gamma
-    energy    10 GeV
-    theta     80 deg; 90 deg
+  g             2 points, 1,000 events each
+    particle    gamma
+    energy      10 GeV
+    theta       80 deg; 90 deg
+    simulation  changes with x
 
 Measured for each candidate
-  a         m.py:Hits, 2x, for each theta
-    events  g
+  a          m.py:Hits, 2x, for each theta
+    events   g
+    → count  [1]
 
 Varied
   x  1 mm; 2 mm  geometry.x
