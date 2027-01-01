@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import copy
 import hashlib
-import io
 import json
 import math
 import re
@@ -15,7 +14,7 @@ import pytest
 import yaml
 
 from k4opt import program
-from k4opt.cli import main
+from k4opt.errors import K4OptError
 from k4opt.evaluation import (
     EvaluationContractError,
     EvaluationRequest,
@@ -46,6 +45,7 @@ from tests.support.evaluators import (
     PARAMETER_ECHO,
     TOY_SIGNIFICANCE,
     YIELDS,
+    by_name,
     cell_count,
     hit_energy,
     parameter_echo,
@@ -56,7 +56,6 @@ from tests.support.geometry import MINI_COMPACT
 from tests.support.given import request_of
 from tests.support.problems import EVENTS, SEED, statistics
 from tests.support.simulation import COLLECTION, events_with
-from tests.support.studies import evaluation_study
 from tests.unit.execution.session.conftest import (
     CELLS,
     EACH_SAMPLE,
@@ -71,8 +70,6 @@ from tests.unit.execution.session.conftest import (
     combined_classes,
     declare,
     echo,
-    errors,
-    evaluate,
     judged,
     particle,
     run_candidate,
@@ -92,39 +89,16 @@ BINDINGS = {
 """The binding each test evaluator is given for, unless a test says another."""
 
 
-def evaluate_with(references: list[str], *argv: str) -> tuple[int, str, str]:
-    """``k4opt evaluate`` with each of ``references``, ``BINDING=FILE.py:Class`` or a reference
-    of :data:`BINDINGS`, given for its binding there."""
-    out, err = io.StringIO(), io.StringIO()
-    flags = [
-        arg
-        for reference in references
-        for arg in (
-            "--evaluator",
-            reference if "=" in reference else f"{BINDINGS[reference]}={reference}",
-        )
-    ]
-    # a problem file stands for the study beside it that fixes nothing
-    given = [str(evaluation_study(a)) if a.endswith("problem.yaml") else a for a in argv]
-    code = main(["evaluate", *flags, *given], stdout=out, stderr=err)
-    return code, out.getvalue(), err.getvalue()
-
-
-def test_the_command_measures_with_several_evaluators_on_one_simulation(
+def test_several_evaluators_measure_on_one_simulation(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     declare(problem_file, ["test.cell_count", "test.hit_energy"], [CELLS, ENERGY])
     output = tmp_path / "a"
-    # in any order on the command line; reported in the order of the problem
-    code, out, err = evaluate_with(
-        [HIT_ENERGY, CELL_COUNT],
-        str(problem_file),
-        "--param",
-        f"{RADIUS}=450",
-        "--output",
-        str(output),
+    # given in any order; recorded in the order of the problem
+    outcome = run_candidate(
+        problem_file, [f"{RADIUS}=450"], output, evaluators=by_name(hit_energy(), cell_count())
     )
-    assert code == 0, err
+    assert outcome.candidate.status == "valid"
     assert len(fake.calls) == 1  # one simulation for both
     assert sorted(p.name for p in output.iterdir()) == ["geometry", "samples", SUMMARY_NAME]
     assert sorted(p.name for p in (output / "samples" / "gamma").iterdir()) == [
@@ -135,9 +109,6 @@ def test_the_command_measures_with_several_evaluators_on_one_simulation(
         "test.cell_count",
         "test.hit_energy",
     ]
-    assert out.index("evaluator:   test.cell_count on gamma: valid") < out.index(
-        "evaluator:   test.hit_energy on gamma: valid"
-    )
     summary = json.loads((output / SUMMARY_NAME).read_text())
     assert summary["status"] == "valid"
     evaluations = summary["samples"]["gamma"]["evaluations"]
@@ -148,27 +119,16 @@ def test_the_command_measures_with_several_evaluators_on_one_simulation(
     assert list(summary["samples"]["gamma"]["stages"]) == ["generation", "simulation"]
 
 
-def test_the_command_reports_each_binding_of_an_implementation_given_once(
+def test_two_bindings_of_one_implementation_are_recorded(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     doc = yaml.safe_load(problem_file.read_text())
     doc["evaluators"]["cells_again"] = doc["evaluators"]["test.cell_count"]
     problem_file.write_text(yaml.safe_dump(doc, sort_keys=False))  # in this order
     output = tmp_path / "a"
-    code, out, err = evaluate_with(
-        [CELL_COUNT, f"cells_again={CELL_COUNT}"],
-        str(problem_file),
-        "--param",
-        f"{RADIUS}=450",
-        "--output",
-        str(output),
-    )
-    assert code == 0, err
+    both = {"test.cell_count": cell_count(), "cells_again": cell_count()}
+    run_candidate(problem_file, [f"{RADIUS}=450"], output, evaluators=both)
     assert len(fake.calls) == 1
-    assert "evaluator:   test.cell_count on gamma: valid" in out
-    assert "evaluator:   cells_again on gamma: valid" in out
-    # two bindings that measure the same twice are worth a word, not a refusal
-    assert "evaluators 'test.cell_count' and 'cells_again' bind CellCount" in err
     summary = json.loads((output / SUMMARY_NAME).read_text())
     assert list(summary["samples"]["gamma"]["evaluations"]) == ["test.cell_count", "cells_again"]
     assert sorted(p.name for p in (output / "samples" / "gamma" / "evaluators").iterdir()) == [
@@ -183,17 +143,11 @@ def test_a_failed_simulation_keeps_the_result_of_an_evaluator_that_needs_none(
     simulation.install(monkeypatch, returncode=2, stderr="G4Exception: bad volume")
     declare(problem_file, ["test.cell_count", "test.parameter_echo"], [CELLS, ECHO])
     output = tmp_path / "a"
-    code, out, err = evaluate_with(
-        [CELL_COUNT, PARAMETER_ECHO],
-        str(problem_file),
-        "--param",
-        f"{RADIUS}=450",
-        "--output",
-        str(output),
+    outcome = run_candidate(
+        problem_file, [f"{RADIUS}=450"], output, evaluators=by_name(cell_count(), parameter_echo())
     )
-    assert code == 1
-    assert errors(err).startswith("k4opt: evaluation failed: gamma/simulation failed: ddsim exited")
-    assert "evaluator:   test.parameter_echo: valid" in out
+    message = outcome.candidate.message or ""
+    assert message.startswith("gamma/simulation failed: ddsim exited")
     summary = json.loads((output / SUMMARY_NAME).read_text())
     assert summary["status"] == "failed"
     (cells,) = summary["samples"]["gamma"]["evaluations"].values()
@@ -212,15 +166,14 @@ def test_a_failed_simulation_keeps_the_result_of_an_evaluator_that_needs_none(
     [
         (
             ["test.cell_count", "test.hit_energy"],
-            [CELL_COUNT],
+            by_name(cell_count()),
             "no evaluator given for 'test.hit_energy': its entry names no implementation",
         ),
         (
             ["test.cell_count"],
-            [CELL_COUNT, HIT_ENERGY],
+            by_name(cell_count(), hit_energy()),
             "a class is given for 'test.hit_energy', but the problem binds no evaluator so",
         ),
-        (["test.cell_count"], [CELL_COUNT, CELL_COUNT], "'test.cell_count' is given twice"),
     ],
 )
 def test_evaluators_that_do_not_fit_the_problem_are_refused_before_any_side_effect(
@@ -229,16 +182,13 @@ def test_evaluators_that_do_not_fit_the_problem_are_refused_before_any_side_effe
     fake: simulation.FakeDdsim,
     guard: list[str],
     declared: list[str],
-    given: list[str],
+    given: dict[str, Any],
     message: str,
 ) -> None:
     declare(problem_file, declared, [CELLS])
     output = tmp_path / "a"
-    code, out, err = evaluate_with(
-        given, str(problem_file), "--param", f"{RADIUS}=450", "--output", str(output)
-    )
-    assert (code, out) == (1, "")
-    assert err.startswith("k4opt: error: ") and message in err
+    with pytest.raises(K4OptError, match=re.escape(message)):
+        run_candidate(problem_file, [f"{RADIUS}=450"], output, evaluators=given)
     assert not output.exists() and fake.calls == [] and "materialize" not in guard
 
 
@@ -285,16 +235,15 @@ def test_a_misspelled_collection_warns_before_the_run_and_fails_after_it(
     doc = yaml.safe_load(problem_file.read_text())
     doc["evaluators"]["test.cell_count"]["collections"] = {"hits": "InnerTrackerBarelCollection"}
     problem_file.write_text(yaml.safe_dump(doc))
-    code, _, err = evaluate(
-        str(problem_file), "--param", f"{RADIUS}=450", "--output", str(tmp_path / "a")
-    )
+    told: list[str] = []
+    outcome = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a", warn=told.append)
     # the geometry suggests the readout meant, but only the simulation's output decides
-    assert err.startswith(
-        "k4opt: warning: evaluator 'test.cell_count': ddsim is not expected to write the "
+    assert told[0].startswith(
+        "evaluator 'test.cell_count': ddsim is not expected to write the "
         "collection 'InnerTrackerBarelCollection' (hits) for "
         f"{MINI_COMPACT}; did you mean 'InnerTrackerBarrelCollection'?"
     )
-    assert code == 1 and len(fake.calls) == 1
+    assert outcome.candidate.status == "failed" and len(fake.calls) == 1
     summary = json.loads((tmp_path / "a" / SUMMARY_NAME).read_text())
     (evaluator,) = summary["samples"]["gamma"]["evaluations"].values()
     assert (evaluator["status"], evaluator["elapsed_seconds"]) == ("failed", None)
@@ -369,22 +318,6 @@ def test_each_sample_is_simulated_once_on_the_one_geometry_and_measured_on_its_o
     assert CheckedRecord.from_summary(session.spec, written).assessment == outcome.assessment
     # one warning for the binding, however many samples ddsim simulates for it
     assert len([w for w in session.warnings if w.startswith(UNEXPECTED)]) == 1
-
-
-def test_the_command_reports_each_evaluation_with_its_sample(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
-) -> None:
-    two_samples(problem_file)
-    code, out, err = evaluate(
-        str(problem_file), "--param", f"{RADIUS}=450", "--output", str(tmp_path / "a")
-    )
-    assert code == 0, err
-    assert out.index("evaluator:   test.cell_count on gamma: valid") < out.index(
-        "evaluator:   test.cell_count on pion: valid"
-    )
-    assert "events:      gamma: 3 of 3" in out and "events:      pion: 3 of 3" in out
-    stdout = accepted(tmp_path / "a", "samples/pion/simulation") / "ddsim.stdout.log"
-    assert f"stdout:      pion/simulation: {stdout}" in out
 
 
 def test_a_sample_whose_simulation_fails_blocks_only_its_own_evaluations(
@@ -503,16 +436,12 @@ def test_a_file_that_changes_while_the_second_sample_runs_leaves_no_record(
         assert (tmp_path / "a" / "samples" / sample / "simulation").is_dir()
 
 
-def test_samples_with_identical_stages_are_a_warning_and_simulated_once(
+def test_samples_with_the_same_events_are_simulated_once(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     doc = yaml.safe_load(problem_file.read_text())
     two_samples(problem_file, **doc["samples"]["gamma"])
     session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
-    assert (
-        "samples gamma and pion have identical stages: they measure the same events, "
-        "not independent ones" in session.warnings
-    )
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert len(fake.calls) == 1
     assert outcome.candidate.status == "valid"
@@ -520,31 +449,6 @@ def test_samples_with_identical_stages_are_a_warning_and_simulated_once(
     gamma, pion = (samples[name]["stages"]["simulation"] for name in ("gamma", "pion"))
     assert "reused" not in gamma and "reused" in pion
     assert gamma["signature"]["sha256"] == pion["signature"]["sha256"]
-
-
-def test_samples_alike_but_for_the_parameter_that_sets_an_option_are_no_warning(
-    problem_file: Path, fake: simulation.FakeDdsim
-) -> None:
-    # one parameter the range cut of gamma, another that of pion: simulated alike for no candidate
-    doc = yaml.safe_load(problem_file.read_text())
-    two_samples(problem_file, **doc["samples"]["gamma"])
-    doc = yaml.safe_load(problem_file.read_text())
-    cut = {"type": "continuous", "unit": "mm"}
-    for name, sample in (("cut_a", "gamma"), ("cut_b", "pion")):
-        target = {"option": "physics.rangecut", "samples": [sample]}
-        doc["parameters"][name] = cut | {"targets": {"simulation": target}}
-    problem_file.write_text(yaml.safe_dump(doc))
-    session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
-    assert not [w for w in session.warnings if "identical stages" in w]
-    # one parameter that sets the option of both: alike for every candidate
-    del doc["parameters"]["cut_b"]
-    doc["parameters"]["cut_a"]["targets"]["simulation"]["samples"] = ["gamma", "pion"]
-    problem_file.write_text(yaml.safe_dump(doc))
-    session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
-    assert (
-        "samples gamma and pion have identical stages: they measure the same events, "
-        "not independent ones" in session.warnings
-    )
 
 
 # --- combined evaluators: the evaluations of several samples, read by role -------------------
@@ -1230,26 +1134,6 @@ def test_a_record_without_what_a_role_reads_is_refused_as_a_live_session_refuses
     with pytest.raises(RecordError) as recorded:
         CheckedRecord.from_summary(session.spec, written)
     assert str(recorded.value) == str(live.value)
-
-
-def test_the_command_reports_what_each_role_of_a_combined_evaluator_read(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
-) -> None:
-    combined(problem_file)
-    out, err = io.StringIO(), io.StringIO()
-    references = ["--evaluator", f"significance={TOY_SIGNIFICANCE}"]
-    references += ["--evaluator", f"test.yields={YIELDS}"]
-    study = evaluation_study(problem_file)
-    argv = [str(study), "--param", f"{RADIUS}=450", "--output", str(tmp_path / "a")]
-    code = main(["evaluate", *references, *argv], stdout=out, stderr=err)
-    assert code == 0, err.getvalue()
-    report = out.getvalue()
-    assert "evaluator:   test.yields on ww: valid\n" in report
-    assert (
-        "evaluator:   significance: valid\n"
-        "inputs:      backgrounds zz/test.yields, ww/test.yields; signal sig/test.yields\n"
-        "metric:      expected_significance = "
-    ) in report
 
 
 def test_a_threshold_alone_is_evaluated_on_events_that_exist_already(

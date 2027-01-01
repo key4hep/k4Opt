@@ -1,0 +1,21 @@
+k4opt: 1
+
+geometry: FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml
+
+samples:
+  photons:
+    particle: gamma
+    energy: 10 GeV
+    theta: {min: 80 deg, max: 100 deg}
+    distribution: uniform
+
+simulation:
+  with: {physics.list: FTFP_BERT}
+
+measurements:
+  shower:
+    use: measurements/calorimeter.py:PhotonShower
+    with: {photons: photons, hits: ECalBarrelCollection, threshold: 70 keV}
+
+seed: 1
+events_per_point: 200

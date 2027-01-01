@@ -276,12 +276,10 @@ test("the label opens a panel that stays in the window, also when it gets longer
 
 test("an objective in several units is told, and another can be chosen", async ({ page }) => {
   const data = structuredClone(grid);
-  data.trials.forEach(
-    (trial: { assessment: { objectives: { unit: string }[] } | null }, i: number) => {
-      const first = trial.assessment?.objectives?.[0];
-      if (first && i % 2) first.unit = "mm";
-    },
-  );
+  data.candidates.forEach((trial: { objectives: { unit: string }[] }, i: number) => {
+    const first = trial.objectives?.[0];
+    if (first && i % 2) first.unit = "mm";
+  });
   await open(page, data);
   await expect(page.getByText(/is recorded in several units/).first()).toBeVisible();
   await page.getByLabel("Objective", { exact: true }).selectOption({ index: 1 });
@@ -325,7 +323,7 @@ test("the panels are downloaded as an image, with what is said beside them", asy
     page.waitForEvent("download"),
     page.getByRole("button", { name: "Download as PNG" }).click(),
   ]);
-  expect(download.suggestedFilename()).toBe("π⁰-photons-resolved-Parameter-effects.png");
+  expect(download.suggestedFilename()).toBe("pi0-resolved-Parameter-effects.png");
 });
 
 for (const [where, width, height] of [

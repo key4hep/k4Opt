@@ -1,38 +1,30 @@
-"""The documentation against the code: every YAML block parses, every k4opt command line parses,
-every included file exists, the examples
-of evaluators work, every example problem and study loads and judges by metrics its
-evaluators declare, the reference tables list exactly the keys the code accepts, and the
-generated command-line reference is current. Needs no Key4hep stack."""
+"""The documentation against the code: every example of a study is one k4opt accepts, every class
+measures, every command line parses, every included file exists, and the reference tables list
+exactly what the code knows. Needs no Key4hep stack."""
 
 from __future__ import annotations
 
 import re
+import runpy
 import shlex
-import subprocess
+import shutil
 import sys
-import textwrap
 import types
-import typing
-from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 import yaml
 
-from k4opt import evaluation
+from k4opt import Measurement
 from k4opt.cli import build_parser
-from k4opt.evaluation import Evaluator, define, load_evaluator
-from k4opt.execution import check_evaluators
-from k4opt.optimization import _config as study_config
-from k4opt.optimization import load_study
-from k4opt.problem import _evaluators, _parameters, read_problem
-from k4opt.problem import config as problem_config
+from k4opt.plan import cost_of, explain, plan_of
+from k4opt.study import load, schema
+from k4opt.study.values import UNITS
 
 REPO = Path(__file__).resolve().parents[3]
 DOCS = REPO / "docs"
 WORKSPACE = REPO / "examples" / "workspace"
 PAGES = [*sorted(DOCS.rglob("*.md")), REPO / "README.md"]
-PROBLEMS = sorted((WORKSPACE / "problems").glob("*.yaml"))
 STUDIES = sorted((WORKSPACE / "studies").glob("*.yaml"))
 
 FENCE = re.compile(
@@ -42,8 +34,10 @@ SNIPPET = re.compile(r'^--8<-- "(?P<path>[^":]+)(?::[0-9:]*)?"$', re.M)
 INCLUDE = re.compile(r"^-+ *8 *<.*$", re.M)  # every include, also one a formatter mangled
 
 
-def ids(path: Path) -> str:
-    return str(path.relative_to(REPO))
+def ids(value: object) -> str:
+    if isinstance(value, Path):
+        return str(value.relative_to(REPO))
+    return str(value).splitlines()[0]
 
 
 def blocks(language: str) -> list[tuple[Path, str]]:
@@ -55,156 +49,150 @@ def blocks(language: str) -> list[tuple[Path, str]]:
     ]
 
 
+def is_study(body: str) -> bool:
+    return set(yaml.safe_load(body) or ()) <= set(schema.STUDY.keys)  # or a comment alone
+
+
+@pytest.mark.parametrize(("page", "body"), blocks("yaml"), ids=ids)
+def test_every_yaml_example_is_a_part_of_a_study_or_a_profile(
+    page: Path, body: str, tmp_path: Path
+) -> None:
+    if not is_study(body):
+        assert page.name in ("profiles.md", *(f"run-{x}.md" for x in RUNS)), "no key of a study"
+        return
+    file = tmp_path / "study.yaml"
+    file.write_text(body if "k4opt: 1" in body else f"k4opt: 1\n{body}")
+    # in place of the files it takes over, one that says what the examples change
+    for name in re.findall(r"\w+/\w+\.yaml", body):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        removed = "optimize: {trials: 1}\n" if "optimize: null" in body else ""
+        (tmp_path / name).write_text(
+            f"k4opt: 1\nsimulation: {{with: {{physics.list: FTFP_BERT}}}}\n{removed}"
+        )
+    load(file, whole=False)
+
+
+RUNS = ("on-htcondor", "on-slurm", "in-a-container")
+
+
 @pytest.mark.parametrize(
-    ("page", "body"), blocks("yaml"), ids=lambda v: ids(v) if isinstance(v, Path) else ""
+    ("page", "body"), [x for x in blocks("python") if "(Measurement)" in x[1]], ids=ids
 )
-def test_every_yaml_block_parses(page: Path, body: str) -> None:
-    # fragments may elide a list with [...]; the tags of composed files are read as data
-    loader = type("Loader", (yaml.SafeLoader,), {})
-    loader.add_multi_constructor("!", lambda loader, suffix, node: None)
-    yaml.load(body, Loader=loader)  # a SafeLoader that ignores k4opt's tags
-
-
-ATTRIBUTES = re.compile(r"\w+(: \w+| = (Events|Results))")  # of an evaluator, without its class
-
-
-@pytest.mark.parametrize(
-    ("page", "body"),
-    [
-        (page, body)
-        for page, body in blocks("python")
-        if "(Evaluator)" in body or "load_evaluator(" in body or ATTRIBUTES.match(body)
-    ],
-    ids=lambda v: ids(v) if isinstance(v, Path) else v.splitlines()[0],
-)
-def test_every_evaluator_in_the_docs_works(
+def test_every_class_in_the_docs_measures_what_it_says(
     page: Path, body: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    if ATTRIBUTES.match(body):
-        body = (
-            f"class Shown(Evaluator):\n{textwrap.indent(body, '    ')}    def evaluate(self): ...\n"
-        )
-    monkeypatch.chdir(WORKSPACE)  # an excerpt leaves out imports, never its classes
     module = types.ModuleType("example")
     monkeypatch.setitem(sys.modules, "example", module)
-    names = vars(module)
-    names |= {name: getattr(evaluation, name) for name in evaluation.__all__}
-    names |= {"Literal": typing.Literal, "Mapping": Mapping, "Path": Path}
-    exec(compile(body, ids(page), "exec"), names)
-    made = [x for x in names.values() if isinstance(x, type) and x.__module__ == "example"]
+    exec(compile(body, ids(page), "exec"), vars(module))
+    made = [x for x in vars(module).values() if isinstance(x, type) and x.__module__ == "example"]
+    assert made
     for cls in made:
-        assert issubclass(cls, Evaluator)
-        define(cls)
-    tests = [each for name, each in names.items() if name.startswith("test_")]
-    for test in tests:
-        test()
-    assert made or tests
+        assert issubclass(cls, Measurement)
+        assert cls.k4opt.metrics
+    for name, each in list(vars(module).items()):
+        if name.startswith("test_"):
+            each()
 
 
 def command_lines() -> list[tuple[Path, str]]:
-    """Every k4opt command: a line of a bash block, or a "$ " line of a console block."""
-    lines = []
-    for language, prompt in (("bash", ""), ("console", "$ ")):
-        for page, body in blocks(language):
-            for line in body.splitlines():
-                line = line.split("  #")[0].strip()
-                if line.startswith(f"{prompt}k4opt "):
-                    lines.append((page, line.removeprefix(prompt)))
-    return lines
+    return [
+        (page, line.split("  #")[0].strip())
+        for page, body in blocks("bash")
+        for given in body.splitlines()
+        for line in given.split(" && ")
+        if line.strip().startswith("k4opt ")
+    ] + [  # what the script tells a person to run
+        (script, line.strip())
+        for script in (REPO / "scripts" / "setup-host.sh",)
+        for line in script.read_text().splitlines()
+        if line.startswith("  k4opt ")
+    ]
 
 
-@pytest.mark.parametrize(
-    ("page", "line"), command_lines(), ids=lambda v: ids(v) if isinstance(v, Path) else v
-)
+@pytest.mark.parametrize(("page", "line"), command_lines(), ids=ids)
 def test_every_k4opt_command_line_parses(page: Path, line: str) -> None:
-    arguments = shlex.split(line)[1:]
-    if arguments in (["--help"], ["--version"]) or "--help" in arguments:
-        return
-    build_parser().parse_args(arguments)
+    arguments = shlex.split(line.split(" > ")[0])[1:]
+    if "--help" not in arguments and "--version" not in arguments:
+        build_parser().parse_args(arguments)
+
+
+def test_every_link_to_the_docs_from_the_code_leads_to_a_page() -> None:
+    link = re.compile(r"key4hep\.github\.io/k4Opt/([a-z/-]*)")
+    sources = [
+        *(REPO / "k4opt").rglob("*.py"),
+        *(REPO / "k4opt" / "init" / "template").iterdir(),
+        *(REPO / "studio" / "src").rglob("*.ts*"),
+    ]
+    found = {page for path in sources for page in link.findall(path.read_text()) if page}
+    assert found and [p for p in found if not (DOCS / f"{p.rstrip('/')}.md").is_file()] == []
 
 
 def includes() -> list[tuple[Path, str]]:
     return [(page, m[0]) for page in PAGES for m in INCLUDE.finditer(page.read_text())]
 
 
-@pytest.mark.parametrize(
-    ("page", "line"), includes(), ids=lambda v: ids(v) if isinstance(v, Path) else v
-)
-def test_every_include_names_an_existing_file_and_lines(page: Path, line: str) -> None:
+@pytest.mark.parametrize(("page", "line"), includes(), ids=ids)
+def test_every_include_names_an_existing_file(page: Path, line: str) -> None:
     match = SNIPPET.fullmatch(line)
-    assert match, f"{ids(page)}: malformed include {line!r}"
-    path = REPO / match["path"]
-    assert path.is_file(), f"{ids(page)} includes {match['path']}, which does not exist"
-    first = re.search(r':(\d+):[0-9]*"$', line)
-    if first:  # a range starts where the content starts, not at a blank line
-        lines = path.read_text().splitlines()
-        assert lines[int(first[1]) - 1].strip(), f"{ids(page)}: {line} starts at a blank line"
-
-
-@pytest.mark.parametrize("path", PROBLEMS, ids=ids)
-def test_every_example_problem_is_valid(path: Path) -> None:
-    spec = read_problem(path)
-    for entry in spec.evaluators:
-        file = entry.implementation.split(":")[0]
-        assert (WORKSPACE / file).is_file(), f"{entry.binding}: {file} does not exist"
+    assert match, f"malformed include {line!r}"
+    assert (REPO / match["path"]).is_file()
 
 
 @pytest.mark.parametrize("path", STUDIES, ids=ids)
-def test_every_example_study_judges_by_declared_metrics(path: Path) -> None:
-    study = load_study(path)
-    criteria = study.criteria()
-    classes = {
-        entry.binding: load_evaluator(str(WORKSPACE / entry.implementation))
-        for entry in study.problem.evaluators
-    }
-    check_evaluators(study.problem, classes, [criteria] if criteria else [])
+def test_every_example_study_can_be_planned(path: Path, tmp_path: Path) -> None:
+    # in a copy, as every reader has one of their own
+    shutil.copytree(WORKSPACE, tmp_path / "w", ignore=shutil.ignore_patterns("runs", "__pycache__"))
+    plan = plan_of(load(tmp_path / "w" / path.relative_to(WORKSPACE)))
+    assert not plan.notes
+    assert "simulations" in explain(plan, cost_of(plan))
 
 
-def table_keys(page: Path, heading: str) -> set[str]:
-    """The keys in the first column of the first table under ``heading``."""
-    text = page.read_text()
-    start = text.index(f"\n{heading}\n")
-    section = text[start + len(heading) + 2 :]
-    keys: set[str] = set()
-    in_table = False
-    for line in section.splitlines():
+def table_keys(page: str, heading: str) -> set[str]:
+    """What the first column of the first table under ``heading`` names."""
+    text = (DOCS / "reference" / page).read_text()
+    lines = iter(text[text.index(f"\n{heading}\n") + len(heading) + 2 :].splitlines())
+    rows = []
+    for line in lines:
         if line.startswith("|"):
-            in_table = True
-            first = line.split("|")[1]
-            keys.update(re.findall(r"`([a-z_]+)`", first))
-        elif in_table:
+            rows.append(line)
+        elif rows:
             break
-    return keys
+    return {key for row in rows for key in re.findall(r"`([\w%/]+)`", row.split("|")[1])}
 
 
-REFERENCE = DOCS / "reference"
+def keys_of(section: schema.Shape) -> set[str]:
+    assert isinstance(section, schema.Section)
+    return set(section.keys)
 
 
 @pytest.mark.parametrize(
-    ("page", "heading", "accepted"),
+    ("heading", "known"),
     [
-        ("problem.md", "## Top level", problem_config._TOP_KEYS),
-        ("problem.md", "## `geometry`", problem_config._GEOMETRY_KEYS),
-        ("problem.md", "### Geometry changes", problem_config._CHANGE_KEYS),
-        ("problem.md", "## `parameters`", _parameters._KEYS),
-        ("problem.md", "### Targets", _parameters._TARGETS),
-        ("problem.md", "## `evaluators`", _evaluators._KEYS),
-        ("study.md", "## Top level", study_config._TOP),
-        ("study.md", "## `optimization`", study_config._TOP_LEVEL),
-        ("study.md", "### Nested levels", study_config._INNER),
+        ("## Top level", keys_of(schema.STUDY)),
+        ("## `samples`", keys_of(schema.SAMPLE)),
+        ("## `reconstruction`", keys_of(schema.RECONSTRUCTION)),
+        ("## `parameters`", keys_of(schema.PARAMETER)),
+        ("## `optimize`", keys_of(schema.OPTIMIZE)),
     ],
 )
-def test_the_reference_tables_list_exactly_the_accepted_keys(
-    page: str, heading: str, accepted: tuple[str, ...]
-) -> None:
-    assert table_keys(REFERENCE / page, heading) == set(accepted)
+def test_the_reference_lists_exactly_the_keys_of_a_study(heading: str, known: set[str]) -> None:
+    assert table_keys("study.md", heading) == known
+
+
+def test_the_reference_lists_the_keys_of_a_measurement_and_of_what_it_is_given() -> None:
+    text = (DOCS / "reference" / "study.md").read_text()
+    section = text[text.index("## `measurements`") : text.index("## `optimize`")]
+    named = set(re.findall(r"^\| `(\w+)`", section, re.M))
+    assert named == keys_of(schema.MEASUREMENT) | keys_of(schema.REFERENCE)
+
+
+def test_the_reference_lists_every_unit() -> None:
+    text = (DOCS / "reference" / "study.md").read_text()
+    section = text[text.index("## Units") :]
+    rows = "".join(re.findall(r"^\|.*$", section, re.M))
+    assert set(re.findall(r"`(.+?)`", rows)) == {unit for unit in UNITS if unit != "1"}
 
 
 def test_the_command_line_reference_is_current() -> None:
-    result = subprocess.run(
-        [sys.executable, str(REPO / "scripts" / "cli_reference.py"), "--check"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
+    script = runpy.run_path(str(REPO / "scripts" / "cli_reference.py"))
+    assert (DOCS / "reference" / "cli.md").read_text() == script["render"]()

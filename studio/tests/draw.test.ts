@@ -28,11 +28,12 @@ const plain = (choice: Partial<Choice> & { x: string; y: string }): Choice => ({
 describe.each([
   ["quickstart", quickstart, expected.quickstart],
   ["synthetic", synthetic, expected.synthetic],
-  ["an inner study", nested.trials[0]?.inner, expected.inner],
+  ["an inner study", nested, expected.inner],
 ] as [string, unknown, Any[]][])(
   "every figure of %s is the one k4opt draws",
-  (_, data, figures) => {
-    const results = readResults(data);
+  (name, data, figures) => {
+    const top = readResults(data);
+    const results = name === "an inner study" ? (top.trials[0]?.inner ?? top) : top;
     const quantities = quantitiesOf(results);
 
     it.each(figures.map((each) => [each.y, each.x, each.color, each.highlight, each.figure]))(
@@ -129,8 +130,8 @@ describe("what a reader chooses beyond that", () => {
 
   it("keeps the colors where they are, which are of the measured values alone", () => {
     const data: Any = structuredClone(synthetic);
-    const [first, , , , other] = data.trials; // of 300 and 350 mm
-    other.assessment.objectives[0].uncertainty = 340; // reaches lower and higher than any value
+    const [first, , , , other] = data.candidates; // of 300 and 350 mm
+    other.objectives[0].uncertainty = 340; // reaches lower and higher than any value
     const wide = readResults(data);
     const asked = plain({ x: "parameter:radius", y: "trial", color: axes.x });
     const shades = [true, false].map(
@@ -178,7 +179,7 @@ describe("what a reader chooses beyond that", () => {
     const data: Any = structuredClone(synthetic);
     const choices = [10001, 10002, 0.12341, 0.12342];
     for (const [at, trial] of [0, 1, 4, 5].entries())
-      data.trials[trial].candidate.radius = choices[at];
+      data.candidates[trial].values.radius = choices[at];
     const close = readResults(data);
     const found = draw(
       close,
@@ -208,7 +209,7 @@ describe("what a reader chooses beyond that", () => {
 
   it("refuses values in several units, by name", () => {
     const data: Any = structuredClone(synthetic);
-    data.trials[0].assessment.objectives[0].unit = "cm";
+    data.candidates[0].objectives[0].unit = "cm";
     const mixed = readResults(data);
     expect(() => draw(mixed, quantitiesOf(mixed), plain(axes), color)).toThrow(
       /^a is recorded in several units \(cm, mm\)/,
@@ -217,13 +218,17 @@ describe("what a reader chooses beyond that", () => {
 
   it("takes nothing a file holds for markup", () => {
     const data: Any = structuredClone(synthetic);
-    data.study.optimization.objectives[0].title = '<a href="https://x.y">a</a> & b';
+    const marked_ = '<img src="x" onerror="alert(1)"> & b';
+    data.objectives[0].name = marked_;
+    for (const trial of data.candidates)
+      if (trial.objectives[0]) trial.objectives[0].name = marked_;
     const marked = readResults(data);
-    const [trace] = draw(marked, quantitiesOf(marked), plain(axes), color).data.slice(-1) as Any[];
+    const found = quantitiesOf(marked);
+    const [trace] = draw(marked, found, plain(firstAxes(found)), color).data.slice(-1) as Any[];
     expect(trace.hovertext[0]).toContain(
-      "&lt;a href=&quot;https://x.y&quot;&gt;a&lt;/a&gt; &amp; b",
+      "&lt;img src=&quot;x&quot; onerror=&quot;alert(1)&quot;&gt; &amp; b",
     );
-    expect(trace.hovertext[0]).not.toContain("<a");
+    expect(trace.hovertext[0]).not.toContain("<img");
   });
 });
 
@@ -231,8 +236,8 @@ describe("the settings tried for each trial", () => {
   const results = readResults(nested);
   const quantities = quantitiesOf(results);
   const [radius, threshold] = ["parameter:radius", "parameter:threshold"];
-  const cells = quantities.find((q) => q.called === "Cells hit")?.key ?? "";
-  const cost = quantities.find((q) => q.called === "Cost")?.key ?? "";
+  const cells = quantities.find((q) => q.called === "ecal_barrel.mean_hit_cells")?.key ?? "";
+  const cost = quantities.find((q) => q.called === "b")?.key ?? "";
   const drawn = (choice: Choice, matching?: number[]) =>
     draw(
       results,
@@ -250,11 +255,11 @@ describe("the settings tried for each trial", () => {
     const figure = drawn(plain({ x: radius, y: cells }));
     const traces = tried(figure);
     expect(figure.data.slice(0, traces.length)).toEqual(traces);
-    const ended = all.filter((trial) => ["feasible", "infeasible"].includes(trial.outcome));
+    const ended = all.filter((trial) => ["complete", "infeasible"].includes(trial.outcome));
     expect(traces.flatMap((trace) => trace.x)).toHaveLength(ended.length);
     expect(new Set(traces.flatMap((trace) => trace.x))).toEqual(new Set([200, 300])); // none at 400 has a value
     expect(traces.every((trace) => trace.customdata === undefined)).toBe(true); // no trial of its own
-    expect(traces[0].hovertext[0]).toMatch(/^<b>setting 0, tried for trial 0<\/b>: feasible/);
+    expect(traces[0].hovertext[0]).toMatch(/^<b>setting 0, tried for trial 0<\/b>: complete/);
     expect(figure.notes.at(-1)).toMatch(/^Small marks: the settings tried/);
   });
 

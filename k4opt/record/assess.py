@@ -326,8 +326,7 @@ def _objective(objective: Objective, m: Measurement) -> ObjectiveValue:
 
 def judge_limit(constraint: Constraint, bound: Bound, measurement: Measurement | None) -> Limit:
     """The ``bound`` of ``constraint`` judged on ``measurement`` (``None``: not judged, as for an
-    evaluation that is not ``valid``): the one way a limit is judged, live, from a record, and
-    from the JSON form of a study (:meth:`k4opt.optimization.StudyResults.from_dict`)."""
+    evaluation that is not ``valid``): the one way a limit is judged, live and from a record."""
     limit = constraint.min if bound == "min" else constraint.max
     assert limit is not None
     ref = (constraint.evaluator, constraint.metric)

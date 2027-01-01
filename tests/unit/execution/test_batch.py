@@ -382,7 +382,7 @@ def test_a_recipe_that_makes_what_cannot_trace_programs_is_refused_when_it_opens
     given = Batch(
         jobs, recipe_for_this_process(), 2, tmp_path / "batch", timing=FAST, preflight=False
     )
-    with pytest.raises(RunError, match=r"Operation not permitted.*--observe libraries"):
+    with pytest.raises(RunError, match=r"Operation not permitted.*needs strace"):
         sessions.append(
             EvaluationSession.open(
                 problem, classes_of(problem), judgings=[GAMMA_CELLS], workers=given, observe="files"
@@ -1366,7 +1366,7 @@ def test_a_job_beyond_its_memory_stops_the_study_with_what_it_used_and_what_to_g
     ((_, lost, _),) = backend._poll()
     assert isinstance(lost, ResourceLossError) and lost.final and lost.cause == "resources"
     assert "used 6.0 GB of 3.0 GB" in str(lost)
-    assert "k4opt optimize --resume --memory 9GB" in str(lost)  # half as much again as it used
+    assert "run the same command with --memory 9GB" in str(lost)  # half as much again as it used
     assert ("the batch system's default" in str(lost)) == (profile is None)
     # never the profile's memory: a resume keeps the study's, whatever the profile says now
     assert "profile" not in str(lost)
@@ -1563,7 +1563,7 @@ def test_an_outcome_seen_only_after_its_limit_was_said_is_judged_by_the_same_rul
         ("disk", "resources: disk"),
         (
             "runtime",
-            "allows of 3600 s; give every job longer: k4opt optimize --resume --runtime 2h",
+            "allows of 3600 s; give every job longer: run the same command with --runtime 2h",
         ),
     ],
 )
