@@ -8,51 +8,41 @@ hide: [toc]
 
 # Detector optimization on Key4hep
 
-k4Opt answers detector design questions by simulation: how fine should calorimeter cells be, how
-does the energy resolution depend on the absorber geometry, which reconstruction settings suit a
-new layout. You describe the question in two short YAML files; k4Opt builds every candidate
-detector, simulates and reconstructs it with the Key4hep tools, measures it, and searches for the
-best trade-offs, keeping a complete record of every result.
+k4Opt answers detector design questions by simulation: how fine should calorimeter cells be, how does the energy
+resolution depend on the absorber, which reconstruction settings suit a new layout. You describe the question in one
+YAML file. k4Opt builds every candidate detector, simulates and reconstructs it with Key4hep, measures it, and keeps a
+complete record of every result.
 
-## Highlights
-
-- Starts from the detector descriptions in [k4geo](https://github.com/key4hep/k4geo): vary any
-  geometry constant, simulation or reconstruction option, without changing the detector code.
-- Measures what matters for your question, with units and statistical uncertainties, through
-  small Python evaluators, your own or [shared ones](hub/index.md).
-- Scans, Bayesian optimization, several objectives, constraints, and nested optimization of
-  geometry and reconstruction.
-- Simulates each candidate once, however many quantities are measured on it, and reuses what it
-  has already simulated.
-- Records the software, inputs and code behind every number, and resumes a study only on the
-  software it was started with.
+- **Any detector of [k4geo](https://github.com/key4hep/k4geo).** Change any constant of the geometry, any option of the
+  simulation or the reconstruction, without touching the detector's code.
+- **Your own measurements.** A short Python class turns events into numbers, with units and uncertainties.
+- **Nothing is simulated twice.** Detectors that differ only in the reconstruction share their simulation, and a
+  study that was stopped goes on where it was.
+- **On one machine or many.** The same study runs on your cores, on HTCondor or on Slurm.
 
 ## A first look
 
+```yaml
+--8<-- "examples/workspace/studies/cell_size.yaml"
+```
+
 ```bash
-k4opt optimize examples/workspace/studies/cld-ecal-cell-size-scan.yaml --workers 4 --output runs/cell-size-scan
+k4opt run studies/cell_size.yaml --workers 4
 ```
 
 ```text
-grid: 4 points: ecal_cell_size 2.5, 5.1, 10.0, 20.0
-Search ECAL cell size (grid of 4 points) by Angular residual (minimize) and Fired cells (minimize)
-each candidate evaluated on 1000 events of 10 GeV γ, evaluation seed 42
-trial 2:   valid    feasible    ecal_cell_size=10   .../angular_residual=0.49635   .../fired_cells=229.046
-trial 1:   valid    feasible    ecal_cell_size=5.1  .../angular_residual=0.254484  .../fired_cells=333.172
-trial 0:   valid    feasible    ecal_cell_size=2.5  .../angular_residual=0.158655  .../fired_cells=488.768
-trial 3:   valid    feasible    ecal_cell_size=20   .../angular_residual=1.45538   .../fired_cells=156.01
-pareto:   0, 1, 2, 3
+candidate 2:  complete      cell_size=5.1 mm  shower.direction_error=0.3612 ± 0.0063 mrad  shower.cells_hit=369.56 ± 0.79
+candidate 3:  complete      cell_size=10 mm  shower.direction_error=0.4265 ± 0.0073 mrad  shower.cells_hit=254.58 ± 0.59
+candidate 4:  complete      cell_size=20 mm  shower.direction_error=1.138 ± 0.020 mrad  shower.cells_hit=172.54 ± 0.44
+candidate 1:  complete      cell_size=2.5 mm  shower.direction_error=0.3466 ± 0.0062 mrad  shower.cells_hit=543.7 ± 1.1
+candidates: 4 complete
+results:    runs/cell_size/results.csv
 ```
 
-Trials are printed as they end; the metric labels are shortened here.
-
-Four CLD calorimeter cell sizes, 1000 simulated photons each, in seven minutes: with cells half
-the size of CLD's 5.1 mm, each photon fires half again as many cells, and its direction is
-measured more than a third better. [Run it yourself](getting-started/first-study.md).
+Four cell sizes of the CLD calorimeter with 1,000 photons each, in five minutes: cells of 20 mm lose the direction of
+the photon, and cells smaller than CLD's 5.1 mm hardly improve it.
 
 ## Get started
 
 - [Install k4Opt](getting-started/installation.md) on lxplus or any machine with CVMFS.
-- [Run the quickstart](getting-started/quickstart.md): a complete study in three minutes.
-- [Browse k4OptHub](hub/index.md) for studies and evaluators by other
-  physicists.
+- [Run your first study](getting-started/first-study.md) in two minutes.

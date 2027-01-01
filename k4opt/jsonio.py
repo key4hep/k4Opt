@@ -8,6 +8,7 @@ import contextlib
 import errno
 import json
 import os
+import re
 import secrets
 from pathlib import Path
 
@@ -29,6 +30,13 @@ def compact(value: object) -> str:
 
 PRIVATE = 0o600
 """The permissions of a file only its owner may read (``private``)."""
+
+
+def staged_for(name: str) -> str | None:
+    """The file a staged one called ``name`` is to become (:func:`publish`, :func:`replace`), which
+    a killed process may leave behind; ``None`` for the name of any other file."""
+    found = re.fullmatch(r"\.(.+)\.[0-9a-f]{16}\.tmp", name)
+    return found and found[1]
 
 
 def _staged(path: Path, text: str | bytes, private: bool = False) -> Path:
@@ -124,19 +132,3 @@ def replace(path: Path, text: str | bytes, private: bool = False) -> None:
 UNSUPPORTED = frozenset({errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS})
 """What ``fsync`` of a directory gives where the filesystem cannot sync one at all (POSIX:
 ``EINVAL`` for a file that does not support synchronization): nothing is lost by it."""
-
-
-def sync_directory(directory: Path) -> None:
-    """Make the entries just created, renamed or removed in ``directory`` durable: fsync of the
-    directory, which local filesystems, AFS and EOS all accept (measured on lxplus). A
-    filesystem that cannot sync a directory at all (:data:`UNSUPPORTED`) is no error; any other
-    failure, to open the directory or to sync it (``EIO``, ``ENOSPC``, ``EDQUOT``), means the
-    entries may not be durable, and raises :class:`OSError`, so that nothing is built on them."""
-    descriptor = os.open(directory, os.O_RDONLY)
-    try:
-        os.fsync(descriptor)
-    except OSError as exc:
-        if exc.errno not in UNSUPPORTED:
-            raise
-    finally:
-        os.close(descriptor)

@@ -241,7 +241,7 @@ def _shower(**changes: Any) -> Callable[[dict[str, Any]], None]:
         (
             lambda d: gun(d)["direction"].update(theta={"values": [20, 40]}),
             "samples.photons.generation.direction.theta.values[0]: must be a list [low, high], for "
-            "a fixed angle [90, 90], got 20",
+            "one value [90, 90], got 20",
         ),
         (
             _shower(samples=["electrons"]),

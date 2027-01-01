@@ -64,7 +64,7 @@ from k4opt.xmlio import check_file, check_text, check_xpath
 
 _KINDS = ("continuous", "integer", "categorical")
 _NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
-_KEYS = ("title", "type", "choices", "unit", "default", "targets")
+_KEYS = ("title", "type", "choices", "open", "unit", "default", "targets")
 # the kinds of target, each the key of ``targets`` that names it: the stage types in between
 _TARGETS = ("geometry", *STAGE_TYPES, "evaluators")
 
@@ -110,13 +110,12 @@ class _Declared:
     title: str | None
     default: str | bool | Number | None = None
     geometry_default: bool = False
+    open: bool = False
 
 
 def _parameters(raw: object) -> list[_Declared]:
     """The ``parameters`` mapping in the document's order, each read on its own."""
     m = _mapping(raw, "parameters", tuple(raw) if isinstance(raw, Mapping) else ())
-    if not m:
-        raise _fail("parameters", "must name at least one parameter")
     declared = []
     for name, value in m.items():
         if not _NAME.fullmatch(name):
@@ -141,15 +140,20 @@ def _parameter(name: str, raw: object, path: str) -> _Declared:
         if "choices" not in m:
             raise _fail(path, "categorical parameter needs 'choices': the values that exist")
         choices = _choices(m["choices"], f"{path}.choices")
-        declared = _Declared(name, kind, choices, None, targets, title)
+        is_open = m.get("open", False)
+        if not isinstance(is_open, bool):
+            raise _fail(f"{path}.open", f"must be true or false, got {_show(is_open)}")
+        declared = _Declared(name, kind, choices, None, targets, title, open=is_open)
     else:
+        if "open" in m:
+            raise _fail(path, "'open' is for a categorical parameter")
         if "choices" in m:
             raise _fail(
                 path,
                 f"'choices' are the values a categorical parameter takes; "
                 f"{'an' if kind == 'integer' else 'a'} {kind} parameter takes any "
                 f"{'integer' if kind == 'integer' else 'number'}; "
-                "what a study searches of it is the study's (optimization.parameters)",
+                "what a study searches of it is the study's (optimize: parameters)",
             )
         declared = _Declared(name, kind, None, unit, targets, title)
     if "default" not in m:
@@ -336,6 +340,7 @@ def _destinations(
                 item.title,
                 item.default,
                 item.geometry_default,
+                item.open,
             )
         )
     return tuple(parameters)

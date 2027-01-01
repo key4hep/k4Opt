@@ -216,6 +216,11 @@ def _map_value(key: str, value: Json) -> str | int | float | bool | list[Json]:
     return value
 
 
+def is_map_key(name: str) -> bool:
+    """Whether the option ``name`` sets a key of a map property, which no argument reaches."""
+    return _MAP_KEY.fullmatch(name) is not None
+
+
 def map_keys(
     options: Mapping[str, Json],
 ) -> dict[tuple[str, str], str | int | float | bool | list[Json]]:

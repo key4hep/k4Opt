@@ -36,13 +36,6 @@ K4OPT_SLURM_PROFILE=perlmutter K4OPT_SLURM_DIR=$SCRATCH/k4opt-smoke \
     pytest tests/integration/execution/test_batch_cld.py -m "integration and slurm"
 ```
 
-The visualization tests need Plotly, which the stack lacks:
-
-```bash
-pip install -r studio/requirements.txt && pip install --no-deps -e .
-python -m pytest -p xdist -n auto tests/unit/publication tests/unit/visualization
-```
-
 k4Opt Studio has tests of its own ([k4Opt Studio](studio.md)).
 
 ## Continuous integration
@@ -51,15 +44,10 @@ k4Opt Studio has tests of its own ([k4Opt Studio](studio.md)).
 | --- | --- | --- |
 | `lint` | every pull request (required) | pre-commit |
 | `unit` | every pull request (required) | unit tests in the Key4hep container |
-| `visualization` | every pull request (required) | tests of what reads studies, without the stack; a minimal installation |
+| `visualization` | every pull request (required) | what the Python package holds; `k4opt init` and `explain` from a minimal installation |
 | `studio` | every pull request (required) | Studio's tests and container, when something it depends on changed |
 | `docs` | every pull request | builds this site strictly and checks the generated pages |
-| `k4opthub` | every pull request | the quick tests of k4OptHub, and its export, with your k4opt |
 | `integration` | nightly, and by hand | integration tests in the Key4hep container, about an hour |
-
-A failure of `k4opthub` does not stop a merge. It says that a study, a problem or an evaluator of k4OptHub
-does not work with your change. If you did not mean that, fix it here. If you did, adapt k4OptHub: it
-stays on the k4opt it pins until every one of its tests passes with the newest one.
 
 Run the integration tests on a branch, all of them or those of one folder or file:
 
@@ -68,10 +56,7 @@ gh workflow run ci.yml --ref <branch>
 gh workflow run ci.yml --ref <branch> -f tests=tests/integration/execution
 ```
 
-The nightly run uses the newest Key4hep nightly, so it is where a change in Key4hep that breaks k4opt
-shows up. `tests/integration/optimization/test_local_builds.py` checks what k4opt assumes of local
-builds: the variables `k4_local_repo` sets, and that a real package, built and copied, runs from its
-copy.
+The nightly run uses the newest Key4hep nightly, so it is where a change in Key4hep that breaks k4opt shows up.
 
 Dependency updates are proposed weekly by Dependabot and merge once the required checks pass.
 

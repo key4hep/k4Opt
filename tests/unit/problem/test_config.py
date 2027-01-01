@@ -29,13 +29,7 @@ from k4opt.problem.models import essential
 from tests.support.problems import optimization
 
 Write = Callable[..., Path]
-EXAMPLE = (
-    Path(__file__).resolve().parents[3]
-    / "examples"
-    / "workspace"
-    / "problems"
-    / "cld-ecal-granularity.yaml"
-)
+EXAMPLE = Path(__file__).parents[2] / "fixtures" / "problem" / "cld.yaml"
 
 
 @pytest.fixture
@@ -77,8 +71,7 @@ def refuse(call: Callable[[], object], message: str) -> None:
 # --- happy paths -----------------------------------------------------------------------
 
 
-def test_loads_the_checked_in_example() -> None:
-    # the CLD geometry is not part of the repository, so only the parse is checked
+def test_everything_a_problem_says() -> None:
     problem = read_problem(EXAMPLE)
     assert problem.name == "cld-ecal-granularity"
     assert problem.geometry == "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml"
@@ -91,7 +84,7 @@ def test_loads_the_checked_in_example() -> None:
     assert (parameter.kind, parameter.unit, parameter.default) == ("continuous", "mm", None)
     assert parameter.geometry_default  # CLD's own value, read when loaded with its geometry
     assert [(e.binding, e.implementation, e.stage) for e in problem.evaluators] == [
-        ("calo.photon", "evaluators/calo_photon.py:CaloPhoton", "simulation")
+        ("calo.photon", "evaluators/photons.py:Photons", "simulation")
     ]
     assert problem.evaluators[0].collections == {"hits": "ECalBarrelCollection"}
     assert problem.evaluators[0].settings == {"threshold": {"value": 70, "unit": "keV"}}
@@ -107,13 +100,6 @@ def test_loads_the_checked_in_example() -> None:
     assert (simulation.executor, simulation.events, simulation.seed) == ("ddsim", None, None)
     assert simulation.options == {"physics.list": "FTFP_BERT"}
     assert parse_problem(problem.to_dict()) == problem
-    # what to optimize of it is its study's: the problem holds no domains and no criteria
-    study = yaml.safe_load((EXAMPLE.parents[1] / "studies" / EXAMPLE.name).read_text())
-    found = objectives_of(problem, study["optimization"]["objectives"])
-    assert [(o.sample, o.evaluator, o.metric, o.direction) for o in found] == [
-        ("gamma_10gev", "calo.photon", "ecal_barrel.angular_residual", "minimize"),
-        ("gamma_10gev", "calo.photon", "ecal_barrel.fired_cells", "minimize"),
-    ]
 
 
 def test_a_problem_holds_no_domains_and_no_criteria(doc: dict[str, Any]) -> None:
@@ -403,10 +389,9 @@ def test_unknown_keys_inside_settings_are_allowed(doc: dict[str, Any]) -> None:
 
 
 def test_several_evaluators_keep_their_order_and_own_settings(doc: dict[str, Any]) -> None:
-    doc["evaluators"]["detector.cost"] = {"required": True}
+    doc["evaluators"]["detector.cost"] = {}
     problem = parse_problem(doc)
     first, second = problem.evaluators
-    assert (first.required, second.required) == (False, True)
     assert first.settings == {"collection": "ECalBarrelCollection"} and second.settings == {}
     assert problem.bindings == ("calo.single_particle_shower", "detector.cost")
     assert parse_problem(problem.to_dict()) == problem
@@ -548,32 +533,6 @@ def test_an_objective_must_name_an_evaluator_of_the_problem(
     refuse(lambda: objectives(doc, raw), message)
 
 
-def test_an_evaluator_may_be_marked_required_and_keeps_it_through_the_normalized_form(
-    doc: dict[str, Any],
-) -> None:
-    data: Any = parse_problem(doc).to_dict()
-    assert parse_problem(doc).evaluators[0].required is False
-    assert "required" not in data["evaluators"]["calo.single_particle_shower"]
-    doc["evaluators"]["calo.single_particle_shower"]["required"] = True
-    problem = parse_problem(doc)
-    assert problem.evaluators[0].required is True
-    data = problem.to_dict()
-    # so in the problem's identity
-    assert data["evaluators"]["calo.single_particle_shower"]["required"] is True
-    assert parse_problem(problem.to_dict()) == problem
-
-
-@pytest.mark.parametrize("value", [False, "yes", 1, None])
-def test_required_takes_true_alone(doc: dict[str, Any], value: object) -> None:
-    doc["evaluators"]["calo.single_particle_shower"]["required"] = value
-    reject(
-        doc,
-        f"evaluators.calo.single_particle_shower.required: must be true, got {value!r}; an "
-        "evaluator that no objective, constraint or required evaluator reads decides nothing "
-        "without it",
-    )
-
-
 def test_an_objective_names_a_binding_not_an_implementation(doc: dict[str, Any]) -> None:
     doc["evaluators"] = {
         "shower": doc["evaluators"]["calo.single_particle_shower"]
@@ -594,10 +553,9 @@ def test_an_objective_names_a_binding_not_an_implementation(doc: dict[str, Any])
             "geometry",
             {"entry": "a.xml"},
             "geometry: unknown key(s) ['entry']; allowed: ['changes', 'description', 'file', "
-            "'set']",
+            "'root', 'set']",
         ),
         ("parameters", [], "parameters: must be a mapping, got list"),
-        ("parameters", {}, "parameters: must name at least one parameter"),
         ("parameters", {"x": "y"}, "parameters.x: must be a mapping, got str"),
         ("parameters", {"X": {}}, "parameter name 'X' must start with a lowercase letter"),
         ("parameters", {"a.b": {}}, "parameter name 'a.b' must start with a lowercase letter"),
