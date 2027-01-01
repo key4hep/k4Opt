@@ -33,7 +33,6 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt.cli import main
 from k4opt.evaluation import EvaluationContractError, load_evaluator
 from k4opt.execution import (
     WAIT,
@@ -68,13 +67,11 @@ from k4opt.record.results import DONE, TaskResult
 from k4opt.software.observe import FOOTPRINT
 from tests.support import stack
 from tests.support.common import accepted, scientific
-from tests.support.evaluators import CELL_COUNT, cell_count, fresh, worker_probe
+from tests.support.evaluators import cell_count, fresh, worker_probe
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.imports import FromFile
-from tests.support.in_place import K4OPT
 from tests.support.problems import EVENTS, SEED, add_targets, evaluated, statistics
 from tests.support.stack import alive, eventually
-from tests.support.studies import evaluation_study
 from tests.support.tracing import needs_tracing
 
 RADIUS = "radius"
@@ -104,12 +101,11 @@ def write_problem(
     path: Path,
     doc: dict[str, Any],
     probes: tuple[str, ...] = (),
-    required: bool = True,
     probed: tuple[str, ...] = ("gamma",),
 ) -> Path:
     """The problem ``doc`` on the mini geometry with the samples ``gamma`` and ``pion``, each
     measured by ``test.cell_count``, and the samples ``probed`` by a ``test.worker_probe`` bound
-    as each of ``probes`` (``required`` or a diagnostic): judged by :data:`GAMMA_CELLS`."""
+    as each of ``probes``."""
     doc = copy.deepcopy(doc)
     doc["geometry"] = MINI_COMPACT
     doc["parameters"] = {
@@ -136,7 +132,6 @@ def write_problem(
                 "samples": list(probed),
                 "settings": {"binding": name},
             }
-            | ({"required": True} if required else {})
             for name in probes
         },
     }
@@ -148,7 +143,7 @@ GAMMA_CELLS = Judging(
     Criteria((Objective("test.cell_count", "ecal_barrel.mean_hit_cells", "minimize", "gamma"),))
 )
 """What the sessions of these tests judge a candidate by: the mean hit cells of ``gamma``, so
-that a probe not ``required`` is a diagnostic."""
+that a probe that they do not require is a diagnostic."""
 
 
 @pytest.fixture
@@ -180,10 +175,17 @@ def session_of(problem: Path) -> Iterator[Opener]:
     opened: list[EvaluationSession] = []
 
     def open_(
-        workers: int | str, path: Path = problem, observe: Observation = "none"
+        workers: int | str,
+        path: Path = problem,
+        observe: Observation = "none",
+        required: bool = True,
     ) -> EvaluationSession:
+        classes = classes_of(path)
+        assert GAMMA_CELLS.criteria is not None
+        probes = tuple(name for name in classes if name != "test.cell_count")
+        judging = Judging(replace(GAMMA_CELLS.criteria, required=probes if required else ()))
         session = EvaluationSession.open(
-            path, classes_of(path), judgings=[GAMMA_CELLS], workers=workers, observe=observe
+            path, classes, judgings=[judging], workers=workers, observe=observe
         )
         opened.append(session)
         return session
@@ -887,9 +889,9 @@ def test_a_process_always_killed_from_outside_stops_its_candidate_without_a_reco
     # no verdict without evidence: a task whose every attempt is killed from outside never
     # fails, not even a diagnostic; its candidate stops without a record, for its caller to
     # evaluate again, and the session goes on
-    problem = write_problem(tmp_path / "probe.yaml", doc, ("p",), required=required)
+    problem = write_problem(tmp_path / "probe.yaml", doc, ("p",))
     _kill(monkeypatch, marks, killed, None)
-    session = session_of(2, problem)
+    session = session_of(2, problem, required=required)
     with pytest.raises(UnexplainedLossError, match="attempt 3; the 2 before it lost too") as raised:
         session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert _KILLS[killed][1] in str(raised.value)
@@ -1078,82 +1080,6 @@ def test_closing_stops_every_worker_and_simulation_still_running(
     assert (
         session.evaluate({RADIUS: 450.0}, tmp_path / "c", statistics(session.spec)).candidate.status
         == "valid"
-    )
-
-
-@pytest.mark.parametrize(
-    "signum",
-    [pytest.param(signal.SIGINT, id="SIGINT"), pytest.param(signal.SIGTERM, id="SIGTERM")],
-)
-def test_interrupting_the_command_leaves_no_worker_nor_simulation(
-    tmp_path: Path,
-    problem: Path,
-    marks: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    signum: signal.Signals,
-) -> None:
-    stack.install(monkeypatch, marks, **{"*": {"sleep": 600}})
-    path = os.pathsep.join(
-        [str(stack.FAKE_STACK / "python"), str(REPO), os.environ.get("PYTHONPATH", "")]
-    )
-    command = [*K4OPT, "evaluate", str(evaluation_study(problem))]
-    command += [
-        "--evaluator",
-        f"test.cell_count={CELL_COUNT}",
-        "--param",
-        f"{RADIUS}=450",
-        "--workers",
-        "2",
-    ]
-    command += ["--output", str(tmp_path / "a")]
-    process = subprocess.Popen(
-        command, env=os.environ | {"PYTHONPATH": path}, stderr=subprocess.PIPE
-    )
-    try:
-        assert eventually(lambda: len(stack.started(marks)) == 2), process.stderr
-        running = stack.workers(process.pid)
-        sleeping = list(stack.started(marks).values())
-        assert len(running) == 2
-        process.send_signal(signum)
-        process.wait(timeout=30)
-    finally:
-        process.kill()
-        process.wait()
-        assert process.stderr is not None
-        process.stderr.close()
-    assert eventually(lambda: not any(alive(pid) for pid in [*running, *sleeping]))
-    assert not (tmp_path / "a" / SUMMARY_NAME).exists()
-
-
-def test_the_command_evaluates_with_several_workers(
-    tmp_path: Path,
-    problem: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    stack.install(monkeypatch, **{"pion": {"allocate": 300}})
-    output = tmp_path / "a"
-    argv = [
-        "evaluate",
-        str(evaluation_study(problem)),
-        "--evaluator",
-        f"test.cell_count={CELL_COUNT}",
-        "--param",
-        f"{RADIUS}=450",
-    ]
-    assert main([*argv, "--workers", "2", "--output", str(output)]) == 0, capsys.readouterr().err
-    if sys.platform.startswith("linux"):  # the task that needs most: the pions' ddsim
-        line = next(x for x in capsys.readouterr().out.splitlines() if x.startswith("memory:"))
-        assert " per task (estimate), for pion/simulation (k4opt " in line and ", ddsim 3" in line
-    summary = json.loads((output / SUMMARY_NAME).read_text())
-    assert summary["environment"]["observed"]["execution"] == {
-        "backend": "process",
-        "workers": 2,
-    }
-    assert stack.workers() == []  # the command's session closed its workers
-    assert main([*argv, "--workers", "0", "--output", str(tmp_path / "b")]) == 1
-    assert (
-        "workers must be a positive integer, 'auto' or 'inline', got 0" in capsys.readouterr().err
     )
 
 

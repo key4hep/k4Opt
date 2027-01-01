@@ -1,0 +1,10 @@
+# The search of fewest_channels.yaml with a strategy of our own.
+#
+#     k4opt run studies/compass.yaml --workers 3
+
+k4opt: 1
+title: The fewest channels, found one step at a time
+include: studies/fewest_channels.yaml
+
+optimize:
+  strategy: {use: strategies/compass.py:Compass, with: {step: 0.25, min_step: 0.03}}

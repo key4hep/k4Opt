@@ -21,7 +21,7 @@ from k4opt.evaluation import (
 from k4opt.execution import EvaluationSession, RunError
 from k4opt.problem import load_problem
 from k4opt.problem.candidate import configure
-from k4opt.problem.plan import Kind, Task, TaskId
+from k4opt.problem.plan import Judging, Kind, Task, TaskId
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from k4opt.record.results import TaskResult
 from k4opt.record.write import assemble
@@ -30,6 +30,7 @@ from tests.support import simulation
 from tests.support.common import accepted, counted_hashes, scientific
 from tests.support.evaluators import (
     cell_count,
+    hit_energy,
     parameter_echo,
 )
 from tests.support.given import request_of
@@ -42,8 +43,8 @@ from tests.unit.execution.session.conftest import (
     RADIUS,
     change,
     declare,
-    evaluate,
     particle,
+    requiring,
     run_candidate,
     two_samples,
 )
@@ -441,11 +442,11 @@ def test_an_artifact_and_an_edm4hep_output_are_each_hashed_once(
 def test_a_file_that_changes_after_it_was_made_leaves_no_summary(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, changed: str, message: str
 ) -> None:
-    declare(problem_file, ["test.cell_count", "test.parameter_echo"], [CELLS, ECHO])
+    declare(problem_file, ["test.cell_count", "test.hit_energy"], [CELLS])
     run_dir = tmp_path / "a"
 
-    class Meddling(parameter_echo()):  # type: ignore[misc]
-        """Measures the candidate after the sample was measured, and changes one of its files."""
+    class Meddling(hit_energy()):  # type: ignore[misc]
+        """Measures the sample after the other evaluator did, and changes one of its files."""
 
         def evaluate(self) -> Any:
             sample = "samples/gamma"
@@ -459,7 +460,7 @@ def test_a_file_that_changes_after_it_was_made_leaves_no_summary(
             return super().evaluate()
 
     session = EvaluationSession.open(
-        problem_file, {"test.cell_count": plotting(), "test.parameter_echo": Meddling}
+        problem_file, {"test.cell_count": plotting(), "test.hit_energy": Meddling}
     )
     with pytest.raises(RunError, match=re.escape(message)):
         session.evaluate({RADIUS: 450.0}, run_dir, statistics(session.spec))
@@ -470,9 +471,9 @@ def test_a_hashed_file_whose_stat_changed_but_not_its_bytes_is_unchanged(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     run_dir = tmp_path / "a"
-    declare(problem_file, ["test.cell_count", "test.parameter_echo"], [CELLS, ECHO])
+    declare(problem_file, ["test.cell_count", "test.hit_energy"], [CELLS])
 
-    class Touching(parameter_echo()):  # type: ignore[misc]
+    class Touching(hit_energy()):  # type: ignore[misc]
         def evaluate(self) -> Any:
             own = accepted(run_dir, "samples/gamma/evaluators/test.cell_count")
             histogram = own / "histogram.json"
@@ -480,7 +481,7 @@ def test_a_hashed_file_whose_stat_changed_but_not_its_bytes_is_unchanged(
             return super().evaluate()
 
     outcome = EvaluationSession.open(
-        problem_file, {"test.cell_count": plotting(), "test.parameter_echo": Touching}
+        problem_file, {"test.cell_count": plotting(), "test.hit_energy": Touching}
     ).evaluate({RADIUS: 450.0}, run_dir, statistics(problem_file))
     assert outcome.candidate.status == "valid" and outcome.summary_path.is_file()
 
@@ -609,14 +610,10 @@ def test_a_geometry_changed_between_two_samples_simulates_no_further_and_leaves_
 # --- diagnostics: evaluations no objective, constraint or required evaluator reads ----------
 
 
-def diagnosed(problem_file: Path, **binding: Any) -> dict[str, Any]:
+def diagnosed(problem_file: Path) -> None:
     """:func:`two_samples`, judged by the objective on ``gamma`` alone (:data:`BY_CELLS`), so
-    that the evaluation of ``pion`` (with the stages only it reads) is a diagnostic unless
-    ``binding`` says otherwise."""
-    doc = two_samples(problem_file)
-    doc["evaluators"]["test.cell_count"] |= binding
-    problem_file.write_text(yaml.safe_dump(doc))
-    return doc
+    that the evaluation of ``pion`` (with the stages only it reads) is a diagnostic."""
+    problem_file.write_text(yaml.safe_dump(two_samples(problem_file)))
 
 
 def crash_pions(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -638,10 +635,6 @@ def test_a_diagnostic_that_does_not_succeed_is_recorded_and_leaves_the_candidate
         problem_file, {"test.cell_count": cell_count()}, judgings=[BY_CELLS]
     )
     assert session.diagnostics() == ("pion/test.cell_count",)
-    assert session.notice() == (
-        "recorded, but not part of the result: pion/test.cell_count; mark an "
-        "evaluator required: true if its result must count"
-    )
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     record = outcome.candidate
     assert (record.status, record.message) == ("valid", None)
@@ -673,23 +666,21 @@ def test_a_standalone_evaluation_has_no_diagnostics(
     crash_pions(monkeypatch)
     diagnosed(problem_file)
     session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
-    assert (session.diagnostics(), session.notice()) == ((), None)
-    code, out, err = evaluate(
-        str(problem_file), "--param", f"{RADIUS}=450", "--output", str(tmp_path / "a")
-    )
-    assert code == 1 and "k4opt: evaluation failed: pion/simulation failed" in err
-    assert "not part of the result" not in out + err
+    assert session.diagnostics() == ()
+    outcome = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
+    assert outcome.candidate.status == "failed"
+    assert (outcome.candidate.message or "").startswith("pion/simulation failed")
 
 
-def test_an_evaluator_marked_required_decides_the_status_on_every_sample_it_measures(
+def test_a_required_evaluator_decides_the_status_on_every_sample_it_measures(
     tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     crash_pions(monkeypatch)
-    diagnosed(problem_file, required=True)
+    diagnosed(problem_file)
     session = EvaluationSession.open(
-        problem_file, {"test.cell_count": cell_count()}, judgings=[BY_CELLS]
+        problem_file, {"test.cell_count": cell_count()}, judgings=[requiring("test.cell_count")]
     )
-    assert (session.diagnostics(), session.notice()) == ((), None)
+    assert session.diagnostics() == ()
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     record = outcome.candidate
     assert record.status == "failed" and record.diagnostics == ()
@@ -698,10 +689,8 @@ def test_an_evaluator_marked_required_decides_the_status_on_every_sample_it_meas
     written = json.loads(outcome.summary_path.read_text())
     assert written["diagnostics"] == [] and "pion/simulation" in written["required"]
     CheckedRecord.from_summary(session.spec, written)
-    code, _, err = evaluate(
-        str(problem_file), "--param", f"{RADIUS}=450", "--output", str(tmp_path / "b")
-    )
-    assert code == 1 and "k4opt: evaluation failed: pion/simulation failed" in err
+    alone = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "b").candidate
+    assert alone.status == "failed" and (alone.message or "").startswith("pion/simulation failed")
 
 
 def test_a_stage_supplied_for_a_diagnostic_alone_leaves_the_record_representative(
@@ -712,9 +701,9 @@ def test_a_stage_supplied_for_a_diagnostic_alone_leaves_the_record_representativ
     events_file.write_bytes(b"fake")
     supplied = {"pion/simulation": events_file}
 
-    def evaluated(output: Path) -> Any:
+    def evaluated(output: Path, judging: Judging = BY_CELLS) -> Any:
         with EvaluationSession.open(
-            problem_file, {"test.cell_count": cell_count()}, judgings=[BY_CELLS], inputs=supplied
+            problem_file, {"test.cell_count": cell_count()}, judgings=[judging], inputs=supplied
         ) as session:
             return session.evaluate({RADIUS: 450.0}, output, statistics(session.spec))
 
@@ -725,8 +714,7 @@ def test_a_stage_supplied_for_a_diagnostic_alone_leaves_the_record_representativ
     written = json.loads(outcome.summary_path.read_text())
     CheckedRecord.from_summary(load_problem(problem_file), written)
     # the same file read by a required evaluation is no evaluation of the candidate
-    diagnosed(problem_file, required=True)
-    outcome = evaluated(tmp_path / "b")
+    outcome = evaluated(tmp_path / "b", requiring("test.cell_count"))
     assert outcome.summary["represents_candidate"] is False
     assert outcome.assessment.feasible is None
 

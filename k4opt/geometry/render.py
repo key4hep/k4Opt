@@ -1,6 +1,6 @@
 """Human-readable rendering of a catalog.
 
-Parameters are grouped under the file they live in; targets are never shortened
+Parameters are grouped under the file they live in; names are never shortened
 (they must stay copy-pastable), long values are shortened only when a terminal
 ``width`` is given. Color is applied only when ``color`` is true.
 """
@@ -21,8 +21,8 @@ MAX_EXTERNALS_SHOWN = 5
 TIP_THRESHOLD = 40
 
 LEGEND = {
-    "A": "ambiguous: also defined in another file; the target alone does not select one",
-    "O": "order-sensitive: positional [index] in the target, breaks if siblings are reordered",
+    "A": "ambiguous: also defined in another file; the name alone does not select one",
+    "O": "order-sensitive: positional [index] in the name, breaks if siblings are reordered",
     "U": "unused: no XML file uses this constant; only detector code could",
 }
 
@@ -37,6 +37,11 @@ def fit(text: str, width: int | None) -> str:
 def display_value(value: str) -> str:
     """Raw value for display; empty or space-padded values are quoted so they stay visible."""
     return f'"{value}"' if value == "" or value != value.strip() else value
+
+
+def place_of(parameter: Parameter) -> str:
+    """What the ``sets:`` of a study calls ``parameter``."""
+    return f"geometry.{parameter.target.removeprefix('constants.')}"
 
 
 def _flags(parameter: Parameter, unused: Collection[str]) -> str:
@@ -89,7 +94,7 @@ def render_parameters(
         for flag, text in legend:
             print(style.yellow(f"  {flag}  {text}"), file=out)
 
-    longest = max(len(p.target) for p in parameters)
+    longest = max(len(place_of(p)) for p in parameters)
     target_width = longest if width is None else min(longest, max(24, int(width * 0.5)))
     value_start = INDENT + GUTTER + 1 + target_width + 2
     value_width = None if width is None else max(width - value_start, MIN_VALUE_WIDTH)
@@ -104,11 +109,12 @@ def render_parameters(
             value = fit(display_value(p.value), value_width)
             value = style.dim(value) if quiet else style.cyan(value)
             head = " " * INDENT + flags + " "
-            if len(p.target) <= target_width:
-                target = p.target.ljust(target_width)
+            target = place_of(p)
+            if len(target) <= target_width:
+                target = target.ljust(target_width)
                 print(f"{head}{style.dim(target) if quiet else target}  {value}", file=out)
-            else:  # never truncate a target: put the value on a continuation line
-                print(f"{head}{style.dim(p.target) if quiet else p.target}", file=out)
+            else:  # never truncate a name: put the value on a continuation line
+                print(f"{head}{style.dim(target) if quiet else target}", file=out)
                 print(" " * value_start + value, file=out)
 
     if catalog.externals:
@@ -122,6 +128,6 @@ def render_parameters(
     if not filter_text and len(parameters) > TIP_THRESHOLD:
         print(file=out)
         print(
-            style.dim("Tip: narrow the list with --filter TEXT (matches target, value and file)."),
+            style.dim("Tip: narrow the list with --filter TEXT (matches name, value and file)."),
             file=out,
         )

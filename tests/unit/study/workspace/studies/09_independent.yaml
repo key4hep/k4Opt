@@ -1,0 +1,38 @@
+k4opt: 1
+title: Hadron resolution with ECAL and HCAL weights from events of their own
+include: configurations/cld.yaml
+
+samples:
+  pions:
+    particle: pi-
+    energy: [10 GeV, 50 GeV, 100 GeV]
+    theta: [{min: 85 deg, max: 95 deg}, {min: 65 deg, max: 75 deg}]
+    distribution: uniform
+  calibration:
+    particle: pi-
+    energy: 50 GeV
+    theta: [{min: 85 deg, max: 95 deg}, {min: 65 deg, max: 75 deg}]
+    distribution: uniform
+    stream: calibration
+    events_per_point: 10000
+
+measurements:
+  hadrons:
+    use: measurements/hadrons.py:HadronResolution
+    with:
+      hadrons: pions
+      calibration: {sample: calibration, every: energy}
+      ecal: ECalBarrelCollection
+      hcal: HCalBarrelCollection
+
+seed: 5
+events_per_point: 2000
+
+optimize:
+  parameters:
+    cell_size: {min: 2.5 mm, max: 20 mm}
+  objectives:
+    - {minimize: hadrons.resolution, at: {energy: 50 GeV, theta: {min: 85 deg, max: 95 deg}}}
+  strategy: optuna
+  trials: 20
+  confirm: {candidates: 3, events_factor: 10}

@@ -347,34 +347,3 @@ def test_a_problem_changed_in_python_writes_what_it_says_or_is_refused(
     again = GeometryChange("Again", {"constants.world_side": "8*m"})
     with pytest.raises(ProblemConfigError, match=r"changes\[1\].*is written by .*\[0\]"):
         replace(spec, geometry_changes=(world, again))
-
-
-def test_errors_name_the_change_and_the_file_it_is_included_from(
-    tmp_path: Path, problem_doc: dict[str, Any]
-) -> None:
-    path = write(tmp_path, problem_doc | {"geometry": "GEOMETRY"})
-    path.write_text(
-        path.read_text().replace(
-            "geometry: GEOMETRY",
-            f"geometry: {{file: {MINI_COMPACT}, changes: !join [!include changes.yaml]}}",
-        )
-    )
-
-    def refused(*values: str) -> str:
-        entries = [f"- title: World\n  set: {{{value}}}\n" for value in values]
-        (tmp_path / "changes.yaml").write_text("".join(entries))
-        with pytest.raises(ProblemConfigError) as caught:
-            resolve_problem(path, tmp_path)
-        return str(caught.value)
-
-    said = refused("world_side: 7*m", "Study_layers: 2.5")
-    assert "geometry.changes[1].set.Study_layers: 2.5 has no unit" in said
-    assert "(in changes.yaml, line 4)" in said
-    said = refused("world_side: 7*m", "constants.world_side: 8*m")
-    assert "geometry.changes[1].set.constants.world_side: constants.world_side is written" in said
-    assert "(in changes.yaml, line 4)" in said
-    said = refused("world_side: 7*m", "world_sides: 7*m")
-    assert "geometry.changes[1].set: 'world_sides' (in changes.yaml, line 4) cannot be" in said
-    assert "which geometry.changes[0].set 'InnerTracker_Barrel_radius_1' writes" in refused(
-        "InnerTracker_Barrel_radius_1: 400*mm"
-    )

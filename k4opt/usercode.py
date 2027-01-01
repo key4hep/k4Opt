@@ -9,6 +9,7 @@ module, imported and identified once.
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import importlib
 import importlib.util
@@ -16,7 +17,7 @@ import inspect
 import os
 import sys
 import traceback
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, MutableMapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType
@@ -24,7 +25,6 @@ from weakref import WeakKeyDictionary
 
 from k4opt._imports import (
     executed,
-    found_file,
     imports_of,
     installed,
     local_modules,
@@ -269,23 +269,6 @@ def imported_elsewhere(
     (:func:`~k4opt.software.reads.inputs`): a module it imported whose file changed meanwhile stays
     ``None`` in this process, which keeps running it."""
     return {file: _first_seen(module, file, read) for module, file in _elsewhere(cls, _held)}
-
-
-def modules_elsewhere(cls: type) -> dict[str, tuple[str, str | None]]:
-    """The modules :func:`imported_elsewhere` finds, by name, each with its file and what that was,
-    and those the code of ``cls`` imports only later, inside a function, as Python finds them now;
-    none of an installed distribution (in ``site-packages``)."""
-    return {
-        module: (
-            file,
-            _first_seen(module, file, None) if module in sys.modules else identity_of(file),
-        )
-        for module, file in _elsewhere(
-            cls,
-            lambda module: _held(module) if module in sys.modules else found_file(module),
-            lambda file: not {"site-packages", "dist-packages"}.intersection(Path(file).parts),
-        )
-    }
 
 
 def _held(module: str) -> str | None:
@@ -585,7 +568,9 @@ def load_class(reference: str, what: str, methods: Sequence[str] = ()) -> type:
     cls = getattr(module, attribute, None)
     article = "an" if what[:1] in tuple("aeiou") else "a"
     if cls is None:
-        raise CodeLoadError(f"{where} has no {attribute!r}")
+        near = difflib.get_close_matches(attribute, vars(module), 1)
+        hint = f"; did you mean {near[0]}?" if near else ""
+        raise CodeLoadError(f"{where} has no {attribute!r}{hint}")
     if not isinstance(cls, type):
         raise CodeLoadError(f"{attribute} is not a class: name the class of {article} {what}")
     for method in methods:
@@ -610,3 +595,16 @@ def load_class(reference: str, what: str, methods: Sequence[str] = ()) -> type:
         )
     _REFERENCES[cls] = canonical
     return cls
+
+
+def same_code(made: type, of: type) -> None:
+    """Identify ``made``, a class that k4opt wraps around ``of``, by the code of ``of``."""
+
+    def copy[T](known: MutableMapping[type, T]) -> None:
+        if of in known:
+            known[made] = known[of]
+
+    copy(_SOURCES)
+    copy(_REFERENCES)
+    copy(_HELPER_FILES)
+    copy(_ENTRIES)

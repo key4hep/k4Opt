@@ -15,7 +15,7 @@ platformdirs==4.16.0
 packaging==26.4
 codespell==2.4.3
 pyyaml==6.0.5
-# The default strategy of k4opt optimize, Optuna's TPE sampler. Its dependencies (numpy, tqdm,
+# Optuna's TPE sampler, for searches (optimize: in a study). Its dependencies (numpy, tqdm,
 # colorlog) come from the Key4hep stack.
 optuna==5.1.0
 # pytest and pytest-cov, pinned like the rest rather than taken from the nightly, which has shipped

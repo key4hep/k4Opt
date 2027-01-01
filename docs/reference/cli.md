@@ -8,7 +8,7 @@ status: 0 on success, 1 for an error k4opt reports (`✘` and the message in a t
 
 ## `k4opt init`
 
-Start a workspace of your own: a directory with one small study that runs as it is (a problem, a study and an evaluator in Python), with ideas for changing it into yours. Existing files are never replaced. Needs no Key4hep; running the study does.
+Start a workspace of your own: a directory with one small study that runs as it is (and what it measures, in Python), with ideas for changing it into yours. Existing files are never replaced. Needs no Key4hep; running the study does.
 
 ```text
 k4opt init [-h] [DIR]
@@ -28,7 +28,7 @@ k4opt geometry [-h] {inspect} ...
 
 ### `k4opt geometry inspect`
 
-List every attribute of a compact geometry and of the files it includes, each with its current value and the target a problem sets it by (constants.NAME, ...).
+List every attribute of a compact geometry and of the files it includes, each with its current value and the name a study sets it by (geometry.NAME).
 
 ```text
 k4opt geometry inspect [-h] [--root DIR] [--filter TEXT] [--format {text,json}] geometry
@@ -38,7 +38,7 @@ k4opt geometry inspect [-h] [--root DIR] [--filter TEXT] [--format {text,json}] 
 | --- | --- |
 | `GEOMETRY` | compact file, relative to $K4GEO (or --root), absolute, or $VAR/... |
 | `--root DIR` | tree the geometry is relative to, e.g. a k4geo checkout |
-| `--filter TEXT` | case-insensitive substring over target, file and value |
+| `--filter TEXT` | show only what has TEXT in its name, file or value; case does not matter |
 | `--format FORMAT` | a table for reading (default) or JSON for scripts (one of `text`, `json`) |
 
 ## `k4opt software`
@@ -57,192 +57,92 @@ Print the build of the Key4hep stack this shell runs on, the system, how many en
 k4opt software show [-h]
 ```
 
-## `k4opt problem`
-
-Read a problem and say what it asks for. Nothing runs or is written.
-
-```text
-k4opt problem [-h] ACTION ...
-```
-
-### `k4opt problem resolve`
-
-Print the problem composed of its files (!include, !join) and completed as k4opt reads it: every sample with each of its stages in full. Its paths are still relative to the problem's workspace root: it is the configuration resolved, not a bundle of the data and code it names. Reads the problem and the text of its evaluators, without running them: it does not check the geometry, and needs no Key4hep.
-
-```text
-k4opt problem resolve [-h] problem
-```
-
-| Argument | Meaning |
-| --- | --- |
-| `PROBLEM` | path to a k4opt problem YAML file |
-
-## `k4opt evaluator`
-
-Look at an evaluator before a problem uses it. Nothing is simulated.
-
-```text
-k4opt evaluator [-h] ACTION ...
-```
-
-### `k4opt evaluator show`
-
-Print what an evaluator offers: the inputs and collections it reads, its settings with their units, limits and defaults, and its metrics. The words are those of the Markdown file beside it; a name in that file that the evaluator does not have is warned of. This runs the evaluator's file, so it needs what that imports.
-
-```text
-k4opt evaluator show [-h] [--json] FILE.py:Class
-```
-
-| Argument | Meaning |
-| --- | --- |
-| `FILE.py:Class` | as implementation: in a problem names it |
-| `--json` | print it as JSON instead |
-
-## `k4opt evaluate`
-
-Evaluate the one candidate of a study that searches nothing (no optimization): the values it fixes and the problem's defaults, with the study's events and seed. Generate the candidate's geometry, run the stages of each sample of the problem on it once (ddsim, k4run) and measure the result with every evaluator of the problem. Needs the Key4hep environment.
-
-```text
-k4opt evaluate [-h] [--evaluator BINDING=FILE.py:Class] [--param NAME=VALUE] [--replicate N] [--input SAMPLE/STAGE=FILE] [--reuse DIR] [--on PROFILE] [--workers N|auto|inline] [--jobs N] [--runtime TIME] [--memory SIZE] [--observe {files,libraries,none}] [--output OUTPUT] [--dry-run] STUDY
-```
-
-| Argument | Meaning |
-| --- | --- |
-| `STUDY` | a study file without optimization: its problem, the values it fixes, its events and seed; the paths inside it are relative to its workspace root |
-| `--evaluator BINDING=FILE.py:Class` | the class of an evaluator binding the problem names no implementation for; FILE is relative to the current directory (repeatable) |
-| `--param NAME=VALUE` | value of a parameter the study does not fix, e.g. ecal_cell_size=6.0 (repeatable); one the study fixes is refused, and one given neither takes the problem's default |
-| `--replicate N` | evaluate the candidate on independent events: every stage's seed another of its stream, derived from the study's seed and N, the same on every machine (default 0: the study's own; a file k4opt study check wrote states its N); of events read from files, those after the replicates before; not with --input |
-| `--input SAMPLE/STAGE=FILE` | use FILE as the output of STAGE of SAMPLE instead of running it, e.g. gamma/simulation=events.root (repeatable) |
-| `--reuse DIR` | a run or a study whose identical stages this candidate reuses (repeatable) |
-| `--on PROFILE` | the execution profile the tasks run on (~/.config/k4opt/profiles.yaml): 'local', this machine (default), or one of the file's, such as a batch system. It is not part of the study: the same study gives the same records on every profile |
-| `--workers N\|auto\|inline` | on this machine, run up to N tasks at once, in worker processes; 'auto': one per usable core; 'inline': in this process, one after another (default inline) |
-| `--jobs N` | on a batch profile, submit up to N jobs at once (default: the profile's jobs) |
-| `--runtime TIME` | on a batch profile, how long one job may run: a duration (20m, 8h, 2d), or on HTCondor at CERN one of its job flavours (workday). A task that needs longer is stopped, and the study with it. Asked for at the terminal if neither this nor the profile says |
-| `--memory SIZE` | on a batch profile, how much memory every job may use (8GB). A job that uses more is stopped, and the study with it, saying what it used. Asked for at the terminal if neither this nor the profile says |
-| `--observe OBSERVE` | how closely the program of each stage is watched as it runs: 'files' (default) records every file it read, under strace, which another study needs to reuse its output; 'libraries' only the libraries it loaded; 'none' nothing. Where strace cannot run, the next level that works is taken, with a warning. It changes no output and the summary says how each stage was watched (one of `files`, `libraries`, `none`) |
-| `--output OUTPUT` | new directory for the geometry, simulation and summary |
-| `--dry-run` | check the candidate as an evaluation would before it simulates (its values, the options of its stages, every evaluator's settings and check()) and show what each parameter sets: in the geometry, the stages and the evaluators. Nothing is simulated and no output is written, so no --output is needed; it does not show that the simulation or the evaluation will succeed |
-
-## `k4opt optimize`
-
-Run a study: a strategy (Optuna's TPE sampler, a grid, or one of your own) proposes candidates, and each is evaluated as k4opt evaluate evaluates one, into a trial directory of the study. Needs the Key4hep environment, and Optuna for its strategy.
-
-```text
-k4opt optimize [-h] [--trials N] [--output DIR] [--evaluator BINDING=FILE.py:Class] [--resume] [--reuse DIR] [--on PROFILE] [--workers N|auto|inline] [--jobs N] [--runtime TIME] [--memory SIZE] [--observe {files,libraries,none}] [--dry-run] STUDY
-```
-
-| Argument | Meaning |
-| --- | --- |
-| `STUDY` | a study file: its problem, what to optimize and how; the paths inside it are relative to its workspace root, never to the current directory |
-| `--trials N` | how many trials the study has in all once the run ends (a resume evaluates again the trials a stopped session left without a result, and adds new ones up to N); default: the study file's trials, or a grid's every point |
-| `--output DIR` | the study directory: new or empty for a new study, the study's own with --resume |
-| `--evaluator BINDING=FILE.py:Class` | the class of an evaluator binding whose entry in the problem names no implementation, as for k4opt evaluate (repeatable) |
-| `--resume` | continue the study in DIR: the same problem, files, code, optimization and strategy (a seed the study file leaves out is the one drawn) |
-| `--reuse DIR` | a run or a study whose identical stages the trials reuse (repeatable) |
-| `--on PROFILE` | the execution profile the tasks run on (~/.config/k4opt/profiles.yaml): 'local', this machine (default), or one of the file's, such as a batch system. It is not part of the study: the same study gives the same records on every profile |
-| `--workers N\|auto\|inline` | on this machine, run up to N tasks at once, in worker processes; 'auto': one per usable core; 'inline': in this process, one after another (default 1; tasks of one trial or of several) |
-| `--jobs N` | on a batch profile, submit up to N jobs at once (default: the profile's jobs) |
-| `--runtime TIME` | on a batch profile, how long one job may run: a duration (20m, 8h, 2d), or on HTCondor at CERN one of its job flavours (workday). A task that needs longer is stopped, and the study with it. Asked for at the terminal if neither this nor the profile says |
-| `--memory SIZE` | on a batch profile, how much memory every job may use (8GB). A job that uses more is stopped, and the study with it, saying what it used. Asked for at the terminal if neither this nor the profile says |
-| `--observe OBSERVE` | how closely the program of each stage is watched as it runs: 'files' (default) records every file it read, under strace, which another study needs to reuse its output; 'libraries' only the libraries it loaded; 'none' nothing. Where strace cannot run, the next level that works is taken, with a warning. It changes no output and is not part of the study (one of `files`, `libraries`, `none`) |
-| `--dry-run` | check that a new study can start here, as a start does (its geometry, evaluators, settings, metrics, strategy and software, with --observe), and run nothing. No --output is needed. An evaluator's own check() sees each candidate only once it is proposed |
-
 ## `k4opt explain`
 
-Of a study, print what a new run does, as k4opt optimize does when it starts: each parameter with the values it takes and what it sets; how the candidates are searched (each level a loop, with its budget and what picks its best trial) and compared; what each candidate runs, sample by sample, with at most how many times each stage and evaluation runs if every stage succeeds and which searched parameters make it run again; and what each evaluation measures. Of a problem, the same without the search: its parameters with their defaults and the tasks a candidate runs. Reads the files alone: it does not check the geometry, imports no code, and needs no Key4hep.
+Say what a study measures, on which events, and what it costs. Reads the study and its classes; opens no detector and no events.
 
 ```text
-k4opt explain [-h] [--trials N] STUDY|PROBLEM
+k4opt explain [-h] [--max-points N] [--json] STUDY
 ```
 
 | Argument | Meaning |
 | --- | --- |
-| `STUDY\|PROBLEM` | a study or a problem file |
-| `--trials N` | how many trials the study has in all once the run ends (a resume evaluates again the trials a stopped session left without a result, and adds new ones up to N); default: the study file's trials, or a grid's every point |
+| `STUDY` | a study file |
+| `--max-points N` | allow so many points of a sample, and candidates of a scan (default 100,000) |
+| `--json` | print the result as JSON |
 
-## `k4opt study`
+## `k4opt check`
 
-Read a study that k4opt optimize made, as its ledger and records hold it: nothing is evaluated, and nothing in the study is written. The problem, geometry, evaluators and strategy need not exist any more, but for check, which compares them. Each record is checked against the study and its ledger.
-
-```text
-k4opt study [-h] ACTION ...
-```
-
-### `k4opt study show`
-
-Print the study's parameters, objectives and limits, how many trials ended how, the trials on the Pareto front of the feasible valid ones, with their values, and what a rerun of the study needs.
+Check whether a study can run: open its detector and its files, compare the collections and settings, and ask its classes. Nothing is simulated.
 
 ```text
-k4opt study show [-h] [--needs] DIR
+k4opt check [-h] [--max-points N] [--json] STUDY
 ```
 
 | Argument | Meaning |
 | --- | --- |
-| `DIR` | the study directory (--output of optimize) |
-| `--needs` | list every requirement of a rerun, not only how many of each kind |
+| `STUDY` | a study file |
+| `--max-points N` | allow so many points of a sample, and candidates of a scan (default 100,000) |
+| `--json` | print the result as JSON |
 
-### `k4opt study trial`
+## `k4opt run`
 
-Print one trial: its status, candidate, objectives with units and uncertainties, limits with their margins, the times its record holds, its record and its message.
+Check a study and run it: one detector, every one of a scan, or a search for the best. The same command goes on with a study that was stopped; what is finished is not repeated.
 
 ```text
-k4opt study trial [-h] DIR NUMBER
+k4opt run [-h] [--max-points N] [--json] [--output DIR] [--max-events N] [--delete-events] [--reuse DIR] [--repeat-failed] [--on PROFILE] [--workers N|auto|inline] [--jobs N] [--runtime TIME] [--memory SIZE] STUDY
 ```
 
 | Argument | Meaning |
 | --- | --- |
-| `DIR` | the study directory (--output of optimize) |
-| `NUMBER` | the trial's number |
+| `STUDY` | a study file |
+| `--max-points N` | allow so many points of a sample, and candidates of a scan (default 100,000) |
+| `--json` | print the result as JSON |
+| `--output DIR` | where the results go (default: runs/ of the workspace, by the name of the study) |
+| `--max-events N` | refuse to simulate more events than this |
+| `--delete-events` | delete simulated and reconstructed events once everything that reads them has finished; results and logs stay |
+| `--reuse DIR` | take over what another study made where everything it depends on is the same: simulations and reconstructions (repeatable) |
+| `--repeat-failed` | measure again what failed when the study ran before |
+| `--on PROFILE` | the execution profile the tasks run on (~/.config/k4opt/profiles.yaml): 'local', this machine (default), or one of the file's, such as a batch system. It is not part of the study: the same study gives the same records on every profile |
+| `--workers N\|auto\|inline` | on this machine, run up to N tasks at once, in worker processes; 'auto': one per usable core; 'inline': in this process, one after another (default 1) |
+| `--jobs N` | on a batch profile, submit up to N jobs at once (default: the profile's jobs) |
+| `--runtime TIME` | on a batch profile, how long one job may run: a duration (20m, 8h, 2d), or on HTCondor at CERN one of its job flavours (workday). A task that needs longer is stopped, and the study with it. Asked for at the terminal if neither this nor the profile says |
+| `--memory SIZE` | on a batch profile, how much memory every job may use (8GB). A job that uses more is stopped, and the study with it, saying what it used. Asked for at the terminal if neither this nor the profile says |
 
-### `k4opt study check`
+## `k4opt describe`
 
-Write a study file with the candidate of one trial, and print the k4opt evaluate command that runs it on events the study never used. The best trial of a study was partly selected for its fluctuations, so its values are optimistic; those of the check are not. The problem, its geometry and its evaluators must be those the study ran with.
+Say what a class of measurements or a strategy takes and returns, or which samples and parameters a YAML file offers to a study that includes it.
 
 ```text
-k4opt study check [-h] --output FILE DIR NUMBER
+k4opt describe [-h] [--json] CLASS|FILE
 ```
 
 | Argument | Meaning |
 | --- | --- |
-| `DIR` | the study directory (--output of optimize) |
-| `NUMBER` | the trial's number |
-| `--output FILE` | the new study file, outside the study directory; best in the study's workspace (required) |
+| `CLASS\|FILE` | FILE.py:CLASS, or a YAML file |
+| `--json` | print it as JSON |
 
-### `k4opt study export`
+## `k4opt compare`
 
-Write one CSV row per trial, or the whole study as JSON, every value as recorded. The JSON also holds the parameter effects k4Opt Studio shows: how each objective changes with one or two parameters, averaged over the others; and the ddsim and k4run commands to run a trial again by hand.
+Say for each result of two candidates, of one study or of two, which parts of its key are the same and which differ: detector, simulation or reconstruction, events, class or settings, results read, software. A candidate is DIR:N, the directory of a study and its number; DIR alone for a study of one candidate.
 
 ```text
-k4opt study export [-h] --format {csv,json} [--output FILE] [--no-effects] DIR
+k4opt compare [-h] [--json] A B
 ```
 
 | Argument | Meaning |
 | --- | --- |
-| `DIR` | the study directory (--output of optimize) |
-| `--format FORMAT` | csv or json (one of `csv`, `json`; required) |
-| `--output FILE` | a new file outside the study directory; standard output without it |
-| `--no-effects` | leave the parameter effects out of the JSON |
+| `A` | a candidate: runs/STUDY:N |
+| `B` | another, of the same study or another |
+| `--json` | print it as JSON |
 
-## `k4opt publish`
+## `k4opt schema`
 
-Read a study as k4opt study reads it, checked and unchanged, and publish it into a publication directory: its JSON form, without any location, as a snapshot named by its content, what a rerun needs in public form, and its entry in the directory's catalog.json. Local code that ran and input files the stages read are listed and published only if you approve them, in separate questions, as are the detector and job files k4opt changed, for running a trial again by hand. Serve the directory (WebEOS, any web server) or copy it anywhere; publishing again adds the study's newer state. Everything published is readable by whoever can read the directory. Needs Optuna, which holds the trials.
+Print the JSON Schema of a study file. An editor that knows it completes keys and marks mistakes.
 
 ```text
-k4opt publish [-h] --output PUBLICATION [--about FILE] [--yes] [--include-inputs NAME] [--include NAME] [--exclude NAME] [--include-large] [--include-changed] [--no-effects] DIR
+k4opt schema [-h]
 ```
-
-| Argument | Meaning |
-| --- | --- |
-| `DIR` | the study directory (--output of optimize) |
-| `--output PUBLICATION` | the publication directory, made if it does not exist; not inside the study (required) |
-| `--about FILE` | use the title, description, topics and authors in this file, usually the study's own after an edit, now and whenever the study is published or exported again |
-| `--yes` | approve the code listed without asking; inputs still need --include-inputs |
-| `--include-inputs NAME` | publish this input file, also one held back, without asking; may be repeated (repeatable) |
-| `--include NAME` | offer code that is held back (untracked and not used, binary); may be repeated (repeatable) |
-| `--exclude NAME` | leave out this file or package, which is then named as on request; may be repeated (repeatable) |
-| `--include-large` | publish also what passes the budget of 10 MB per group |
-| `--include-changed` | publish the detector and job files k4opt changed without asking; without them, whoever runs a trial again sets the changed values by hand |
-| `--no-effects` | publish without making the parameter effects k4Opt Studio shows; those published of the same state stay |
 
 ## `k4opt auth`
 
@@ -279,24 +179,3 @@ Remove the key. A study under way goes on until its ticket ends.
 ```text
 k4opt auth disable [-h]
 ```
-
-## `k4opt hub`
-
-Work on a checkout of k4OptHub, the shared studies and evaluators.
-
-```text
-k4opt hub [-h] {export} ...
-```
-
-### `k4opt hub export`
-
-Write what a k4OptHub checkout holds to one JSON file, which k4opt Studio shows. Evaluators are loaded, which runs their files; nothing is simulated. Only files that git tracks are read. k4OptHub's CI runs this for every change; run it yourself to check a contribution.
-
-```text
-k4opt hub export [-h] [--output FILE] [DIRECTORY]
-```
-
-| Argument | Meaning |
-| --- | --- |
-| `DIRECTORY` | the k4OptHub checkout (default: the current directory) |
-| `--output FILE`, `-o FILE` | default: hub.json |
