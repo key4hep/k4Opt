@@ -16,7 +16,7 @@ measures, and the stages it depends on, available.
 This module says what each stage type is: the stages it reads, its executors, the options each takes
 and which of them a parameter can set, whether it reads the candidate's geometry or writes files,
 the name of its main output and of its logs. :mod:`k4opt.problem.config` checks a problem against
-it, the plan of a candidate's tasks (:mod:`k4opt.problem.plan`) follows it, and a record is read
+it, the plan of a candidate's tasks (:mod:`k4opt.execution.tasks`) follows it, and a record is read
 back against it. How a stage runs is the execution's (:mod:`k4opt.execution._stages`): a new stage
 type is one entry here and one runner there.
 """
@@ -37,7 +37,7 @@ class Executor:
     """What runs a stage: whether a study gives it the number of ``events`` it makes (ddsim's:
     the study's ``events`` of the sample) and whether it draws random numbers from a ``seed``
     k4opt gives it (ddsim's and k4run's: derived from the study's seed,
-    :func:`k4opt.problem.statistics.stage_seed`), what checks its
+    :func:`k4opt.execution.statistics.stage_seed`), what checks its
     own options (raising a :class:`~k4opt.program.ProgramError`) given those that parameters
     set, which it then does not have (the pending ones), how a parameter sets one of its options
     (``settable``, raising for one it cannot set) and the stage whose process runs it, if another

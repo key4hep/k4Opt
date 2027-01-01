@@ -2,16 +2,10 @@
 
 from __future__ import annotations
 
-from k4opt.errors import ConfigError, K4OptError
+from k4opt.errors import K4OptError
+from k4opt.execution.errors import ProblemConfigError
 
-
-class ProblemConfigError(ConfigError):
-    """A problem file or document is unreadable, malformed or violates the schema.
-
-    The message starts with the location of the offending value inside the document
-    (``parameters[0].range``), preceded by the file path when the document was loaded
-    from a file.
-    """
+__all__ = ["CandidateError", "ProblemConfigError"]
 
 
 class CandidateError(K4OptError):

@@ -466,8 +466,8 @@ def test_an_artifact_the_filesystem_cannot_read_is_lost_and_one_not_there_breaks
     tmp_path: Path,
 ) -> None:
     from k4opt.errors import EvaluationContractError
-    from k4opt.problem.plan import evaluator_task
-    from k4opt.problem.results import EvaluationResult
+    from k4opt.execution.results import EvaluationResult
+    from k4opt.execution.tasks import evaluator_task
 
     task = evaluator_task("plot", "gamma")
     path = tmp_path / "histogram.json"
@@ -1098,8 +1098,8 @@ def test_an_artifact_whose_path_the_filesystem_cannot_resolve_is_lost(
     # leads cannot be looked at now. Resolved leniently, the failure said nothing: the link was
     # taken for the file, hashed and accepted. Resolved strictly, it is the filesystem's failure
     from k4opt.errors import EvaluationContractError
-    from k4opt.problem.plan import evaluator_task
-    from k4opt.problem.results import EvaluationResult
+    from k4opt.execution.results import EvaluationResult
+    from k4opt.execution.tasks import evaluator_task
 
     task = evaluator_task("plot", "gamma")
     workdir, outside = tmp_path / "work", tmp_path / "outside.json"

@@ -24,11 +24,11 @@ from k4opt.execution._tasks import (
     TaskSpec,
     Workspace,
 )
+from k4opt.execution.results import Artifact, RoleInput
+from k4opt.execution.spec import EvaluatorSpec, Reference
+from k4opt.execution.stages import stage_output
+from k4opt.execution.tasks import GEOMETRY, Kind, Task, TaskId, reference_task
 from k4opt.frozen import FrozenMap
-from k4opt.problem.models import EvaluatorSpec, Reference
-from k4opt.problem.plan import GEOMETRY, Kind, Task, TaskId, reference_task
-from k4opt.problem.results import Artifact, RoleInput
-from k4opt.problem.stages import stage_output
 from k4opt.record.results import TaskResult
 
 

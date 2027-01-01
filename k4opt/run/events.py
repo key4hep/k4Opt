@@ -6,10 +6,10 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from k4opt.execution.tasks import ATTEMPTS
 from k4opt.plan import Checked
 from k4opt.plan.cost import needed_again
 from k4opt.plan.search import SEARCH, Use
-from k4opt.problem.plan import ATTEMPTS
 from k4opt.run.candidates import CANDIDATES, CONFIRM, INSIDE, Row
 from k4opt.run.keys import digest, first_event, number_of_events
 from k4opt.run.problem import Problem

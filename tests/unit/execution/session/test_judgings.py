@@ -14,8 +14,8 @@ import yaml
 
 from k4opt.errors import EvaluationContractError
 from k4opt.execution import EvaluationSession, Rejected, RunOutcome, RunRequest, _stages
+from k4opt.execution.tasks import Judging
 from k4opt.problem import CandidateError, Criteria
-from k4opt.problem.plan import Judging
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from tests.support import simulation
 from tests.support.alone import evaluate_in

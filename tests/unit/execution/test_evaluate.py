@@ -13,9 +13,9 @@ import pytest
 
 from k4opt.errors import EvaluationContractError, K4OptError
 from k4opt.execution import RESULT
+from k4opt.execution.results import CandidateKey, EvaluationRecord, EvaluationResult
 from k4opt.problem import CandidateError, ProblemSpec, parse_problem
 from k4opt.problem.candidate import validate_candidate
-from k4opt.problem.results import CandidateKey, EvaluationRecord, EvaluationResult
 from tests.support.evaluate import evaluate_candidate
 from tests.support.measurements import beside, entry
 from tests.support.problems import judging

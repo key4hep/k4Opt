@@ -29,6 +29,7 @@ from k4opt.ddsim.command import settable_option as settable_in_ddsim
 from k4opt.ddsim.steering import PHYSICS_LISTS, options_of
 from k4opt.errors import XmlError
 from k4opt.event_files import EventFile, EventFilesError
+from k4opt.fields import near
 from k4opt.geometry import Catalog, GeometryError, GeometrySource, Parameter, TargetError
 from k4opt.geometry.dimensions import described, read_in
 from k4opt.geometry.numbers import ExpressionError, UnsupportedError, number
@@ -60,7 +61,7 @@ from k4opt.strategy import Stop
 from k4opt.study.errors import Code, Place, StudyError
 from k4opt.study.reading import List, Map, Raw
 from k4opt.study.samples import Sample
-from k4opt.study.schema import near, shown
+from k4opt.study.schema import shown
 from k4opt.study.values import NUMBER, UNITS, Interval, Quantity, Value, value_of
 from k4opt.workspace import as_given, copied_from
 

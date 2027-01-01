@@ -44,7 +44,7 @@ from graphlib import TopologicalSorter
 from typing import Literal, NamedTuple
 
 from k4opt.errors import EvaluationContractError
-from k4opt.problem.models import (
+from k4opt.execution.spec import (
     Criteria,
     EvaluatorSpec,
     FileDestination,
@@ -56,7 +56,7 @@ from k4opt.problem.models import (
     SettingDestination,
     StageDestination,
 )
-from k4opt.problem.stages import STAGE_TYPES, executors, graph, reads_geometry, writes_files
+from k4opt.execution.stages import STAGE_TYPES, executors, graph, reads_geometry, writes_files
 
 
 class Kind(StrEnum):
@@ -277,7 +277,7 @@ def rejecting(
     """The tasks of ``plan`` that may reject a candidate before anything of it is created, in
     plan order: each required evaluation (its evaluator's ``check``), and each required stage
     that runs by an executor that asks its program whether it takes a candidate's options
-    (:attr:`~k4opt.problem.stages.Executor.asks`: k4run's dry run) and has an option that one of
+    (:attr:`~k4opt.execution.stages.Executor.asks`: k4run's dry run) and has an option that one of
     ``parameters`` sets. A diagnostic decides nothing of the candidate, so it rejects none."""
     set_options = {
         (sample, destination.stage)

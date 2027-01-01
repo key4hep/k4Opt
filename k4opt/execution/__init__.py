@@ -24,15 +24,50 @@ Typical use::
         with session.evaluate_each([request]) as evaluations:
             for request, outcome in evaluations:
                 print(outcome)
+
+The engine's model (:mod:`~k4opt.execution.spec`, :mod:`~k4opt.execution.stages`,
+:mod:`~k4opt.execution.statistics`, :mod:`~k4opt.execution.tasks`,
+:mod:`~k4opt.execution.results`) imports nothing of the engine, and neither does importing this
+package: the names below are loaded when first asked for, so that what defines a problem and what
+reads its records may use the model.
 """
 
-from k4opt.execution._drive import WAIT, Activity, StageCount, Wait
-from k4opt.execution._measure import RESULT
-from k4opt.execution._preflight import Rejected
-from k4opt.execution._publish import RunOutcome
-from k4opt.execution._session import EvaluationSession, RunRequest
-from k4opt.execution._where import Workers, launched_with
-from k4opt.execution.errors import ProvenanceError, RunError
+from __future__ import annotations
+
+import importlib
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from k4opt.execution._drive import WAIT, Activity, StageCount, Wait
+    from k4opt.execution._measure import RESULT
+    from k4opt.execution._preflight import Rejected
+    from k4opt.execution._publish import RunOutcome
+    from k4opt.execution._session import EvaluationSession, RunRequest
+    from k4opt.execution._where import Workers, launched_with
+    from k4opt.execution.errors import ProvenanceError, RunError
+
+_WHERE = {
+    "WAIT": "_drive",
+    "Activity": "_drive",
+    "StageCount": "_drive",
+    "Wait": "_drive",
+    "RESULT": "_measure",
+    "Rejected": "_preflight",
+    "RunOutcome": "_publish",
+    "EvaluationSession": "_session",
+    "RunRequest": "_session",
+    "Workers": "_where",
+    "launched_with": "_where",
+    "ProvenanceError": "errors",
+    "RunError": "errors",
+}
+
+
+def __getattr__(name: str) -> object:
+    if name not in _WHERE:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return getattr(importlib.import_module(f"{__name__}.{_WHERE[name]}"), name)
+
 
 __all__ = [
     "RESULT",

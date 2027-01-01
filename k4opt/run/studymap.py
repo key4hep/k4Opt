@@ -27,11 +27,11 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from k4opt.execution.stages import executors
+from k4opt.execution.tasks import Kind, Plan, TaskId, judged_plan, reference_task
 from k4opt.plan import Checked, Parameter
 from k4opt.plan.search import SEARCH, Limit, Objective, Search, named
 from k4opt.problem import ProblemSpec, parse_problem
-from k4opt.problem.plan import Kind, Plan, TaskId, judged_plan, reference_task
-from k4opt.problem.stages import executors
 from k4opt.run.problem import Problem
 from k4opt.study.reading import Map
 from k4opt.study.values import Interval

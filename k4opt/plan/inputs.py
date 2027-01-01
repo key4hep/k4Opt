@@ -12,6 +12,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 
+from k4opt.fields import near
 from k4opt.measurement.base import Declared
 from k4opt.measurement.declarations import Events, Input, Metric, Results
 from k4opt.measurement.values import NOWHERE
@@ -19,7 +20,7 @@ from k4opt.plan.parameters import Parameters, Target
 from k4opt.study.errors import Code, Place, StudyError
 from k4opt.study.reading import List, Map, Raw
 from k4opt.study.samples import DEFAULTS, Coordinate, Point, Sample, identity
-from k4opt.study.schema import near, shown
+from k4opt.study.schema import shown
 from k4opt.study.values import NUMBER, UNITS, Interval, Quantity, Value, value_of
 
 SAMPLE = "sample"

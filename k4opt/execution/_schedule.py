@@ -44,7 +44,7 @@ import heapq
 from collections.abc import Hashable, Mapping
 from dataclasses import dataclass, field
 
-from k4opt.problem.plan import Plan, Task, TaskId
+from k4opt.execution.tasks import Plan, Task, TaskId
 from k4opt.record.results import TaskResult, blocked
 
 

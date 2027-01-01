@@ -17,9 +17,9 @@ from k4opt import program
 from k4opt.errors import EvaluationContractError
 from k4opt.execution import _drive, _measure, _work
 from k4opt.execution.errors import EnvironmentLossError, InfrastructureLossError
+from k4opt.execution.results import Status
+from k4opt.execution.tasks import Judging, Kind, stage_task
 from k4opt.problem import Criteria, ProblemSpec, parse_problem
-from k4opt.problem.plan import Judging, Kind, stage_task
-from k4opt.problem.results import Status
 from k4opt.record.results import CandidateRecord
 from tests.support import evaluate as bridge
 from tests.support import simulation

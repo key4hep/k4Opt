@@ -9,6 +9,12 @@ from typing import Any
 
 import pytest
 
+from k4opt.execution.tasks import (
+    GEOMETRY,
+    evaluator_task,
+    stage_task,
+    varied,
+)
 from k4opt.problem import (
     CandidateError,
     GeometryDestination,
@@ -18,12 +24,6 @@ from k4opt.problem import (
     parse_problem,
 )
 from k4opt.problem.candidate import configure, validate_candidate
-from k4opt.problem.plan import (
-    GEOMETRY,
-    evaluator_task,
-    stage_task,
-    varied,
-)
 from tests.support.problems import statistics, two_samples
 
 EVALUATOR = "calo.single_particle_shower"

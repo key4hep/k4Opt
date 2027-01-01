@@ -25,9 +25,9 @@ from k4opt.execution._worker import SessionSpec
 from k4opt.execution.batch import Batch
 from k4opt.execution.batch._backend import BatchBackend
 from k4opt.execution.errors import RunError
+from k4opt.execution.spec import ProblemSpec
+from k4opt.execution.tasks import Kind
 from k4opt.frozen import FrozenMap, Json
-from k4opt.problem.models import ProblemSpec
-from k4opt.problem.plan import Kind
 from k4opt.terminal import duration
 
 type Workers = int | Literal["auto", "inline"] | Batch

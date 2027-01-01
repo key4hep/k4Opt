@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from typing import cast
 
 from k4opt.event_files import EventFile
+from k4opt.execution.spec import SCHEMA_VERSION
+from k4opt.execution.tasks import RESERVED_NAMES, Judging
 from k4opt.frozen import Json
 from k4opt.measurement.declarations import Events
 from k4opt.plan.candidate import Candidate, reference_of, settings_with
@@ -26,8 +28,6 @@ from k4opt.plan.plan import Plan, makes_of
 from k4opt.plan.search import SEARCH, Search, Use
 from k4opt.plan.settings import written
 from k4opt.problem import Criteria, Statistics
-from k4opt.problem.models import SCHEMA_VERSION
-from k4opt.problem.plan import RESERVED_NAMES, Judging
 from k4opt.run.keys import (
     digest,
     events_part,

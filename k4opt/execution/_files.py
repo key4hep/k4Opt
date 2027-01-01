@@ -5,7 +5,7 @@ per version of it, and told apart from a rewritten one by its ``stat``
 (:data:`k4opt.hashing.Stat`).
 
 The files a task makes in its own directory are :class:`Made`: what the record says of each (an
-:class:`~k4opt.problem.results.Artifact`, hashed once, when the task ends: an evaluator's artifact
+:class:`~k4opt.execution.results.Artifact`, hashed once, when the task ends: an evaluator's artifact
 and the output of a stage alike), and the file's ``stat`` when it was made. A file whose stat
 changed is no longer what the record says (:meth:`Made.changed`), so the tasks that read it check it
 before and after they run, and the candidate checks all of them at its end. The files of the
@@ -38,12 +38,12 @@ from k4opt.errors import (
     realpath,
 )
 from k4opt.execution.errors import EnvironmentLossError, InfrastructureLossError
+from k4opt.execution.results import Artifact, EvaluationResult
 from k4opt.frozen import FrozenMap, Json
 from k4opt.hashing import Stat, read_sha256, sha256_of
-from k4opt.problem.results import Artifact, EvaluationResult
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from k4opt.problem.plan import TaskId
+    from k4opt.execution.tasks import TaskId
 
 
 _NOT_THERE = (FileNotFoundError, NotADirectoryError)

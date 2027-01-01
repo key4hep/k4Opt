@@ -14,6 +14,7 @@ import pytest
 import yaml
 
 from k4opt import ConfigError, K4OptError
+from k4opt.execution.spec import essential
 from k4opt.problem import (
     GeometryDestination,
     ProblemConfigError,
@@ -21,7 +22,6 @@ from k4opt.problem import (
     parse_problem,
     read_problem,
 )
-from k4opt.problem.models import essential
 from tests.support.problems import optimization
 
 Write = Callable[..., Path]

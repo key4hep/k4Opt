@@ -1,6 +1,6 @@
 """What the evaluation of a candidate found: the result of each task, and the candidate's status.
 
-Each task of a candidate's plan (:mod:`k4opt.problem.plan`) ends with a :class:`TaskResult`: its
+Each task of a candidate's plan (:mod:`k4opt.execution.tasks`) ends with a :class:`TaskResult`: its
 status, why it did not succeed, what it gives the tasks that read it, the files it made as the
 record names them, how it ran. A task whose needs did not all succeed is ``blocked``
 (:func:`blocked`) and never runs. The candidate's status and message derive from the results of
@@ -22,10 +22,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from k4opt.errors import EvaluationContractError, K4OptError
+from k4opt.execution.results import Artifact, CandidateKey, EvaluationRecord, Measurement, Status
+from k4opt.execution.spec import MetricRef
+from k4opt.execution.tasks import Kind, Plan, Task, TaskId, stage_task
 from k4opt.frozen import FrozenMap, Json, freeze
-from k4opt.problem.models import MetricRef
-from k4opt.problem.plan import Kind, Plan, Task, TaskId, stage_task
-from k4opt.problem.results import Artifact, CandidateKey, EvaluationRecord, Measurement, Status
 
 DONE = "done"
 """The status of a geometry or a stage that is available; an evaluator's is ``valid`` instead."""

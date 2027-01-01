@@ -935,8 +935,8 @@ def scripted(
 def _attempt(number: int) -> Any:
     """The description of attempt ``number`` of a simulation, as the coordinator hands it out."""
     from k4opt.execution._tasks import TaskSpec
-    from k4opt.problem.plan import Task as Planned
-    from k4opt.problem.plan import stage_task
+    from k4opt.execution.tasks import Task as Planned
+    from k4opt.execution.tasks import stage_task
 
     task = Planned(stage_task("simulation", "gamma"), (), "samples/gamma/simulation")
     return TaskSpec("w", task, attempt=f"{number:016x}")
@@ -1445,7 +1445,7 @@ def test_a_limit_takes_precedence_over_an_outcome_only_where_the_outcome_is_no_s
         ProvenanceError,
         ResourceLossError,
     )
-    from k4opt.problem.plan import stage_task
+    from k4opt.execution.tasks import stage_task
 
     lost = ResourceLossError("its job went beyond its memory")
     task = stage_task("simulation", "gamma")
@@ -1520,7 +1520,7 @@ def test_an_outcome_seen_only_after_its_limit_was_said_is_judged_by_the_same_rul
 
     from k4opt.execution._tasks import TaskOutcome
     from k4opt.execution.errors import ResourceLossError
-    from k4opt.problem.plan import stage_task
+    from k4opt.execution.tasks import stage_task
 
     task_id = stage_task("simulation", "gamma")
     lost = ResourceLossError("its job went beyond its memory")

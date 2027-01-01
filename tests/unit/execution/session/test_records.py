@@ -15,9 +15,9 @@ import yaml
 
 from k4opt import program
 from k4opt.execution import EvaluationSession, RunError, _work
+from k4opt.execution.results import Artifact
+from k4opt.execution.tasks import Kind, Task, TaskId
 from k4opt.problem.candidate import configure
-from k4opt.problem.plan import Kind, Task, TaskId
-from k4opt.problem.results import Artifact
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from k4opt.record.results import TaskResult
 from k4opt.record.write import assemble

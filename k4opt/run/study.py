@@ -23,13 +23,13 @@ from k4opt.execution import (
     launched_with,
 )
 from k4opt.execution.batch import LAUNCH_NAME, SCHEDULERS_NAME
+from k4opt.execution.spec import untimed
 from k4opt.hashing import sha256_of
 from k4opt.jsonio import replace, staged_for
 from k4opt.plan import Candidate, Checked, Plan
 from k4opt.plan.check import example_of
 from k4opt.plan.explain import explained_search
 from k4opt.plan.search import Search
-from k4opt.problem.models import untimed
 from k4opt.program import Observation
 from k4opt.revision import origin_of
 from k4opt.run.candidates import Row, rows_of

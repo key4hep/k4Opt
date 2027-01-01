@@ -17,6 +17,17 @@ from typing import Any
 
 from k4opt.ddsim import check_gun_is_not_boosted
 from k4opt.event_files import FILES
+from k4opt.execution.spec import (
+    STAGE_KEYS,
+    EvaluatorSpec,
+    Parameter,
+    Sample,
+    Stage,
+    StageDestination,
+    freeze,
+)
+from k4opt.execution.stages import STAGE_TYPES, default_executor, executors, stage_reads
+from k4opt.execution.tasks import TaskId, stage_task, varied
 from k4opt.frozen import FrozenMap, Json
 from k4opt.problem._fields import (
     _choice,
@@ -29,17 +40,6 @@ from k4opt.problem._fields import (
 )
 from k4opt.problem._scans import Point, points, written_name
 from k4opt.problem.errors import ProblemConfigError
-from k4opt.problem.models import (
-    STAGE_KEYS,
-    EvaluatorSpec,
-    Parameter,
-    Sample,
-    Stage,
-    StageDestination,
-    freeze,
-)
-from k4opt.problem.plan import TaskId, stage_task, varied
-from k4opt.problem.stages import STAGE_TYPES, default_executor, executors, stage_reads
 from k4opt.program import ProgramError
 
 # lowercase, so that no two names differ only in case (run directories are named after them)
@@ -367,7 +367,7 @@ def _check_pipeline(
 
     Every stage an evaluator reads is defined in each sample it measures; a stage that runs has
     the stages it reads; no file stands in for a stage a parameter reaches (it was not made
-    from the candidate, :func:`~k4opt.problem.plan.varied`); every sample is measured by an
+    from the candidate, :func:`~k4opt.execution.tasks.varied`); every sample is measured by an
     evaluator, and every stage of a sample is used, by an evaluator that measures it or by a
     stage that runs.
     """

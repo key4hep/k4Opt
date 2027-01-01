@@ -8,10 +8,10 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from k4opt.execution._schedule import Scheduler
+from k4opt.execution.statistics import counted, seeded
+from k4opt.execution.tasks import Judging, Plan, Task, TaskId
 from k4opt.problem import Criteria, ProblemSpec, Statistics
 from k4opt.problem.config import parse_problem, read_problem
-from k4opt.problem.plan import Judging, Plan, Task, TaskId
-from k4opt.problem.statistics import counted, seeded
 from k4opt.record.results import TaskResult
 
 _BASE: dict[str, object] = {

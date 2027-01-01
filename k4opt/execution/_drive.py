@@ -74,11 +74,11 @@ from k4opt.execution.errors import (
     UnfencedLossError,
     as_loss,
 )
+from k4opt.execution.results import CandidateKey, EvaluationRecord, EvaluationResult, Scalar, Status
+from k4opt.execution.statistics import Statistics
+from k4opt.execution.tasks import ATTEMPTS, Judging, Kind, Task, TaskId
 from k4opt.frozen import FrozenMap, Json
 from k4opt.hashing import Stat
-from k4opt.problem.plan import ATTEMPTS, Judging, Kind, Task, TaskId
-from k4opt.problem.results import CandidateKey, EvaluationRecord, EvaluationResult, Scalar, Status
-from k4opt.problem.statistics import Statistics
 from k4opt.record.results import CandidateRecord, TaskResult
 from k4opt.record.signature import SIGNATURE
 

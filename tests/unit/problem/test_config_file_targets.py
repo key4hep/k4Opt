@@ -9,10 +9,10 @@ from typing import Any
 
 import pytest
 
+from k4opt.execution.spec import FileDestination, StageDestination
+from k4opt.execution.tasks import Kind, judged_plan, rejecting, varied
 from k4opt.problem import ProblemConfigError, parse_problem
 from k4opt.problem.candidate import configure, validate_candidate
-from k4opt.problem.models import FileDestination, StageDestination
-from k4opt.problem.plan import Kind, judged_plan, rejecting, varied
 from k4opt.xmlio import Edit
 from tests.support.problems import statistics, two_samples
 

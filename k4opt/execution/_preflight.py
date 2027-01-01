@@ -26,11 +26,11 @@ from k4opt.execution._measure import check, check_settings
 from k4opt.execution._reconstruction import DryRuns, try_candidate
 from k4opt.execution._stages import check_stages
 from k4opt.execution.errors import InfrastructureLossError, as_loss
+from k4opt.execution.results import EvaluationRequest
+from k4opt.execution.spec import EvaluatorSpec
+from k4opt.execution.tasks import Judging, Kind, Plan, TaskId, evaluations
 from k4opt.frozen import FrozenMap
 from k4opt.problem.candidate import Configuration
-from k4opt.problem.models import EvaluatorSpec
-from k4opt.problem.plan import Judging, Kind, Plan, TaskId, evaluations
-from k4opt.problem.results import EvaluationRequest
 from k4opt.usercode import raised
 
 
@@ -57,7 +57,7 @@ class _Prepared:
     with what the candidate sets (``entries``) and the request its evaluator's ``check`` was
     asked about (``requests``); ``declined`` holds, with its message, each diagnostic whose
     ``check`` rejected the candidate, which is not run. ``judging`` is what it is evaluated for
-    (:class:`~k4opt.problem.plan.Judging`), whose :attr:`plan` says which of its tasks run and
+    (:class:`~k4opt.execution.tasks.Judging`), whose :attr:`plan` says which of its tasks run and
     which are required.
     """
 

@@ -16,10 +16,10 @@ import yaml
 from k4opt.errors import EvaluationContractError
 from k4opt.execution import RESULT, EvaluationSession
 from k4opt.execution._measure import declaration_of
+from k4opt.execution.tasks import Judging
 from k4opt.measurement import Events, Measurement, Results
 from k4opt.problem import Criteria, EvaluatorSpec, Reference, parse_problem
 from k4opt.problem.contract import check_entries
-from k4opt.problem.plan import Judging
 from k4opt.record import CheckedRecord, RecordError
 from tests.support.alone import evaluate_in
 from tests.support.geometry import MINI_COMPACT, MINI_GEO

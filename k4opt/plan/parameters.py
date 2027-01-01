@@ -16,13 +16,14 @@ from typing import Literal, cast, get_args
 from k4opt.ddsim import DdsimError
 from k4opt.ddsim.command import option_args, settable_option
 from k4opt.errors import XmlError
+from k4opt.fields import near
 from k4opt.frozen import Json
 from k4opt.plan.formula import Formula, FormulaError, formula_of
 from k4opt.study.document import ANOTHER_QUESTION, Document
 from k4opt.study.errors import Code, Place, StudyError
 from k4opt.study.reading import List, Map, Raw
 from k4opt.study.samples import BEAM, check_free
-from k4opt.study.schema import near, shown
+from k4opt.study.schema import shown
 from k4opt.study.values import NUMBER, UNITS, Interval, Quantity, Value, value_of
 from k4opt.xmlio import check_file, check_xpath
 

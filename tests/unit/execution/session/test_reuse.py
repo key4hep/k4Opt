@@ -15,8 +15,8 @@ import yaml
 
 from k4opt.execution import EvaluationSession, RunRequest, _baseline, _where
 from k4opt.execution.errors import UnexplainedLossError
+from k4opt.execution.tasks import GEOMETRY
 from k4opt.problem import load_problem
-from k4opt.problem.plan import GEOMETRY
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from tests.support import simulation, stack
 from tests.support.alone import evaluate_in

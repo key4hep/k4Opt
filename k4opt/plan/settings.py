@@ -9,6 +9,7 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Any, get_args, get_origin
 
+from k4opt.fields import near
 from k4opt.measurement.base import Declared
 from k4opt.measurement.declarations import NEEDED, Input, SettingPart
 from k4opt.measurement.values import NOWHERE, Bins, raw_of
@@ -17,7 +18,6 @@ from k4opt.plan.parameters import Parameter, Parameters, Target
 from k4opt.study.errors import Code, Place, StudyError
 from k4opt.study.reading import List, Map, Raw
 from k4opt.study.samples import Coordinate
-from k4opt.study.schema import near
 from k4opt.study.values import NUMBER, UNITS, Interval, Quantity, Value, value_of
 
 

@@ -8,7 +8,8 @@ errors, command group and tests. Imports go one way, which a unit test enforces:
 ```text
 geometry, ddsim, k4run, software     the tools: copies of a detector, programs, the software they run on
 study, measurement, strategy ─ plan  what a study file and its classes say, and what follows from it
-problem ─ record ─ execution         the simulations, reconstructions and measurements of candidates
+execution model ─ problem ─ record   what the tasks of candidates are, and what they did
+execution                            the simulations, reconstructions and measurements of candidates
 run                                  a study from beginning to end, and the commands
 ```
 
@@ -24,9 +25,9 @@ run                                  a study from beginning to end, and the comm
 | `strategy` | Propose the candidates of a search: Optuna, a grid, and the base of one's own. |
 | `evaluation` | Call such a class on EDM4hep events. |
 | `plan` | What a study comes down to: which class on which points, what is changed, which events and what cost (`k4opt explain`). `check` opens the detector and the files, and tries each reconstruction job, before anything runs (`k4opt check`). |
-| `problem` | The tasks of a candidate, as `execution` runs them. |
+| `problem` | The document of a study that `execution` runs: read and checked into the engine's model. |
 | `record` | What a candidate ran and measured (`summary.json`): written, read back and checked. |
-| `execution` | Run the tasks of candidates on workers or as batch jobs, each once. |
+| `execution` | Run the tasks of candidates on workers or as batch jobs, each once. Its model (`spec`, `stages`, `statistics`, `tasks`, `results`, `errors`) uses nothing of the engine, and `problem` and `record` use it. |
 | `run` | Run a study (`k4opt run`): its candidates, the keys of its results, and going on. |
 
 Shared modules at the top level (`errors`, `fields`, `frozen`, `yamlio`, `xmlio`, `jsonio`,

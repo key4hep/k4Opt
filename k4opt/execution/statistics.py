@@ -43,15 +43,14 @@ from __future__ import annotations
 import hashlib
 import json
 import posixpath
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from k4opt import event_files
+from k4opt.execution.errors import ProblemConfigError
+from k4opt.execution.spec import ProblemSpec, Sample, Stage
+from k4opt.execution.stages import executors
 from k4opt.frozen import FrozenMap, thaw
-from k4opt.problem._scans import named
-from k4opt.problem.errors import ProblemConfigError
-from k4opt.problem.models import ProblemSpec, Sample, Stage
-from k4opt.problem.stages import executors
 from k4opt.xrootd import is_url
 
 SEEDS = 2**31 - 1
@@ -267,3 +266,12 @@ def stage_seed(seed: int, sample: Sample, stage: str) -> int:
         ["k4opt.seed", seed, events_of(sample), stage], separators=(",", ":"), sort_keys=True
     )
     return 1 + int.from_bytes(hashlib.sha256(text.encode()).digest()[:8], "big") % SEEDS
+
+
+def named(written: Mapping[str, Sequence[str]]) -> str:
+    """The samples ``written`` in a problem, for a message: ``photons (photons_10gev,
+    photons_20gev), pions``."""
+    return ", ".join(
+        name if tuple(samples) == (name,) else f"{name} ({', '.join(samples)})"
+        for name, samples in written.items()
+    )

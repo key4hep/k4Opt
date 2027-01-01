@@ -47,9 +47,9 @@ from k4opt.execution._measure import load_measurement
 from k4opt.execution._tasks import Observations, SessionContext, TaskSpec
 from k4opt.execution._work import LOG_NAME, execute_task
 from k4opt.execution.errors import InfrastructureLossError, ProvenanceError, RunError
+from k4opt.execution.tasks import Kind, TaskId
 from k4opt.frozen import FrozenMap, Json
 from k4opt.hashing import Known, known, learn
-from k4opt.problem.plan import Kind, TaskId
 from k4opt.revision import code_fingerprint
 from k4opt.software import Software, compared_variables
 from k4opt.terminal import flush_output

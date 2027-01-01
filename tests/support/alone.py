@@ -9,11 +9,11 @@ from typing import Any
 
 from k4opt.errors import CandidateRejected
 from k4opt.execution import Activity, EvaluationSession, Rejected, RunOutcome, RunRequest
+from k4opt.execution.results import Scalar
+from k4opt.execution.tasks import Judging
 from k4opt.frozen import Json
 from k4opt.problem import Statistics
 from k4opt.problem.candidate import parse_candidate, validate_candidate, with_defaults
-from k4opt.problem.plan import Judging
-from k4opt.problem.results import Scalar
 from tests.support.problems import statistics
 
 

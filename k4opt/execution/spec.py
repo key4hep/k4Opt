@@ -17,17 +17,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from k4opt.execution.errors import ProblemConfigError
+from k4opt.execution.stages import executors
+from k4opt.fields import Fields
 from k4opt.frozen import FrozenMap, Json, thaw
 from k4opt.frozen import freeze as _freeze_json
 from k4opt.geometry import Catalog, GeometrySource
 from k4opt.geometry import Parameter as GeometryParameter
-from k4opt.problem._fields import _fail
-from k4opt.problem.errors import ProblemConfigError
-from k4opt.problem.stages import executors
 from k4opt.xmlio import Edit
 from k4opt.yamlio import Source
 
 SCHEMA_VERSION = "k4opt.problem/v1alpha1"
+
+_fail = Fields(ProblemConfigError).fail
 
 type Number = int | float
 
@@ -80,7 +82,7 @@ class GeometryDestination:
 class StageDestination:
     """The option ``option`` of the stage ``stage`` of each of ``samples`` that a parameter sets:
     a key of the particle gun (``energy``) or a ddsim option (``physics.rangecut``), run by an
-    executor that lets a parameter set it (:attr:`~k4opt.problem.stages.Executor.settable`)."""
+    executor that lets a parameter set it (:attr:`~k4opt.execution.stages.Executor.settable`)."""
 
     stage: str
     option: str
@@ -340,7 +342,7 @@ class Stage:
     ``edits`` (what one candidate writes into the files of the directory such a stage runs a private
     copy of, :class:`~k4opt.xmlio.Edit`, in the order of the parameters' destinations), are only a
     candidate's stage's (:func:`~k4opt.problem.candidate.configure`, from a study's
-    :class:`~k4opt.problem.statistics.Statistics`), never the problem's. A generation given as a
+    :class:`~k4opt.execution.statistics.Statistics`), never the problem's. A generation given as a
     ``file`` (a path; a relative one is read from the problem file's directory) is not run: the file
     is its output. Which executors and options are valid is checked by
     :func:`k4opt.problem.parse_problem`. ``timeout`` is how many seconds a stage that runs may take
@@ -375,7 +377,7 @@ class Stage:
 
     @property
     def is_source(self) -> bool:
-        """Whether it is made from files alone (:attr:`~k4opt.problem.stages.Executor.source`)."""
+        """Whether it is made from files alone (:attr:`~k4opt.execution.stages.Executor.source`)."""
         return self.executor is not None and executors(self.type)[self.executor].source
 
     def to_dict(self) -> dict[str, object]:

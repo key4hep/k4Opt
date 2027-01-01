@@ -127,7 +127,7 @@ from k4opt.execution.errors import (
     RunError,
     UnfencedLossError,
 )
-from k4opt.problem.plan import ATTEMPTS, TaskId
+from k4opt.execution.tasks import ATTEMPTS, TaskId
 from k4opt.software.recipe import LOG_UNWRITABLE, RECIPE_FAILED, launcher
 
 _PROBE_TIMEOUT = 600.0  # seconds the recipe and the session's setup may take, checked once

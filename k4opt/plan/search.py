@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 
+from k4opt.fields import near
 from k4opt.plan.classes import strategy_class
 from k4opt.plan.inputs import Output, Run, select, some
 from k4opt.plan.parameters import Domain, Parameter, Parameters
@@ -17,7 +18,7 @@ from k4opt.strategy import Strategy
 from k4opt.study.errors import Code, Place, StudyError
 from k4opt.study.reading import List, Map, Raw
 from k4opt.study.samples import DEFAULTS, Point
-from k4opt.study.schema import near, shown
+from k4opt.study.schema import shown
 from k4opt.study.values import NUMBER, Interval, Quantity, Value, limit
 
 STRATEGIES = ("optuna", "grid")

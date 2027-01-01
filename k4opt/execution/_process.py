@@ -38,8 +38,8 @@ from k4opt.execution._tasks import Observations, TaskOutcome, TaskSpec, Workspac
 from k4opt.execution._work import LOG_NAME
 from k4opt.execution._worker import Failure, RefusedError, SessionSpec
 from k4opt.execution.errors import InfrastructureLossError, UnexplainedLossError
-from k4opt.problem.plan import Kind
-from k4opt.problem.results import EvaluationResult, Status
+from k4opt.execution.results import EvaluationResult, Status
+from k4opt.execution.tasks import Kind
 from k4opt.program import crashed, handed_on
 from k4opt.terminal import duration
 

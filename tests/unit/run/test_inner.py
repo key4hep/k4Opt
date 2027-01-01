@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from k4opt.problem.plan import ATTEMPTS
+from k4opt.execution.tasks import ATTEMPTS
 from k4opt.run.results import read_results
 from tests.support import stack
 from tests.unit.run.conftest import HEAD, RADIUS, command, edit

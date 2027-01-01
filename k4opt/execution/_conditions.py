@@ -21,12 +21,12 @@ from k4opt.ddsim import (
     FILE_OPTIONS,
 )
 from k4opt.event_files import EventFile
-from k4opt.frozen import Json
-from k4opt.problem.models import ProblemSpec, Stage
-from k4opt.problem.stages import (
+from k4opt.execution.spec import ProblemSpec, Stage
+from k4opt.execution.stages import (
     executors,
     stage_reads,
 )
+from k4opt.frozen import Json
 from k4opt.program import Observation, locate
 
 _VARIABLE = re.compile(
@@ -198,7 +198,7 @@ class StageContext:
         }
 
     def leaves(self) -> set[str]:
-        """The stages made from files alone (:attr:`~k4opt.problem.models.Stage.is_source`)."""
+        """The stages made from files alone (:attr:`~k4opt.execution.spec.Stage.is_source`)."""
         return {name for name, stage in self.stages.items() if stage.is_source}
 
     def read_from(self, name: str) -> list[tuple[int, int, int]]:

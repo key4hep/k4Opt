@@ -15,8 +15,8 @@ import yaml
 from k4opt import program
 from k4opt.event_files import EventFile
 from k4opt.execution import EvaluationSession, RunError, RunOutcome
+from k4opt.execution.tasks import Judging, Kind, TaskId
 from k4opt.problem import Criteria
-from k4opt.problem.plan import Judging, Kind, TaskId
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from tests.support import simulation, stack
 from tests.support.alone import evaluate_in

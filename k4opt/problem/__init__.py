@@ -29,10 +29,7 @@ Candidates of a problem are evaluated by :class:`k4opt.execution.EvaluationSessi
 their records say is read back by :mod:`k4opt.record`.
 """
 
-from k4opt.problem._scans import scanned, settings_of
-from k4opt.problem.config import load_problem, parse_problem, read_problem, resolve_problem
-from k4opt.problem.errors import CandidateError, ProblemConfigError
-from k4opt.problem.models import (
+from k4opt.execution.spec import (
     SCHEMA_VERSION,
     Criteria,
     Destination,
@@ -49,8 +46,11 @@ from k4opt.problem.models import (
     Stage,
     StageDestination,
 )
-from k4opt.problem.stages import default_executor
-from k4opt.problem.statistics import Statistics, events_of
+from k4opt.execution.stages import default_executor
+from k4opt.execution.statistics import Statistics, events_of
+from k4opt.problem._scans import scanned, settings_of
+from k4opt.problem.config import load_problem, parse_problem, read_problem, resolve_problem
+from k4opt.problem.errors import CandidateError, ProblemConfigError
 
 __all__ = [
     "SCHEMA_VERSION",

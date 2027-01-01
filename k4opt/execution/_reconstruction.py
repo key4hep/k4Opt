@@ -23,10 +23,10 @@ from k4opt.errors import EvaluationContractError, EvaluationFailed, exists, is_d
 from k4opt.execution._conditions import StageContext, StageOutcome, _variable_names
 from k4opt.execution._files import inspected
 from k4opt.execution.errors import InfrastructureLossError, RunError
+from k4opt.execution.spec import FileDestination, ProblemSpec, Stage, StageDestination
+from k4opt.execution.statistics import probing, realize
 from k4opt.frozen import Json, thaw
 from k4opt.hashing import readable_identity
-from k4opt.problem.models import FileDestination, ProblemSpec, Stage, StageDestination
-from k4opt.problem.statistics import probing, realize
 from k4opt.xrootd import Place
 
 

@@ -25,20 +25,17 @@ from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple, cast
 
 from k4opt.errors import EvaluationContractError
-from k4opt.frozen import same_json, thaw
-from k4opt.geometry import parse_reference
-from k4opt.problem.candidate import Configuration, configure, validate_candidate
-from k4opt.problem.config import criteria_of
-from k4opt.problem.contract import check_bindings, check_entries, check_result
-from k4opt.problem.errors import CandidateError, ProblemConfigError
-from k4opt.problem.models import (
+from k4opt.execution.results import OUTPUT_NAME, Artifact, Declaration, Measurement, Scalar, Status
+from k4opt.execution.spec import (
     Criteria,
     ProblemSpec,
     Stage,
     canonical_reference,
     essential,
 )
-from k4opt.problem.plan import (
+from k4opt.execution.stages import counts_events, executors, stage_output
+from k4opt.execution.statistics import Statistics, check_statistics
+from k4opt.execution.tasks import (
     ATTEMPT_ID,
     ATTEMPTS,
     GEOMETRY,
@@ -51,9 +48,12 @@ from k4opt.problem.plan import (
     judged_plan,
     stage_task,
 )
-from k4opt.problem.results import OUTPUT_NAME, Artifact, Declaration, Measurement, Scalar, Status
-from k4opt.problem.stages import counts_events, executors, stage_output
-from k4opt.problem.statistics import Statistics, check_statistics
+from k4opt.frozen import same_json, thaw
+from k4opt.geometry import parse_reference
+from k4opt.problem.candidate import Configuration, configure, validate_candidate
+from k4opt.problem.config import criteria_of
+from k4opt.problem.contract import check_bindings, check_entries, check_result
+from k4opt.problem.errors import CandidateError, ProblemConfigError
 from k4opt.record.errors import RecordError
 from k4opt.record.results import (
     DECLINED,
@@ -253,7 +253,7 @@ def _check_candidate(spec: ProblemSpec, record: Mapping[str, object]) -> Configu
     """The record's candidate is one of the problem's, and its ``candidate_key`` is that
     candidate's, as a live evaluation validates and keys it; its configuration, as a live
     evaluation makes it with the statistics the record says (each stage's events and seed
-    derived from them, :func:`~k4opt.problem.statistics.stage_seed`)."""
+    derived from them, :func:`~k4opt.execution.statistics.stage_seed`)."""
     statistics = statistics_of(record)
     try:
         check_statistics(spec, statistics)
@@ -321,7 +321,7 @@ def _is_attempt(directory: str) -> bool:
 
 def _own(directory: str | None, attempt: object, where: str) -> str | None:
     """The own directory of a task of a record whose directory is ``directory``, from the
-    ``attempt`` it ran as (:func:`~k4opt.problem.plan.attempt_directory`), where its files must
+    ``attempt`` it ran as (:func:`~k4opt.execution.tasks.attempt_directory`), where its files must
     be; a record made before tasks ran in attempts names none, and the task's directory is its
     own."""
     if attempt is not None and directory is None:

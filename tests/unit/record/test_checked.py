@@ -18,9 +18,9 @@ import pytest
 import yaml
 
 from k4opt.execution import EvaluationSession
+from k4opt.execution.results import Measurement
+from k4opt.execution.tasks import Judging, Kind, evaluator_task, stage_task
 from k4opt.problem import Criteria, parse_problem
-from k4opt.problem.plan import Judging, Kind, evaluator_task, stage_task
-from k4opt.problem.results import Measurement
 from k4opt.record import CheckedRecord, PeakMemory, RecordedTask, RecordError
 from k4opt.record.results import check_recorded
 from tests.support.alone import evaluate_in

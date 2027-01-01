@@ -7,7 +7,7 @@ what the value goes to there: ``geometry`` to attributes of the geometry, a stag
 (``simulation``) to options of that stage or to values in its files (``{file, xpath}``: an XML file
 of the directory the stage runs a private copy of), ``evaluators`` to settings of evaluator
 bindings, each one target or a list of them. Each is read into one destination
-(:data:`~k4opt.problem.models.Destination`), whichever form the document writes it in. The second
+(:data:`~k4opt.execution.spec.Destination`), whichever form the document writes it in. The second
 phase, once the samples and evaluators are known, resolves each destination against them (the
 samples a stage target leaves to the problem, the stage and evaluator binding each names, an
 executor that lets a parameter set a value in its files),
@@ -27,6 +27,20 @@ from dataclasses import dataclass, replace
 from typing import Any, cast
 
 from k4opt.errors import XmlError
+from k4opt.execution.spec import (
+    STAGE_KEYS,
+    Destination,
+    EvaluatorSpec,
+    FileDestination,
+    GeometryDestination,
+    Number,
+    Parameter,
+    ParameterKind,
+    Sample,
+    SettingDestination,
+    StageDestination,
+)
+from k4opt.execution.stages import STAGE_TYPES, executors
 from k4opt.geometry import InvalidTargetError, parse_reference
 from k4opt.problem._fields import (
     _choice,
@@ -44,20 +58,6 @@ from k4opt.problem._samples import _Place
 from k4opt.problem._scans import expanded, written_name
 from k4opt.problem.candidate import EXPRESSION_UNITS, validate_value
 from k4opt.problem.errors import CandidateError
-from k4opt.problem.models import (
-    STAGE_KEYS,
-    Destination,
-    EvaluatorSpec,
-    FileDestination,
-    GeometryDestination,
-    Number,
-    Parameter,
-    ParameterKind,
-    Sample,
-    SettingDestination,
-    StageDestination,
-)
-from k4opt.problem.stages import STAGE_TYPES, executors
 from k4opt.program import ProgramError, Settable
 from k4opt.xmlio import check_file, check_text, check_xpath
 
@@ -442,7 +442,7 @@ def _file(
 ) -> FileDestination:
     """A value in a file of a stage, with its samples: those it lists, or the problem's only one.
     Each must run the stage by an executor that lets a parameter set a value in its files
-    (:attr:`~k4opt.problem.stages.Executor.editable`), and the parameter's values must be
+    (:attr:`~k4opt.execution.stages.Executor.editable`), and the parameter's values must be
     writable there as text (:func:`_check_text_value`). Whether the file holds the value is the
     session's to find, which has the directory."""
     form = f"{{file: {draft.file}, xpath: ..., samples: [...]}}"

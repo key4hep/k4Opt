@@ -33,11 +33,7 @@ from k4opt.execution._measure import (
 from k4opt.execution._stages import Resolved, check_stages, resolve_edits, stage_cpus
 from k4opt.execution._tasks import Measuring, SessionContext
 from k4opt.execution.errors import RunError
-from k4opt.frozen import FrozenMap, Json, freeze
-from k4opt.geometry import Catalog, GeometrySource
-from k4opt.measurement import Measurement
-from k4opt.problem.contract import check_bindings, check_entries
-from k4opt.problem.models import (
+from k4opt.execution.spec import (
     EvaluatorSpec,
     FileDestination,
     Parameter,
@@ -45,7 +41,7 @@ from k4opt.problem.models import (
     SettingDestination,
     canonical_reference,
 )
-from k4opt.problem.plan import (
+from k4opt.execution.tasks import (
     Judging,
     Kind,
     Plan,
@@ -57,6 +53,10 @@ from k4opt.problem.plan import (
     rejecting,
     stage_task,
 )
+from k4opt.frozen import FrozenMap, Json, freeze
+from k4opt.geometry import Catalog, GeometrySource
+from k4opt.measurement import Measurement
+from k4opt.problem.contract import check_bindings, check_entries
 from k4opt.usercode import class_name, source_of
 from k4opt.workspace import check_belongs
 
@@ -173,7 +173,7 @@ def _unused_constants(spec: ProblemSpec, catalog: Catalog | None) -> tuple[str, 
 class _Binding:
     """What holds for every candidate: the implementations bound to the problem, the stages of
     each sample they read and the tasks of a candidate, for each judging the session evaluates
-    for (``plans``: the problem's own first, :class:`~k4opt.problem.plan.Judging`): the same
+    for (``plans``: the problem's own first, :class:`~k4opt.execution.tasks.Judging`): the same
     tasks, but for which of them are required and whether diagnostics run."""
 
     contexts: Mapping[str, StageContext]  # by sample
@@ -352,7 +352,7 @@ def task_cpus(contexts: Mapping[str, StageContext], task: Task) -> int:
 
 def _implementations(binding: _Binding) -> dict[str, Mapping[str, Json]]:
     """What a record says of the implementation of each binding, by binding in problem order:
-    what its class declares (:meth:`~k4opt.problem.results.Declaration.to_dict`), which class
+    what its class declares (:meth:`~k4opt.execution.results.Declaration.to_dict`), which class
     (``class``) and the identity of its source. Two bindings of one class say the same."""
     taken: dict[str, Mapping[str, Json]] = {}
     for bound in binding.evaluators:

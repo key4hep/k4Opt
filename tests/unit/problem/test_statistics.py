@@ -13,16 +13,16 @@ from typing import Any
 
 import pytest
 
-from k4opt.frozen import thaw
-from k4opt.problem import ProblemConfigError, Statistics, parse_problem
-from k4opt.problem.candidate import configure, validate_candidate
-from k4opt.problem.models import Sample, Stage
-from k4opt.problem.statistics import (
+from k4opt.execution.spec import Sample, Stage
+from k4opt.execution.statistics import (
     SEEDS,
     check_statistics,
     probing,
     stage_seed,
 )
+from k4opt.frozen import thaw
+from k4opt.problem import ProblemConfigError, Statistics, parse_problem
+from k4opt.problem.candidate import configure, validate_candidate
 from tests.support.problems import GAMMA, PION, document, two_samples
 
 REPOSITORY = Path(__file__).resolve().parents[3]
@@ -134,8 +134,8 @@ def test_a_seed_is_the_same_in_every_process_and_lies_where_every_program_takes_
     assert len(set(seeds)) == len(seeds)
     assert all(1 <= seed <= SEEDS for seed in seeds)  # never 0, within 31 bits
     code = (
-        "import json, sys; from k4opt.problem.models import Sample, Stage; "
-        "from k4opt.problem.statistics import stage_seed; "
+        "import json, sys; from k4opt.execution.spec import Sample, Stage; "
+        "from k4opt.execution.statistics import stage_seed; "
         "gun = Stage('generation', 'gun', options=json.loads(sys.argv[1])); "
         "print(stage_seed(42, Sample('any', {'generation': gun}), 'simulation'))"
     )

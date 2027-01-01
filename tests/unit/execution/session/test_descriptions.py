@@ -182,8 +182,10 @@ def test_a_record_reads_back_without_any_optimizer(
         "summary = json.loads(open(sys.argv[1]).read())\n"
         "spec = parse_problem(summary['problem']['definition'])\n"
         "print(CheckedRecord.from_summary(spec, summary).status)\n"
-        "# nor anything that executes candidates\n"
-        "assert not [name for name in sys.modules if name.startswith('k4opt.execution')]\n"
+        "# nor anything that executes candidates: of execution only its model\n"
+        "model = ('errors', 'results', 'spec', 'stages', 'statistics', 'tasks')\n"
+        "engine = [n for n in sys.modules if n.startswith('k4opt.execution.')]\n"
+        "assert engine and not [n for n in engine if n.split('.')[2] not in model]\n"
     )
     done = subprocess.run(
         [sys.executable, "-c", script, str(outcome.summary_path)],

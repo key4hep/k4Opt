@@ -10,6 +10,13 @@ from graphlib import CycleError
 from pathlib import Path
 from typing import Any
 
+from k4opt.execution.spec import (
+    EvaluatorSpec,
+    Reference,
+    freeze,
+)
+from k4opt.execution.stages import STAGE_TYPES
+from k4opt.execution.tasks import RESERVED_NAMES, evaluations
 from k4opt.frozen import Json
 from k4opt.problem._fields import (
     _choice,
@@ -21,13 +28,6 @@ from k4opt.problem._fields import (
     _text,
 )
 from k4opt.problem._scans import check_sample, expanded
-from k4opt.problem.models import (
-    EvaluatorSpec,
-    Reference,
-    freeze,
-)
-from k4opt.problem.plan import RESERVED_NAMES, evaluations
-from k4opt.problem.stages import STAGE_TYPES
 from k4opt.workspace import check_reference
 
 _EVALUATOR_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")

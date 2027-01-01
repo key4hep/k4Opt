@@ -2,7 +2,7 @@
 record.
 
 A session checks each binding of the problem against the
-:class:`~k4opt.problem.results.Declaration` of the implementation it is given, once
+:class:`~k4opt.execution.results.Declaration` of the implementation it is given, once
 (:func:`check_entries`, :func:`check_bindings`), and each result of an evaluation as it comes
 (:func:`check_result`: its measurements, :func:`check_measurements`, and its artifacts,
 :func:`check_artifacts`). Reading a record back checks the declarations and results the record
@@ -19,9 +19,9 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 
 from k4opt.errors import K4OptError
-from k4opt.problem.models import ProblemSpec
-from k4opt.problem.plan import TaskId
-from k4opt.problem.results import Declaration, Measurement, Status
+from k4opt.execution.results import Declaration, Measurement, Status
+from k4opt.execution.spec import ProblemSpec
+from k4opt.execution.tasks import TaskId
 
 
 def check_entries(

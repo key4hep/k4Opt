@@ -40,8 +40,8 @@ from k4opt.execution._attempts import (
 from k4opt.execution._tasks import GeometryWork, Observations, TaskOutcome, TaskSpec
 from k4opt.execution._worker import RemoteTraceback, TaskError
 from k4opt.execution.errors import InfrastructureLossError, LostError, UnfencedLossError
-from k4opt.frozen import FrozenMap, same_json
-from k4opt.problem.plan import (
+from k4opt.execution.results import Artifact, EvaluationResult, Measurement, Status
+from k4opt.execution.tasks import (
     ATTEMPT_ID,
     GEOMETRY,
     Kind,
@@ -50,7 +50,7 @@ from k4opt.problem.plan import (
     TaskId,
     attempt_directory,
 )
-from k4opt.problem.results import Artifact, EvaluationResult, Measurement, Status
+from k4opt.frozen import FrozenMap, same_json
 from k4opt.record.results import PeakMemory
 
 STAGE = TaskId(Kind.STAGE, "simulation", "gamma")
@@ -201,7 +201,7 @@ def test_reading_an_outcome_imports_no_module_not_even_one_of_k4opt() -> None:
         "from k4opt.execution._attempts import decode\n"
         "from k4opt.execution._worker import TaskError\n"
         "from k4opt.execution._tasks import TaskSpec\n"
-        "from k4opt.problem.plan import GEOMETRY, Kind, Task, TaskId\n"
+        "from k4opt.execution.tasks import GEOMETRY, Kind, Task, TaskId\n"
         "stage = Task(TaskId(Kind.STAGE, 'simulation', 'gamma'), (GEOMETRY,), sys.argv[2])\n"
         "STAGE_SPEC = TaskSpec(sys.argv[3], stage, attempt=sys.argv[4])\n"
         "held = json.loads(sys.argv[1])\n"

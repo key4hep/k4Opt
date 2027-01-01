@@ -21,6 +21,17 @@ from typing import Any
 
 from k4opt import ddsim, event_files, k4run
 from k4opt.errors import ConfigError
+from k4opt.execution.spec import (
+    SCHEMA_VERSION,
+    Criteria,
+    GeometryChange,
+    Number,
+    Parameter,
+    ProblemSpec,
+    ResolvedProblem,
+    Sample,
+    canonical_reference,
+)
 from k4opt.geometry import (
     AmbiguousTargetError,
     Catalog,
@@ -46,17 +57,6 @@ from k4opt.problem._parameters import _destinations, _parameters
 from k4opt.problem._samples import _check_options, _check_pipeline, _samples, _shared_stages
 from k4opt.problem.candidate import EXPRESSION_UNITS, expression
 from k4opt.problem.errors import ProblemConfigError
-from k4opt.problem.models import (
-    SCHEMA_VERSION,
-    Criteria,
-    GeometryChange,
-    Number,
-    Parameter,
-    ProblemSpec,
-    ResolvedProblem,
-    Sample,
-    canonical_reference,
-)
 from k4opt.workspace import check_reference, find_root
 from k4opt.xrootd import is_url
 from k4opt.yamlio import Source, read

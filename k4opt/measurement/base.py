@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, ClassVar, NoReturn, get_args, get_origin
 
+from k4opt.fields import near
 from k4opt.measurement.declarations import (
     MADE,
     NEEDED,
@@ -27,7 +28,6 @@ from k4opt.measurement.declarations import (
 from k4opt.measurement.errors import InconclusiveError, InvalidError
 from k4opt.measurement.values import NOWHERE, Sample, Value, raw_of, reading
 from k4opt.study.errors import StudyError
-from k4opt.study.schema import near
 
 if TYPE_CHECKING:
     import numpy as np

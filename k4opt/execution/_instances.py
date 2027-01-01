@@ -10,9 +10,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from k4opt.execution.results import Declaration
+from k4opt.execution.spec import EvaluatorSpec
 from k4opt.measurement import Measurement
-from k4opt.problem.models import EvaluatorSpec
-from k4opt.problem.results import Declaration
 
 
 @dataclass(frozen=True, slots=True)

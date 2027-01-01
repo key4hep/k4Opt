@@ -19,7 +19,7 @@ from typing import Any, overload
 
 from k4opt.errors import EvaluationFailed, FileUnread, ReaderUnavailable
 from k4opt.event_files import podio_type, type_name
-from k4opt.study.schema import near
+from k4opt.fields import near
 
 
 def _frames(path: Path) -> Any:

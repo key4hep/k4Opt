@@ -17,6 +17,7 @@ from k4opt.ddsim import DdsimError
 from k4opt.errors import EvaluationContractError
 from k4opt.execution import _stages as stages_module
 from k4opt.execution import _work
+from k4opt.execution import stages as catalog
 from k4opt.execution._conditions import StageContext, StageOutcome
 from k4opt.execution._stages import (
     check_stages,
@@ -25,13 +26,12 @@ from k4opt.execution._stages import (
     run_stage,
 )
 from k4opt.execution.errors import InfrastructureLossError
+from k4opt.execution.results import Status
+from k4opt.execution.stages import plan_stages
+from k4opt.execution.statistics import realize, stage_seed
+from k4opt.execution.tasks import GEOMETRY, Kind, Task, TaskId, plan_tasks, stage_task
 from k4opt.frozen import thaw
 from k4opt.problem import EvaluatorSpec, ProblemSpec, Sample, Stage, parse_problem
-from k4opt.problem import stages as catalog
-from k4opt.problem.plan import GEOMETRY, Kind, Task, TaskId, plan_tasks, stage_task
-from k4opt.problem.results import Status
-from k4opt.problem.stages import plan_stages
-from k4opt.problem.statistics import realize, stage_seed
 from k4opt.record.results import CandidateRecord, TaskResult
 from tests.support import simulation
 from tests.support.common import accepted
@@ -894,9 +894,9 @@ def test_what_a_task_reads_is_looked_at_once_missing_or_changed(
     # read (supplied, which no task made) that are not there are named missing, never changed
     from k4opt.execution._files import Made, Tree
     from k4opt.execution._tasks import Observations, TaskSpec
-    from k4opt.problem.plan import Task as Planned
-    from k4opt.problem.plan import stage_task
-    from k4opt.problem.results import Artifact
+    from k4opt.execution.results import Artifact
+    from k4opt.execution.tasks import Task as Planned
+    from k4opt.execution.tasks import stage_task
 
     run = tmp_path / "run"
     (run / "geometry").mkdir(parents=True)
@@ -938,9 +938,9 @@ def test_a_file_that_goes_while_an_evaluation_reads_it_is_no_verdict(tmp_path: P
     from k4opt.errors import FileUnread
     from k4opt.execution._files import unless_read_lost
     from k4opt.execution._tasks import Observations, TaskSpec
-    from k4opt.problem.plan import Task as Planned
-    from k4opt.problem.plan import evaluator_task
-    from k4opt.problem.results import Artifact, RoleInput
+    from k4opt.execution.results import Artifact, RoleInput
+    from k4opt.execution.tasks import Task as Planned
+    from k4opt.execution.tasks import evaluator_task
 
     gone = tmp_path / "events.root"
     with pytest.raises(InfrastructureLossError, match="not there where it was read"):

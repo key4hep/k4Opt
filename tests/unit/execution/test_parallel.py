@@ -60,9 +60,9 @@ from k4opt.execution.errors import (
     UnexplainedLossError,
     UnfencedLossError,
 )
+from k4opt.execution.tasks import GEOMETRY, Judging, Task, stage_task
 from k4opt.frozen import FrozenMap
 from k4opt.problem import CandidateError, Criteria, Statistics, load_problem
-from k4opt.problem.plan import GEOMETRY, Judging, Task, stage_task
 from k4opt.program import Observation
 from k4opt.record import SUMMARY_NAME, CheckedRecord
 from k4opt.record.results import DONE, TaskResult

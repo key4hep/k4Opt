@@ -14,7 +14,7 @@ import pytest
 
 from k4opt import event_files, hashing, xrootd
 from k4opt.event_files import EventFile, EventFilesError, copy_events, find, listed, parts
-from k4opt.problem.stages import executors
+from k4opt.execution.stages import executors
 from k4opt.program import ProgramError
 from tests.support import stack
 

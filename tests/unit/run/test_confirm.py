@@ -12,7 +12,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from k4opt.problem.plan import ATTEMPTS
+from k4opt.execution.tasks import ATTEMPTS
 from k4opt.run.results import read_results
 from k4opt.run.search import to_confirm
 from tests.unit.run.conftest import HEAD, command, edit

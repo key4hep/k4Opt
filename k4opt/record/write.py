@@ -16,12 +16,12 @@ from typing import Any, cast
 
 from k4opt import __version__
 from k4opt.errors import realpath
+from k4opt.execution.results import Artifact, Scalar
+from k4opt.execution.spec import EvaluatorSpec, ProblemSpec, Stage
+from k4opt.execution.statistics import Statistics
+from k4opt.execution.tasks import GEOMETRY, Judging, Kind, Task, attempt_directory, evaluations
 from k4opt.frozen import Json, thaw
 from k4opt.problem.candidate import Configuration
-from k4opt.problem.models import EvaluatorSpec, ProblemSpec, Stage
-from k4opt.problem.plan import GEOMETRY, Judging, Kind, Task, attempt_directory, evaluations
-from k4opt.problem.results import Artifact, Scalar
-from k4opt.problem.statistics import Statistics
 from k4opt.record.read import SUMMARY_SCHEMA, _measurement, _within
 from k4opt.record.results import DONE, CandidateRecord, TaskResult
 from k4opt.software import Software
@@ -205,7 +205,7 @@ def assemble(
     derives from, :func:`k4opt.problem.candidate.configure`); what it is evaluated for
     (``judging``, the problem's own by default) decides which tasks are required, as the plan was
     made for its criteria, and whether the problem's other evaluations ran as diagnostics
-    (:func:`~k4opt.problem.plan.judged_plan`). The record holds both (``criteria``,
+    (:func:`~k4opt.execution.tasks.judged_plan`). The record holds both (``criteria``,
     ``diagnosed``), so that it is read back without knowing what it was evaluated for.
     ``identified`` holds the identity of each file the evaluators read beyond the stages, by where
     it is named (``evaluators.<binding>.settings.<name>``), as the session identified it; each

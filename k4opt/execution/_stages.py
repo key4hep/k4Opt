@@ -1,7 +1,7 @@
 """Internal: how the pipeline stages of a sample run, each at most once per candidate.
 
 What each stage type is (the stages it reads, its executors, its outputs) is
-:mod:`k4opt.problem.stages`; how one runs is here, one runner by stage type (``_RUNNERS``). The
+:mod:`k4opt.execution.stages`; how one runs is here, one runner by stage type (``_RUNNERS``). The
 framework makes the stage an evaluator reads of each sample it measures, and the stages it
 depends on, available and hands the evaluator the files of all of them as
 ``request.inputs[stage]``. However many evaluators read a stage of a sample, it runs once. An
@@ -18,7 +18,7 @@ evaluator therefore never builds a command, starts a tool or handles that tool's
   simulation, from a copy of the job's directory (:mod:`k4opt.execution._reconstruction`, with
   the job's dry runs).
 
-Each stage of a candidate is one task (:mod:`k4opt.problem.plan`), whose work
+Each stage of a candidate is one task (:mod:`k4opt.execution.tasks`), whose work
 :func:`make_stage` does in the task's own directory: a stage that fails blocks only the tasks
 that read it. Each stage has named outputs (``events``); ``request.inputs[stage]`` is the main
 one. The stages of a sample take their conditions from its
@@ -56,15 +56,15 @@ from k4opt.execution._reconstruction import (
     _job_files,
     _run_reconstruction,
 )
-from k4opt.frozen import Json
-from k4opt.hashing import file_identity, readable_identity
-from k4opt.problem.models import FileDestination, Parameter, Stage
-from k4opt.problem.stages import (
+from k4opt.execution.spec import FileDestination, Parameter, Stage
+from k4opt.execution.stages import (
     graph,
     plan_stages,
     stage_output,
     stage_type,
 )
+from k4opt.frozen import Json
+from k4opt.hashing import file_identity, readable_identity
 from k4opt.xmlio import Location, identity, parse
 from k4opt.xmlio import locate as locate_value
 from k4opt.xrootd import Place

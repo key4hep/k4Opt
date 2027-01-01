@@ -11,9 +11,9 @@ import pytest
 import yaml
 
 from k4opt.execution import RunOutcome
+from k4opt.execution.tasks import Judging
 from k4opt.geometry import GeometrySource
 from k4opt.problem import Criteria
-from k4opt.problem.plan import Judging
 from tests.support import simulation
 from tests.support.alone import evaluate_alone
 from tests.support.geometry import MINI_COMPACT, MINI_GEO

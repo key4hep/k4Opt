@@ -6,13 +6,7 @@ from __future__ import annotations
 import pytest
 
 from k4opt.errors import EvaluationContractError
-from k4opt.problem import (
-    EvaluatorSpec,
-    Reference,
-    Sample,
-    Stage,
-)
-from k4opt.problem.plan import (
+from k4opt.execution.tasks import (
     GEOMETRY,
     Kind,
     Plan,
@@ -21,6 +15,12 @@ from k4opt.problem.plan import (
     evaluator_task,
     plan_tasks,
     stage_task,
+)
+from k4opt.problem import (
+    EvaluatorSpec,
+    Reference,
+    Sample,
+    Stage,
 )
 
 GUN = Stage("generation", executor="gun", options={"particle": "gamma"})

@@ -35,18 +35,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from k4opt.execution._conditions import StageContext
-from k4opt.frozen import FrozenMap, Json
-from k4opt.geometry import Catalog, GeometrySource, Override
-from k4opt.hashing import Stat
-from k4opt.problem.models import EvaluatorSpec, ProblemSpec, Stage
-from k4opt.problem.plan import Task, TaskId, attempt_directory
-from k4opt.problem.results import (
+from k4opt.execution.results import (
     Artifact,
     Declaration,
     EvaluationRequest,
     EvaluationResult,
     RoleInput,
 )
+from k4opt.execution.spec import EvaluatorSpec, ProblemSpec, Stage
+from k4opt.execution.tasks import Task, TaskId, attempt_directory
+from k4opt.frozen import FrozenMap, Json
+from k4opt.geometry import Catalog, GeometrySource, Override
+from k4opt.hashing import Stat
 from k4opt.program import Observation
 from k4opt.record.results import PeakMemory
 from k4opt.software import Local

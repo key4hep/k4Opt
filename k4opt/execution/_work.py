@@ -52,13 +52,13 @@ from k4opt.execution.errors import (
     UnfencedLossError,
     as_loss,
 )
+from k4opt.execution.results import Artifact, EvaluationRequest, EvaluationResult, RoleInput, Status
+from k4opt.execution.stages import stage_output
+from k4opt.execution.tasks import GEOMETRY, Kind, TaskId
 from k4opt.frozen import Json, thaw
 from k4opt.geometry import GeometryError, GeometryIOError, GeometrySource, ResolvedOverride
 from k4opt.hashing import Stat
 from k4opt.problem.contract import check_result
-from k4opt.problem.plan import GEOMETRY, Kind, TaskId
-from k4opt.problem.results import Artifact, EvaluationRequest, EvaluationResult, RoleInput, Status
-from k4opt.problem.stages import stage_output
 from k4opt.program import crashed
 from k4opt.program import ended as how_ended
 from k4opt.record.results import DONE, PeakMemory, declined

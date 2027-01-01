@@ -4,8 +4,17 @@ from __future__ import annotations
 
 from typing import ClassVar
 
-from k4opt.errors import K4OptError
+from k4opt.errors import ConfigError, K4OptError
 from k4opt.geometry.errors import GeometryIOError
+
+
+class ProblemConfigError(ConfigError):
+    """A problem file or document is unreadable, malformed or violates the schema.
+
+    The message starts with the location of the offending value inside the document
+    (``parameters[0].range``), preceded by the file path when the document was loaded
+    from a file.
+    """
 
 
 class RunError(K4OptError):

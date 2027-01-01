@@ -21,11 +21,11 @@ from k4opt.execution._drive import _drive, _finish_plan, _Run
 from k4opt.execution._preflight import Rejected, _preflight, _Prepared
 from k4opt.execution._schedule import Scheduler
 from k4opt.execution._tasks import GeometryWork, Workspace
+from k4opt.execution.results import CandidateKey, Scalar
+from k4opt.execution.spec import ProblemSpec
+from k4opt.execution.tasks import GEOMETRY, Judging
 from k4opt.problem import Statistics
 from k4opt.problem.candidate import configure, validate_candidate
-from k4opt.problem.models import ProblemSpec
-from k4opt.problem.plan import GEOMETRY, Judging
-from k4opt.problem.results import CandidateKey, Scalar
 from k4opt.record.results import CandidateRecord
 from tests.support.problems import statistics as default_statistics
 

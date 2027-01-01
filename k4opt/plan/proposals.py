@@ -8,12 +8,12 @@ import sys
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING
 
+from k4opt.fields import near
 from k4opt.measurement.values import NOWHERE
 from k4opt.plan.parameters import Domain
 from k4opt.plan.search import Own, Search
 from k4opt.strategy import Choice, Number, Range, Stop, Strategy, Trial
 from k4opt.study.errors import Code, StudyError
-from k4opt.study.schema import near
 from k4opt.study.values import NUMBER, Interval, Quantity, Value, value_of
 from k4opt.usercode import raised
 from k4opt.workspace import as_given

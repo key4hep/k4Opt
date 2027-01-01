@@ -7,13 +7,13 @@ joined (``whole``). ``null`` stands for a key to remove, wherever files are join
 
 from __future__ import annotations
 
-import difflib
 import re
 from abc import ABC, abstractmethod
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Any, cast
 
+from k4opt.fields import near
 from k4opt.study.errors import Place, StudyError
 from k4opt.study.reading import List, Map, Raw
 from k4opt.study.values import NUMBER, NUMBER_PATTERN, UNITS, Interval, value_of
@@ -42,21 +42,6 @@ class Shape(ABC):
     def inner(self, key: str) -> Shape | None:
         """The shape of the value of ``key`` if this is joined key by key, else ``None``."""
         return None
-
-
-SHOWN = 20
-"""How many names a hint lists."""
-
-
-def near(name: str, known: Iterable[str]) -> str:
-    """A hint for ``name``, which is none of ``known``."""
-    names = list(known)
-    longer = [each for each in names if each.startswith(f"{name}_")]
-    match = longer or difflib.get_close_matches(name, names, 1)
-    if len(match) == 1:
-        return f"did you mean {match[0]}?"
-    more = f", ... ({len(names):,} in all)" if len(names) > SHOWN else ""
-    return f"known: {', '.join(names[:SHOWN])}{more}" if names else "there is none"
 
 
 def shown(raw: Raw) -> str:

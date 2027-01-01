@@ -32,8 +32,8 @@ import json
 from collections.abc import Mapping
 from typing import Any, cast
 
+from k4opt.execution.spec import Stage
 from k4opt.frozen import Json, thaw
-from k4opt.problem.models import Stage
 from k4opt.software.identity import IN_COPY
 
 SIGNATURE = "signature"

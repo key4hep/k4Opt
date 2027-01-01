@@ -12,8 +12,8 @@ from typing import Any
 
 import pytest
 
+from k4opt.execution.tasks import Kind, evaluator_task, judged_plan, varied
 from k4opt.problem import ProblemConfigError, Reference, parse_problem
-from k4opt.problem.plan import Kind, evaluator_task, judged_plan, varied
 from tests.support.problems import two_samples
 
 Write = Callable[..., Path]

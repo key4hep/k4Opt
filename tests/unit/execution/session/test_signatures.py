@@ -13,8 +13,8 @@ from typing import Any
 import pytest
 
 from k4opt.execution import EvaluationSession
+from k4opt.execution.statistics import stage_seed
 from k4opt.problem import load_problem
-from k4opt.problem.statistics import stage_seed
 from k4opt.record import CheckedRecord, RecordError
 from k4opt.record.read import check_summary
 from k4opt.record.signature import digest

@@ -32,11 +32,11 @@ from k4opt.errors import (
 )
 from k4opt.execution._files import unless_read_lost
 from k4opt.execution.errors import InfrastructureLossError
+from k4opt.execution.results import Declaration, EvaluationRequest, EvaluationResult, Role
 from k4opt.frozen import Json
 from k4opt.measurement import Events, InconclusiveError, InvalidError, Measurement, Results, Value
 from k4opt.measurement.base import entries_of, measured
 from k4opt.measurement.values import converted, sample_of, value_of_point
-from k4opt.problem.results import Declaration, EvaluationRequest, EvaluationResult, Role
 from k4opt.usercode import load_class, raised
 
 RESULT = "result"

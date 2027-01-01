@@ -22,8 +22,8 @@ import yaml
 
 from k4opt.execution import EvaluationSession, RunError, RunOutcome, _describe, _process
 from k4opt.execution.errors import InfrastructureLossError
-from k4opt.problem.plan import Judging
-from k4opt.problem.results import Status
+from k4opt.execution.results import Status
+from k4opt.execution.tasks import Judging
 from k4opt.record import SUMMARY_NAME
 from tests.support import stack
 from tests.support.alone import evaluate_in

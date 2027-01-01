@@ -1,7 +1,7 @@
 """A candidate's values, as the problem defines them.
 
 A candidate maps the name of each parameter to a value. :func:`validate_candidate` checks it
-against the parameters' domains and keys it (:data:`~k4opt.problem.results.CandidateKey`),
+against the parameters' domains and keys it (:data:`~k4opt.execution.results.CandidateKey`),
 problem-aware, so that ``True``, ``1`` and ``1.0`` are told apart where the parameter does;
 :func:`parse_candidate` reads it from ``NAME=VALUE`` strings
 exactly. :func:`configure` writes each value wherever its parameter sends it, into a
@@ -10,9 +10,9 @@ the options of stages, the values in their files (as the stages' ``edits``) and 
 evaluators.
 
 What a candidate is evaluated with, how many events of each sample and from which seed, is not
-the problem's but a study's (:class:`~k4opt.problem.statistics.Statistics`): :func:`configure`
+the problem's but a study's (:class:`~k4opt.execution.statistics.Statistics`): :func:`configure`
 gives each stage the events and the seed they make it, each stage its own seed
-(:func:`~k4opt.problem.statistics.stage_seed`).
+(:func:`~k4opt.execution.statistics.stage_seed`).
 """
 
 from __future__ import annotations
@@ -23,10 +23,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 
-from k4opt.frozen import FrozenMap, Json
-from k4opt.geometry import Override
-from k4opt.problem.errors import CandidateError, ProblemConfigError
-from k4opt.problem.models import (
+from k4opt.execution.results import CandidateKey, Scalar
+from k4opt.execution.spec import (
     EvaluatorSpec,
     FileDestination,
     GeometryDestination,
@@ -37,13 +35,15 @@ from k4opt.problem.models import (
     Stage,
     StageDestination,
 )
-from k4opt.problem.results import CandidateKey, Scalar
-from k4opt.problem.stages import executors
-from k4opt.problem.statistics import (
+from k4opt.execution.stages import executors
+from k4opt.execution.statistics import (
     Statistics,
     check_statistics,
     realize,
 )
+from k4opt.frozen import FrozenMap, Json
+from k4opt.geometry import Override
+from k4opt.problem.errors import CandidateError, ProblemConfigError
 from k4opt.program import Settable
 from k4opt.xmlio import Edit, xml_text
 
@@ -113,11 +113,11 @@ def with_defaults(
     unsettled: Mapping[str, str] | None = None,
 ) -> dict[str, Scalar]:
     """``candidate`` with the reference value of each parameter it gives no value: from
-    ``defaults`` (:attr:`~k4opt.problem.models.ResolvedProblem.defaults`, which holds those the
+    ``defaults`` (:attr:`~k4opt.execution.spec.ResolvedProblem.defaults`, which holds those the
     geometry gives too), else its ``default``; a parameter without either stays missing, which
     :func:`validate_candidate` refuses. Raises :class:`CandidateError` for a missing parameter
     whose default is the geometry's when the geometry gives it none, with why (``unsettled``:
-    :attr:`~k4opt.problem.models.ResolvedProblem.unsettled`)."""
+    :attr:`~k4opt.execution.spec.ResolvedProblem.unsettled`)."""
     if not isinstance(candidate, Mapping):  # validate_candidate says so
         return candidate
     found = dict(candidate)
@@ -319,14 +319,14 @@ def configure(
     with ``statistics``: each value written into every destination of its parameter, in the form
     the destination reads, each stage that makes events given the sample's number of them, and
     each stage that draws random numbers its own seed
-    (:func:`~k4opt.problem.statistics.stage_seed`).
+    (:func:`~k4opt.execution.statistics.stage_seed`).
 
     A value in a file of a stage becomes one of its ``edits``: the text :func:`k4opt.xmlio.xml_text`
     writes, which is the text the candidate's copy of the file then holds.
 
     Nothing of ``spec`` changes; the stages and entries the candidate completes are new.
     Raises :class:`CandidateError` for statistics that do not fit the problem
-    (:func:`~k4opt.problem.statistics.check_statistics`), for a number no double holds exactly
+    (:func:`~k4opt.execution.statistics.check_statistics`), for a number no double holds exactly
     where a destination reads it as text that is evaluated as a double (the geometry, a stage
     option), so that no record says a value the tool never used.
     """

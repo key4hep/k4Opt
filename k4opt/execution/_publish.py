@@ -37,11 +37,11 @@ from k4opt.execution.errors import (
     RunError,
     UnfencedLossError,
 )
+from k4opt.execution.spec import ProblemSpec
+from k4opt.execution.statistics import Statistics, counted
+from k4opt.execution.tasks import GEOMETRY, Kind
 from k4opt.frozen import Json
 from k4opt.jsonio import write_json
-from k4opt.problem.models import ProblemSpec
-from k4opt.problem.plan import GEOMETRY, Kind
-from k4opt.problem.statistics import Statistics, counted
 from k4opt.program import TRACE
 from k4opt.record.results import CandidateRecord, TaskResult
 from k4opt.record.write import SUMMARY_NAME, assemble
@@ -71,7 +71,7 @@ def events_read(
 ) -> dict[str, tuple[object, object]]:
     """``(found, requested)`` of each sample whose events were counted: the events found in the
     output of the stage that makes as many as a study says
-    (:func:`~k4opt.problem.statistics.counted`), and those ``statistics`` ask of it (``None`` for
+    (:func:`~k4opt.execution.statistics.counted`), and those ``statistics`` ask of it (``None`` for
     none)."""
     events: dict[str, tuple[object, object]] = {}
     for task in record.plan.of(Kind.STAGE):

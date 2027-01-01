@@ -69,6 +69,17 @@ from k4opt.execution.errors import (
     UnfencedLossError,
     as_loss,
 )
+from k4opt.execution.results import CandidateKey, Scalar
+from k4opt.execution.spec import ProblemSpec, ResolvedProblem
+from k4opt.execution.stages import executors, stage_output
+from k4opt.execution.statistics import Statistics, from_files
+from k4opt.execution.tasks import (
+    GEOMETRY,
+    Judging,
+    Kind,
+    Task,
+    TaskId,
+)
 from k4opt.frozen import Json, freeze, thaw
 from k4opt.geometry import GeometryIOError, Override
 from k4opt.geometry import Parameter as GeometryParameter
@@ -82,17 +93,6 @@ from k4opt.problem.candidate import (
 )
 from k4opt.problem.config import resolve_problem
 from k4opt.problem.errors import CandidateError
-from k4opt.problem.models import ProblemSpec, ResolvedProblem
-from k4opt.problem.plan import (
-    GEOMETRY,
-    Judging,
-    Kind,
-    Task,
-    TaskId,
-)
-from k4opt.problem.results import CandidateKey, Scalar
-from k4opt.problem.stages import executors, stage_output
-from k4opt.problem.statistics import Statistics, from_files
 from k4opt.program import OBSERVATIONS, Observation, unobservable
 from k4opt.record.results import DONE, TaskResult
 from k4opt.record.signature import (
@@ -886,7 +886,7 @@ class EvaluationSession:
         events of each sample it is evaluated on and the seed every stage's derives from
         (:class:`~k4opt.problem.Statistics`, a study's: they must fit the problem). Its ``run``
         is recorded as the summary's ``run``, and its ``judging`` is what it is evaluated for
-        (:class:`~k4opt.problem.plan.Judging`), the problem's own by default; one the session was
+        (:class:`~k4opt.execution.tasks.Judging`), the problem's own by default; one the session was
         opened for. Before anything is created for it, a value outside its domain raises a
         :class:`~k4opt.problem.CandidateError`, and an existing ``output``, an unusable location
         or a file the stages or the geometry read, the environment or k4opt's code that changed
