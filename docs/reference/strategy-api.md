@@ -1,76 +1,66 @@
 # Strategy API
 
-A strategy proposes the candidates of a study and is told how each trial ended. k4opt does
-everything else: it checks each proposal, evaluates it, records it, and resumes the study. For a
-walk-through, see [Write a search strategy](../guides/custom-strategy.md). Everything below is
-imported from `k4opt.optimization`.
+Everything is imported from `k4opt`. [Search for the best design](../guides/search.md#write-your-own-strategy) shows an
+example.
+
+A strategy is a class with one method:
+
+| `propose(self)` | |
+| --- | --- |
+| returns `{parameter: value}` | The next candidate, with a value for each parameter. |
+| returns `None` | Waits until one of the running candidates has ended, and is asked again. |
+| raises `Stop` | The search is finished. |
+
+## What it says of itself
+
+| Attribute | Meaning |
+| --- | --- |
+| `NAME: TYPE = Setting(...)`, or `NAME: TYPE = DEFAULT` | What a study can choose under `with`, as [in a measurement](measurement-api.md#what-a-class-declares). |
+| `constraints = True` | It can handle constraints. |
+| `several_objectives = True` | It can handle more than one objective. |
+| `discrete = True` | It can handle lists of values, and ranges with a `step`. |
+
+A study that needs what the class does not say is refused.
+
+## What it knows
+
+| | |
+| --- | --- |
+| `self.parameters` | By name, a `Range` with `unit`, `min`, `max` and `step`, or for a list a `Choice` with `unit` and `values`. |
+| `self.trials` | The candidates that ended, in this order. |
+| `self.running` | Those that are measured now. |
+| `self.rng` | Random numbers of numpy, others for each proposal, and the same when a search goes on. |
+| `self.limit_sizes` | The size of each limit, in the order of `violations`: divided by it, several can be compared. |
+
+Each entry of `self.trials` and `self.running` is a `Trial`:
+
+| | |
+| --- | --- |
+| `candidate` | `{parameter: value}`, numbers in the unit of the parameter. |
+| `state` | `running`, `complete`, `infeasible`, `invalid`, `inconclusive` or `failed`. |
+| `objectives` | The values, in the order of the study. **Smaller is always better**, so one to be maximized has its sign changed. Empty if there are none. |
+| `uncertainties` | One for each objective, or `None`. |
+| `violations` | How far each constraint is missed, in its unit: above 0 it is violated. First the constraints of the study, with one number for each point of `at: every`, then the limits of formulas. |
+
+An `infeasible` candidate was measured and has everything. One that is beyond the limit of a formula is `invalid` and has
+only the `violations` of formulas.
+
+## Rules
+
+- The object is made anew for each proposal, so keep nothing in it. Everything follows from the trials.
+- Each proposal counts as a trial, a repeated one too. It is not measured again.
+- A range includes both ends. A value outside, or between two steps, stops the study.
+- Returning `None` while nothing runs is an error.
+
+## In a test
 
 ```python
-from k4opt.optimization import EXHAUSTED, WAITING, Feedback, Proposal, StudyContext
+from k4opt import Range, Trial
+from strategies.compass import Compass
 
-
-class MyStrategy:
-    def __init__(self, study: StudyContext, *, step: float = 0.25):  # settings, by keyword
-        ...
-
-    def propose(self, trial: int) -> Proposal:  # or WAITING, EXHAUSTED
-        return Proposal({"ecal_cell_size": 5.0}, {"why": "the middle"})
-
-    def proposed(self, trial: int, proposal: Proposal) -> None:  # remember what was kept
-        ...
-
-    def tell(self, trial: int, feedback: Feedback) -> None:  # learn how a trial ended
-        ...
+parameters = {"x": Range("mm", 0, 10)}
+trials = []
+for _ in range(10):
+    candidate = Compass(parameters, trials).propose()
+    trials.append(Trial(candidate, "complete", objectives=((candidate["x"] - 3) ** 2,)))
 ```
-
-A study names it with `strategy: {implementation: FILE.py:Class, settings: {...}, seed: N}`. The
-settings are the constructor's keyword arguments; an unknown one refuses the study. The file is
-executed as ordinary Python: name only code you trust.
-
-## Methods
-
-| Method | Meaning |
-| --- | --- |
-| `propose(trial)` | Return a `Proposal(values, note)`, `WAITING` (ask again when a trial ends: for batches) or `EXHAUSTED` (nothing more to propose). |
-| `proposed(trial, proposal)` | The proposal as the study kept it. Update state here, not in `propose`. |
-| `tell(trial, feedback)` | How the trial ended. |
-| `checkpoint()`, `restore(state)` | Optional, both or neither: save and restore a JSON state (up to 16 MiB) the calls above cannot rebuild. |
-
-The `note` of a proposal is a JSON object kept with the trial (values and note together at most
-64 KiB): put there what cannot be decided again, such as a random draw.
-
-**Resuming.** When a study is resumed, a strategy without `checkpoint` is rebuilt and told every
-`proposed` and `tell` call again, in the original order; `propose` is never called again for a
-recorded trial. A strategy that decides in `propose` and updates its state only in `proposed` and
-`tell` therefore continues exactly where it stopped.
-
-## `StudyContext`
-
-| Field | Meaning |
-| --- | --- |
-| `study` | The study's id. |
-| `seed` | A seed for the strategy's random numbers, derived from the study's strategy seed. |
-| `parameters` | The searched parameters: `name`, `kind`, `choices`, `unit`, `title`. |
-| `domains` | Name → `Domain` with `range` (low, high) or `values`. |
-| `fixed` | The values every trial holds. |
-| `objectives` | Each with `label`, `direction`, `title`, in the order of `Feedback.values`. |
-| `constraints`, `limits` | The constraints, and the names of their limits (`label:min`, `label:max`). |
-
-## `Feedback`
-
-| Field | Meaning |
-| --- | --- |
-| `status` | `valid`, `invalid`, `failed`, `rejected`, `malformed`, `error` or `unscored` ([statuses](statuses.md)). A trial whose evaluation stopped without a verdict (Ctrl-C, a crash, a killed process) is evaluated again, never told. |
-| `values` | The objective values of a valid trial; `None` otherwise. |
-| `constraints`, `feasible` | Each limit's normalized margin (≤ 0 when satisfied) and whether all are satisfied. |
-| `result` | The trial as read back: `result.measurements` holds every metric of every valid evaluation, named by the study or not; `result.measurement(label)` looks one up (`None` if not measured). |
-| `record`, `message` | The trial's `summary.json`, and why a trial without values ended as it did. |
-
-A metric that was not measured is absent, never 0.
-
-## Examples
-
-- [`strategies/compass.py`](https://github.com/key4hep/k4Opt/blob/main/examples/workspace/strategies/compass.py):
-  compass search, proposes in batches with `WAITING`.
-- [`strategies/evolution.py`](https://github.com/key4hep/k4Opt/blob/main/examples/workspace/strategies/evolution.py):
-  a (1+1) evolution strategy that keeps its state with `checkpoint` and `restore`.

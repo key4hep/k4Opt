@@ -26,7 +26,7 @@ one. The stages of a sample take their conditions from its
 parameter sets in a file of a stage that runs from a copy of a directory is found when the
 session opens (:func:`resolve_edits`).
 
-A file the caller supplies as ``inputs[stage]`` (``k4opt evaluate --input``) is authoritative:
+A file the caller supplies as ``inputs[stage]`` is authoritative:
 that stage is not run, the stages that only it needs are not run either, and the file replaces
 what the problem says. Unlike a ``file`` in the problem, it is recorded as ``supplied``: a
 supplied stage that the parameters change was not made from the candidate.
@@ -282,10 +282,7 @@ def _check_files(context: StageContext, provided: Collection[str]) -> None:
         if context.event_files is None:  # nothing looked into them yet: whether they are there
             event_files.listed(event_files.texts(context.stages[name].options), context.path)
         elif not context.event_files:
-            raise event_files.EventFilesError(
-                "the session was not given its files (event_files); k4opt.optimization.evaluate "
-                "and optimize find them"
-            )
+            raise event_files.EventFilesError("the session was not given its files (event_files)")
     except event_files.EventFilesError as exc:
         raise EvaluationContractError(f"{context.where(name)}.files: {exc}") from None
 

@@ -23,7 +23,6 @@ names, numbers of events, seeds and properties, but neither files nor values (:f
 from __future__ import annotations
 
 import keyword
-import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -42,16 +41,8 @@ from k4opt.evaluation.models import (
     RoleInput,
     check_output_name,
 )
+from k4opt.event_files import is_type, podio_type
 from k4opt.frozen import FrozenMap, Json
-
-_ELEMENT = r"[A-Za-z_]\w*(?:::[A-Za-z_]\w*)?"
-_TYPE = re.compile(_ELEMENT)
-# EDM4hep's associations: podio::Link<From, To> (ReconstructedParticle to MCParticle, say)
-_LINK = re.compile(rf"(?:podio::)?Link<\s*(?P<a>{_ELEMENT})\s*,\s*(?P<b>{_ELEMENT})\s*>")
-
-
-def _podio(element: str) -> str:
-    return element if "::" in element else f"edm4hep::{element}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,9 +61,7 @@ class Collection:
     default: str | None = None
 
     def __post_init__(self) -> None:
-        if not isinstance(self.type, str) or not (
-            _TYPE.fullmatch(self.type) or _LINK.fullmatch(self.type)
-        ):
+        if not isinstance(self.type, str) or not is_type(self.type):
             raise EvaluationContractError(
                 f"Collection: type must be an EDM4hep type such as 'SimCalorimeterHit', or a "
                 f"link such as 'Link<ReconstructedParticle,MCParticle>', got {self.type!r}"
@@ -86,10 +75,7 @@ class Collection:
     def podio_type(self) -> str:
         """``type`` as podio names it, ``edm4hep::SimCalorimeterHit``,
         ``podio::Link<edm4hep::ReconstructedParticle,edm4hep::MCParticle>``."""
-        link = _LINK.fullmatch(self.type)
-        if link is not None:
-            return f"podio::Link<{_podio(link['a'])},{_podio(link['b'])}>"
-        return _podio(self.type)
+        return podio_type(self.type)
 
 
 @dataclass(frozen=True, slots=True)

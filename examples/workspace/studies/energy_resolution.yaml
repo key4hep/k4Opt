@@ -1,0 +1,17 @@
+k4opt: 1
+title: Energy resolution of the CLD ECAL for photons
+include: configurations/cld.yaml
+
+samples:
+  photons:
+    particle: gamma
+    energy: [1 GeV, 2 GeV, 5 GeV, 10 GeV, 20 GeV, 50 GeV]
+    theta: 90 deg
+
+measurements:
+  resolution:
+    use: measurements/photons.py:EnergyResolution
+    with: {showers: photons, hits: ECalBarrelCollection}
+
+events_per_point: 1000
+seed: 1
