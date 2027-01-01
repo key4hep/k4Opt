@@ -1,118 +1,62 @@
 # Outputs
 
-## Study directory
-
-`k4opt optimize STUDY --output DIR` writes:
+`k4opt run STUDY` writes to `runs/<study>/` in the workspace, or to `--output DIR`:
 
 ```text
-DIR/
-├── study.json       what the study was made with: problem, evaluators, software, strategy (written once)
-├── trials.jsonl     the ledger: every trial, in order, and how it ended
-├── software/        what a rerun on other machines needs to know about the software
-├── about.json       the title, description, topics and authors, once you correct them with `publish --about`
-├── strategy/        the saved state of a custom strategy that checkpoints
-├── trial-000000/    one candidate, laid out as below
-├── trial-000001/
-└── inner/           the studies of nested levels, one per trial of the level above
+runs/cell_size/
+├── results.csv       every value, as a table
+├── results.jsonl     one line for each candidate, with its values and their keys
+├── proposals.jsonl   in a search: what the strategy proposed, in this order
+├── study.json        the study as it was started, with the content of its files and the list of event files
+├── problem.json      what k4opt made of it
+├── launch.json       the environment it was started in; it goes on in the same one
+├── software/         what is needed to know the software again
+├── candidates/
+│   └── 000001/
+│       ├── geometry/                       the changed detector
+│       ├── samples/<sample>/simulation/    events, logs of ddsim
+│       ├── samples/<sample>/reconstruction/
+│       ├── evaluators/<measurement>/       what a class printed (evaluator.log)
+│       └── summary.json                    commands, seeds, times, memory, and files that were read
+└── inner/            with a search inside each candidate
+    └── 000001/       what was tried for candidate 1: its own results, proposals and candidates
 ```
 
-Nothing in a study directory is rewritten or deleted, except `about.json`. A study is read back with `k4opt study`,
-which needs neither the problem files nor the Key4hep stack.
+Below `simulation/`, `reconstruction/` and the like, each try has a directory of its own in `attempts/`.
+`accepted.json` names the one that counts. What `--repeat-failed` measures again goes to a directory of its own,
+`000001-2`. A path in `summary.json` starts at the directory of the candidate, so a study can be moved when it is
+finished.
 
-## Candidate directory
+`k4opt run` tells each candidate's [outcome](../guides/results.md#how-a-candidate-ends).
 
-`k4opt evaluate STUDY --output DIR`, and every `trial-NNNNNN/` of a study:
+## A line of `results.jsonl`
 
-```text
-DIR/
-├── summary.json                               the record (below)
-├── geometry/                                  the candidate's compact files
-├── samples/<sample>/
-│   ├── simulation/attempts/<id>/              events.edm4hep.root, ddsim logs
-│   ├── reconstruction/attempts/<id>/          the job's copy, output and logs
-│   └── evaluators/<evaluator>/attempts/<id>/  the evaluator's artifacts and log
-└── evaluators/<evaluator>/                    evaluators of the whole candidate
-```
-
-Each task runs in its own attempt directory; `accepted.json` beside `attempts/` names the attempt
-the record uses. `attempts/<id>.stage.json` says what a finished stage was made from, so that it can
-be [reused](../concepts/reuse.md#what-survives-an-interruption) even if the candidate never gets a
-record. Paths in `summary.json` are relative to the candidate directory, so a run can be
-moved or archived.
-
-## `summary.json`
-
-The record of one candidate (`"schema": "k4opt.run/1"`). The fields most often needed:
-
-| Field | Holds |
+| Key | Holds |
 | --- | --- |
-| `status` | `valid`, `invalid` or `failed`, and `message` saying why. |
-| `candidate` | The parameter values. |
-| `statistics` | The events of each sample and the seed. |
-| `metrics` | Every measurement: `label`, `value`, `unit`, `uncertainty`. |
-| `criteria`, `assessment` | The objectives and constraints it was judged by, and the verdict: values, margins, feasibility. |
-| `samples` | Each stage and evaluation of each sample: status, timing, peak memory, outputs with SHA-256, and the stage's signature (what it was made from). |
-| `geometry` | The geometry's fingerprint and what was changed in it. |
-| `implementations` | Each evaluator: class, source hash and what it declares. |
-| `environment` | The software it ran on, the programs, and the files each stage was observed to read. |
-| `diagnostics`, `warnings` | Evaluations that did not succeed but do not decide the status, and warnings. |
+| `candidate` | Its number. |
+| `values` | The values of the parameters. |
+| `outcome`, `why` | How it ended, and the first reason. The others are in `measured`. |
+| `measured` | Each time a class was measured: `measurement`, the `key` in parts, and `metrics` with their values, uncertainties and the points they were measured `at`. |
+| `events` | The event files, by sample and stage. With `--delete-events` they are gone once nothing needs them. |
+| `directory` | Where its files are, below the directory of the results. |
+| `seconds`, `ended` | How long it took, and when it ended. |
 
-To read one in Python, checked against its problem:
+In a search, a line also has:
 
-```python
-import json
-from pathlib import Path
-from k4opt.problem import read_problem
-from k4opt.record import CheckedRecord
+| Key | Holds |
+| --- | --- |
+| `objectives` | The value of each objective, with its uncertainty, in the order of the study. |
+| `violations` | How far each limit is missed, in its unit; 0 or less where it is met. First the constraints, then the limits of formulas; for a candidate that a formula excludes, only these. `null` where a formula has no value, such as the root of a negative number. |
+| `same_as` | The candidate whose values the strategy proposed again. It was not measured again, so its numbers are there. |
+| `inner` | With a search inside each candidate: the `candidate` that was the best there, which this one measures again, and the `directory` of that search. `null` if none could be used. |
+| `within` | In the results of such a search: the candidate it belongs to. |
 
-problem = read_problem("examples/workspace/problems/cld-ecal-granularity.yaml")
-summary = json.loads(Path("runs/cell-size-scan/trial-000000/summary.json").read_text())
-record = CheckedRecord.from_summary(problem, summary)
-record.measurements    # every measurement of each valid evaluation
-```
+`k4opt run --json` also prints `best`, the numbers of the best candidates.
 
-## Export
+## Exit status
 
-```bash
-k4opt study export runs/cell-size-scan --format csv --output scan.csv
-k4opt study export runs/cell-size-scan --format json --output scan.json
-```
-
-**CSV**: one row per trial, columns `study`, `trial`, `status`, `feasible`, `pareto`,
-`parameter:<name>`, `objective:<label>` with `:unit` and `:uncertainty`,
-`limit:<label>:<bound>:value|margin|normalized|satisfied`, `elapsed_seconds`, per-stage times,
-the record's path and SHA-256, and `message`. A missing value is empty, never 0.
-
-**JSON** (`k4opt.study-results/1`): the study's definition without local paths, its map (what
-it runs at each level: `study_map`), every trial with its tasks and measurements, the Pareto
-front, and whether the strategy was exhausted. It also holds `effects`: for each objective, its averages over
-the other parameters, for every parameter (with the band from `low` to `high` that holds the middle 68% of
-the settings of the others) and pair of parameters, with the settings and software that made them
-([Parameter effects](../guides/inspect-results.md#in-the-browser)). `--no-effects` leaves them out, and so does
-k4opt if the file would pass the 50 MB that Studio opens. `commands` holds what it takes to
-[run a trial again by hand](../guides/share-and-reproduce.md#run-one-trial-yourself): the `ddsim` and `k4run`
-commands, and the detector and job files k4opt changed. A file exported
-without a map is not read: export the study again.
-`k4opt.optimization.StudyResults.from_dict` reads it back.
-
-## Publication
-
-`k4opt publish DIR --output PUBLICATION` writes a portable copy for sharing:
-
-```text
-PUBLICATION/
-├── catalog.json                       every published study
-└── studies/<id>/
-    ├── snapshots/<hash>.json          the study's JSON export, without `about`, `effects` and `commands`
-    ├── effects/<hash>.json            its parameter effects
-    ├── commands/<hash>.json           the commands to run its trials again by hand
-    ├── software/<hash>.json           what it ran on
-    └── artifacts/<hash>               files it chose to include
-```
-
-`catalog.json` (`k4opt.catalog/1`) holds what a list of studies shows and searches. For each study:
-its title, description, authors and topics, the detector, the Key4hep build, its samples,
-parameters, objectives and constraints, the strategy of each level, its problem, evaluators and
-shared files, how its trials ended, and a small plot of its results (`preview`).
-
-See [Share and reproduce](../guides/share-and-reproduce.md).
+| Status | Meaning |
+| --- | --- |
+| 0 | At least one candidate is complete. |
+| 1 | No candidate is complete, the study was stopped, or k4opt reports an error. |
+| 2 | The command line is wrong. |

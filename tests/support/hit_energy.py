@@ -1,5 +1,5 @@
 """``test.hit_energy``: the energy deposited per event, a second reader of the simulation for the
-framework's tests. Loaded from its file, as ``k4opt evaluate --evaluator`` loads one."""
+framework's tests. Loaded from its file, as k4opt loads one."""
 
 from k4opt.evaluation import Evaluator, Events, Mean
 

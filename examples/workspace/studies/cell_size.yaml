@@ -1,0 +1,21 @@
+k4opt: 1
+title: How does the size of the ECAL cells change how well CLD sees where a photon went?
+include: configurations/cld.yaml
+
+samples:
+  photons:
+    particle: gamma
+    energy: 10 GeV
+    theta: {min: 80 deg, max: 100 deg}
+    distribution: uniform
+
+measurements:
+  shower:
+    use: measurements/photons.py:PhotonShower
+    with: {photons: photons, hits: ECalBarrelCollection}
+
+events_per_point: 1000
+seed: 42
+
+scan:
+  cell_size: [2.5 mm, 5.1 mm, 10 mm, 20 mm]

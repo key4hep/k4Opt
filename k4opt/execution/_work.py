@@ -515,10 +515,7 @@ def _stage(
         unknown = _whatinputs(summary)
         if unknown and outcome.error is None:
             # another program wrote it meanwhile, whatever the candidate: no verdict on it
-            raise InfrastructureLossError(
-                f"{task.label}: {_changed_during(unknown)} (if it changes all the time and does "
-                "not matter to the result, --observe libraries leaves it out)"
-            )
+            raise InfrastructureLossError(f"{task.label}: {_changed_during(unknown)}")
     error = outcome.error
     made: dict[str, Artifact] = {}
     stats: dict[str, Stat] = {}

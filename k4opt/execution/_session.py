@@ -11,8 +11,6 @@ its own and runs its tasks there (:mod:`k4opt.execution._drive`): the geometry t
 the candidate's geometry into it, each pipeline stage of each sample runs once and each
 evaluation measures its sample, or the candidate, with a new instance of its evaluator created
 where it runs. Its record is then checked and published (:mod:`k4opt.execution._publish`).
-:mod:`k4opt.execution._command` evaluates one candidate given as ``NAME=VALUE`` strings
-(``k4opt evaluate``).
 """
 
 from __future__ import annotations
@@ -28,7 +26,7 @@ import weakref
 from collections.abc import Callable, Collection, Generator, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from itertools import zip_longest
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from types import TracebackType
 from typing import Any
 
@@ -36,7 +34,6 @@ from k4opt.errors import K4OptError, is_dir, is_file, is_io_failure, realpath
 from k4opt.evaluation import (
     CandidateKey,
     CandidateRejected,
-    EvaluationContractError,
     Scalar,
 )
 from k4opt.event_files import EventFile, EventFilesError, find
@@ -54,11 +51,9 @@ from k4opt.execution._binding import (
     _bind_problem,
     _Binding,
     _context,
-    _edits,
     check_study_values,
     implementations_of,
 )
-from k4opt.execution._conditions import StageContext
 from k4opt.execution._drive import ATTEMPT, WAIT, Activity, Wait, _drive, _Run, recover
 from k4opt.execution._kept import keep_stage
 from k4opt.execution._preflight import Rejected, _preflight, _Prepared
@@ -67,7 +62,7 @@ from k4opt.execution._publish import RunOutcome, check_candidate_refs, publish, 
 from k4opt.execution._reconstruction import DryRuns, try_reconstruction
 from k4opt.execution._reuse import REUSED, Reuse, is_run, resolved, run_directories
 from k4opt.execution._schedule import Scheduler
-from k4opt.execution._stages import Resolved, check_stages, input_files
+from k4opt.execution._stages import Resolved, input_files
 from k4opt.execution._tasks import GeometryWork, TaskOutcome, Workspace
 from k4opt.execution._work import content
 from k4opt.execution._worker import session_spec
@@ -105,7 +100,6 @@ from k4opt.problem.plan import (
     Kind,
     Task,
     TaskId,
-    read_stages,
     stage_task,
 )
 from k4opt.problem.stages import STAGE_TYPES, executors, plan_stages, stage_output
@@ -156,39 +150,6 @@ def _supplied(
             raise RunError(f"input {label}={os.fspath(given)}: {path} is not a file")
         supplied[stage_task(stage, sample)] = path
     return supplied
-
-
-def check_ready(
-    problem_path: str | os.PathLike[str],
-    root: str | os.PathLike[str] | None = None,
-    inputs: Mapping[str, str | os.PathLike[str]] | None = None,
-) -> None:
-    """Raise a :class:`~k4opt.errors.K4OptError` for what keeps the problem from being evaluated
-    here and shows without executing its code: a geometry, a file a stage reads,
-    or the file of an evaluator that is not there, a value a parameter sets that is not found, or
-    a program a stage runs (ddsim) that is not on ``PATH``. ``root`` and ``inputs`` are those of
-    :meth:`EvaluationSession.open`, which checks all but the programs again, and the code."""
-    problem = resolve_problem(problem_path, root)
-    spec, supplied = problem.spec, _supplied(problem.spec, inputs or {})
-    for entry in spec.evaluators:
-        where = (entry.implementation or "").rpartition(":")[0]
-        if where.endswith(".py") and not (problem.root / where).is_file():
-            raise EvaluationContractError(
-                f"evaluator {entry.binding!r}: evaluator file {problem.root / where} does not exist"
-            )
-    contexts = {name: StageContext.of(spec, name, problem.root) for name in spec.samples}
-    runs: set[TaskId] = set()
-    for sample, context in contexts.items():
-        given = {task.name for task in supplied if task.sample == sample}
-        stages = check_stages(context, *read_stages(sample, spec.evaluators), provided=given)
-        runs |= {stage_task(stage, sample) for stage in stages}
-        for program, found in context.running(stages).programs.items():
-            if found is None:
-                raise RunError(
-                    f"{program} is not found on PATH, and sample {sample!r} needs it; "
-                    "source the Key4hep stack (setup.sh)"
-                )
-    _edits(spec, contexts, runs)
 
 
 def _named(binding: _Binding, supplied: Mapping[TaskId, Path]) -> dict[str, Place]:
@@ -284,44 +245,6 @@ def _still_there(event_files: Mapping[str, Sequence[EventFile]]) -> None:
             )
 
 
-def _simulated_with(
-    problem: ResolvedProblem, event_files: Mapping[str, Sequence[EventFile]]
-) -> list[str]:
-    """What to warn of the detector that the events of ``event_files`` were simulated with. Raises
-    :class:`RunError` if a run of a file says it is another than the problem's, by the name of its
-    compact file. One outside CVMFS, such as that of a trial, may hold other values under that
-    name."""
-    ours = PurePosixPath(problem.source.compact).name
-    warnings = []
-    for sample, files in event_files.items():
-        said = [(file.path, compact) for file in files for compact in file.compacts or (None,)]
-        for path, compact in said:
-            if compact is not None and PurePosixPath(compact).name != ours:
-                raise RunError(
-                    f"samples.{sample}: {path} was simulated with {compact}, but the problem's "
-                    f"detector is {ours}"
-                )
-        if any(compact is None for _, compact in said):
-            warnings.append(
-                f"the files of {sample} do not all say which detector they were simulated with; "
-                f"make sure that it is {ours}"
-            )
-        known = [(path, compact) for path, compact in said if compact is not None]
-        if known and problem.spec.geometry_values:
-            warnings.append(
-                f"the files of {sample} were simulated with {ours}; whether with the values of "
-                "geometry.set, they do not say"
-            )
-        own = next((each for each in known if not each[1].startswith("/cvmfs/")), None)
-        if own is not None:
-            path, compact = own
-            warnings.append(
-                f"{path} of {sample} was simulated with {compact}, which may be a changed copy of "
-                f"{ours}; make sure that it is the problem's detector"
-            )
-    return warnings
-
-
 def _run_reference(run: Mapping[str, Json] | None) -> object:
     """``run`` as the summary records it: a plain copy of JSON-compatible data, or ``None``."""
     if run is None:
@@ -411,12 +334,16 @@ def _kept_record(run: Path) -> Mapping[str, Any]:
         summary = json.loads((run / SUMMARY_NAME).read_bytes())
     except OSError as exc:
         raise RunError(
-            f"the record in {run} cannot be read now ({exc.strerror or exc}); resume once it can"
+            f"the record in {run} cannot be read now ({exc.strerror or exc}); run the same command "
+            "once it can"
         ) from exc
     except ValueError:
         summary = None
     if not isinstance(summary, Mapping):
-        raise RunError(f"{run / SUMMARY_NAME} holds no record of a trial of the study it resumes")
+        raise RunError(
+            f"{run / SUMMARY_NAME} is damaged: delete {run}, and run the same command; what is in "
+            "results.jsonl stays"
+        )
     return summary
 
 
@@ -478,13 +405,15 @@ def _study_inputs(
             if first[0] != then:
                 raise ProvenanceError(
                     f"{path} was not the same file for {first[1]} and {run.name}/{stage}; a "
-                    "study holds the trials of one set of inputs: start a new study"
+                    "study holds the candidates of one set of inputs: start again with another "
+                    "--output"
                 )
     changed = changed_inputs({path: then for path, (then, _) in held.items()})
     if changed:
         raise ProvenanceError(
-            f"{', '.join(changed)}, read by the study's trials, changed since: a resume would add "
-            "trials made from other inputs; restore it as it was, or start a new study"
+            f"{', '.join(changed)}, which candidates of the study read, changed since: the others "
+            "would be made from other inputs; restore it as it was, or start again with another "
+            "--output"
         )
     for stage, there in looked:
         appeared = changes(there, made)
@@ -492,8 +421,8 @@ def _study_inputs(
             listed = "\n".join(f"  - {line}" for line in appeared)
             raise ProvenanceError(
                 f"files {stage} looked for changed since it ran\n{listed}\n"
-                "Resumed, the study would add trials that read other files. Restore them as "
-                "they were, or start a new study."
+                "Resumed, the study would add candidates that read other files. Restore them as "
+                "they were, or start again with another --output."
             )
     return {path: then for path, (then, _) in held.items()}, unfound, made
 
@@ -520,30 +449,31 @@ def _study_geometry(
             if content(first[0]) != content(entry):
                 raise ProvenanceError(
                     f"geometry: {ref} did not read the same files for {first[1]} and {run.name}; "
-                    "a study holds the trials of one geometry: start a new study"
+                    "a study holds the candidates of one geometry: start again with another "
+                    "--output"
                 )
         for path, sha256 in files.items() if isinstance(files, Mapping) else ():
             first_ = added.setdefault(path, (str(sha256), run.name))
             if first_[0] != sha256:
                 raise ProvenanceError(
                     f"geometry: {path} was not the same file for {first_[1]} and {run.name}; a "
-                    "study holds the trials of one geometry: start a new study"
+                    "study holds the candidates of one geometry: start again with another --output"
                 )
     for path, (sha256, run_name) in added.items():
         now = readable_identity(root / path)
         if now is None or now["sha256"] != sha256:
             raise ProvenanceError(
                 f"geometry: {root / path}, which the candidate of {run_name} read, changed since: "
-                "a resume would add trials made from another geometry; restore it as it was, or "
-                "start a new study"
+                "the others would be made from another geometry; restore it as it was, or start "
+                "again with another --output"
             )
     return {ref: entry for ref, (entry, _) in externals.items()}, {
         path: sha256 for path, (sha256, _) in added.items()
     }
 
 
-_RESUMES = "a study that reused another's outputs resumes while they are there"
-_OWN = "a study resumes with every trial's files as its trials made them"
+_RESUMES = "a study that reused another's outputs goes on while they are there"
+_OWN = "a study goes on with every candidate's files as they were made"
 
 
 def _observation(asked: Observation) -> tuple[Observation, str | None]:
@@ -688,7 +618,7 @@ class EvaluationSession:
         session opens (with the parameters' defaults for the rest); without ``domains``, the
         candidates are anyone's, and a reconstruction a parameter reaches is dry-run with each
         candidate's values instead. ``inputs`` maps a stage of a sample, ``SAMPLE/STAGE``, to a file
-        that stands in for it (``k4opt evaluate --input``): that stage does not run, nor do the
+        that stands in for it: that stage does not run, nor do the
         stages of the sample only it needs, and a supplied stage that the parameters change was not
         made from the candidate, which every outcome says (``represents_candidate``).
         ``event_files`` are the files each sample read from ``files`` takes its events of
@@ -746,7 +676,6 @@ class EvaluationSession:
             judgings=judgings,
             event_files=event_files,
         )
-        unknown = _simulated_with(problem, event_files or {})
         if domains is not None:  # a study: without, each candidate is checked as it comes
             held = {**problem.defaults, **(fixed or {})}
             check_study_values(spec, binding.evaluators, domains, held)
@@ -788,8 +717,7 @@ class EvaluationSession:
                 raise RunError(
                     f"parameters set values in files of {', '.join(edited)}, and only observing "
                     "the files a program opens shows that it read them, which cannot be done "
-                    f"here: {unobservable('files')}. Observe at the {observed} level (--observe "
-                    f"{observed}) to evaluate without knowing"
+                    f"here: {unobservable('files')}"
                 )
             crowded.append(
                 f"stages are observed at the {observed} level: whether {', '.join(edited)} read "
@@ -798,7 +726,6 @@ class EvaluationSession:
             )
         if unobserved is not None:
             crowded.append(unobserved)
-        crowded += unknown
         warned = (*binding.warnings, *crowded)
         return cls(baseline, binding, supplied, warned, where, runs, observed)
 
@@ -879,21 +806,6 @@ class EvaluationSession:
             if not task.required
         )
 
-    def notice(self) -> str | None:
-        """What to tell someone who starts the session of its :meth:`diagnostics` that decide
-        nothing for any of its judgings either (an inner level may judge by them), ``None``
-        without one: a check meant to veto candidates that is not marked ``required: true`` would
-        otherwise veto nothing, unnoticed."""
-        plans = self._binding.plans.values()
-        decide = {task.id.label for plan in plans for task in plan.tasks if task.required}
-        idle = [label for label in self.diagnostics() if label not in decide]
-        if not idle:
-            return None
-        return (
-            f"recorded, but not part of the result: {', '.join(idle)}; "
-            "mark an evaluator required: true if its result must count"
-        )
-
     def identity(self) -> dict[str, object]:
         """What this session evaluates with, as plain JSON-compatible data.
 
@@ -922,9 +834,8 @@ class EvaluationSession:
         ``directories`` made; how many recorded outputs that adds, each checked only when a stage
         would reuse it.
 
-        Each directory is a run directory (it holds a ``summary.json``: ``k4opt evaluate``'s
-        output, a trial of a study) or holds run directories at any depth (a study, the studies
-        of every level of a nested one). A stage of a candidate is not run when one with its
+        Each directory is a run directory (it holds a ``summary.json``) or holds run directories
+        at any depth (a study). A stage of a candidate is not run when one with its
         signature (:mod:`k4opt.record.signature`: the same definition, inputs, geometry, files,
         programs, software and k4opt code) made an output that is still there with the size
         and SHA-256 its record holds, hashed when it would be reused: its record then says
@@ -969,10 +880,10 @@ class EvaluationSession:
                 except OSError as exc:
                     raise RunError(
                         f"the record in {path} cannot be looked at now ({exc.strerror or exc}); "
-                        "resume once it can"
+                        "run the same command once it can"
                     ) from exc
                 if not held:
-                    raise RunError(f"{path} holds no record of a trial of the study it resumes")
+                    raise RunError(f"{path} holds no record of a candidate of the study")
                 runs.append(path)
         if resumed:
             local = self._baseline.software.local
@@ -1045,9 +956,9 @@ class EvaluationSession:
         if more:
             which += f" and {more} more {'stage' if more == 1 else 'stages'}"
         return (
-            f"k4opt did not record all files that {which} read (see --observe), so it cannot tell "
-            "whether one changed since; if you changed one, start a new study, or this one mixes "
-            "trials made from both"
+            f"k4opt did not record all files that {which} read, so it cannot tell whether "
+            "one changed since; if you changed one, start again with another --output, or "
+            "this study mixes candidates made from both"
         )
 
     def check_limits(self) -> None:
@@ -1307,12 +1218,6 @@ class EvaluationSession:
         """What a record says of how its tasks ran, as it is now: a batch system's manager may
         learn its scheduler's name only once it asked it something."""
         return _where.recorded(self._placed)
-
-    def check_output(self, output: str | os.PathLike[str]) -> None:
-        """Raise :class:`RunError` unless ``output`` can be a candidate's own new run directory,
-        as :meth:`evaluate` checks it: for a caller that has something to wait for before it
-        evaluates (a batch system's check of where its jobs run), and would not wait in vain."""
-        _check_output(Path(os.path.abspath(Path(output).expanduser())), [])
 
     def _unseen(self, paths: Collection[Path]) -> None:
         """Raise :class:`RunError` if the machines that run the session's jobs would not see one

@@ -1,0 +1,26 @@
+k4opt: 1
+title: How large can the cells be if Pandora is tuned for each size?
+include: studies/pion_separation.yaml
+scan: null
+
+measurements:
+  readout:
+    use: measurements/readout.py:BarrelChannels
+    with: {radius: 2150 mm, length: 4420 mm, layers: 40, cell: {geometry: ECal_cell_size}}
+
+optimize:
+  parameters:
+    cell_size: {min: 4 mm, max: 10 mm, step: 2 mm}
+  objectives:
+    - {minimize: readout.channels}
+  constraints:
+    - {metric: separation.resolved, min: 0.4}
+  strategy: grid
+  confirm: {candidates: 0}
+  # for each cell size, the threshold with which Pandora finds the most
+  inner:
+    parameters:
+      mip_threshold: [0.5, 1, 2]
+    objectives:
+      - {maximize: separation.resolved}
+    strategy: grid

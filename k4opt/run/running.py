@@ -1,0 +1,399 @@
+"""A study while it runs: what is measured next, and what is written down as each candidate ends.
+
+With a search inside each candidate, that search runs first, in ``inner/000003`` for candidate 3.
+Then its best candidate is measured again on events of its own, and this is what candidate 3 is: a
+winner looks better on the events that selected it than it is.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from k4opt.execution import (
+    WAIT,
+    Activity,
+    EvaluationSession,
+    Rejected,
+    RunError,
+    RunOutcome,
+    RunRequest,
+    Wait,
+)
+from k4opt.measurement.values import NOWHERE
+from k4opt.plan import Checked
+from k4opt.plan.search import SEARCH, Use
+from k4opt.record.write import SUMMARY_NAME, unused_local
+from k4opt.run.candidates import CANDIDATES, INSIDE, Candidates, Row, line_of, row_of
+from k4opt.run.events import Events
+from k4opt.run.keep import Keeper
+from k4opt.run.keys import Keys, changed
+from k4opt.run.measured import Reader
+from k4opt.run.problem import Problem
+from k4opt.run.results import Line, named, read_results
+from k4opt.run.search import Search
+from k4opt.study.values import value_of
+from k4opt.terminal import homed
+from k4opt.usercode import source_of
+
+STOPS_AFTER = 5
+"""So many candidates that fail in a row stop a study: what fails them is not the candidates."""
+
+
+@dataclass(slots=True)
+class Told:
+    """Who is told what happens: ``warn`` of what a person should know, ``ended`` of each candidate
+    as it ends, ``activity`` of what runs, and ``status`` of what is waited for."""
+
+    warn: Callable[[str], None] = field(default=lambda message: None)
+    ended: Callable[[Line], None] = field(default=lambda line: None)
+    activity: Callable[[Activity], None] | None = None
+    status: Callable[[str], None] | None = None
+
+
+@dataclass(slots=True)
+class _Inside:
+    """The search inside the candidate ``row``, and the number of the ``best`` that it tried, once
+    this is measured again."""
+
+    row: Row
+    tried: Candidates
+    best: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _Asked:
+    """What a session evaluates: ``row``, one of ``candidates``, on the events of ``use``; the best
+    of what was tried ``inside`` a candidate if there is a search."""
+
+    row: Row
+    candidates: Candidates
+    use: Use
+    inside: _Inside | None = None
+
+
+class Running:
+    """The study in ``output`` while it runs: the ``rows`` of a scan, or a search."""
+
+    def __init__(
+        self,
+        output: Path,
+        study: str,
+        checked: Checked,
+        problem: Problem,
+        rows: Sequence[Row],
+        session: EvaluationSession,
+        told: Told,
+        *,
+        delete_events: bool,
+        repeat_failed: bool,
+    ) -> None:
+        self.output, self.study, self.checked, self.problem = output, study, checked, problem
+        self.session, self.told, self._repeat = session, told, repeat_failed
+        plan = checked.plan
+        search = None if plan.search is None else Search(plan, plan.search, output)
+        self.top = Candidates(
+            checked, output, rows, search, repeat_failed=repeat_failed, ended=self._told
+        )
+        self._statistics = {
+            use: problem.statistics(use) for use in (plan.search.uses if plan.search else (SEARCH,))
+        }
+        self.keys = Keys(problem, session.identity())
+        self.reader = Reader(output, checked, problem, self.keys)
+        self.events = Events(output, checked, problem) if delete_events else None
+        self._running: dict[int, _Inside] = {}  # by the number of the candidate
+        self._asked: dict[Path, _Asked] = {}
+        self._unused = set[str]()
+        self._failures = 0  # in a row
+
+    @property
+    def _last(self) -> Use:
+        """What the events of a candidate were for whose result counts."""
+        return list(self._statistics)[-1]
+
+    def check(self) -> None:
+        """Raise if what is finished was not measured with what is there now."""
+        inner = self.checked.plan.search is not None and self.checked.plan.search.inner is not None
+        for row in self.top.rows:
+            if line := self.top.lines.get(row.number):
+                self._check(self._whole(row, line), line, self._last)
+            if inner and row.number in self.top.missing and self._inner(row).is_dir():
+                tried = self._tried(row)
+                for each in tried.rows:
+                    if line := tried.lines.get(each.number):
+                        self._check(each, line, SEARCH)
+
+    def _check(self, row: Row, line: Line, use: Use) -> None:
+        if row.candidate is None or not line["measured"]:
+            return
+        now = self.keys.of(row.candidate, use)
+        for binding, run_ in line["measured"].items():
+            if parts := list(changed(run_["key"], now[binding])):
+                told = " and ".join(_PARTS[part] for part in parts)
+                raise RunError(
+                    f"{told} changed since {run_['measurement']} was measured for candidate "
+                    f"{named(line)}: start again with another --output, or undo the change"
+                )
+
+    def _whole(self, row: Row, line: Line) -> Row:
+        """``row`` with what a search inside chose, as its ``line`` says."""
+        if not line.get("inner", {}).get("candidate"):
+            return row
+        level = self.checked.plan.parameters.levels[1]
+        chosen = {name: value_of(line["values"][name], NOWHERE) for name in level}
+        return row_of(self.checked, row.number, {**row.chosen, **chosen})
+
+    def finish(self) -> list[Line]:
+        """Measure what is missing, and return what is known of each candidate."""
+        keeper = Keeper(self.output, self.told.warn)
+        keeper.open(self.session.identity(), self._strategies())
+        self._go_on()
+        if self.events is not None:
+            for row in self.top.waiting():
+                self.events.wanted(row)
+            for line in self.top.lines.values():
+                row = self._whole(self.top.rows[line["candidate"] - 1], line)
+                self.events.made(row, line, self._last)
+        try:
+            with (
+                self.top,
+                self.session.evaluate_each(
+                    self._requests(), activity=self.told.activity
+                ) as evaluations,
+            ):
+                for request, outcome in evaluations:
+                    self._evaluated(self._asked.pop(Path(request.output)), outcome, keeper)
+            if self.events is not None:
+                self.events.all_measured()
+        except RunError as exc:  # what it names is the session's
+            told = self.reader.told
+            exc.args = tuple(told(x) if isinstance(x, str) else x for x in exc.args)
+            raise
+        finally:
+            for inside in self._running.values():
+                inside.tried.__exit__(None, None, None)
+        return self.top.sorted()
+
+    def _strategies(self) -> dict[int, dict[str, Any]]:
+        """The strategies of one's own, whose code is kept with the study, by level."""
+        return {
+            level: {
+                "name": search.strategy,
+                "source": source_of(search.own.cls),
+                "files": search.own.files,
+            }
+            for level, search in enumerate(self.checked.plan.searches, 1)
+            if search.own is not None
+        }
+
+    def _go_on(self) -> None:
+        """Let what was made before serve again."""
+        there = [
+            each
+            for where in (CANDIDATES, f"{INSIDE}/*/{CANDIDATES}")
+            for each in sorted(self.output.glob(f"{where}/*"))
+            if each.is_dir()
+        ]
+        if not there:
+            return
+        whole = [each for each in there if (each / SUMMARY_NAME).is_file()]
+        self.session.reuse(whole, resumed=True)
+        stopped = {each: self._made_for(each) for each in there if each not in whole}
+        self.session.recover(stopped)
+        if (unknown := self.session.unknown_inputs()) is not None and self.top.lines:
+            self.told.warn(unknown)
+
+    # --- what is measured next --------------------------------------------------------------------
+
+    def _requests(self) -> Iterator[RunRequest | Wait]:
+        """What is measured next: first what candidates under way need, then other candidates."""
+        while True:
+            found = next(filter(None, map(self._inside, list(self._running.values()))), None)
+            if found is not None:
+                yield found
+                continue
+            row = self.top.next()
+            if isinstance(row, Row):
+                if (request := self._begun(row)) is not None:
+                    yield request
+            elif row is not None or self._running:
+                yield WAIT
+            else:
+                return
+
+    def _begun(self, row: Row) -> RunRequest | None:
+        """The candidate ``row`` begins; ``None``: with the search inside it."""
+        if row.candidate is not None:
+            return self._request(_Asked(row, self.top, SEARCH))
+        tried = self._tried(row)
+        self._running[row.number] = _Inside(row, tried.__enter__())
+        if self.events is not None:
+            for each in tried.waiting():
+                self.events.wanted(each, within=row.number)
+            for line in tried.lines.values():
+                self.events.made(tried.rows[line["candidate"] - 1], line, within=row.number)
+        return None
+
+    def _inside(self, inside: _Inside) -> RunRequest | None:
+        """What is measured next for a candidate with a search inside, if anything can be now."""
+        if inside.best is not None:
+            return None  # it is being measured
+        tried = inside.tried
+        row = tried.next()
+        if isinstance(row, Row):
+            return self._request(_Asked(row, tried, SEARCH))
+        if row is not None or tried.missing:
+            return None
+        assert tried.search is not None
+        inside.best = tried.search.winner(tried.lines.values())
+        if inside.best is None:
+            self._end(inside, self._none(inside))
+            return None
+        best = row_of(self.checked, inside.row.number, tried.rows[inside.best - 1].chosen)
+        return self._request(_Asked(best, self.top, self._last, inside))
+
+    def _request(self, asked: _Asked) -> RunRequest:
+        row, candidates = asked.row, asked.candidates
+        assert row.candidate is not None
+        if self.events is not None:
+            self.events.wanted(row, asked.use, candidates.within)
+        first = candidates.directory / CANDIDATES / f"{row.number:06}"
+        directory, again = first, 1
+        while (directory / SUMMARY_NAME).exists():  # it was measured, and is measured again
+            again += 1
+            directory = first.with_name(f"{first.name}-{again}")
+        self._asked[directory] = asked
+        search = candidates.search
+        return RunRequest(
+            self.problem.chosen(row.candidate, asked.use),
+            directory,
+            self._statistics[asked.use],
+            run=self._made_for(directory),
+            judging=None if search is None else self.problem.judging(search.told),
+            again=directory.exists(),
+        )
+
+    def _made_for(self, directory: Path) -> dict[str, Any]:
+        made: dict[str, Any] = {"study": self.study}
+        made["candidate"] = int(directory.name.partition("-")[0])
+        if (above := directory.parent.parent) != self.output:
+            made["within"] = int(above.name)
+        return made
+
+    def _inner(self, row: Row) -> Path:
+        return self.output / INSIDE / f"{row.number:06}"
+
+    def _tried(self, row: Row) -> Candidates:
+        """The candidates of the search inside ``row``."""
+        plan, directory = self.checked.plan, self._inner(row)
+        assert plan.search is not None
+        assert plan.search.inner is not None
+        search = Search(plan, plan.search.inner, directory)
+        directory.mkdir(parents=True, exist_ok=True)
+        repeat = self._repeat
+        return Candidates(
+            self.checked, directory, (), search, row, repeat_failed=repeat, ended=self._told
+        )
+
+    # --- what ended -------------------------------------------------------------------------------
+
+    def _evaluated(
+        self, asked: _Asked, outcome: RunOutcome | Rejected | Exception, keeper: Keeper
+    ) -> None:
+        if isinstance(outcome, Exception):
+            raise outcome
+        if isinstance(outcome, Rejected):
+            line = self.reader.rejected(asked.row, outcome)
+        else:
+            line = self.reader.line(asked.row, outcome.run_dir, asked.candidates.search, asked.use)
+            self._say_unused(outcome.run_dir)
+            keeper.trial(outcome.run_dir)
+        if asked.inside is not None:
+            self._end(asked.inside, line)
+        else:
+            asked.candidates.end(line)
+        if self.events is not None:
+            within = asked.candidates.within
+            self.events.made(asked.row, line, asked.use, within)
+        if self._failures >= STOPS_AFTER:
+            raise RunError(
+                f"{STOPS_AFTER} candidates in a row failed, so the study stops; "
+                f"the last: {line['why']}\nWhat failed is measured again with --repeat-failed"
+            )
+
+    def _end(self, inside: _Inside, line: Line) -> None:
+        """The candidate with this search ``inside`` ended, as ``line`` says."""
+        directory = inside.tried.directory.relative_to(self.output).as_posix()
+        line["inner"] = {"candidate": inside.best, "directory": directory}
+        inside.tried.__exit__(None, None, None)
+        del self._running[inside.row.number]
+        self.top.end(line)
+        if self.events is not None:
+            self.events.ended(inside.row.number)
+
+    def _none(self, inside: _Inside) -> Line:
+        """The line of a candidate for which the search inside found nothing that can be used."""
+        lines = [line for line in inside.tried.lines.values() if "same_as" not in line]
+        for outcome in ("failed", "inconclusive", "invalid"):
+            if those := [line for line in lines if line["outcome"] == outcome]:
+                last = those[-1]
+                why = f"no candidate of inner can be used; {named(last)}: {last['why']}"
+                found = line_of(inside.row, outcome, why)
+                beyond = [each["violations"] for each in those if "violations" in each]
+                known = [each for each in beyond if None not in each]
+                if outcome == "invalid" and known:
+                    found["violations"] = min(known, key=_missed)
+                return found
+        return line_of(inside.row, "invalid", "the strategy of inner proposed no candidate")
+
+    def _told(self, line: Line) -> None:
+        """A candidate ended. One without a candidate inside that can be used does not count again
+        as failed, nor does a trial inside one or a candidate that was not measured again."""
+        repeated, inside = "same_as" in line, "within" in line
+        if not repeated and not inside and (line["measured"] or "inner" not in line):
+            self._failures = self._failures + 1 if line["outcome"] == "failed" else 0
+        self.told.ended(line)
+
+    def _say_unused(self, directory: Path) -> None:
+        """Warn, once, of a local build that no simulation or reconstruction read: the study
+        measures the one of the software in its place."""
+        summary = json.loads((directory / SUMMARY_NAME).read_text(encoding="utf-8"))
+        for path in unused_local(summary):
+            if path not in self._unused:
+                self._unused.add(path)
+                self.told.warn(f"nothing that ran used your local build {homed(path)}")
+
+
+_PARTS: Mapping[str, str] = {
+    "detector": "the detector",
+    "processing": "the simulation or reconstruction",
+    "events": "the events",
+    "measurement": "the class or its settings",
+    "results": "a result that is read",
+    "software": "the software",
+}
+
+
+def _missed(violations: Sequence[float]) -> float:
+    return math.fsum(max(each, 0) for each in violations)
+
+
+def finished(output: Path, inner: int, repeat_failed: bool) -> int:
+    """How many candidates of the study in ``output`` are not measured again, each with the
+    ``inner`` ones that it may have."""
+
+    def there(directory: Path) -> set[int]:
+        lines = read_results(directory).values()
+        failed = "failed" if repeat_failed else None
+        return {line["candidate"] for line in lines if line["outcome"] != failed}
+
+    whole = there(output)
+    others = [each for each in (output / INSIDE).glob("*") if int(each.name) not in whole]
+    return len(whole) * (1 + inner) + sum(len(there(each)) for each in others)
+
+
+__all__: Sequence[str] = ("Running", "Told", "finished")
