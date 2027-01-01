@@ -11,46 +11,17 @@ The files a simulation or reconstruction is read from are counted by podio
 
 from __future__ import annotations
 
-import bz2
-import gzip
-import lzma
 import os
-import zlib
-from collections.abc import Callable, Collection
+from collections.abc import Collection
 from pathlib import Path
-from typing import IO
 
-from k4opt.event_files import EventFile, EventFilesError, find, listed, parts, texts
+from k4opt.event_files import EventFile, EventFilesError, find, held, listed, parts, texts
 from k4opt.optimization._spec import StudySpec
 from k4opt.optimization.errors import OptimizationError
 from k4opt.problem.plan import read_stages
 from k4opt.problem.stages import plan_stages
 from k4opt.problem.statistics import block, from_files
 from k4opt.xrootd import Place
-
-_PACKED = {".gz": gzip, ".bz2": bz2, ".xz": lzma}
-_TEXT = (".hepmc", ".hepmc3")
-
-
-def held(path: Path, enough: int) -> int | None:
-    """How many events the HepMC text file ``path`` holds, counted up to ``enough``; ``None`` for
-    a file of another format, one without any event as HepMC writes them, or one that cannot be
-    read."""
-    packed = path.suffix if path.suffix in _PACKED else ""
-    if not path.name.removesuffix(packed).endswith(_TEXT):
-        return None
-    opened: Callable[..., IO[bytes]] = _PACKED[packed].open if packed else open
-    count = 0
-    try:
-        with opened(path, "rb") as lines:
-            for line in lines:
-                if line.startswith(b"E "):
-                    count += 1
-                    if count == enough:
-                        break
-    except (OSError, EOFError, lzma.LZMAError, zlib.error):
-        return None
-    return count or None
 
 
 def find_events(

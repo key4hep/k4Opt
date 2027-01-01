@@ -14,10 +14,11 @@ from pathlib import Path
 import pytest
 import yaml
 
+from k4opt.event_files import held
 from k4opt.execution import EvaluationSession
 from k4opt.optimization import OptimizationError, evaluate, load_study, optimize
 from k4opt.optimization._evaluate import preview
-from k4opt.optimization._events import find_events, held
+from k4opt.optimization._events import find_events
 from k4opt.problem import CandidateError
 from k4opt.problem.statistics import REPLICATES
 from tests.support import simulation

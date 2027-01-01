@@ -1,0 +1,9 @@
+k4opt: 1
+title: Single photons, barrel and forward
+
+samples:
+  photons:
+    particle: gamma
+    energy: [1 GeV, 2 GeV, 5 GeV, 10 GeV, 20 GeV, 50 GeV, 100 GeV, 150 GeV]
+    theta: [{min: 85 deg, max: 95 deg}, {min: 65 deg, max: 75 deg}]
+    distribution: uniform

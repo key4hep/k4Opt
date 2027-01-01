@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from k4opt.evaluation.errors import EvaluationFailed, FileUnread, ReaderUnavailable
+from k4opt.event_files import type_name
 
 
 def _frames(path: Path) -> Any:
@@ -49,11 +50,6 @@ def _unreadable(path: Path) -> Iterator[None]:
         # mean an unusable file, or a filesystem that failed the reader (an OSError, or a C++
         # exception that does not say), not a bug in the caller: k4opt asks the filesystem which
         raise FileUnread(f"cannot read {path.name}: {type(exc).__name__}: {exc}", path) from exc
-
-
-def _type_name(name: Any) -> str:
-    """The text of a podio type name, which is a C++ ``string_view`` (not a ``str``) in PyROOT."""
-    return name if isinstance(name, str) else str(name.data())[: int(name.size())]
 
 
 class _Elements(list[Any]):
@@ -141,7 +137,7 @@ def read_events(path: Path, collections: Mapping[str, tuple[str, str]]) -> Itera
                         f"collection {name!r} is missing in event {index} of {path.name}"
                     )
                 elements = event.get(name)
-                held = _type_name(elements.getValueTypeName())
+                held = type_name(elements.getValueTypeName())
                 if held != value_type:
                     raise EvaluationFailed(
                         f"collection {name!r} holds {held!r}, expected {value_type!r}"
@@ -184,7 +180,7 @@ def collection_types(path: Path, names: Iterable[str]) -> dict[str, str]:
         for event in _frames(path):
             available = {str(name) for name in event.getAvailableCollections()}
             return {
-                name: _type_name(event.get(name).getValueTypeName())
+                name: type_name(event.get(name).getValueTypeName())
                 for name in names
                 if name in available
             }

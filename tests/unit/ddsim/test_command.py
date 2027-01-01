@@ -284,6 +284,7 @@ def test_options_are_written_the_way_ddsim_reads_them(
         ({"physics.list": 3}, "must be the name of a physics list"),
         ({"physics.pdgfile": False}, "must be the path of a file, got False"),
         ({"part.userParticleHandler": None}, "must be a text, a number or a boolean"),
+        ({"part.userParticleHandler": " "}, "must be a text, a number or a boolean"),
         ({"physics.rangecut": float("nan")}, "finite"),
         ({"action.run": []}, "must not be an empty list"),
         ({"--physics.list": "x"}, "without the leading --"),
