@@ -20,14 +20,14 @@ ORDER = (
     "ddsim",
     "k4run",
     "software",
+    "study",
+    "measurement",
     "evaluation",
+    "plan",
     "problem",
     "record",
     "execution",
-    "optimization",
-    "publication",
-    "hub",
-    "visualization",
+    "run",
 )
 
 
@@ -84,49 +84,12 @@ def test_nothing_that_runs_a_stage_imports_what_its_signature_leaves_out() -> No
     assert wrong == [] and PACKAGE / "ddsim" / "run.py" in seen
 
 
-def test_only_the_visualization_imports_plotly_and_nothing_optuna_plots() -> None:
-    wrong = []
-    for path in sorted(PACKAGE.rglob("*.py")):
-        component = path.relative_to(PACKAGE).parts[0]
-        for name in imports_any(path):
-            top = name.split(".")[0]
-            if name.startswith(("optuna.visualization", "optuna_dashboard")):
-                wrong.append(f"{path.relative_to(PACKAGE)}: {name}")
-            elif top == "plotly" and component != "visualization":
-                wrong.append(f"{path.relative_to(PACKAGE)}: {name} (only k4opt.visualization)")
-    assert wrong == []
-
-
-def imports_any(path: Path) -> list[str]:
-    """Every module ``path`` imports, by its dotted name."""
-    found = []
-    for node in ast.walk(ast.parse(path.read_text())):
-        if isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            found.append(node.module)
-        elif isinstance(node, ast.Import):
-            found += [alias.name for alias in node.names]
-    return found
-
-
-def test_only_the_optuna_strategy_imports_optuna() -> None:
-    """Optuna is one strategy of the optimization component: running a study of another, reading
-    any study back, publishing and drawing it need none of it."""
-    wrong = [
-        f"{path.relative_to(PACKAGE)}: {name}"
-        for path in sorted(PACKAGE.rglob("*.py"))
-        for name in imports_any(path)
-        if name.split(".")[0] == "optuna"
-        and path.relative_to(PACKAGE).as_posix() != "optimization/_optuna.py"
-    ]
-    assert wrong == []
-
-
 def test_a_relative_import_is_seen_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(globals(), "PACKAGE", tmp_path)
     (tmp_path / "execution").mkdir()
     for name in ("a.py", "__init__.py"):
         (path := tmp_path / "execution" / name).write_text(
-            "from ..hub import x\nfrom . import b\nfrom .c import d\nfrom .. import e\n"
+            "from ..run import x\nfrom . import b\nfrom .c import d\nfrom .. import e\n"
         )
-        found = ["k4opt.hub", "k4opt.execution", "k4opt.execution.c", "k4opt"]
+        found = ["k4opt.run", "k4opt.execution", "k4opt.execution.c", "k4opt"]
         assert [each for each in imports(path) if each in found] == found

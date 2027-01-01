@@ -33,7 +33,6 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt.cli import main
 from k4opt.evaluation import EvaluationContractError, load_evaluator
 from k4opt.execution import (
     WAIT,
@@ -68,13 +67,11 @@ from k4opt.record.results import DONE, TaskResult
 from k4opt.software.observe import FOOTPRINT
 from tests.support import stack
 from tests.support.common import accepted, scientific
-from tests.support.evaluators import CELL_COUNT, cell_count, fresh, worker_probe
+from tests.support.evaluators import cell_count, fresh, worker_probe
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.imports import FromFile
-from tests.support.in_place import K4OPT
 from tests.support.problems import EVENTS, SEED, add_targets, evaluated, statistics
 from tests.support.stack import alive, eventually
-from tests.support.studies import evaluation_study
 from tests.support.tracing import needs_tracing
 
 RADIUS = "radius"
@@ -1078,82 +1075,6 @@ def test_closing_stops_every_worker_and_simulation_still_running(
     assert (
         session.evaluate({RADIUS: 450.0}, tmp_path / "c", statistics(session.spec)).candidate.status
         == "valid"
-    )
-
-
-@pytest.mark.parametrize(
-    "signum",
-    [pytest.param(signal.SIGINT, id="SIGINT"), pytest.param(signal.SIGTERM, id="SIGTERM")],
-)
-def test_interrupting_the_command_leaves_no_worker_nor_simulation(
-    tmp_path: Path,
-    problem: Path,
-    marks: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    signum: signal.Signals,
-) -> None:
-    stack.install(monkeypatch, marks, **{"*": {"sleep": 600}})
-    path = os.pathsep.join(
-        [str(stack.FAKE_STACK / "python"), str(REPO), os.environ.get("PYTHONPATH", "")]
-    )
-    command = [*K4OPT, "evaluate", str(evaluation_study(problem))]
-    command += [
-        "--evaluator",
-        f"test.cell_count={CELL_COUNT}",
-        "--param",
-        f"{RADIUS}=450",
-        "--workers",
-        "2",
-    ]
-    command += ["--output", str(tmp_path / "a")]
-    process = subprocess.Popen(
-        command, env=os.environ | {"PYTHONPATH": path}, stderr=subprocess.PIPE
-    )
-    try:
-        assert eventually(lambda: len(stack.started(marks)) == 2), process.stderr
-        running = stack.workers(process.pid)
-        sleeping = list(stack.started(marks).values())
-        assert len(running) == 2
-        process.send_signal(signum)
-        process.wait(timeout=30)
-    finally:
-        process.kill()
-        process.wait()
-        assert process.stderr is not None
-        process.stderr.close()
-    assert eventually(lambda: not any(alive(pid) for pid in [*running, *sleeping]))
-    assert not (tmp_path / "a" / SUMMARY_NAME).exists()
-
-
-def test_the_command_evaluates_with_several_workers(
-    tmp_path: Path,
-    problem: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    stack.install(monkeypatch, **{"pion": {"allocate": 300}})
-    output = tmp_path / "a"
-    argv = [
-        "evaluate",
-        str(evaluation_study(problem)),
-        "--evaluator",
-        f"test.cell_count={CELL_COUNT}",
-        "--param",
-        f"{RADIUS}=450",
-    ]
-    assert main([*argv, "--workers", "2", "--output", str(output)]) == 0, capsys.readouterr().err
-    if sys.platform.startswith("linux"):  # the task that needs most: the pions' ddsim
-        line = next(x for x in capsys.readouterr().out.splitlines() if x.startswith("memory:"))
-        assert " per task (estimate), for pion/simulation (k4opt " in line and ", ddsim 3" in line
-    summary = json.loads((output / SUMMARY_NAME).read_text())
-    assert summary["environment"]["observed"]["execution"] == {
-        "backend": "process",
-        "workers": 2,
-    }
-    assert stack.workers() == []  # the command's session closed its workers
-    assert main([*argv, "--workers", "0", "--output", str(tmp_path / "b")]) == 1
-    assert (
-        "workers must be a positive integer, 'auto' or 'inline', got 0" in capsys.readouterr().err
     )
 
 

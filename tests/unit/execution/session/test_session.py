@@ -24,12 +24,8 @@ from k4opt.evaluation import (
     EvaluationInvalid,
     Evaluator,
     EvaluatorLoadError,
-    collection_names,
-    given_settings,
     load_evaluator,
-    metric_units,
 )
-from k4opt.evaluation.declaration import declared_stage
 from k4opt.execution import EvaluationSession, Rejected, RunError, RunOutcome
 from k4opt.geometry import GeometrySource, Override
 from k4opt.problem import (
@@ -37,10 +33,8 @@ from k4opt.problem import (
     ProblemConfigError,
     load_problem,
     parse_problem,
-    read_problem,
 )
 from k4opt.problem.candidate import configure, parse_candidate
-from k4opt.problem.config import objectives_of
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from k4opt.revision import code_fingerprint, code_identity, stage_fingerprint
 from k4opt.software import Software
@@ -49,7 +43,6 @@ from tests.support.common import accepted, tree_digest
 from tests.support.evaluators import (
     CELL_COUNT,
     Log,
-    calo_photon,
     cell_count,
     fresh,
 )
@@ -62,15 +55,11 @@ from tests.unit.execution.session.conftest import (
     RADIUS,
     UNEXPECTED,
     Spy,
-    errors,
-    evaluate,
     judged,
     run_candidate,
     spied,
 )
 
-EXAMPLES = Path(__file__).resolve().parents[4] / "examples" / "workspace" / "problems"
-STUDIES = EXAMPLES.parent / "studies"
 # an evaluator setting, which takes any number; the geometry takes those a double holds
 SETTING = {"evaluators": {"calo.single_particle_shower": "n"}}
 
@@ -420,12 +409,8 @@ def test_an_unusable_output_location_is_a_clean_error(
 ) -> None:
     blocker = tmp_path / "existing-file"
     blocker.write_text("data")
-    code, out, err = evaluate(
-        str(problem_file), "--param", f"{RADIUS}=450", "--output", str(blocker / "run")
-    )
-    assert (code, out) == (1, "")
-    assert errors(err).startswith("k4opt: error: ")
-    assert "Not a directory" in err
+    with pytest.raises(K4OptError, match="Not a directory"):
+        run_candidate(problem_file, [f"{RADIUS}=450"], blocker / "run")
     assert blocker.read_text() == "data"
     assert fake.calls == []
 
@@ -496,7 +481,7 @@ def test_an_undeclared_large_integer_is_not_rounded_into_a_choice(
     doc = yaml.safe_load(problem_file.read_text())
     doc["parameters"] = {
         RADIUS: {
-            "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
+            "targets": {"geometry": "Study_layers"},
             "type": "categorical",
             "choices": [big, big + 2],
         }
@@ -659,31 +644,6 @@ def test_text_values_are_read_by_the_parameter_kind(
     assert parse_candidate(integer, ["n=4"]) == {"n": 4}
     with pytest.raises(CandidateError, match="integer"):
         parse_candidate(integer, ["n=4.0"])
-
-
-def test_the_example_problem_is_valid_and_matches_the_example_evaluator() -> None:
-    problem = read_problem(EXAMPLES / "cld-ecal-granularity.yaml")
-    study = yaml.safe_load((STUDIES / "cld-ecal-granularity.yaml").read_text())
-    evaluator = calo_photon()
-    (entry,) = problem.evaluators
-    assert (entry.binding, entry.stage) == ("calo.photon", declared_stage(evaluator))
-    assert entry.implementation == "evaluators/calo_photon.py:CaloPhoton"
-    # the study's objectives leave the one evaluator out, and name it once read
-    objectives = objectives_of(problem, study["optimization"]["objectives"])
-    assert [o.label for o in objectives] == [
-        "gamma_10gev/calo.photon/ecal_barrel.angular_residual",
-        "gamma_10gev/calo.photon/ecal_barrel.fired_cells",
-    ]
-    assert metric_units(evaluator) == {
-        "ecal_barrel.angular_residual": "mrad",
-        "ecal_barrel.fired_cells": "1",
-    }
-    # what the framework gives it: the threshold in GeV, the hits and the default particles
-    assert given_settings(evaluator, entry.settings) == {"threshold": 70e-6}
-    assert collection_names(evaluator, entry.collections) == {
-        "hits": "ECalBarrelCollection",
-        "particles": "MCParticles",
-    }
 
 
 # --- one session, many candidates ----------------------------------------------------------
@@ -1285,17 +1245,6 @@ def test_a_problem_without_a_timeout_lets_ddsim_run(
     assert outcome.summary["samples"]["gamma"]["stages"]["simulation"]["timeout"] is None  # type: ignore[index]
 
 
-def test_the_command_passes_the_problem_s_timeout_to_ddsim(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
-) -> None:
-    problem = limit_simulation(problem_file, 1.5)
-    output = str(tmp_path / "a")
-    code, _, err = evaluate(str(problem), "--param", f"{RADIUS}=450", "--output", output)
-    assert code == 0, err
-    ((_, kwargs),) = fake.calls
-    assert kwargs["timeout"] == 1.5
-
-
 def test_a_run_reference_is_recorded_as_given(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
@@ -1335,19 +1284,6 @@ def test_unusable_inputs_of_a_session_are_refused_when_it_opens(
     }
     with pytest.raises(RunError, match=message):
         EvaluationSession.open(problem_file, {"test.cell_count": cell_count()}, inputs=given)
-
-
-def test_the_command_judges_no_limits_of_a_standalone_evaluation(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
-) -> None:
-    # a problem has no criteria: what it is optimized for, and its limits, are a study's
-    code, out, err = evaluate(
-        str(problem_file), "--param", f"{RADIUS}=450", "--output", str(tmp_path / "a")
-    )
-    assert code == 0, err
-    assert "limit:" not in out and "feasible:" not in out
-    summary = json.loads((tmp_path / "a" / SUMMARY_NAME).read_text())
-    assert summary["assessment"] is None
 
 
 def test_a_supplied_file_that_changes_stops_the_session_before_its_next_candidate(

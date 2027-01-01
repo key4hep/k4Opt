@@ -1,6 +1,5 @@
 """``test.reco_cells``: the distinct cells hit per event of a reconstruction, a minimal reader of
-the reconstruction stage for the framework's tests. Loaded from its file, as ``k4opt evaluate
---evaluator`` loads one."""
+the reconstruction stage for the framework's tests. Loaded from its file, as k4opt loads one."""
 
 from k4opt.evaluation import Evaluator, Events, Mean
 

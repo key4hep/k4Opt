@@ -168,7 +168,9 @@ class Task:
     or ``supplied`` by the caller. ``required`` says whether the candidate's status depends on
     it; a task that is not required is a diagnostic. ``varies`` names the parameters whose
     values reach what the task stands for, in problem order (:func:`varied`): none for a task
-    every candidate does alike.
+    every candidate does alike. ``after`` names tasks it waits for without reading them: a
+    simulation or reconstruction waits for the required evaluations that read no events, and does
+    not run if one of them finds the candidate invalid.
     """
 
     id: TaskId
@@ -177,17 +179,18 @@ class Task:
     given: Literal["file", "supplied"] | None = None
     required: bool = False
     varies: tuple[str, ...] = ()
+    after: tuple[TaskId, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class Plan:
     """The tasks of every candidate of a problem, each after the tasks it reads.
 
-    The order of ``tasks`` is the order they run in with one job: the geometry, then for
-    each sample its stages in pipeline order and its evaluations in problem order, then the
-    evaluations of the candidate, each after those it reads. It is one of the orders in which every
-    task comes after its needs, and nothing may depend on which one: another executor may run any
-    of them, or several tasks at once.
+    The order of ``tasks`` is the order they run in with one job: the geometry, the evaluations
+    that read no events, then for each sample its stages in pipeline order and its evaluations in
+    problem order, then the other evaluations of the candidate, each after those it reads. It is
+    one of the orders in which every task comes after its needs, and nothing may depend on which
+    one: another executor may run any of them, or several tasks at once.
     """
 
     tasks: tuple[Task, ...]
@@ -197,7 +200,7 @@ class Plan:
         for task in self.tasks:
             if task.id in seen:
                 raise EvaluationContractError(f"task {task.id.label!r} is planned twice")
-            later = [need.label for need in task.needs if need not in seen]
+            later = [need.label for need in (*task.needs, *task.after) if need not in seen]
             if later:  # also refuses a cycle
                 raise EvaluationContractError(
                     f"task {task.id.label!r} reads {', '.join(later)}, which is not planned "
@@ -383,10 +386,25 @@ def plan_tasks(
     if not diagnostics:
         tasks = [each for each in tasks if each.id in needed]
     reach = varied(samples, evaluators, parameters)
+    first: dict[TaskId, Task] = {}  # what reads no events: each after those of them it reads
+    for each in tasks:
+        if each.id.kind is Kind.EVALUATOR and all(n == GEOMETRY or n in first for n in each.needs):
+            first[each.id] = each
+    waits = tuple(each for each in first if each in needed)
+
+    def simulates(task: Task) -> bool:
+        return task.id.kind is Kind.STAGE and task.id.name != "generation" and task.given is None
+
+    ordered = [tasks[0], *first.values(), *(t for t in tasks[1:] if t.id not in first)]
     return Plan(
         tuple(
-            replace(each, required=each.id in needed, varies=reach.get(each.id, ()))
-            for each in tasks
+            replace(
+                each,
+                required=each.id in needed,
+                varies=reach.get(each.id, ()),
+                after=waits if simulates(each) else (),
+            )
+            for each in ordered
         )
     )
 

@@ -1,0 +1,320 @@
+"""The commands for studies: ``k4opt explain``, ``check``, ``run``, ``describe`` and ``schema``.
+
+Each is a thin wrapper: :mod:`k4opt.study` and :mod:`k4opt.plan` read a study, and
+:mod:`k4opt.run.study` runs it. With ``--json`` a command prints data for other programs, also for
+a mistake in the study: its kind, its message and where it is.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import os
+import shutil
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, TextIO
+
+from k4opt.errors import ConfigError, K4OptError
+from k4opt.execution.cli import add_placement, placed
+from k4opt.measurement import Measurement, describe
+from k4opt.plan import Checked, Cost, Plan, check, cost_of, explain, explained, plan_of
+from k4opt.plan.check import InputFile
+from k4opt.run.describe import described, offered, offers
+from k4opt.run.files import ignored, named
+from k4opt.run.progress import Progress
+from k4opt.run.results import OUTCOMES, TABLE, Line, read_results
+from k4opt.run.study import Told, is_study, recorded, refuse_changed, refuse_used, run
+from k4opt.study import StudyError, json_schema, load
+from k4opt.study.samples import MAX_POINTS
+from k4opt.terminal import Style, color, interactive, printable, say_notes
+from k4opt.usercode import load_class
+from k4opt.workspace import copied_from, find_root
+
+RUNS = "runs"
+"""Where the results of a study go, in its workspace, if nothing else is said."""
+
+type Command = Callable[[argparse.Namespace, TextIO, TextIO], int]
+
+
+def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """Add the commands to the top-level parser."""
+
+    def command(name: str, func: Command, text: str, more: str) -> argparse.ArgumentParser:
+        parser = commands.add_parser(name, help=text, description=more)
+        parser.set_defaults(func=_as_json(func) if name != "schema" else func)
+        return parser
+
+    parser = command(
+        "explain",
+        cmd_explain,
+        "what a study measures, on which events, and what it costs",
+        "Say what a study measures, on which events, and what it costs. Reads the study and its "
+        "classes; opens no detector and no events.",
+    )
+    _study(parser)
+    parser = command(
+        "check",
+        cmd_check,
+        "whether a study can run: its detector, files, collections and settings",
+        "Check whether a study can run: open its detector and its files, compare the collections "
+        "and settings, and ask its classes. Nothing is simulated.",
+    )
+    _study(parser)
+    parser = command(
+        "run",
+        cmd_run,
+        "check a study and run it, or go on with it",
+        "Check a study and run it: one detector, or every one of a scan. The same command goes on "
+        "with a study that was stopped; what is finished is not repeated.",
+    )
+    _study(parser)
+    parser.add_argument(
+        "--output",
+        metavar="DIR",
+        help=f"where the results go (default: {RUNS}/ of the workspace, by the name of the study)",
+    )
+    parser.add_argument(
+        "--max-events", type=_number, metavar="N", help="refuse to simulate more events than this"
+    )
+    parser.add_argument(
+        "--delete-events",
+        action="store_true",
+        help="delete simulated and reconstructed events once everything that reads them has "
+        "finished; results and logs stay",
+    )
+    parser.add_argument(
+        "--repeat-failed",
+        action="store_true",
+        help="measure again what failed when the study ran before",
+    )
+    add_placement(parser, "default 1")
+    parser = command(
+        "describe",
+        cmd_describe,
+        "what a class takes and returns, or what a configuration offers",
+        "Say what a class of measurements takes and returns, or which samples and parameters a "
+        "YAML file offers to a study that includes it.",
+    )
+    parser.add_argument("what", metavar="CLASS|FILE", help="FILE.py:CLASS, or a YAML file")
+    parser.add_argument("--json", action="store_true", help="print it as JSON")
+    command(
+        "schema",
+        cmd_schema,
+        "the JSON Schema of a study file, for editors",
+        "Print the JSON Schema of a study file. An editor that knows it completes keys and marks "
+        "mistakes.",
+    )
+
+
+def _study(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("study", metavar="STUDY", help="a study file")
+    parser.add_argument(
+        "--max-points",
+        type=_number,
+        default=MAX_POINTS,
+        metavar="N",
+        help=f"allow so many points of a sample, and candidates of a scan (default {MAX_POINTS:,})",
+    )
+    parser.add_argument("--json", action="store_true", help="print the result as JSON")
+
+
+def _number(text: str) -> int:
+    try:
+        number = int(text)
+    except ValueError:
+        number = 0
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"expected a number above 0, got {text!r}")
+    return number
+
+
+def _as_json(func: Command) -> Command:
+    """``func``, which with ``--json`` also prints what is wrong as data."""
+
+    def command(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+        if not args.json:
+            return func(args, out, err)
+        try:
+            with contextlib.redirect_stdout(err):  # what a class prints is no part of the data
+                return func(args, out, err)
+        except K4OptError as exc:
+            _print({"error": _wrong(exc)}, out)
+            return 1
+
+    return command
+
+
+def _wrong(exc: K4OptError) -> dict[str, object]:
+    if not isinstance(exc, StudyError):
+        return {"code": "other", "message": str(exc)}
+    place = exc.place
+    at = {} if place is None else {"file": place.file, "line": place.line, "column": place.column}
+    return {"code": exc.code, "message": exc.message, "hint": exc.hint, **at}
+
+
+def _print(data: object, out: TextIO) -> None:
+    print(json.dumps(data, indent=2, ensure_ascii=False), file=out)
+
+
+def _planned(args: argparse.Namespace) -> tuple[Plan, Cost]:
+    plan = plan_of(load(args.study), args.max_points)
+    return plan, cost_of(plan, args.max_points)
+
+
+def cmd_explain(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    plan, cost = _planned(args)
+    if args.json:
+        _print(explained(plan, cost), out)
+    else:
+        out.write(explain(plan, cost))
+    return 0
+
+
+def cmd_check(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    plan, cost = _planned(args)
+    checked = check(plan)
+    notes = [*plan.notes, *cost.notes, *checked.notes, *ignored(plan.document)]
+    if args.json:
+        files = {name: [str(each.path) for each in found] for name, found in checked.files.items()}
+        _print({"study": plan.document.name, "notes": notes, "files": files}, out)
+        return 0
+    for note in notes:
+        print(f"note: {printable(note)}", file=out)
+    print(f"{plan.document.name} can run", file=out)
+    return 0
+
+
+def cmd_run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    if not Path(args.study).expanduser().is_file():
+        load(args.study)  # says why
+    root = find_root(args.study)
+    given = args.output or root / RUNS / Path(args.study).stem
+    output = Path(os.path.abspath(Path(given).expanduser()))
+    args.output = str(output)
+    args.resume = is_study(output)
+    if args.resume:  # before it goes on from the copy of what it was started with
+        refuse_changed(recorded(output), load(args.study))
+    else:
+        refuse_used(output)
+        document = load(args.study)
+        args.names = list(named(document).values())
+        for note in ignored(document):  # nothing in a copy, which has none of them
+            print(f"k4opt: note: {printable(note)}", file=err)
+
+    def settled() -> Checked:
+        return _allowed(args, output)
+
+    where = placed(args, 1, err, check=settled)
+    checked = settled()
+    plan = checked.plan
+    cost = cost_of(plan, args.max_points)
+    quiet = args.json
+    if not args.resume and not quiet:
+        print(explain(plan, cost), file=out)
+    for note in checked.notes:
+        print(f"k4opt: note: {printable(note)}", file=err)
+    screen = err if quiet else out
+    before = 0
+    if args.resume:
+        finished = read_results(output).values()
+        before = sum(not (args.repeat_failed and x["outcome"] == "failed") for x in finished)
+    try:
+        with Progress(
+            max(cost.candidates - before, 0),
+            screen,
+            err,
+            bar=interactive(screen),
+            color=color(screen),
+        ) as progress:
+            lines = run(
+                checked,
+                output,
+                workers=where,
+                most=args.max_points,
+                delete_events=args.delete_events,
+                repeat_failed=args.repeat_failed,
+                command=args.argv,
+                told=Told(progress.warning, progress.candidate, progress.activity, progress.status),
+            )
+    except KeyboardInterrupt as stopped:
+        print("k4opt: stopped; the same command goes on with the study", file=err)
+        say_notes(stopped, err)
+        if quiet:
+            _print({"error": {"code": "stopped", "message": "stopped"}}, out)
+        return 1
+    if quiet:
+        _print({"study": plan.document.name, "output": str(output), "candidates": lines}, out)
+    else:
+        _ended(lines, output, out)
+    return 0 if any(line["outcome"] == "complete" for line in lines) else 1
+
+
+def _allowed(args: argparse.Namespace, output: Path) -> Checked:
+    """The study, if it can run and may."""
+    document = load(args.study)
+    if "optimize" in document.data:
+        place = document.data.places["optimize"]
+        message = "a search cannot be run yet; k4opt run measures one detector, or a scan"
+        raise StudyError("key-unknown", message, place)
+    plan = plan_of(document, args.max_points)
+    cost = cost_of(plan, args.max_points)
+    if args.max_events is not None and cost.events > args.max_events:
+        raise ConfigError(
+            f"{document.name} simulates {cost.events:,} events, more than the {args.max_events:,} "
+            "of --max-events"
+        )
+    stages = {stage for jobs in plan.jobs.values() for stage in jobs}
+    for stage, program in (("simulation", "ddsim"), ("reconstruction", "k4run")):
+        if stage in stages and shutil.which(program) is None:
+            raise ConfigError(f"{program} is not found here: set up Key4hep first")
+    listed = None
+    if is_study(output):
+        listed = {
+            sample: [InputFile(_place(f["path"]), f["events"], f["stat"]) for f in files]
+            for sample, files in recorded(output)["files"].items()
+        }
+    return check(plan, listed)
+
+
+def _place(path: str) -> Any:
+    return path if "://" in path else Path(path)
+
+
+def _ended(lines: list[Line], output: Path, out: TextIO) -> None:
+    style = Style(color(out))
+    counts = {name: sum(line["outcome"] == name for line in lines) for name in OUTCOMES}
+    told = ", ".join(f"{count} {name}" for name, count in counts.items() if count)
+    print(f"{style.dim('candidates:')} {told}", file=out)
+    table, here = output / TABLE, _here()
+    where = table.relative_to(here) if table.is_relative_to(here) else table
+    print(f"{style.dim('results:')}    {printable(where)}", file=out)
+
+
+def _here() -> Path:
+    """Where the command was given, also if it runs in the same place of a copy."""
+    here = Path.cwd()
+    for part in (here, *here.parents):
+        if (origin := copied_from(part)) is not None:
+            return origin / here.relative_to(part)
+    return here
+
+
+def cmd_describe(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    if args.what.endswith((".yaml", ".yml")):
+        found = offered(args.what)
+        out.write(json.dumps(found, indent=2) + "\n" if args.json else offers(found))
+        return 0
+    cls = load_class(args.what, "measurement")
+    if not issubclass(cls, Measurement):
+        raise ConfigError(f"{args.what} is no measurement")
+    of_class = describe(cls)
+    text = json.dumps(of_class, indent=2, ensure_ascii=False) + "\n"
+    out.write(text if args.json else described(of_class))
+    return 0
+
+
+def cmd_schema(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    _print(json_schema(), out)
+    return 0

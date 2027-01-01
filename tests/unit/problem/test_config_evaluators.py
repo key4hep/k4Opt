@@ -18,13 +18,7 @@ from k4opt.problem.plan import Kind, evaluator_task, judged_plan, varied
 from tests.support.problems import two_samples
 
 Write = Callable[..., Path]
-EXAMPLE = (
-    Path(__file__).resolve().parents[3]
-    / "examples"
-    / "workspace"
-    / "problems"
-    / "cld-ecal-granularity.yaml"
-)
+EXAMPLE = Path(__file__).parents[2] / "fixtures" / "problem" / "cld.yaml"
 
 
 @pytest.fixture

@@ -1,6 +1,5 @@
 """``test.calibrated``: the distinct cells hit per event, scaled by the number in the file the
-problem names as its ``calibration``. Loaded from its file, as ``k4opt evaluate --evaluator``
-loads one."""
+problem names as its ``calibration``. Loaded from its file, as k4opt loads one."""
 
 from pathlib import Path
 

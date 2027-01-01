@@ -726,10 +726,10 @@ def test_what_was_settled_is_written_down_without_a_value_and_read_back(
     with pytest.raises(RunError, match="cannot be read"):
         _placement.profile_of({"schema": "k4opt.launch/0"})
     file.write_text(file.read_text().replace("private", "another"))
-    with pytest.raises(RunError, match=r"was changed since. Start a new study with --reuse"):
+    with pytest.raises(RunError, match=r"was changed since. Start the study again"):
         _placement.profile_of(launch)
     file.unlink()
-    with pytest.raises(RunError, match=r"Only the user who started the study can resume it"):
+    with pytest.raises(RunError, match=r"Only the user who started the study can go on with it"):
         _placement.profile_of(launch)
     # where the jobs do not see the shell's: in the home they have
     monkeypatch.setenv("HOME", str(tmp_path / "afs"))
@@ -860,9 +860,9 @@ def test_a_launch_says_its_batch_system(tmp_path: Path) -> None:
     # a record that was damaged or edited
     for name in ("root", "workspace", "origin"):
         copy = {**launch["snapshot"], name: None}
-        with pytest.raises(RunError, match=r"cannot be read .*start a new study"):
+        with pytest.raises(RunError, match=r"cannot be read .*start the study again"):
             _placement.profile_of({**launch, "snapshot": copy})
-    with pytest.raises(RunError, match=r"cannot be read .*start a new study"):
+    with pytest.raises(RunError, match=r"cannot be read .*start the study again"):
         _placement.profile_of({**launch, "cwd": None})
 
 
@@ -1191,7 +1191,6 @@ def test_each_later_ticket_is_warned_of_once_and_one_that_lasts_never(
     monkeypatch.setattr(_placement, "offered", lambda: True)
     (said,) = _warned(monkeypatch, ends)
     assert _placement._day(login.at) in said and "start it again" in said
-    assert "--resume" not in said  # which k4opt evaluate does not have
     assert _warned(monkeypatch, ends, needed=False) == []  # the study does not stop with it
     assert said.endswith("\nk4opt auth setup") and "kinit" not in said
 
@@ -1610,7 +1609,7 @@ def test_a_study_of_this_machine_goes_on_as_jobs_only_where_they_see_all_of_it(
     if local is None:
         _placement.check_seen(*told)
         return
-    with pytest.raises(RunError, match=f"{local}.*, which the batch machines do not see: resume"):
+    with pytest.raises(RunError, match=f"{local}.*, which the batch machines do not see: go on"):
         _placement.check_seen(*told)
 
 

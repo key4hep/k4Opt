@@ -45,11 +45,6 @@ _KEYS = (
 )
 
 
-def is_binding_name(name: str) -> bool:
-    """Whether a problem can call an evaluator ``name``."""
-    return _EVALUATOR_NAME.fullmatch(name) is not None and name not in RESERVED_NAMES
-
-
 def _name(value: object, path: str) -> str:
     """A binding's name: letters, digits, ``.``, ``_`` and ``-``."""
     name = _text(value, path)
@@ -364,8 +359,8 @@ def _measured(
             if looked and "stage" not in m and "implementation" not in m:
                 raise _fail(
                     path,
-                    "say which class measures it, implementation: FILE.py:Class, or, if "
-                    "--evaluator gives the class, which stage it reads, such as stage: simulation",
+                    "say which class measures it, implementation: FILE.py:Class, or which stage "
+                    "it reads, such as stage: simulation",
                 )
             if looked and "stage" not in m:
                 raise _fail(
