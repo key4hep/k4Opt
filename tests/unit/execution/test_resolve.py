@@ -1,6 +1,7 @@
 """A problem's geometry, resolved once (:func:`~k4opt.execution.resolve.resolve`): the attribute
 each value the problem writes and each geometry destination of a parameter sets, refused where it
-would be ambiguous, fight another or hold a quantity of another kind."""
+would be ambiguous or fight another, and a value the problem writes where it would hold a quantity
+of another kind."""
 
 from __future__ import annotations
 
@@ -55,7 +56,7 @@ def test_a_constant_resolves_to_its_attribute(tmp_path: Path, problem_doc: dict[
 
 def test_a_structured_target_resolves(tmp_path: Path, problem_doc: dict[str, Any]) -> None:
     ref = "InnerTrackerBarrel.layer[id=1].rphi_layout.nphi"
-    problem_doc["parameters"]["radius"] = {"targets": {"geometry": ref}, "type": "integer"}
+    problem_doc["parameters"]["radius"] = {"targets": {"geometry": ref}}
     (target,) = resolved(problem_doc, tmp_path).targets
     assert (target.target, target.attribute, target.value) == (ref, "nphi", "43*2")
 
@@ -63,11 +64,7 @@ def test_a_structured_target_resolves(tmp_path: Path, problem_doc: dict[str, Any
 def test_parameters_resolve_in_order_with_one_discovery(
     tmp_path: Path, problem_doc: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    problem_doc["parameters"]["world_side"] = {
-        "unit": "mm",
-        "targets": {"geometry": "world_side"},
-        "type": "continuous",
-    }
+    problem_doc["parameters"]["world_side"] = {"targets": {"geometry": "world_side"}}
     calls: list[GeometrySource] = []
     discover = GeometrySource.discover
 
@@ -94,10 +91,7 @@ def test_two_destinations_of_one_attribute_are_refused(
 ) -> None:
     # two references that a geometry resolves to one attribute: refused when it is resolved,
     # not when the first candidate's geometry is made
-    problem_doc["parameters"]["side"] = {
-        "type": "continuous",
-        "targets": {"geometry": "world_side"},
-    }
+    problem_doc["parameters"]["side"] = {"targets": {"geometry": "world_side"}}
     lookup = Catalog.lookup
 
     def same(self: Catalog, target: str, file: str | None = None) -> Any:
@@ -177,59 +171,6 @@ def test_resolving_is_read_only_and_runs_no_tools(
     assert list(tmp_path.iterdir()) == []  # no snapshot
 
 
-@pytest.mark.parametrize(
-    ("target", "parameter", "message"),
-    [
-        (RADIUS, {"type": "continuous"}, "a length, but the parameter has no unit, so DD4hep would "
-         "read it in cm; give the parameter one, e.g. unit: mm"),
-        (RADIUS, {"type": "integer"}, "but the parameter has no unit"),
-        (RADIUS, {"type": "continuous", "unit": "GeV"}, "but the parameter is an energy; give"),
-        (RADIUS, {"type": "categorical", "choices": [5.1, 10.0]}, "but '5.1' has no unit, so "
-         "DD4hep would read it in cm; write e.g. '5*mm'"),
-        (RADIUS, {"type": "categorical", "choices": ["1*cm", "2"]}, "but '2' has no unit"),
-        ("SolenoidField", {"type": "continuous"}, "a magnetic field, but the parameter has no "
-         "unit, so DD4hep would read it in a unit of its own; give the parameter one, e.g. unit: "
-         "tesla"),
-        ("Study_window", {"type": "continuous"}, "a time, but the parameter has no unit, so DD4hep "
-         "would read it in s; give the parameter one, e.g. unit: ns"),
-        ("Study_area", {"type": "continuous"}, "a quantity with a unit, but the parameter has no "
-         "unit, so DD4hep would read it in a unit of its own; use a categorical parameter, with "
-         "the unit in each choice"),
-    ],
-)  # fmt: skip
-def test_a_value_that_is_no_quantity_of_the_geometry_s_kind_is_refused(
-    tmp_path: Path,
-    problem_doc: dict[str, Any],
-    target: str,
-    parameter: dict[str, Any],
-    message: str,
-) -> None:
-    """``5.1*mm`` became ``6.0``, which is 6 cm, and nothing said so."""
-    problem_doc["parameters"]["radius"] = parameter | {"targets": {"geometry": target}}
-    with pytest.raises(ProblemConfigError, match=re.escape(message)):
-        resolved(problem_doc, tmp_path)
-
-
-@pytest.mark.parametrize(
-    ("target", "parameter"),
-    [
-        (RADIUS, {"type": "continuous", "unit": "cm"}),  # another unit of the same kind
-        (RADIUS, {"type": "integer", "unit": "mm"}),
-        (RADIUS, {"type": "categorical", "choices": ["1*cm", "2*Tracker_cooling_gap", "0"]}),
-        ("SolenoidField", {"type": "continuous", "unit": "tesla"}),
-        ("Study_window", {"type": "continuous", "unit": "ns"}),
-        ("Study_area", {"type": "categorical", "choices": ["4*mm2", "0.1*cm2"]}),
-        ("Study_layers", {"type": "integer"}),  # a number, of whatever it is one
-        ("Study_layers", {"type": "continuous", "unit": "mm"}),
-    ],
-)
-def test_a_value_of_the_geometry_s_kind_is_taken(
-    tmp_path: Path, problem_doc: dict[str, Any], target: str, parameter: dict[str, Any]
-) -> None:
-    problem_doc["parameters"]["radius"] = parameter | {"targets": {"geometry": target}}
-    assert resolved(problem_doc, tmp_path).targets
-
-
 # --- what the problem writes for every candidate (geometry.set) ----------------------------------
 
 
@@ -255,7 +196,7 @@ def test_set_is_written_before_the_parameters_by_every_candidate(
         ("constants.InnerTracker_Barrel_radius_0", "127*mm"),
         ("constants.world_side", "6100*mm"),
     ]
-    configuration = configure(problem.spec, {"radius": 450.0}, statistics(problem.spec))
+    configuration = configure(problem.spec, {"radius": "450.0*mm"}, statistics(problem.spec))
     overrides = geometry_overrides(problem, configuration)
     assert [(o.target, o.value) for o in overrides] == [
         ("constants.InnerTracker_Barrel_radius_0", "127*mm"),
@@ -299,3 +240,48 @@ def test_an_unknown_ambiguous_or_unitless_fixed_value_is_refused(
     fixed_doc["geometry"]["set"] = {reference: "6" if reference == "world_side" else "1*mm"}
     with pytest.raises(ProblemConfigError, match=message):
         resolved(fixed_doc, tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("target", "text", "message"),
+    [
+        (RADIUS, "5.1", "a length, but '5.1' has no unit, so DD4hep would read it in cm; write "
+         "e.g. '5*mm'"),
+        (RADIUS, "5*GeV", "but '5*GeV' is an energy; write e.g. '5*mm'"),
+        ("SolenoidField", "2", "a magnetic field, but '2' has no unit, so DD4hep would read it in "
+         "a unit of its own; write e.g. '5*tesla'"),
+        ("Study_window", "3", "a time, but '3' has no unit, so DD4hep would read it in s; write "
+         "e.g. '5*ns'"),
+        ("Study_area", "4", "a quantity with a unit, but '4' has no unit, so DD4hep would read it "
+         "in a unit of its own"),
+    ],
+)  # fmt: skip
+def test_a_fixed_value_that_is_no_quantity_of_the_geometry_s_kind_is_refused(
+    tmp_path: Path, problem_doc: dict[str, Any], target: str, text: str, message: str
+) -> None:
+    """``5.1*mm`` became ``6.0``, which is 6 cm, and nothing said so."""
+    problem_doc["parameters"]["radius"]["targets"] = {"geometry": "world_side"}
+    problem_doc["geometry"] = {"file": MINI_COMPACT, "set": {target: text}}
+    with pytest.raises(ProblemConfigError, match=re.escape(message)):
+        resolved(problem_doc, tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("target", "text"),
+    [
+        (RADIUS, "1*cm"),  # another unit of the same kind
+        (RADIUS, "2*Tracker_cooling_gap"),
+        (RADIUS, "0"),  # 0 in any unit
+        ("SolenoidField", "2*tesla"),
+        ("Study_window", "5*ns"),
+        ("Study_area", "4*mm2"),
+        ("Study_layers", "3"),  # a number, of whatever it is one
+        ("Study_layers", "3*mm"),
+    ],
+)
+def test_a_fixed_value_of_the_geometry_s_kind_is_taken(
+    tmp_path: Path, problem_doc: dict[str, Any], target: str, text: str
+) -> None:
+    problem_doc["parameters"]["radius"]["targets"] = {"geometry": "world_side"}
+    problem_doc["geometry"] = {"file": MINI_COMPACT, "set": {target: text}}
+    assert resolved(problem_doc, tmp_path).set_targets

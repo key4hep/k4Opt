@@ -119,7 +119,7 @@ def _preflight(
                 # file, a reconstruction's job and data), not the problem's code: a filesystem
                 # that cannot say is no file that is missing
                 raise as_loss(exc, f"samples.{sample}: its stages cannot be checked") from exc
-    entries = dict(evaluations(configuration.samples, configuration.evaluators))
+    entries = dict(evaluations(configuration.evaluators))
     ids = {task.id for task in plan.tasks}
     planned = [(task, bound) for task, bound in binding.evaluations if task in ids]
     requests = {task: _request(entries[task]) for task, _ in planned}

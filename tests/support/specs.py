@@ -3,7 +3,7 @@ sessions open on it, for the tests of what executes candidates.
 
 A description is a plain mapping in the shape of :meth:`ProblemSpec.to_dict` (``geometry``,
 ``parameters``, ``samples``, ``evaluators``), with what tests leave out filled in: a stage's
-default executor, an evaluator's or a stage target's only sample. Nothing is checked here: the
+default executor, a stage target's or a stage input's only sample. Nothing is checked here: the
 study checker checks what a study asks for, and the engine what it runs.
 """
 
@@ -47,6 +47,8 @@ def spec_of(problem: Given) -> ProblemSpec:
     if isinstance(problem, os.PathLike):
         problem = yaml.safe_load(Path(problem).read_text(encoding="utf-8"))
     assert isinstance(problem, Mapping)
+    known = {"name", "geometry", "parameters", "samples", "evaluators"}
+    assert problem.keys() <= known, f"unknown {list(problem.keys() - known)}"
     samples = {name: _sample(name, entry) for name, entry in problem.get("samples", {}).items()}
     geometry = problem["geometry"]
     if not isinstance(geometry, Mapping):
@@ -61,7 +63,6 @@ def spec_of(problem: Given) -> ProblemSpec:
         ),
         samples=samples,
         name=problem.get("name"),
-        timeout=problem.get("timeout"),
         geometry_root=geometry.get("root"),
         geometry_set={key: _text(value) for key, value in geometry.get("set", {}).items()},
     )
@@ -87,6 +88,7 @@ def _text(value: object) -> str:
 
 
 def _sample(name: str, entry: Mapping[str, Any]) -> Sample:
+    assert entry.keys() <= set(STAGE_TYPES), f"samples.{name}: only stages, got {list(entry)}"
     stages = {}
     for stage in STAGE_TYPES:
         if stage not in entry:
@@ -98,19 +100,12 @@ def _sample(name: str, entry: Mapping[str, Any]) -> Sample:
         executor = own.pop("executor", FILES if FILES in own else default_executor(stage))
         timeout = own.pop("timeout", None)
         stages[stage] = Stage(stage, executor=executor, options=own, timeout=timeout)
-    return Sample(name, stages, entry.get("properties", {}))
+    return Sample(name, stages)
 
 
 def _parameter(name: str, entry: Mapping[str, Any], samples: tuple[str, ...]) -> Parameter:
-    choices = entry.get("choices")
-    return Parameter(
-        name,
-        entry["type"],
-        _targets(entry["targets"], samples),
-        choices=None if choices is None else tuple(choices),
-        unit=entry.get("unit"),
-        open=entry.get("open", False),
-    )
+    assert entry.keys() == {"targets"}, f"parameters.{name}: only targets, got {list(entry)}"
+    return Parameter(name, _targets(entry["targets"], samples))
 
 
 def _each(value: object) -> list[Any]:
@@ -143,26 +138,25 @@ def _targets(targets: Mapping[str, Any], samples: tuple[str, ...]) -> tuple[Dest
 
 
 def _evaluator(name: str, entry: Mapping[str, Any], samples: tuple[str, ...]) -> EvaluatorSpec:
-    stage = entry.get("stage")
+    known = {"implementation", "inputs", "settings", "timeout"}
+    assert entry.keys() <= known, f"evaluators.{name}: unknown {list(entry.keys() - known)}"
     roles = {
-        role: tuple(item for reference in _each(value) for item in _references(reference))
+        role: tuple(item for reference in _each(value) for item in _references(reference, samples))
         for role, value in entry.get("inputs", {}).items()
     }
     return EvaluatorSpec(
         name,
         settings=entry.get("settings", {}),
-        stage=stage,
-        collections=entry.get("collections", {}),
-        samples=tuple(entry.get("samples", samples if stage is not None else ())),
         roles=roles,
         timeout=entry.get("timeout"),
         implementation=entry.get("implementation"),
     )
 
 
-def _references(reference: Mapping[str, Any]) -> list[Reference]:
-    """The items one reference of a role stands for: one per sample it names."""
-    named = reference.get("samples", [reference.get("sample")])
+def _references(reference: Mapping[str, Any], samples: tuple[str, ...]) -> list[Reference]:
+    """The items one reference of a role stands for: an evaluation, or the stage of each sample it
+    names (every sample, if it names none)."""
     if "evaluator" in reference:
-        return [Reference(sample, evaluator=reference["evaluator"]) for sample in named]
+        return [Reference(evaluator=reference["evaluator"])]
+    named = reference.get("samples", [reference["sample"]] if "sample" in reference else samples)
     return [Reference(sample, stage=reference["stage"]) for sample in named]

@@ -14,7 +14,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
 
 from k4opt.execution.errors import ProblemConfigError
 from k4opt.execution.stages import executors
@@ -28,8 +27,6 @@ from k4opt.xmlio import Edit
 _fail = Fields(ProblemConfigError).fail
 
 type Number = int | float
-
-ParameterKind = Literal["continuous", "integer", "categorical"]
 
 
 def freeze(value: object, path: str) -> Json:
@@ -140,48 +137,25 @@ class Parameter:
     """A quantity of the scientific system that a candidate gives a value, and where it goes.
 
     ``name`` identifies it in the problem: candidates, records and optimizers key its value by it.
-    Its ``kind`` says what values it takes: any number (``continuous``), any integer (``integer``)
-    or one of its ``choices`` (``categorical``: the values that exist, which also fix their type;
-    for one that is ``open`` they are examples, and any value of their type may be given). Which
-    values a study searches is the study's, never the problem's: every candidate gives each
-    parameter its value. ``unit`` is the unit of its numbers. ``targets`` holds
-    every destination its value is written into, at least one, grouped by kind in the order the
-    problem gives them: attributes of the geometry (``<value>*<unit>``), options of a stage and
-    values in its files (the value's text, :func:`k4opt.xmlio.xml_text`), settings of evaluators
-    (``{value, unit}`` with a unit).
+    It takes any value a candidate gives it (a text, a boolean or a number): which values a study
+    searches, and in which unit, is the study's (:mod:`k4opt.plan`), never the problem's.
+    ``targets`` holds every destination its value is written into, at least one, grouped by kind in
+    the order the problem gives them: attributes of the geometry (the value's text), options of a
+    stage and values in its files (the value's text, :func:`k4opt.xmlio.xml_text`), settings of
+    evaluators (the value itself).
     """
 
     name: str
-    kind: ParameterKind
     targets: tuple[Destination, ...]
-    choices: tuple[str | bool | Number, ...] | None = None
-    unit: str | None = None
-    open: bool = False
-    _members: frozenset[str | bool | Number] = field(
-        init=False, repr=False, compare=False, default=frozenset()
-    )  # the choices: a long list is asked for every value
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "targets", tuple(self.targets))
-        object.__setattr__(self, "_members", frozenset(self.choices or ()))
-
-    def offers(self, value: str | bool | Number) -> bool:
-        """Whether ``value``, of the kind of its choices, is one of them (1 and 1.0 are one), or
-        may be another."""
-        return self.open or value in self._members
 
     def to_dict(self) -> dict[str, object]:
         """Everything but the name, which keys it in the problem's ``parameters``; ``targets`` in
         one form of each target: a geometry reference, ``{option, samples}`` for a stage option and
         ``{file, xpath, samples}`` for a value in a file of a stage (its samples listed), the
         setting of an evaluator binding; a list where a kind has several."""
-        data: dict[str, object] = {"type": self.kind}
-        if self.choices is not None:
-            data["choices"] = list(self.choices)
-        if self.open:
-            data["open"] = True
-        if self.unit is not None:
-            data["unit"] = self.unit
         grouped: dict[str, list[object]] = {}
         settings: dict[str, list[object]] = {}
         for destination in self.targets:
@@ -200,13 +174,14 @@ class Parameter:
             else:
                 grouped.setdefault("evaluators", [])
                 settings.setdefault(destination.evaluator, []).append(destination.setting)
-        data["targets"] = {
-            kind: {binding: _one(items) for binding, items in settings.items()}
-            if kind == "evaluators"
-            else _one(items)
-            for kind, items in grouped.items()
+        return {
+            "targets": {
+                kind: {binding: _one(items) for binding, items in settings.items()}
+                if kind == "evaluators"
+                else _one(items)
+                for kind, items in grouped.items()
+            }
         }
-        return data
 
 
 def _one(items: list[object]) -> object:
@@ -221,23 +196,15 @@ class EvaluatorSpec:
     ``binding`` is its name in the problem (the key of its entry): tasks, records, run directories,
     parameter targets and metrics name it. ``implementation`` names the class that measures,
     ``FILE.py:Class`` (relative to the workspace root) or ``package.module:Class``, ``None`` if the
-    caller gives it; it is never imported here. ``stage`` is the pipeline stage it reads
-    (``None``: it reads none), found in the text of its class, to plan its tasks without running it.
-    An evaluator that reads a stage measures each of its ``samples`` on its own, from the stage of
-    that sample; one that reads none measures the candidate once, and has no samples.
-    ``collections`` names the collection of that stage's file for each role the evaluator declares;
-    ``settings`` is owned by that evaluator's contract. A combined evaluator reads no stage either,
-    but ``roles``: the items each of its roles reads, by role, in the order the problem gives them.
-    ``timeout`` is how many seconds each of its evaluations may take,
-    its instance's creation included (``None``: the problem's ``timeout``, if any): one that takes
-    longer is stopped, and fails.
+    caller gives it; it is never imported here. It measures the candidate once: ``roles`` holds
+    the items each of its roles reads, by role, in the order the problem gives them (the file of a
+    stage of a sample, or another evaluation). ``settings`` is owned by that evaluator's contract.
+    ``timeout`` is how many seconds each of its evaluations may take, its instance's creation
+    included (``None``: no limit): one that takes longer is stopped, and fails.
     """
 
     binding: str
     settings: Mapping[str, Json] = field(default_factory=lambda: FrozenMap({}))
-    stage: str | None = None
-    collections: Mapping[str, str] = field(default_factory=lambda: FrozenMap({}))
-    samples: tuple[str, ...] = ()
     roles: Mapping[str, tuple[Reference, ...]] = field(default_factory=lambda: FrozenMap({}))
     timeout: Number | None = None
     implementation: str | None = None
@@ -247,8 +214,6 @@ class EvaluatorSpec:
         settings = freeze(self.settings, "settings")
         assert isinstance(settings, Mapping)
         object.__setattr__(self, "settings", settings)
-        object.__setattr__(self, "collections", FrozenMap(self.collections))
-        object.__setattr__(self, "samples", tuple(self.samples))
         roles = {role: tuple(items) for role, items in self.roles.items()}
         object.__setattr__(self, "roles", FrozenMap(roles))
 
@@ -262,12 +227,6 @@ class EvaluatorSpec:
         data: dict[str, object] = {}
         if self.implementation is not None:
             data["implementation"] = self.implementation
-        if self.stage is not None:
-            data["stage"] = self.stage
-        if self.samples:
-            data["samples"] = list(self.samples)
-        if self.collections:
-            data["collections"] = dict(self.collections)
         if self.roles:
             data["inputs"] = {
                 role: [item.to_dict() for item in items] for role, items in self.roles.items()
@@ -281,9 +240,8 @@ class EvaluatorSpec:
 
 @dataclass(frozen=True, slots=True)
 class Reference:
-    """An item a role of a combined evaluator reads: the evaluation of ``sample`` by the binding
-    ``evaluator``, or its evaluation of the candidate without one, or the ``stage`` of ``sample``
-    (its file)."""
+    """An item a role of an evaluator reads: the evaluation of the candidate by the binding
+    ``evaluator``, or the ``stage`` of ``sample`` (its file)."""
 
     sample: str | None = None
     evaluator: str | None = None
@@ -294,19 +252,20 @@ class Reference:
             raise ProblemConfigError(
                 "a reference names an evaluator or a stage, exactly one of them"
             )
-        if self.stage is not None and self.sample is None:
-            raise ProblemConfigError(f"a reference to the stage {self.stage} names its sample")
+        if (self.stage is None) != (self.sample is None):
+            raise ProblemConfigError(
+                "a reference names a sample with its stage, and none with an evaluator"
+            )
 
     @property
     def label(self) -> str:
-        """``[sample/]evaluator`` or ``sample/stage``: the task it reads, as records name it."""
-        return "/".join(part for part in (self.sample, self.evaluator or self.stage) if part)
+        """``evaluator`` or ``sample/stage``: the task it reads, as records name it."""
+        return self.evaluator or f"{self.sample}/{self.stage}"
 
     def to_dict(self) -> dict[str, object]:
-        of = {} if self.sample is None else {"sample": self.sample}
         if self.evaluator is not None:
-            return {**of, "evaluator": self.evaluator}
-        return {**of, "stage": self.stage}
+            return {"evaluator": self.evaluator}
+        return {"sample": self.sample, "stage": self.stage}
 
 
 STAGE_KEYS = ("executor", "file", "events", "first_event", "seed", "timeout", "edits")
@@ -331,7 +290,7 @@ class Stage:
     ``file`` (a path; a relative one is read from the workspace root) is not run: the file
     is its output. Which executors and options are valid is checked with the study
     (:mod:`k4opt.plan`). ``timeout`` is how many seconds a stage that runs may take
-    (``None``: the problem's ``timeout``, if any): one that takes longer is stopped, and fails."""
+    (``None``: no limit): one that takes longer is stopped, and fails."""
 
     type: str
     executor: str | None = None
@@ -389,60 +348,18 @@ class Sample:
     """One entry of ``samples``: the events a candidate is measured on, named ``name``.
 
     ``stages`` says how each stage of the sample is made, by stage type in pipeline order. The
-    name is a label that evaluators refer to the sample by; what its
-    events are is said by its stages alone. ``properties`` are facts about the sample that its
-    evaluators may read (a process, a cross section), any JSON: k4opt records and delivers them,
-    and never reads them itself.
+    name is a label that evaluators refer to the sample by; what its events are is said by its
+    stages alone.
     """
 
     name: str
     stages: Mapping[str, Stage] = field(default_factory=lambda: FrozenMap({}))
-    properties: Mapping[str, Json] = field(default_factory=lambda: FrozenMap({}))
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "stages", FrozenMap(self.stages))
-        properties = freeze(self.properties, f"samples.{self.name}.properties")
-        assert isinstance(properties, Mapping)
-        object.__setattr__(self, "properties", properties)
 
     def to_dict(self) -> dict[str, object]:
-        data: dict[str, object] = {}
-        if self.properties:
-            data["properties"] = thaw(self.properties)
-        return data | {name: stage.to_dict() for name, stage in self.stages.items()}
-
-
-@dataclass(frozen=True, slots=True)
-class MetricRef:
-    """A metric of one evaluation: the identity of every value it measures.
-
-    ``evaluator`` is the binding that measures it (:attr:`EvaluatorSpec.binding`) and ``sample``
-    the sample it measures it on, ``None`` for a binding that measures the candidate; ``metric`` is
-    the name the evaluator gives it. Two bindings, or one binding on two samples, may report the
-    same metric, and their references differ.
-    """
-
-    evaluator: str
-    metric: str
-    sample: str | None = None
-
-    def __post_init__(self) -> None:
-        for part in (self.evaluator, self.metric, self.sample or ""):
-            if "/" in part:  # two references would share a label
-                raise ProblemConfigError(f"a metric reference: {part!r} must not contain '/'")
-
-    @property
-    def invocation(self) -> str:
-        """``sample/evaluator``, or ``evaluator`` without a sample: the evaluation that measures
-        it, as records name it."""
-        return self.evaluator if self.sample is None else f"{self.sample}/{self.evaluator}"
-
-    @property
-    def label(self) -> str:
-        """``sample/evaluator/metric``, such as ``gamma/calo.photon/ecal_barrel.fired_cells``, or
-        ``evaluator/metric`` without a sample; records, exports and the optimizer name the value
-        by it. No part holds a ``/``, so two references never share a label."""
-        return f"{self.invocation}/{self.metric}"
+        return {name: stage.to_dict() for name, stage in self.stages.items()}
 
 
 @dataclass(frozen=True, slots=True)
@@ -475,8 +392,6 @@ class ProblemSpec:
     evaluators: tuple[EvaluatorSpec, ...]
     samples: Mapping[str, Sample] = field(default_factory=lambda: FrozenMap({}))
     name: str | None = None
-    # seconds each stage that runs and each evaluation may take, unless it sets its own
-    timeout: Number | None = None
     # the directory that ``geometry`` is relative to, if not $K4GEO (:class:`GeometrySource`)
     geometry_root: str | None = None
     # what the problem writes into the geometry for every candidate: the text of each attribute, by
@@ -539,14 +454,12 @@ class ProblemSpec:
     def to_dict(self) -> dict[str, object]:
         """Plain JSON-compatible data in schema order; a fresh copy on every call.
 
-        Every sample holds each of its stages in full, with its executor; every evaluator that
-        reads a stage lists its samples. Records hold it as the definition of their problem.
+        Every sample holds each of its stages in full, with its executor. Records hold it as the
+        definition of their problem.
         """
         data: dict[str, object] = {}
         if self.name is not None:
             data["name"] = self.name
-        if self.timeout is not None:
-            data["timeout"] = self.timeout
         geometry: dict[str, object] = {"file": self.geometry}
         if self.geometry_root is not None:
             geometry["root"] = self.geometry_root

@@ -607,11 +607,7 @@ def _evaluation(
     besides = _read_besides(context, spec, root, bound, opened, made_as)
     changed = watched()
     if changed:  # what it returned stays, as diagnostics of a failed result
-        result = EvaluationResult.failed(
-            _changed_during(changed),
-            result.measurements,
-            artifacts=result.artifacts,
-        )
+        result = EvaluationResult.failed(_changed_during(changed), artifacts=result.artifacts)
     returned = {name: portable(path, root) for name, path in result.artifacts.items()}
     return TaskOutcome(
         task,
@@ -691,12 +687,7 @@ def _check_result(task: TaskId, measuring: Measuring, result: EvaluationResult) 
     (:func:`~k4opt.execution.contract.check_result`), raising
     :class:`~k4opt.errors.EvaluationContractError`."""
     check_result(
-        task,
-        measuring.declaration,
-        result.status,
-        result.measurements,
-        list(result.artifacts),
-        EvaluationContractError,
+        task, measuring.declaration, result.status, list(result.artifacts), EvaluationContractError
     )
 
 
@@ -708,7 +699,7 @@ def asked(spec: TaskSpec, root: Path | None) -> EvaluationRequest:
 
 
 def _roles(spec: TaskSpec, root: Path | None) -> dict[str, tuple[RoleInput, ...]]:
-    """What each role of a combined evaluator reads, its files where the workspace is here."""
+    """What each role of an evaluation reads, its files where the workspace is here."""
     return {
         role: tuple(
             replace(

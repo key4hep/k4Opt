@@ -9,7 +9,7 @@ from collections.abc import Mapping
 import pytest
 
 from k4opt.execution.results import Status
-from k4opt.execution.spec import EvaluatorSpec, Sample, Stage
+from k4opt.execution.spec import EvaluatorSpec, Reference, Sample, Stage
 from k4opt.execution.tasks import (
     GEOMETRY,
     Kind,
@@ -35,10 +35,11 @@ GENERATION, SIMULATION = stage_task("generation", "gamma"), stage_task("simulati
 GAMMA = {"gamma": Sample("gamma", {"generation": GUN, "simulation": DDSIM})}
 
 
-def ev(binding: str, stage: str | None = None, *samples: str) -> EvaluatorSpec:
-    """An evaluator ``binding`` that reads ``stage`` of ``samples`` (``gamma`` by default), or
-    measures the candidate without a stage."""
-    return EvaluatorSpec(binding, stage=stage, samples=samples or (("gamma",) if stage else ()))
+def ev(binding: str, stage: str | None = None) -> EvaluatorSpec:
+    """An evaluator ``binding`` that reads ``stage`` of ``gamma``, or no stage."""
+    if stage is None:
+        return EvaluatorSpec(binding)
+    return EvaluatorSpec(binding, roles={"events": (Reference("gamma", stage=stage),)})
 
 
 def labels(plan: Plan) -> dict[str, list[str]]:
@@ -91,7 +92,7 @@ def test_the_executor_runs_each_task_once_in_plan_order_with_only_what_it_reads(
         ("b", ["geometry"]),
         ("gamma/generation", []),
         ("gamma/simulation", ["geometry", "gamma/generation"]),
-        ("gamma/a", ["geometry", "gamma/generation", "gamma/simulation"]),
+        ("a", ["geometry", "gamma/simulation"]),
     ]
     assert list(results) == [task.id for task in plan.tasks]
 
@@ -108,7 +109,7 @@ def test_the_executor_does_not_run_a_blocked_task() -> None:
 
     results = run_in_order(plan, run)
     assert ran == ["geometry", "b", "gamma/generation", "gamma/simulation"]
-    assert results[evaluator_task("a", "gamma")].blocked_by == (SIMULATION,)
+    assert results[evaluator_task("a")].blocked_by == (SIMULATION,)
     assert results[evaluator_task("b")].status == "valid"
 
 

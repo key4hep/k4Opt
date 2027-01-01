@@ -82,7 +82,7 @@ def test_a_sample_read_from_files_takes_events_and_no_seed() -> None:
 def test_a_generation_file_alone_takes_no_events() -> None:
     doc = measured(description())
     doc["samples"]["gamma"] = {"generation": {"file": "zh.hepmc"}}
-    doc["evaluators"]["calo.single_particle_shower"]["stage"] = "generation"  # type: ignore[index]
+    doc["evaluators"]["calo.single_particle_shower"]["inputs"]["events"]["stage"] = "generation"  # type: ignore[index]
     given = spec(doc)
     check_statistics(given, Statistics())
     with pytest.raises(ProblemConfigError, match=r"events\.gamma: the sample simulates no events"):
@@ -93,7 +93,7 @@ def test_each_stage_is_given_the_events_and_its_own_seed_of_the_study_s() -> Non
     doc = two_samples(description())
     doc["samples"]["gamma"]["reconstruction"] = {"executor": "k4run", "options": "reco.py"}
     doc["samples"]["pion"]["reconstruction"] = {"executor": "k4run", "options": "reco.py"}
-    doc["evaluators"]["calo.single_particle_shower"]["stage"] = "reconstruction"
+    doc["evaluators"]["calo.single_particle_shower"]["inputs"]["events"]["stage"] = "reconstruction"
     given = spec(doc)
     values, _ = validate_candidate(given, {"ecal_cell_size": 6.0})
     statistics = Statistics(42, {"gamma": 10, "pion": 20})
@@ -151,13 +151,12 @@ def test_a_seed_follows_the_events_of_a_sample_and_nothing_else_of_it() -> None:
     def seeds(name: str = "gamma", stage: str = "simulation", **changes: Any) -> int:
         doc = measured(description())
         doc["samples"] = {name: doc["samples"]["gamma"] | changes}
-        doc["evaluators"]["calo.single_particle_shower"].pop("samples", None)
         return stage_seed(42, spec(doc).samples[name], stage)
 
     gun: dict[str, Any] = description()["samples"]["gamma"]["generation"]  # type: ignore[index]
     first = seeds()
-    # its name, title and properties, and how the events are simulated, play no part
-    assert seeds("photons", title="photons", properties={"origin": "gun"}) == first
+    # its name and how the events are simulated play no part
+    assert seeds("photons") == first
     assert seeds(simulation={"executor": "ddsim", "physics.list": "QGSP_BERT"}) == first
     # the gun does, whatever the order of its keys and the form of its numbers
     assert seeds(generation=dict(reversed(gun.items()))) == first
@@ -180,8 +179,6 @@ def test_the_candidates_that_vary_the_energy_of_the_gun_have_one_seed() -> None:
     doc = measured(description())
     del doc["samples"]["gamma"]["generation"]["energy"]
     doc["parameters"]["energy"] = {
-        "type": "continuous",
-        "unit": "GeV",
         "targets": {"generation": "energy"},
     }
     given = spec(doc)

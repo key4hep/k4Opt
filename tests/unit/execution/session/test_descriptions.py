@@ -174,7 +174,7 @@ def test_candidates_are_evaluated_one_after_another_each_given_back_before_the_n
     taken: list[str] = []
 
     def requests() -> Iterator[RunRequest]:
-        for name, radius in (("a", 300.0), ("b", "far"), ("c", 400.0)):
+        for name, radius in (("a", 300.0), ("b", float("nan")), ("c", 400.0)):
             taken.append(name)
             yield RunRequest(
                 {RADIUS: radius}, tmp_path / name, statistics(session.spec), {"name": name}
@@ -186,7 +186,7 @@ def test_candidates_are_evaluated_one_after_another_each_given_back_before_the_n
             seen.append((request.run, list(taken), type(outcome).__name__))
     assert seen == [
         ({"name": "a"}, ["a"], "RunOutcome"),
-        # no number: refused before anything was created, the next one is still taken
+        # no finite number: refused before anything was created, the next one is still taken
         ({"name": "b"}, ["a", "b"], "CandidateError"),
         ({"name": "c"}, ["a", "b", "c"], "RunOutcome"),
     ]

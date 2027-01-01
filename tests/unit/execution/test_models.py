@@ -15,8 +15,8 @@ from k4opt.execution.errors import ProblemConfigError
 from k4opt.execution.spec import (
     EvaluatorSpec,
     GeometryDestination,
-    MetricRef,
     ProblemSpec,
+    Reference,
     Sample,
     Stage,
     freeze,
@@ -30,13 +30,12 @@ def test_to_dict_is_plain_json_data(doc: dict[str, Any]) -> None:
     # left out where the problem has one sample, always in the normalized form
     entry = doc["evaluators"]["calo.single_particle_shower"]
     doc["evaluators"]["calo.single_particle_shower"] = {
-        "stage": entry["stage"],
-        "samples": ["gamma"],
+        "inputs": {"events": [{"sample": "gamma", "stage": "simulation"}]},
         "settings": entry["settings"],
     }
     assert data == doc  # same content, same shape
     evaluators: Any = data["evaluators"]
-    assert list(evaluators["calo.single_particle_shower"]) == ["stage", "samples", "settings"]
+    assert list(evaluators["calo.single_particle_shower"]) == ["inputs", "settings"]
     assert list(data) == list(doc)  # schema order
 
     def check(value: object) -> None:
@@ -92,20 +91,19 @@ def test_stored_values_are_read_only(doc: dict[str, Any]) -> None:
     with pytest.raises(AttributeError):
         stages["simulation"].events = 1  # type: ignore[misc]
     with pytest.raises(AttributeError):
-        problem.evaluators[0].samples = ()  # type: ignore[misc]
+        problem.evaluators[0].roles = {}  # type: ignore[misc]
     assert isinstance(generation.options["direction"]["theta"], tuple)  # type: ignore[index]
 
 
 def test_directly_constructed_models_copy_their_input(doc: dict[str, Any]) -> None:
     settings: dict[str, Any] = {"a": {"b": [1, 2]}}
     options: dict[str, Any] = {"action.run": ["A"]}
-    measured = ["gamma"]
+    measured = [Reference("gamma", stage="simulation")]
     evaluators = [
         EvaluatorSpec(
             "e",
             settings=settings,
-            stage="simulation",
-            samples=measured,  # type: ignore[arg-type]
+            roles={"events": measured},  # type: ignore[dict-item]
         )
     ]
     stages = {"simulation": Stage("simulation", executor="ddsim", options=options)}
@@ -120,12 +118,15 @@ def test_directly_constructed_models_copy_their_input(doc: dict[str, Any]) -> No
     settings["a"]["b"].append(3)
     options["action.run"].append("B")
     evaluators.append(EvaluatorSpec("f"))
-    measured.append("pion")
+    measured.append(Reference("pion", stage="simulation"))
     stages.clear()
     samples.clear()
     data: Any = spec.to_dict()
     assert data["evaluators"] == {
-        "e": {"stage": "simulation", "samples": ["gamma"], "settings": {"a": {"b": [1, 2]}}}
+        "e": {
+            "inputs": {"events": [{"sample": "gamma", "stage": "simulation"}]},
+            "settings": {"a": {"b": [1, 2]}},
+        }
     }
     assert data["samples"] == {"gamma": {"simulation": {"executor": "ddsim", "action.run": ["A"]}}}
     assert isinstance(spec.evaluators, tuple)
@@ -139,6 +140,16 @@ def test_a_stage_is_run_or_given_as_a_file(fields: dict[str, Any]) -> None:
         Stage("generation", **fields)
 
 
+@pytest.mark.parametrize(
+    "given", [{}, {"evaluator": "e", "stage": "simulation"}, {"sample": "gamma", "evaluator": "e"}]
+)
+def test_a_reference_reads_an_evaluation_or_the_stage_of_a_sample(given: dict[str, Any]) -> None:
+    with pytest.raises(ProblemConfigError, match="a reference names"):
+        Reference(**given)
+    assert Reference(evaluator="e").label == "e"
+    assert Reference("gamma", stage="simulation").label == "gamma/simulation"
+
+
 def test_spec_is_hashable_and_picklable(doc: dict[str, Any]) -> None:
     problem = spec_of(doc)
     assert hash(problem) == hash(spec_of(doc))
@@ -150,7 +161,7 @@ def test_optional_parts_are_omitted_from_to_dict(doc: dict[str, Any]) -> None:
         del doc[key]
     doc["evaluators"]["calo.single_particle_shower"] = {}
     data: Any = spec_of(doc).to_dict()
-    assert "name" not in data and "samples" not in data and "timeout" not in data
+    assert "name" not in data and "samples" not in data
     assert data["evaluators"] == {"calo.single_particle_shower": {}}
 
 
@@ -162,7 +173,6 @@ def test_a_stage_without_events_omits_them() -> None:
 def test_canonical_target(doc: dict[str, Any]) -> None:
     doc["parameters"]["field"] = {
         "targets": {"geometry": "GlobalSolenoid.inner_field"},
-        "type": "integer",
     }
     first, second = spec_of(doc).parameters
     assert first.targets == (GeometryDestination("ECal_cell_size"),)
@@ -302,22 +312,6 @@ def test_shared_value_within_the_depth_limit_is_fine_in_any_order() -> None:
     for order in (("a", "b"), ("b", "a")):
         document = {name: shared if name == "a" else _nested(20, shared) for name in order}
         assert thaw(freeze(document, "p")) == {"a": shared, "b": _nested(20, shared)}
-
-
-def test_a_label_of_plain_names_is_the_names_joined() -> None:
-    ref = MetricRef("calo.photon", "ecal_barrel.fired_cells")
-    assert ref.label == "calo.photon/ecal_barrel.fired_cells"
-    measured = MetricRef("calo.photon", "ecal_barrel.fired_cells", "gamma_10gev")
-    assert measured.label == "gamma_10gev/calo.photon/ecal_barrel.fired_cells"
-    assert (measured.invocation, ref.invocation) == ("gamma_10gev/calo.photon", "calo.photon")
-
-
-@pytest.mark.parametrize(
-    "parts", [("gamma", "calo/res"), ("gamma/calo", "res"), ("calo", "res", "a/gamma")]
-)
-def test_a_name_with_a_slash_makes_no_reference(parts: tuple[str, ...]) -> None:
-    with pytest.raises(ProblemConfigError, match="must not contain '/'"):  # labels would clash
-        MetricRef(*parts)
 
 
 @pytest.mark.parametrize("other", ["photon", "Photon"])

@@ -25,7 +25,7 @@ from tests.unit.execution.session.conftest import (
 )
 
 
-def test_a_setting_a_parameter_cannot_set_names_that_parameter(
+def test_a_value_a_setting_cannot_take_is_refused_before_anything_runs(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     doc = yaml.safe_load(problem_file.read_text())
@@ -33,11 +33,9 @@ def test_a_setting_a_parameter_cannot_set_names_that_parameter(
     del doc["evaluators"]["test.cell_count"]["settings"]["random"]
     problem_file.write_text(yaml.safe_dump(doc))
     with pytest.raises(EvaluationContractError) as info:
-        run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
-    assert str(info.value) == (
-        f"parameters.{RADIUS}.targets.evaluators.test.cell_count: random takes a int"
-    )
-    assert not (tmp_path / "a").exists()
+        run_candidate(problem_file, {RADIUS: 450.5}, tmp_path / "a")
+    assert str(info.value) == "evaluator 'test.cell_count': settings.random must be a int"
+    assert fake.calls == []
 
 
 def test_a_generation_file_is_simulated_and_its_hash_recorded(

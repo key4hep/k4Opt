@@ -32,8 +32,11 @@ GAMMA = {"gamma": Sample("gamma", {"generation": GUN, "simulation": DDSIM})}
 
 def ev(binding: str, stage: str | None = None, *samples: str) -> EvaluatorSpec:
     """An evaluator ``binding`` that reads ``stage`` of ``samples`` (``gamma`` by default), or
-    measures the candidate without a stage."""
-    return EvaluatorSpec(binding, stage=stage, samples=samples or (("gamma",) if stage else ()))
+    no stage."""
+    if stage is None:
+        return EvaluatorSpec(binding)
+    reads = tuple(Reference(sample, stage=stage) for sample in samples or ("gamma",))
+    return EvaluatorSpec(binding, roles={"events": reads})
 
 
 def labels(plan: Plan) -> dict[str, list[str]]:
@@ -41,20 +44,20 @@ def labels(plan: Plan) -> dict[str, list[str]]:
     return {task.id.label: [need.label for need in task.needs] for task in plan.tasks}
 
 
-def test_a_simulation_reader_reads_the_geometry_and_every_stage_of_its_chain() -> None:
+def test_a_simulation_reader_reads_the_geometry_and_the_simulation_after_its_chain() -> None:
     plan = plan_tasks(GAMMA, [ev("calo", "simulation")])
     assert labels(plan) == {
         "geometry": [],
         "gamma/generation": [],  # a gun is fired by ddsim: it reads no geometry
         "gamma/simulation": ["geometry", "gamma/generation"],
-        "gamma/calo": ["geometry", "gamma/generation", "gamma/simulation"],
+        "calo": ["geometry", "gamma/simulation"],
     }
     directories = {task.id.label: task.directory for task in plan.tasks}
     assert directories == {
         "geometry": "geometry",
         "gamma/generation": None,  # writes nothing
         "gamma/simulation": "samples/gamma/simulation",
-        "gamma/calo": "samples/gamma/evaluators/calo",
+        "calo": "evaluators/calo",
     }
 
 
@@ -68,15 +71,8 @@ def test_every_evaluator_reads_the_geometry_even_one_that_reads_no_stage() -> No
 def test_each_stage_is_planned_once_however_many_evaluators_read_it() -> None:
     evaluators = [ev("a", "simulation"), ev("b", "generation"), ev("c", "simulation")]
     plan = plan_tasks(GAMMA, evaluators)
-    assert list(labels(plan)) == [
-        "geometry",
-        "gamma/generation",
-        "gamma/simulation",
-        "gamma/a",
-        "gamma/b",
-        "gamma/c",
-    ]
-    assert labels(plan)["gamma/b"] == ["geometry", "gamma/generation"]
+    assert list(labels(plan)) == ["geometry", "gamma/generation", "gamma/simulation", "a", "b", "c"]
+    assert labels(plan)["b"] == ["geometry", "gamma/generation"]
 
 
 def test_each_sample_is_planned_on_its_own_and_reads_only_its_own_stages() -> None:
@@ -89,30 +85,27 @@ def test_each_sample_is_planned_on_its_own_and_reads_only_its_own_stages() -> No
     plan = plan_tasks(samples, evaluators)
     assert labels(plan) == {
         "geometry": [],
+        "cost": ["geometry"],  # what reads no events first
         "gamma/generation": [],
         "gamma/simulation": ["geometry", "gamma/generation"],
-        "gamma/calo": ["geometry", "gamma/generation", "gamma/simulation"],
         "pion/generation": [],
         "pion/simulation": ["geometry", "pion/generation"],
-        "pion/calo": ["geometry", "pion/generation", "pion/simulation"],
-        "pion/edge": ["geometry", "pion/generation"],
-        "cost": ["geometry"],  # the candidate's after the samples'
+        "calo": ["geometry", "gamma/simulation", "pion/simulation"],
+        "edge": ["geometry", "pion/generation"],
     }
-    assert plan[evaluator_task("calo", "pion")].directory == "samples/pion/evaluators/calo"
-    # a sample that only a generation reader measures does not simulate
+    # a sample that only a generation reader reads does not simulate
     only = plan_tasks(
         samples, [ev("calo", "simulation", "gamma"), ev("edge", "generation", "pion")]
     )
     assert stage_task("simulation", "pion") not in [task.id for task in only.tasks]
 
 
-def test_a_combined_evaluator_reads_the_geometry_and_each_item_of_its_roles() -> None:
+def test_an_evaluator_reads_the_geometry_and_each_item_of_its_roles() -> None:
     samples = GAMMA | {"pion": Sample("pion", {"generation": GUN, "simulation": DDSIM})}
     calo = ev("calo", "simulation", "gamma")
     roles = {
-        "signal": (Reference("gamma", evaluator="calo"),),
-        # a stage no evaluator of the sample reads is planned for the role that reads it
-        "events": (Reference("pion", stage="simulation"), Reference("gamma", evaluator="calo")),
+        "signal": (Reference(evaluator="calo"),),
+        "events": (Reference("pion", stage="simulation"), Reference(evaluator="calo")),
     }
     sep = EvaluatorSpec("sep", roles=roles)
     plan = plan_tasks(samples, [sep, calo])
@@ -120,11 +113,11 @@ def test_a_combined_evaluator_reads_the_geometry_and_each_item_of_its_roles() ->
         "geometry": [],
         "gamma/generation": [],
         "gamma/simulation": ["geometry", "gamma/generation"],
-        "gamma/calo": ["geometry", "gamma/generation", "gamma/simulation"],
         "pion/generation": [],
         "pion/simulation": ["geometry", "pion/generation"],
-        # each item once, in the order the roles name them; the stages before them are theirs
-        "sep": ["geometry", "gamma/calo", "pion/simulation"],
+        "calo": ["geometry", "gamma/simulation"],
+        # each item once, in the order the roles name them, after what it reads
+        "sep": ["geometry", "calo", "pion/simulation"],
     }
     assert plan[evaluator_task("sep")].directory == "evaluators/sep"
 
@@ -145,16 +138,16 @@ def test_a_stage_read_from_files_runs_without_the_geometry_or_a_stage_before_it(
         "geometry": [],
         "gamma/simulation": [],
         "gamma/reconstruction": ["geometry", "gamma/simulation"],
-        "gamma/calo": ["geometry", "gamma/simulation", "gamma/reconstruction"],
+        "calo": ["geometry", "gamma/reconstruction"],
     }
     assert plan[SIMULATION].given is None
     assert plan[SIMULATION].directory == "samples/gamma/simulation"
 
 
 def test_the_task_kind_and_sample_tell_tasks_of_the_same_name_apart() -> None:
-    assert stage_task("x", "gamma") != evaluator_task("x", "gamma") != TaskId(Kind.GEOMETRY, "x")
-    assert evaluator_task("x", "gamma") != evaluator_task("x", "pion") != evaluator_task("x")
-    assert (evaluator_task("x", "gamma").label, evaluator_task("x").label) == ("gamma/x", "x")
+    assert stage_task("x", "gamma") != evaluator_task("x") != TaskId(Kind.GEOMETRY, "x")
+    assert stage_task("x", "gamma") != stage_task("x", "pion")
+    assert (stage_task("x", "gamma").label, evaluator_task("x").label) == ("gamma/x", "x")
     with pytest.raises(KeyError):
         plan_tasks({}, [ev("calo")])[stage_task("calo", "gamma")]
 
@@ -187,10 +180,10 @@ def needed(plan: Plan) -> list[str]:
 def test_the_tasks_required_are_the_required_evaluations_and_what_they_read() -> None:
     evaluators = [ev("calo", "simulation"), ev("occupancy", "simulation"), ev("cost")]
     plan = plan_tasks(GAMMA, evaluators, required=["calo"])
-    assert needed(plan) == ["geometry", "gamma/generation", "gamma/simulation", "gamma/calo"]
-    assert [task.id.label for task in plan.diagnostics] == ["cost", "gamma/occupancy"]
+    assert needed(plan) == ["geometry", "gamma/generation", "gamma/simulation", "calo"]
+    assert [task.id.label for task in plan.diagnostics] == ["cost", "occupancy"]
     plan = plan_tasks(GAMMA, evaluators, required=["calo", "cost"])
-    assert [task.id.label for task in plan.diagnostics] == ["gamma/occupancy"]
+    assert [task.id.label for task in plan.diagnostics] == ["occupancy"]
 
 
 def test_without_diagnostics_a_plan_holds_what_is_required_alone() -> None:
@@ -201,7 +194,7 @@ def test_without_diagnostics_a_plan_holds_what_is_required_alone() -> None:
         "cost",
         "gamma/generation",
         "gamma/simulation",
-        "gamma/calo",
+        "calo",
     ]
     plan = plan_tasks(GAMMA, evaluators, required=["cost"], diagnostics=False)
     assert [task.id.label for task in plan.tasks] == ["geometry", "cost"]
@@ -209,10 +202,10 @@ def test_without_diagnostics_a_plan_holds_what_is_required_alone() -> None:
     # a required binding runs all the same, with what it reads
     plan = plan_tasks(GAMMA, evaluators, required=["cost", "calo"], diagnostics=False)
     assert needed(plan) == [task.id.label for task in plan.tasks]
-    assert "gamma/calo" in needed(plan)
+    assert "calo" in needed(plan)
 
 
-def test_a_required_evaluator_is_required_with_what_it_reads_on_every_sample() -> None:
+def test_a_required_evaluator_is_required_with_what_it_reads_of_every_sample() -> None:
     samples = GAMMA | {"pion": Sample("pion", {"generation": GUN, "simulation": DDSIM})}
     evaluators = [ev("cost"), ev("check", "simulation", "gamma", "pion")]
     plan = plan_tasks(samples, evaluators, required=["cost", "check"])
@@ -221,29 +214,23 @@ def test_a_required_evaluator_is_required_with_what_it_reads_on_every_sample() -
         "cost",
         "gamma/generation",
         "gamma/simulation",
-        "gamma/check",
         "pion/generation",
         "pion/simulation",
-        "pion/check",
+        "check",
     ]
     assert plan.diagnostics == ()
 
 
-def test_what_a_required_combined_evaluator_reads_is_required_and_only_that() -> None:
+def test_what_a_required_evaluator_reads_of_another_is_required_and_only_that() -> None:
     samples = {name: Sample(name, {"generation": GUN, "simulation": DDSIM}) for name in "ab"}
-    shape = ev("shape", "simulation", "a", "b")
+    shape = ev("shape", "simulation", "a")
     occupancy = ev("occupancy", "simulation", "b")
-    separation = EvaluatorSpec("separation", roles={"signal": (Reference("a", evaluator="shape"),)})
-    plan = plan_tasks(
-        samples,
-        [shape, occupancy, separation],
-        required=["separation"],
-    )
+    separation = EvaluatorSpec("separation", roles={"signal": (Reference(evaluator="shape"),)})
+    plan = plan_tasks(samples, [shape, occupancy, separation], required=["separation"])
     # b is simulated for its diagnostics alone: no objective needs its events
     assert [task.id.label for task in plan.diagnostics] == [
         "b/generation",
         "b/simulation",
-        "b/shape",
-        "b/occupancy",
+        "occupancy",
     ]
-    assert needed(plan) == ["geometry", "a/generation", "a/simulation", "a/shape", "separation"]
+    assert needed(plan) == ["geometry", "a/generation", "a/simulation", "shape", "separation"]

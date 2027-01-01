@@ -49,8 +49,8 @@ pytestmark = pytest.mark.skipif(
 def session(tmp_path: Path, doc: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     """Open a session of a problem whose ``gamma`` sample a :class:`~tests.support.measured.Probe`
     bound as ``p`` measures, with one worker: ``p`` may take ``evaluator`` seconds, the
-    simulation of ``gamma`` ``simulation`` seconds, and every stage and evaluation ``default``
-    seconds unless it says otherwise; ddsim marks its start and end in ``marks``; closed after
+    simulation of ``gamma`` ``simulation`` seconds, and that of every other sample ``others``
+    seconds; ddsim marks its start and end in ``marks``; closed after
     the test."""
     stack.install(monkeypatch)
     monkeypatch.setattr(_process, "_GRACE", 1.0)  # SIGKILL soon after SIGTERM
@@ -60,14 +60,14 @@ def session(tmp_path: Path, doc: dict[str, Any], monkeypatch: pytest.MonkeyPatch
         *,
         evaluator: float | None = None,
         simulation: float | None = None,
-        default: float | None = None,
+        others: float | None = None,
         workers: int | str = 1,
         marks: Path | None = None,
     ) -> EvaluationSession:
         if marks is not None:
             stack.install(monkeypatch, marks)
         problem = limited(
-            write_problem(tmp_path / "probe.yaml", doc, ("p",)), evaluator, simulation, default
+            write_problem(tmp_path / "probe.yaml", doc, ("p",)), evaluator, simulation, others
         )
         opened.append(open_spec(problem, judgings=[PROBED], workers=workers))
         return opened[-1]
@@ -84,16 +84,16 @@ PROBED = Judging(replace(GAMMA_CELLS.criteria, required=("p",)))
 
 
 def limited(
-    problem: Path, evaluator: float | None, simulation: float | None, default: float | None
+    problem: Path, evaluator: float | None, simulation: float | None, others: float | None
 ) -> Path:
     """``problem`` with these time limits (none where ``None``)."""
     doc = yaml.safe_load(problem.read_text())
     if evaluator is not None:
         doc["evaluators"]["p"]["timeout"] = evaluator
-    if simulation is not None:
-        doc["samples"]["gamma"]["simulation"]["timeout"] = simulation
-    if default is not None:
-        doc["timeout"] = default
+    for name, sample in doc["samples"].items():
+        limit = simulation if name == "gamma" else others
+        if limit is not None:
+            sample["simulation"]["timeout"] = limit
     problem.write_text(yaml.safe_dump(doc))
     return problem
 
@@ -252,7 +252,7 @@ def test_a_stage_whose_own_work_hangs_after_its_program_is_stopped_by_its_worker
     marks = tmp_path / "marks"
     marks.mkdir()
     monkeypatch.setenv("PYTEST_FAKE_PODIO_SLEEP", "600")  # the output of every sample's simulation
-    opened = session(default=8.0, workers=2, marks=marks)
+    opened = session(simulation=8.0, others=8.0, workers=2, marks=marks)
     says = r"simulation: k4opt's own work .* after its timeout of 8 s and 0.5 s more"
     with pytest.raises(InfrastructureLossError, match=says):
         evaluate_in(opened, {RADIUS: 450.0}, tmp_path / "a", statistics(opened.spec))
@@ -260,27 +260,12 @@ def test_a_stage_whose_own_work_hangs_after_its_program_is_stopped_by_its_worker
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()  # so no verdict
 
 
-def test_the_problem_s_timeout_limits_every_stage_and_evaluation_without_one_of_its_own(
-    tmp_path: Path, session: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    probe(monkeypatch, p={"sleep": 600})
-    outcome = evaluated(session(default=2.0, simulation=60), tmp_path / "a")
-    assert "p ran longer than its timeout (2 s) and was stopped" in (
-        outcome.candidate.message or ""
-    )
-    summary = verified(outcome)
-    assert summary["problem"]["definition"]["timeout"] == 2.0  # the problem, as the record has it
-    stages = summary["samples"]["gamma"]["stages"]
-    assert stages["simulation"]["timeout"] == 60.0  # its own, not the problem's
-
-
-@pytest.mark.parametrize("limit", ["evaluator", "default"])
 def test_a_problem_that_limits_its_evaluations_is_not_evaluated_inline(
-    tmp_path: Path, session: Any, limit: str
+    tmp_path: Path, session: Any
 ) -> None:
     # nothing stops an evaluation in the session's own process: no limit is claimed that is not
     # kept; a stage's limit alone stops its program
-    opened = session(workers="inline", **{limit: 5.0})
+    opened = session(workers="inline", evaluator=5.0)
     with pytest.raises(RunError, match=r"timeout: an evaluation .* cannot be stopped.*--workers"):
         evaluate_in(opened, {RADIUS: 450.0}, tmp_path / "a", statistics(opened.spec))
     assert not (tmp_path / "a").exists()

@@ -470,10 +470,10 @@ def test_an_artifact_the_filesystem_cannot_read_is_lost_and_one_not_there_breaks
     from k4opt.execution.results import EvaluationResult
     from k4opt.execution.tasks import evaluator_task
 
-    task = evaluator_task("plot", "gamma")
+    task = evaluator_task("plot")
     path = tmp_path / "histogram.json"
     path.write_text("{}")
-    result = EvaluationResult.valid([], artifacts={"histogram": path})
+    result = EvaluationResult.valid(artifacts={"histogram": path})
     assert set(_files.artifacts(task, result, tmp_path)) == {"histogram"}
     with pytest.MonkeyPatch.context() as patched:
         once(patched, _files.Made, "file", OSError(errno.EIO, "Input/output error"))
@@ -484,7 +484,7 @@ def test_an_artifact_the_filesystem_cannot_read_is_lost_and_one_not_there_breaks
         _files.artifacts(task, result, tmp_path)
     with pytest.raises(EvaluationContractError, match="is no file it can read"):
         _files.artifacts(
-            task, EvaluationResult.valid([], artifacts={"histogram": tmp_path / "sub"}), tmp_path
+            task, EvaluationResult.valid(artifacts={"histogram": tmp_path / "sub"}), tmp_path
         )
 
 
@@ -1102,13 +1102,13 @@ def test_an_artifact_whose_path_the_filesystem_cannot_resolve_is_lost(
     from k4opt.execution.results import EvaluationResult
     from k4opt.execution.tasks import evaluator_task
 
-    task = evaluator_task("plot", "gamma")
+    task = evaluator_task("plot")
     workdir, outside = tmp_path / "work", tmp_path / "outside.json"
     workdir.mkdir()
     outside.write_text("{}")
     link = workdir / "histogram.json"
     link.symlink_to(outside)
-    result = EvaluationResult.valid([], artifacts={"histogram": link})
+    result = EvaluationResult.valid(artifacts={"histogram": link})
     with pytest.raises(EvaluationContractError, match="is not in its own directory"):
         _files.artifacts(task, result, workdir)  # where it leads is said: not its own
     with monkeypatch.context() as patched:

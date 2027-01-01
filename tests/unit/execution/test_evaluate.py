@@ -45,9 +45,9 @@ def make(doc: dict[str, Any], *parameters: tuple[str, dict[str, Any]]) -> Proble
     return spec_of(doc)
 
 
-def param(name: str, kind: str, **extra: Any) -> tuple[str, dict[str, Any]]:
+def param(name: str) -> tuple[str, dict[str, Any]]:
     """The parameter ``name``, setting the constant of that name."""
-    return name, {"targets": {"geometry": name}, "type": kind, **extra}
+    return name, {"targets": {"geometry": name}}
 
 
 @pytest.fixture
@@ -73,8 +73,6 @@ def test_success_builds_request_and_record(spec: ProblemSpec, tmp_path: Path) ->
         spec, {CELL: 6}, inputs={"geometry": geometry}, workdir=tmp_path, directory=tmp_path
     )
     request = record.request
-    # it reads no stage, so it has no events or seed of one
-    assert request.events is None and request.seed is None
     assert dict(request.settings) == dict(spec.evaluators[0].settings)
     assert request.inputs["geometry"] == geometry
     # its own directory: that of the attempt it ran as, in its binding's
@@ -84,7 +82,7 @@ def test_success_builds_request_and_record(spec: ProblemSpec, tmp_path: Path) ->
     assert record.result == EvaluationResult.valid(artifacts={RESULT: result})
     assert json.loads(result.read_text())["metrics"]["a"][0]["value"] == 2.0
     assert record.elapsed_seconds is not None and record.elapsed_seconds >= 0
-    assert record.candidate_key == ((CELL, "continuous", "num", "6e0"),)
+    assert record.candidate_key == ((CELL, "num", "6e0"),)
     with pytest.raises(FrozenInstanceError):
         record.elapsed_seconds = 1.0  # type: ignore[misc]
 
@@ -96,8 +94,8 @@ def test_success_builds_request_and_record(spec: ProblemSpec, tmp_path: Path) ->
         ({CELL: 5.0, "other": 1}, "other"),
         ({CELL: 5.0, 3: 1}, "keys must be strings"),
         ([(CELL, 5.0)], "mapping"),
-        ({CELL: "5"}, CELL),
-        ({CELL: True}, CELL),
+        ({CELL: None}, CELL),
+        ({CELL: [5]}, CELL),
         ({CELL: float("nan")}, "finite"),
         ({CELL: float("inf")}, "finite"),
     ],
@@ -116,74 +114,37 @@ def test_candidate_error_is_k4opt_error() -> None:
 
 def test_numeric_equivalence(spec: ProblemSpec) -> None:
     assert len({key(spec, {CELL: v}) for v in (4, 4.0, 4.00)}) == 1
-    assert key(spec, {CELL: 8.0})[0][3] == "8e0"
+    assert key(spec, {CELL: 8.0})[0][2] == "8e0"
 
 
 def test_negative_zero_and_zero(doc: dict[str, Any]) -> None:
-    s = make(doc, param("x", "continuous"))
-    assert {key(s, {"x": v}) for v in (0, 0.0, -0.0)} == {(("x", "continuous", "num", "0"),)}
+    s = make(doc, param("x"))
+    assert {key(s, {"x": v}) for v in (0, 0.0, -0.0)} == {(("x", "num", "0"),)}
 
 
-def test_integer_parameter(doc: dict[str, Any]) -> None:
-    s = make(doc, param("n", "integer"))
-    assert key(s, {"n": 10**400})[0][3] == "1e400"  # no float conversion, no overflow
-    for bad in (True, 1.0, 2.5, "1"):
-        with pytest.raises(CandidateError, match="n"):
-            key(s, {"n": bad})
-
-
-def test_a_large_continuous_int_stays_exact(doc: dict[str, Any]) -> None:
-    s = make(doc, param("x", "continuous"))
-    assert key(s, {"x": 10**22 + 1}) != key(s, {"x": 10**22})
-
-
-def test_categorical_kinds(doc: dict[str, Any]) -> None:
-    s = make(
-        doc,
-        param("s", "categorical", choices=["1", "a"]),
-        param("b", "categorical", choices=[True, False]),
-        param("n", "categorical", choices=[1, 2.5]),
-    )
+def test_a_value_is_keyed_by_its_type_and_exact_text(doc: dict[str, Any]) -> None:
+    s = make(doc, param("s"), param("b"), param("n"))
     base = {"s": "1", "b": True, "n": 1}
-    assert [part[2:] for part in key(s, base)] == [("str", "1"), ("bool", "true"), ("num", "1e0")]
+    assert [part[1:] for part in key(s, base)] == [("str", "1"), ("bool", "true"), ("num", "1e0")]
     assert key(s, {**base, "n": 1.0}) == key(s, base)
-    for bad in (
-        {"s": 1},
-        {"s": "b"},
-        {"b": 1},
-        {"b": "true"},
-        {"n": True},
-        {"n": "1"},
-        {"n": 3},
-        {"n": float("nan")},
-    ):
+    assert key(s, {**base, "n": True}) != key(s, base)  # a boolean is no number
+    assert key(s, {**base, "s": 1}) != key(s, base)  # nor a text
+    assert key(s, {"s": "1", "b": True, "n": 10**400})[2][2] == "1e400"  # no float, no overflow
+    for bad in ({"n": float("nan")}, {"n": None}, {"b": [True]}):
         with pytest.raises(CandidateError):
             key(s, {**base, **bad})
 
 
-def test_bool_choice_not_confused_with_numeric_one(doc: dict[str, Any]) -> None:
-    sb = make(doc, param("p", "categorical", choices=[True, False]))
-    sn = make(doc, param("p", "categorical", choices=[0, 1]))
-    assert key(sb, {"p": True}) != key(sn, {"p": 1})
-    with pytest.raises(CandidateError):
-        key(sn, {"p": True})
-
-
 def test_the_key_follows_problem_order(doc: dict[str, Any]) -> None:
-    s = make(doc, param("b", "integer"), param("a", "integer"))
+    s = make(doc, param("b"), param("a"))
     assert [part[0] for part in key(s, {"a": 1, "b": 2})] == ["b", "a"]
 
 
-def test_kind_is_part_of_the_key(doc: dict[str, Any]) -> None:
-    c = make(doc, param("p", "continuous"))
-    i = make(doc, param("p", "integer"))
-    assert key(c, {"p": 1}) != key(i, {"p": 1})
-
-
 def test_float_and_int_with_different_values_have_different_keys(doc: dict[str, Any]) -> None:
-    s = make(doc, param("x", "continuous"))
+    s = make(doc, param("x"))
     assert 10**23 != 1e23
     assert key(s, {"x": 10**23}) != key(s, {"x": 1e23})
+    assert key(s, {"x": 10**22 + 1}) != key(s, {"x": 10**22})
     assert key(s, {"x": 2**60}) == key(s, {"x": float(2**60)})
     assert key(s, {"x": 0.1}) == key(s, {"x": 0.1})
 
@@ -206,8 +167,8 @@ def test_record_validates_fields(spec: ProblemSpec, tmp_path: Path) -> None:
         {"elapsed_seconds": -1.0},
         {"elapsed_seconds": float("nan")},
         {"elapsed_seconds": True},
-        {"candidate_key": [("a", "b", "c", "d")]},
-        {"candidate_key": (("a",),)},
+        {"candidate_key": [("a", "b", "c")]},
+        {"candidate_key": (("a", "b", "c", "d"),)},
         {"result": None},
         {"request": None},
     ):

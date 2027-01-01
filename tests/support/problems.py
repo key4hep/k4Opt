@@ -17,13 +17,7 @@ from tests.support.specs import spec_of
 _BASE: dict[str, object] = {
     "name": "demo",
     "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
-    "parameters": {
-        "ecal_cell_size": {
-            "type": "continuous",
-            "unit": "mm",
-            "targets": {"geometry": "ECal_cell_size"},
-        }
-    },
+    "parameters": {"ecal_cell_size": {"targets": {"geometry": "ECal_cell_size"}}},
     "samples": {
         "gamma": {
             "generation": {
@@ -42,7 +36,7 @@ _BASE: dict[str, object] = {
     },
     "evaluators": {
         "calo.single_particle_shower": {
-            "stage": "simulation",
+            "inputs": {"events": {"stage": "simulation"}},
             "settings": {"collection": "ECalBarrelCollection"},
         }
     },
@@ -142,15 +136,13 @@ def run_in_order(
 
 
 def two_samples(doc: dict[str, Any]) -> dict[str, Any]:
-    """``doc`` with a second sample, ``pion``, which the evaluator measures too."""
+    """``doc`` with a second sample, ``pion``, whose events an input that names no sample reads
+    too."""
     pion = copy.deepcopy(doc["samples"]["gamma"])
     pion["generation"]["particle"] = "pi-"
     for sample in (doc["samples"]["gamma"], pion):
         sample["generation"]["momentum"] = sample["generation"].pop("energy")
     doc["samples"]["pion"] = pion
-    for entry in doc["evaluators"].values():
-        if entry.get("stage") is not None:
-            entry["samples"] = ["gamma", "pion"]
     for item in (*doc.get("objectives", ()), *doc.get("constraints", ())):
         item["sample"] = "gamma"
     return doc

@@ -1,5 +1,4 @@
-"""What a problem asks of the measurements that measure it, refused with the same words live and
-from a record (:mod:`k4opt.execution.contract`)."""
+"""What a problem asks of the measurements that measure it (:mod:`k4opt.execution.contract`)."""
 
 from __future__ import annotations
 
@@ -39,8 +38,6 @@ def problem(tmp_path: Path, echo: dict[str, Any]) -> Path:
         "parameters": {
             RADIUS: {
                 "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
-                "type": "continuous",
-                "unit": "mm",
             }
         },
         "evaluators": {"test.echo": echo},
@@ -68,12 +65,7 @@ class ReadsNothing(Measurement):
             {"roles": {"a": (Reference(evaluator="b"),)}},
             "remove inputs: from its entry",
         ),
-        (
-            Reads,
-            {"stage": "simulation", "samples": ("gamma",)},
-            "say what each reads under inputs: in its entry, instead of stage: and samples:",
-        ),
-        (ReadsNothing, {"stage": "simulation"}, "it reads no stage; remove stage: simulation"),
+        (Reads, {}, "has the inputs events, sizes; say what each reads under inputs: in its entry"),
     ],
 )
 def test_inputs_the_problem_names_otherwise_than_the_class_reads_them(

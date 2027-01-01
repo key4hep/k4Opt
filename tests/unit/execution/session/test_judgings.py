@@ -33,8 +33,6 @@ def nested_file(problem_file: Path) -> Path:
     which its top does not require; ``test.trade_off`` is invalid below 0.5."""
     doc = yaml.safe_load(problem_file.read_text())
     doc["parameters"]["x"] = {
-        "type": "categorical",
-        "choices": [x(0.2), x(0.3), x(0.8)],
         "targets": {"evaluators": {"test.trade_off": "given"}},
     }
     doc["evaluators"]["test.trade_off"] = entry("TradeOff")
@@ -83,7 +81,7 @@ def test_each_judging_requires_names_and_judges_its_own_criteria(
     # the top runs every evaluation, a diagnostic too; a level below only what its criteria
     # read: here nothing of the sample, so it simulates nothing
     assert top["evaluations"]["test.trade_off"]["status"] == "valid"
-    assert inner["samples"]["gamma"] == {"stages": {}, "evaluations": {}}
+    assert inner["samples"]["gamma"] == {"stages": {}}
     assert list(inner["evaluations"]) == ["test.trade_off"]
     assert len(fake.calls) == 1
 

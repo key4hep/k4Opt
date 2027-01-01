@@ -204,17 +204,14 @@ def fitting(binding: _Binding, spec: ProblemSpec, where: Where) -> list[str]:
     most = where.jobs.runtime if isinstance(where, Batch) else None
     if not isinstance(where, Batch) or most is None:
         return []
-    overrun, default = where.timing.overrun, binding.timeout
+    overrun = where.timing.overrun
     limits: list[tuple[str, float | None]] = [("the geometry", GEOMETRY_TIMEOUT)]
     for task in binding.plan.of(Kind.STAGE):
         if task.given is None and task.id.sample is not None:
             stage = binding.contexts[task.id.sample].stages[task.id.name]
             if not stage.is_source:
-                limits.append((task.id.label, default if stage.timeout is None else stage.timeout))
-    limits += [
-        (entry.binding, default if entry.timeout is None else entry.timeout)
-        for entry in spec.evaluators
-    ]
+                limits.append((task.id.label, stage.timeout))
+    limits += [(entry.binding, entry.timeout) for entry in spec.evaluators]
     late = [
         (label, limit) for label, limit in limits if limit is not None and limit + overrun > most
     ]

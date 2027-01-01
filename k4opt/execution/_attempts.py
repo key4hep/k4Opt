@@ -89,7 +89,7 @@ from k4opt.execution.errors import (
     UnexplainedLossError,
     UnfencedLossError,
 )
-from k4opt.execution.results import Artifact, EvaluationResult, Measurement, Status
+from k4opt.execution.results import Artifact, EvaluationResult, Status
 from k4opt.execution.tasks import ATTEMPT_ID, ATTEMPTS, Kind, Plan, TaskId, attempt_directory
 from k4opt.frozen import FrozenMap, Json, same_json, thaw
 from k4opt.jsonio import publish, replace
@@ -770,15 +770,6 @@ def _result(result: EvaluationResult) -> dict[str, Any]:
     return {
         "status": result.status.value,
         "message": result.message,
-        "measurements": [
-            {
-                "metric": m.metric,
-                "value": m.value,
-                "unit": m.unit,
-                "uncertainty": m.uncertainty,
-            }
-            for m in result.measurements
-        ],
         "artifacts": {name: path.as_posix() for name, path in result.artifacts.items()},
     }
 
@@ -786,15 +777,6 @@ def _result(result: EvaluationResult) -> dict[str, Any]:
 def _from_result(data: Mapping[str, Any]) -> EvaluationResult:
     return EvaluationResult(
         Status(_str(data["status"])),
-        tuple(
-            Measurement(
-                _str(m["metric"]),
-                _num(m["value"]),
-                _str(m["unit"]),
-                _opt_num(m["uncertainty"]),
-            )
-            for m in data["measurements"]
-        ),
         _from_paths(data["artifacts"]),
         _opt_str(data["message"]),
     )

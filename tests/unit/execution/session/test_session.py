@@ -64,14 +64,14 @@ def test_candidate_is_materialized_with_the_cached_catalog_and_simulated(
     assert overrides == [
         Override(
             target="constants.InnerTracker_Barrel_radius_1",
-            value="450.0*mm",
+            value="450.0",
             file="compact/det_v1/tracker.xml",
         )
     ]
     assert catalog is not None  # the one discovered by load_problem, not rediscovered
     assert tree_digest(MINI_GEO) == source_before
     snapshot = accepted(output, "geometry")
-    assert 'value="450.0*mm"' in (snapshot / "compact/det_v1/tracker.xml").read_text()
+    assert 'value="450.0"' in (snapshot / "compact/det_v1/tracker.xml").read_text()
     ((argv, _),) = fake.calls
     assert f"--compactFile={snapshot / MINI_COMPACT}" in argv
     assert outcome.candidate.status == "valid"
@@ -101,17 +101,14 @@ def test_summary_is_written_and_truthful(
     # the implementation once, and its binding's work
     (implementation,) = on_disk["implementations"].values()
     assert list(on_disk["implementations"]) == ["test.cell_count"]
-    assert implementation["stage"] is None  # it reads what its inputs name
-    assert implementation["roles"]["events"]["stage"] == "simulation"
+    assert implementation["roles"]["events"]["stage"] == "simulation"  # it reads its inputs
     # its sample, with the stages of the sample, and the evaluations of the candidate
     assert list(on_disk["samples"]) == ["gamma"]
-    assert list(on_disk["samples"]["gamma"]) == ["stages", "evaluations"]
-    assert on_disk["samples"]["gamma"]["evaluations"] == {}
+    assert list(on_disk["samples"]["gamma"]) == ["stages"]
     (evaluator,) = on_disk["evaluations"].values()
     assert list(on_disk["evaluations"]) == ["test.cell_count"]
     assert implementation["class"] == "CellCount"
     assert (evaluator["status"], evaluator["message"]) == ("valid", None)
-    assert evaluator["measurements"] == []  # what it measured is its result
     assert measured(outcome, "test.cell_count") == {"cells": 3.0}  # distinct cells: 3, 2, 4
     # what it is judged by
     assert on_disk["criteria"] == {"required": ["test.cell_count"]}
@@ -135,7 +132,7 @@ def test_summary_is_written_and_truthful(
         "attribute": "value",
     }
     assert on_disk["geometry"]["changes"] == [
-        resolved | {"old_value": "400*mm", "new_value": "450.0*mm"}
+        resolved | {"old_value": "400*mm", "new_value": "450.0"}
     ]
     # the stages, recorded once, apart from the evaluators that read them
     assert list(on_disk["samples"]["gamma"]["stages"]) == ["generation", "simulation"]
@@ -147,7 +144,7 @@ def test_summary_is_written_and_truthful(
     assert (simulated["reads"], simulated["blocked_by"]) == (["geometry", "gamma/generation"], [])
     assert on_disk["samples"]["gamma"]["stages"]["generation"]["reads"] == []
     assert evaluator["settings"]["declared"] == evaluator["settings"]["used"]
-    assert evaluator["collections"] == {} and on_disk["warnings"] == []
+    assert on_disk["warnings"] == []
     # the code of the measurement, which its name only labels
     source = Path(implementation["source"]["path"])
     assert source.name == "measured.py"
@@ -209,14 +206,14 @@ def test_summary_is_written_and_truthful(
         **code_identity(),
         "stages": stage_fingerprint(),
     }
-    assert on_disk["candidate_key"] == [[RADIUS, "continuous", "num", "45e1"]]
+    assert on_disk["candidate_key"] == [[RADIUS, "num", "45e1"]]
     # the record's own identity, made for no study
     assert str(uuid.UUID(on_disk["id"])) == on_disk["id"]
     assert on_disk["run"] is None
     assert on_disk["status"] == outcome.candidate.status
     assert "revision" in implementation["source"]  # of the checkout that tracks it, if one does
     # what it declares: its result, of no metric of its own
-    assert (implementation["metrics"], implementation["artifacts"]) == ([], ["result"])
+    assert implementation["artifacts"] == ["result"]
 
 
 def test_a_standalone_evaluation_requires_every_evaluation_and_judges_nothing(
@@ -327,11 +324,9 @@ def test_an_unusable_output_location_is_a_clean_error(
     assert fake.calls == []
 
 
-def test_numeric_categories_keep_exact_integers(doc: dict[str, Any]) -> None:
+def test_large_integers_keep_their_exact_values(doc: dict[str, Any]) -> None:
     big = 2**53
-    doc["parameters"] = {
-        "n": {"targets": SETTING, "type": "categorical", "choices": [big, big + 1, 0.5]}
-    }
+    doc["parameters"] = {"n": {"targets": SETTING}}
     spec = spec_of(doc)
     _, key_a = validate_candidate(spec, {"n": big})
     _, key_b = validate_candidate(spec, {"n": big + 1})
@@ -343,13 +338,13 @@ def test_a_structured_target_is_set_by_the_name_of_its_parameter(
 ) -> None:
     ref = "InnerTrackerBarrel.layer[id=1].rphi_layout.nphi"
     doc = yaml.safe_load(problem_file.read_text())
-    doc["parameters"] = {"nphi": {"targets": {"geometry": ref}, "type": "integer"}}
+    doc["parameters"] = {"nphi": {"targets": {"geometry": ref}}}
     problem_file.write_text(yaml.safe_dump(doc))
     outcome = run_candidate(problem_file, {"nphi": 90}, tmp_path / "a")
     assert outcome.summary["candidate"] == {"nphi": 90}
 
 
-def test_an_undeclared_large_integer_is_not_rounded_into_a_choice(
+def test_a_large_integer_the_geometry_would_round_is_refused(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     big = 2**53
@@ -357,12 +352,10 @@ def test_an_undeclared_large_integer_is_not_rounded_into_a_choice(
     doc["parameters"] = {
         RADIUS: {
             "targets": {"geometry": "Study_layers"},
-            "type": "categorical",
-            "choices": [big, big + 2],
         }
     }
     problem_file.write_text(yaml.safe_dump(doc))
-    with pytest.raises(CandidateError, match="not one of"):
+    with pytest.raises(CandidateError, match="cannot hold it exactly"):
         run_candidate(problem_file, {RADIUS: big + 1}, tmp_path / "a")
     assert not (tmp_path / "a").exists()
     assert fake.calls == []
@@ -399,7 +392,7 @@ def test_a_failed_simulation_is_summarized_with_its_logs(
     blocked = ("blocked", "not run: gamma/simulation failed")
     assert (evaluator["status"], evaluator["message"]) == blocked
     assert evaluator["blocked_by"] == ["gamma/simulation"]
-    assert evaluator["measurements"] == [] and evaluator["elapsed_seconds"] is None
+    assert evaluator["elapsed_seconds"] is None
     assert evaluator["workdir"] is None  # not called, so no directory was made for it
     assert summary["samples"]["gamma"]["stages"]["simulation"]["returncode"] == 2
     assert summary["samples"]["gamma"]["stages"]["simulation"]["status"] == "failed"
@@ -410,20 +403,11 @@ def test_a_failed_simulation_is_summarized_with_its_logs(
 
 
 @pytest.mark.parametrize(
-    ("parameter", "value", "expected"),
-    [
-        ({"type": "continuous", "unit": "mm"}, 6.0, "6.0*mm"),
-        ({"type": "continuous", "unit": "deg"}, 12, "12*deg"),
-        ({"type": "continuous"}, 0.5, "0.5"),
-        ({"type": "integer"}, 90, "90"),
-        ({"type": "categorical", "choices": ["a", "b"]}, "b", "b"),
-        ({"type": "categorical", "choices": [True, False]}, True, "true"),
-    ],
+    ("value", "expected"),
+    [("6.0*mm", "6.0*mm"), (12, "12"), (0.5, "0.5"), (True, "true")],
 )
-def test_values_become_dd4hep_literals(
-    doc: dict[str, Any], parameter: dict[str, Any], value: object, expected: str
-) -> None:
-    doc["parameters"] = {"x": {"targets": {"geometry": "x"}, **parameter}}
+def test_values_become_dd4hep_literals(doc: dict[str, Any], value: object, expected: str) -> None:
+    doc["parameters"] = {"x": {"targets": {"geometry": "x"}}}
     spec = spec_of(doc)
     assert configure(spec, {"x": value}, statistics(spec)).geometry == (expected,)  # type: ignore[dict-item]
 
@@ -438,8 +422,6 @@ def vetoed(problem_file: Path, rejects: float) -> Path:
     doc["evaluators"]["test.veto"] = entry("Checked")
     del doc["evaluators"]["test.veto"]["settings"]["given"]
     doc["parameters"][CHOICE] = {
-        "type": "categorical",
-        "choices": [given(450.0, rejects), given(500.0, rejects)],
         "targets": {"evaluators": {"test.veto": "given"}},
     }
     problem_file.write_text(yaml.safe_dump(doc))
@@ -603,7 +585,6 @@ def test_the_identity_of_a_session_is_what_it_evaluates_with(
     implementations = identity["implementations"]
     assert isinstance(implementations, dict) and list(implementations) == ["test.cell_count"]
     evaluator = implementations["test.cell_count"]
-    assert evaluator["stage"] is None
     assert evaluator["source"]["sha256"] == hashlib.sha256(FILE.read_bytes()).hexdigest()
     baseline = GeometrySource(MINI_COMPACT).fingerprint([])
     assert identity["geometry"] == {
@@ -852,11 +833,8 @@ def test_a_candidate_records_and_checks_the_external_files_its_values_name(
     model.write_text("solid b")
     monkeypatch.setenv("CAD", str(cad))
     data = yaml.safe_load(problem_file.read_text())
-    choices = ["cad/support.stl", "${CAD}/b.stl"]
     data["parameters"]["support"] = {
         "targets": {"geometry": SUPPORT},
-        "type": "categorical",
-        "choices": choices,
     }
     problem_file.write_text(yaml.safe_dump(data))
     session = open_spec(problem_file)

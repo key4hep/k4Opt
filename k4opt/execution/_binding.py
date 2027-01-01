@@ -37,7 +37,6 @@ from k4opt.execution.errors import RunError
 from k4opt.execution.spec import (
     EvaluatorSpec,
     FileDestination,
-    Parameter,
     ProblemSpec,
     SettingDestination,
     canonical_reference,
@@ -110,12 +109,13 @@ def _bind(
 
 def _check_settings(spec: ProblemSpec, entry: EvaluatorSpec) -> None:
     """Raise :class:`EvaluationContractError` unless ``entry`` and the parameters that set its
-    settings give each of :data:`~k4opt.execution._measure.SETTINGS` once, of its type."""
+    settings give each of :data:`~k4opt.execution._measure.SETTINGS` once; its type is checked
+    with each candidate's value (:func:`~k4opt.execution._measure.check_settings`)."""
     varied = _set_by(spec, entry.binding)
     for parameter, destination in spec.destinations:
         if isinstance(destination, SettingDestination) and destination.evaluator == entry.binding:
             try:
-                check_setting(destination.setting, _values(parameter))
+                check_setting(destination.setting)
             except EvaluationContractError as exc:
                 raise EvaluationContractError(
                     f"parameters.{parameter.name}.targets.evaluators.{entry.binding}: {exc}"
@@ -135,19 +135,6 @@ def _set_by(spec: ProblemSpec, binding: str) -> dict[str, str]:
         for parameter, destination in spec.destinations
         if isinstance(destination, SettingDestination) and destination.evaluator == binding
     }
-
-
-def _values(parameter: Parameter) -> type:
-    """The type of the values of ``parameter``: ``float`` or ``int`` for a number, ``str`` or
-    ``bool`` for choices of either."""
-    if parameter.kind != "categorical":
-        return int if parameter.kind == "integer" else float
-    choices = parameter.choices or ()
-    if all(isinstance(choice, bool) for choice in choices):
-        return bool
-    if all(isinstance(choice, str) for choice in choices):
-        return str
-    return int if all(isinstance(choice, int) for choice in choices) else float
 
 
 def _unused_constants(spec: ProblemSpec, catalog: Catalog | None) -> tuple[str, ...]:
@@ -182,9 +169,6 @@ class _Binding:
     plans: Mapping[Judging, Plan]  # the tasks of a candidate, by judging
     # constants that a parameter or the problem sets and nothing uses
     warnings: tuple[str, ...] = ()
-    properties: Mapping[str, Mapping[str, Json]] = FrozenMap({})  # by sample
-    # seconds a stage that runs or an evaluation may take unless it sets its own: the problem's
-    timeout: float | None = None
     # by judging, the tasks that may reject a candidate before anything of it is created
     rejecting: Mapping[Judging, tuple[TaskId, ...]] = FrozenMap({})
     # each value in a file of a stage that runs that a parameter sets, where the session found it,
@@ -252,9 +236,7 @@ def _bind_problem(
         spec, {name: bound.declaration for name, bound in of.items()}, EvaluationContractError
     )
     warnings = _unused_constants(spec, catalog)
-    planned = tuple(
-        (task, of[entry.binding]) for task, entry in evaluations(spec.samples, spec.evaluators)
-    )
+    planned = tuple((task, of[entry.binding]) for task, entry in evaluations(spec.evaluators))
     plans = {judging: judged_plan(spec, judging) for judging in judged}
     plan = plans[judged[0]]
     runs = {task.id for task in plan.of(Kind.STAGE) if task.given is None}
@@ -281,8 +263,6 @@ def _bind_problem(
         FrozenMap(targets),
         FrozenMap(plans),
         warnings,
-        FrozenMap({name: sample.properties for name, sample in spec.samples.items()}),
-        None if spec.timeout is None else float(spec.timeout),
         FrozenMap(
             {key: rejecting(each, spec.samples, spec.parameters) for key, each in plans.items()}
         ),

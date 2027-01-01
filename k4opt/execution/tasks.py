@@ -2,10 +2,8 @@
 
 A task is the smallest step with a meaning of its own: the candidate's ``geometry`` (materialized
 once, read by every simulation and every evaluator), one pipeline stage of one sample
-(``gamma/simulation``), or one evaluation: an evaluator, named by its binding, on one sample
-(``gamma/calo.photon``) or on the candidate (``readout``); a combined evaluator is an evaluation of
-the candidate that reads, by role, stages of samples and other evaluations, of samples or of the
-candidate. Each task names the
+(``gamma/simulation``), or one evaluation of the candidate by an evaluator, named by its binding
+(``readout``), which reads, by role, stages of samples and other evaluations. Each task names the
 tasks it reads, its ``needs``, and nothing else orders it. Three seams keep what runs apart
 from how it runs:
 
@@ -24,8 +22,8 @@ like any other, and one that does not succeed is listed (:func:`diagnostics`) bu
 
 A stage given as a file in the problem is a task too: it reads that file and
 no task, so the stages before it are planned only if something else needs them. The samples
-share nothing but the geometry: a task of one sample never reads a task of another, and only a
-combined evaluator reads tasks of several.
+share nothing but the geometry: a task of one sample never reads a task of another, and only an
+evaluation reads tasks of several.
 
 A result names the files its task made in its directory (the events of a simulation, an
 evaluator's artifacts) as the record does; the coordinator watches them, and the geometry, for
@@ -68,8 +66,7 @@ class Kind(StrEnum):
 @dataclass(frozen=True, slots=True)
 class TaskId:
     """A task of a candidate: its kind, its name (``geometry``, a stage type, the binding of an
-    evaluator) and the sample it works on, ``None`` for the geometry and an evaluator that
-    measures the candidate."""
+    evaluator) and the sample a stage works on, ``None`` for the geometry and an evaluation."""
 
     kind: Kind
     name: str
@@ -115,42 +112,34 @@ def stage_task(name: str, sample: str) -> TaskId:
     return TaskId(Kind.STAGE, name, sample)
 
 
-def evaluator_task(name: str, sample: str | None = None) -> TaskId:
-    return TaskId(Kind.EVALUATOR, name, sample)
+def evaluator_task(name: str) -> TaskId:
+    return TaskId(Kind.EVALUATOR, name)
 
 
-def evaluations(
-    samples: Collection[str], evaluators: Sequence[EvaluatorSpec]
-) -> list[tuple[TaskId, EvaluatorSpec]]:
-    """Each evaluation of a problem with ``samples`` and ``evaluators``, with the entry that binds
-    it, in plan order: those of each sample in the order of ``samples``, each in problem order,
-    then those of the candidate, each after those it reads. Raises :class:`graphlib.CycleError`
-    if evaluations of the candidate read each other in a circle."""
-    found = [
-        (evaluator_task(entry.binding, sample), entry)
-        for sample in samples
-        for entry in evaluators
-        if sample in entry.samples
-    ]
-    whole = {entry.binding: entry for entry in evaluators if entry.stage is None}
+def evaluations(evaluators: Sequence[EvaluatorSpec]) -> list[tuple[TaskId, EvaluatorSpec]]:
+    """Each evaluation of a problem with ``evaluators``, with the entry that binds it, in plan
+    order: each after those it reads. Raises :class:`graphlib.CycleError` if evaluations read each
+    other in a circle."""
+    of = {entry.binding: entry for entry in evaluators}
     order: TopologicalSorter[str] = TopologicalSorter()
-    for binding, entry in whole.items():
-        order.add(binding, *(i.evaluator for i in entry.reads if i.evaluator in whole))
-    return found + [(evaluator_task(each), whole[each]) for each in order.static_order()]
+    for binding, entry in of.items():
+        order.add(binding, *(i.evaluator for i in entry.reads if i.evaluator in of))
+    return [(evaluator_task(each), of[each]) for each in order.static_order()]
 
 
 def read_stages(sample: str, evaluators: Sequence[EvaluatorSpec]) -> tuple[str, ...]:
-    """The stages of ``sample`` that tasks read directly: those its evaluators read, in problem
-    order, then those roles read, each once."""
-    measured = [entry.stage for entry in evaluators if entry.stage and sample in entry.samples]
-    roles = [i.stage for e in evaluators for i in e.reads if i.stage and i.sample == sample]
-    return tuple(dict.fromkeys([*measured, *roles]))
+    """The stages of ``sample`` that evaluations read, in problem order, each once."""
+    return tuple(
+        dict.fromkeys(
+            i.stage for e in evaluators for i in e.reads if i.stage and i.sample == sample
+        )
+    )
 
 
 def reference_task(item: Reference) -> TaskId:
     """The task a role item reads: an evaluation, or a stage of a sample."""
     if item.evaluator is not None:
-        return evaluator_task(item.evaluator, item.sample)
+        return evaluator_task(item.evaluator)
     assert item.stage is not None
     assert item.sample is not None
     return stage_task(item.stage, item.sample)
@@ -181,8 +170,8 @@ class Plan:
     """The tasks of every candidate of a problem, each after the tasks it reads.
 
     The order of ``tasks`` is the order they run in with one job: the geometry, the evaluations
-    that read no events, then for each sample its stages in pipeline order and its evaluations in
-    problem order, then the other evaluations of the candidate, each after those it reads. It is
+    that read no events, then for each sample its stages in pipeline order, then the other
+    evaluations, each after those it reads. It is
     one of the orders in which every task comes after its needs, and nothing may depend on which
     one: another executor may run any of them, or several tasks at once.
     """
@@ -258,11 +247,8 @@ def varied(
             for need in reads:
                 found |= reach.get(stage_task(need, sample), set())
             reach[stage_task(name, sample)] = found
-    for task, entry in evaluations(samples, evaluators):
+    for task, entry in evaluations(evaluators):
         found = settings.get(entry.binding, set()) | geometry
-        if task.sample is not None:
-            assert entry.stage is not None  # an evaluation of a sample reads one of its stages
-            found |= reach.get(stage_task(entry.stage, task.sample), set())
         for item in entry.reads:
             found |= reach.get(reference_task(item), set())
         reach[task] = found
@@ -307,25 +293,22 @@ def plan_tasks(
 ) -> Plan:
     """The plan of a problem with ``samples`` and ``evaluators`` (in problem order).
 
-    The stages planned of a sample are those its evaluators and the roles of combined evaluators
-    read (:func:`read_stages`) and the stages these read, except that a stage given as a file
-    or made from files alone reads nothing. A stage that runs reads the geometry if it is made
-    from it; every evaluation reads the geometry, one of a sample the stage its evaluator reads,
-    with every stage that one reads, and a combined evaluator each item of its roles. A stage of
-    sample ``s`` writes in ``samples/s/<stage>``, an evaluation in
-    ``samples/s/evaluators/<binding>``, or in ``evaluators/<binding>`` for one of the candidate.
+    The stages planned of a sample are those the roles of evaluators read (:func:`read_stages`)
+    and the stages these read, except that a stage given as a file or made from files alone reads
+    nothing. A stage that runs reads the geometry if it is made from it; every evaluation reads
+    the geometry and each item of its roles. A stage of sample ``s`` writes in
+    ``samples/s/<stage>``, an evaluation in ``evaluators/<binding>``.
 
     The required tasks are the evaluations of the bindings ``required`` and every task these read,
     transitively. Without ``diagnostics`` the plan holds the required tasks alone: what no
     required binding reads is not run (:func:`judged_plan`).
     """
     tasks = [Task(GEOMETRY, directory=GEOMETRY.name)]
-    planned = evaluations(samples, evaluators)
+    planned = evaluations(evaluators)
     for sample, spec in samples.items():
         files = {name for name, stage in spec.stages.items() if stage.file is not None}
         sources = {name for name, stage in spec.stages.items() if stage.is_source}
         given = {*files, *sources}
-        own = [(task, entry) for task, entry in planned if task.sample == sample]
         for name, reads in graph(read_stages(sample, evaluators), given):
             task = stage_task(name, sample)
             if name in files:
@@ -341,16 +324,9 @@ def plan_tasks(
                         f"samples/{sample}/{name}" if writes_files(name) else None,
                     )
                 )
-        for task, entry in own:
-            assert entry.stage is not None  # an evaluation of a sample reads one of its stages
-            chain = [stage_task(node, sample) for node, _ in graph([entry.stage], given)]
-            tasks.append(
-                Task(task, (GEOMETRY, *chain), f"samples/{sample}/evaluators/{entry.binding}")
-            )
     for task, entry in planned:
-        if task.sample is None:
-            needs = (GEOMETRY, *(reference_task(item) for item in entry.reads))
-            tasks.append(Task(task, needs, f"evaluators/{entry.binding}"))
+        needs = (GEOMETRY, *(reference_task(item) for item in entry.reads))
+        tasks.append(Task(task, needs, f"evaluators/{entry.binding}"))
     needed = {task for task, entry in planned if entry.binding in required}
     for each in reversed(tasks):  # each after its needs, so a need is reached after its readers
         if each.id in needed:

@@ -152,11 +152,12 @@ RADIUS = "InnerTracker_Barrel_radius_1"
 
 
 def radius_of(compact):
-    """The radius the candidate's geometry gives the inner tracker, in mm."""
+    """The radius the candidate's geometry gives the inner tracker, in mm (a number alone, as the
+    tests write it, too)."""
     for path in Path(compact).parent.glob("*.xml"):
         for line in path.read_text().splitlines():
             if f'name="{RADIUS}"' in line:
-                return float(line.split('value="')[1].split("*mm")[0])
+                return float(line.split('value="')[1].split('"')[0].removesuffix("*mm"))
     raise ValueError(f"no {RADIUS} in the geometry")
 
 

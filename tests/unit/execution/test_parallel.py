@@ -117,8 +117,6 @@ def write_problem(
     doc["parameters"] = {
         RADIUS: {
             "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
-            "type": "continuous",
-            "unit": "mm",
         }
     }
     gamma = doc["samples"]["gamma"]
@@ -1367,11 +1365,8 @@ def test_concurrent_candidates_that_read_one_reference_alike_are_both_recorded_e
     monkeypatch.setenv("CAD", str(cad))
     problem = write_problem(tmp_path / "cad.yaml", doc)
     data = yaml.safe_load(problem.read_text())
-    choices = ["cad/support.stl", "${CAD}/b.stl"]
     data["parameters"]["support"] = {
         "targets": {"geometry": SUPPORT},
-        "type": "categorical",
-        "choices": choices,
     }
     problem.write_text(yaml.safe_dump(data))
     summary = {name: str(tmp_path / name / SUMMARY_NAME) for name in "ab"}
@@ -1443,9 +1438,9 @@ def test_concurrent_candidates_each_run_with_their_own_stage_options(
         summary = verified(outcome)
         for sample in ("gamma", "pion"):
             stage = summary["samples"][sample]["stages"]["simulation"]
-            assert stage["definition"]["physics.rangecut"] == f"{radius!r}*mm"
+            assert stage["definition"]["physics.rangecut"] == radius
             assert [a for a in stage["argv"] if a.startswith("--physics.rangecut")] == [
-                f"--physics.rangecut={radius!r}*mm"
+                f"--physics.rangecut={radius!r}"
             ]
 
 

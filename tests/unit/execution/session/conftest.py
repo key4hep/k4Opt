@@ -53,8 +53,6 @@ def problem_file(tmp_path: Path, doc: dict[str, Any]) -> Path:
     doc["parameters"] = {
         RADIUS: {
             "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
-            "type": "continuous",
-            "unit": "mm",
         }
     }
     doc["evaluators"] = {"test.cell_count": entry("CellCount", {"events": "gamma"})}

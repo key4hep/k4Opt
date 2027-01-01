@@ -300,7 +300,7 @@ def test_a_measurement_reads_the_results_of_others_by_input(
     assert evaluation["reads"] == [need.label for need in plan.needs]
     declared = summary["implementations"]["significance"]
     assert declared["class"] == "ToySignificance"
-    read = {"many": True, "stage": None, "metrics": {}, "artifacts": ["result"]}
+    read = {"many": True, "stage": None, "artifacts": ["result"]}
     assert declared["roles"] == {"selected": read, "generated": read}
 
 
@@ -413,8 +413,6 @@ def test_a_threshold_alone_is_measured_on_events_that_exist_already(
     thresholds = [json.dumps({"min_energy": f"{each} GeV"}) for each in (1, 2)]
     doc["parameters"] = {
         "threshold": {
-            "type": "categorical",
-            "choices": thresholds,
             "targets": {"evaluators": {"test.yields": "given"}},
         }
     }

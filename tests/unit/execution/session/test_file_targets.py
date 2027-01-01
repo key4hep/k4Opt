@@ -61,7 +61,6 @@ def reco_file(problem_file: Path, job: Path) -> Path:
         "geometry": "compactFile",
     }
     doc["parameters"]["cut"] = {
-        "type": "continuous",
         "targets": {"reconstruction": {"file": SETTINGS, "xpath": CUT}},
     }
     doc["evaluators"] = {"test.reco_cells": entry("RecoCells", {"events": "gamma"})}
@@ -294,7 +293,6 @@ def test_two_parameters_that_set_one_value_are_refused(
 ) -> None:
     def change(doc: dict[str, Any]) -> None:
         doc["parameters"]["other"] = {
-            "type": "continuous",
             "targets": {"reconstruction": {"file": SETTINGS, "xpath": "//Cut"}},
         }
 

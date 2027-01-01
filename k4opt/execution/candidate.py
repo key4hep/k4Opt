@@ -1,8 +1,9 @@
 """A candidate's values, as the problem defines them.
 
-A candidate maps the name of each parameter to a value. :func:`validate_candidate` checks it
-against the parameters' domains and keys it (:data:`~k4opt.execution.results.CandidateKey`),
-problem-aware, so that ``True``, ``1`` and ``1.0`` are told apart where the parameter does.
+A candidate maps the name of each parameter to a value: a text, a boolean or a number.
+:func:`validate_candidate` checks that it gives each parameter one and keys it
+(:data:`~k4opt.execution.results.CandidateKey`), so that ``True`` and ``1`` are told apart and
+``1`` and ``1.0`` are not.
 :func:`configure` writes each value wherever its parameter sends it, into a
 :class:`Configuration`: the geometry's attributes (as overrides, :func:`geometry_overrides`),
 the options of stages, the values in their files (as the stages' ``edits``) and the settings of
@@ -42,7 +43,6 @@ from k4opt.execution.statistics import (
 )
 from k4opt.frozen import FrozenMap, Json
 from k4opt.geometry import Override
-from k4opt.program import Settable
 from k4opt.xmlio import Edit, xml_text
 
 
@@ -76,32 +76,15 @@ def _check_number(value: object, name: str) -> int | float:
 
 
 def validate_value(parameter: Parameter, value: object) -> tuple[str, str]:
-    """Return ``(tag, canonical value)`` of ``value`` for ``parameter``: whether the parameter
-    takes it (its kind, and for a categorical parameter its choices), as
-    :func:`validate_candidate` checks each; :class:`CandidateError` otherwise."""
-    name = parameter.name
-    if parameter.kind == "continuous":
-        number = _check_number(value, name)
-    elif parameter.kind == "integer":
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise CandidateError(f"{name}: expected an integer, got {value!r}")
-        number = value
-    else:
-        choices = parameter.choices or ()
-        first = choices[0] if choices else ""  # they are all of one kind
-        if isinstance(first, str):
-            if not isinstance(value, str) or not parameter.offers(value):
-                raise CandidateError(f"{name}: {value!r} is not one of {list(choices)!r}")
-            return "str", value
-        if isinstance(first, bool):
-            if not isinstance(value, bool) or not parameter.offers(value):
-                raise CandidateError(f"{name}: {value!r} is not one of {list(choices)!r}")
-            return "bool", "true" if value else "false"
-        number = _check_number(value, name)
-        if not parameter.offers(number):
-            raise CandidateError(f"{name}: {value!r} is not one of {list(choices)!r}")
-        return "num", _canonical_number(number)
-    return ("int" if parameter.kind == "integer" else "num"), _canonical_number(number)
+    """Return ``(tag, canonical value)`` of ``value`` for ``parameter``: the type of the value
+    (``str``, ``bool`` or ``num``, where ``1`` and ``1.0`` are one) and its exact text, as
+    :func:`validate_candidate` keys each; :class:`CandidateError` for a value that is no text,
+    boolean or finite number."""
+    if isinstance(value, str):
+        return "str", value
+    if isinstance(value, bool):
+        return "bool", "true" if value else "false"
+    return "num", _canonical_number(_check_number(value, parameter.name))
 
 
 def validate_candidate(
@@ -121,51 +104,21 @@ def validate_candidate(
     if missing:
         raise CandidateError(f"candidate is missing parameter(s): {', '.join(missing)}")
     values: dict[str, Scalar] = {}
-    key: list[tuple[str, str, str, str]] = []
+    key: list[tuple[str, str, str]] = []
     for parameter, name in zip(spec.parameters, declared, strict=True):
         value = candidate[name]
         tag, canonical = validate_value(parameter, value)
         values[name] = value
-        key.append((name, parameter.kind, tag, canonical))
+        key.append((name, tag, canonical))
     return values, tuple(key)
 
 
-EXPRESSION_UNITS = (
-    *("um", "mm", "cm", "m"),
-    *("mrad", "rad", "deg"),
-    *("MeV", "GeV", "TeV"),
-    *("ns", "ms", "s"),
-    "tesla",
-)
-"""The units a value is written with into a DD4hep expression (``6.0*mm``), in the geometry and
-in a ddsim option; a parameter with another unit is refused when the problem is read."""
-
-
-def expression(value: Scalar, unit: str | None) -> str:
-    """``value`` as a DD4hep expression: ``6.0*mm`` with a unit, the number alone without one,
-    ``true`` or ``false`` for a boolean, a string as it is."""
+def expression(value: Scalar) -> str:
+    """``value`` as a DD4hep expression: ``true`` or ``false`` for a boolean, a string as it is,
+    the number otherwise."""
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, str):
-        return value
-    return repr(value) if unit is None else f"{value!r}*{unit}"
-
-
-def stage_value(settable: Settable, parameter: Parameter, value: Scalar) -> Json:
-    """``value`` of ``parameter`` as the option of a stage it sets holds it: ``{value, unit}``
-    for a quantity, a DD4hep expression for a number with a unit that ddsim reads as text, the
-    value itself otherwise."""
-    if settable.form == "quantity":
-        return {"value": value, "unit": parameter.unit}
-    if settable.form == "expression" and parameter.unit is not None:
-        return expression(value, parameter.unit)
-    return value
-
-
-def setting_value(parameter: Parameter, value: Scalar) -> Json:
-    """``value`` of ``parameter`` as a setting it sets holds it: ``{value, unit}`` with a unit,
-    as a problem writes a quantity, the value itself without one."""
-    return value if parameter.unit is None else {"value": value, "unit": parameter.unit}
+    return value if isinstance(value, str) else repr(value)
 
 
 def _exact(parameter: Parameter, value: Scalar, where: str) -> None:
@@ -234,7 +187,7 @@ def configure(
         value = values[parameter.name]
         if isinstance(destination, GeometryDestination):
             _exact(parameter, value, destination.label)
-            geometry.append(expression(value, parameter.unit))
+            geometry.append(expression(value))
         elif isinstance(destination, StageDestination):
             for sample in destination.samples:
                 stage = spec.samples[sample].stages[destination.stage]
@@ -242,15 +195,13 @@ def configure(
                 settable = executors(destination.stage)[stage.executor].settable(destination.option)
                 if settable.form != "text":
                     _exact(parameter, value, f"samples.{sample}.{destination.label}")
-                written = stage_value(settable, parameter, value)
-                options.setdefault((sample, destination.stage), {})[destination.option] = written
+                options.setdefault((sample, destination.stage), {})[destination.option] = value
         elif isinstance(destination, FileDestination):
             for sample in destination.samples:  # its text is the value exactly
                 edit = Edit(destination.file, destination.xpath, xml_text(value))
                 edits.setdefault((sample, destination.stage), []).append(edit)
         else:
-            written = setting_value(parameter, value)
-            settings.setdefault(destination.evaluator, {})[destination.setting] = written
+            settings.setdefault(destination.evaluator, {})[destination.setting] = value
     samples = {
         name: replace(
             sample,

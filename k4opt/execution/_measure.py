@@ -74,12 +74,10 @@ def declaration_of(cls: type[Measurement]) -> Declaration:
     reads the files of a stage of samples or the results of other measurements, and the one
     artifact :data:`RESULT`."""
     roles = {
-        name: Role(True, stage=each.stage)
-        if isinstance(each, Events)
-        else Role(True, {}, (RESULT,))
+        name: Role(True, stage=each.stage) if isinstance(each, Events) else Role(True, (RESULT,))
         for name, each in cls.k4opt.inputs.items()
     }
-    return Declaration(None, {}, (RESULT,), roles or None)
+    return Declaration((RESULT,), roles or None)
 
 
 def check_settings(settings: Mapping[str, Json]) -> None:
@@ -95,15 +93,12 @@ def check_settings(settings: Mapping[str, Json]) -> None:
             raise EvaluationContractError(f"settings.{name} must be a {kind.__name__}")
 
 
-def check_setting(name: str, kind: type) -> None:
-    """Raise :class:`EvaluationContractError` unless a parameter whose values are of ``kind`` may
-    set the setting ``name``."""
+def check_setting(name: str) -> None:
+    """Raise :class:`EvaluationContractError` unless a parameter may set the setting ``name``."""
     if name not in SETTINGS:
         raise EvaluationContractError(
             f"there is no setting {name!r}; the settings are {', '.join(SETTINGS)}"
         )
-    if kind is not SETTINGS[name]:
-        raise EvaluationContractError(f"{name} takes a {SETTINGS[name].__name__}")
 
 
 def prepare(cls: type[Measurement]) -> None:

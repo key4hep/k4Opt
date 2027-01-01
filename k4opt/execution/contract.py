@@ -1,25 +1,17 @@
-"""What a problem asks of the implementations that measure it, checked one way live and from a
-record.
+"""What a problem asks of the implementations that measure it.
 
 A session checks each binding of the problem against the
 :class:`~k4opt.execution.results.Declaration` of the implementation it is given, once
 (:func:`check_entries`, :func:`check_bindings`), and each result of an evaluation as it comes
-(:func:`check_result`: its measurements, :func:`check_measurements`, and its artifacts,
-:func:`check_artifacts`). Reading a record back checks the declarations and results the record
-holds with the same functions, without the implementation. Each caller passes its own error
-(:class:`~k4opt.errors.EvaluationContractError` live, a record error when read back), so a
-record holds up only where a live evaluation would have accepted what it says. What only an
-instance has (the kinds of its settings, its collections, that each instance declares what the
-first did) is checked live alone, and what only a record has (where its files are, how its tasks
-ended) when it is read.
+(:func:`check_result`). Each caller passes its own error.
 """
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Mapping
 
 from k4opt.errors import K4OptError
-from k4opt.execution.results import Declaration, Measurement, Status
+from k4opt.execution.results import Declaration, Status
 from k4opt.execution.spec import ProblemSpec
 from k4opt.execution.tasks import TaskId
 
@@ -27,45 +19,32 @@ from k4opt.execution.tasks import TaskId
 def check_entries(
     spec: ProblemSpec, declarations: Mapping[str, Declaration], error: type[K4OptError]
 ) -> None:
-    """Each binding of the problem (``declarations``: what its class declares, by binding)
-    reads the stage its entry reads, and is given roles exactly if it is a combined evaluator (one
-    that declares roles). Raises ``error``."""
+    """Each binding of the problem (``declarations``: what its class declares, by binding) is given
+    roles exactly if its class declares inputs. Raises ``error``."""
     for entry in spec.evaluators:
-        declaration = declarations[entry.binding]
-        name, stage = entry.binding, declaration.stage
+        declaration, name = declarations[entry.binding], entry.binding
         if entry.roles and not declaration.roles:
-            fix = "remove inputs: from its entry"
-            if stage is not None:
-                fix = f"it measures each sample on its own: replace inputs: by stage: {stage} and "
-                fix += "samples:"
-            raise error(f"evaluator {name!r} has no inputs the problem names; {fix}")
+            raise error(
+                f"evaluator {name!r} has no inputs the problem names; remove inputs: from its entry"
+            )
         if declaration.roles and not entry.roles:
-            instead = "" if entry.stage is None else ", instead of stage: and samples:"
             raise error(
                 f"evaluator {name!r} has the inputs {', '.join(declaration.roles)}; say what each "
-                f"reads under inputs: in its entry{instead}"
+                "reads under inputs: in its entry"
             )
-        if stage != entry.stage:
-            if entry.stage is None:
-                fix = f"add stage: {stage} to its entry in the problem"
-            elif stage is None:
-                fix = f"it reads no stage; remove stage: {entry.stage} from its entry"
-            else:
-                fix = f"it reads {stage!r}, not {entry.stage!r}"
-            raise error(f"evaluator {name!r} does not read the stage the problem says: {fix}")
 
 
 def check_bindings(
     spec: ProblemSpec, declarations: Mapping[str, Declaration], error: type[K4OptError]
 ) -> None:
-    """Each combined evaluator gets for its roles what its implementation declares: every
-    role and no other, one item unless the role reads ``many``, evaluations where the role reads
-    them (of evaluators that declare the metrics and artifacts it reads) and the files of its
-    stage otherwise. Raises ``error``."""
+    """Each evaluator gets for its roles what its implementation declares: every role and no
+    other, one item unless the role reads ``many``, evaluations where the role reads them (of
+    evaluators that declare the artifacts it reads) and the files of its stage otherwise. Raises
+    ``error``."""
     for entry in spec.evaluators:
         declared = declarations[entry.binding].roles
         if not entry.roles or declared is None:
-            continue  # check_entries: roles exactly for a combined evaluator
+            continue  # check_entries: roles exactly for an evaluator that declares them
         where = f"evaluator {entry.binding!r}"
         unknown = [role for role in entry.roles if role not in declared]
         missing = [role for role in declared if role not in entry.roles]
@@ -92,23 +71,9 @@ def check_bindings(
                     continue
                 if item.evaluator is None:
                     raise error(
-                        f"{at} reads evaluations, as {{sample: ..., evaluator: ...}}, or "
-                        f"{{evaluator: ...}} of one that measures the candidate; got the stage "
-                        f"{item.label}"
+                        f"{at} reads evaluations, as {{evaluator: ...}}; got the stage {item.label}"
                     )
                 upstream = declarations[item.evaluator]
-                undeclared = [key for key in role.metrics if key not in (upstream.metrics or {})]
-                if undeclared:
-                    raise error(
-                        f"{at} reads {', '.join(undeclared)} of {item.label}, but {item.evaluator} "
-                        f"does not declare {'it' if len(undeclared) == 1 else 'them'}"
-                    )
-                for key, unit in role.metrics.items():
-                    if (measured_in := (upstream.metrics or {})[key]) != unit:
-                        raise error(
-                            f"{at} reads {key} of {item.label} in {unit!r}, but {item.evaluator} "
-                            f"measures it in {measured_in!r}"
-                        )
                 absent = [name for name in role.artifacts if name not in (upstream.artifacts or ())]
                 if absent:
                     raise error(
@@ -118,53 +83,6 @@ def check_bindings(
 
 
 def check_result(
-    task: TaskId,
-    declaration: Declaration,
-    status: Status,
-    measurements: Sequence[Measurement],
-    artifacts: Collection[str],
-    error: type[K4OptError],
-) -> None:
-    """The result of the evaluation ``task``, by the implementation ``declaration`` says,
-    returned with ``status``, ``measurements`` and the ``artifacts`` named: its measurements
-    (:func:`check_measurements`) and its artifacts (:func:`check_artifacts`). Raises ``error``."""
-    check_measurements(task, declaration, status, measurements, error)
-    check_artifacts(task, declaration, status, artifacts, error)
-
-
-def check_measurements(
-    task: TaskId,
-    declaration: Declaration,
-    status: Status,
-    measurements: Sequence[Measurement],
-    error: type[K4OptError],
-) -> None:
-    """The measurements the evaluation ``task`` returned with ``status``, by the implementation
-    ``declaration`` says: one of a metric it declares carries the declared unit, whatever the
-    status (values of an ``invalid`` result are recorded too), and any other is a diagnostic. A
-    ``valid`` result carries every declared metric. What a study's JSON form, which names no
-    artifact, is checked with as well. Raises ``error``."""
-    declared = declaration.metrics or {}
-    for m in measurements:
-        unit = declared.get(m.metric, m.unit)
-        if m.unit != unit:
-            raise error(
-                f"measurement {m.metric} has unit {m.unit!r} but evaluator "
-                f"{task.name!r} declares {unit!r}"
-            )
-    if status is not Status.VALID:
-        return
-    present = {m.metric for m in measurements}
-    missing = [metric for metric in declared if metric not in present]
-    if missing:
-        raise error(
-            f"evaluator {task.label!r} returned a valid result without its declared metric(s) "
-            f"{', '.join(missing)}; return every metric, or end the evaluation with "
-            "self.invalid('...')"
-        )
-
-
-def check_artifacts(
     task: TaskId,
     declaration: Declaration,
     status: Status,

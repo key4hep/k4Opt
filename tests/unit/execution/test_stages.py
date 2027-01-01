@@ -27,7 +27,7 @@ from k4opt.execution._stages import (
 )
 from k4opt.execution.errors import InfrastructureLossError
 from k4opt.execution.results import Status
-from k4opt.execution.spec import EvaluatorSpec, ProblemSpec, Sample, Stage
+from k4opt.execution.spec import EvaluatorSpec, ProblemSpec, Reference, Sample, Stage
 from k4opt.execution.stages import plan_stages
 from k4opt.execution.statistics import realize, stage_seed
 from k4opt.execution.tasks import GEOMETRY, Kind, Task, TaskId, plan_tasks, stage_task
@@ -344,8 +344,8 @@ def test_a_failed_stage_blocks_only_the_tasks_that_read_it(
         return TaskResult(task.id, "failed" if outcome.error else "done", outcome.error)
 
     readers = [
-        EvaluatorSpec("on_left", stage="last", samples=("s",)),
-        EvaluatorSpec("on_right", stage="after_right", samples=("s",)),
+        EvaluatorSpec("on_left", roles={"events": (Reference("s", stage="last"),)}),
+        EvaluatorSpec("on_right", roles={"events": (Reference("s", stage="after_right"),)}),
     ]
     plan = plan_tasks({"s": Sample("s")}, readers)
     results = run_in_order(plan, run)
@@ -358,14 +358,14 @@ def test_a_failed_stage_blocks_only_the_tasks_that_read_it(
         "s/last": ("blocked", "not run: s/left failed"),  # the stage that failed, not the next
         "s/right": ("done", None),
         "s/after_right": ("done", None),
-        "s/on_left": ("blocked", "not run: s/left failed"),
-        "s/on_right": ("valid", None),
+        "on_left": ("blocked", "not run: s/left failed"),
+        "on_right": ("valid", None),
     }
     left = TaskId(Kind.STAGE, "left", "s")
     assert {task.label for task, r in results.items() if r.blocked_by == (left,)} == {
         "s/after_left",
         "s/last",
-        "s/on_left",
+        "on_left",
     }
 
 
@@ -402,7 +402,7 @@ def test_a_generation_file_is_given_hashed_and_resolved_from_the_problem_directo
         "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
     }
     # given by the problem: it reads nothing
-    reader = EvaluatorSpec("reader", stage="generation", samples=("gamma",))
+    reader = EvaluatorSpec("reader", roles={"events": (Reference("gamma", stage="generation"),)})
     plan = plan_tasks(file_spec.samples, [reader])
     assert plan[stage_task("generation", "gamma")].given == "file"
 
@@ -815,18 +815,6 @@ def test_a_generation_file_the_filesystem_cannot_read_is_a_loss_never_a_failed_s
     assert fake.calls == []
 
 
-def test_the_request_carries_the_events_and_seed_of_its_stage(
-    measured_spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    simulation.install(monkeypatch)
-    (record,) = evaluate(
-        measured_spec, {CELL: 6}, inputs={"geometry": geometry}, workdir=tmp_path / "run"
-    ).records
-    (item,) = record.request.roles["events"]
-    seed = stage_seed(SEED, measured_spec.samples["gamma"], "simulation")
-    assert (item.events, item.seed) == (EVENTS, seed)
-
-
 def test_a_measurement_without_a_stage_runs_none(
     doc: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -835,7 +823,7 @@ def test_a_measurement_without_a_stage_runs_none(
     assert fake.calls == [] and provenance(candidate) == {}
     (record,) = candidate.records
     assert record.result.status is Status.VALID
-    assert (record.request.events, record.request.inputs) == (None, {})
+    assert (record.request.roles, record.request.inputs) == ({}, {})
 
 
 def test_the_home_and_the_variables_of_a_stage_s_paths_are_those_of_the_session_s_opening(
@@ -847,7 +835,7 @@ def test_the_home_and_the_variables_of_a_stage_s_paths_are_those_of_the_session_
         "directory": "$K4OPT_TEST_CONFIG/CLDConfig",
         "options": "CLDReconstruction.py",
     }
-    doc["evaluators"][SHOWER]["stage"] = "reconstruction"
+    doc["evaluators"][SHOWER]["inputs"]["events"]["stage"] = "reconstruction"
     monkeypatch.setenv("HOME", str(tmp_path / "a"))
     monkeypatch.setenv("K4OPT_TEST_CONFIG", str(tmp_path / "config-a"))
     opened = StageContext.of(spec_of(doc), "gamma", tmp_path)

@@ -838,9 +838,9 @@ class EvaluationSession:
             return
         spec = self.spec
         limited = [f"evaluators[{i}].timeout" for i, e in enumerate(spec.evaluators) if e.timeout]
-        if limited or spec.timeout is not None:
+        if limited:
             raise RunError(
-                f"{', '.join(limited) or 'timeout'}: an evaluation that runs in the session's own "
+                f"{', '.join(limited)}: an evaluation that runs in the session's own "
                 "process cannot be stopped when its time runs out; evaluate with worker processes "
                 "(--workers 1, or more)"
             )

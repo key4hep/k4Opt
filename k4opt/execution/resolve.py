@@ -1,17 +1,14 @@
 """A problem's geometry, resolved once: the geometry it starts from discovered, and the attribute
-every value it writes there for every candidate and every geometry destination of its parameters
-sets, each checked to hold a quantity of the kind written there."""
+every value it writes there for every candidate (each checked to hold a quantity of the kind
+written there) and every geometry destination of its parameters sets."""
 
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
 from pathlib import Path
 
-from k4opt.execution.candidate import EXPRESSION_UNITS, expression
 from k4opt.execution.errors import ProblemConfigError
 from k4opt.execution.spec import (
-    Parameter,
     ProblemSpec,
     ResolvedProblem,
     canonical_reference,
@@ -47,7 +44,7 @@ def resolve(spec: ProblemSpec, root: Path) -> ResolvedProblem:
                 "keep one of them"
             )
         fixed[attribute] = f"geometry.set {reference!r}"
-        _check_unit(catalog, target, [text], None, where)
+        _check_unit(catalog, target, text, where)
         set_targets.append(target)
     owner: dict[tuple[str, str, str], str] = {}  # each attribute: the parameter that sets it
     targets: list[GeometryParameter] = []
@@ -71,49 +68,49 @@ def resolve(spec: ProblemSpec, root: Path) -> ResolvedProblem:
                 f"{target.file}, which {whom} sets already"
             )
         owner[attribute] = parameter.name
-        choices = parameter.choices if parameter.kind == "categorical" else (1.0,)
-        written = [expression(value, parameter.unit) for value in choices or ()]
-        _check_unit(catalog, target, written, parameter, where)
         targets.append(target)
     return ResolvedProblem(spec, root, source, catalog, tuple(targets), tuple(set_targets))
 
 
-def _check_unit(
-    catalog: Catalog,
-    target: GeometryParameter,
-    written: Sequence[str],
-    parameter: Parameter | None,
-    where: str,
-) -> None:
-    """Raise :class:`ProblemConfigError` if one of the expressions ``written`` at ``target`` is no
-    quantity of the kind the geometry holds there: a number without a unit for ``5.1*mm``, which
-    DD4hep would read as cm, or an energy for a length. ``parameter`` is the one that writes them,
-    ``None`` for what the problem writes for every candidate."""
+_UNITS = (
+    "um",
+    "mm",
+    "cm",
+    "m",
+    "mrad",
+    "rad",
+    "deg",
+    "MeV",
+    "GeV",
+    "TeV",
+    "ns",
+    "ms",
+    "s",
+    "tesla",
+)
+"""The units a fix may suggest."""
+
+
+def _check_unit(catalog: Catalog, target: GeometryParameter, text: str, where: str) -> None:
+    """Raise :class:`ProblemConfigError` if the expression ``text`` the problem writes at
+    ``target`` is no quantity of the kind the geometry holds there: a number without a unit for
+    ``5.1*mm``, which DD4hep would read as cm, or an energy for a length."""
     held = catalog.dimension(target.value)
     if not held:  # not known, or a number, which may stand for anything
         return
-    for text in written:
-        dimension = catalog.dimension(text)
-        if dimension is None or dimension == held or not text.strip("+-0. "):  # 0 is 0 in any unit
-            continue
-        named = [*re.findall(r"[A-Za-z]+", target.value), "mm", "GeV", "deg", "ns", "tesla"]
-        alike = (u for u in named if u in EXPRESSION_UNITS and catalog.dimension(u) == held)
-        unit = next(alike, None)
-        own = parameter is not None and parameter.kind != "categorical"  # its unit is its own
-        whose = "the parameter" if own else repr(text)
-        if not dimension:
-            what = f"{whose} has no unit, so DD4hep would read it in {read_in(held)}"
-        else:
-            what = f"{whose} is {described(dimension)}"
-        if unit is None:  # an area, say
-            fix = "; use a categorical parameter, with the unit in each choice" if own else ""
-        elif own:
-            fix = f"; give the parameter one, e.g. unit: {unit}"
-        else:
-            fix = f"; write e.g. '5*{unit}'"
-        raise ProblemConfigError(
-            f"{where} is {target.value!r} in {target.file}, {described(held)}, but {what}" + fix
-        )
+    dimension = catalog.dimension(text)
+    if dimension is None or dimension == held or not text.strip("+-0. "):  # 0 is 0 in any unit
+        return
+    named = [*re.findall(r"[A-Za-z]+", target.value), "mm", "GeV", "deg", "ns", "tesla"]
+    unit = next((u for u in named if u in _UNITS and catalog.dimension(u) == held), None)
+    if not dimension:
+        what = f"{text!r} has no unit, so DD4hep would read it in {read_in(held)}"
+    else:
+        what = f"{text!r} is {described(dimension)}"
+    fix = "" if unit is None else f"; write e.g. '5*{unit}'"
+    raise ProblemConfigError(
+        f"{where} is {target.value!r} in {target.file}, {described(held)}, but {what}" + fix
+    )
 
 
 def _lookup(

@@ -308,21 +308,20 @@ class _Making:
                 destinations = (StageDestination(kind, option, tuple(targets or ())),)
             name = _plain(f"{kind}_{of}_{option}")[:50]
             name = _free(name, dict.fromkeys(self.parameters), False)
-            assert isinstance(value, str | bool | int | float)  # what a parameter sets
             self._reads[name] = kind, of, option
-            self.parameters[name] = _any(name, destinations, value)
+            self.parameters[name] = Parameter(name, destinations)
         return same
 
     def in_files(self, of: str, targets: Sequence[str]) -> None:
         """Each value in a file of the reconstruction of the sample ``of`` becomes a parameter
         that sets it for the ``targets``: the session writes it into each candidate's copy of the
         job's directory."""
-        for (file, xpath), value in self._example_files[of].items() if targets else ():
+        for file, xpath in self._example_files[of] if targets else ():
             name = _plain(f"reconstruction_{of}_{file}")[:50]
             name = _free(name, dict.fromkeys(self.parameters), True)
             self._files[name] = of, (file, xpath)
             target = FileDestination("reconstruction", file, xpath, tuple(targets))
-            self.parameters[name] = _any(name, (target,), value)
+            self.parameters[name] = Parameter(name, (target,))
 
     def chosen(self, candidate: Candidate, use: Use) -> dict[str, Scalar]:
         written = self._of(candidate, use)
@@ -333,11 +332,6 @@ class _Making:
         return found | {
             name: candidate.files[of][place] for name, (of, place) in self._files.items()
         }
-
-
-def _any(name: str, targets: tuple[Destination, ...], example: Scalar) -> Parameter:
-    """The parameter ``name`` that writes any value of the type of ``example`` to ``targets``."""
-    return Parameter(name, "categorical", targets, choices=(example,), open=True)
 
 
 def _plain(name: str) -> str:

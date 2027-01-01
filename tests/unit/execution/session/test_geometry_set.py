@@ -44,7 +44,7 @@ def test_the_record_says_what_set_wrote_apart_from_the_parameters(
         evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     geometry = summary(tmp_path / "a")["geometry"]
     assert [(c["parameter"], c["target"], c["new_value"]) for c in geometry["changes"]] == [
-        (RADIUS, "constants.InnerTracker_Barrel_radius_1", "450.0*mm")
+        (RADIUS, "constants.InnerTracker_Barrel_radius_1", "450.0")
     ]
     assert geometry["set"] == [
         {
@@ -102,8 +102,6 @@ def test_a_constant_that_nothing_uses_is_warned_about(
 ) -> None:
     doc: dict[str, Any] = yaml.safe_load(problem_file.read_text())
     doc["parameters"]["idle"] = {
-        "type": "continuous",
-        "unit": "mm",
         "targets": {"geometry": "ExtraConstant"},
     }
     path = problem_file.with_name("idle.yaml")

@@ -122,7 +122,7 @@ def test_the_record_is_assembled_from_the_task_results_alone(
         *written["samples"]["gamma"]["stages"].values(),
         *written["evaluations"].values(),
     ]
-    assert len(tasks) == 4 and written["samples"]["gamma"]["evaluations"] == {}
+    assert len(tasks) == 4
     assert all(task["status"] in ("done", "valid") for task in tasks)
 
 
@@ -333,7 +333,7 @@ def test_a_geometry_changed_while_a_sample_is_measured_leaves_no_summary(
     def editing() -> None:
         """Edits the candidate's geometry while it measures a sample."""
         copied = accepted(run_dir, "geometry") / "compact" / "det_v1" / "tracker.xml"
-        copied.write_text(copied.read_text().replace("450.0*mm", "500.0*mm"))
+        copied.write_text(copied.read_text().replace('"450.0"', '"500.0"'))
 
     measuring(monkeypatch, "CellCount", editing)
     session = open_spec(problem_file)

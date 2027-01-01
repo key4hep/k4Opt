@@ -40,7 +40,7 @@ from k4opt.execution._attempts import (
 from k4opt.execution._tasks import GeometryWork, Observations, TaskOutcome, TaskSpec
 from k4opt.execution._worker import RemoteTraceback, TaskError
 from k4opt.execution.errors import InfrastructureLossError, LostError, UnfencedLossError
-from k4opt.execution.results import Artifact, EvaluationResult, Measurement, Status
+from k4opt.execution.results import Artifact, EvaluationResult, Status
 from k4opt.execution.tasks import (
     ATTEMPT_ID,
     GEOMETRY,
@@ -88,7 +88,6 @@ def evaluation_outcome() -> TaskOutcome:
     workdir = Path(f"evaluators/test.cell_count/attempts/{'b' * 16}")
     result = EvaluationResult.invalid(
         "too few cells",
-        [Measurement("cells", 3, "1"), Measurement("r", 0.1, "mm", 0.01)],
         artifacts={"histogram": workdir / "h.json"},
     )
     return TaskOutcome(
@@ -321,12 +320,12 @@ def test_an_outcome_with_a_part_of_another_kind_is_a_loss(part: str, value: obje
 def test_an_outcome_that_breaks_the_contract_of_its_task_is_a_loss() -> None:
     # what ran checked it before it wrote it: a coordinator that reads what no task could have
     # returned reads a file that is not what was written, which says nothing of the candidate.
-    # A measurement the contract refuses used to stop the candidate as its error, and an
+    # An artifact name the contract refuses used to stop the candidate as its error, and an
     # evaluation without a result passed, to fail later
     evaluated = encode(EVALUATION_SPEC, evaluation_outcome(), observed_of(evaluation_outcome()))
     made = encode(STAGE_SPEC, stage_outcome(), observed_of(stage_outcome()))
     result = evaluated["outcome"]["result"]
-    negative = dict(result, measurements=[dict(result["measurements"][1], uncertainty=-1.0)])
+    negative = dict(result, artifacts={"no name!": "h.json"})
     for broken, spec in (
         (evaluated["outcome"] | {"result": negative}, EVALUATION_SPEC),
         (evaluated["outcome"] | {"result": None}, EVALUATION_SPEC),

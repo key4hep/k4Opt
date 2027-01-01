@@ -351,7 +351,6 @@ def test_a_candidate_whose_value_the_job_does_not_take_is_rejected_before_anythi
     del doc["samples"]["gamma"]["reconstruction"]["cms"]
     # the ends of the domain are taken, a value between them is not: they decide nothing
     doc["parameters"]["cms"] = {
-        "type": "integer",
         "targets": {"reconstruction": "cms"},
     }
     reco_file.write_text(yaml.safe_dump(doc))
@@ -380,7 +379,7 @@ def test_a_standalone_session_tries_the_job_with_each_candidate_s_values(
     # a value the job refuses rejects its candidate alone, not the session
     doc = yaml.safe_load(reco_file.read_text())
     del doc["samples"]["gamma"]["reconstruction"]["cms"]
-    doc["parameters"]["cms"] = {"type": "integer", "targets": {"reconstruction": "cms"}}
+    doc["parameters"]["cms"] = {"targets": {"reconstruction": "cms"}}
     reco_file.write_text(yaml.safe_dump(doc))
     install_k4run(monkeypatch, refuse_args={"--cms=250": "argument --cms: invalid choice: '250'"})
     with open_spec(reco_file) as session:
@@ -398,7 +397,6 @@ def test_a_parameter_reaches_a_key_of_a_map_and_the_record_says_what_it_varied(
     key = "Pandora.Parameters[Cut]"
     doc = yaml.safe_load(reco_file.read_text())
     doc["parameters"]["cut"] = {
-        "type": "continuous",
         "targets": {"reconstruction": key},
     }
     reco_file.write_text(yaml.safe_dump(doc))

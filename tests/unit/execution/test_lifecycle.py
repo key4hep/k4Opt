@@ -39,12 +39,8 @@ def problem(path: Path, doc: dict[str, Any]) -> Path:
     doc["parameters"] = {
         RADIUS: {
             "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
-            "type": "continuous",
-            "unit": "mm",
         },
         "x": {
-            "type": "categorical",
-            "choices": [given(x) for x in VALUES],
             "targets": {"evaluators": {"test.lifecycle": "given"}},
         },
     }

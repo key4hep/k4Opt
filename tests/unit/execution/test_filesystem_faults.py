@@ -234,16 +234,11 @@ def problem(tmp_path: Path, doc: dict[str, Any], geometry: Path) -> Path:
     doc["parameters"] = {
         RADIUS: {
             "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
-            "type": "continuous",
-            "unit": "mm",
         },
         "cut": {
-            "type": "continuous",
             "targets": {"reconstruction": {"file": SETTINGS, "xpath": CUT}},
         },
         "display": {
-            "type": "categorical",
-            "choices": ["display.xml", "display_alt.xml"],
             "targets": {"geometry": DISPLAY},
         },
     }

@@ -17,7 +17,7 @@ from typing import Any, cast
 from k4opt import __version__
 from k4opt.errors import realpath
 from k4opt.execution.candidate import Configuration
-from k4opt.execution.results import Artifact, Measurement, Scalar
+from k4opt.execution.results import Artifact, Scalar
 from k4opt.execution.spec import EvaluatorSpec, ProblemSpec, Stage
 from k4opt.execution.statistics import Statistics
 from k4opt.execution.tasks import GEOMETRY, Judging, Kind, Task, attempt_directory, evaluations
@@ -26,14 +26,6 @@ from k4opt.record.results import DONE, CandidateRecord, TaskResult
 from k4opt.software import Software
 
 SUMMARY_SCHEMA = "k4opt.run/1"
-
-
-def measurement_of(m: Measurement | None) -> dict[str, object]:
-    return {
-        "value": None if m is None else m.value,
-        "unit": None if m is None else m.unit,
-        "uncertainty": None if m is None else m.uncertainty,
-    }
 
 
 def within(value: object, *keys: str) -> Mapping[str, object]:
@@ -156,21 +148,19 @@ def _evaluation(
     identified as :func:`_data` says) if it was called, nothing if it was not."""
     record = result.record
     assert record is not None  # every binding has one, a blocked one too
-    outcome, request = record.result, record.request
+    request = record.request
     attempt = result.provenance.get("attempt")
     assert attempt is None or isinstance(attempt, str)
     own = None if task.directory is None else attempt_directory(task.directory, attempt)
-    # what each role of an evaluation of the candidate reads, by the task that made it
+    # what each of its roles reads, by the task that made it
     roles = {role: [item.label for item in items] for role, items in entry.roles.items()}
     return {
         **_fragment(result),
         # as the problem writes them for this candidate (with what its parameters set), and as
         # the evaluator received them (defaults filled in, quantities in the declared unit)
         "settings": {"declared": thaw(entry.settings), "used": thaw(request.settings)},
-        "collections": dict(request.collections),
-        **({} if task.id.sample is not None else {"roles": roles}),
+        "roles": roles,
         **_reads(task, result),
-        "measurements": [{"metric": m.metric} | measurement_of(m) for m in outcome.measurements],
         "artifacts": {name: _artifact(made, run_dir) for name, made in result.made.items()},
         # the files it read beyond the stages, as the session identified them; none unless called
         "data": {} if request.workdir is None else _data(entry.binding, request.data, identified),
@@ -207,11 +197,11 @@ def assemble(
 ) -> dict[str, object]:
     """The summary of a candidate, made from its task results and nothing else that ran.
 
-    Each task's part (``geometry``; each sample's ``stages`` and ``evaluations``; the
-    ``evaluations`` of the candidate) is made from that task's result alone; the candidate's
+    Each task's part (``geometry``; each sample's ``stages``; the ``evaluations`` of the
+    candidate) is made from that task's result alone; the candidate's
     ``status``, ``message``, ``required`` and ``diagnostics`` derive from them and the plan.
     ``record_id`` is the record's identity; the rest is what the session holds: the problem,
-    what it recorded of each implementation (``taken``: its class, stage, source and metrics)
+    what it recorded of each implementation (``taken``: its class, source and what it declares)
     and of the process (``process``), the candidate's ``configuration`` (each stage and each
     evaluator's settings as its parameters set them) and how it executed the tasks
     (``execution``: provenance, which no identity or comparison of records reads), the
@@ -230,16 +220,8 @@ def assemble(
     plan, results = candidate.plan, candidate.results
     environment = thaw(process["environment"])
     assert isinstance(environment, dict)
-    entries = dict(evaluations(configuration.samples, configuration.evaluators))
+    entries = dict(evaluations(configuration.evaluators))
     geometry = results[GEOMETRY]
-
-    def measured(sample: str | None) -> dict[str, object]:
-        """The evaluations of ``sample``, or of the candidate, by binding."""
-        return {
-            task.id.name: _evaluation(task, results[task.id], entries[task.id], run_dir, identified)
-            for task in plan.of(Kind.EVALUATOR)
-            if task.id.sample == sample
-        }
 
     made = thaw(geometry.provenance)
     assert isinstance(made, dict)
@@ -272,7 +254,7 @@ def assemble(
         "warnings": list(candidate.warnings),
         # the implementation of each binding: what its class declared, which class, its source
         "implementations": {binding: thaw(entry) for binding, entry in taken.items()},
-        # each sample's stages, each recorded once, and the evaluations of the sample
+        # each sample's stages, each recorded once
         "samples": {
             sample: {
                 "stages": {
@@ -285,12 +267,14 @@ def assemble(
                     for task in plan.of(Kind.STAGE)
                     if task.id.sample == sample
                 },
-                "evaluations": measured(sample),
             }
             for sample in spec.samples
         },
-        # the evaluations of the candidate, of no sample
-        "evaluations": measured(None),
+        # the evaluations of the candidate
+        "evaluations": {
+            task.id.name: _evaluation(task, results[task.id], entries[task.id], run_dir, identified)
+            for task in plan.of(Kind.EVALUATOR)
+        },
         "elapsed_seconds": candidate.elapsed_seconds,
         # what a geometry that was made changed and reads; one that was not, why
         "geometry": {"status": geometry.status}
@@ -333,10 +317,9 @@ def recorded_inputs(summary: Mapping[str, object]) -> dict[str, tuple[str, tuple
     says (``observed``) or the stage whose output it reused (``reused``); none that could not be
     identified. Two tasks that read one as different files keep the first."""
     tasks: list[tuple[str, tuple[str, ...]]] = [
-        (f"{sample}/{name}", ("samples", sample, kind, name))
+        (f"{sample}/{name}", ("samples", sample, "stages", name))
         for sample in within(summary, "samples")
-        for kind in ("stages", "evaluations")
-        for name in within(summary, "samples", sample, kind)
+        for name in within(summary, "samples", sample, "stages")
     ]
     tasks += [(name, ("evaluations", name)) for name in within(summary, "evaluations")]
     found: dict[str, tuple[str, tuple[str, ...]]] = {}
