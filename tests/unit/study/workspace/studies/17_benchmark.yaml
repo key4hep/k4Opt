@@ -1,0 +1,9 @@
+k4opt: 1
+title: ECAL cell size for the photon direction problem
+problem: problems/photon_direction.yaml
+
+seed: 42
+events_per_point: 2000
+
+scan:
+  cell_size: [2.5 mm, 5 mm, 10 mm]

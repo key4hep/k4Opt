@@ -1,0 +1,11 @@
+k4opt: 1
+title: The same photons in allegro
+include: [configurations/allegro.yaml, samples/photons.yaml]
+
+measurements:
+  shower:
+    use: measurements/calorimeter.py:PhotonShower
+    with: {photons: photons, hits: ECalBarrelModuleThetaMerged, threshold: 70 keV}
+
+seed: 2026
+events_per_point: 1000

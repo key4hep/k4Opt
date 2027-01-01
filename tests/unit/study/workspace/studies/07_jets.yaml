@@ -1,0 +1,18 @@
+k4opt: 1
+title: Jet energy resolution on existing full simulation
+
+samples:
+  jets_91:
+    reconstructed: /eos/experiment/fcc/example/zqq_91/*.root
+    at: {sqrt_s: 91.2 GeV}
+  jets_240:
+    reconstructed: /eos/experiment/fcc/example/zqq_240/*.root
+    at: {sqrt_s: 240 GeV}
+  jets_365:
+    reconstructed: /eos/experiment/fcc/example/zqq_365/*.root
+    at: {sqrt_s: 365 GeV}
+
+measurements:
+  jets:
+    use: measurements/jets.py:JetResolution
+    with: {jets: [jets_91, jets_240, jets_365], pfos: PandoraPFOs}
