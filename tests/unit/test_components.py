@@ -21,6 +21,8 @@ ORDER = (
     "k4run",
     "software",
     "evaluation",
+    "study",
+    "measurement",
     "problem",
     "record",
     "execution",

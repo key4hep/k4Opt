@@ -1,0 +1,23 @@
+k4opt: 1
+title: Pandora threshold on one simulation
+include: configurations/cld.yaml
+
+samples:
+  pions:
+    simulated: /eos/experiment/fcc/example/pi0_50gev/*.root
+
+measurements:
+  separation:
+    use: measurements/particleflow.py:PhotonPairs
+    with: {pions: pions, pfos: PandoraPFOs, min_energy: 1 GeV}
+
+seed: 1
+events_per_point: 5000
+
+optimize:
+  parameters:
+    mip_threshold: {min: 0.1, max: 4}
+  objectives:
+    - {maximize: separation.resolved}
+  strategy: optuna
+  trials: 30
