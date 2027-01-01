@@ -18,7 +18,7 @@ from k4opt.execution import RunError, _work
 from k4opt.execution.candidate import configure
 from k4opt.execution.results import Artifact
 from k4opt.execution.tasks import Kind, Task, TaskId
-from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
+from k4opt.record import SUMMARY_NAME
 from k4opt.record.results import TaskResult
 from k4opt.record.write import assemble
 from k4opt.software.observe import FOOTPRINT
@@ -34,7 +34,6 @@ from tests.unit.execution.session.conftest import (
     ECHO,
     PION_CELLS,
     RADIUS,
-    change,
     declare,
     particle,
     requiring,
@@ -133,121 +132,6 @@ CELLED = "evaluations/test.cell_count"
 SIMULATED = "samples/gamma/stages/simulation"
 
 
-@pytest.mark.parametrize(
-    ("path", "value", "message"),
-    [
-        # what is blocked, by what, and why: re-derived from what each task reads
-        (
-            f"{CELLED}/status",
-            "failed",
-            "evaluator 'test.cell_count' is failed (blocked by ['gamma/simulation'], "
-            "message 'not run: gamma/simulation failed'), but what it reads makes it blocked by "
-            "['gamma/simulation']",
-        ),
-        (f"{CELLED}/blocked_by", [], "is blocked (blocked by [], message"),
-        (
-            f"{CELLED}/blocked_by",
-            ["gamma/generation"],
-            "is blocked (blocked by ['gamma/generation']",
-        ),
-        (f"{CELLED}/message", "not run: gamma/generation failed", "but what it reads makes it"),
-        (
-            f"{SIMULATED}/status",
-            "done",
-            "stage 'gamma/simulation': outputs [], but a stage that is done makes events in its "
-            "directory",
-        ),
-        (
-            f"{SIMULATED}/status",
-            "blocked",
-            "stage 'gamma/simulation' is blocked, but every task it reads succeeded",
-        ),
-        (f"{SIMULATED}/message", None, "stage 'gamma/simulation': a task that is failed needs a"),
-        (f"{SIMULATED}/status", "crashed", "status 'crashed' is none of done, failed"),
-        (
-            "evaluations/test.parameter_echo/blocked_by",
-            ["gamma/simulation"],
-            "is blocked, but every task it reads",
-        ),
-        # what each task reads is the problem's, not the record's to say
-        (
-            f"{CELLED}/reads",
-            ["geometry"],
-            "evaluator 'test.cell_count' reads ['geometry'], but the problem has it read "
-            "['geometry', 'gamma/simulation']",
-        ),
-        (f"{SIMULATED}/reads", ["geometry"], "stage 'gamma/simulation' reads ['geometry'], but"),
-        ("samples/gamma/stages/generation", None, "samples.gamma.stages.generation must be a map"),
-        ("samples/gamma/stages", {}, "samples.gamma.stages are [], but the problem makes"),
-        ("samples/gamma", None, "samples.gamma must be a mapping"),
-        ("samples", {}, "its samples are [], but the problem's are ['gamma']"),
-        (
-            "geometry/status",
-            "blocked",
-            "geometry: status 'blocked', but a geometry is done or failed",
-        ),
-        ("geometry/status", "failed", "geometry: failed, but its message is None"),
-        # where an evaluation is recorded says what it measured: the candidate
-        (
-            "samples/gamma/evaluations/test.cell_count",
-            {},
-            "samples.gamma.evaluations are ['test.cell_count'], but its plan's are []",
-        ),
-        # what a binding was configured with is the problem's, not the record's to say
-        (
-            f"{CELLED}/settings/declared",
-            {"random": 1},
-            "evaluator 'test.cell_count': settings.declared {'random': 1}, but the problem",
-        ),
-        (
-            "implementations/test.cell_count/stage",
-            "generation",
-            "evaluator 'test.cell_count' does not read the stage the problem says: add stage: "
-            "generation to its entry in the problem",
-        ),
-        ("message", "gamma/simulation failed: boom", "but its tasks make it"),
-        ("status", "valid", "status is 'valid', but its tasks make it 'failed'"),
-    ],
-)
-def test_a_record_whose_tasks_disagree_with_its_plan_is_refused(
-    tmp_path: Path,
-    problem_file: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    path: str,
-    value: Any,
-    message: str,
-) -> None:
-    simulation.install(monkeypatch, returncode=2, stderr="G4Exception: bad volume")
-    judging = declare(problem_file, ["test.cell_count", "test.parameter_echo"], [CELLS, ECHO])
-    session = open_spec(problem_file, judgings=[judging])
-    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
-    data = json.loads(outcome.summary_path.read_text())
-    CheckedRecord.from_summary(session.spec, data)  # as written, it holds up
-    # the evaluation of the sample's events, blocked by its simulation; the echo reads none
-    statuses = {name: e["status"] for name, e in data["evaluations"].items()}
-    assert statuses == {"test.cell_count": "blocked", "test.parameter_echo": "valid"}
-    change(data, path, value)
-    with pytest.raises(RecordError, match=re.escape(message)):
-        CheckedRecord.from_summary(session.spec, data)
-
-
-def test_a_blocked_evaluator_that_measured_is_refused(
-    tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    simulation.install(monkeypatch, returncode=2)
-    session = open_spec(problem_file)
-    data = json.loads(
-        evaluate_in(
-            session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec)
-        ).summary_path.read_text()
-    )
-    data["evaluations"]["test.cell_count"]["measurements"] = [
-        {"metric": "cells", "value": 3.0} | {"unit": "1", "uncertainty": None}
-    ]
-    with pytest.raises(RecordError, match="it is blocked, so it was never called, yet it measured"):
-        CheckedRecord.from_summary(session.spec, data)
-
-
 # --- the files of a candidate: named by reference, relative to the run, hashed where claimed ---
 
 
@@ -285,7 +169,6 @@ def test_a_record_stays_true_wherever_its_run_directory_is_moved(
     moved = tmp_path / "archive" / "a"
     moved.parent.mkdir()
     shutil.move(made, moved)
-    CheckedRecord.from_summary(session.spec, summary)  # holds up as it is
     stages = summary["samples"]["gamma"]["stages"]
     (evaluation,) = summary["evaluations"].values()
     files = [
@@ -310,7 +193,7 @@ def test_an_artifact_of_a_run_below_a_symlinked_directory_is_recorded_in_its_att
     (tmp_path / "real").mkdir()
     (tmp_path / "alias").symlink_to(tmp_path / "real")
     run_dir = tmp_path / "alias" / "a"
-    outcome = run_candidate(problem_file, [f"{RADIUS}=450"], run_dir)
+    outcome = run_candidate(problem_file, {RADIUS: 450}, run_dir)
     assert outcome.candidate.status == "valid", outcome.candidate.message
     summary = json.loads(outcome.summary_path.read_text())
     (evaluation,) = summary["evaluations"].values()
@@ -323,7 +206,7 @@ def test_an_artifact_of_a_run_below_a_symlinked_directory_is_recorded_in_its_att
 def test_an_artifact_is_recorded_by_reference_path_size_and_hash(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    outcome = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
+    outcome = run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
     summary = json.loads(outcome.summary_path.read_text())
     (evaluation,) = summary["evaluations"].values()
     own = accepted(tmp_path / "a", "evaluators/test.cell_count")
@@ -351,7 +234,7 @@ def test_an_artifact_and_an_edm4hep_output_are_each_hashed_once(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     hashed = counted_hashes(monkeypatch, tmp_path)  # uncached: every hash is counted
-    run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
+    run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
     artifact = accepted(tmp_path / "a", "evaluators/test.cell_count")
     events = accepted(tmp_path / "a", "samples/gamma/simulation") / "events.edm4hep.root"
     # a gun reads no file; the simulation's output is hashed when it ends, the artifact when the
@@ -426,81 +309,6 @@ VALID = "evaluations/test.cell_count"
 OUTPUT = "samples/gamma/stages/simulation/outputs/events"
 
 
-@pytest.mark.parametrize(
-    ("path", "value", "message"),
-    [
-        # a content identity only where one was computed
-        (f"{VALID}/artifacts/result/sha256", None, "sha256 None, but such a file is hashed"),
-        (f"{OUTPUT}/sha256", None, "sha256 None, but such a file is hashed when it is made"),
-        (f"{VALID}/artifacts/result/sha256", "A" * 64, "sha256 must be 64 lowercase hex"),
-        # each by its reference, its own and none other
-        (f"{VALID}/artifacts/result/ref", "gamma/simulation#events", "ref 'gamma/simulation#"),
-        (f"{OUTPUT}/ref", "gamma/simulation#output", "not 'gamma/simulation#events'"),
-        (f"{OUTPUT}/bytes", -1, "bytes must be a size, got -1"),
-        # relative to the run directory, in the task's own directory
-        (f"{OUTPUT}/path", "/data/events.edm4hep.root", "is not a plain path relative to the run"),
-        (f"{VALID}/artifacts/result/path", "samples/gamma/../x", "not a plain path relative"),
-        (f"{VALID}/artifacts/result/path", "samples/gamma/x", "not in the task's own directory"),
-        ("samples/gamma/stages/simulation/logs/stdout", "geometry/x.log", "not in the task's own"),
-        ("geometry/compact", "/abs/compact.xml", "geometry: compact: '/abs/compact.xml' is not a"),
-        ("samples/gamma/stages/simulation/directory", "elsewhere", "directory 'elsewhere', but"),
-        (f"{VALID}/workdir", "evaluators/x", "workdir 'evaluators/x', but its directory is"),
-        (f"{VALID}/workdir", None, "it is valid, so it was called, yet has no workdir"),
-        ("run_dir", None, "run_dir must be a nonblank string"),
-        # what a stage that is done made, and what an evaluator declares, the record holds
-        ("samples/gamma/stages/simulation/outputs", {}, "outputs [], but a stage that is done"),
-        (f"{VALID}/artifacts", {}, "a valid result without its declared artifact(s) result"),
-        (
-            "implementations/test.cell_count/artifacts",
-            ["plot"],
-            "returned the artifact(s) result, which it does not declare; it declares plot",
-        ),
-        ("implementations/test.cell_count/artifacts", ["plot", "plot"], "names one twice"),
-        ("implementations/test.cell_count/artifacts", ["a#b"], "'a#b' must start with"),
-    ],
-)
-def test_a_record_whose_files_are_not_as_made_is_refused(
-    tmp_path: Path,
-    problem_file: Path,
-    fake: simulation.FakeDdsim,
-    path: str,
-    value: Any,
-    message: str,
-) -> None:
-    session = open_spec(problem_file)
-    data = json.loads(
-        evaluate_in(
-            session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec)
-        ).summary_path.read_text()
-    )
-    CheckedRecord.from_summary(session.spec, data)  # as written, it holds up
-    change(data, path, value)
-    with pytest.raises(RecordError, match=re.escape(message)):
-        CheckedRecord.from_summary(session.spec, data)
-
-
-def test_a_record_with_an_artifact_name_its_reference_would_split_is_refused(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
-) -> None:
-    # declaring none, the evaluator's names are checked by the record alone
-    session = open_spec(problem_file)
-    data = json.loads(
-        evaluate_in(
-            session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec)
-        ).summary_path.read_text()
-    )
-    CheckedRecord.from_summary(session.spec, data)  # as written, it holds up
-    plot = {
-        "ref": "test.cell_count#plot#other",
-        "path": "evaluators/test.cell_count/plot.json",
-        "bytes": 12,
-        "sha256": "0" * 64,
-    }
-    change(data, f"{VALID}/artifacts", {"plot#other": plot})
-    with pytest.raises(RecordError, match="'plot#other' is no artifact name"):
-        CheckedRecord.from_summary(session.spec, data)
-
-
 def test_a_blocked_evaluation_has_no_directory_and_no_artifacts(
     tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -511,10 +319,9 @@ def test_a_blocked_evaluation_has_no_directory_and_no_artifacts(
             session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec)
         ).summary_path.read_text()
     )
-    CheckedRecord.from_summary(session.spec, data)  # blocked: valid without its artifact is fine
-    change(data, f"{VALID}/workdir", "evaluators/test.cell_count")
-    with pytest.raises(RecordError, match="it is blocked, so it was never called, yet has a work"):
-        CheckedRecord.from_summary(session.spec, data)
+    blocked = data["evaluations"]["test.cell_count"]
+    assert blocked["status"] == "blocked"
+    assert (blocked["workdir"], blocked["artifacts"]) == (None, {})
 
 
 def test_a_geometry_changed_while_a_sample_is_measured_leaves_no_summary(
@@ -584,7 +391,6 @@ def test_a_diagnostic_that_does_not_succeed_is_recorded_and_leaves_the_candidate
         "status": "blocked",
         "message": "not run: pion/simulation failed",
     }
-    CheckedRecord.from_summary(session.spec, written)
 
 
 def test_a_standalone_evaluation_has_no_diagnostics(
@@ -595,7 +401,7 @@ def test_a_standalone_evaluation_has_no_diagnostics(
     diagnosed(problem_file)
     session = open_spec(problem_file)
     assert session.diagnostics() == ()
-    outcome = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
+    outcome = run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
     assert outcome.candidate.status == "failed"
     assert (outcome.candidate.message or "").startswith("pion/simulation failed")
 
@@ -613,29 +419,19 @@ def test_a_required_evaluator_decides_the_status(
     assert (record.message or "").endswith("; blocked: pions")
     written = json.loads(outcome.summary_path.read_text())
     assert written["diagnostics"] == [] and "pion/simulation" in written["required"]
-    CheckedRecord.from_summary(session.spec, written)
-    alone = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "b")
+    alone = run_candidate(problem_file, {RADIUS: 450}, tmp_path / "b")
     alone = alone.candidate
     assert alone.status == "failed" and (alone.message or "").startswith("pion/simulation failed")
 
 
-@pytest.mark.parametrize(
-    ("read", "says"),
-    [(2, "its study asked for 3 events of gamma"), (0, "a stage that is done read events")],
-)
-def test_a_done_stage_that_read_other_events_than_its_study_asked_for_is_refused(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, read: int, says: str
+def test_a_done_stage_records_the_events_its_study_asked_for(
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    # a live session fails a simulation of fewer events: its record may not say it was done
     with open_spec(problem_file) as session:
         outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         data = json.loads(outcome.summary_path.read_text())
-        CheckedRecord.from_summary(session.spec, data)
         stage = data["samples"]["gamma"]["stages"]["simulation"]
         assert (stage["status"], stage["events_read"]) == ("done", 3)
-        stage["events_read"] = read
-        with pytest.raises(RecordError, match=says):
-            CheckedRecord.from_summary(session.spec, data)
 
 
 def test_a_failed_stage_records_the_events_it_found(
@@ -647,4 +443,3 @@ def test_a_failed_stage_records_the_events_it_found(
         data = json.loads(outcome.summary_path.read_text())
         stage = data["samples"]["gamma"]["stages"]["simulation"]
         assert (stage["status"], stage["events_read"]) == ("failed", 2)
-        CheckedRecord.from_summary(session.spec, data)  # what it found says why it failed

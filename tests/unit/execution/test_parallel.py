@@ -66,17 +66,17 @@ from k4opt.execution.statistics import Statistics
 from k4opt.execution.tasks import GEOMETRY, Judging, Task, stage_task
 from k4opt.frozen import FrozenMap
 from k4opt.program import Observation
-from k4opt.record import SUMMARY_NAME, CheckedRecord
+from k4opt.record import SUMMARY_NAME
 from k4opt.record.results import DONE, TaskResult
 from k4opt.software.observe import FOOTPRINT
-from tests.support import specs, stack
-from tests.support.alone import evaluate_in
+from tests.support import stack
+from tests.support.alone import evaluate_in, written
 from tests.support.common import accepted, scientific
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.imports import FromFile
 from tests.support.measurements import beside, entry, measured
 from tests.support.problems import EVENTS, SEED, add_targets, evaluated, statistics
-from tests.support.specs import open_spec, spec_of
+from tests.support.specs import open_spec
 from tests.support.stack import alive, eventually
 from tests.support.tracing import needs_tracing
 
@@ -196,11 +196,8 @@ def session_of(problem: Path) -> Iterator[Opener]:
 
 
 def verified(outcome: RunOutcome) -> dict[str, Any]:
-    """The summary on disk, which verifies as a record of its problem without the session."""
-    summary = json.loads(outcome.summary_path.read_text())
-    spec = spec_of(summary["problem"]["definition"])
-    CheckedRecord.from_summary(spec, summary)
-    return summary
+    """The summary on disk (:func:`~tests.support.alone.written`)."""
+    return written(outcome)
 
 
 def files_of(summary: dict[str, Any]) -> list[str]:
@@ -326,26 +323,6 @@ def test_a_candidate_gives_the_same_record_with_one_job_and_with_four(
     assert first["evaluations"]["p"]["log"] is None
     assert second["evaluations"]["p"]["log"] is not None
     assert first["status"] == "valid" and measured(one, "test.cell_count") == {"cells": 2.0}
-    # both verify without the session, and without an optimizer
-    check = (
-        "import json, sys\n"
-        "sys.modules['optuna'] = None\n"
-        "from k4opt.record import CheckedRecord\n"
-        "from importlib import util\n"
-        "specs = util.spec_from_file_location('specs', sys.argv[1])\n"
-        "module = util.module_from_spec(specs)\n"
-        "specs.loader.exec_module(module)\n"
-        "for path in sys.argv[2:]:\n"
-        "    summary = json.load(open(path))\n"
-        "    spec = module.spec_of(summary['problem']['definition'])\n"
-        "    CheckedRecord.from_summary(spec, summary)\n"
-    )
-    paths = [str(one.summary_path), str(four.summary_path)]
-    helper = str(Path(specs.__file__))
-    done = subprocess.run(
-        [sys.executable, "-c", check, helper, *paths], capture_output=True, text=True
-    )
-    assert done.returncode == 0, done.stderr
 
 
 def test_concurrent_candidates_each_write_and_record_only_their_own_files(

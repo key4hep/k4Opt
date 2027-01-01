@@ -9,11 +9,10 @@ from k4opt.geometry.errors import GeometryIOError
 
 
 class ProblemConfigError(ConfigError):
-    """A problem file or document is unreadable, malformed or violates the schema.
+    """A problem is malformed, or does not fit its geometry or its statistics.
 
-    The message starts with the location of the offending value inside the document
-    (``parameters[0].range``), preceded by the file path when the document was loaded
-    from a file.
+    The message starts with the place of the offending value in the problem
+    (``parameters.radius.targets.geometry``, ``events.gamma``).
     """
 
 

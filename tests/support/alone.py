@@ -3,13 +3,13 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from k4opt.errors import CandidateRejected
 from k4opt.execution import Activity, EvaluationSession, Rejected, RunOutcome, RunRequest
-from k4opt.execution.candidate import parse_candidate, validate_candidate, with_defaults
 from k4opt.execution.results import Scalar
 from k4opt.execution.statistics import Statistics
 from k4opt.execution.tasks import Judging
@@ -42,7 +42,7 @@ def evaluate_in(
 
 def evaluate_alone(
     problem: Path,
-    assignments: Sequence[str],
+    candidate: Mapping[str, Scalar],
     output: Path,
     *,
     events: int | Mapping[str, int] | None = None,
@@ -50,18 +50,25 @@ def evaluate_alone(
     warn: Callable[[str], None] | None = None,
     **changes: Any,
 ) -> RunOutcome:
-    """The candidate of the ``NAME=VALUE`` strings ``assignments``, with the problem's defaults for
-    the rest, evaluated into ``output`` on ``events`` of each sample. ``warn`` is told the warnings
-    of the session, and ``changes`` are options of :func:`~tests.support.specs.opened`."""
+    """``candidate`` of the problem file ``problem`` evaluated into ``output`` on ``events`` of
+    each sample. ``warn`` is told the warnings of the session, and ``changes`` are options of
+    :func:`~tests.support.specs.open_spec`."""
     with open_spec(problem, **changes) as session:
         session.reuse(reuse)
-        values = parse_candidate(session.spec, assignments)
-        complete = with_defaults(session.spec, values, session.defaults, session.unsettled)
-        checked, _ = validate_candidate(session.spec, complete)
         for message in session.warnings:
             if warn is not None:
                 warn(message)
-        outcome = evaluate_in(session, checked, output, statistics(session.spec, events))
+        outcome = evaluate_in(session, candidate, output, statistics(session.spec, events))
         if not isinstance(outcome, RunOutcome):
             raise CandidateRejected(str(outcome))
         return outcome
+
+
+def written(outcome: RunOutcome) -> dict[str, Any]:
+    """The record (``summary.json``) of ``outcome`` as it is on disk: what the session gave back,
+    with the candidate's status and, unless it is valid, a message."""
+    summary: dict[str, Any] = json.loads(outcome.summary_path.read_text(encoding="utf-8"))
+    assert summary == json.loads(json.dumps(outcome.summary))
+    assert summary["status"] == outcome.candidate.status
+    assert (summary["message"] is None) == (summary["status"] == "valid")
+    return summary

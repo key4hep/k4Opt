@@ -1,4 +1,4 @@
-"""Candidates of a problem file, evaluated end to end.
+"""Candidates of a problem, evaluated end to end.
 
 :class:`EvaluationSession` loads the problem once, binds the evaluator classes by what they
 declare (:mod:`k4opt.execution._binding`) and takes what it evaluates with, the identity of every
@@ -65,7 +65,6 @@ from k4opt.execution.candidate import (
     configure,
     geometry_overrides,
     validate_candidate,
-    with_defaults,
 )
 from k4opt.execution.errors import (
     CandidateError,
@@ -435,12 +434,12 @@ class EvaluationSession:
     """Candidates of one problem, evaluated with the same evaluators: one task after another in
     the caller's thread, or as many at once as it has worker processes (:meth:`open`).
 
-    :meth:`open` loads the problem file once, so later edits to it do not reach the session,
-    binds each entry of its ``evaluators`` to the measurement class it names, without creating
-    it, and checks what does not depend on a candidate. It also records the identity (size and
-    SHA-256) of every file the stages read: a stage given as a ``file``, a file a ddsim option
-    names, and what the geometry's external references read. Every evaluation of every candidate
-    creates a new instance of its class where it runs, so no state of one reaches another.
+    :meth:`open` resolves the problem once, binds each entry of its ``evaluators`` to the
+    measurement class it names, without creating it, and checks what does not depend on a
+    candidate. It also records the identity (size and SHA-256) of every file the stages read: a
+    stage given as a ``file``, a file a ddsim option names, and what the geometry's external
+    references read. Every evaluation of every candidate creates a new instance of its class
+    where it runs, so no state of one reaches another.
     Each candidate is then checked afresh by :meth:`evaluate_each`: its values against the
     parameter domains, the ``check()`` of each measurement with this candidate's settings, and
     that none of those files, the environment or k4opt's code changed, which it
@@ -630,7 +629,7 @@ class EvaluationSession:
     def set_targets(self) -> tuple[GeometryParameter, ...]:
         """The attribute each value of the problem's ``geometry.set`` is written to, with its
         value in the unmodified geometry, in the order of
-        :attr:`~k4opt.execution.spec.ProblemSpec.geometry_values`."""
+        :attr:`~k4opt.execution.spec.ProblemSpec.geometry_set`."""
         return self._baseline.problem.set_targets
 
     @property
@@ -638,18 +637,6 @@ class EvaluationSession:
         """Each value in a file of a stage that a parameter sets, where the session found it, with
         its value there, in problem order."""
         return self._baseline.edits
-
-    @property
-    def defaults(self) -> Mapping[str, Scalar]:
-        """The reference value of each parameter that has one, by name: its ``default``, or what
-        the geometry holds for one whose default is the geometry's."""
-        return self._baseline.problem.defaults
-
-    @property
-    def unsettled(self) -> Mapping[str, str]:
-        """Why the geometry gives no reference value to a parameter whose default is the
-        geometry's, by name: a candidate that gives it no value is refused with this."""
-        return self._baseline.problem.unsettled
 
     @property
     def root(self) -> Path:
@@ -1171,7 +1158,7 @@ class EvaluationSession:
             )
         spec = self._baseline.spec
         # what geometry.set writes comes first in the overrides, by no parameter
-        parameters = (None,) * len(spec.geometry_values) + tuple(
+        parameters = (None,) * len(spec.geometry_set) + tuple(
             p.name for p, _ in spec.geometry_destinations
         )
         run_dir = Path(os.path.abspath(request.output))
@@ -1332,9 +1319,7 @@ class EvaluationSession:
         the requests made for it, or why an evaluator rejected it) and its overrides; with the
         events and seeds of ``statistics``, judged by ``judging``."""
         spec = self._baseline.spec
-        values, key = validate_candidate(
-            spec, with_defaults(spec, candidate, self.defaults, self.unsettled)
-        )
+        values, key = validate_candidate(spec, candidate)
         try:
             judging = self._binding.judged(judging)
         except ValueError as exc:

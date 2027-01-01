@@ -2,9 +2,8 @@
 
 A candidate maps the name of each parameter to a value. :func:`validate_candidate` checks it
 against the parameters' domains and keys it (:data:`~k4opt.execution.results.CandidateKey`),
-problem-aware, so that ``True``, ``1`` and ``1.0`` are told apart where the parameter does;
-:func:`parse_candidate` reads it from ``NAME=VALUE`` strings
-exactly. :func:`configure` writes each value wherever its parameter sends it, into a
+problem-aware, so that ``True``, ``1`` and ``1.0`` are told apart where the parameter does.
+:func:`configure` writes each value wherever its parameter sends it, into a
 :class:`Configuration`: the geometry's attributes (as overrides, :func:`geometry_overrides`),
 the options of stages, the values in their files (as the stages' ``edits``) and the settings of
 evaluators.
@@ -18,8 +17,7 @@ gives each stage the events and the seed they make it, each stage its own seed
 from __future__ import annotations
 
 import math
-import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from decimal import Decimal
 
@@ -106,36 +104,6 @@ def validate_value(parameter: Parameter, value: object) -> tuple[str, str]:
     return ("int" if parameter.kind == "integer" else "num"), _canonical_number(number)
 
 
-def with_defaults(
-    spec: ProblemSpec,
-    candidate: Mapping[str, Scalar],
-    defaults: Mapping[str, Scalar] | None = None,
-    unsettled: Mapping[str, str] | None = None,
-) -> dict[str, Scalar]:
-    """``candidate`` with the reference value of each parameter it gives no value: from
-    ``defaults`` (:attr:`~k4opt.execution.spec.ResolvedProblem.defaults`, which holds those the
-    geometry gives too), else its ``default``; a parameter without either stays missing, which
-    :func:`validate_candidate` refuses. Raises :class:`CandidateError` for a missing parameter
-    whose default is the geometry's when the geometry gives it none, with why (``unsettled``:
-    :attr:`~k4opt.execution.spec.ResolvedProblem.unsettled`)."""
-    if not isinstance(candidate, Mapping):  # validate_candidate says so
-        return candidate
-    found = dict(candidate)
-    for parameter in spec.parameters:
-        if parameter.name in found:
-            continue
-        if defaults is not None and parameter.name in defaults:
-            found[parameter.name] = defaults[parameter.name]
-        elif unsettled is not None and parameter.name in unsettled:
-            raise CandidateError(
-                f"{parameter.name}: given no value, and its default is not known: "
-                f"{unsettled[parameter.name]}, or give the parameter a value"
-            )
-        elif parameter.default is not None:
-            found[parameter.name] = parameter.default
-    return found
-
-
 def validate_candidate(
     spec: ProblemSpec, candidate: Mapping[str, Scalar]
 ) -> tuple[dict[str, Scalar], CandidateKey]:
@@ -151,10 +119,7 @@ def validate_candidate(
         raise CandidateError(f"candidate has unknown parameter(s): {', '.join(unknown)}")
     missing = [name for name in declared if name not in candidate]
     if missing:
-        raise CandidateError(
-            f"candidate is missing parameter(s): {', '.join(missing)}, which have no default "
-            "(give them a value, or the problem a default)"
-        )
+        raise CandidateError(f"candidate is missing parameter(s): {', '.join(missing)}")
     values: dict[str, Scalar] = {}
     key: list[tuple[str, str, str, str]] = []
     for parameter, name in zip(spec.parameters, declared, strict=True):
@@ -163,79 +128,6 @@ def validate_candidate(
         values[name] = value
         key.append((name, parameter.kind, tag, canonical))
     return values, tuple(key)
-
-
-_INTEGER = re.compile(r"[+-]?[0-9]+")
-_DECIMAL = re.compile(r"[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?")
-
-
-def _int(name: str, text: str) -> int:
-    """``int(text)`` for a text that matches ``_INTEGER``."""
-    try:
-        return int(text)
-    except ValueError:  # more digits than Python converts (sys.get_int_max_str_digits())
-        raise CandidateError(f"{name}: {text[:20]}... has too many digits") from None
-
-
-def _parse_value(parameter: Parameter, text: str) -> Scalar:
-    """The value ``text`` stands for, read according to the kind of ``parameter``."""
-    name = parameter.name
-    choices = parameter.choices or ()
-    if parameter.kind == "categorical" and all(isinstance(c, str) for c in choices):
-        return text
-    if parameter.kind == "categorical" and all(isinstance(c, bool) for c in choices):
-        if text not in ("true", "false"):
-            raise CandidateError(f"{name}: expected true or false, got {text!r}")
-        return text == "true"
-    if parameter.kind == "integer":
-        if not _INTEGER.fullmatch(text):
-            raise CandidateError(f"{name}: expected an integer, got {text!r}")
-        return _int(name, text)
-    if not _DECIMAL.fullmatch(text):
-        raise CandidateError(f"{name}: expected a number, got {text!r}")
-    if parameter.kind == "categorical":
-        # Compare with the declared choices exactly (Decimal vs int or float is exact), and
-        # return the choice itself: float(text) would merge 2**53 and 2**53+1.
-        exact = Decimal(text)
-        numeric = [c for c in choices if not isinstance(c, bool)]
-        for choice in numeric:
-            if exact == choice:
-                return choice
-        for choice in numeric:  # a float choice such as 1e23 is not the decimal 10**23 ...
-            # ... so also accept its shortest decimal spelling, never a rounded neighbor
-            if (
-                isinstance(choice, float)
-                and math.isfinite(choice)
-                and exact == Decimal(repr(choice))
-            ):
-                return choice
-        # never round an unmatched value into a neighboring choice
-        raise CandidateError(f"{name}: {text!r} is not one of {list(choices)!r}")
-    if _INTEGER.fullmatch(text):
-        # an integer literal is the integer it says, as a study's choice of a continuous
-        # parameter is (1, not 1.0): the same candidate, its settings and texts, whichever way
-        # it is evaluated; exact at any size
-        return _int(name, text)
-    return float(text)
-
-
-def parse_candidate(
-    spec: ProblemSpec, assignments: Sequence[str], option: str = "--param"
-) -> dict[str, Scalar]:
-    """The candidate ``NAME=VALUE`` strings give, each value read as its parameter's kind; an
-    error names them as given by ``option``."""
-    by_name = {p.name: p for p in spec.parameters}
-    candidate: dict[str, Scalar] = {}
-    for assignment in assignments:
-        name, equals, text = assignment.partition("=")  # a name holds no "=", a value may
-        if not equals:
-            raise CandidateError(f"{option} {assignment!r}: expected NAME=VALUE")
-        if name in candidate:
-            raise CandidateError(f"{option} {name} is given more than once")
-        parameter = by_name.get(name)
-        # an unknown name is reported by the candidate validation, with the known ones
-        candidate[name] = text if parameter is None else _parse_value(parameter, text)
-    return candidate
 
 
 EXPRESSION_UNITS = (
@@ -346,7 +238,7 @@ def configure(
         elif isinstance(destination, StageDestination):
             for sample in destination.samples:
                 stage = spec.samples[sample].stages[destination.stage]
-                assert stage.executor is not None  # parse_problem: a stage that runs
+                assert stage.executor is not None  # a parameter sets options of stages that run
                 settable = executors(destination.stage)[stage.executor].settable(destination.option)
                 if settable.form != "text":
                     _exact(parameter, value, f"samples.{sample}.{destination.label}")
@@ -399,7 +291,7 @@ def geometry_overrides(problem: ResolvedProblem, configuration: Configuration) -
     fixed = [
         Override(target=target.target, value=text, file=target.file)
         for target, text in zip(
-            problem.set_targets, problem.spec.geometry_values.values(), strict=True
+            problem.set_targets, problem.spec.geometry_set.values(), strict=True
         )
     ]
     return fixed + [

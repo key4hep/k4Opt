@@ -21,7 +21,6 @@ _BASE: dict[str, object] = {
         "ecal_cell_size": {
             "type": "continuous",
             "unit": "mm",
-            "default": 6.0,
             "targets": {"geometry": "ECal_cell_size"},
         }
     },
@@ -55,13 +54,8 @@ _STUDY: dict[str, object] = {
 }
 
 
-BASE = _BASE
-"""A problem's description (:mod:`tests.support.specs`); :func:`document` gives a copy to
-change."""
-
-
 def optimization() -> dict[str, Any]:
-    """The ``optimization`` of a study of :func:`document`: its cell size in [4, 8] mm, the
+    """The ``optimization`` of a study of :func:`description`: its cell size in [4, 8] mm, the
     objective ``a.rms`` and the limit ``a.cells <= 100``; a fresh copy a test may change."""
     return copy.deepcopy(_STUDY)  # type: ignore[return-value]
 
@@ -121,13 +115,13 @@ def study_statistics(
     return keys
 
 
-def document() -> dict[str, object]:
-    """A fresh description of a problem (plain dict) that a test may mutate."""
+def description() -> dict[str, object]:
+    """A fresh description of a problem (:mod:`tests.support.specs`) that a test may mutate."""
     return copy.deepcopy(_BASE)
 
 
-GAMMA = spec_of(document()).samples["gamma"]
-"""The sample of :func:`document`."""
+GAMMA = spec_of(description()).samples["gamma"]
+"""The sample of :func:`description`."""
 
 
 def run_in_order(
@@ -162,13 +156,13 @@ def two_samples(doc: dict[str, Any]) -> dict[str, Any]:
     return doc
 
 
-PION = spec_of(two_samples(document())).samples["pion"]
+PION = spec_of(two_samples(description())).samples["pion"]
 """The second sample of :func:`two_samples`."""
 
 
 def add_targets(parameter: dict[str, Any], **kinds: Any) -> dict[str, Any]:
-    """``parameter`` (a document's) whose ``targets`` also have ``kinds``: ``evaluators`` merged by
-    binding, a geometry or stage target added to those of its kind (a list, then)."""
+    """``parameter`` (of a description) whose ``targets`` also have ``kinds``: ``evaluators``
+    merged by binding, a geometry or stage target added to those of its kind (a list, then)."""
     targets = parameter.setdefault("targets", {})
     for kind, value in kinds.items():
         if kind == "evaluators":

@@ -3,11 +3,9 @@ candidate, many candidates, and a new evaluator instance for each."""
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
 import shutil
-import sys
 import uuid
 from pathlib import Path
 from typing import Any
@@ -18,10 +16,10 @@ import yaml
 from k4opt import __version__, program
 from k4opt.errors import EvaluationContractError, K4OptError
 from k4opt.execution import Rejected, RunError, RunOutcome
-from k4opt.execution.candidate import configure, parse_candidate
+from k4opt.execution.candidate import configure, validate_candidate
 from k4opt.execution.errors import CandidateError
 from k4opt.geometry import GeometrySource, Override
-from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
+from k4opt.record import SUMMARY_NAME
 from k4opt.revision import code_fingerprint, code_identity, stage_fingerprint
 from k4opt.software import Software
 from tests.support import simulation
@@ -60,7 +58,7 @@ def test_candidate_is_materialized_with_the_cached_catalog_and_simulated(
     source_before = tree_digest(MINI_GEO)
     output = tmp_path / "runs" / "a"
 
-    outcome = run_candidate(problem_file, [f"{RADIUS}=450.0"], output)
+    outcome = run_candidate(problem_file, {RADIUS: 450.0}, output)
 
     ((overrides, catalog),) = seen
     assert overrides == [
@@ -83,7 +81,7 @@ def test_candidate_is_materialized_with_the_cached_catalog_and_simulated(
 def test_geometry_is_discovered_once_per_run(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, guard: list[str]
 ) -> None:
-    run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
+    run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
     assert guard == ["discover", "materialize"]
 
 
@@ -215,8 +213,7 @@ def test_summary_is_written_and_truthful(
     # the record's own identity, made for no study
     assert str(uuid.UUID(on_disk["id"])) == on_disk["id"]
     assert on_disk["run"] is None
-    checked = CheckedRecord.from_summary(spec_of(problem_file), on_disk)
-    assert checked.status == outcome.candidate.status
+    assert on_disk["status"] == outcome.candidate.status
     assert "revision" in implementation["source"]  # of the checkout that tracks it, if one does
     # what it declares: its result, of no metric of its own
     assert (implementation["metrics"], implementation["artifacts"]) == ([], ["result"])
@@ -225,7 +222,7 @@ def test_summary_is_written_and_truthful(
 def test_a_standalone_evaluation_requires_every_evaluation_and_judges_nothing(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
+    run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
     on_disk = json.loads((tmp_path / "a" / SUMMARY_NAME).read_text())
     assert on_disk["criteria"] is None
     assert on_disk["required"] == [
@@ -237,14 +234,13 @@ def test_a_standalone_evaluation_requires_every_evaluation_and_judges_nothing(
     assert on_disk["status"] == "valid"
     (evaluator,) = on_disk["evaluations"].values()
     assert list(evaluator["artifacts"]) == ["result"]  # measured
-    CheckedRecord.from_summary(spec_of(problem_file), on_disk)
 
 
 def test_two_candidates_give_distinct_geometries(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    first = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
-    second = run_candidate(problem_file, [f"{RADIUS}=500"], tmp_path / "b")
+    first = run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
+    second = run_candidate(problem_file, {RADIUS: 500}, tmp_path / "b")
     assert first.geometry_fingerprint != second.geometry_fingerprint
     tracker = [accepted(tmp_path / run, "geometry") / "compact/det_v1/tracker.xml" for run in "ab"]
     assert tracker[0].read_text() != tracker[1].read_text()
@@ -290,7 +286,7 @@ def test_a_conflicting_ddsim_option_is_rejected_before_any_side_effect(
     problem_file.write_text(yaml.safe_dump(doc))
     # the session binds its stages, which say what they may not
     with pytest.raises(K4OptError, match=r"numberOfEvents: .* the events are the study's"):
-        run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
+        run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
     assert not (tmp_path / "a").exists()
     assert "materialize" not in guard
 
@@ -304,7 +300,7 @@ def test_an_evaluator_without_its_class_is_rejected_before_any_side_effect(
     with pytest.raises(
         EvaluationContractError, match=r"'test\.cell_count': its entry names no imp"
     ):
-        run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
+        run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
     assert not (tmp_path / "a").exists()
     assert "materialize" not in guard
 
@@ -316,7 +312,7 @@ def test_an_existing_output_is_never_overwritten(
     output.mkdir()
     (output / "keep.txt").write_text("data")
     with pytest.raises(RunError, match="already exists"):
-        run_candidate(problem_file, [f"{RADIUS}=450"], output)
+        run_candidate(problem_file, {RADIUS: 450}, output)
     assert [p.name for p in output.iterdir()] == ["keep.txt"]
 
 
@@ -326,7 +322,7 @@ def test_an_unusable_output_location_is_a_clean_error(
     blocker = tmp_path / "existing-file"
     blocker.write_text("data")
     with pytest.raises(K4OptError, match="Not a directory"):
-        run_candidate(problem_file, [f"{RADIUS}=450"], blocker / "run")
+        run_candidate(problem_file, {RADIUS: 450}, blocker / "run")
     assert blocker.read_text() == "data"
     assert fake.calls == []
 
@@ -337,13 +333,8 @@ def test_numeric_categories_keep_exact_integers(doc: dict[str, Any]) -> None:
         "n": {"targets": SETTING, "type": "categorical", "choices": [big, big + 1, 0.5]}
     }
     spec = spec_of(doc)
-    assert parse_candidate(spec, [f"n={big + 1}"]) == {"n": big + 1}
-    assert parse_candidate(spec, [f"n={big}"]) == {"n": big}
-    assert parse_candidate(spec, ["n=0.5"]) == {"n": 0.5}
-    from k4opt.execution.candidate import validate_candidate
-
     _, key_a = validate_candidate(spec, {"n": big})
-    _, key_b = validate_candidate(spec, parse_candidate(spec, [f"n={big + 1}"]))
+    _, key_b = validate_candidate(spec, {"n": big + 1})
     assert key_a != key_b  # two different candidates stay different
 
 
@@ -354,40 +345,8 @@ def test_a_structured_target_is_set_by_the_name_of_its_parameter(
     doc = yaml.safe_load(problem_file.read_text())
     doc["parameters"] = {"nphi": {"targets": {"geometry": ref}, "type": "integer"}}
     problem_file.write_text(yaml.safe_dump(doc))
-    assert parse_candidate(spec_of(problem_file), ["nphi=90"]) == {"nphi": 90}
-    outcome = run_candidate(problem_file, ["nphi=90"], tmp_path / "a")
+    outcome = run_candidate(problem_file, {"nphi": 90}, tmp_path / "a")
     assert outcome.summary["candidate"] == {"nphi": 90}
-    with pytest.raises(CandidateError, match="NAME=VALUE"):
-        parse_candidate(spec_of(problem_file), ["nphi"])
-
-
-def test_a_value_may_hold_an_equals_sign(doc: dict[str, Any]) -> None:
-    doc["parameters"] = {
-        "mode": {
-            "targets": {"geometry": "Mode"},
-            "type": "categorical",
-            "choices": ["a=b", "c"],
-        }
-    }
-    assert parse_candidate(spec_of(doc), ["mode=a=b"]) == {"mode": "a=b"}
-
-
-@pytest.mark.parametrize(
-    "text",
-    ["9007199254740993.0", "9.007199254740993e15", "9007199254740993.00", "+9007199254740993"],
-)
-def test_every_spelling_of_a_large_integer_category_stays_exact(
-    doc: dict[str, Any], text: str
-) -> None:
-    big = 2**53
-    doc["parameters"] = {
-        "n": {"targets": SETTING, "type": "categorical", "choices": [big, big + 1, 1e23, 0.5]}
-    }
-    spec = spec_of(doc)
-    assert parse_candidate(spec, [f"n={text}"]) == {"n": big + 1}
-    assert parse_candidate(spec, ["n=9007199254740992.0"]) == {"n": big}
-    assert parse_candidate(spec, ["n=1e23"]) == {"n": 1e23}
-    assert parse_candidate(spec, ["n=0.50"]) == {"n": 0.5}
 
 
 def test_an_undeclared_large_integer_is_not_rounded_into_a_choice(
@@ -403,68 +362,10 @@ def test_an_undeclared_large_integer_is_not_rounded_into_a_choice(
         }
     }
     problem_file.write_text(yaml.safe_dump(doc))
-    for text in (str(big + 1), f"{big + 1}.0", "9.007199254740993e15"):
-        with pytest.raises(CandidateError, match="not one of"):
-            run_candidate(problem_file, [f"{RADIUS}={text}"], tmp_path / "a")
+    with pytest.raises(CandidateError, match="not one of"):
+        run_candidate(problem_file, {RADIUS: big + 1}, tmp_path / "a")
     assert not (tmp_path / "a").exists()
     assert fake.calls == []
-
-
-def test_a_value_that_only_rounds_to_a_choice_is_rejected(doc: dict[str, Any]) -> None:
-    doc["parameters"] = {
-        "n": {
-            "targets": {"geometry": "n"},
-            "type": "categorical",
-            "choices": [1, 2],
-        }
-    }
-    spec = spec_of(doc)
-    for text in ("1.0000000000000001", "2.0000000000000001", "1.5"):
-        with pytest.raises(CandidateError, match="not one of"):
-            parse_candidate(spec, [f"n={text}"])
-    assert parse_candidate(spec, ["n=1.0"]) == {"n": 1}
-
-
-def test_a_decimal_that_rounds_to_a_float_choice_is_rejected(doc: dict[str, Any]) -> None:
-    doc["parameters"] = {
-        "n": {
-            "targets": {"geometry": "n"},
-            "type": "categorical",
-            "choices": [2.0**53, 0.1],
-        }
-    }
-    spec = spec_of(doc)
-    with pytest.raises(CandidateError, match="not one of"):
-        parse_candidate(spec, [f"n={2**53 + 1}"])
-    assert parse_candidate(spec, ["n=0.1"]) == {"n": 0.1}
-    assert parse_candidate(spec, [f"n={2**53}"]) == {"n": 2.0**53}
-
-
-@pytest.mark.parametrize("text", [str(2**53 + 1), str(10**400), f"-{2**53 + 1}"])
-def test_integer_literals_of_a_continuous_parameter_stay_exact(
-    doc: dict[str, Any], text: str
-) -> None:
-    doc["parameters"]["ecal_cell_size"]["targets"] = SETTING
-    del doc["parameters"]["ecal_cell_size"]["unit"]
-    spec = spec_of(doc)
-    (value,) = parse_candidate(spec, [f"ecal_cell_size={text}"]).values()
-    assert value == int(text)
-    assert isinstance(value, int)  # not rounded through float, no overflow to infinity
-    # any integer literal is the integer it says, as a study's choice [6, ...] is; 6.0 a float
-    (small,) = parse_candidate(spec, ["ecal_cell_size=6"]).values()
-    assert (type(small), small) == (int, 6)
-    (written,) = parse_candidate(spec, ["ecal_cell_size=6.0"]).values()
-    assert (type(written), written) == (float, 6.0)
-
-
-@pytest.mark.parametrize("kind", ["continuous", "integer"])
-def test_an_integer_with_more_digits_than_python_converts_is_a_candidate_error(
-    doc: dict[str, Any], kind: str
-) -> None:
-    doc["parameters"] = {"n": {"targets": {"geometry": "n"}, "type": kind}}
-    text = "1" * (sys.get_int_max_str_digits() + 1)
-    with pytest.raises(CandidateError, match="too many digits"):
-        parse_candidate(spec_of(doc), [f"n={text}"])
 
 
 def test_an_output_inside_the_geometry_source_creates_nothing(
@@ -478,7 +379,7 @@ def test_an_output_inside_the_geometry_source_creates_nothing(
     monkeypatch.setenv("K4GEO", str(source))
     before = tree_digest(source)
     with pytest.raises(K4OptError):
-        run_candidate(problem_file, [f"{RADIUS}=450"], source / "new-parent" / "run")
+        run_candidate(problem_file, {RADIUS: 450}, source / "new-parent" / "run")
     assert not (source / "new-parent").exists()
     assert tree_digest(source) == before
     assert fake.calls == []
@@ -488,7 +389,7 @@ def test_a_failed_simulation_is_summarized_with_its_logs(
     tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     simulation.install(monkeypatch, returncode=2, stderr="G4Exception: bad volume")
-    outcome = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
+    outcome = run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
     summary = json.loads(outcome.summary_path.read_text())
     assert summary["status"] == "failed"
     # the stage that failed, then what it kept from running
@@ -525,20 +426,6 @@ def test_values_become_dd4hep_literals(
     doc["parameters"] = {"x": {"targets": {"geometry": "x"}, **parameter}}
     spec = spec_of(doc)
     assert configure(spec, {"x": value}, statistics(spec)).geometry == (expected,)  # type: ignore[dict-item]
-
-
-def test_text_values_are_read_by_the_parameter_kind(
-    problem_file: Path, doc: dict[str, Any]
-) -> None:
-    spec = spec_of(problem_file)
-    assert parse_candidate(spec, [f"{RADIUS}=6"]) == {RADIUS: 6.0}
-    assert parse_candidate(spec, [f"{RADIUS}=1e2"]) == {RADIUS: 100.0}
-    assert parse_candidate(spec, [f"{RADIUS}=-.5"]) == {RADIUS: -0.5}
-    doc["parameters"] = {"n": {"targets": {"geometry": "n"}, "type": "integer"}}
-    integer = spec_of(doc)
-    assert parse_candidate(integer, ["n=4"]) == {"n": 4}
-    with pytest.raises(CandidateError, match="integer"):
-        parse_candidate(integer, ["n=4.0"])
 
 
 # --- one session, many candidates ----------------------------------------------------------
@@ -647,24 +534,11 @@ def test_only_a_required_evaluation_s_check_rejects_its_candidate(
     assert (diagnostic.id.label, diagnostic.status) == ("test.veto", "invalid")
     assert diagnostic.message == "not run: its check() rejected the candidate (cannot measure 450)"
     summary = json.loads(outcome.summary_path.read_text())
-    spec = spec_of(problem_file)
-    checked = CheckedRecord.from_summary(spec, summary)
-    assert checked.status == "valid" and summary["diagnostics"][0]["status"] == "invalid"
-    # read back strictly: never called, so a record that says it made files, printed or was
-    # invalid for another reason does not hold up
-    evaluations = summary["evaluations"]
-    assert evaluations["test.veto"]["peak_memory_bytes"] is None  # it took nothing
-    made = evaluations["test.cell_count"]["artifacts"]
-    for key, value, refusal in (
-        ("artifacts", made, "never called, yet it holds artifacts"),
-        ("log", "evaluators/test.veto/evaluator.log", "yet it holds log"),
-        ("peak_memory_bytes", {"process": 1, "program": None}, "yet it holds peak_memory_bytes"),
-        ("message", "unusable", "only a diagnostic whose check\\(\\) rejected the candidate"),
-    ):
-        forged = copy.deepcopy(summary)
-        forged["evaluations"]["test.veto"][key] = value
-        with pytest.raises(RecordError, match=refusal):
-            CheckedRecord.from_summary(spec, forged)
+    assert summary["status"] == "valid" and summary["diagnostics"][0]["status"] == "invalid"
+    # never called: it made no files, printed nothing and took nothing
+    vetoed_entry = summary["evaluations"]["test.veto"]
+    assert (vetoed_entry["artifacts"], vetoed_entry["log"]) == ({}, None)
+    assert vetoed_entry["peak_memory_bytes"] is None
 
 
 def test_a_class_that_is_no_measurement_is_refused_before_anything_runs(

@@ -4,7 +4,6 @@ sets, each checked to hold a quantity of the kind written there."""
 
 from __future__ import annotations
 
-import math
 import re
 from collections.abc import Sequence
 from pathlib import Path
@@ -12,7 +11,6 @@ from pathlib import Path
 from k4opt.execution.candidate import EXPRESSION_UNITS, expression
 from k4opt.execution.errors import ProblemConfigError
 from k4opt.execution.spec import (
-    Number,
     Parameter,
     ProblemSpec,
     ResolvedProblem,
@@ -38,9 +36,8 @@ def resolve(spec: ProblemSpec, root: Path) -> ResolvedProblem:
     catalog = source.discover()
     fixed: dict[tuple[str, str, str], str] = {}  # each attribute: where the problem writes it
     set_targets: list[GeometryParameter] = []
-    for reference in spec.geometry_values:
-        place = spec.geometry_place(reference)
-        where = f"{place}: {reference!r}"
+    for reference, text in spec.geometry_set.items():
+        where = f"geometry.set: {reference!r}"
         target = _lookup(catalog, source, canonical_reference(reference), where)
         attribute = (target.file, target.locator, target.attribute)
         if attribute in fixed:
@@ -49,8 +46,8 @@ def resolve(spec: ProblemSpec, root: Path) -> ResolvedProblem:
                 f"{target.file}, which {fixed[attribute]} sets already; "
                 "keep one of them"
             )
-        fixed[attribute] = f"{place} {reference!r}"
-        _check_unit(catalog, target, [spec.geometry_values[reference]], None, where)
+        fixed[attribute] = f"geometry.set {reference!r}"
+        _check_unit(catalog, target, [text], None, where)
         set_targets.append(target)
     owner: dict[tuple[str, str, str], str] = {}  # each attribute: the parameter that sets it
     targets: list[GeometryParameter] = []
@@ -78,10 +75,7 @@ def resolve(spec: ProblemSpec, root: Path) -> ResolvedProblem:
         written = [expression(value, parameter.unit) for value in choices or ()]
         _check_unit(catalog, target, written, parameter, where)
         targets.append(target)
-    defaults, unsettled = _defaults(spec, tuple(targets))
-    return ResolvedProblem(
-        spec, root, source, catalog, tuple(targets), defaults, unsettled, tuple(set_targets)
-    )
+    return ResolvedProblem(spec, root, source, catalog, tuple(targets), tuple(set_targets))
 
 
 def _check_unit(
@@ -137,68 +131,3 @@ def _lookup(
         ) from exc
     except TargetError as exc:
         raise ProblemConfigError(f"{where} cannot be resolved in {source.compact}: {exc}") from exc
-
-
-# a number, then its unit if any: what a geometry holds of a parameter with default: geometry
-_GEOMETRY_VALUE = re.compile(
-    r"\s*([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)\s*(?:\*\s*([A-Za-z]+))?\s*"
-)
-
-
-def _geometry_value(parameter: Parameter, target: GeometryParameter) -> Number | str:
-    """The number the geometry holds at ``target`` for ``parameter``, in its unit; or why it holds
-    none (text): an expression, another unit, no integer of an integer parameter, or a number no
-    double holds (``1e999``)."""
-    match = _GEOMETRY_VALUE.fullmatch(target.value)
-    at = f"{target.target} is {target.value!r} in {target.file}"
-    if match is None or match.group(2) != parameter.unit:
-        unit = f"in {parameter.unit}" if parameter.unit else "without a unit"
-        return f"{at}, which is no number {unit}"
-    text = match.group(1)
-    if parameter.kind == "integer":
-        if not re.fullmatch(r"[+-]?[0-9]+", text):
-            return f"{at}, no integer"
-        return int(text)
-    number = float(text)
-    if not math.isfinite(number):
-        return f"{at}, which no double holds"
-    return number
-
-
-def _defaults(
-    spec: ProblemSpec, targets: tuple[GeometryParameter, ...]
-) -> tuple[dict[str, str | bool | Number], dict[str, str]]:
-    """The reference value of each parameter that has one, in problem order: its ``default``, or
-    for ``default: geometry`` the value the geometry holds at every geometry destination of the
-    parameter, which must be one number in the parameter's unit (``5.1*mm``) at all of them, so
-    that its default writes back the geometry as it is; and, apart, why the geometry gives no such
-    value for a parameter whose default is the geometry's (an expression or another unit is not
-    converted, attributes that differ are not chosen between), which is said only where that
-    default is needed: a candidate or a study that gives the parameter a value of its own needs
-    none."""
-    held: dict[str, list[GeometryParameter]] = {}
-    for (parameter, _), target in zip(spec.geometry_destinations, targets, strict=True):
-        held.setdefault(parameter.name, []).append(target)
-    found: dict[str, str | bool | Number] = {}
-    unsettled: dict[str, str] = {}
-    for parameter in spec.parameters:
-        if not parameter.geometry_default:
-            if parameter.default is not None:
-                found[parameter.name] = parameter.default
-            continue
-        where = f"parameters.{parameter.name}.default: geometry"
-        values = [_geometry_value(parameter, target) for target in held[parameter.name]]
-        why = next((value for value in values if isinstance(value, str)), None)
-        if why is not None:
-            unsettled[parameter.name] = f"{where}: {why}; give the default as a number"
-        elif any(value != values[0] for value in values[1:]):
-            shown = ", ".join(
-                f"{target.target} = {target.value!r}" for target in held[parameter.name]
-            )
-            unsettled[parameter.name] = (
-                f"{where}: the geometry holds different values where the parameter sets it "
-                f"({shown}), and no one of them is its reference; give the default as a number"
-            )
-        else:
-            found[parameter.name] = values[0]
-    return found, unsettled

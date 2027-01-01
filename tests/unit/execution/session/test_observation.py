@@ -18,14 +18,14 @@ from k4opt.execution import ProvenanceError, RunError, _session, _work
 from k4opt.execution._reuse import run_directories
 from k4opt.execution.errors import InfrastructureLossError
 from k4opt.program import Observation
-from k4opt.record import SUMMARY_NAME, CheckedRecord, unused_local
+from k4opt.record import SUMMARY_NAME, unused_local
 from k4opt.software import Software
 from k4opt.software.observe import FOOTPRINT, READ, THERE, load
 from tests.support import stack
 from tests.support.alone import evaluate_in
 from tests.support.common import accepted
 from tests.support.problems import statistics
-from tests.support.specs import open_spec, spec_of
+from tests.support.specs import open_spec
 from tests.support.tracing import needs_tracing
 from tests.unit.execution.session.conftest import RADIUS
 
@@ -109,7 +109,6 @@ def test_a_record_holds_one_digest_of_the_variables_and_holds_up(
     software = record["environment"]["observed"]["software"]
     assert software["variables"] == Software.now().variables_sha256
     assert software["id"] == Software.now().id
-    CheckedRecord.from_summary(spec_of(problem_file), record)
 
 
 def test_an_undeclared_input_that_changes_stops_the_session(

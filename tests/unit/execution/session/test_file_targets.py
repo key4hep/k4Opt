@@ -14,7 +14,7 @@ import yaml
 from k4opt import k4run
 from k4opt.errors import EvaluationContractError, XmlError
 from k4opt.execution import EvaluationSession, ProvenanceError, Rejected, RunError, _session
-from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
+from k4opt.record import SUMMARY_NAME
 from tests.support import simulation
 from tests.support.alone import evaluate_in
 from tests.support.common import accepted
@@ -105,7 +105,6 @@ def test_the_job_runs_with_the_candidate_s_values_in_its_copy_and_the_record_say
             session, {RADIUS: 450.0, "cut": 2.25}, tmp_path / "run", statistics(session.spec)
         )
         assert outcome.candidate.status == "valid"
-        CheckedRecord.from_summary(session.spec, dict(outcome.summary))
         identity = session.identity()
     assert (job / SETTINGS).read_text() == XML  # the original is never written
     copy = accepted(tmp_path / "run", "samples/gamma/reconstruction") / "job" / SETTINGS
@@ -155,7 +154,6 @@ def test_only_the_reconstruction_runs_again_for_other_values_in_its_files(
                 session, {RADIUS: 450.0, "cut": cut}, tmp_path / name, statistics(session.spec)
             )
             assert outcome.candidate.status == "valid"
-            CheckedRecord.from_summary(session.spec, dict(outcome.summary))
     assert len(fake.calls) == 1  # one simulation for all three
     a, b, c = (stage(tmp_path / name) for name in "abc")
     assert a["signature"]["sha256"] != b["signature"]["sha256"]  # other values: run again
@@ -191,10 +189,9 @@ def test_a_candidate_that_reuses_an_unverified_reconstruction_says_so_too(
 ) -> None:
     with opened(reco_file, observe="none") as session:
         for name in "ab":
-            outcome = evaluate_in(
+            evaluate_in(
                 session, {RADIUS: 450.0, "cut": 1.0}, tmp_path / name, statistics(session.spec)
             )
-            CheckedRecord.from_summary(session.spec, dict(outcome.summary))
     assert stage(tmp_path / "b")["reused"]["unverified"] == [SETTINGS]
 
 
@@ -338,7 +335,6 @@ def test_a_job_that_never_opens_its_edited_file_fails_and_its_record_says_so(
         outcome = evaluate_in(
             session, {RADIUS: 450.0, "cut": 2.0}, tmp_path / "run", statistics(session.spec)
         )
-        CheckedRecord.from_summary(session.spec, dict(outcome.summary))  # readable
         assert outcome.candidate.status == "failed"
         again = evaluate_in(
             session, {RADIUS: 450.0, "cut": 2.5}, tmp_path / "again", statistics(session.spec)
@@ -367,71 +363,11 @@ def test_an_edit_that_fails_in_the_copy_fails_its_stage_with_a_readable_record(
         outcome = evaluate_in(
             session, {RADIUS: 450.0, "cut": 2.0}, tmp_path / "run", statistics(session.spec)
         )
-        CheckedRecord.from_summary(session.spec, dict(outcome.summary))
     assert outcome.candidate.status == "failed"
     record = stage(tmp_path / "run")
     assert "cannot prepare the reconstruction" in record["message"]
     assert "refused for the test" in record["message"]
     assert "edits" not in record and "edited" not in record and record["argv"] == []
-
-
-@pytest.mark.parametrize(
-    ("change", "message"),
-    [
-        (lambda r: r["edits"][0].update(new_value="9.0"), "but its candidate sets"),
-        (lambda r: r.pop("edited"), "edits without edited"),
-        (lambda r: (r.pop("edits"), r.pop("edited")), "says nothing of the values set"),
-        (lambda r: r["edits"].append(dict(r["edits"][0])), "2 edits, but its candidate sets 1"),
-        (
-            lambda r: next(iter(r["edited"].values())).update(opened=False),
-            "never opened it, but the stage is done",
-        ),
-        (
-            lambda r: next(iter(r["edited"].values()))["source"].update(bytes=1),
-            "its source is not the file the stage identifies",
-        ),
-        (
-            lambda r: r["files"].pop(f"directory/{SETTINGS}"),
-            f"the stage identifies no files.directory/{SETTINGS}",
-        ),
-        (
-            lambda r: next(iter(r["edited"].values())).update(opened=0),
-            "opened must be true, false or null, got 0",
-        ),
-        (
-            lambda r: next(iter(r["edited"].values()))["prepared"].update(sha256="z" * 64),
-            "prepared.sha256 must be 64 hexadecimal digits",
-        ),
-    ],
-)
-def test_a_record_whose_edits_do_not_hold_up_is_refused(
-    tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim, change: Any, message: str
-) -> None:
-    with opened(reco_file) as session:
-        outcome = evaluate_in(
-            session, {RADIUS: 450.0, "cut": 2.0}, tmp_path / "run", statistics(session.spec)
-        )
-        spec = session.spec
-    summary = json.loads(json.dumps(outcome.summary))
-    change(summary["samples"]["gamma"]["stages"]["reconstruction"])
-    with pytest.raises(RecordError, match=message):
-        CheckedRecord.from_summary(spec, summary)
-
-
-def test_a_record_is_read_back_without_the_job_s_directory(
-    tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim, job: Path
-) -> None:
-    import shutil
-
-    with opened(reco_file) as session:
-        outcome = evaluate_in(
-            session, {RADIUS: 450.0, "cut": 2.0}, tmp_path / "run", statistics(session.spec)
-        )
-        spec = session.spec
-    shutil.rmtree(job)
-    shutil.rmtree(accepted(tmp_path / "run", "samples/gamma/reconstruction") / "job")
-    summary = json.loads((tmp_path / "run" / SUMMARY_NAME).read_text())
-    assert CheckedRecord.from_summary(spec, summary).status == outcome.candidate.status
 
 
 def test_a_value_in_the_files_of_one_sample_runs_that_sample_s_reconstruction_alone_again(
@@ -452,7 +388,6 @@ def test_a_value_in_the_files_of_one_sample_runs_that_sample_s_reconstruction_al
                 session, {RADIUS: 450.0, "cut": cut}, tmp_path / name, statistics(session.spec)
             )
             assert outcome.candidate.status == "valid"
-            CheckedRecord.from_summary(session.spec, dict(outcome.summary))
     stages = json.loads((tmp_path / "b" / SUMMARY_NAME).read_text())["samples"]
     assert stages["gamma"]["stages"]["reconstruction"]["reused"]["task"] == "gamma/reconstruction"
     assert "reused" not in stages["pion"]["stages"]["reconstruction"]
@@ -463,12 +398,8 @@ def test_a_value_in_the_files_of_one_sample_runs_that_sample_s_reconstruction_al
 def test_a_standalone_session_tries_each_candidate_s_values_in_the_job_s_files(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    # evaluated alone, a candidate may give any value: the job is tried with its own, not only
-    # once with the defaults when the session opens
-    doc = yaml.safe_load(reco_file.read_text())
-    doc["parameters"][RADIUS]["default"] = 450.0
-    doc["parameters"]["cut"]["default"] = 1.5
-    reco_file.write_text(yaml.safe_dump(doc))
+    # evaluated alone, a candidate may give any value: the job is tried with its own, not once
+    # when the session opens
     install_k4run(monkeypatch)
     tried: list[list[str]] = []
     dry_run = k4run.dry_run
@@ -480,6 +411,7 @@ def test_a_standalone_session_tries_each_candidate_s_values_in_the_job_s_files(
     monkeypatch.setattr(k4run, "dry_run", spy)
     with open_spec(reco_file, observe=OBSERVE) as session:
         assert tried == []  # no candidate yet: nothing to try
-        evaluate_in(session, {"cut": 2.5}, tmp_path / "a", statistics(session.spec))
-        evaluate_in(session, {}, tmp_path / "b", statistics(session.spec))  # the default
+        given = statistics(session.spec)
+        evaluate_in(session, {RADIUS: 450.0, "cut": 2.5}, tmp_path / "a", given)
+        evaluate_in(session, {RADIUS: 450.0, "cut": 1.5}, tmp_path / "b", given)
     assert tried == [["2.5"], ["1.5"]]

@@ -3,27 +3,11 @@
 A candidate's evaluation ends with a :class:`CandidateRecord`: the result of each task of its
 plan (:class:`TaskResult`), the candidate's status and message derived from the required ones.
 It is written as the run record ``summary.json`` (:data:`SUMMARY_NAME`, schema ``k4opt.run/1``).
-:meth:`CheckedRecord.from_summary` reads a record back
-and checks it against its problem before anything trusts it, without the evaluators or any file
-it names: a record holds up only where a live evaluation would have accepted what it says. It
-gives each task of the record (:class:`RecordedTask`: how it ended, its time
-and memory, what an evaluation measured).
 :func:`unused_local` reads back the local builds none of its stages read. See
 https://key4hep.github.io/k4Opt/reference/outputs/.
-
-Typical use::
-
-    from k4opt.record import CheckedRecord
-
-    summary = json.loads(Path("runs/7mm/summary.json").read_text())
-    record = CheckedRecord.from_summary(session.spec, summary)
-    record.status  # valid, invalid or failed
-    record.measurements  # every measurement of each valid evaluation, by MetricRef
 """
 
-from k4opt.record.checked import CheckedRecord
-from k4opt.record.errors import RecordError
-from k4opt.record.results import CandidateRecord, PeakMemory, RecordedTask, TaskResult
+from k4opt.record.results import CandidateRecord, PeakMemory, TaskResult
 from k4opt.record.write import (
     SUMMARY_NAME,
     recorded_inputs,
@@ -33,10 +17,7 @@ from k4opt.record.write import (
 __all__ = [
     "SUMMARY_NAME",
     "CandidateRecord",
-    "CheckedRecord",
     "PeakMemory",
-    "RecordError",
-    "RecordedTask",
     "TaskResult",
     "recorded_inputs",
     "unused_local",

@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from k4opt.execution.candidate import configure, validate_candidate
-from k4opt.execution.errors import ProblemConfigError
+from k4opt.execution.errors import CandidateError, ProblemConfigError
 from k4opt.execution.spec import Sample, Stage
 from k4opt.execution.statistics import (
     SEEDS,
@@ -24,7 +24,7 @@ from k4opt.execution.statistics import (
     stage_seed,
 )
 from k4opt.frozen import thaw
-from tests.support.problems import GAMMA, PION, document, two_samples
+from tests.support.problems import GAMMA, PION, description, two_samples
 from tests.support.specs import spec_of
 
 REPOSITORY = Path(__file__).resolve().parents[3]
@@ -34,7 +34,7 @@ SETTING = {"evaluators": {"calo.single_particle_shower": "size"}}
 
 
 def spec(doc: dict[str, Any] | None = None) -> Any:
-    return spec_of(document() if doc is None else doc)
+    return spec_of(description() if doc is None else doc)
 
 
 def measured(doc: dict[str, Any]) -> dict[str, Any]:
@@ -69,7 +69,7 @@ def test_statistics_that_do_not_fit_the_problem_are_refused_where_a_study_writes
 
 
 def test_a_sample_read_from_files_takes_events_and_no_seed() -> None:
-    doc = measured(document())
+    doc = measured(description())
     doc["samples"]["gamma"] = {"simulation": {"files": "zbb_*.root"}}
     given = spec(doc)
     check_statistics(given, Statistics(None, {"gamma": 3}))  # nothing that draws
@@ -80,7 +80,7 @@ def test_a_sample_read_from_files_takes_events_and_no_seed() -> None:
 
 
 def test_a_generation_file_alone_takes_no_events() -> None:
-    doc = measured(document())
+    doc = measured(description())
     doc["samples"]["gamma"] = {"generation": {"file": "zh.hepmc"}}
     doc["evaluators"]["calo.single_particle_shower"]["stage"] = "generation"  # type: ignore[index]
     given = spec(doc)
@@ -89,15 +89,8 @@ def test_a_generation_file_alone_takes_no_events() -> None:
         check_statistics(given, Statistics(None, {"gamma": 3}))
 
 
-@pytest.mark.parametrize("data", [None, {}, {"seed": 1}, {"seed": 1, "events": []}, [1, 2]])
-def test_statistics_a_record_holds_have_their_form(data: object) -> None:
-    with pytest.raises(ProblemConfigError):
-        Statistics.of(data)
-    assert Statistics.of({"seed": 1, "events": {"gamma": 2}}) == Statistics(1, {"gamma": 2})
-
-
 def test_each_stage_is_given_the_events_and_its_own_seed_of_the_study_s() -> None:
-    doc = two_samples(document())
+    doc = two_samples(description())
     doc["samples"]["gamma"]["reconstruction"] = {"executor": "k4run", "options": "reco.py"}
     doc["samples"]["pion"]["reconstruction"] = {"executor": "k4run", "options": "reco.py"}
     doc["evaluators"]["calo.single_particle_shower"]["stage"] = "reconstruction"
@@ -120,8 +113,6 @@ def test_each_stage_is_given_the_events_and_its_own_seed_of_the_study_s() -> Non
 def test_statistics_that_do_not_fit_are_refused_by_every_configuration() -> None:
     given = spec()
     values, _ = validate_candidate(given, {"ecal_cell_size": 6.0})
-    from k4opt.problem import CandidateError
-
     with pytest.raises(CandidateError, match="seed: required"):
         configure(given, values, Statistics(None, {"gamma": 3}))
 
@@ -158,12 +149,12 @@ def test_a_seed_is_the_same_in_every_process_and_lies_where_every_program_takes_
 
 def test_a_seed_follows_the_events_of_a_sample_and_nothing_else_of_it() -> None:
     def seeds(name: str = "gamma", stage: str = "simulation", **changes: Any) -> int:
-        doc = measured(document())
+        doc = measured(description())
         doc["samples"] = {name: doc["samples"]["gamma"] | changes}
         doc["evaluators"]["calo.single_particle_shower"].pop("samples", None)
         return stage_seed(42, spec(doc).samples[name], stage)
 
-    gun: dict[str, Any] = document()["samples"]["gamma"]["generation"]  # type: ignore[index]
+    gun: dict[str, Any] = description()["samples"]["gamma"]["generation"]  # type: ignore[index]
     first = seeds()
     # its name, title and properties, and how the events are simulated, play no part
     assert seeds("photons", title="photons", properties={"origin": "gun"}) == first
@@ -186,7 +177,7 @@ def test_a_seed_follows_the_events_of_a_sample_and_nothing_else_of_it() -> None:
 
 
 def test_the_candidates_that_vary_the_energy_of_the_gun_have_one_seed() -> None:
-    doc = measured(document())
+    doc = measured(description())
     del doc["samples"]["gamma"]["generation"]["energy"]
     doc["parameters"]["energy"] = {
         "type": "continuous",

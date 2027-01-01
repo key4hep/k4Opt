@@ -17,7 +17,7 @@ from k4opt.execution import EvaluationSession, Rejected, RunOutcome, RunRequest,
 from k4opt.execution.errors import CandidateError
 from k4opt.execution.spec import Criteria
 from k4opt.execution.tasks import Judging
-from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
+from k4opt.record import SUMMARY_NAME
 from tests.support import simulation
 from tests.support.alone import evaluate_in
 from tests.support.measurements import entry
@@ -74,8 +74,6 @@ def test_each_judging_requires_names_and_judges_its_own_criteria(
     ) as session:
         top = evaluate(session, 0.8, tmp_path / "top")
         inner = evaluate(session, 0.8, tmp_path / "inner", inner_judging)
-        for record in (top, inner):
-            CheckedRecord.from_summary(session.spec, record)  # each holds up alone
     assert (top["diagnosed"], inner["diagnosed"]) == (True, False)
     assert top["criteria"] == BY_CELLS.criteria.to_dict()  # type: ignore[union-attr]
     assert inner["criteria"] == inner_judging.criteria.to_dict()
@@ -103,29 +101,6 @@ def test_a_candidate_only_its_inner_criteria_reject_is_valid_at_the_top(
     assert top["status"] == "valid"  # test.trade_off is a diagnostic there
     assert [d["task"] for d in top["diagnostics"]] == ["test.trade_off"]
     assert inner["status"] == "invalid"
-
-
-@pytest.mark.parametrize(
-    ("change", "says"),
-    [
-        (lambda r: r.update(diagnosed=False), r"required is|its plan|diagnostics are"),
-        (lambda r: r.update(diagnosed="yes"), "diagnosed is 'yes'"),
-        (lambda r: r["criteria"].update(required=["none"]), "no evaluator 'none'"),
-        (lambda r: r["criteria"].update(required=[]), r"required is"),
-        (lambda r: r.pop("criteria"), "it records no criteria"),
-    ],
-)
-def test_a_record_that_says_it_was_judged_otherwise_is_refused(
-    tmp_path: Path, nested_file: Path, fake: simulation.FakeDdsim, change: Any, says: str
-) -> None:
-    with open_spec(
-        nested_file,
-        judgings=[BY_CELLS],
-    ) as session:
-        record = evaluate(session, 0.8, tmp_path / "top")
-        change(record)
-        with pytest.raises(RecordError, match=says):
-            CheckedRecord.from_summary(session.spec, record)
 
 
 def test_a_judging_the_session_was_not_opened_for_is_refused_before_anything_is_created(
@@ -185,7 +160,6 @@ def test_candidates_of_two_judgings_in_one_evaluation_share_their_stages(
         ended = {request.run["name"]: outcome for request, outcome in evaluations}  # type: ignore[index]
         for outcome in ended.values():
             assert isinstance(outcome, RunOutcome), outcome
-            CheckedRecord.from_summary(s.spec, dict(outcome.summary))
     top, inner = (ended[name].summary for name in ("top", "inner"))
     assert len(fake.calls) == 1  # one simulation: the stages do not depend on the judging
     assert inner["samples"]["gamma"]["stages"]["simulation"]["reused"]["record"] == top["id"]

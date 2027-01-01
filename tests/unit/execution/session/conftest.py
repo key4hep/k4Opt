@@ -4,6 +4,7 @@ fake ddsim, on the mini geometry."""
 from __future__ import annotations
 
 import copy
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,7 @@ import pytest
 import yaml
 
 from k4opt.execution import RunOutcome
+from k4opt.execution.results import Scalar
 from k4opt.execution.spec import Criteria
 from k4opt.execution.tasks import Judging
 from k4opt.geometry import GeometrySource
@@ -24,11 +26,11 @@ RADIUS = "radius"
 
 
 def run_candidate(
-    problem: Path, assignments: list[str], output: Path, **changes: Any
+    problem: Path, candidate: Mapping[str, Scalar], output: Path, **changes: Any
 ) -> RunOutcome:
-    """The candidate of ``NAME=VALUE`` strings of the problem file ``problem``
+    """``candidate`` of the problem file ``problem``
     (:func:`~tests.support.alone.evaluate_alone`)."""
-    return evaluate_alone(problem, assignments, output, **changes)
+    return evaluate_alone(problem, candidate, output, **changes)
 
 
 @pytest.fixture(autouse=True)

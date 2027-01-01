@@ -6,7 +6,6 @@ what the record itself says is refused."""
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 from typing import Any
 
@@ -14,13 +13,11 @@ import pytest
 
 from k4opt.execution import EvaluationSession
 from k4opt.execution.statistics import stage_seed
-from k4opt.record import CheckedRecord, RecordError
-from k4opt.record.read import check_summary
 from k4opt.record.signature import digest
 from tests.support import simulation
 from tests.support.alone import evaluate_in
 from tests.support.problems import EVENTS, GAMMA, SEED, statistics
-from tests.support.specs import open_spec, spec_of
+from tests.support.specs import open_spec
 from tests.unit.execution.session.conftest import RADIUS
 
 SIMULATED = ("samples", "gamma", "stages", "simulation")
@@ -107,53 +104,3 @@ def _resigned(data: dict[str, Any], change: Any) -> None:
     held = signature(data)
     change(held["document"])
     held["sha256"] = digest(held["document"])
-
-
-@pytest.mark.parametrize(
-    ("tamper", "message"),
-    [
-        (
-            lambda data: signature(data).update(sha256="a" * 64),
-            "its signature's SHA-256 is not that of its document",
-        ),
-        (
-            lambda data: _resigned(data, lambda d: d["definition"].update(seed=7)),
-            "its signature says it was made from other definition than the record does",
-        ),
-        (
-            lambda data: _resigned(data, lambda d: d["reads"]["geometry"].update(fingerprint="x")),
-            "its signature says it was made from other reads than the record does",
-        ),
-        (
-            lambda data: _resigned(data, lambda d: d.update(k4opt="0" * 64)),
-            "its signature says it was made from other k4opt than the record does",
-        ),
-        (
-            lambda data: data["samples"]["gamma"]["stages"]["simulation"].pop("signature"),
-            "stage 'gamma/simulation': signature must be a mapping",
-        ),
-        (
-            lambda data: data["samples"]["gamma"]["stages"]["generation"].pop("signature"),
-            "stage 'gamma/generation': signature must be a mapping",
-        ),
-    ],
-)
-def test_a_record_whose_signature_is_not_what_it_says_is_refused(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, tamper: Any, message: str
-) -> None:
-    with open_spec(problem_file) as session:
-        data = evaluate(session, 450.0, tmp_path / "a")
-        CheckedRecord.from_summary(session.spec, data)  # as written, it holds up
-        tamper(data)
-        with pytest.raises(RecordError, match=re.escape(message)):
-            CheckedRecord.from_summary(session.spec, data)
-
-
-def test_a_record_whose_software_is_not_what_its_id_says_is_refused(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
-) -> None:
-    with open_spec(problem_file) as session:
-        record = evaluate(session, 450.0, tmp_path / "a")
-    record["environment"]["observed"]["software"]["variables"] = "0" * 64  # one digest of all
-    with pytest.raises(RecordError, match="is not that of its parts"):
-        check_summary(spec_of(problem_file), record)

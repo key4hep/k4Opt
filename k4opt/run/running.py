@@ -28,10 +28,10 @@ from k4opt.execution import (
     RunRequest,
     Wait,
 )
+from k4opt.execution.statistics import Statistics
 from k4opt.measurement.values import NOWHERE
 from k4opt.plan import Checked
 from k4opt.plan.search import SEARCH, Use
-from k4opt.problem import Statistics
 from k4opt.record.write import SUMMARY_NAME, unused_local
 from k4opt.run.candidates import (
     CANDIDATES,

@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import copy
 import json
-import re
 from pathlib import Path
 from typing import Any
 
@@ -16,13 +15,13 @@ import yaml
 from k4opt.execution import EvaluationSession, RunRequest, _baseline, _where
 from k4opt.execution.errors import UnexplainedLossError
 from k4opt.execution.tasks import GEOMETRY
-from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
+from k4opt.record import SUMMARY_NAME
 from tests.support import simulation, stack
-from tests.support.alone import evaluate_in
+from tests.support.alone import evaluate_in, written
 from tests.support.measurements import entry, measured
 from tests.support.problems import statistics
 from tests.support.software import lcg_view, republish
-from tests.support.specs import open_spec, spec_of
+from tests.support.specs import open_spec
 from tests.support.stack import alive, eventually
 from tests.support.tracing import needs_tracing
 from tests.unit.execution.session.conftest import BY_CELLS, RADIUS
@@ -46,7 +45,6 @@ def test_a_candidate_whose_simulation_was_made_already_reuses_it(
     with open_spec(problem_file) as session:
         first = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         second = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
-        CheckedRecord.from_summary(session.spec, dict(second.summary))  # the record holds up
     assert len(fake.calls) == 1  # one simulation for both
     assert second.candidate.status == "valid"
     made, reused = simulated(summary(tmp_path / "a")), simulated(summary(tmp_path / "b"))
@@ -287,7 +285,6 @@ def test_a_stage_outlives_a_change_of_k4opt_that_no_stage_runs(
     monkeypatch.setattr(_baseline, "code_identity", lambda: {"sha256": "newer", "git": None})
     assert evaluate("b") is None
     assert len(fake.calls) == 1
-    CheckedRecord.from_summary(spec_of(problem_file), summary(tmp_path / "b"))
     monkeypatch.setattr(_baseline, "stage_fingerprint", lambda: "newer")
     why = evaluate("c")
     assert why is not None and "that runs simulations and reconstructions changed" in why
@@ -336,33 +333,14 @@ def _reused_record(tmp_path: Path, problem_file: Path) -> tuple[EvaluationSessio
     )
 
 
-@pytest.mark.parametrize(
-    ("tamper", "message"),
-    [
-        (lambda s: s["reused"].update(task="gamma/reconstruction"), "which is no simulation"),
-        (lambda s: s["reused"].update(sha256=None), "reused an output without its SHA-256"),
-        (lambda s: s["reused"].update(bytes=-1), "bytes must be a size, got -1"),
-        (lambda s: s.update(logs={"stdout": "x"}), "reused, but it names files of its own"),
-    ],
-)
-def test_a_record_that_claims_a_reuse_it_could_not_have_made_is_refused(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, tamper: Any, message: str
-) -> None:
-    session, data = _reused_record(tmp_path, problem_file)
-    with session:
-        tamper(simulated(data))
-        with pytest.raises(RecordError, match=re.escape(message)):
-            CheckedRecord.from_summary(session.spec, data)
-
-
 @needs_tracing
 def test_k4opt_evaluate_reuses_the_runs_it_is_given(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     from tests.unit.execution.session.conftest import run_candidate
 
-    run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
-    run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "b", reuse=[tmp_path / "a"])
+    run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
+    run_candidate(problem_file, {RADIUS: 450}, tmp_path / "b", reuse=[tmp_path / "a"])
     assert len(fake.calls) == 1
     assert simulated(summary(tmp_path / "b"))["reused"]["run_dir"] == str(tmp_path / "a")
 
@@ -414,11 +392,9 @@ def evaluated(
 
 
 def verified(outcome: Any) -> dict[str, Any]:
-    """The summary on disk of a valid candidate, which holds up without the session."""
+    """The summary on disk of a valid candidate (:func:`~tests.support.alone.written`)."""
     assert outcome.candidate.status == "valid"
-    data: dict[str, Any] = json.loads(outcome.summary_path.read_text())
-    CheckedRecord.from_summary(spec_of(data["problem"]["definition"]), data)
-    return data
+    return written(outcome)
 
 
 def test_a_stage_waiting_for_its_twin_leaves_its_worker_to_another_stage(

@@ -21,7 +21,6 @@ from k4opt.execution.spec import (
     Destination,
     EvaluatorSpec,
     FileDestination,
-    GeometryChange,
     GeometryDestination,
     Parameter,
     ProblemSpec,
@@ -52,10 +51,6 @@ def spec_of(problem: Given) -> ProblemSpec:
     geometry = problem["geometry"]
     if not isinstance(geometry, Mapping):
         geometry = {"file": geometry}
-    changes = tuple(
-        GeometryChange(each["title"], each["set"], each.get("description"))
-        for each in geometry.get("changes", ())
-    )
     return ProblemSpec(
         geometry=geometry["file"],
         parameters=tuple(
@@ -68,9 +63,7 @@ def spec_of(problem: Given) -> ProblemSpec:
         name=problem.get("name"),
         timeout=problem.get("timeout"),
         geometry_root=geometry.get("root"),
-        geometry_description=geometry.get("description"),
         geometry_set={key: _text(value) for key, value in geometry.get("set", {}).items()},
-        geometry_changes=changes,
     )
 
 
@@ -105,11 +98,10 @@ def _sample(name: str, entry: Mapping[str, Any]) -> Sample:
         executor = own.pop("executor", FILES if FILES in own else default_executor(stage))
         timeout = own.pop("timeout", None)
         stages[stage] = Stage(stage, executor=executor, options=own, timeout=timeout)
-    return Sample(name, stages, entry.get("properties", {}), entry.get("title"))
+    return Sample(name, stages, entry.get("properties", {}))
 
 
 def _parameter(name: str, entry: Mapping[str, Any], samples: tuple[str, ...]) -> Parameter:
-    default = entry.get("default")
     choices = entry.get("choices")
     return Parameter(
         name,
@@ -117,9 +109,6 @@ def _parameter(name: str, entry: Mapping[str, Any], samples: tuple[str, ...]) ->
         _targets(entry["targets"], samples),
         choices=None if choices is None else tuple(choices),
         unit=entry.get("unit"),
-        title=entry.get("title"),
-        default=None if default == "geometry" else default,
-        geometry_default=default == "geometry",
         open=entry.get("open", False),
     )
 

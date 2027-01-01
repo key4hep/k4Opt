@@ -1,13 +1,12 @@
-"""Immutable domain models of a parsed optimization problem.
+"""Immutable models of the problem the engine evaluates candidates of.
 
-The models describe the draft ``k4opt.problem/v1alpha1`` problem file format.
-:class:`ProblemSpec` and its parts hold declarative data only: nothing here looks up an
-evaluator or metric or touches the Key4hep stack. A problem loaded from its file, with its
-geometry discovered and every geometry destination resolved, is a :class:`ResolvedProblem`
-(:func:`k4opt.problem.config.resolve_problem`). Executor- and evaluator-owned content
-(each stage's options, each evaluator's ``settings``) is stored as an immutable copy, so
-neither the caller's YAML data nor the object handed out by :meth:`ProblemSpec.to_dict`
-aliases the stored state.
+A study's run builds its :class:`ProblemSpec` (:mod:`k4opt.run.spec`). :class:`ProblemSpec` and
+its parts hold declarative data only: nothing here looks up an evaluator or metric or touches the
+Key4hep stack. A problem with its geometry discovered and every geometry destination resolved is
+a :class:`ResolvedProblem` (:func:`k4opt.execution.resolve.resolve`). Executor- and
+evaluator-owned content (each stage's options, each evaluator's ``settings``) is stored as an
+immutable copy, so neither the caller's data nor the object handed out by
+:meth:`ProblemSpec.to_dict` aliases the stored state.
 """
 
 from __future__ import annotations
@@ -25,8 +24,6 @@ from k4opt.frozen import freeze as _freeze_json
 from k4opt.geometry import Catalog, GeometrySource
 from k4opt.geometry import Parameter as GeometryParameter
 from k4opt.xmlio import Edit
-
-SCHEMA_VERSION = "k4opt.problem/v1alpha1"
 
 _fail = Fields(ProblemConfigError).fail
 
@@ -146,16 +143,12 @@ class Parameter:
     Its ``kind`` says what values it takes: any number (``continuous``), any integer (``integer``)
     or one of its ``choices`` (``categorical``: the values that exist, which also fix their type;
     for one that is ``open`` they are examples, and any value of their type may be given). Which
-    values a study searches is the study's, never the problem's. ``default`` is its reference value,
-    if it has one: what a candidate that gives it no value, and a study that neither searches nor
-    fixes it, takes; with ``geometry_default`` (``default: geometry``), the value the geometry it
-    starts from holds where the parameter sets it, read when the problem is loaded with its geometry
-    (:attr:`ResolvedProblem.defaults`). ``unit`` is the unit of its numbers. ``targets`` holds
+    values a study searches is the study's, never the problem's: every candidate gives each
+    parameter its value. ``unit`` is the unit of its numbers. ``targets`` holds
     every destination its value is written into, at least one, grouped by kind in the order the
     problem gives them: attributes of the geometry (``<value>*<unit>``), options of a stage and
     values in its files (the value's text, :func:`k4opt.xmlio.xml_text`), settings of evaluators
-    (``{value, unit}`` with a unit). ``title`` is what a reader is shown instead of the name
-    (``ECAL cell size``), if given; nothing else reads it.
+    (``{value, unit}`` with a unit).
     """
 
     name: str
@@ -163,9 +156,6 @@ class Parameter:
     targets: tuple[Destination, ...]
     choices: tuple[str | bool | Number, ...] | None = None
     unit: str | None = None
-    title: str | None = None
-    default: str | bool | Number | None = None
-    geometry_default: bool = False
     open: bool = False
     _members: frozenset[str | bool | Number] = field(
         init=False, repr=False, compare=False, default=frozenset()
@@ -185,17 +175,13 @@ class Parameter:
         one form of each target: a geometry reference, ``{option, samples}`` for a stage option and
         ``{file, xpath, samples}`` for a value in a file of a stage (its samples listed), the
         setting of an evaluator binding; a list where a kind has several."""
-        data = _titled(self.title) | {"type": self.kind}
+        data: dict[str, object] = {"type": self.kind}
         if self.choices is not None:
             data["choices"] = list(self.choices)
         if self.open:
             data["open"] = True
         if self.unit is not None:
             data["unit"] = self.unit
-        if self.geometry_default:
-            data["default"] = "geometry"
-        elif self.default is not None:
-            data["default"] = self.default
         grouped: dict[str, list[object]] = {}
         settings: dict[str, list[object]] = {}
         for destination in self.targets:
@@ -342,9 +328,9 @@ class Stage:
     copy of, :class:`~k4opt.xmlio.Edit`, in the order of the parameters' destinations), are only a
     candidate's stage's (:func:`~k4opt.execution.candidate.configure`, from a study's
     :class:`~k4opt.execution.statistics.Statistics`), never the problem's. A generation given as a
-    ``file`` (a path; a relative one is read from the problem file's directory) is not run: the file
-    is its output. Which executors and options are valid is checked by
-    :func:`k4opt.problem.parse_problem`. ``timeout`` is how many seconds a stage that runs may take
+    ``file`` (a path; a relative one is read from the workspace root) is not run: the file
+    is its output. Which executors and options are valid is checked with the study
+    (:mod:`k4opt.plan`). ``timeout`` is how many seconds a stage that runs may take
     (``None``: the problem's ``timeout``, if any): one that takes longer is stopped, and fails."""
 
     type: str
@@ -406,14 +392,12 @@ class Sample:
     name is a label that evaluators refer to the sample by; what its
     events are is said by its stages alone. ``properties`` are facts about the sample that its
     evaluators may read (a process, a cross section), any JSON: k4opt records and delivers them,
-    and never reads them itself. ``title`` is what a reader is shown instead of the name
-    (``10 GeV γ``), if given.
+    and never reads them itself.
     """
 
     name: str
     stages: Mapping[str, Stage] = field(default_factory=lambda: FrozenMap({}))
     properties: Mapping[str, Json] = field(default_factory=lambda: FrozenMap({}))
-    title: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "stages", FrozenMap(self.stages))
@@ -422,7 +406,7 @@ class Sample:
         object.__setattr__(self, "properties", properties)
 
     def to_dict(self) -> dict[str, object]:
-        data = _titled(self.title)
+        data: dict[str, object] = {}
         if self.properties:
             data["properties"] = thaw(self.properties)
         return data | {name: stage.to_dict() for name, stage in self.stages.items()}
@@ -461,10 +445,6 @@ class MetricRef:
         return f"{self.invocation}/{self.metric}"
 
 
-def _titled(title: str | None) -> dict[str, object]:
-    return {} if title is None else {"title": title}
-
-
 @dataclass(frozen=True, slots=True)
 class Criteria:
     """How an evaluation of a candidate is judged: the evaluators, by binding, that are
@@ -479,36 +459,14 @@ class Criteria:
 
 
 @dataclass(frozen=True, slots=True)
-class GeometryChange:
-    """One thing a problem changes in its geometry for every candidate, for a reader: what it is
-    (``title``), why and how (``description``), and the attributes it writes (``values``: text by
-    reference, ordered by reference). The words are the author's: k4opt does not check them."""
-
-    title: str
-    values: Mapping[str, str]
-    description: str | None = None
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "values", FrozenMap(by_reference(self.values)))
-
-    def to_dict(self) -> dict[str, object]:
-        data: dict[str, object] = {"title": self.title}
-        if self.description is not None:
-            data["description"] = self.description
-        data["set"] = dict(self.values)
-        return data
-
-
-@dataclass(frozen=True, slots=True)
 class ProblemSpec:
-    """A validated problem definition (``k4opt.problem/v1alpha1``).
+    """A problem the engine evaluates candidates of.
 
     A problem says what can be evaluated and how it is measured: its parameters (what values
-    exist, where they go, their reference values), its samples and their stages, and the
-    evaluators that measure them. What to optimize (search domains, objectives, limits) is a
-    study's (:mod:`k4opt.run`). Built by :func:`k4opt.problem.load_problem`, which also
-    checks that its geometry targets resolve, or by :func:`k4opt.problem.parse_problem`, which
-    only validates the document. Nothing here claims that an evaluator or metric is defined.
+    exist, where they go), its samples and their stages, and the evaluators that measure them.
+    What to optimize (search domains, objectives, limits) is a study's, whose run builds the
+    problem (:func:`k4opt.run.spec.problem_of`). Nothing here claims that an evaluator or metric
+    is defined.
     """
 
     # the starting detector description: a compact file, relative to the k4geo tree
@@ -519,32 +477,17 @@ class ProblemSpec:
     name: str | None = None
     # seconds each stage that runs and each evaluation may take, unless it sets its own
     timeout: Number | None = None
-    # what the author says of the detector the problem studies
+    # the directory that ``geometry`` is relative to, if not $K4GEO (:class:`GeometrySource`)
     geometry_root: str | None = None
-    geometry_description: str | None = None
-    # what the problem writes into the geometry for every candidate, as its file gives it: the text
-    # of each attribute by reference (``geometry.set``), or the same explained in groups, in the
-    # file's order (``geometry.changes``); never both. :attr:`geometry_values` holds either
+    # what the problem writes into the geometry for every candidate: the text of each attribute, by
+    # reference, ordered by reference (the order it is given in means nothing). A DD4hep expression
+    # is written as it is and evaluated by DD4hep, so it may follow the values the parameters set
     geometry_set: Mapping[str, str] = field(default_factory=lambda: FrozenMap({}))
-    geometry_changes: tuple[GeometryChange, ...] = ()
-    # the samples made from the ``values`` of each sample that gives some, by its name, for a study
-    # to name them together; :meth:`to_dict` writes each on its own, and none of this
-    scans: Mapping[str, tuple[str, ...]] = field(
-        default_factory=lambda: FrozenMap({}), compare=False
-    )
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "evaluators", tuple(self.evaluators))
         object.__setattr__(self, "samples", FrozenMap(self.samples))
-        object.__setattr__(self, "scans", FrozenMap(self.scans))
-        object.__setattr__(self, "geometry_changes", tuple(self.geometry_changes))
         object.__setattr__(self, "geometry_set", FrozenMap(by_reference(self.geometry_set)))
-        if self.geometry_set and self.geometry_changes:
-            raise _fail(
-                "geometry",
-                "has both set and changes; move what set writes into changes, with a title",
-            )
-        _check_changes(self.geometry_changes)
         folded: dict[str, str] = {}  # run directories may be on a file system that folds case
         for name in self.bindings:
             if (other := folded.get(name.casefold())) is not None:
@@ -578,23 +521,6 @@ class ProblemSpec:
         attribute each, and one override each per candidate."""
         return tuple((p, d) for p, d in self.destinations if isinstance(d, GeometryDestination))
 
-    @property
-    def geometry_values(self) -> Mapping[str, str]:
-        """All the problem writes into the geometry for every candidate, by ``geometry.set`` or by
-        ``geometry.changes``: the text of each attribute, by reference, ordered by reference (the
-        file's order means nothing). A DD4hep expression is written as it is and evaluated by
-        DD4hep, so it may follow the values the parameters set."""
-        groups = [change.values for change in self.geometry_changes] or [self.geometry_set]
-        return FrozenMap(by_reference({key: text for each in groups for key, text in each.items()}))
-
-    def geometry_place(self, reference: str) -> str:
-        """Where the problem writes ``reference`` of :attr:`geometry_values`: ``geometry.set``, or
-        ``geometry.changes[0].set``."""
-        for index, change in enumerate(self.geometry_changes):
-            if reference in change.values:
-                return f"geometry.changes[{index}].set"
-        return "geometry.set"
-
     def pending(self, sample: str) -> dict[str, frozenset[str]]:
         """The options of each stage of ``sample`` that parameters set, by stage: the stage does
         not give them, and every candidate does."""
@@ -613,12 +539,10 @@ class ProblemSpec:
     def to_dict(self) -> dict[str, object]:
         """Plain JSON-compatible data in schema order; a fresh copy on every call.
 
-        Every sample holds each of its stages in full, with its executor, also where the problem
-        file shares them in ``stages`` or leaves the executor to the stage's default; every
-        evaluator that reads a stage lists its samples. ``parse_problem(spec.to_dict())``
-        gives back an equal :class:`ProblemSpec`.
+        Every sample holds each of its stages in full, with its executor; every evaluator that
+        reads a stage lists its samples. Records hold it as the definition of their problem.
         """
-        data: dict[str, object] = {"schema_version": SCHEMA_VERSION}
+        data: dict[str, object] = {}
         if self.name is not None:
             data["name"] = self.name
         if self.timeout is not None:
@@ -626,11 +550,7 @@ class ProblemSpec:
         geometry: dict[str, object] = {"file": self.geometry}
         if self.geometry_root is not None:
             geometry["root"] = self.geometry_root
-        if self.geometry_description is not None:
-            geometry["description"] = self.geometry_description
-        if self.geometry_changes:
-            geometry["changes"] = [change.to_dict() for change in self.geometry_changes]
-        elif self.geometry_set:
+        if self.geometry_set:
             geometry["set"] = dict(self.geometry_set)
         data["geometry"] = geometry if len(geometry) > 1 else self.geometry
         data["parameters"] = {parameter.name: parameter.to_dict() for parameter in self.parameters}
@@ -638,110 +558,6 @@ class ProblemSpec:
             data["samples"] = {name: sample.to_dict() for name, sample in self.samples.items()}
         data["evaluators"] = {entry.binding: entry.to_dict() for entry in self.evaluators}
         return data
-
-
-def _check_changes(changes: tuple[GeometryChange, ...]) -> None:
-    """Refuse an attribute that two of ``changes`` write, or one of them by two references."""
-    owner: dict[str, str] = {}  # the change that writes each attribute, by its full reference
-    for index, change in enumerate(changes):
-        path = f"geometry.changes[{index}]"
-        for reference in change.values:
-            full = canonical_reference(reference)
-            if full in owner:
-                raise _fail(
-                    f"{path}.set.{reference}",
-                    f"{full} is written by {owner[full]} already; keep one of them",
-                )
-            owner[full] = f"{path} ({change.title!r})"
-
-
-# the sections of a problem that map names in an order it defines: candidates, samplers,
-# records and reports follow it
-_ORDERED = ("parameters", "samples", "evaluators")
-
-
-def ordered(definition: Mapping[str, object]) -> dict[str, object]:
-    """``definition`` (:meth:`ProblemSpec.to_dict` data) with each section whose order the problem
-    defines (``parameters``, ``samples``) as a list of ``[name, value]`` pairs, so that comparing
-    two, or a digest of one, sees that order too."""
-    return {
-        key: [[name, item] for name, item in value.items()]
-        if key in _ORDERED and isinstance(value, Mapping)
-        else value
-        for key, value in definition.items()
-    }
-
-
-_TITLED = ("parameters", "samples")
-
-
-def _untitled(item: object) -> object:
-    if isinstance(item, Mapping):
-        return {key: value for key, value in item.items() if key != "title"}
-    return item
-
-
-def _written(geometry: object) -> object:
-    """The ``geometry`` of a definition without what its author says of it: the compact file alone,
-    or with what ``geometry.set`` would write. Only the words are left out: anything else that is
-    not as :meth:`ProblemSpec.to_dict` writes it, as in a damaged record, stays, and differs."""
-    if not isinstance(geometry, Mapping):
-        return geometry
-    found = {key: value for key, value in geometry.items() if key != "description"}
-    if "changes" in found and "set" not in found:
-        values = _merged(found["changes"])
-        if values is None:
-            return found
-        del found["changes"]
-        found["set"] = values
-    alone = found.keys() == {"file"} and isinstance(found["file"], str)
-    return found["file"] if alone else found
-
-
-def _merged(changes: object) -> dict[str, str] | None:
-    """What all of ``changes`` (``geometry.changes`` of a definition) write, ordered by reference;
-    ``None`` if they are not as a problem writes them."""
-    if not isinstance(changes, (list, tuple)) or not changes:
-        return None
-    values: dict[str, str] = {}
-    for change in changes:
-        if not isinstance(change, Mapping) or not change.keys() <= {"title", "description", "set"}:
-            return None
-        written = change.get("set")
-        if not isinstance(written, Mapping) or not written or values.keys() & written.keys():
-            return None
-        values.update(written)
-    if not all(isinstance(key, str) for key in values):
-        return None
-    return by_reference(values)
-
-
-def essential(definition: Mapping[str, object]) -> dict[str, object]:
-    """``definition`` (:meth:`ProblemSpec.to_dict` data) as two are compared: :func:`ordered`,
-    without what only names or explains things for a reader, its ``name``, every ``title`` and what
-    it says of the geometry (:func:`_written`), without its time limits (:func:`untimed`), and
-    without where the evaluators' classes are (``implementation``), which their identity covers.
-    Two problems that differ only in those are one problem: a study goes on, and keeps its
-    records."""
-    found = ordered(untimed(definition))
-    found.pop("name", None)
-    if "geometry" in found:
-        found["geometry"] = _written(found["geometry"])
-    evaluators = found.get("evaluators")
-    if isinstance(evaluators, list):  # ordered: [name, entry] pairs
-        found["evaluators"] = [
-            [pair[0], without_implementation(pair[1])] if isinstance(pair, list) else pair
-            for pair in evaluators
-        ]
-    for key in _TITLED:
-        value = found.get(key)
-        if not isinstance(value, list):
-            continue
-        found[key] = [
-            [entry[0], _untitled(entry[1])] if key in _ORDERED else _untitled(entry)
-            for entry in value
-        ]
-    return found
 
 
 def untimed(definition: Mapping[str, object]) -> dict[str, object]:
@@ -770,13 +586,6 @@ def _untimed(entry: object) -> object:
     return entry
 
 
-def without_implementation(entry: object) -> object:
-    """An evaluator of a definition without its ``implementation``: where its class is."""
-    if isinstance(entry, Mapping):
-        return {key: value for key, value in entry.items() if key != "implementation"}
-    return entry
-
-
 def pending(parameters: tuple[Parameter, ...], sample: str) -> dict[str, frozenset[str]]:
     """The options of each stage of ``sample`` that ``parameters`` set, by stage."""
     found: dict[str, set[str]] = {}
@@ -800,13 +609,6 @@ class ResolvedProblem:
     source: GeometrySource
     catalog: Catalog
     targets: tuple[GeometryParameter, ...]
-    # the reference value of each parameter that has one, by name, in problem order: its
-    # ``default``, or what the geometry holds for one whose default is the geometry's
-    defaults: Mapping[str, str | bool | Number] = field(default_factory=lambda: FrozenMap({}))
-    # why the geometry gives no reference value to a parameter whose default is the geometry's
-    # (an expression, another unit, different values where it sets it), by name: said where that
-    # default is needed, never before
-    unsettled: Mapping[str, str] = field(default_factory=lambda: FrozenMap({}))
     # the attribute each value the problem writes itself is written to, in the order of
-    # :attr:`ProblemSpec.geometry_values`
+    # :attr:`ProblemSpec.geometry_set`
     set_targets: tuple[GeometryParameter, ...] = ()

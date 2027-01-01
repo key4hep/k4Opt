@@ -20,9 +20,8 @@ files elsewhere make the same signature. Every other path is signed as the probl
 too. A local build is part of the software by its content, never by where it is installed
 (:mod:`k4opt.software.overlays`).
 
-The writer of a record (:mod:`k4opt.record.write`, through the execution) and its reader
-(:mod:`k4opt.record.read`) build the document with the same functions here, so that a record's
-signature is checked against what the record itself says.
+The writer of a record (:mod:`k4opt.record.write`, through the execution) builds the document
+with the functions here.
 """
 
 from __future__ import annotations

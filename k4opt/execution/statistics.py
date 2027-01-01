@@ -43,7 +43,7 @@ from __future__ import annotations
 import hashlib
 import json
 import posixpath
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
 from k4opt import event_files
@@ -83,29 +83,6 @@ class Statistics:
         ``first`` if they are given."""
         data: dict[str, object] = {"seed": self.seed, "events": dict(self.events)}
         return data | {key: dict(getattr(self, key)) for key in _GIVEN if getattr(self, key)}
-
-    @classmethod
-    def of(cls, data: object) -> Statistics:
-        """The statistics a record holds (:meth:`to_dict`), their form checked: a seed that is
-        ``None`` or a non-negative integer, events that map sample names to positive integers.
-        Raises :class:`~k4opt.execution.errors.ProblemConfigError`; whether they fit a problem is
-        :func:`check_statistics`'s."""
-        if not isinstance(data, Mapping) or set(data) - {*_GIVEN} != {"seed", "events"}:
-            raise ProblemConfigError(f"statistics must be {{seed, events}}, got {data!r}")
-        seed, events = data["seed"], data["events"]
-        if seed is not None:
-            check_seed(seed, "seed")
-        if not isinstance(events, Mapping):
-            raise ProblemConfigError(f"events must map samples to numbers, got {events!r}")
-        for sample, count in events.items():
-            check_events(count, f"events.{sample}")
-        seeds, first = (data.get(key, {}) for key in _GIVEN)
-        for key, given in (("seeds", seeds), ("first", first)):
-            if not isinstance(given, Mapping):
-                raise ProblemConfigError(f"{key} must be a mapping, got {given!r}")
-            for name, value in given.items():
-                check_seed(value, f"{key}.{name}")
-        return cls(seed, {str(sample): count for sample, count in events.items()}, seeds, first)
 
 
 def check_seed(value: object, where: str) -> int:
@@ -153,8 +130,7 @@ def check_statistics(spec: ProblemSpec, statistics: Statistics) -> None:
     ``spec``: events for each sample that simulates them and for no other, each a positive integer,
     and a seed (a non-negative integer) if a stage that runs draws random numbers, and none
     otherwise. The message names the study's key (``events.gamma``, ``seed``)."""
-    points = {point for scan in spec.scans.values() for point in scan}
-    names = named({**spec.scans, **{s: (s,) for s in spec.samples if s not in points}}) or "none"
+    names = ", ".join(spec.samples) or "none"
     for sample, count in statistics.events.items():
         if sample not in spec.samples:
             raise ProblemConfigError(
@@ -178,10 +154,6 @@ def check_statistics(spec: ProblemSpec, statistics: Statistics) -> None:
     ]
     if missing:
         maker = counted(spec.samples[missing[0]])
-        for scan, made in spec.scans.items():  # said once, by the name that is written
-            if set(made) <= set(missing):
-                missing[missing.index(made[0])] = scan
-                missing = [name for name in missing if name not in made]
         raise ProblemConfigError(
             f"events: how many events of {', '.join(missing)} each candidate is evaluated on "
             f"(the sample's {maker} makes them): N for every sample, or "
@@ -266,12 +238,3 @@ def stage_seed(seed: int, sample: Sample, stage: str) -> int:
         ["k4opt.seed", seed, events_of(sample), stage], separators=(",", ":"), sort_keys=True
     )
     return 1 + int.from_bytes(hashlib.sha256(text.encode()).digest()[:8], "big") % SEEDS
-
-
-def named(written: Mapping[str, Sequence[str]]) -> str:
-    """The samples ``written`` in a problem, for a message: ``photons (photons_10gev,
-    photons_20gev), pions``."""
-    return ", ".join(
-        name if tuple(samples) == (name,) else f"{name} ({', '.join(samples)})"
-        for name, samples in written.items()
-    )

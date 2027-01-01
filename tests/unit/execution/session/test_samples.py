@@ -5,7 +5,6 @@ from __future__ import annotations
 import copy
 import json
 import math
-import re
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +16,7 @@ from k4opt.event_files import EventFile
 from k4opt.execution import RunError, RunOutcome
 from k4opt.execution.spec import Criteria
 from k4opt.execution.tasks import Judging, Kind, TaskId
-from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
+from k4opt.record import SUMMARY_NAME
 from tests.support import simulation, stack
 from tests.support.alone import evaluate_in
 from tests.support.common import accepted, counted_hashes, scientific
@@ -35,7 +34,6 @@ from tests.unit.execution.session.conftest import (
     RADIUS,
     SIGNIFICANT,
     YIELDS,
-    change,
     combined,
     declare,
     particle,
@@ -51,7 +49,7 @@ def test_several_measurements_measure_on_one_simulation(
 ) -> None:
     declare(problem_file, ["test.cell_count", "test.hit_energy"], [CELLS, ENERGY])
     output = tmp_path / "a"
-    outcome = run_candidate(problem_file, [f"{RADIUS}=450"], output)
+    outcome = run_candidate(problem_file, {RADIUS: 450}, output)
     assert outcome.candidate.status == "valid"
     assert len(fake.calls) == 1  # one simulation for both
     assert sorted(p.name for p in output.iterdir()) == [
@@ -77,7 +75,7 @@ def test_two_bindings_of_one_class_are_recorded(
     doc["evaluators"]["cells_again"] = doc["evaluators"]["test.cell_count"]
     problem_file.write_text(yaml.safe_dump(doc, sort_keys=False))  # in this order
     output = tmp_path / "a"
-    run_candidate(problem_file, [f"{RADIUS}=450"], output)
+    run_candidate(problem_file, {RADIUS: 450}, output)
     assert len(fake.calls) == 1
     summary = json.loads((output / SUMMARY_NAME).read_text())
     assert list(summary["evaluations"]) == ["test.cell_count", "cells_again"]
@@ -92,7 +90,7 @@ def test_a_failed_simulation_keeps_the_result_of_a_measurement_that_needs_none(
     simulation.install(monkeypatch, returncode=2, stderr="G4Exception: bad volume")
     declare(problem_file, ["test.cell_count", "test.parameter_echo"], [CELLS, ECHO])
     output = tmp_path / "a"
-    outcome = run_candidate(problem_file, [f"{RADIUS}=450"], output)
+    outcome = run_candidate(problem_file, {RADIUS: 450}, output)
     assert (outcome.candidate.message or "").startswith("gamma/simulation failed: ddsim exited")
     summary = json.loads((output / SUMMARY_NAME).read_text())
     assert summary["status"] == "failed"
@@ -114,8 +112,8 @@ def test_the_summary_is_the_same_for_the_same_candidate(
         ["test.cell_count", "test.hit_energy", "test.parameter_echo"],
         [CELLS, ENERGY, ECHO],
     )
-    first = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
-    second = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "b")
+    first = run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
+    second = run_candidate(problem_file, {RADIUS: 450}, tmp_path / "b")
 
     def normalized(outcome: RunOutcome) -> str:
         """The summary as written, without its directory, its times, peak memory and own id."""
@@ -132,7 +130,7 @@ def test_a_misspelled_collection_fails_the_measurement(
     wrong = {"hits": "InnerTrackerBarelCollection"}
     doc["evaluators"]["test.cell_count"] = entry("CellCount", {"events": "gamma"}, given=wrong)
     problem_file.write_text(yaml.safe_dump(doc))
-    outcome = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
+    outcome = run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
     assert outcome.candidate.status == "failed" and len(fake.calls) == 1
     summary = json.loads((tmp_path / "a" / SUMMARY_NAME).read_text())
     (evaluation,) = summary["evaluations"].values()
@@ -165,7 +163,6 @@ def test_each_sample_is_simulated_once_on_the_one_geometry_and_measured_on_its_o
     assert pion.request.roles["events"][0].label == "pion/simulation"
     assert list(outcome.summary["samples"]) == ["gamma", "pion"]  # type: ignore[call-overload]
     assert outcome.events == {"gamma": (3, 3), "pion": (3, 3)}
-    CheckedRecord.from_summary(session.spec, json.loads(outcome.summary_path.read_text()))
 
 
 def pions_crash(monkeypatch: pytest.MonkeyPatch, crashing: str = "pi-") -> None:
@@ -203,7 +200,6 @@ def test_a_sample_whose_simulation_fails_blocks_only_what_reads_it(
     written = json.loads(outcome.summary_path.read_text())
     assert written["evaluations"][PION_CELLS]["blocked_by"] == ["pion/simulation"]
     assert written["samples"]["gamma"]["stages"]["simulation"]["status"] == "done"
-    CheckedRecord.from_summary(session.spec, written)  # and the record holds up
 
 
 def test_a_file_read_by_two_samples_is_hashed_once_and_named_for_each(
@@ -306,7 +302,6 @@ def test_a_measurement_reads_the_results_of_others_by_input(
     assert declared["class"] == "ToySignificance"
     read = {"many": True, "stage": None, "metrics": {}, "artifacts": ["result"]}
     assert declared["roles"] == {"selected": read, "generated": read}
-    CheckedRecord.from_summary(session.spec, summary)
 
 
 def sums(problem_file: Path) -> None:
@@ -342,7 +337,6 @@ def test_measurements_read_measurements_of_the_candidate_to_any_depth(
     assert measured(outcome, "total")["total"] == pytest.approx(3 * significance)
     summary = json.loads(outcome.summary_path.read_text())
     assert summary["evaluations"]["total"]["roles"] == {"values": ["half", "double"]}
-    CheckedRecord.from_summary(session.spec, summary)
 
 
 def test_what_reads_a_blocked_measurement_of_the_candidate_is_blocked(
@@ -387,7 +381,6 @@ def test_an_invalid_input_blocks_what_reads_it(
     assert blocked["message"] == "not run: ww/simulation failed"
     assert blocked["workdir"] is None
     assert not (tmp_path / "a" / "evaluators" / "significance").exists()
-    CheckedRecord.from_summary(session.spec, written)
 
 
 def test_an_empty_background_is_invalid(
@@ -403,52 +396,6 @@ def test_an_empty_background_is_invalid(
     significance = outcome.candidate.record("significance").result
     assert (significance.status, significance.message) == ("invalid", "no expected background")
     assert outcome.candidate.status == "invalid"
-    CheckedRecord.from_summary(session.spec, json.loads(outcome.summary_path.read_text()))
-
-
-def test_a_record_whose_roles_disagree_with_its_problem_is_refused(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
-) -> None:
-    combined(problem_file)
-    session = open_spec(problem_file, judgings=[SIGNIFICANT])
-    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
-    written = json.loads(outcome.summary_path.read_text())
-    roles = "implementations/significance/roles"
-    for path, value, message in [
-        (
-            "evaluations/significance/roles/selected",
-            ["yields.zz"],
-            "evaluator 'significance': roles {'selected': ['yields.zz'], 'generated': "
-            "['yields.sig', 'yields.zz', 'yields.ww']}, but the problem's are",
-        ),
-        (
-            f"{roles}/selected/many",
-            "no",
-            "implementation of 'significance': roles.selected: many must be True or False, got "
-            "'no'",
-        ),
-        (
-            f"{roles}/selected/many",
-            False,
-            "evaluator 'significance': input 'selected' reads one item, but the problem gives 3",
-        ),
-        (
-            roles,
-            None,
-            "evaluator 'significance' has no inputs the problem names; remove inputs: from its "
-            "entry",
-        ),
-        (
-            "evaluations/yields.sig/artifacts",
-            {},
-            "evaluator 'yields.sig' returned a valid result without its declared artifact(s) "
-            "result",
-        ),
-    ]:
-        tampered = copy.deepcopy(written)
-        change(tampered, path, value)
-        with pytest.raises(RecordError, match=re.escape(message)):
-            CheckedRecord.from_summary(session.spec, tampered)
 
 
 def test_a_threshold_alone_is_measured_on_events_that_exist_already(
@@ -486,6 +433,5 @@ def test_a_threshold_alone_is_measured_on_events_that_exist_already(
         assert outcome.candidate.status == "valid"
         stage = outcome.summary["samples"]["gamma"]["stages"]["simulation"]  # type: ignore[index]
         assert stage["events_read"] == 2
-        CheckedRecord.from_summary(session.spec, outcome.summary)
     read = first.summary["samples"]["gamma"]["stages"]["simulation"]["files"]  # type: ignore[index]
     assert (read["files[0]"]["path"], read["files[0]"]["events"]) == (str(events_file), [0, 2])

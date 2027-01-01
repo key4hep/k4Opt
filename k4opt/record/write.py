@@ -1,11 +1,11 @@
 """Internal: a candidate's ``summary.json``, made from its task results alone.
 
 :func:`assemble` makes the record: each task's part from that task's result, and what the
-candidate's status, message, required tasks and diagnostics derive from them, as
-:meth:`~k4opt.record.CheckedRecord.from_summary` derives them again. Every path the record holds
-of a file in the run directory is relative to it, so a record stays true wherever the directory
-is moved; the run directory itself is recorded once, as ``run_dir``. :func:`observed_stages`
-reads back what its stages used and :func:`unused_local` the local builds none of them read.
+candidate's status, message, required tasks and diagnostics derive from them. Every path the
+record holds of a file in the run directory is relative to it, so a record stays true wherever the
+directory is moved; the run directory itself is recorded once, as ``run_dir``.
+:func:`observed_stages` reads back what its stages used and :func:`unused_local` the local builds
+none of them read.
 """
 
 from __future__ import annotations
@@ -209,8 +209,7 @@ def assemble(
 
     Each task's part (``geometry``; each sample's ``stages`` and ``evaluations``; the
     ``evaluations`` of the candidate) is made from that task's result alone; the candidate's
-    ``status``, ``message``, ``required`` and ``diagnostics`` derive from them and the plan, as
-    :meth:`~k4opt.record.CheckedRecord.from_summary` derives them again.
+    ``status``, ``message``, ``required`` and ``diagnostics`` derive from them and the plan.
     ``record_id`` is the record's identity; the rest is what the session holds: the problem,
     what it recorded of each implementation (``taken``: its class, stage, source and metrics)
     and of the process (``process``), the candidate's ``configuration`` (each stage and each

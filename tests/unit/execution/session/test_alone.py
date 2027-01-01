@@ -33,7 +33,7 @@ def test_a_setting_a_parameter_cannot_set_names_that_parameter(
     del doc["evaluators"]["test.cell_count"]["settings"]["random"]
     problem_file.write_text(yaml.safe_dump(doc))
     with pytest.raises(EvaluationContractError) as info:
-        run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
+        run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
     assert str(info.value) == (
         f"parameters.{RADIUS}.targets.evaluators.test.cell_count: random takes a int"
     )
@@ -49,7 +49,7 @@ def test_a_generation_file_is_simulated_and_its_hash_recorded(
     doc["samples"]["gamma"]["generation"] = {"file": "zh.hepmc"}  # next to the problem file
     problem_file.write_text(yaml.safe_dump(doc), encoding="utf-8")
 
-    outcome = run_candidate(problem_file, [f"{RADIUS}=450.0"], tmp_path / "runs" / "s")
+    outcome = run_candidate(problem_file, {RADIUS: 450.0}, tmp_path / "runs" / "s")
 
     ((argv, _),) = fake.calls
     assert f"--inputFiles={hepmc}" in argv and not any(a.startswith("--gun") for a in argv)
@@ -67,7 +67,7 @@ def test_a_missing_generation_file_is_a_clean_error_before_any_side_effect(
     problem_file.write_text(yaml.safe_dump(doc), encoding="utf-8")
     output = tmp_path / "runs" / "s"
     with pytest.raises(EvaluationContractError, match=r"samples\.gamma\.generation\.file"):
-        run_candidate(problem_file, [f"{RADIUS}=450.0"], output)
+        run_candidate(problem_file, {RADIUS: 450.0}, output)
     assert not output.exists() and fake.calls == []
 
 
@@ -92,7 +92,7 @@ def test_the_settings_of_an_evaluation_are_checked_before_materialization(
     doc["evaluators"]["test.cell_count"]["settings"] |= settings
     problem_file.write_text(yaml.safe_dump(doc))
     with pytest.raises(EvaluationContractError, match=message):
-        run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
+        run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
     assert not (tmp_path / "a").exists() and fake.calls == []
 
 
@@ -104,7 +104,7 @@ def test_an_evaluation_gets_exactly_its_settings(
     doc["evaluators"]["test.cell_count"]["settings"]["threshold"] = 1
     problem_file.write_text(yaml.safe_dump(doc))
     with pytest.raises(EvaluationContractError, match="its settings are points, given, random"):
-        run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
+        run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
 
 
 def test_summary_preserves_the_definition_loaded_before_execution(
@@ -123,7 +123,7 @@ def test_summary_preserves_the_definition_loaded_before_execution(
         return measure(*args)
 
     monkeypatch.setattr(_work, "measure", editing)
-    outcome = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
+    outcome = run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
     assert outcome.summary["problem"]["definition"] == definition
     assert json.loads(outcome.summary_path.read_text())["problem"]["definition"] == definition
 
@@ -141,7 +141,7 @@ def test_summary_write_failure_is_a_controlled_error(
 
     monkeypatch.setattr(_publish, "write_json", denied)
     with pytest.raises(RunError, match="cannot write summary"):
-        run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
+        run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
     assert len(fake.calls) == 1
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()
 
@@ -177,7 +177,7 @@ def test_the_candidate_time_counts_the_checks_and_every_task_the_geometry_too(
 
     monkeypatch.setattr(GeometrySource, "materialize", slow_materialize)
     monkeypatch.setattr(_preflight, "check", check)
-    outcome = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
+    outcome = run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
     assert outcome.summary["elapsed_seconds"] == 100.5
     assert outcome.summary["geometry"]["elapsed_seconds"] == 100.0  # type: ignore[index]
 
@@ -200,5 +200,5 @@ def test_an_unwritable_evaluator_directory_is_no_failure_of_the_candidate(
     # the evaluator was never called: where it was to write cannot be written, which is the run
     # directory's failure. No record says the candidate failed
     with pytest.raises(UnfencedLossError, match="cannot create evaluator directory"):
-        run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
+        run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
     assert not (tmp_path / "a" / "summary.json").exists()

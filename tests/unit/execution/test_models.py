@@ -1,4 +1,4 @@
-"""The immutable models: freezing, serialization and aliasing."""
+"""The engine's immutable models: freezing, serialization and aliasing."""
 
 from __future__ import annotations
 
@@ -11,21 +11,22 @@ from typing import Any, cast
 import pytest
 
 from k4opt import frozen as frozen_module
-from k4opt.execution.spec import freeze, thaw
-from k4opt.problem import (
+from k4opt.execution.errors import ProblemConfigError
+from k4opt.execution.spec import (
     EvaluatorSpec,
     GeometryDestination,
     MetricRef,
-    ProblemConfigError,
     ProblemSpec,
     Sample,
     Stage,
-    parse_problem,
+    freeze,
+    thaw,
 )
+from tests.support.specs import spec_of
 
 
 def test_to_dict_is_plain_json_data(doc: dict[str, Any]) -> None:
-    data = parse_problem(doc).to_dict()
+    data = spec_of(doc).to_dict()
     # left out where the problem has one sample, always in the normalized form
     entry = doc["evaluators"]["calo.single_particle_shower"]
     doc["evaluators"]["calo.single_particle_shower"] = {
@@ -52,13 +53,13 @@ def test_to_dict_is_plain_json_data(doc: dict[str, Any]) -> None:
 
 
 def test_round_trip(doc: dict[str, Any]) -> None:
-    problem = parse_problem(doc)
-    assert parse_problem(problem.to_dict()) == problem
+    problem = spec_of(doc)
+    assert spec_of(problem.to_dict()) == problem
     assert problem.to_dict() == problem.to_dict()
 
 
 def test_mutating_the_input_does_not_change_the_spec(doc: dict[str, Any]) -> None:
-    problem = parse_problem(doc)
+    problem = spec_of(doc)
     before = problem.to_dict()
     doc["samples"]["gamma"]["generation"]["particle"] = "e-"
     doc["samples"]["gamma"]["generation"]["direction"]["theta"].append(1)
@@ -69,7 +70,7 @@ def test_mutating_the_input_does_not_change_the_spec(doc: dict[str, Any]) -> Non
 
 
 def test_mutating_to_dict_does_not_change_the_spec(doc: dict[str, Any]) -> None:
-    problem = parse_problem(doc)
+    problem = spec_of(doc)
     before = problem.to_dict()
     data = cast(dict[str, Any], problem.to_dict())
     data["samples"]["gamma"]["generation"]["particle"] = "e-"
@@ -79,7 +80,7 @@ def test_mutating_to_dict_does_not_change_the_spec(doc: dict[str, Any]) -> None:
 
 
 def test_stored_values_are_read_only(doc: dict[str, Any]) -> None:
-    problem = parse_problem(doc)
+    problem = spec_of(doc)
     stages = problem.samples["gamma"].stages
     generation = stages["generation"]
     with pytest.raises(TypeError):
@@ -109,7 +110,7 @@ def test_directly_constructed_models_copy_their_input(doc: dict[str, Any]) -> No
     ]
     stages = {"simulation": Stage("simulation", executor="ddsim", options=options)}
     samples = {"gamma": Sample("gamma", stages)}
-    problem = parse_problem(doc)
+    problem = spec_of(doc)
     spec = ProblemSpec(
         problem.geometry,
         problem.parameters,
@@ -139,19 +140,17 @@ def test_a_stage_is_run_or_given_as_a_file(fields: dict[str, Any]) -> None:
 
 
 def test_spec_is_hashable_and_picklable(doc: dict[str, Any]) -> None:
-    problem = parse_problem(doc)
-    assert hash(problem) == hash(parse_problem(doc))
+    problem = spec_of(doc)
+    assert hash(problem) == hash(spec_of(doc))
     assert pickle.loads(pickle.dumps(problem)) == problem
 
 
 def test_optional_parts_are_omitted_from_to_dict(doc: dict[str, Any]) -> None:
     for key in ("name", "samples"):
         del doc[key]
-    del doc["parameters"]["ecal_cell_size"]["default"]
     doc["evaluators"]["calo.single_particle_shower"] = {}
-    data: Any = parse_problem(doc).to_dict()
+    data: Any = spec_of(doc).to_dict()
     assert "name" not in data and "samples" not in data and "timeout" not in data
-    assert "default" not in data["parameters"]["ecal_cell_size"]
     assert data["evaluators"] == {"calo.single_particle_shower": {}}
 
 
@@ -165,7 +164,7 @@ def test_canonical_target(doc: dict[str, Any]) -> None:
         "targets": {"geometry": "GlobalSolenoid.inner_field"},
         "type": "integer",
     }
-    first, second = parse_problem(doc).parameters
+    first, second = spec_of(doc).parameters
     assert first.targets == (GeometryDestination("ECal_cell_size"),)
     assert second.targets == (GeometryDestination("GlobalSolenoid.inner_field"),)
     assert first.targets[0].canonical_target == "constants.ECal_cell_size"  # a constant, by name
@@ -252,16 +251,16 @@ def test_aliases_below_the_limit_are_kept_and_shared_results_are_equal() -> None
 
 def test_alias_tower_in_a_document_parses_quickly(doc: dict[str, Any]) -> None:
     doc["evaluators"]["calo.single_particle_shower"]["settings"] = {"tower": _alias_tower(17)}
-    problem = parse_problem(doc)
-    assert parse_problem(doc) == problem
+    problem = spec_of(doc)
+    assert spec_of(doc) == problem
 
 
 def test_equal_specs_hash_equally_whatever_the_key_order(doc: dict[str, Any]) -> None:
     entry = doc["evaluators"]["calo.single_particle_shower"]
     entry["settings"] = {"x": 1, "y": {"a": 1, "b": 2}}
-    first = parse_problem(doc)
+    first = spec_of(doc)
     entry["settings"] = {"y": {"b": 2, "a": 1}, "x": 1}
-    second = parse_problem(doc)
+    second = spec_of(doc)
     assert first == second
     assert hash(first) == hash(second)
     assert len({first, second}) == 1
@@ -274,10 +273,10 @@ def test_equal_specs_hash_equally_whatever_the_key_order(doc: dict[str, Any]) ->
 def test_different_specs_are_still_different(doc: dict[str, Any]) -> None:
     other = copy.deepcopy(doc)
     other["samples"]["gamma"]["simulation"]["physics.list"] = "QGSP_BERT"
-    assert parse_problem(doc) != parse_problem(other)
+    assert spec_of(doc) != spec_of(other)
     renamed = copy.deepcopy(doc)  # a name is a label, but studies and records refer to it
     renamed["samples"] = {"photon": renamed["samples"]["gamma"]}
-    assert parse_problem(doc) != parse_problem(renamed)
+    assert spec_of(doc) != spec_of(renamed)
 
 
 def _nested(levels: int, leaf: object) -> object:
@@ -325,4 +324,4 @@ def test_a_name_with_a_slash_makes_no_reference(parts: tuple[str, ...]) -> None:
 def test_a_problem_binds_a_name_once(doc: dict[str, Any], other: str) -> None:
     low, high = (EvaluatorSpec(name, {"cut": cut}) for name, cut in (("photon", 1), (other, 5)))
     with pytest.raises(ProblemConfigError, match=f"evaluators.{other}: must differ from 'photon'"):
-        replace(parse_problem(doc), evaluators=(low, high))
+        replace(spec_of(doc), evaluators=(low, high))

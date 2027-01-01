@@ -16,12 +16,12 @@ from k4opt.errors import EvaluationContractError, K4OptError
 from k4opt.execution import EvaluationSession, RunError, RunOutcome, RunRequest, _work
 from k4opt.execution._process import ProcessBackend
 from k4opt.execution._tasks import Observations, TaskSpec
-from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
+from k4opt.record import SUMMARY_NAME
 from tests.support import stack
 from tests.support.common import tree_digest
 from tests.support.geometry import MINI_GEO
 from tests.support.problems import evaluated, statistics
-from tests.support.specs import open_spec, spec_of
+from tests.support.specs import open_spec
 from tests.unit.execution.test_parallel import (
     GAMMA_CELLS,
     RADIUS,
@@ -280,48 +280,3 @@ def test_an_error_an_inline_evaluation_raised_is_its_attempt_s_outcome(
     held = json.loads(claimed.with_name(claimed.stem + ".outcome.json").read_text())
     assert held["error"]["type"] == "k4opt.errors.EvaluationContractError"
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()
-
-
-def test_a_record_whose_evaluation_log_is_another_attempt_s_is_refused(
-    tmp_path: Path,
-    problem: Path,
-    sessions: list[EvaluationSession],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    stack.install(monkeypatch)
-    ran = evaluated(opened(problem, sessions), {RADIUS: 450.0}, tmp_path / "a")
-    summary = verified(ran)
-    entry = summary["evaluations"]["p"]
-    assert entry["log"].startswith(f"evaluators/p/attempts/{entry['attempt']}/")
-    entry["log"] = f"evaluators/p/attempts/{'f' * 16}/evaluator.log"
-    spec = spec_of(summary["problem"]["definition"])
-    with pytest.raises(RecordError, match=r"log: .* is not in the task's own directory"):
-        CheckedRecord.from_summary(spec, summary)
-
-
-def test_a_record_that_names_files_of_an_attempt_without_naming_it_is_refused(
-    tmp_path: Path,
-    problem: Path,
-    sessions: list[EvaluationSession],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    stack.install(monkeypatch)
-    ran = evaluated(opened(problem, sessions), {RADIUS: 450.0}, tmp_path / "a")
-    summary = verified(ran)
-    spec = spec_of(summary["problem"]["definition"])
-    # its attempt left out, and its output an attempt nobody accepted: the check against the
-    # attempt is not bypassed, since a task named without one has no file in any attempt
-    simulated = summary["samples"]["gamma"]["stages"]["simulation"]
-    del simulated["attempt"]
-    events = simulated["outputs"]["events"]
-    events["path"] = f"samples/gamma/simulation/attempts/{'f' * 16}/events.edm4hep.root"
-    with pytest.raises(RecordError, match="is a file of an attempt, but the task names no attempt"):
-        CheckedRecord.from_summary(spec, summary)
-
-
-def test_an_attempt_of_a_task_without_a_directory_is_refused() -> None:
-    from k4opt.record.read import _own
-
-    assert _own("samples/gamma/simulation", None, "x") == "samples/gamma/simulation"  # legacy
-    with pytest.raises(RecordError, match="has no directory to run in"):
-        _own(None, "a" * 16, "x")

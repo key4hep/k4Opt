@@ -1,7 +1,6 @@
 """The components of k4opt depend on each other one way only, and never on another's private
-modules: records know nothing of what executes candidates, and the engine nothing of the problem
-file format. The engine's model comes before all of them: they use it, and it knows none of
-them."""
+modules: records know nothing of what executes candidates. The engine's model comes before both:
+they use it, and it knows neither."""
 
 from __future__ import annotations
 
@@ -28,7 +27,7 @@ MODEL = (
     "statistics",
     "tasks",
 )
-"""The modules of execution that are the engine's model: what reads records uses them, so they use
+"""The modules of execution that are the engine's model: what writes records uses them, so they use
 nothing of the rest of execution, which uses both."""
 # each component may use only those before it
 ORDER = (
@@ -45,7 +44,6 @@ ORDER = (
     "execution model",
     "record",
     "execution",
-    "problem",
     "run",
     "hub",
 )
@@ -123,14 +121,14 @@ def test_the_model_is_imported_without_the_engine() -> None:
     run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     loaded = {name: component_of(name.split(".")[1:]) for name in run.stdout.split()}
     assert "execution model" in loaded.values()
-    assert not {"problem", "record"} & set(loaded.values())
+    assert "record" not in loaded.values()
     # of the engine only the package, whose names are loaded when first asked for
     assert [name for name, of in loaded.items() if of == "execution"] == ["k4opt.execution"]
 
 
 MEASURING = ("_binding.py", "_instances.py", "_measure.py")
 """The modules of execution that bind and call measurement classes: what those classes are reaches a
-stage only through what the problem document says of it, which its signature holds."""
+stage only through what the problem says of it, which its signature holds."""
 LAZY = {name for name in k4opt.__all__ if name not in vars(k4opt)}
 """The names of k4opt (of measurement and strategy) that are loaded when first asked for."""
 

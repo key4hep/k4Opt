@@ -18,7 +18,7 @@ from k4opt.errors import EvaluationContractError
 from k4opt.execution import ProvenanceError, Rejected, RunError
 from k4opt.execution.statistics import Statistics
 from k4opt.k4run import properties
-from k4opt.record import SUMMARY_NAME, CheckedRecord
+from k4opt.record import SUMMARY_NAME
 from tests.support import simulation, stack
 from tests.support.alone import evaluate_in
 from tests.support.common import accepted
@@ -64,7 +64,7 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> simulation.FakeDdsim:
 
 
 def evaluate(problem: Path, output: Path, **changes: Any) -> Any:
-    return run_candidate(problem, [f"{RADIUS}=450"], output, **changes)
+    return run_candidate(problem, {RADIUS: 450}, output, **changes)
 
 
 def test_the_reconstruction_runs_on_the_candidate_s_geometry_and_simulation(
@@ -374,25 +374,20 @@ def test_a_candidate_whose_value_the_job_does_not_take_is_rejected_before_anythi
     assert "--cms=240" in record["samples"]["gamma"]["stages"]["reconstruction"]["argv"]
 
 
-def test_a_standalone_session_tries_the_job_with_each_candidate_s_values_not_the_defaults(
+def test_a_standalone_session_tries_the_job_with_each_candidate_s_values(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    # the default is one the job refuses: a candidate evaluated alone that gives its own value
-    # is evaluated, and only one that takes the default is rejected
+    # a value the job refuses rejects its candidate alone, not the session
     doc = yaml.safe_load(reco_file.read_text())
     del doc["samples"]["gamma"]["reconstruction"]["cms"]
-    doc["parameters"][RADIUS]["default"] = 450.0
-    doc["parameters"]["cms"] = {
-        "type": "integer",
-        "default": 250,
-        "targets": {"reconstruction": "cms"},
-    }
+    doc["parameters"]["cms"] = {"type": "integer", "targets": {"reconstruction": "cms"}}
     reco_file.write_text(yaml.safe_dump(doc))
     install_k4run(monkeypatch, refuse_args={"--cms=250": "argument --cms: invalid choice: '250'"})
     with open_spec(reco_file) as session:
-        outcome = evaluate_in(session, {"cms": 240}, tmp_path / "a", statistics(session.spec))
+        given = statistics(session.spec)
+        outcome = evaluate_in(session, {RADIUS: 450.0, "cms": 240}, tmp_path / "a", given)
         assert not isinstance(outcome, Rejected) and outcome.candidate.status == "valid"
-        rejected = evaluate_in(session, {}, tmp_path / "b", statistics(session.spec))
+        rejected = evaluate_in(session, {RADIUS: 450.0, "cms": 250}, tmp_path / "b", given)
     assert isinstance(rejected, Rejected) and "with cms = 250" in rejected.message
     assert not (tmp_path / "b").exists()
 
@@ -438,8 +433,7 @@ def test_a_reconstruction_of_a_simulation_made_again_otherwise_is_not_reused(
         a = json.loads((tmp_path / "a" / SUMMARY_NAME).read_text())["samples"]["gamma"]["stages"]
         (tmp_path / "a" / a["simulation"]["outputs"]["events"]["path"]).unlink()
         fake.content = b"other events"  # simulated again, it makes another file
-        second = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
-        CheckedRecord.from_summary(session.spec, dict(second.summary))  # the record holds up
+        evaluate_in(session, {RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
     b = json.loads((tmp_path / "b" / SUMMARY_NAME).read_text())["samples"]["gamma"]["stages"]
     assert len(fake.calls) == 2
     assert b["simulation"]["signature"] == a["simulation"]["signature"]
@@ -458,8 +452,7 @@ def test_a_reconstruction_of_a_reused_simulation_is_reused_too(
 ) -> None:
     with open_spec(reco_file) as session:
         evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
-        second = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
-        CheckedRecord.from_summary(session.spec, dict(second.summary))
+        evaluate_in(session, {RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
     b = json.loads((tmp_path / "b" / SUMMARY_NAME).read_text())["samples"]["gamma"]["stages"]
     assert len(fake.calls) == 1
     assert b["simulation"]["reused"]["run_dir"] == "../a"  # the same study: where it is from b

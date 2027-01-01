@@ -11,7 +11,7 @@ own public API, errors and command group:
 * :mod:`k4opt.plan` - what a study measures on which events, what that costs (``k4opt explain``),
   and whether it can run (``k4opt check``).
 * :mod:`k4opt.run` - run a study and keep its results (``k4opt run``), and the commands.
-* :mod:`k4opt.problem` and :mod:`k4opt.execution` - run the simulations,
+* :mod:`k4opt.execution` - run the simulations,
   reconstructions and measurements of candidates, here or as batch jobs.
 * :mod:`k4opt.ddsim` and :mod:`k4opt.k4run` - run Key4hep's programs on a prepared geometry.
 * :mod:`k4opt.record` and :mod:`k4opt.software` - what is kept of a candidate and of the software.

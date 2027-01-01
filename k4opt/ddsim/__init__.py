@@ -20,7 +20,7 @@ Typical use::
         workdir=Path("run/simulation"),  # must not exist yet
         events=100,
         seed=42,
-        particle_gun={...},  # the generation stage of a problem file
+        particle_gun={...},  # the generation stage of a sample
         # or input_file=Path("events.hepmc") instead
         options={"physics.list": "FTFP_BERT"},
     )

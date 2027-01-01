@@ -23,7 +23,7 @@ from k4opt.execution._kept import read_stage, stage_files
 from k4opt.execution._reuse import Reuse, run_directories
 from k4opt.execution.errors import InfrastructureLossError
 from k4opt.program import Observation
-from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
+from k4opt.record import SUMMARY_NAME
 from k4opt.record.signature import digest
 from tests.support import simulation, stack
 from tests.support.alone import evaluate_in
@@ -95,7 +95,9 @@ def events_of(run: Path, stage: str = SIMULATION) -> Path:
 
 
 def checked(problem: Path, run: Path) -> None:
-    CheckedRecord.from_summary(spec_of(problem), json.loads((run / SUMMARY_NAME).read_text()))
+    """The record of ``run`` is one of a candidate of ``problem``."""
+    record = json.loads((run / SUMMARY_NAME).read_text())
+    assert record["problem"]["definition"] == spec_of(problem).to_dict()
 
 
 # what serves again
@@ -673,24 +675,23 @@ def test_a_stage_put_together_from_two_is_none(
 
 
 @pytest.mark.parametrize(
-    ("key", "value", "said"),
+    ("key", "value"),
     [
-        ("attempt", "../x", "is no attempt id"),
-        ("observed", "files", "reused.observed"),
-        ("observed", {"footprint": "x"}, "reused.observed.footprint"),
-        ("footprint", "x", "reused.footprint"),
-        ("footprint", {}, "reused.footprint.path"),
-        ("footprint", {"path": "footprint.json.gz"}, "reused.footprint.sha256"),
+        ("attempt", "../x"),
+        ("observed", "files"),
+        ("observed", {"footprint": "x"}),
+        ("footprint", "x"),
+        ("footprint", {}),
+        ("footprint", {"path": "footprint.json.gz"}),
     ],
 )
-def test_a_record_whose_recovered_stage_does_not_hold_up_is_refused(
+def test_a_record_whose_recovered_stage_does_not_hold_up_is_no_source(
     tmp_path: Path,
     problem_file: Path,
     fake: simulation.FakeDdsim,
     interrupt: Interrupt,
     key: str,
     value: Any,
-    said: str,
 ) -> None:
     run = tmp_path / "a"
     interrupt(problem_file, run)
@@ -699,8 +700,6 @@ def test_a_record_whose_recovered_stage_does_not_hold_up_is_refused(
         evaluated(session, run)
     record = json.loads((run / SUMMARY_NAME).read_text())
     record["samples"]["gamma"]["stages"]["simulation"]["reused"][key] = value
-    with pytest.raises(RecordError, match=said):
-        CheckedRecord.from_summary(spec_of(problem_file), record)
     (run / SUMMARY_NAME).write_text(json.dumps(record))
     assert Reuse().index([run]) == 0  # no source, and no error
 

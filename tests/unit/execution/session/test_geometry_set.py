@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
+from k4opt.record import SUMMARY_NAME
 from tests.support import simulation
 from tests.support.alone import evaluate_in
 from tests.support.problems import statistics
@@ -21,12 +21,11 @@ from tests.unit.execution.session.conftest import RADIUS
 SET = {"world_side": "2*InnerTracker_Barrel_radius_1 + 1*m"}
 
 
-def with_set(problem_file: Path, values: dict[str, str], title: str | None = None) -> Path:
-    """``problem_file`` with its geometry and ``values`` as its ``geometry.set``, or explained by a
-    ``title`` in ``geometry.changes``, in a file of its own beside it."""
+def with_set(problem_file: Path, values: dict[str, str]) -> Path:
+    """``problem_file`` with its geometry and ``values`` as its ``geometry.set``, in a file of its
+    own beside it."""
     doc: dict[str, Any] = yaml.safe_load(problem_file.read_text())
-    written = {"set": values} if title is None else {"changes": [{"title": title, "set": values}]}
-    doc["geometry"] = {"file": doc["geometry"], **written}
+    doc["geometry"] = {"file": doc["geometry"], "set": values}
     path = problem_file.with_name(f"problem-{len(list(problem_file.parent.iterdir()))}.yaml")
     path.write_text(yaml.safe_dump(doc), encoding="utf-8")
     return path
@@ -42,8 +41,7 @@ def test_the_record_says_what_set_wrote_apart_from_the_parameters(
 ) -> None:
     path = with_set(problem_file, SET)
     with open_spec(path) as session:
-        outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
-        CheckedRecord.from_summary(session.spec, dict(outcome.summary))  # the record holds up
+        evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     geometry = summary(tmp_path / "a")["geometry"]
     assert [(c["parameter"], c["target"], c["new_value"]) for c in geometry["changes"]] == [
         (RADIUS, "constants.InnerTracker_Barrel_radius_1", "450.0*mm")
@@ -72,11 +70,10 @@ def test_a_problem_without_set_records_none(
 
 
 @pytest.mark.parametrize(
-    ("other", "title", "simulations"),
+    ("other", "simulations"),
     [
-        (SET, None, 1),  # the same problem: its simulation is reused
-        (SET, "World size", 1),  # also when its author explains it
-        ({"world_side": "2*InnerTracker_Barrel_radius_1 + 2*m"}, None, 2),  # another geometry
+        (SET, 1),  # the same problem: its simulation is reused
+        ({"world_side": "2*InnerTracker_Barrel_radius_1 + 2*m"}, 2),  # another geometry
     ],
 )
 def test_a_simulation_is_reused_only_for_the_same_set(
@@ -84,13 +81,12 @@ def test_a_simulation_is_reused_only_for_the_same_set(
     problem_file: Path,
     fake: simulation.FakeDdsim,
     other: dict[str, str],
-    title: str | None,
     simulations: int,
 ) -> None:
     first = with_set(problem_file, SET)
     with open_spec(first) as session:
         evaluate_in(session, {RADIUS: 450.0}, tmp_path / "runs" / "a", statistics(session.spec))
-    second = with_set(problem_file, other, title)
+    second = with_set(problem_file, other)
     with open_spec(second) as session:
         session.reuse([tmp_path / "runs"])
         evaluate_in(session, {RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
@@ -101,41 +97,6 @@ def test_a_simulation_is_reused_only_for_the_same_set(
     assert (then["signature"] == made["signature"]) == (simulations == 1)
 
 
-@pytest.mark.parametrize(
-    ("tamper", "message"),
-    [
-        (lambda g: g["set"][0].update(new_value="7*m"), r"geometry: set\[0\] is"),
-        (lambda g: g.pop("set"), r"geometry: set must be a list, got NoneType"),
-        (
-            lambda g: g["set"].append(dict(g["set"][0])),
-            r"set holds 2 value\(s\), but the problem writes 1",
-        ),
-    ],
-    ids=["another value", "none recorded", "one too many"],
-)
-def test_a_record_whose_set_is_not_the_problem_s_is_refused(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, tamper: Any, message: str
-) -> None:
-    path = with_set(problem_file, SET)
-    with open_spec(path) as session:
-        outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
-        record = json.loads(json.dumps(outcome.summary))
-        tamper(record["geometry"])
-        with pytest.raises(RecordError, match=message):
-            CheckedRecord.from_summary(session.spec, record)
-
-
-def test_a_record_of_a_problem_without_set_may_not_claim_one(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
-) -> None:
-    with open_spec(problem_file) as session:
-        outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
-        record = json.loads(json.dumps(outcome.summary))
-        record["geometry"]["set"] = []
-        with pytest.raises(RecordError, match=r"the problem writes nothing itself"):
-            CheckedRecord.from_summary(session.spec, record)
-
-
 def test_a_constant_that_nothing_uses_is_warned_about(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
@@ -143,7 +104,6 @@ def test_a_constant_that_nothing_uses_is_warned_about(
     doc["parameters"]["idle"] = {
         "type": "continuous",
         "unit": "mm",
-        "default": 1.0,
         "targets": {"geometry": "ExtraConstant"},
     }
     path = problem_file.with_name("idle.yaml")

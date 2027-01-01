@@ -9,9 +9,7 @@ candidate. Each task names the
 tasks it reads, its ``needs``, and nothing else orders it. Three seams keep what runs apart
 from how it runs:
 
-* :func:`plan_tasks` resolves the dependencies from the problem alone, once per session, so that
-  a record can be checked against the same plan
-  (:meth:`~k4opt.record.CheckedRecord.from_summary`);
+* :func:`plan_tasks` resolves the dependencies from the problem alone, once per session;
 * the scheduler (:mod:`k4opt.execution._schedule`) starts each task once what it reads ended; a
   task whose needs did not all succeed is ``blocked`` (:func:`blocked`) and is not run. Where
   and how a task does its work is a backend's (:mod:`k4opt.execution._backends`);

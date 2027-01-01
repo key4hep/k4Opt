@@ -3,11 +3,8 @@
 from __future__ import annotations
 
 import dataclasses
-import os
 import pickle
 import shutil
-import subprocess
-import sys
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -31,7 +28,6 @@ from tests.unit.execution.session.conftest import (
     SIGNIFICANT,
     combined,
 )
-from tests.unit.test_components import MODEL
 
 # --- the work of a task is described by plain data, apart from where it runs ---
 
@@ -169,42 +165,6 @@ def test_files_another_machine_sees_with_other_stats_are_the_same_files_by_their
         [f"geometry/{name}"],
         ["geometry/added.xml"],
     )
-
-
-def test_a_record_reads_back_without_any_optimizer(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
-) -> None:
-    combined(problem_file)
-    session = open_spec(problem_file, judgings=[SIGNIFICANT])
-    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
-    observed = outcome.summary["environment"]["observed"]  # type: ignore[index]
-    assert observed["execution"] == {"backend": "inline"}
-    script = (
-        "import json, sys\n"
-        "sys.modules['optuna'] = None  # importing it fails\n"
-        "from k4opt.record import CheckedRecord\n"
-        "from importlib import util\n"
-        "specs = util.spec_from_file_location('specs', sys.argv[2])\n"
-        "module = util.module_from_spec(specs)\n"
-        "specs.loader.exec_module(module)\n"
-        "spec_of = module.spec_of\n"
-        "summary = json.loads(open(sys.argv[1]).read())\n"
-        "spec = spec_of(summary['problem']['definition'])\n"
-        "print(CheckedRecord.from_summary(spec, summary).status)\n"
-        "# nor anything that executes candidates: of execution only its model\n"
-        f"model = {MODEL!r}\n"
-        "engine = [n for n in sys.modules if n.startswith('k4opt.execution.')]\n"
-        "assert engine and not [n for n in engine if n.split('.')[2] not in model]\n"
-    )
-    done = subprocess.run(
-        [sys.executable, "-c", script, str(outcome.summary_path), str(SPECS)],
-        capture_output=True,
-        text=True,
-        check=False,
-        env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
-    )
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == outcome.candidate.status
 
 
 def test_candidates_are_evaluated_one_after_another_each_given_back_before_the_next_is_taken(

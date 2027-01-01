@@ -383,7 +383,7 @@ def resolve_edits(
     stage = context.stages[name]
     where, sample = context.where(name), context.sample or ""
     root = _runner(name, stage).root(context, stage)
-    if root is None:  # parse_problem refuses it: an executor that copies no directory
+    if root is None:  # a study sets files of a job only: an executor that copies no directory
         raise EvaluationContractError(f"{where}: runs from no copy of a directory to edit")
     listed = k4run.job_files(root)
     read: dict[str, tuple[bytes, etree._ElementTree]] = {}
