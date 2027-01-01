@@ -59,6 +59,7 @@ test = [
     "numpy>=2.2",
     "optuna>=5.0,<6",
     "scikit-learn>=1.7",
+    "jsonschema>=4.23",
 ]
 dev = [
     "pytest>=9.1",
@@ -68,6 +69,7 @@ dev = [
     "optuna>=5.0,<6",
     "scikit-learn>=1.7",
     "plotly>=6.0",
+    "jsonschema>=4.23",
     "ruff>=0.17.2",
     "mypy>=2.4",
     "types-PyYAML>=6.0.12",
@@ -161,5 +163,6 @@ allowed-confusables = ["γ", "σ", "–", "×"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["B011", "PT018"]  # compound asserts are deliberate in tests
+"tests/unit/study/workspace/*" = ["B905", "E501"]  # as a physicist writes them
 # run by the system's Python 3.9 (HTCondor's bindings): no syntax newer than 3.9
 "k4opt/execution/batch/_htcondor_client.py" = ["UP"]
